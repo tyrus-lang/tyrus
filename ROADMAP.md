@@ -29,7 +29,9 @@ JavaScript executado em navegadores.
 - [x] Geração de LLVM IR e binários nativos
 - [x] Perfis debug (`-O0`) e release (`-O3`) com `--release`
 - [x] `console.log` e `console.error` básicos
-- [x] Leitura e escrita síncrona de arquivos com `fs.readFileSync` e `fs.writeFileSync`
+- [x] Leitura e escrita síncrona com `readFileSync` e `writeFileSync` de `rsts:fs`
+- [x] Módulos locais com imports nomeados, aliases, exports por declaração e detecção de ciclos
+- [x] Módulos nativos com prefixo `rsts:`, começando por `rsts:fs`
 
 ## Próximos fundamentos da linguagem
 
@@ -44,8 +46,7 @@ JavaScript executado em navegadores.
 - [ ] Pattern matching com checagem de exaustividade
 - [ ] Generics, traits e bounds
 - [ ] Closures com captura de ambiente
-- [ ] Módulos e `import` / `export`
-- [ ] Módulos nativos com prefixo `rsts:`, começando por `import { readFileSync, writeFileSync } from "rsts:fs"`, substituindo o namespace global `fs`
+- [ ] Imports default e por namespace, reexports e resolução de pacotes externos
 - [ ] Visibilidade pública e privada
 - [ ] Inferência local de tipos sem enfraquecer a segurança
 - [ ] Conversões numéricas explícitas e política definida para overflow

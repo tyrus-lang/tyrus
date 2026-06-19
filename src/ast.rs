@@ -217,5 +217,19 @@ pub enum Item {
 /// The root of the AST — represents one .rsts file.
 #[derive(Debug, Clone)]
 pub struct Program {
+    pub imports: Vec<ImportDecl>,
+    pub exports: Vec<String>,
     pub items: Vec<Item>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportDecl {
+    pub source: String,
+    pub specifiers: Vec<ImportSpecifier>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportSpecifier {
+    pub imported: String,
+    pub local: String,
 }

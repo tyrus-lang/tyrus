@@ -109,13 +109,77 @@ impl Parser {
 
     pub fn parse_program(&mut self) -> Result<Program, String> {
         let mut items = vec![];
+        let mut imports = vec![];
+        let mut exports = vec![];
 
         while self.peek().is_some() {
+            if matches!(self.peek(), Some(Token::Import)) {
+                imports.push(self.parse_import()?);
+                continue;
+            }
+            let exported = if matches!(self.peek(), Some(Token::Export)) {
+                self.advance();
+                true
+            } else {
+                false
+            };
             let item = self.parse_item()?;
+            if exported {
+                let name = match &item {
+                    Item::FnDecl { name, .. } | Item::Stmt(Stmt::VarDecl { name, .. }) => {
+                        name.clone()
+                    }
+                    _ => {
+                        return Err(
+                            "`export` must be followed by a top-level declaration".to_string()
+                        )
+                    }
+                };
+                exports.push(name);
+            }
             items.push(item);
         }
 
-        Ok(Program { items })
+        Ok(Program {
+            imports,
+            exports,
+            items,
+        })
+    }
+
+    fn parse_import(&mut self) -> Result<ImportDecl, String> {
+        self.expect(&Token::Import)?;
+        self.expect(&Token::LBrace)?;
+        let mut specifiers = Vec::new();
+        while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            let imported = match self.advance() {
+                Some(Token::Ident(name)) => name.clone(),
+                other => return Err(format!("Expected imported name, found {:?}", other)),
+            };
+            let local = if matches!(self.peek(), Some(Token::As)) {
+                self.advance();
+                match self.advance() {
+                    Some(Token::Ident(name)) => name.clone(),
+                    other => return Err(format!("Expected import alias, found {:?}", other)),
+                }
+            } else {
+                imported.clone()
+            };
+            specifiers.push(ImportSpecifier { imported, local });
+            if matches!(self.peek(), Some(Token::Comma)) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        self.expect(&Token::RBrace)?;
+        self.expect(&Token::From)?;
+        let source = match self.advance() {
+            Some(Token::StringLit(source)) => source.clone(),
+            other => return Err(format!("Expected module string, found {:?}", other)),
+        };
+        self.skip_semicolon();
+        Ok(ImportDecl { source, specifiers })
     }
 
     fn parse_item(&mut self) -> Result<Item, String> {
@@ -874,5 +938,21 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn parses_named_imports_aliases_and_exports() {
+        let program = parse(
+            r#"
+                import { add as sum, factor } from "./math";
+                export const answer: i32 = sum(factor, 22);
+            "#,
+        );
+        assert_eq!(program.imports.len(), 1);
+        assert_eq!(program.imports[0].source, "./math");
+        assert_eq!(program.imports[0].specifiers[0].imported, "add");
+        assert_eq!(program.imports[0].specifiers[0].local, "sum");
+        assert_eq!(program.imports[0].specifiers[1].local, "factor");
+        assert_eq!(program.exports, vec!["answer"]);
     }
 }

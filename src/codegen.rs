@@ -150,17 +150,23 @@ impl<'ctx> Codegen<'ctx> {
     // ── Entry point ───────────────────────────────────────────────────────────
 
     pub fn compile(mut self, program: &Program, output: &str) -> Result<(), String> {
-        // Forward-declare all top-level functions so they can be called before
-        // their definition is emitted (mutual recursion, etc.).
+        // Forward-declare functions and module-level storage so references do
+        // not depend on declaration order.
         for item in &program.items {
-            if let Item::FnDecl {
-                name,
-                params,
-                ret_type,
-                ..
-            } = item
-            {
-                self.forward_declare_fn(name, params, ret_type);
+            match item {
+                Item::FnDecl {
+                    name,
+                    params,
+                    ret_type,
+                    ..
+                } => self.forward_declare_fn(name, params, ret_type),
+                Item::Stmt(Stmt::VarDecl { name, ty, .. }) => {
+                    let llvm_type = self.llvm_type(ty);
+                    let global = self.module.add_global(llvm_type, None, name);
+                    global.set_initializer(&llvm_type.const_zero());
+                    self.store_var(name, global.as_pointer_value(), ty.clone());
+                }
+                _ => {}
             }
         }
 
@@ -212,8 +218,20 @@ impl<'ctx> Codegen<'ctx> {
                     .get(name)
                     .ok_or_else(|| format!("internal: function `{name}` not forward-declared"))?;
 
-                let entry = self.context.append_basic_block(fn_val, "entry");
-                self.builder.position_at_end(entry);
+                if name == "main" {
+                    if let Some(block) = fn_val.get_last_basic_block() {
+                        if block.get_terminator().is_some() {
+                            return Err("error: `main` was terminated before its body".to_string());
+                        }
+                        self.builder.position_at_end(block);
+                    } else {
+                        let entry = self.context.append_basic_block(fn_val, "entry");
+                        self.builder.position_at_end(entry);
+                    }
+                } else {
+                    let entry = self.context.append_basic_block(fn_val, "entry");
+                    self.builder.position_at_end(entry);
+                }
 
                 self.push_scope();
 
@@ -249,6 +267,7 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
 
+            Item::Stmt(stmt @ Stmt::VarDecl { .. }) => self.ensure_main_and_emit_global_var(stmt),
             Item::Stmt(stmt) => {
                 // Top-level statements are emitted inside a synthetic `main` if
                 // one doesn't already exist.
@@ -258,6 +277,12 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn ensure_main_and_emit(&mut self, stmt: &Stmt) -> Result<(), String> {
+        let main_fn = self.ensure_main_block()?;
+        self.emit_stmt(stmt, main_fn)?;
+        Ok(())
+    }
+
+    fn ensure_main_block(&mut self) -> Result<FunctionValue<'ctx>, String> {
         let main_fn = if let Some(f) = self.module.get_function("main") {
             let current_function = self
                 .builder
@@ -266,7 +291,7 @@ impl<'ctx> Codegen<'ctx> {
             if current_function != Some(f) {
                 let block = f
                     .get_last_basic_block()
-                    .ok_or("internal: main function has no basic block")?;
+                    .unwrap_or_else(|| self.context.append_basic_block(f, "entry"));
                 if block.get_terminator().is_some() {
                     return Err(
                         "error: top-level statements cannot appear after an explicit `main`"
@@ -283,8 +308,22 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.position_at_end(entry);
             f
         };
+        Ok(main_fn)
+    }
 
-        self.emit_stmt(stmt, main_fn)?;
+    fn ensure_main_and_emit_global_var(&mut self, stmt: &Stmt) -> Result<(), String> {
+        let Stmt::VarDecl { name, value, .. } = stmt else {
+            unreachable!()
+        };
+        self.ensure_main_block()?;
+        let global = self
+            .module
+            .get_global(name)
+            .ok_or_else(|| format!("internal: global `{name}` was not forward-declared"))?;
+        let value = self.emit_expr(value)?;
+        self.builder
+            .build_store(global.as_pointer_value(), value)
+            .unwrap();
         Ok(())
     }
 
@@ -514,6 +553,11 @@ impl<'ctx> Codegen<'ctx> {
             Expr::Unwrap(inner) => self.emit_expr(inner),
 
             Expr::FnCall { callee, args } => {
+                match callee.as_str() {
+                    "__rsts_fs_readFileSync" => return self.emit_read_file_sync(args),
+                    "__rsts_fs_writeFileSync" => return self.emit_write_file_sync(args),
+                    _ => {}
+                }
                 let compiled_args: Vec<_> = args
                     .iter()
                     .map(|a| self.emit_expr(a).map(|v| v.into()))
@@ -1079,8 +1123,6 @@ impl<'ctx> Codegen<'ctx> {
                 ("console", "log") | ("console", "error") | ("console", "warn") => {
                     return self.emit_console_log(args, obj_name, method);
                 }
-                ("fs", "readFileSync") => return self.emit_read_file_sync(args),
-                ("fs", "writeFileSync") => return self.emit_write_file_sync(args),
                 _ => {}
             }
         }
@@ -1511,8 +1553,8 @@ mod tests {
     #[test]
     fn emits_native_file_operations_for_node_compatible_fs_methods() {
         let source = r#"
-            fs.writeFileSync("message.txt", "hello", "utf8");
-            const message: string = fs.readFileSync("message.txt", "utf8");
+            __rsts_fs_writeFileSync("message.txt", "hello", "utf8");
+            const message: string = __rsts_fs_readFileSync("message.txt", "utf8");
             console.log(message);
         "#;
         let tokens = Token::lexer(source).filter_map(Result::ok).collect();

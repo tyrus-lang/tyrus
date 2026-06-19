@@ -2,17 +2,16 @@ mod ast;
 mod borrow_checker;
 mod codegen;
 mod lexer;
+mod module_loader;
 mod parser;
 mod project;
 
-use logos::Logos;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
 
 use borrow_checker::BorrowChecker;
-use lexer::Token;
 
 // ── CLI ───────────────────────────────────────────────────────────────────────
 
@@ -171,23 +170,13 @@ fn cmd_build(dir: &Path, release: bool) -> PathBuf {
         project_name, config.project.version
     );
 
-    // 2. Read source
-    let source = fs::read_to_string(&entry).unwrap_or_else(|e| {
-        eprintln!("error: could not read `{}`: {e}", entry.display());
+    // 2. Resolve, parse and bundle the entry point and all of its modules.
+    let program = module_loader::load_program(&entry).unwrap_or_else(|e| {
+        eprintln!("{e}");
         process::exit(1);
     });
 
-    // 3. Lex
-    let tokens: Vec<Token> = Token::lexer(&source).filter_map(|r| r.ok()).collect();
-
-    // 4. Parse
-    let mut p = parser::Parser::new(tokens);
-    let program = p.parse_program().unwrap_or_else(|e| {
-        eprintln!("error[parse]: {e}");
-        process::exit(1);
-    });
-
-    // 5. Borrow check
+    // 3. Borrow check
     let mut checker = BorrowChecker::new();
     let errors = checker.check_program(&program);
 
@@ -204,7 +193,7 @@ fn cmd_build(dir: &Path, release: bool) -> PathBuf {
         process::exit(1);
     }
 
-    // 6. Codegen → LLVM IR
+    // 4. Codegen → LLVM IR
     let target_dir = dir.join("target");
     fs::create_dir_all(&target_dir).unwrap();
 
@@ -216,7 +205,7 @@ fn cmd_build(dir: &Path, release: bool) -> PathBuf {
         process::exit(1);
     });
 
-    // 7. clang: LLVM IR → native binary
+    // 5. clang: LLVM IR → native binary
     let binary_path = target_dir.join(project_name);
 
     let clang = find_clang();

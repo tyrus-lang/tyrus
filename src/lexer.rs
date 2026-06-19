@@ -26,6 +26,18 @@ pub enum Token {
     #[token("for")]
     For,
 
+    #[token("import")]
+    Import,
+
+    #[token("export")]
+    Export,
+
+    #[token("from")]
+    From,
+
+    #[token("as")]
+    As,
+
     #[token("null")]
     Null,
 

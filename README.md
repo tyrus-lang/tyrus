@@ -306,13 +306,39 @@ All accept `string`, `i32`, `i64`, `f32`, `f64`, or `bool`.
 Synchronous UTF-8 file operations use the same method names as Node.js:
 
 ```typescript
-fs.writeFileSync("message.txt", "hello from rsts");
-const message: string = fs.readFileSync("message.txt", "utf8");
+import { readFileSync, writeFileSync } from "rsts:fs";
+
+writeFileSync("message.txt", "hello from rsts");
+const message: string = readFileSync("message.txt", "utf8");
 console.log(message);
 ```
 
 `writeFileSync` also accepts `"utf8"` or `"utf-8"` as an optional third
 argument. File errors terminate the program with a non-zero exit status.
+
+### Modules
+
+Local modules use named imports and declaration exports. Relative imports may
+include the `.rsts` extension or omit it:
+
+```typescript
+// math.rsts
+export const add = (left: i32, right: i32): i32 => left + right;
+export const factor: i32 = 2;
+```
+
+```typescript
+// main.rsts
+import { add, factor as multiplier } from "./math";
+
+const result: i32 = add(40, multiplier);
+console.log(result);
+```
+
+Imports are resolved recursively at compile time. Circular imports, duplicate
+names and imports of non-exported symbols are compilation errors. Native
+standard-library modules use the `rsts:` prefix. Default imports, namespace
+imports, reexports and external packages are not supported yet.
 
 ### Control flow
 
@@ -354,7 +380,6 @@ console.log(x);  // ERROR: x is out of scope
 | Feature | Target version |
 |---------|---------------|
 | Arrays / slices | v2 |
-| `import` / `export` (multi-file) | v2 |
 | `interface` / `type` aliases | v2 |
 | Structs | v2 |
 | Explicit lifetimes (`'a`) | v2 |

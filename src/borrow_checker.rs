@@ -200,6 +200,16 @@ impl BorrowChecker {
     // ── Public API ────────────────────────────────────────────────────────────
 
     pub fn check_program(&mut self, program: &Program) -> Vec<String> {
+        // Module-level bindings are visible to every function in the module,
+        // including functions declared before the binding's initializer.
+        for item in &program.items {
+            if let Item::Stmt(Stmt::VarDecl {
+                mutable, name, ty, ..
+            }) = item
+            {
+                self.declare(name, *mutable, ty.clone());
+            }
+        }
         for item in &program.items {
             self.check_item(item);
         }
@@ -410,8 +420,7 @@ impl BorrowChecker {
             | Expr::OptionalMethodCall { object, args, .. } => {
                 // Built-in namespaces are resolved by codegen and are not
                 // variables in the user's lexical scope.
-                if !matches!(object.as_ref(), Expr::Ident(name) if name == "console" || name == "fs")
-                {
+                if !matches!(object.as_ref(), Expr::Ident(name) if name == "console") {
                     self.check_expr_read(object);
                 }
                 for arg in args {
