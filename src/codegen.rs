@@ -16,6 +16,7 @@ use inkwell::IntPredicate;
 ///   - const / let declarations
 ///   - arithmetic and comparison operators
 ///   - console.log / console.error (mapped to puts)
+///   - fs.readFileSync / fs.writeFileSync (mapped to libc file operations)
 ///   - function declarations and calls
 ///   - if / else
 ///   - return
@@ -127,6 +128,24 @@ impl<'ctx> Codegen<'ctx> {
         self.module.add_function("printf", printf_ty, None)
     }
 
+    fn declare_libc_fn(
+        &self,
+        name: &str,
+        params: &[BasicTypeEnum<'ctx>],
+        return_type: Option<BasicTypeEnum<'ctx>>,
+    ) -> FunctionValue<'ctx> {
+        if let Some(function) = self.module.get_function(name) {
+            return function;
+        }
+
+        let params: Vec<_> = params.iter().map(|ty| (*ty).into()).collect();
+        let function_type = match return_type {
+            Some(ty) => ty.fn_type(&params, false),
+            None => self.context.void_type().fn_type(&params, false),
+        };
+        self.module.add_function(name, function_type, None)
+    }
+
     // ── Entry point ───────────────────────────────────────────────────────────
 
     pub fn compile(mut self, program: &Program, output: &str) -> Result<(), String> {
@@ -147,6 +166,8 @@ impl<'ctx> Codegen<'ctx> {
         for item in &program.items {
             self.emit_item(item)?;
         }
+
+        self.finish_main();
 
         self.module
             .verify()
@@ -237,6 +258,22 @@ impl<'ctx> Codegen<'ctx> {
 
     fn ensure_main_and_emit(&mut self, stmt: &Stmt) -> Result<(), String> {
         let main_fn = if let Some(f) = self.module.get_function("main") {
+            let current_function = self
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent());
+            if current_function != Some(f) {
+                let block = f
+                    .get_last_basic_block()
+                    .ok_or("internal: main function has no basic block")?;
+                if block.get_terminator().is_some() {
+                    return Err(
+                        "error: top-level statements cannot appear after an explicit `main`"
+                            .to_string(),
+                    );
+                }
+                self.builder.position_at_end(block);
+            }
             f
         } else {
             let main_type = self.context.i32_type().fn_type(&[], false);
@@ -247,15 +284,22 @@ impl<'ctx> Codegen<'ctx> {
         };
 
         self.emit_stmt(stmt, main_fn)?;
+        Ok(())
+    }
 
-        // Ensure main has a terminator
-        if !self.current_block_terminated() {
+    fn finish_main(&self) {
+        let Some(main) = self.module.get_function("main") else {
+            return;
+        };
+        let Some(last_block) = main.get_last_basic_block() else {
+            return;
+        };
+        if last_block.get_terminator().is_none() {
+            self.builder.position_at_end(last_block);
             self.builder
-                .build_return(Some(&self.context.i32_type().const_int(0, false)))
+                .build_return(Some(&self.context.i32_type().const_zero()))
                 .unwrap();
         }
-
-        Ok(())
     }
 
     // ── Statements ────────────────────────────────────────────────────────────
@@ -832,6 +876,8 @@ impl<'ctx> Codegen<'ctx> {
                 ("console", "log") | ("console", "error") | ("console", "warn") => {
                     return self.emit_console_log(args, obj_name, method);
                 }
+                ("fs", "readFileSync") => return self.emit_read_file_sync(args),
+                ("fs", "writeFileSync") => return self.emit_write_file_sync(args),
                 _ => {}
             }
         }
@@ -887,6 +933,273 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         Ok(self.context.i32_type().const_int(0, false).into())
+    }
+
+    fn emit_read_file_sync(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
+        if args.len() != 2 {
+            return Err(format!(
+                "error: `fs.readFileSync` expects 2 arguments (path, encoding), found {}",
+                args.len()
+            ));
+        }
+        match &args[1] {
+            Expr::StrLit(encoding) if encoding == "utf8" || encoding == "utf-8" => {}
+            Expr::StrLit(encoding) => {
+                return Err(format!(
+                    "error: unsupported encoding `{encoding}`; use `utf8` or `utf-8`"
+                ));
+            }
+            _ => return Err("error: file encoding must be a string literal".to_string()),
+        }
+
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let i64_type = self.context.i64_type();
+        let path_value = self.emit_expr(&args[0])?;
+        if !path_value.is_pointer_value() {
+            return Err("error: `fs.readFileSync` path must be a string".to_string());
+        }
+        let path = path_value.into_pointer_value();
+        let mode = self
+            .builder
+            .build_global_string_ptr("rb", "file_mode")
+            .unwrap();
+        let fopen = self.declare_libc_fn(
+            "fopen",
+            &[ptr_type.into(), ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        let file = self
+            .builder
+            .build_call(
+                fopen,
+                &[path.into(), mode.as_pointer_value().into()],
+                "file",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.emit_abort_if_null(file, path, "file.open")?;
+
+        let fseek = self.declare_libc_fn(
+            "fseek",
+            &[ptr_type.into(), i64_type.into(), i32_type.into()],
+            Some(i32_type.into()),
+        );
+        self.builder
+            .build_call(
+                fseek,
+                &[
+                    file.into(),
+                    i64_type.const_zero().into(),
+                    i32_type.const_int(2, false).into(),
+                ],
+                "",
+            )
+            .unwrap();
+
+        let ftell = self.declare_libc_fn("ftell", &[ptr_type.into()], Some(i64_type.into()));
+        let size = self
+            .builder
+            .build_call(ftell, &[file.into()], "file_size")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+
+        let rewind = self.declare_libc_fn("rewind", &[ptr_type.into()], None);
+        self.builder.build_call(rewind, &[file.into()], "").unwrap();
+
+        let calloc = self.declare_libc_fn(
+            "calloc",
+            &[i64_type.into(), i64_type.into()],
+            Some(ptr_type.into()),
+        );
+        let allocation_size = self
+            .builder
+            .build_int_add(size, i64_type.const_int(1, false), "allocation_size")
+            .unwrap();
+        let buffer = self
+            .builder
+            .build_call(
+                calloc,
+                &[allocation_size.into(), i64_type.const_int(1, false).into()],
+                "file_content",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.emit_abort_if_null(buffer, path, "file.allocate")?;
+
+        let fread = self.declare_libc_fn(
+            "fread",
+            &[
+                ptr_type.into(),
+                i64_type.into(),
+                i64_type.into(),
+                ptr_type.into(),
+            ],
+            Some(i64_type.into()),
+        );
+        self.builder
+            .build_call(
+                fread,
+                &[
+                    buffer.into(),
+                    i64_type.const_int(1, false).into(),
+                    size.into(),
+                    file.into(),
+                ],
+                "",
+            )
+            .unwrap();
+        self.emit_close_file(file);
+
+        Ok(buffer.into())
+    }
+
+    fn emit_write_file_sync(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
+        if !(2..=3).contains(&args.len()) {
+            return Err(format!(
+                "error: `fs.writeFileSync` expects 2 or 3 arguments (path, data, encoding), found {}",
+                args.len()
+            ));
+        }
+        if let Some(encoding) = args.get(2) {
+            match encoding {
+                Expr::StrLit(encoding) if encoding == "utf8" || encoding == "utf-8" => {}
+                Expr::StrLit(encoding) => {
+                    return Err(format!(
+                        "error: unsupported encoding `{encoding}`; use `utf8` or `utf-8`"
+                    ));
+                }
+                _ => return Err("error: file encoding must be a string literal".to_string()),
+            }
+        }
+
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let path_value = self.emit_expr(&args[0])?;
+        if !path_value.is_pointer_value() {
+            return Err("error: `fs.writeFileSync` path must be a string".to_string());
+        }
+        let path = path_value.into_pointer_value();
+        let data_value = self.emit_expr(&args[1])?;
+        if !data_value.is_pointer_value() {
+            return Err("error: `fs.writeFileSync` data must be a string".to_string());
+        }
+        let data = data_value.into_pointer_value();
+        let mode = self
+            .builder
+            .build_global_string_ptr("wb", "file_mode")
+            .unwrap();
+        let fopen = self.declare_libc_fn(
+            "fopen",
+            &[ptr_type.into(), ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        let file = self
+            .builder
+            .build_call(
+                fopen,
+                &[path.into(), mode.as_pointer_value().into()],
+                "file",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.emit_abort_if_null(file, path, "file.open")?;
+
+        let strlen = self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
+        let size = self
+            .builder
+            .build_call(strlen, &[data.into()], "data_size")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap();
+        let fwrite = self.declare_libc_fn(
+            "fwrite",
+            &[
+                ptr_type.into(),
+                i64_type.into(),
+                i64_type.into(),
+                ptr_type.into(),
+            ],
+            Some(i64_type.into()),
+        );
+        self.builder
+            .build_call(
+                fwrite,
+                &[
+                    data.into(),
+                    i64_type.const_int(1, false).into(),
+                    size.into(),
+                    file.into(),
+                ],
+                "",
+            )
+            .unwrap();
+        self.emit_close_file(file);
+
+        Ok(self.context.i32_type().const_zero().into())
+    }
+
+    fn emit_close_file(&self, file: PointerValue<'ctx>) {
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let fclose = self.declare_libc_fn(
+            "fclose",
+            &[ptr_type.into()],
+            Some(self.context.i32_type().into()),
+        );
+        self.builder.build_call(fclose, &[file.into()], "").unwrap();
+    }
+
+    fn emit_abort_if_null(
+        &self,
+        pointer: PointerValue<'ctx>,
+        path: PointerValue<'ctx>,
+        block_name: &str,
+    ) -> Result<(), String> {
+        let current_function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: file operation outside function")?;
+        let error_block = self
+            .context
+            .append_basic_block(current_function, &format!("{block_name}.error"));
+        let continue_block = self
+            .context
+            .append_basic_block(current_function, &format!("{block_name}.ok"));
+        let is_null = self.builder.build_is_null(pointer, "is_null").unwrap();
+        self.builder
+            .build_conditional_branch(is_null, error_block, continue_block)
+            .unwrap();
+
+        self.builder.position_at_end(error_block);
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let perror = self.declare_libc_fn("perror", &[ptr_type.into()], None);
+        self.builder.build_call(perror, &[path.into()], "").unwrap();
+        let exit = self.declare_libc_fn("exit", &[self.context.i32_type().into()], None);
+        self.builder
+            .build_call(
+                exit,
+                &[self.context.i32_type().const_int(1, false).into()],
+                "",
+            )
+            .unwrap();
+        self.builder.build_unreachable().unwrap();
+
+        self.builder.position_at_end(continue_block);
+        Ok(())
     }
 
     // ── If / else ─────────────────────────────────────────────────────────────
@@ -989,6 +1302,29 @@ mod tests {
         let ir = std::fs::read_to_string(&ir_path).unwrap();
         assert!(ir.contains("__rsts_arrow_0"));
         assert!(ir.contains("call i32 %"));
+        std::fs::remove_file(ir_path).unwrap();
+    }
+
+    #[test]
+    fn emits_native_file_operations_for_node_compatible_fs_methods() {
+        let source = r#"
+            fs.writeFileSync("message.txt", "hello", "utf8");
+            const message: string = fs.readFileSync("message.txt", "utf8");
+            console.log(message);
+        "#;
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let mut checker = BorrowChecker::new();
+        assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+        let output = std::env::temp_dir().join(format!("rsts-fs-test-{}", std::process::id()));
+        compile(&program, "fs_test", output.to_str().unwrap()).unwrap();
+        let ir_path = output.with_extension("ll");
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
+        assert!(ir.contains("@fopen"));
+        assert!(ir.contains("@fwrite"));
+        assert!(ir.contains("@fread"));
+        assert!(ir.contains("@fclose"));
         std::fs::remove_file(ir_path).unwrap();
     }
 }

@@ -25,6 +25,7 @@ JavaScript executado em navegadores.
 - [x] Geração de LLVM IR e binários nativos
 - [x] Perfis debug (`-O0`) e release (`-O3`) com `--release`
 - [x] `console.log` e `console.error` básicos
+- [x] Leitura e escrita síncrona de arquivos com `fs.readFileSync` e `fs.writeFileSync`
 
 ## Próximos fundamentos da linguagem
 
@@ -52,7 +53,7 @@ JavaScript executado em navegadores.
 - [ ] Sistema de pacotes, resolução de dependências e lockfile
 - [ ] Test runner, formatter, linter e gerador de documentação
 - [ ] Argumentos de linha de comando e variáveis de ambiente
-- [ ] Arquivos, diretórios, processos e sinais
+- [ ] Diretórios, processos e sinais
 - [ ] TCP, UDP, DNS, HTTP e TLS
 - [ ] Runtime assíncrono com `async` / `await`, timers e cancelamento
 - [ ] Concorrência segura com threads, canais e tipos `Send` / `Sync`

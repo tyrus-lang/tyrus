@@ -301,6 +301,19 @@ console.warn("message");    // stderr
 
 All accept `string`, `i32`, `i64`, `f32`, `f64`, or `bool`.
 
+### `fs` methods
+
+Synchronous UTF-8 file operations use the same method names as Node.js:
+
+```typescript
+fs.writeFileSync("message.txt", "hello from rsts");
+const message: string = fs.readFileSync("message.txt", "utf8");
+console.log(message);
+```
+
+`writeFileSync` also accepts `"utf8"` or `"utf-8"` as an optional third
+argument. File errors terminate the program with a non-zero exit status.
+
 ### Control flow
 
 ```typescript

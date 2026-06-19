@@ -410,7 +410,8 @@ impl BorrowChecker {
             | Expr::OptionalMethodCall { object, args, .. } => {
                 // Built-in namespaces are resolved by codegen and are not
                 // variables in the user's lexical scope.
-                if !matches!(object.as_ref(), Expr::Ident(name) if name == "console") {
+                if !matches!(object.as_ref(), Expr::Ident(name) if name == "console" || name == "fs")
+                {
                     self.check_expr_read(object);
                 }
                 for arg in args {
