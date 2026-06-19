@@ -81,7 +81,7 @@ source.rsts
 
 **Lexer** (`src/lexer.rs`) — powered by [logos](https://github.com/maciejhirsz/logos). Tokenizes the source into typed tokens. Keywords (`const`, `let`, `if`, `return`, etc.) are matched before the generic `Ident` rule. Whitespace and comments are skipped.
 
-**Parser** (`src/parser.rs`) — recursive descent parser. Produces a typed AST defined in `src/ast.rs`. Operator precedence (lowest to highest): `??` → `||` → `&&` → `===`/`!==` → `>`/`<`/`>=`/`<=` → `+`/`-` → `*`/`/` → unary → postfix.
+**Parser** (`src/parser.rs`) — recursive descent parser. Produces a typed AST defined in `src/ast.rs`. Operator precedence (lowest to highest): `??` → `||` → `&&` → `===`/`!==` → `>`/`<`/`>=`/`<=` → `+`/`-` → `*`/`/`/`%` → `**` → unary → postfix.
 
 **Borrow Checker** (`src/borrow_checker.rs`) — walks the AST and enforces:
 - Each value has exactly one owner
@@ -284,10 +284,10 @@ const increment = (mut n: i32): i32 => {
 
 | Category | Operators |
 |----------|-----------|
-| Arithmetic | `+` `-` `*` `/` |
+| Arithmetic | `+` `-` `*` `/` `%` `**` |
 | Comparison | `>` `<` `>=` `<=` `===` `!==` |
 | Logical | `&&` `\|\|` `!` |
-| Assignment | `=` `+=` `-=` `*=` `/=` |
+| Assignment | `=` `+=` `-=` `*=` `/=` `%=` `**=` |
 | Null safety | `??` `?.` `!` (postfix unwrap) |
 | Borrow | `&` `&mut` |
 

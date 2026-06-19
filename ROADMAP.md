@@ -12,7 +12,11 @@ JavaScript executado em navegadores.
 - [x] Tipos `i32`, `i64`, `f32`, `f64`, `bool`, `string` e `void`
 - [x] Variáveis imutáveis com `const` e mutáveis com `let`
 - [x] Anotações de tipo obrigatórias
-- [x] Operadores aritméticos, relacionais, lógicos e de atribuição composta
+- [x] Operadores aritméticos `+`, `-`, `*`, `/`, `%`, `**`
+- [x] Operadores relacionais `>`, `<`, `>=`, `<=`, `===`, `!==`
+- [x] Operadores lógicos `&&`, `||`, `!`
+- [x] Operadores de atribuição composta `+=`, `-=`, `*=`, `/=`, `%=`, `**=`
+- [ ] Operadores de atribuição lógica `&&=`, `||=`, `??=`
 - [x] Funções com parâmetros e retorno tipados
 - [x] Condicionais `if` / `else`
 - [x] Laços `while`
@@ -41,6 +45,7 @@ JavaScript executado em navegadores.
 - [ ] Generics, traits e bounds
 - [ ] Closures com captura de ambiente
 - [ ] Módulos e `import` / `export`
+- [ ] Módulos nativos com prefixo `rsts:`, começando por `import { readFileSync, writeFileSync } from "rsts:fs"`, substituindo o namespace global `fs`
 - [ ] Visibilidade pública e privada
 - [ ] Inferência local de tipos sem enfraquecer a segurança
 - [ ] Conversões numéricas explícitas e política definida para overflow

@@ -71,6 +71,8 @@ pub enum BinOp {
     Sub,
     Mul,
     Div,
+    Mod,
+    Pow,
     Eq,  // ===
     Neq, // !==
     Gt,
@@ -193,6 +195,8 @@ pub enum AssignOp {
     SubAssign,
     MulAssign,
     DivAssign,
+    ModAssign,
+    PowAssign,
 }
 
 /// Top-level items in a .rsts file.

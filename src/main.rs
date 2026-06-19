@@ -227,6 +227,7 @@ fn cmd_build(dir: &Path, release: bool) -> PathBuf {
     } else {
         clang_command.arg("-O0");
     }
+    clang_command.arg("-lm");
     let binary_arg = binary_path.to_string_lossy().to_string();
     let status = clang_command
         .args(["-o", &binary_arg])

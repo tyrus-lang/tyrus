@@ -294,6 +294,14 @@ impl Parser {
                         self.advance();
                         Some(AssignOp::DivAssign)
                     }
+                    Some(Token::PercentEq) => {
+                        self.advance();
+                        Some(AssignOp::ModAssign)
+                    }
+                    Some(Token::PowerEq) => {
+                        self.advance();
+                        Some(AssignOp::PowAssign)
+                    }
                     _ => None,
                 };
 
@@ -438,16 +446,17 @@ impl Parser {
     }
 
     fn parse_multiplication(&mut self) -> Result<Expr, String> {
-        let mut left = self.parse_unary()?;
+        let mut left = self.parse_power()?;
 
         loop {
             let op = match self.peek() {
                 Some(Token::Star) => BinOp::Mul,
                 Some(Token::Slash) => BinOp::Div,
+                Some(Token::Percent) => BinOp::Mod,
                 _ => break,
             };
             self.advance();
-            let right = self.parse_unary()?;
+            let right = self.parse_power()?;
             left = Expr::BinOp {
                 op,
                 left: Box::new(left),
@@ -455,6 +464,22 @@ impl Parser {
             };
         }
 
+        Ok(left)
+    }
+
+    /// Exponentiation has higher precedence than multiplication and is
+    /// right-associative: `2 ** 3 ** 2` means `2 ** (3 ** 2)`.
+    fn parse_power(&mut self) -> Result<Expr, String> {
+        let left = self.parse_unary()?;
+        if matches!(self.peek(), Some(Token::Power)) {
+            self.advance();
+            let right = self.parse_power()?;
+            return Ok(Expr::BinOp {
+                op: BinOp::Pow,
+                left: Box::new(left),
+                right: Box::new(right),
+            });
+        }
         Ok(left)
     }
 
@@ -797,5 +822,57 @@ mod tests {
         };
         assert!(matches!(ty, Type::Function { .. }));
         assert!(matches!(value, Expr::ArrowFn { .. }));
+    }
+
+    #[test]
+    fn parses_modulo_and_right_associative_exponentiation() {
+        let program = parse("const value: i32 = 10 % 4 * 2 ** 3 ** 2;");
+        let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[0] else {
+            panic!("expected variable declaration");
+        };
+        let Expr::BinOp {
+            op: BinOp::Mul,
+            left,
+            right,
+        } = value
+        else {
+            panic!("expected multiplication at the root");
+        };
+        assert!(matches!(left.as_ref(), Expr::BinOp { op: BinOp::Mod, .. }));
+        let Expr::BinOp {
+            op: BinOp::Pow,
+            right: nested_power,
+            ..
+        } = right.as_ref()
+        else {
+            panic!("expected exponentiation");
+        };
+        assert!(matches!(
+            nested_power.as_ref(),
+            Expr::BinOp { op: BinOp::Pow, .. }
+        ));
+    }
+
+    #[test]
+    fn parses_modulo_and_power_assignments() {
+        let program =
+            parse("const main = (): void => { let value: i32 = 10; value %= 4; value **= 3; };");
+        let Item::FnDecl { body, .. } = &program.items[0] else {
+            panic!("expected function declaration");
+        };
+        assert!(matches!(
+            body[1],
+            Stmt::Assign {
+                op: AssignOp::ModAssign,
+                ..
+            }
+        ));
+        assert!(matches!(
+            body[2],
+            Stmt::Assign {
+                op: AssignOp::PowAssign,
+                ..
+            }
+        ));
     }
 }

@@ -99,6 +99,15 @@ pub enum Token {
     #[token("/=")]
     SlashEq,
 
+    #[token("%=")]
+    PercentEq,
+
+    #[token("**=")]
+    PowerEq,
+
+    #[token("**")]
+    Power,
+
     #[token("+")]
     Plus,
 
@@ -110,6 +119,9 @@ pub enum Token {
 
     #[token("/")]
     Slash,
+
+    #[token("%")]
+    Percent,
 
     #[token(">=")]
     Gte,

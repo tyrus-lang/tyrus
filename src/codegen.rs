@@ -1,9 +1,10 @@
 use crate::ast::*;
 use inkwell::builder::Builder;
 use inkwell::context::Context;
+use inkwell::intrinsics::Intrinsic;
 use inkwell::module::Module;
 use inkwell::targets::TargetMachine;
-use inkwell::types::{BasicType, BasicTypeEnum, FunctionType};
+use inkwell::types::{BasicType, BasicTypeEnum, FunctionType, IntType};
 use inkwell::values::{BasicValueEnum, FunctionValue, PointerValue};
 use inkwell::IntPredicate;
 /// Code generation: AST → LLVM IR
@@ -334,6 +335,12 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     AssignOp::DivAssign => {
                         self.emit_binop(&BinOp::Div, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::ModAssign => {
+                        self.emit_binop(&BinOp::Mod, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::PowAssign => {
+                        self.emit_binop(&BinOp::Pow, &Expr::Ident(name.clone()), value)?
                     }
                 };
                 self.builder.build_store(ptr, val).unwrap();
@@ -723,6 +730,74 @@ impl<'ctx> Codegen<'ctx> {
                         .into())
                 }
             }
+            BinOp::Mod => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    if lv.into_int_value().get_type() != rv.into_int_value().get_type() {
+                        return Err(
+                            "error: `%` requires operands of the same numeric type".to_string()
+                        );
+                    }
+                    Ok(self
+                        .builder
+                        .build_int_signed_rem(lv.into_int_value(), rv.into_int_value(), "remainder")
+                        .unwrap()
+                        .into())
+                } else if lv.is_float_value() && rv.is_float_value() {
+                    if lv.into_float_value().get_type() != rv.into_float_value().get_type() {
+                        return Err(
+                            "error: `%` requires operands of the same numeric type".to_string()
+                        );
+                    }
+                    Ok(self
+                        .builder
+                        .build_float_rem(lv.into_float_value(), rv.into_float_value(), "fremainder")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `%` requires operands of the same numeric type".to_string())
+                }
+            }
+            BinOp::Pow => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    let left = lv.into_int_value();
+                    let right = rv.into_int_value();
+                    if left.get_type() != right.get_type() {
+                        return Err(
+                            "error: `**` requires operands of the same numeric type".to_string()
+                        );
+                    }
+                    let pow = self.declare_int_pow(left.get_type());
+                    Ok(self
+                        .builder
+                        .build_call(pow, &[left.into(), right.into()], "power")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                } else if lv.is_float_value() && rv.is_float_value() {
+                    let left = lv.into_float_value();
+                    let right = rv.into_float_value();
+                    if left.get_type() != right.get_type() {
+                        return Err(
+                            "error: `**` requires operands of the same numeric type".to_string()
+                        );
+                    }
+                    let pow = Intrinsic::find("llvm.pow")
+                        .and_then(|intrinsic| {
+                            intrinsic.get_declaration(&self.module, &[left.get_type().into()])
+                        })
+                        .ok_or("internal: LLVM `pow` intrinsic is unavailable")?;
+                    Ok(self
+                        .builder
+                        .build_call(pow, &[left.into(), right.into()], "power")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                } else {
+                    Err("error: `**` requires operands of the same numeric type".to_string())
+                }
+            }
             BinOp::Eq => {
                 if lv.is_int_value() {
                     Ok(self
@@ -860,6 +935,134 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(result)
             }
         }
+    }
+
+    fn declare_int_pow(&mut self, int_type: IntType<'ctx>) -> FunctionValue<'ctx> {
+        let name = format!("__rsts_pow_i{}", int_type.get_bit_width());
+        if let Some(function) = self.module.get_function(&name) {
+            return function;
+        }
+
+        let outer_block = self.builder.get_insert_block();
+        let function_type = int_type.fn_type(&[int_type.into(), int_type.into()], false);
+        let function = self.module.add_function(&name, function_type, None);
+        let entry = self.context.append_basic_block(function, "entry");
+        let invalid = self
+            .context
+            .append_basic_block(function, "invalid_exponent");
+        let init = self.context.append_basic_block(function, "init");
+        let condition = self.context.append_basic_block(function, "condition");
+        let body = self.context.append_basic_block(function, "body");
+        let done = self.context.append_basic_block(function, "done");
+        let zero = int_type.const_zero();
+        let one = int_type.const_int(1, false);
+        let base = function.get_nth_param(0).unwrap().into_int_value();
+        let exponent = function.get_nth_param(1).unwrap().into_int_value();
+
+        self.builder.position_at_end(entry);
+        let is_negative = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, exponent, zero, "is_negative")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(is_negative, invalid, init)
+            .unwrap();
+
+        self.builder.position_at_end(invalid);
+        let message = self
+            .builder
+            .build_global_string_ptr("error: integer exponent must be non-negative", "pow_error")
+            .unwrap();
+        let puts = self.declare_puts();
+        self.builder
+            .build_call(puts, &[message.as_pointer_value().into()], "")
+            .unwrap();
+        let exit = self.declare_libc_fn("exit", &[self.context.i32_type().into()], None);
+        self.builder
+            .build_call(
+                exit,
+                &[self.context.i32_type().const_int(1, false).into()],
+                "",
+            )
+            .unwrap();
+        self.builder.build_unreachable().unwrap();
+
+        self.builder.position_at_end(init);
+        let result_slot = self.builder.build_alloca(int_type, "result").unwrap();
+        let base_slot = self.builder.build_alloca(int_type, "base").unwrap();
+        let exponent_slot = self.builder.build_alloca(int_type, "exponent").unwrap();
+        self.builder.build_store(result_slot, one).unwrap();
+        self.builder.build_store(base_slot, base).unwrap();
+        self.builder.build_store(exponent_slot, exponent).unwrap();
+        self.builder.build_unconditional_branch(condition).unwrap();
+
+        self.builder.position_at_end(condition);
+        let current_exponent = self
+            .builder
+            .build_load(int_type, exponent_slot, "current_exponent")
+            .unwrap()
+            .into_int_value();
+        let has_more = self
+            .builder
+            .build_int_compare(IntPredicate::SGT, current_exponent, zero, "has_more")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(has_more, body, done)
+            .unwrap();
+
+        self.builder.position_at_end(body);
+        let current_result = self
+            .builder
+            .build_load(int_type, result_slot, "current_result")
+            .unwrap()
+            .into_int_value();
+        let current_base = self
+            .builder
+            .build_load(int_type, base_slot, "current_base")
+            .unwrap()
+            .into_int_value();
+        let odd_bit = self
+            .builder
+            .build_and(current_exponent, one, "odd_bit")
+            .unwrap();
+        let is_odd = self
+            .builder
+            .build_int_compare(IntPredicate::NE, odd_bit, zero, "is_odd")
+            .unwrap();
+        let multiplied = self
+            .builder
+            .build_int_mul(current_result, current_base, "multiplied")
+            .unwrap();
+        let next_result = self
+            .builder
+            .build_select(is_odd, multiplied, current_result, "next_result")
+            .unwrap();
+        let next_base = self
+            .builder
+            .build_int_mul(current_base, current_base, "next_base")
+            .unwrap();
+        let next_exponent = self
+            .builder
+            .build_right_shift(current_exponent, one, false, "next_exponent")
+            .unwrap();
+        self.builder.build_store(result_slot, next_result).unwrap();
+        self.builder.build_store(base_slot, next_base).unwrap();
+        self.builder
+            .build_store(exponent_slot, next_exponent)
+            .unwrap();
+        self.builder.build_unconditional_branch(condition).unwrap();
+
+        self.builder.position_at_end(done);
+        let result = self
+            .builder
+            .build_load(int_type, result_slot, "power_result")
+            .unwrap();
+        self.builder.build_return(Some(&result)).unwrap();
+
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        function
     }
 
     // ── Method calls (console.log etc.) ──────────────────────────────────────
@@ -1325,6 +1528,62 @@ mod tests {
         assert!(ir.contains("@fwrite"));
         assert!(ir.contains("@fread"));
         assert!(ir.contains("@fclose"));
+        std::fs::remove_file(ir_path).unwrap();
+    }
+
+    #[test]
+    fn emits_modulo_and_exponentiation_for_integers_and_floats() {
+        let source = r#"
+            const integerModulo = (left: i32, right: i32): i32 => left % right;
+            const integerPower = (base: i32, exponent: i32): i32 => base ** exponent;
+            const floatModulo = (left: f64, right: f64): f64 => left % right;
+            const floatPower = (base: f64, exponent: f64): f64 => base ** exponent;
+        "#;
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let mut checker = BorrowChecker::new();
+        assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+        let output =
+            std::env::temp_dir().join(format!("rsts-operators-test-{}", std::process::id()));
+        compile(&program, "operators_test", output.to_str().unwrap()).unwrap();
+        let ir_path = output.with_extension("ll");
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
+        assert!(ir.contains("srem i32"));
+        assert!(ir.contains("frem double"));
+        assert!(ir.contains("@__rsts_pow_i32"));
+        assert!(ir.contains("@llvm.pow.f64"));
+        std::fs::remove_file(ir_path).unwrap();
+    }
+
+    #[test]
+    fn emits_modulo_and_power_assignments() {
+        let source = r#"
+            const main = (): void => {
+                let value: i32 = 10;
+                value %= 4;
+                value **= 3;
+                console.log(value);
+            };
+        "#;
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let mut checker = BorrowChecker::new();
+        assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+        let output = std::env::temp_dir().join(format!(
+            "rsts-compound-operators-test-{}",
+            std::process::id()
+        ));
+        compile(
+            &program,
+            "compound_operators_test",
+            output.to_str().unwrap(),
+        )
+        .unwrap();
+        let ir_path = output.with_extension("ll");
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
+        assert!(ir.contains("@__rsts_pow_i32"));
         std::fs::remove_file(ir_path).unwrap();
     }
 }
