@@ -1,0 +1,994 @@
+use crate::ast::*;
+use inkwell::builder::Builder;
+use inkwell::context::Context;
+use inkwell::module::Module;
+use inkwell::targets::TargetMachine;
+use inkwell::types::{BasicType, BasicTypeEnum, FunctionType};
+use inkwell::values::{BasicValueEnum, FunctionValue, PointerValue};
+use inkwell::IntPredicate;
+/// Code generation: AST → LLVM IR
+///
+/// This module walks the typed, borrow-checked AST and emits LLVM IR using
+/// the `inkwell` safe wrapper around the LLVM C API.
+///
+/// v1 scope:
+///   - i32, i64, f32, f64, bool, string (as i8* via puts/printf)
+///   - const / let declarations
+///   - arithmetic and comparison operators
+///   - console.log / console.error (mapped to puts)
+///   - function declarations and calls
+///   - if / else
+///   - return
+///   - null as typed zero/null pointer
+///
+/// Ownership and borrowing are enforced entirely at the borrow-checker phase;
+/// the codegen phase treats borrows as transparent pointers.
+use std::collections::HashMap;
+use std::path::Path;
+
+pub struct Codegen<'ctx> {
+    context: &'ctx Context,
+    module: Module<'ctx>,
+    builder: Builder<'ctx>,
+    /// Variable name → stack slot (alloca)
+    vars: Vec<HashMap<String, (PointerValue<'ctx>, Type)>>,
+    /// Declared functions
+    fns: HashMap<String, FunctionValue<'ctx>>,
+    /// Monotonic suffix for anonymous function symbols.
+    arrow_fn_count: usize,
+}
+
+impl<'ctx> Codegen<'ctx> {
+    pub fn new(context: &'ctx Context, module_name: &str) -> Self {
+        let module = context.create_module(module_name);
+        module.set_triple(&TargetMachine::get_default_triple());
+
+        Self {
+            context,
+            module,
+            builder: context.create_builder(),
+            vars: vec![HashMap::new()],
+            fns: HashMap::new(),
+            arrow_fn_count: 0,
+        }
+    }
+
+    // ── Scope helpers ─────────────────────────────────────────────────────────
+
+    fn push_scope(&mut self) {
+        self.vars.push(HashMap::new());
+    }
+    fn pop_scope(&mut self) {
+        self.vars.pop();
+    }
+
+    fn store_var(&mut self, name: &str, ptr: PointerValue<'ctx>, ty: Type) {
+        if let Some(scope) = self.vars.last_mut() {
+            scope.insert(name.to_string(), (ptr, ty));
+        }
+    }
+
+    fn load_var(&self, name: &str) -> Option<(PointerValue<'ctx>, Type)> {
+        for scope in self.vars.iter().rev() {
+            if let Some(v) = scope.get(name) {
+                return Some(v.clone());
+            }
+        }
+        None
+    }
+
+    // ── LLVM type helpers ─────────────────────────────────────────────────────
+
+    fn llvm_type(&self, ty: &Type) -> BasicTypeEnum<'ctx> {
+        match ty {
+            Type::I32 => self.context.i32_type().into(),
+            Type::I64 => self.context.i64_type().into(),
+            Type::F32 => self.context.f32_type().into(),
+            Type::F64 => self.context.f64_type().into(),
+            Type::Bool => self.context.bool_type().into(),
+            Type::Str
+            | Type::Ref(_)
+            | Type::MutRef(_)
+            | Type::Optional(_)
+            | Type::Function { .. } => self
+                .context
+                .ptr_type(inkwell::AddressSpace::default())
+                .into(),
+            Type::Void => unreachable!("void has no value representation"),
+        }
+    }
+
+    fn llvm_fn_type(&self, params: &[Type], ret_type: &Type) -> FunctionType<'ctx> {
+        let param_types: Vec<_> = params.iter().map(|ty| self.llvm_type(ty).into()).collect();
+
+        match ret_type {
+            Type::Void => self.context.void_type().fn_type(&param_types, false),
+            ty => self.llvm_type(ty).fn_type(&param_types, false),
+        }
+    }
+
+    // ── External function declarations ────────────────────────────────────────
+
+    fn declare_puts(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("puts") {
+            return f;
+        }
+        let i8_ptr = self.context.ptr_type(inkwell::AddressSpace::default());
+        let puts_ty = self.context.i32_type().fn_type(&[i8_ptr.into()], false);
+        self.module.add_function("puts", puts_ty, None)
+    }
+
+    fn declare_printf(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("printf") {
+            return f;
+        }
+        let i8_ptr = self.context.ptr_type(inkwell::AddressSpace::default());
+        let printf_ty = self.context.i32_type().fn_type(&[i8_ptr.into()], true);
+        self.module.add_function("printf", printf_ty, None)
+    }
+
+    // ── Entry point ───────────────────────────────────────────────────────────
+
+    pub fn compile(mut self, program: &Program, output: &str) -> Result<(), String> {
+        // Forward-declare all top-level functions so they can be called before
+        // their definition is emitted (mutual recursion, etc.).
+        for item in &program.items {
+            if let Item::FnDecl {
+                name,
+                params,
+                ret_type,
+                ..
+            } = item
+            {
+                self.forward_declare_fn(name, params, ret_type);
+            }
+        }
+
+        for item in &program.items {
+            self.emit_item(item)?;
+        }
+
+        self.module
+            .verify()
+            .map_err(|error| format!("invalid LLVM IR: {error}"))?;
+
+        // Emit LLVM IR to file
+        let ll_path = format!("{output}.ll");
+        self.module
+            .print_to_file(Path::new(&ll_path))
+            .map_err(|e| format!("error writing IR: {e}"))?;
+
+        Ok(())
+    }
+
+    fn forward_declare_fn(&mut self, name: &str, params: &[Param], ret_type: &Type) {
+        let params: Vec<_> = params.iter().map(|param| param.ty.clone()).collect();
+
+        let fn_type = if name == "main" && matches!(ret_type, Type::Void) {
+            let param_types: Vec<_> = params.iter().map(|ty| self.llvm_type(ty).into()).collect();
+            self.context.i32_type().fn_type(&param_types, false)
+        } else {
+            self.llvm_fn_type(&params, ret_type)
+        };
+
+        let fn_val = self.module.add_function(name, fn_type, None);
+        self.fns.insert(name.to_string(), fn_val);
+    }
+
+    // ── Items ─────────────────────────────────────────────────────────────────
+
+    fn emit_item(&mut self, item: &Item) -> Result<(), String> {
+        match item {
+            Item::FnDecl {
+                name,
+                params,
+                ret_type,
+                body,
+            } => {
+                let fn_val = *self
+                    .fns
+                    .get(name)
+                    .ok_or_else(|| format!("internal: function `{name}` not forward-declared"))?;
+
+                let entry = self.context.append_basic_block(fn_val, "entry");
+                self.builder.position_at_end(entry);
+
+                self.push_scope();
+
+                // Allocate and store each parameter
+                for (i, param) in params.iter().enumerate() {
+                    let llvm_ty = self.llvm_type(&param.ty);
+                    let alloca = self.builder.build_alloca(llvm_ty, &param.name).unwrap();
+                    let arg_val = fn_val.get_nth_param(i as u32).unwrap();
+                    self.builder.build_store(alloca, arg_val).unwrap();
+                    self.store_var(&param.name, alloca, param.ty.clone());
+                }
+
+                for stmt in body {
+                    self.emit_stmt(stmt, fn_val)?;
+                }
+
+                // LLVM requires every basic block to have a terminator. An
+                // `if/else` whose branches both return still leaves an
+                // unreachable merge block behind.
+                if !self.current_block_terminated() {
+                    if name == "main" && matches!(ret_type, Type::Void) {
+                        self.builder
+                            .build_return(Some(&self.context.i32_type().const_zero()))
+                            .unwrap();
+                    } else if matches!(ret_type, Type::Void) {
+                        self.builder.build_return(None).unwrap();
+                    } else {
+                        self.builder.build_unreachable().unwrap();
+                    }
+                }
+
+                self.pop_scope();
+                Ok(())
+            }
+
+            Item::Stmt(stmt) => {
+                // Top-level statements are emitted inside a synthetic `main` if
+                // one doesn't already exist.
+                self.ensure_main_and_emit(stmt)
+            }
+        }
+    }
+
+    fn ensure_main_and_emit(&mut self, stmt: &Stmt) -> Result<(), String> {
+        let main_fn = if let Some(f) = self.module.get_function("main") {
+            f
+        } else {
+            let main_type = self.context.i32_type().fn_type(&[], false);
+            let f = self.module.add_function("main", main_type, None);
+            let entry = self.context.append_basic_block(f, "entry");
+            self.builder.position_at_end(entry);
+            f
+        };
+
+        self.emit_stmt(stmt, main_fn)?;
+
+        // Ensure main has a terminator
+        if !self.current_block_terminated() {
+            self.builder
+                .build_return(Some(&self.context.i32_type().const_int(0, false)))
+                .unwrap();
+        }
+
+        Ok(())
+    }
+
+    // ── Statements ────────────────────────────────────────────────────────────
+
+    fn emit_stmt(&mut self, stmt: &Stmt, fn_val: FunctionValue<'ctx>) -> Result<(), String> {
+        match stmt {
+            Stmt::VarDecl {
+                name, ty, value, ..
+            } => {
+                let llvm_ty = self.llvm_type(ty);
+                let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
+                let val = self.emit_expr(value)?;
+                self.builder.build_store(alloca, val).unwrap();
+                self.store_var(name, alloca, ty.clone());
+                Ok(())
+            }
+
+            Stmt::Assign { name, op, value } => {
+                let (ptr, _) = self
+                    .load_var(name)
+                    .ok_or_else(|| format!("internal: variable `{name}` not found in codegen"))?;
+                let val = match op {
+                    AssignOp::Assign => self.emit_expr(value)?,
+                    AssignOp::AddAssign => {
+                        self.emit_binop(&BinOp::Add, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::SubAssign => {
+                        self.emit_binop(&BinOp::Sub, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::MulAssign => {
+                        self.emit_binop(&BinOp::Mul, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::DivAssign => {
+                        self.emit_binop(&BinOp::Div, &Expr::Ident(name.clone()), value)?
+                    }
+                };
+                self.builder.build_store(ptr, val).unwrap();
+                Ok(())
+            }
+
+            Stmt::Return(expr) => {
+                match expr {
+                    Some(e) => {
+                        let val = self.emit_expr(e)?;
+                        self.builder.build_return(Some(&val)).unwrap();
+                    }
+                    None => {
+                        self.builder.build_return(None).unwrap();
+                    }
+                }
+                Ok(())
+            }
+
+            Stmt::While { cond, body } => self.emit_while(cond, body, fn_val),
+
+            Stmt::For {
+                init,
+                cond,
+                update,
+                body,
+            } => self.emit_for(init, cond, update, body, fn_val),
+
+            Stmt::Expr(expr) => {
+                self.emit_expr_for_side_effects(expr, fn_val)?;
+                Ok(())
+            }
+        }
+    }
+
+    fn current_block_terminated(&self) -> bool {
+        self.builder
+            .get_insert_block()
+            .and_then(|block| block.get_terminator())
+            .is_some()
+    }
+
+    fn emit_while(
+        &mut self,
+        cond: &Expr,
+        body: &[Stmt],
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let cond_bb = self.context.append_basic_block(fn_val, "while.cond");
+        let body_bb = self.context.append_basic_block(fn_val, "while.body");
+        let end_bb = self.context.append_basic_block(fn_val, "while.end");
+
+        self.builder.build_unconditional_branch(cond_bb).unwrap();
+        self.builder.position_at_end(cond_bb);
+        let cond_val = self.emit_expr(cond)?.into_int_value();
+        self.builder
+            .build_conditional_branch(cond_val, body_bb, end_bb)
+            .unwrap();
+
+        self.builder.position_at_end(body_bb);
+        self.push_scope();
+        for stmt in body {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(stmt, fn_val)?;
+        }
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(cond_bb).unwrap();
+        }
+
+        self.builder.position_at_end(end_bb);
+        Ok(())
+    }
+
+    fn emit_for(
+        &mut self,
+        init: &Stmt,
+        cond: &Expr,
+        update: &Stmt,
+        body: &[Stmt],
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        self.push_scope();
+        self.emit_stmt(init, fn_val)?;
+
+        let cond_bb = self.context.append_basic_block(fn_val, "for.cond");
+        let body_bb = self.context.append_basic_block(fn_val, "for.body");
+        let update_bb = self.context.append_basic_block(fn_val, "for.update");
+        let end_bb = self.context.append_basic_block(fn_val, "for.end");
+
+        self.builder.build_unconditional_branch(cond_bb).unwrap();
+        self.builder.position_at_end(cond_bb);
+        let cond_val = self.emit_expr(cond)?.into_int_value();
+        self.builder
+            .build_conditional_branch(cond_val, body_bb, end_bb)
+            .unwrap();
+
+        self.builder.position_at_end(body_bb);
+        self.push_scope();
+        for stmt in body {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(stmt, fn_val)?;
+        }
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(update_bb).unwrap();
+        }
+
+        self.builder.position_at_end(update_bb);
+        self.emit_stmt(update, fn_val)?;
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(cond_bb).unwrap();
+        }
+
+        self.builder.position_at_end(end_bb);
+        self.pop_scope();
+        Ok(())
+    }
+
+    // ── Expressions ──────────────────────────────────────────────────────────
+
+    fn emit_expr(&mut self, expr: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
+        match expr {
+            Expr::IntLit(n) => Ok(self.context.i32_type().const_int(*n as u64, true).into()),
+            Expr::FloatLit(f) => Ok(self.context.f64_type().const_float(*f).into()),
+            Expr::BoolLit(b) => Ok(self.context.bool_type().const_int(*b as u64, false).into()),
+            Expr::Null => {
+                // Null as a null i8 pointer
+                let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+                Ok(ptr_ty.const_null().into())
+            }
+
+            Expr::StrLit(s) => {
+                let global = self.builder.build_global_string_ptr(s, "str").unwrap();
+                Ok(global.as_pointer_value().into())
+            }
+
+            Expr::Ident(name) => {
+                let (ptr, ty) = self
+                    .load_var(name)
+                    .ok_or_else(|| format!("internal: `{name}` not in codegen scope"))?;
+                let llvm_ty = self.llvm_type(&ty);
+                let val = self.builder.build_load(llvm_ty, ptr, name).unwrap();
+                Ok(val)
+            }
+
+            Expr::BinOp { op, left, right } => self.emit_binop(op, left, right),
+
+            Expr::Not(inner) => {
+                let val = self.emit_expr(inner)?;
+                let bool_val = val.into_int_value();
+                let result = self.builder.build_not(bool_val, "not").unwrap();
+                Ok(result.into())
+            }
+
+            Expr::Borrow { name, .. } => {
+                // A borrow compiles to a pointer load — same as an Ident load
+                // The distinction matters only to the borrow checker.
+                let (ptr, ty) = self
+                    .load_var(name)
+                    .ok_or_else(|| format!("internal: `{name}` not in codegen scope"))?;
+                let llvm_ty = self.llvm_type(&ty);
+                let val = self.builder.build_load(llvm_ty, ptr, name).unwrap();
+                Ok(val)
+            }
+
+            Expr::Unwrap(inner) => self.emit_expr(inner),
+
+            Expr::FnCall { callee, args } => {
+                let compiled_args: Vec<_> = args
+                    .iter()
+                    .map(|a| self.emit_expr(a).map(|v| v.into()))
+                    .collect::<Result<_, _>>()?;
+
+                let call = if let Some(fn_val) = self.fns.get(callee).copied() {
+                    self.builder
+                        .build_call(fn_val, &compiled_args, "call")
+                        .unwrap()
+                } else {
+                    let (slot, ty) = self
+                        .load_var(callee)
+                        .ok_or_else(|| format!("error: call to unknown function `{callee}`"))?;
+                    let Type::Function {
+                        ref params,
+                        ref ret,
+                    } = ty
+                    else {
+                        return Err(format!("error: `{callee}` is not callable"));
+                    };
+                    if params.len() != args.len() {
+                        return Err(format!(
+                            "error: `{callee}` expects {} argument(s), found {}",
+                            params.len(),
+                            args.len()
+                        ));
+                    }
+                    let pointer = self
+                        .builder
+                        .build_load(self.llvm_type(&ty), slot, callee)
+                        .unwrap()
+                        .into_pointer_value();
+                    self.builder
+                        .build_indirect_call(
+                            self.llvm_fn_type(&params, &ret),
+                            pointer,
+                            &compiled_args,
+                            "call",
+                        )
+                        .unwrap()
+                };
+
+                Ok(call
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap_or_else(|| self.context.i32_type().const_int(0, false).into()))
+            }
+
+            Expr::MethodCall {
+                object,
+                method,
+                args,
+            }
+            | Expr::OptionalMethodCall {
+                object,
+                method,
+                args,
+            } => self.emit_method_call(object, method, args),
+
+            Expr::If {
+                cond,
+                then_block,
+                else_block,
+            } => self.emit_if_expr(cond, then_block, else_block.as_deref()),
+
+            Expr::ArrowFn {
+                params,
+                ret_type,
+                body,
+            } => self.emit_arrow_fn(params, ret_type, body),
+        }
+    }
+
+    fn emit_arrow_fn(
+        &mut self,
+        params: &[Param],
+        ret_type: &Type,
+        body: &[Stmt],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let symbol = format!("__rsts_arrow_{}", self.arrow_fn_count);
+        self.arrow_fn_count += 1;
+
+        let param_types: Vec<_> = params.iter().map(|param| param.ty.clone()).collect();
+        let fn_type = self.llvm_fn_type(&param_types, ret_type);
+        let fn_val = self.module.add_function(&symbol, fn_type, None);
+        let entry = self.context.append_basic_block(fn_val, "entry");
+
+        let outer_block = self.builder.get_insert_block();
+        let outer_vars = std::mem::replace(&mut self.vars, vec![HashMap::new()]);
+        self.builder.position_at_end(entry);
+
+        let result: Result<(), String> = (|| {
+            for (index, param) in params.iter().enumerate() {
+                let llvm_ty = self.llvm_type(&param.ty);
+                let alloca = self.builder.build_alloca(llvm_ty, &param.name).unwrap();
+                let value = fn_val.get_nth_param(index as u32).unwrap();
+                self.builder.build_store(alloca, value).unwrap();
+                self.store_var(&param.name, alloca, param.ty.clone());
+            }
+
+            for stmt in body {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(stmt, fn_val)?;
+            }
+
+            if !self.current_block_terminated() {
+                if matches!(ret_type, Type::Void) {
+                    self.builder.build_return(None).unwrap();
+                } else {
+                    self.builder.build_unreachable().unwrap();
+                }
+            }
+            Ok(())
+        })();
+
+        self.vars = outer_vars;
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        result?;
+
+        Ok(fn_val.as_global_value().as_pointer_value().into())
+    }
+
+    fn emit_expr_for_side_effects(
+        &mut self,
+        expr: &Expr,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        match expr {
+            Expr::If {
+                cond,
+                then_block,
+                else_block,
+            } => self.emit_if_stmt(cond, then_block, else_block.as_deref(), fn_val),
+            _ => {
+                self.emit_expr(expr)?;
+                Ok(())
+            }
+        }
+    }
+
+    // ── Binary operations ─────────────────────────────────────────────────────
+
+    fn emit_binop(
+        &mut self,
+        op: &BinOp,
+        left: &Expr,
+        right: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let lv = self.emit_expr(left)?;
+        let rv = self.emit_expr(right)?;
+
+        match op {
+            BinOp::Add => {
+                if lv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_add(lv.into_int_value(), rv.into_int_value(), "add")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_add(lv.into_float_value(), rv.into_float_value(), "fadd")
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Sub => {
+                if lv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_sub(lv.into_int_value(), rv.into_int_value(), "sub")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_sub(lv.into_float_value(), rv.into_float_value(), "fsub")
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Mul => {
+                if lv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_mul(lv.into_int_value(), rv.into_int_value(), "mul")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_mul(lv.into_float_value(), rv.into_float_value(), "fmul")
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Div => {
+                if lv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_signed_div(lv.into_int_value(), rv.into_int_value(), "div")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_div(lv.into_float_value(), rv.into_float_value(), "fdiv")
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Eq => {
+                if lv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            lv.into_int_value(),
+                            rv.into_int_value(),
+                            "eq",
+                        )
+                        .unwrap()
+                        .into())
+                } else if lv.is_pointer_value() && rv.is_pointer_value() {
+                    let ptr = if matches!(right, Expr::Null) {
+                        lv.into_pointer_value()
+                    } else if matches!(left, Expr::Null) {
+                        rv.into_pointer_value()
+                    } else {
+                        return Err(
+                            "error: pointer equality is only supported against `null`".to_string()
+                        );
+                    };
+                    Ok(self.builder.build_is_null(ptr, "is_null").unwrap().into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_compare(
+                            inkwell::FloatPredicate::OEQ,
+                            lv.into_float_value(),
+                            rv.into_float_value(),
+                            "feq",
+                        )
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Neq => {
+                if lv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::NE,
+                            lv.into_int_value(),
+                            rv.into_int_value(),
+                            "neq",
+                        )
+                        .unwrap()
+                        .into())
+                } else if lv.is_pointer_value() && rv.is_pointer_value() {
+                    let ptr = if matches!(right, Expr::Null) {
+                        lv.into_pointer_value()
+                    } else if matches!(left, Expr::Null) {
+                        rv.into_pointer_value()
+                    } else {
+                        return Err("error: pointer inequality is only supported against `null`"
+                            .to_string());
+                    };
+                    Ok(self
+                        .builder
+                        .build_is_not_null(ptr, "is_not_null")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_compare(
+                            inkwell::FloatPredicate::ONE,
+                            lv.into_float_value(),
+                            rv.into_float_value(),
+                            "fneq",
+                        )
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Gt => Ok(self
+                .builder
+                .build_int_compare(
+                    IntPredicate::SGT,
+                    lv.into_int_value(),
+                    rv.into_int_value(),
+                    "gt",
+                )
+                .unwrap()
+                .into()),
+            BinOp::Lt => Ok(self
+                .builder
+                .build_int_compare(
+                    IntPredicate::SLT,
+                    lv.into_int_value(),
+                    rv.into_int_value(),
+                    "lt",
+                )
+                .unwrap()
+                .into()),
+            BinOp::Gte => Ok(self
+                .builder
+                .build_int_compare(
+                    IntPredicate::SGE,
+                    lv.into_int_value(),
+                    rv.into_int_value(),
+                    "gte",
+                )
+                .unwrap()
+                .into()),
+            BinOp::Lte => Ok(self
+                .builder
+                .build_int_compare(
+                    IntPredicate::SLE,
+                    lv.into_int_value(),
+                    rv.into_int_value(),
+                    "lte",
+                )
+                .unwrap()
+                .into()),
+            BinOp::And => Ok(self
+                .builder
+                .build_and(lv.into_int_value(), rv.into_int_value(), "and")
+                .unwrap()
+                .into()),
+            BinOp::Or => Ok(self
+                .builder
+                .build_or(lv.into_int_value(), rv.into_int_value(), "or")
+                .unwrap()
+                .into()),
+            BinOp::NullCoalesce => {
+                // If lv is not null, return lv, else return rv.
+                // For v1, both sides are pointers (optional strings).
+                let lv_ptr = lv.into_pointer_value();
+                let is_null = self.builder.build_is_null(lv_ptr, "is_null").unwrap();
+                let result = self
+                    .builder
+                    .build_select(is_null, rv, lv, "coalesce")
+                    .unwrap();
+                Ok(result)
+            }
+        }
+    }
+
+    // ── Method calls (console.log etc.) ──────────────────────────────────────
+
+    fn emit_method_call(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        // Resolve the object name for known namespaces
+        if let Expr::Ident(obj_name) = object {
+            match (obj_name.as_str(), method) {
+                ("console", "log") | ("console", "error") | ("console", "warn") => {
+                    return self.emit_console_log(args, obj_name, method);
+                }
+                _ => {}
+            }
+        }
+
+        Err(format!("error: unknown method call `{object:?}.{method}`"))
+    }
+
+    fn emit_console_log(
+        &mut self,
+        args: &[Expr],
+        _obj: &str,
+        _method: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let puts = self.declare_puts();
+        let printf = self.declare_printf();
+
+        for arg in args {
+            match arg {
+                Expr::StrLit(s) => {
+                    let ptr = self.builder.build_global_string_ptr(s, "str").unwrap();
+                    self.builder
+                        .build_call(puts, &[ptr.as_pointer_value().into()], "")
+                        .unwrap();
+                }
+                other => {
+                    // For numeric/bool values, use printf with %d / %f
+                    let val = self.emit_expr(other)?;
+                    if val.is_int_value() {
+                        let fmt = self.builder.build_global_string_ptr("%d\n", "fmt").unwrap();
+                        self.builder
+                            .build_call(printf, &[fmt.as_pointer_value().into(), val.into()], "")
+                            .unwrap();
+                    } else if val.is_float_value() {
+                        let fmt = self.builder.build_global_string_ptr("%f\n", "fmt").unwrap();
+                        // printf requires f64 for %f
+                        let f64_val = self
+                            .builder
+                            .build_float_ext(val.into_float_value(), self.context.f64_type(), "ext")
+                            .unwrap();
+                        self.builder
+                            .build_call(
+                                printf,
+                                &[fmt.as_pointer_value().into(), f64_val.into()],
+                                "",
+                            )
+                            .unwrap();
+                    } else if val.is_pointer_value() {
+                        // Treat as string pointer
+                        self.builder.build_call(puts, &[val.into()], "").unwrap();
+                    }
+                }
+            }
+        }
+
+        Ok(self.context.i32_type().const_int(0, false).into())
+    }
+
+    // ── If / else ─────────────────────────────────────────────────────────────
+
+    fn emit_if_stmt(
+        &mut self,
+        cond: &Expr,
+        then_block: &[Stmt],
+        else_block: Option<&[Stmt]>,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let cond_val = self.emit_expr(cond)?.into_int_value();
+
+        let then_bb = self.context.append_basic_block(fn_val, "then");
+        let else_bb = self.context.append_basic_block(fn_val, "else");
+        let merge_bb = self.context.append_basic_block(fn_val, "merge");
+
+        self.builder
+            .build_conditional_branch(cond_val, then_bb, else_bb)
+            .unwrap();
+
+        // then
+        self.builder.position_at_end(then_bb);
+        self.push_scope();
+        for stmt in then_block {
+            self.emit_stmt(stmt, fn_val)?;
+        }
+        self.pop_scope();
+        if then_bb.get_terminator().is_none() {
+            self.builder.build_unconditional_branch(merge_bb).unwrap();
+        }
+
+        // else
+        self.builder.position_at_end(else_bb);
+        if let Some(else_stmts) = else_block {
+            self.push_scope();
+            for stmt in else_stmts {
+                self.emit_stmt(stmt, fn_val)?;
+            }
+            self.pop_scope();
+        }
+        if else_bb.get_terminator().is_none() {
+            self.builder.build_unconditional_branch(merge_bb).unwrap();
+        }
+
+        self.builder.position_at_end(merge_bb);
+        Ok(())
+    }
+
+    fn emit_if_expr(
+        &mut self,
+        cond: &Expr,
+        then_block: &[Stmt],
+        else_block: Option<&[Stmt]>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        // For expression context, we just emit as a statement (no phi nodes in v1)
+        let current_fn = self
+            .builder
+            .get_insert_block()
+            .and_then(|b| b.get_parent())
+            .ok_or("internal: if expression outside function")?;
+
+        self.emit_if_stmt(cond, then_block, else_block, current_fn)?;
+        Ok(self.context.i32_type().const_int(0, false).into())
+    }
+}
+
+/// Public compile function called by main.rs
+pub fn compile(program: &Program, project_name: &str, output_path: &str) -> Result<(), String> {
+    let context = Context::create();
+    let codegen = Codegen::new(&context, project_name);
+    codegen.compile(program, output_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::borrow_checker::BorrowChecker;
+    use crate::lexer::Token;
+    use crate::parser::Parser;
+    use logos::Logos;
+
+    #[test]
+    fn emits_indirect_call_for_arrow_function_value() {
+        let source = r#"
+            const main = (): void => {
+                const double: (i32) => i32 = (value: i32): i32 => value * 2;
+                const result: i32 = double(21);
+                console.log(result);
+            };
+        "#;
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let mut checker = BorrowChecker::new();
+        assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+        let output = std::env::temp_dir().join(format!("rsts-arrow-test-{}", std::process::id()));
+        compile(&program, "arrow_test", output.to_str().unwrap()).unwrap();
+        let ir_path = output.with_extension("ll");
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
+        assert!(ir.contains("__rsts_arrow_0"));
+        assert!(ir.contains("call i32 %"));
+        std::fs::remove_file(ir_path).unwrap();
+    }
+}

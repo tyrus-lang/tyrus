@@ -1,0 +1,217 @@
+/// All types available in rsts v1.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Type {
+    I32,
+    I64,
+    F32,
+    F64,
+    Bool,
+    Str,
+    Void,
+    /// &T  (immutable borrow)
+    Ref(Box<Type>),
+    /// &mut T  (mutable borrow)
+    MutRef(Box<Type>),
+    /// T?  (nullable — equivalent to Option<T>)
+    Optional(Box<Type>),
+    /// (T1, T2) => Ret (non-capturing function value)
+    Function {
+        params: Vec<Type>,
+        ret: Box<Type>,
+    },
+}
+
+impl std::fmt::Display for Type {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Type::I32 => write!(f, "i32"),
+            Type::I64 => write!(f, "i64"),
+            Type::F32 => write!(f, "f32"),
+            Type::F64 => write!(f, "f64"),
+            Type::Bool => write!(f, "bool"),
+            Type::Str => write!(f, "string"),
+            Type::Void => write!(f, "void"),
+            Type::Ref(t) => write!(f, "&{t}"),
+            Type::MutRef(t) => write!(f, "&mut {t}"),
+            Type::Optional(t) => write!(f, "{t}?"),
+            Type::Function { params, ret } => {
+                let params = params
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(f, "({params}) => {ret}")
+            }
+        }
+    }
+}
+
+impl Type {
+    /// Primitive types are Copy — they are duplicated on assignment, not moved.
+    pub fn is_copy(&self) -> bool {
+        matches!(
+            self,
+            Type::I32 | Type::I64 | Type::F32 | Type::F64 | Type::Bool | Type::Function { .. }
+        )
+    }
+}
+
+/// A function parameter: `name: Type`
+#[derive(Debug, Clone)]
+pub struct Param {
+    pub name: String,
+    pub ty: Type,
+    pub mutable: bool,
+}
+
+/// Binary operators
+#[derive(Debug, Clone)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Eq,  // ===
+    Neq, // !==
+    Gt,
+    Lt,
+    Gte,
+    Lte,
+    And,
+    Or,
+    NullCoalesce, // ??
+}
+
+/// Expressions — every value-producing construct.
+#[derive(Debug, Clone)]
+pub enum Expr {
+    // Literals
+    StrLit(String),
+    IntLit(i64),
+    FloatLit(f64),
+    BoolLit(bool),
+    Null,
+
+    // Variable reference
+    Ident(String),
+
+    // Binary operation: left op right
+    BinOp {
+        op: BinOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+
+    // Unary: !expr
+    Not(Box<Expr>),
+
+    // Borrow: &name  or  &mut name
+    Borrow {
+        mutable: bool,
+        name: String,
+    },
+
+    // Unwrap nullable: expr!
+    Unwrap(Box<Expr>),
+
+    // Optional chaining: expr?.method(args)
+    OptionalMethodCall {
+        object: Box<Expr>,
+        method: String,
+        args: Vec<Expr>,
+    },
+
+    // obj.method(args)
+    MethodCall {
+        object: Box<Expr>,
+        method: String,
+        args: Vec<Expr>,
+    },
+
+    // fn(args)
+    FnCall {
+        callee: String,
+        args: Vec<Expr>,
+    },
+
+    // (params): RetType => { body }
+    ArrowFn {
+        params: Vec<Param>,
+        ret_type: Type,
+        body: Vec<Stmt>,
+    },
+
+    // if (cond) { then } else { else_ }
+    If {
+        cond: Box<Expr>,
+        then_block: Vec<Stmt>,
+        else_block: Option<Vec<Stmt>>,
+    },
+}
+
+/// Statements — constructs that do not produce a value.
+#[derive(Debug, Clone)]
+pub enum Stmt {
+    /// const x: T = expr;
+    /// let x: T = expr;
+    VarDecl {
+        mutable: bool,
+        name: String,
+        ty: Type,
+        value: Expr,
+    },
+
+    /// x = expr;  /  x += expr;  etc.
+    Assign {
+        name: String,
+        op: AssignOp,
+        value: Expr,
+    },
+
+    /// return expr;
+    Return(Option<Expr>),
+
+    /// while (condition) { body }
+    While { cond: Expr, body: Vec<Stmt> },
+
+    /// for (initializer; condition; update) { body }
+    For {
+        init: Box<Stmt>,
+        cond: Expr,
+        update: Box<Stmt>,
+        body: Vec<Stmt>,
+    },
+
+    /// Any expression used as a statement (function calls, etc.)
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone)]
+pub enum AssignOp {
+    Assign,
+    AddAssign,
+    SubAssign,
+    MulAssign,
+    DivAssign,
+}
+
+/// Top-level items in a .rsts file.
+#[derive(Debug, Clone)]
+pub enum Item {
+    /// const name = (params): RetType => { body };
+    FnDecl {
+        name: String,
+        params: Vec<Param>,
+        ret_type: Type,
+        body: Vec<Stmt>,
+    },
+
+    /// Top-level statement (const x = ..., console.log(...), etc.)
+    Stmt(Stmt),
+}
+
+/// The root of the AST — represents one .rsts file.
+#[derive(Debug, Clone)]
+pub struct Program {
+    pub items: Vec<Item>,
+}

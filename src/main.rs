@@ -1,0 +1,275 @@
+mod ast;
+mod borrow_checker;
+mod codegen;
+mod lexer;
+mod parser;
+mod project;
+
+use logos::Logos;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process;
+
+use borrow_checker::BorrowChecker;
+use lexer::Token;
+
+// ── CLI ───────────────────────────────────────────────────────────────────────
+
+fn usage() -> ! {
+    eprintln!(
+        r#"rsts — TypeScript syntax, Rust semantics
+
+Usage:
+  rsts new <name>         Create a new rsts project
+  rsts info               Show project metadata
+  rsts build [--release]  Compile the project in the current directory
+  rsts run [--release]    Compile and run the project
+  rsts --version, -v      Print version
+  rsts --help, -h         Print this help
+"#
+    );
+    process::exit(0);
+}
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+
+    match args.get(1).map(|s| s.as_str()) {
+        Some("new") => {
+            let name = args.get(2).unwrap_or_else(|| {
+                eprintln!("error: missing project name\nUsage: rsts new <name>");
+                process::exit(1);
+            });
+            cmd_new(name);
+        }
+        Some("build") => {
+            let dir = env::current_dir().unwrap();
+            cmd_build(&dir, args.iter().any(|arg| arg == "--release"));
+        }
+        Some("info") => {
+            let dir = env::current_dir().unwrap();
+            cmd_info(&dir);
+        }
+        Some("run") => {
+            let dir = env::current_dir().unwrap();
+            let binary = cmd_build(&dir, args.iter().any(|arg| arg == "--release"));
+            cmd_run(&binary);
+        }
+        Some("--version") | Some("-v") => {
+            println!("rsts 0.1.0");
+        }
+        Some("--help") | Some("-h") | None => usage(),
+        Some(other) => {
+            eprintln!("error: unknown command `{other}`\nRun `rsts --help` for usage.");
+            process::exit(1);
+        }
+    }
+}
+
+fn cmd_info(dir: &Path) {
+    let config = project::load_project(dir).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        process::exit(1);
+    });
+    let project = config.project;
+    let authors = if project.authors.is_empty() {
+        "—".to_string()
+    } else {
+        project.authors.join(", ")
+    };
+    let description = if project.description.is_empty() {
+        "—"
+    } else {
+        &project.description
+    };
+
+    println!("Name: {}", project.name);
+    println!("Version: {}", project.version);
+    println!("Description: {description}");
+    println!("Authors: {authors}");
+}
+
+// ── rsts new ──────────────────────────────────────────────────────────────────
+
+fn cmd_new(name: &str) {
+    let root = Path::new(name);
+
+    if root.exists() {
+        eprintln!("error: directory `{name}` already exists");
+        process::exit(1);
+    }
+
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("target")).unwrap();
+
+    // rsts.json
+    let config = serde_json::json!({
+        "project": {
+            "name": name,
+            "version": "0.1.0",
+            "authors": [],
+            "description": ""
+        },
+        "build": {
+            "entry": "src/main.rsts",
+            "optimize": false
+        },
+        "dependencies": {}
+    });
+
+    fs::write(
+        root.join("rsts.json"),
+        serde_json::to_string_pretty(&config).unwrap() + "\n",
+    )
+    .unwrap();
+
+    // src/main.rsts
+    fs::write(
+        root.join("src/main.rsts"),
+        concat!(
+            "// Welcome to rsts!\n",
+            "// TypeScript syntax, Rust semantics.\n",
+            "\n",
+            "console.log(\"hello, rsts!\");\n",
+        ),
+    )
+    .unwrap();
+
+    // .gitignore
+    fs::write(root.join(".gitignore"), "target/\n").unwrap();
+
+    println!("  Created project `{name}`");
+    println!();
+    println!("  Get started:");
+    println!("    cd {name}");
+    println!("    rsts run");
+}
+
+// ── rsts build ────────────────────────────────────────────────────────────────
+
+/// Compiles the project in `dir`. Returns the path to the produced binary.
+fn cmd_build(dir: &Path, release: bool) -> PathBuf {
+    // 1. Load project config
+    let config = project::load_project(dir).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        process::exit(1);
+    });
+
+    let project_name = &config.project.name;
+    let entry = dir.join(&config.build.entry);
+
+    if !entry.exists() {
+        eprintln!("error: entry point `{}` not found", config.build.entry);
+        process::exit(1);
+    }
+
+    let optimized = release || config.build.optimize;
+    let profile = if optimized { "release" } else { "debug" };
+    println!(
+        "  Compiling {} v{} ({profile})",
+        project_name, config.project.version
+    );
+
+    // 2. Read source
+    let source = fs::read_to_string(&entry).unwrap_or_else(|e| {
+        eprintln!("error: could not read `{}`: {e}", entry.display());
+        process::exit(1);
+    });
+
+    // 3. Lex
+    let tokens: Vec<Token> = Token::lexer(&source).filter_map(|r| r.ok()).collect();
+
+    // 4. Parse
+    let mut p = parser::Parser::new(tokens);
+    let program = p.parse_program().unwrap_or_else(|e| {
+        eprintln!("error[parse]: {e}");
+        process::exit(1);
+    });
+
+    // 5. Borrow check
+    let mut checker = BorrowChecker::new();
+    let errors = checker.check_program(&program);
+
+    for warning in checker.warnings() {
+        eprintln!("{warning}");
+    }
+
+    if !errors.is_empty() {
+        for err in &errors {
+            eprintln!("{err}");
+        }
+        eprintln!();
+        eprintln!("aborting due to {} error(s)", errors.len());
+        process::exit(1);
+    }
+
+    // 6. Codegen → LLVM IR
+    let target_dir = dir.join("target");
+    fs::create_dir_all(&target_dir).unwrap();
+
+    let ll_stem = target_dir.join(project_name);
+    let ll_path = format!("{}.ll", ll_stem.display());
+
+    codegen::compile(&program, project_name, &ll_stem.to_string_lossy()).unwrap_or_else(|e| {
+        eprintln!("error[codegen]: {e}");
+        process::exit(1);
+    });
+
+    // 7. clang: LLVM IR → native binary
+    let binary_path = target_dir.join(project_name);
+
+    let clang = find_clang();
+    let mut clang_command = process::Command::new(&clang);
+    clang_command.arg(&ll_path);
+    if optimized {
+        clang_command.args(["-O3", "-DNDEBUG"]);
+    } else {
+        clang_command.arg("-O0");
+    }
+    let binary_arg = binary_path.to_string_lossy().to_string();
+    let status = clang_command
+        .args(["-o", &binary_arg])
+        .status()
+        .unwrap_or_else(|_| {
+            eprintln!("error: `{clang}` not found. Install LLVM 17 (sudo apt install clang-17).");
+            process::exit(1);
+        });
+
+    if !status.success() {
+        eprintln!("error: clang failed to compile the generated IR");
+        process::exit(1);
+    }
+
+    println!("  Finished → {}", binary_path.display());
+    binary_path
+}
+
+// ── rsts run ──────────────────────────────────────────────────────────────────
+
+fn cmd_run(binary: &Path) {
+    let status = process::Command::new(binary).status().unwrap_or_else(|e| {
+        eprintln!("error: could not run `{}`: {e}", binary.display());
+        process::exit(1);
+    });
+
+    if !status.success() {
+        process::exit(status.code().unwrap_or(1));
+    }
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+/// Find an available clang binary (tries versioned names first).
+fn find_clang() -> String {
+    for candidate in &["clang-17", "clang-16", "clang-15", "clang"] {
+        if process::Command::new(candidate)
+            .arg("--version")
+            .output()
+            .is_ok()
+        {
+            return candidate.to_string();
+        }
+    }
+    "clang".to_string()
+}

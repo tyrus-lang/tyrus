@@ -1,0 +1,801 @@
+use crate::ast::*;
+use crate::lexer::Token;
+
+pub struct Parser {
+    tokens: Vec<Token>,
+    pos: usize,
+}
+
+impl Parser {
+    pub fn new(tokens: Vec<Token>) -> Self {
+        Self { tokens, pos: 0 }
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.pos)
+    }
+
+    fn peek2(&self) -> Option<&Token> {
+        self.tokens.get(self.pos + 1)
+    }
+
+    fn advance(&mut self) -> Option<&Token> {
+        let t = self.tokens.get(self.pos);
+        self.pos += 1;
+        t
+    }
+
+    fn expect(&mut self, expected: &Token) -> Result<(), String> {
+        match self.peek() {
+            Some(t) if t == expected => {
+                self.advance();
+                Ok(())
+            }
+            Some(t) => Err(format!("Expected {:?}, found {:?}", expected, t)),
+            None => Err(format!("Expected {:?}, found EOF", expected)),
+        }
+    }
+
+    fn skip_semicolon(&mut self) {
+        if matches!(self.peek(), Some(Token::Semicolon)) {
+            self.advance();
+        }
+    }
+
+    // ── Type parsing ─────────────────────────────────────────────────────────
+
+    fn parse_type(&mut self) -> Result<Type, String> {
+        // (T1, T2) => Ret
+        if matches!(self.peek(), Some(Token::LParen)) {
+            self.advance();
+            let mut params = Vec::new();
+            while !matches!(self.peek(), Some(Token::RParen) | None) {
+                params.push(self.parse_type()?);
+                if matches!(self.peek(), Some(Token::Comma)) {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            self.expect(&Token::RParen)?;
+            self.expect(&Token::Arrow)?;
+            let ret = self.parse_type()?;
+            return Ok(Type::Function {
+                params,
+                ret: Box::new(ret),
+            });
+        }
+
+        // &mut T or &T
+        if matches!(self.peek(), Some(Token::Ampersand)) {
+            self.advance();
+            if matches!(self.peek(), Some(Token::Ident(s)) if s == "mut") {
+                self.advance();
+                let inner = self.parse_base_type()?;
+                return Ok(Type::MutRef(Box::new(inner)));
+            }
+            let inner = self.parse_base_type()?;
+            return Ok(Type::Ref(Box::new(inner)));
+        }
+
+        let base = self.parse_base_type()?;
+
+        // T?
+        if matches!(self.peek(), Some(Token::Question)) {
+            self.advance();
+            return Ok(Type::Optional(Box::new(base)));
+        }
+
+        Ok(base)
+    }
+
+    fn parse_base_type(&mut self) -> Result<Type, String> {
+        match self.advance() {
+            Some(Token::TyI32) => Ok(Type::I32),
+            Some(Token::TyI64) => Ok(Type::I64),
+            Some(Token::TyF32) => Ok(Type::F32),
+            Some(Token::TyF64) => Ok(Type::F64),
+            Some(Token::TyBool) => Ok(Type::Bool),
+            Some(Token::TyString) => Ok(Type::Str),
+            Some(Token::TyVoid) => Ok(Type::Void),
+            Some(t) => Err(format!("Expected type, found {:?}", t)),
+            None => Err("Expected type, found EOF".to_string()),
+        }
+    }
+
+    // ── Program ──────────────────────────────────────────────────────────────
+
+    pub fn parse_program(&mut self) -> Result<Program, String> {
+        let mut items = vec![];
+
+        while self.peek().is_some() {
+            let item = self.parse_item()?;
+            items.push(item);
+        }
+
+        Ok(Program { items })
+    }
+
+    fn parse_item(&mut self) -> Result<Item, String> {
+        // const name = (params): RetType => { body };   ← function declaration
+        // const name: Type = expr;                      ← variable declaration
+        if matches!(self.peek(), Some(Token::Const) | Some(Token::Let)) {
+            let mutable = matches!(self.peek(), Some(Token::Let));
+            self.advance();
+
+            let name = match self.advance() {
+                Some(Token::Ident(s)) => s.clone(),
+                other => return Err(format!("Expected identifier, found {:?}", other)),
+            };
+
+            // const name = (params): RetType => { ... }  — function
+            if matches!(self.peek(), Some(Token::Eq)) {
+                if matches!(self.peek2(), Some(Token::LParen)) {
+                    self.advance(); // consume =
+                    let (params, ret_type, body) = self.parse_arrow_fn_parts()?;
+                    self.skip_semicolon();
+                    return Ok(Item::FnDecl {
+                        name,
+                        params,
+                        ret_type,
+                        body,
+                    });
+                }
+            }
+
+            // variable declaration
+            let ty = if matches!(self.peek(), Some(Token::Colon)) {
+                self.advance();
+                self.parse_type()?
+            } else {
+                return Err("Type annotation required in rsts".to_string());
+            };
+
+            self.expect(&Token::Eq)?;
+            let value = self.parse_expr()?;
+            self.skip_semicolon();
+
+            return Ok(Item::Stmt(Stmt::VarDecl {
+                mutable,
+                name,
+                ty,
+                value,
+            }));
+        }
+
+        // Everything else is a statement
+        let stmt = self.parse_stmt()?;
+        Ok(Item::Stmt(stmt))
+    }
+
+    // ── Statements ───────────────────────────────────────────────────────────
+
+    fn parse_block(&mut self) -> Result<Vec<Stmt>, String> {
+        self.expect(&Token::LBrace)?;
+        let mut stmts = vec![];
+
+        while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            let stmt = self.parse_stmt()?;
+            stmts.push(stmt);
+        }
+
+        self.expect(&Token::RBrace)?;
+        Ok(stmts)
+    }
+
+    fn parse_stmt(&mut self) -> Result<Stmt, String> {
+        match self.peek() {
+            Some(Token::While) => {
+                self.advance();
+                self.expect(&Token::LParen)?;
+                let cond = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                let body = self.parse_block()?;
+                Ok(Stmt::While { cond, body })
+            }
+
+            Some(Token::For) => {
+                self.advance();
+                self.expect(&Token::LParen)?;
+                let init = Box::new(self.parse_stmt()?);
+                let cond = self.parse_expr()?;
+                self.expect(&Token::Semicolon)?;
+                let update = Box::new(self.parse_stmt()?);
+                self.expect(&Token::RParen)?;
+                let body = self.parse_block()?;
+
+                if !matches!(init.as_ref(), Stmt::VarDecl { .. } | Stmt::Assign { .. }) {
+                    return Err(
+                        "for initializer must be a variable declaration or assignment".to_string(),
+                    );
+                }
+                if !matches!(update.as_ref(), Stmt::Assign { .. }) {
+                    return Err("for update must be an assignment".to_string());
+                }
+
+                Ok(Stmt::For {
+                    init,
+                    cond,
+                    update,
+                    body,
+                })
+            }
+
+            Some(Token::Const) | Some(Token::Let) => {
+                let mutable = matches!(self.peek(), Some(Token::Let));
+                self.advance();
+
+                let name = match self.advance() {
+                    Some(Token::Ident(s)) => s.clone(),
+                    other => return Err(format!("Expected identifier, found {:?}", other)),
+                };
+
+                let ty = if matches!(self.peek(), Some(Token::Colon)) {
+                    self.advance();
+                    self.parse_type()?
+                } else {
+                    return Err("Type annotation required in rsts".to_string());
+                };
+
+                self.expect(&Token::Eq)?;
+                let value = self.parse_expr()?;
+                self.skip_semicolon();
+
+                Ok(Stmt::VarDecl {
+                    mutable,
+                    name,
+                    ty,
+                    value,
+                })
+            }
+
+            Some(Token::Return) => {
+                self.advance();
+                if matches!(
+                    self.peek(),
+                    Some(Token::Semicolon) | Some(Token::RBrace) | None
+                ) {
+                    self.skip_semicolon();
+                    Ok(Stmt::Return(None))
+                } else {
+                    let expr = self.parse_expr()?;
+                    self.skip_semicolon();
+                    Ok(Stmt::Return(Some(expr)))
+                }
+            }
+
+            Some(Token::Ident(_)) => {
+                // Could be: assign (x = ...), compound assign (x += ...) or expr stmt
+                let name = match self.advance() {
+                    Some(Token::Ident(s)) => s.clone(),
+                    _ => unreachable!(),
+                };
+
+                let assign_op = match self.peek() {
+                    Some(Token::Eq) => {
+                        self.advance();
+                        Some(AssignOp::Assign)
+                    }
+                    Some(Token::PlusEq) => {
+                        self.advance();
+                        Some(AssignOp::AddAssign)
+                    }
+                    Some(Token::MinusEq) => {
+                        self.advance();
+                        Some(AssignOp::SubAssign)
+                    }
+                    Some(Token::StarEq) => {
+                        self.advance();
+                        Some(AssignOp::MulAssign)
+                    }
+                    Some(Token::SlashEq) => {
+                        self.advance();
+                        Some(AssignOp::DivAssign)
+                    }
+                    _ => None,
+                };
+
+                if let Some(op) = assign_op {
+                    let value = self.parse_expr()?;
+                    self.skip_semicolon();
+                    return Ok(Stmt::Assign { name, op, value });
+                }
+
+                // It's an expression starting with an Ident. Continue parsing
+                // calls/postfix operators from the already-consumed identifier.
+                let expr = self.parse_expr_from_ident_stmt(name)?;
+                self.skip_semicolon();
+                Ok(Stmt::Expr(expr))
+            }
+
+            _ => {
+                let expr = self.parse_expr()?;
+                self.skip_semicolon();
+                Ok(Stmt::Expr(expr))
+            }
+        }
+    }
+
+    // ── Expressions ──────────────────────────────────────────────────────────
+
+    fn parse_expr(&mut self) -> Result<Expr, String> {
+        self.parse_null_coalesce()
+    }
+
+    fn parse_null_coalesce(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_or()?;
+
+        while matches!(self.peek(), Some(Token::NullCoalesce)) {
+            self.advance();
+            let right = self.parse_or()?;
+            left = Expr::BinOp {
+                op: BinOp::NullCoalesce,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_or(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_and()?;
+
+        while matches!(self.peek(), Some(Token::Or)) {
+            self.advance();
+            let right = self.parse_and()?;
+            left = Expr::BinOp {
+                op: BinOp::Or,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_and(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_equality()?;
+
+        while matches!(self.peek(), Some(Token::And)) {
+            self.advance();
+            let right = self.parse_equality()?;
+            left = Expr::BinOp {
+                op: BinOp::And,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_equality(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_comparison()?;
+
+        loop {
+            let op = match self.peek() {
+                Some(Token::EqEqEq) => BinOp::Eq,
+                Some(Token::NotEqEq) => BinOp::Neq,
+                _ => break,
+            };
+            self.advance();
+            let right = self.parse_comparison()?;
+            left = Expr::BinOp {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_comparison(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_addition()?;
+
+        loop {
+            let op = match self.peek() {
+                Some(Token::Gt) => BinOp::Gt,
+                Some(Token::Lt) => BinOp::Lt,
+                Some(Token::Gte) => BinOp::Gte,
+                Some(Token::Lte) => BinOp::Lte,
+                _ => break,
+            };
+            self.advance();
+            let right = self.parse_addition()?;
+            left = Expr::BinOp {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_addition(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_multiplication()?;
+
+        loop {
+            let op = match self.peek() {
+                Some(Token::Plus) => BinOp::Add,
+                Some(Token::Minus) => BinOp::Sub,
+                _ => break,
+            };
+            self.advance();
+            let right = self.parse_multiplication()?;
+            left = Expr::BinOp {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_multiplication(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_unary()?;
+
+        loop {
+            let op = match self.peek() {
+                Some(Token::Star) => BinOp::Mul,
+                Some(Token::Slash) => BinOp::Div,
+                _ => break,
+            };
+            self.advance();
+            let right = self.parse_unary()?;
+            left = Expr::BinOp {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_unary(&mut self) -> Result<Expr, String> {
+        if matches!(self.peek(), Some(Token::Bang)) {
+            self.advance();
+            let expr = self.parse_unary()?;
+            return Ok(Expr::Not(Box::new(expr)));
+        }
+
+        // &mut name  or  &name
+        if matches!(self.peek(), Some(Token::Ampersand)) {
+            self.advance();
+            let mutable = if matches!(self.peek(), Some(Token::Ident(s)) if s == "mut") {
+                self.advance();
+                true
+            } else {
+                false
+            };
+            let name = match self.advance() {
+                Some(Token::Ident(s)) => s.clone(),
+                other => return Err(format!("Expected identifier after &, found {:?}", other)),
+            };
+            return Ok(Expr::Borrow { mutable, name });
+        }
+
+        self.parse_postfix()
+    }
+
+    fn parse_postfix(&mut self) -> Result<Expr, String> {
+        let mut expr = self.parse_primary()?;
+
+        loop {
+            match self.peek() {
+                // expr.method(args)
+                Some(Token::Dot) => {
+                    self.advance();
+                    let method = match self.advance() {
+                        Some(Token::Ident(s)) => s.clone(),
+                        other => return Err(format!("Expected method name, found {:?}", other)),
+                    };
+                    if matches!(self.peek(), Some(Token::LParen)) {
+                        self.advance();
+                        let args = self.parse_args()?;
+                        expr = Expr::MethodCall {
+                            object: Box::new(expr),
+                            method,
+                            args,
+                        };
+                    }
+                }
+                // expr?.method(args)
+                Some(Token::OptChain) => {
+                    self.advance();
+                    let method = match self.advance() {
+                        Some(Token::Ident(s)) => s.clone(),
+                        other => {
+                            return Err(format!("Expected method name after ?., found {:?}", other))
+                        }
+                    };
+                    if matches!(self.peek(), Some(Token::LParen)) {
+                        self.advance();
+                        let args = self.parse_args()?;
+                        expr = Expr::OptionalMethodCall {
+                            object: Box::new(expr),
+                            method,
+                            args,
+                        };
+                    }
+                }
+                // expr!  (unwrap nullable)
+                Some(Token::Bang) => {
+                    self.advance();
+                    expr = Expr::Unwrap(Box::new(expr));
+                }
+                _ => break,
+            }
+        }
+
+        Ok(expr)
+    }
+
+    fn parse_primary(&mut self) -> Result<Expr, String> {
+        match self.peek().cloned() {
+            Some(Token::StringLit(_)) => {
+                if let Some(Token::StringLit(s)) = self.advance().cloned() {
+                    Ok(Expr::StrLit(s))
+                } else {
+                    unreachable!()
+                }
+            }
+            Some(Token::IntLit(_)) => {
+                if let Some(Token::IntLit(n)) = self.advance().cloned() {
+                    Ok(Expr::IntLit(n))
+                } else {
+                    unreachable!()
+                }
+            }
+            Some(Token::FloatLit(_)) => {
+                if let Some(Token::FloatLit(f)) = self.advance().cloned() {
+                    Ok(Expr::FloatLit(f))
+                } else {
+                    unreachable!()
+                }
+            }
+            Some(Token::True) => {
+                self.advance();
+                Ok(Expr::BoolLit(true))
+            }
+            Some(Token::False) => {
+                self.advance();
+                Ok(Expr::BoolLit(false))
+            }
+            Some(Token::Null) => {
+                self.advance();
+                Ok(Expr::Null)
+            }
+
+            Some(Token::LParen) => {
+                let start = self.pos;
+                if let Ok((params, ret_type, body)) = self.parse_arrow_fn_parts() {
+                    return Ok(Expr::ArrowFn {
+                        params,
+                        ret_type,
+                        body,
+                    });
+                }
+
+                self.pos = start;
+                self.advance();
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                Ok(expr)
+            }
+
+            Some(Token::Ident(name)) => {
+                self.advance();
+                self.parse_expr_from_ident(name)
+            }
+
+            Some(Token::If) => {
+                self.advance();
+                self.expect(&Token::LParen)?;
+                let cond = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                let then_block = self.parse_block()?;
+
+                let else_block = if matches!(self.peek(), Some(Token::Else)) {
+                    self.advance();
+                    Some(self.parse_block()?)
+                } else {
+                    None
+                };
+
+                Ok(Expr::If {
+                    cond: Box::new(cond),
+                    then_block,
+                    else_block,
+                })
+            }
+
+            other => Err(format!("Unexpected token in expression: {:?}", other)),
+        }
+    }
+
+    /// Continues parsing after we already consumed an Ident token.
+    fn parse_expr_from_ident(&mut self, name: String) -> Result<Expr, String> {
+        // name(args)  — function call
+        if matches!(self.peek(), Some(Token::LParen)) {
+            self.advance();
+            let args = self.parse_args()?;
+            return Ok(Expr::FnCall { callee: name, args });
+        }
+
+        Ok(Expr::Ident(name))
+    }
+
+    /// Parses the remainder of an expression statement whose first identifier
+    /// was consumed while checking whether the statement was an assignment.
+    fn parse_expr_from_ident_stmt(&mut self, name: String) -> Result<Expr, String> {
+        let mut expr = self.parse_expr_from_ident(name)?;
+
+        loop {
+            match self.peek() {
+                Some(Token::Dot) => {
+                    self.advance();
+                    let method = match self.advance() {
+                        Some(Token::Ident(s)) => s.clone(),
+                        other => return Err(format!("Expected method name, found {:?}", other)),
+                    };
+                    self.expect(&Token::LParen)?;
+                    let args = self.parse_args()?;
+                    expr = Expr::MethodCall {
+                        object: Box::new(expr),
+                        method,
+                        args,
+                    };
+                }
+                Some(Token::OptChain) => {
+                    self.advance();
+                    let method = match self.advance() {
+                        Some(Token::Ident(s)) => s.clone(),
+                        other => {
+                            return Err(format!("Expected method name after ?., found {:?}", other))
+                        }
+                    };
+                    self.expect(&Token::LParen)?;
+                    let args = self.parse_args()?;
+                    expr = Expr::OptionalMethodCall {
+                        object: Box::new(expr),
+                        method,
+                        args,
+                    };
+                }
+                Some(Token::Bang) => {
+                    self.advance();
+                    expr = Expr::Unwrap(Box::new(expr));
+                }
+                _ => break,
+            }
+        }
+
+        Ok(expr)
+    }
+
+    fn parse_args(&mut self) -> Result<Vec<Expr>, String> {
+        let mut args = vec![];
+
+        while !matches!(self.peek(), Some(Token::RParen) | None) {
+            args.push(self.parse_expr()?);
+            if matches!(self.peek(), Some(Token::Comma)) {
+                self.advance();
+            }
+        }
+
+        self.expect(&Token::RParen)?;
+        Ok(args)
+    }
+
+    // ── Arrow function ────────────────────────────────────────────────────────
+
+    fn parse_arrow_fn_parts(&mut self) -> Result<(Vec<Param>, Type, Vec<Stmt>), String> {
+        self.expect(&Token::LParen)?;
+        let params = self.parse_params()?;
+        self.expect(&Token::RParen)?;
+
+        // : ReturnType
+        let ret_type = if matches!(self.peek(), Some(Token::Colon)) {
+            self.advance();
+            self.parse_type()?
+        } else {
+            Type::Void
+        };
+
+        self.expect(&Token::Arrow)?;
+
+        // => expr  (single expression body)
+        if !matches!(self.peek(), Some(Token::LBrace)) {
+            let expr = self.parse_expr()?;
+            return Ok((params, ret_type, vec![Stmt::Return(Some(expr))]));
+        }
+
+        // => { body }
+        let body = self.parse_block()?;
+        Ok((params, ret_type, body))
+    }
+
+    fn parse_params(&mut self) -> Result<Vec<Param>, String> {
+        let mut params = vec![];
+
+        while !matches!(self.peek(), Some(Token::RParen) | None) {
+            // mut name: Type  or  name: Type
+            let mutable = if matches!(self.peek(), Some(Token::Ident(s)) if s == "mut") {
+                self.advance();
+                true
+            } else {
+                false
+            };
+
+            let name = match self.advance() {
+                Some(Token::Ident(s)) => s.clone(),
+                other => return Err(format!("Expected parameter name, found {:?}", other)),
+            };
+
+            self.expect(&Token::Colon)?;
+            let ty = self.parse_type()?;
+
+            params.push(Param { name, ty, mutable });
+
+            if matches!(self.peek(), Some(Token::Comma)) {
+                self.advance();
+            }
+        }
+
+        Ok(params)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use logos::Logos;
+
+    fn parse(source: &str) -> Program {
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        Parser::new(tokens).parse_program().unwrap()
+    }
+
+    #[test]
+    fn parses_while_loop() {
+        let program =
+            parse("const main = (): void => { let i: i32 = 0; while (i < 3) { i += 1; } };");
+        let Item::FnDecl { body, .. } = &program.items[0] else {
+            panic!("expected function declaration");
+        };
+        assert!(matches!(body[1], Stmt::While { .. }));
+    }
+
+    #[test]
+    fn parses_typescript_style_for_loop() {
+        let program = parse(
+            "const main = (): void => { for (let i: i32 = 0; i < 3; i += 1) { console.log(i); } };",
+        );
+        let Item::FnDecl { body, .. } = &program.items[0] else {
+            panic!("expected function declaration");
+        };
+        assert!(matches!(body[0], Stmt::For { .. }));
+    }
+
+    #[test]
+    fn parses_arrow_function_as_a_typed_value() {
+        let program = parse(
+            "const main = (): void => { const double: (i32) => i32 = (value: i32): i32 => value * 2; };",
+        );
+        let Item::FnDecl { body, .. } = &program.items[0] else {
+            panic!("expected function declaration");
+        };
+        let Stmt::VarDecl { ty, value, .. } = &body[0] else {
+            panic!("expected variable declaration");
+        };
+        assert!(matches!(ty, Type::Function { .. }));
+        assert!(matches!(value, Expr::ArrowFn { .. }));
+    }
+}

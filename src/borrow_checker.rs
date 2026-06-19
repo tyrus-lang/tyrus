@@ -1,0 +1,483 @@
+use crate::ast::*;
+use std::collections::HashMap;
+
+/// Tracks the ownership and borrow state of a variable.
+#[derive(Debug, Clone)]
+struct VarState {
+    mutable: bool,
+    ty: Type,
+    /// False when ownership has been moved away.
+    owns: bool,
+    borrow: BorrowState,
+    /// True when control-flow analysis proved an optional value is not null.
+    known_non_null: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::Token;
+    use crate::parser::Parser;
+    use logos::Logos;
+
+    fn warnings_for(source: &str) -> Vec<String> {
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let mut checker = BorrowChecker::new();
+        assert!(checker.check_program(&program).is_empty());
+        checker.warnings().to_vec()
+    }
+
+    fn errors_for(source: &str) -> Vec<String> {
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        BorrowChecker::new().check_program(&program)
+    }
+
+    #[test]
+    fn narrows_optional_after_not_null_check() {
+        let warnings = warnings_for(
+            "const show = (value: string?): void => { if (value !== null) { console.log(value!); } };",
+        );
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn narrows_optional_in_else_after_null_check() {
+        let warnings = warnings_for(
+            "const show = (value: string?): void => { if (value === null) { return; } else { console.log(value!); } };",
+        );
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn warns_without_null_narrowing() {
+        let warnings =
+            warnings_for("const show = (value: string?): void => { console.log(value!); };");
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn assignment_invalidates_null_narrowing() {
+        let warnings = warnings_for(
+            "const show = (mut value: string?): void => { if (value !== null) { value = null; console.log(value!); } };",
+        );
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn rejects_capture_in_arrow_function_value() {
+        let errors = errors_for(
+            "const main = (): void => { const offset: i32 = 1; const add: (i32) => i32 = (value: i32): i32 => value + offset; };",
+        );
+        assert!(errors
+            .iter()
+            .any(|error| error.contains("undeclared variable `offset`")));
+    }
+
+    #[test]
+    fn rejects_mismatched_arrow_function_type() {
+        let errors = errors_for(
+            "const main = (): void => { const convert: (i32) => bool = (value: i32): i32 => value; };",
+        );
+        assert!(errors
+            .iter()
+            .any(|error| error.contains("arrow function has type")));
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum BorrowState {
+    /// Not borrowed.
+    None,
+    /// Borrowed immutably N times.
+    Immutable(usize),
+    /// Borrowed mutably once.
+    Mutable,
+}
+
+/// A scope is a stack of variable maps.
+/// Inner scopes shadow outer ones; on exit, borrow states are released.
+type Scope = HashMap<String, VarState>;
+
+pub struct BorrowChecker {
+    scopes: Vec<Scope>,
+    errors: Vec<String>,
+    warnings: Vec<String>,
+}
+
+impl BorrowChecker {
+    pub fn new() -> Self {
+        Self {
+            scopes: vec![HashMap::new()],
+            errors: vec![],
+            warnings: vec![],
+        }
+    }
+
+    fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.scopes.pop();
+    }
+
+    fn declare(&mut self, name: &str, mutable: bool, ty: Type) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(
+                name.to_string(),
+                VarState {
+                    mutable,
+                    ty,
+                    owns: true,
+                    borrow: BorrowState::None,
+                    known_non_null: false,
+                },
+            );
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<&VarState> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(v) = scope.get(name) {
+                return Some(v);
+            }
+        }
+        None
+    }
+
+    fn lookup_mut(&mut self, name: &str) -> Option<&mut VarState> {
+        for scope in self.scopes.iter_mut().rev() {
+            if scope.contains_key(name) {
+                return scope.get_mut(name);
+            }
+        }
+        None
+    }
+
+    fn error(&mut self, msg: impl Into<String>) {
+        self.errors.push(msg.into());
+    }
+
+    fn warning(&mut self, msg: impl Into<String>) {
+        self.warnings.push(msg.into());
+    }
+
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// Returns `(variable, non_null_when_true)` for `x !== null`,
+    /// `null !== x`, `x === null`, and `null === x`.
+    fn null_narrowing(expr: &Expr) -> Option<(&str, bool)> {
+        let Expr::BinOp { op, left, right } = expr else {
+            return None;
+        };
+
+        let name = match (left.as_ref(), right.as_ref()) {
+            (Expr::Ident(name), Expr::Null) | (Expr::Null, Expr::Ident(name)) => name.as_str(),
+            _ => return None,
+        };
+
+        match op {
+            BinOp::Neq => Some((name, true)),
+            BinOp::Eq => Some((name, false)),
+            _ => None,
+        }
+    }
+
+    fn apply_null_narrowing(&mut self, narrowing: Option<(&str, bool)>, branch_true: bool) {
+        if let Some((name, non_null_when_true)) = narrowing {
+            if non_null_when_true == branch_true {
+                if let Some(var) = self.lookup_mut(name) {
+                    var.known_non_null = true;
+                }
+            }
+        }
+    }
+
+    // ── Public API ────────────────────────────────────────────────────────────
+
+    pub fn check_program(&mut self, program: &Program) -> Vec<String> {
+        for item in &program.items {
+            self.check_item(item);
+        }
+        self.errors.clone()
+    }
+
+    fn check_item(&mut self, item: &Item) {
+        match item {
+            Item::FnDecl {
+                name: _,
+                params,
+                ret_type: _,
+                body,
+            } => {
+                self.push_scope();
+                for p in params {
+                    self.declare(&p.name, p.mutable, p.ty.clone());
+                }
+                for stmt in body {
+                    self.check_stmt(stmt);
+                }
+                self.pop_scope();
+            }
+            Item::Stmt(stmt) => self.check_stmt(stmt),
+        }
+    }
+
+    fn check_stmt(&mut self, stmt: &Stmt) {
+        match stmt {
+            Stmt::VarDecl {
+                mutable,
+                name,
+                ty,
+                value,
+            } => {
+                self.check_expr_read(value);
+                if let Expr::ArrowFn {
+                    params, ret_type, ..
+                } = value
+                {
+                    let actual = Type::Function {
+                        params: params.iter().map(|param| param.ty.clone()).collect(),
+                        ret: Box::new(ret_type.clone()),
+                    };
+                    if ty != &actual {
+                        self.error(format!(
+                            "error: arrow function has type `{actual}`, but variable `{name}` is declared as `{ty}`"
+                        ));
+                    }
+                }
+                // If the value is a move (non-Copy Ident), invalidate the source
+                if let Expr::Ident(src) = value {
+                    self.maybe_move(src, ty);
+                }
+                self.declare(name, *mutable, ty.clone());
+            }
+
+            Stmt::Assign { name, op: _, value } => {
+                // Check that name is declared and mutable
+                match self.lookup(name) {
+                    None => self.error(format!("error: cannot assign to undeclared variable `{name}`")),
+                    Some(v) if !v.mutable => {
+                        self.error(format!("error: cannot assign to immutable variable `{name}` (declared with `const`)"))
+                    }
+                    Some(v) if v.borrow != BorrowState::None => {
+                        self.error(format!("error: cannot assign to `{name}` while it is borrowed"))
+                    }
+                    _ => {}
+                }
+                self.check_expr_read(value);
+                if let Some(var) = self.lookup_mut(name) {
+                    var.known_non_null = false;
+                }
+            }
+
+            Stmt::Return(expr) => {
+                if let Some(e) = expr {
+                    self.check_expr_read(e);
+                }
+            }
+
+            Stmt::While { cond, body } => {
+                self.check_expr_read(cond);
+                self.push_scope();
+                for stmt in body {
+                    self.check_stmt(stmt);
+                }
+                self.pop_scope();
+            }
+
+            Stmt::For {
+                init,
+                cond,
+                update,
+                body,
+            } => {
+                self.push_scope();
+                self.check_stmt(init);
+                self.check_expr_read(cond);
+                self.push_scope();
+                for stmt in body {
+                    self.check_stmt(stmt);
+                }
+                self.pop_scope();
+                self.check_stmt(update);
+                self.pop_scope();
+            }
+
+            Stmt::Expr(expr) => {
+                self.check_expr_read(expr);
+            }
+        }
+    }
+
+    fn check_expr_read(&mut self, expr: &Expr) {
+        match expr {
+            Expr::Ident(name) => match self.lookup(name) {
+                None => self.error(format!("error: use of undeclared variable `{name}`")),
+                Some(v) if !v.owns => self.error(format!("error: use of moved value `{name}`")),
+                _ => {}
+            },
+
+            Expr::Borrow { mutable, name } => {
+                // Extract all needed data first to avoid simultaneous borrows of self
+                let state = self
+                    .lookup(name)
+                    .map(|v| (v.owns, v.mutable, v.borrow.clone()));
+
+                match state {
+                    None => {
+                        self.error(format!("error: cannot borrow undeclared variable `{name}`"))
+                    }
+                    Some((owns, var_mutable, borrow)) => {
+                        if !owns {
+                            self.error(format!("error: cannot borrow moved value `{name}`"));
+                            return;
+                        }
+                        if *mutable {
+                            if !var_mutable {
+                                self.error(format!(
+                                    "error: cannot borrow `{name}` as mutable because it is declared `const`"
+                                ));
+                            }
+                            if borrow != BorrowState::None {
+                                self.error(format!(
+                                    "error: cannot borrow `{name}` as mutable because it is already borrowed"
+                                ));
+                            } else {
+                                if let Some(v) = self.lookup_mut(name) {
+                                    v.borrow = BorrowState::Mutable;
+                                }
+                            }
+                        } else {
+                            if borrow == BorrowState::Mutable {
+                                self.error(format!(
+                                    "error: cannot borrow `{name}` as immutable because it is already mutably borrowed"
+                                ));
+                            } else {
+                                let count = match &borrow {
+                                    BorrowState::Immutable(n) => n + 1,
+                                    _ => 1,
+                                };
+                                if let Some(v) = self.lookup_mut(name) {
+                                    v.borrow = BorrowState::Immutable(count);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Expr::Unwrap(inner) => {
+                self.check_expr_read(inner);
+                // Runtime panic if null — warn at compile time
+                if let Expr::Ident(name) = inner.as_ref() {
+                    let should_warn = self
+                        .lookup(name)
+                        .is_some_and(|v| matches!(&v.ty, Type::Optional(_)) && !v.known_non_null);
+                    if should_warn {
+                        self.warning(format!(
+                            "warning: `{name}!` will panic at runtime if value is null"
+                        ));
+                    }
+                }
+            }
+
+            Expr::BinOp { left, right, .. } => {
+                self.check_expr_read(left);
+                self.check_expr_read(right);
+            }
+
+            Expr::Not(inner) => self.check_expr_read(inner),
+
+            Expr::FnCall { callee, args } => {
+                if let Some(var) = self.lookup(callee) {
+                    if !var.owns {
+                        self.error(format!("error: use of moved value `{callee}`"));
+                    } else if !matches!(var.ty, Type::Function { .. }) {
+                        self.error(format!("error: `{callee}` is not callable"));
+                    }
+                }
+                for arg in args {
+                    self.check_expr_read(arg);
+                }
+            }
+
+            Expr::MethodCall { object, args, .. }
+            | Expr::OptionalMethodCall { object, args, .. } => {
+                // Built-in namespaces are resolved by codegen and are not
+                // variables in the user's lexical scope.
+                if !matches!(object.as_ref(), Expr::Ident(name) if name == "console") {
+                    self.check_expr_read(object);
+                }
+                for arg in args {
+                    self.check_expr_read(arg);
+                }
+            }
+
+            Expr::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.check_expr_read(cond);
+                let scopes_before_branches = self.scopes.clone();
+                let narrowing = Self::null_narrowing(cond);
+
+                self.push_scope();
+                self.apply_null_narrowing(narrowing, true);
+                for stmt in then_block {
+                    self.check_stmt(stmt);
+                }
+                self.pop_scope();
+
+                if let Some(else_stmts) = else_block {
+                    self.scopes = scopes_before_branches.clone();
+                    self.push_scope();
+                    self.apply_null_narrowing(narrowing, false);
+                    for stmt in else_stmts {
+                        self.check_stmt(stmt);
+                    }
+                    self.pop_scope();
+                }
+
+                self.scopes = scopes_before_branches;
+            }
+
+            Expr::ArrowFn { params, body, .. } => {
+                // Function values are plain function pointers. They deliberately
+                // get an isolated scope because closures/captures need an
+                // environment representation and lifetime analysis.
+                let outer_scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+                for p in params {
+                    self.declare(&p.name, p.mutable, p.ty.clone());
+                }
+                for stmt in body {
+                    self.check_stmt(stmt);
+                }
+                self.scopes = outer_scopes;
+            }
+
+            // Literals and null are always fine
+            Expr::StrLit(_)
+            | Expr::IntLit(_)
+            | Expr::FloatLit(_)
+            | Expr::BoolLit(_)
+            | Expr::Null => {}
+        }
+    }
+
+    /// Invalidates ownership of `src` if the type is non-Copy.
+    fn maybe_move(&mut self, src: &str, _target_ty: &Type) {
+        if let Some(v) = self.lookup(src) {
+            if !v.ty.is_copy() {
+                if let Some(v) = self.lookup_mut(src) {
+                    v.owns = false;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,182 @@
+use logos::Logos;
+
+/// All tokens recognized by the rsts lexer.
+/// Keywords are matched before the generic Ident rule.
+#[derive(Logos, Debug, PartialEq, Clone)]
+pub enum Token {
+    // ── Keywords ────────────────────────────────────────────────────────────
+    #[token("const")]
+    Const,
+
+    #[token("let")]
+    Let,
+
+    #[token("if")]
+    If,
+
+    #[token("else")]
+    Else,
+
+    #[token("return")]
+    Return,
+
+    #[token("while")]
+    While,
+
+    #[token("for")]
+    For,
+
+    #[token("null")]
+    Null,
+
+    // ── Types ────────────────────────────────────────────────────────────────
+    #[token("i32")]
+    TyI32,
+
+    #[token("i64")]
+    TyI64,
+
+    #[token("f32")]
+    TyF32,
+
+    #[token("f64")]
+    TyF64,
+
+    #[token("bool")]
+    TyBool,
+
+    #[token("string")]
+    TyString,
+
+    #[token("void")]
+    TyVoid,
+
+    // ── Literals ─────────────────────────────────────────────────────────────
+    #[regex(r#""[^"]*""#, |lex| {
+        let s = lex.slice();
+        s[1..s.len()-1].to_string()
+    })]
+    StringLit(String),
+
+    #[regex(r"[0-9]+\.[0-9]+", |lex| lex.slice().parse::<f64>().unwrap_or(0.0))]
+    FloatLit(f64),
+
+    #[regex(r"[0-9]+", |lex| lex.slice().parse::<i64>().unwrap_or(0))]
+    IntLit(i64),
+
+    #[token("true")]
+    True,
+
+    #[token("false")]
+    False,
+
+    // ── Identifiers ──────────────────────────────────────────────────────────
+    #[regex(r"[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
+    Ident(String),
+
+    // ── Operators ────────────────────────────────────────────────────────────
+    #[token("===")]
+    EqEqEq,
+
+    #[token("!==")]
+    NotEqEq,
+
+    #[token("=>")]
+    Arrow,
+
+    #[token("=")]
+    Eq,
+
+    #[token("+=")]
+    PlusEq,
+
+    #[token("-=")]
+    MinusEq,
+
+    #[token("*=")]
+    StarEq,
+
+    #[token("/=")]
+    SlashEq,
+
+    #[token("+")]
+    Plus,
+
+    #[token("-")]
+    Minus,
+
+    #[token("*")]
+    Star,
+
+    #[token("/")]
+    Slash,
+
+    #[token(">=")]
+    Gte,
+
+    #[token("<=")]
+    Lte,
+
+    #[token(">")]
+    Gt,
+
+    #[token("<")]
+    Lt,
+
+    #[token("&&")]
+    And,
+
+    #[token("||")]
+    Or,
+
+    #[token("!")]
+    Bang,
+
+    // ── Borrow / reference ───────────────────────────────────────────────────
+    #[token("&")]
+    Ampersand,
+
+    // ── Punctuation ──────────────────────────────────────────────────────────
+    #[token(".")]
+    Dot,
+
+    #[token("?.")]
+    OptChain,
+
+    #[token("??")]
+    NullCoalesce,
+
+    #[token("?")]
+    Question,
+
+    #[token(":")]
+    Colon,
+
+    #[token(",")]
+    Comma,
+
+    #[token(";")]
+    Semicolon,
+
+    #[token("(")]
+    LParen,
+
+    #[token(")")]
+    RParen,
+
+    #[token("{")]
+    LBrace,
+
+    #[token("}")]
+    RBrace,
+
+    // ── Skipped ──────────────────────────────────────────────────────────────
+    #[regex(r"//[^\n]*", logos::skip)]
+    LineComment,
+
+    #[regex(r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/", logos::skip)]
+    BlockComment,
+
+    #[regex(r"[ \t\n\r]+", logos::skip)]
+    Whitespace,
+}

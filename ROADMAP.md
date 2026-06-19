@@ -1,0 +1,81 @@
+# Roadmap da linguagem rsts
+
+Objetivo: oferecer binários nativos rápidos e segurança de memória inspirada em
+Rust, preservando uma sintaxe familiar para quem desenvolve em TypeScript. O
+foco inicial é software de backend e ferramentas de linha de comando, não o
+JavaScript executado em navegadores.
+
+## Implementado
+
+- [x] Projetos com manifesto `rsts.json` e ponto de entrada configurável
+- [x] Lexer e parser para arquivos `.rsts`
+- [x] Tipos `i32`, `i64`, `f32`, `f64`, `bool`, `string` e `void`
+- [x] Variáveis imutáveis com `const` e mutáveis com `let`
+- [x] Anotações de tipo obrigatórias
+- [x] Operadores aritméticos, relacionais, lógicos e de atribuição composta
+- [x] Funções com parâmetros e retorno tipados
+- [x] Condicionais `if` / `else`
+- [x] Laços `while`
+- [x] Laços `for` no formato TypeScript
+- [x] Escopos léxicos em blocos
+- [x] Tipos opcionais `T?`, `null`, `??`, `?.` e unwrap `!`
+- [x] Ownership básico e invalidação após move para valores não `Copy`
+- [x] Empréstimos imutáveis `&T` e mutáveis `&mut T`
+- [x] Verificações básicas de exclusividade de empréstimos em compilação
+- [x] Geração de LLVM IR e binários nativos
+- [x] Perfis debug (`-O0`) e release (`-O3`) com `--release`
+- [x] `console.log` e `console.error` básicos
+
+## Próximos fundamentos da linguagem
+
+- [ ] Diagnósticos com arquivo, linha, coluna e trecho do código
+- [ ] Verificação de tipos completa em expressões, chamadas e retornos
+- [ ] Análise de fluxo para ownership, moves e nullability em todos os caminhos
+- [ ] Lifetimes e validação de referências que escapam do escopo
+- [ ] Destruição determinística (`Drop`) para valores com recursos
+- [ ] `break`, `continue` e rótulos de laço
+- [ ] Arrays, slices e indexação com verificação de limites
+- [ ] Tuplas, structs e enums
+- [ ] Pattern matching com checagem de exaustividade
+- [ ] Generics, traits e bounds
+- [ ] Closures com captura de ambiente
+- [ ] Módulos e `import` / `export`
+- [ ] Visibilidade pública e privada
+- [ ] Inferência local de tipos sem enfraquecer a segurança
+- [ ] Conversões numéricas explícitas e política definida para overflow
+- [ ] Tratamento de erros com tipos equivalentes a `Result<T, E>` e `?`
+- [ ] Operações `unsafe` isoladas e auditáveis para FFI e baixo nível
+
+## Plataforma de backend
+
+- [ ] Biblioteca padrão para strings, coleções e iteradores
+- [ ] Sistema de pacotes, resolução de dependências e lockfile
+- [ ] Test runner, formatter, linter e gerador de documentação
+- [ ] Argumentos de linha de comando e variáveis de ambiente
+- [ ] Arquivos, diretórios, processos e sinais
+- [ ] TCP, UDP, DNS, HTTP e TLS
+- [ ] Runtime assíncrono com `async` / `await`, timers e cancelamento
+- [ ] Concorrência segura com threads, canais e tipos `Send` / `Sync`
+- [ ] Drivers de banco de dados e pooling de conexões
+- [ ] Serialização JSON e formatos comuns
+- [ ] FFI C com ABI estável
+- [ ] Builds reproduzíveis e compilação cruzada
+
+## Desempenho e produção
+
+- [ ] Testes automatizados do lexer, parser, checker e codegen
+- [ ] Suíte de programas que devem falhar em compilação
+- [ ] Benchmarks reproduzíveis contra Node.js, Rust e outras runtimes
+- [ ] Configuração de otimização por projeto e perfil
+- [ ] LTO, otimização orientada por perfil e redução do tamanho do binário
+- [ ] Sanitizers e fuzzing do parser e do compilador
+- [ ] Política de compatibilidade e versionamento da linguagem
+- [ ] Especificação formal da sintaxe e da semântica
+- [ ] Suporte de IDE via Language Server Protocol
+
+## Critério de segurança
+
+Os itens atuais de ownership e borrowing são uma base, não equivalem ainda às
+garantias completas do Rust. A linguagem só deverá se declarar segura para uso
+em produção depois de validar lifetimes, destruição, concorrência, FFI, análise
+de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativos.

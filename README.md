@@ -1,0 +1,383 @@
+# rsts
+
+**TypeScript syntax. Rust semantics.**
+
+`rsts` is a compiled, systems programming language that combines the familiar syntax of TypeScript with the memory safety guarantees of Rust — ownership, borrowing, and zero garbage collection — compiled to native binaries via LLVM.
+
+---
+
+## Motivation
+
+TypeScript developers are productive with its expressive type system and familiar syntax, but TypeScript compiles to JavaScript, which runs on a garbage-collected runtime and is unsuitable for systems programming, embedded targets, or performance-critical applications.
+
+Rust solves those problems with ownership and borrowing, but has a steep learning curve for developers coming from the JS/TS ecosystem.
+
+`rsts` bridges the two worlds: write code that looks like TypeScript, get binaries that behave like Rust.
+
+---
+
+## Philosophy
+
+| Principle | Detail |
+|-----------|--------|
+| **No garbage collector** | Memory is managed through ownership and borrowing, freed deterministically at end of scope |
+| **No `undefined`** | Variables must be initialized before use — the compiler rejects uninitialized reads |
+| **No implicit null** | Nullable values are expressed as `T?` and must be checked before use |
+| **Move by default** | Non-Copy types are moved on assignment; the original variable becomes invalid |
+| **Copy for primitives** | `i32`, `i64`, `f32`, `f64`, `bool` are implicitly copied — no move semantics |
+| **Strict equality** | Uses `===` and `!==` (no implicit coercion) |
+| **Type annotations required** | All variable declarations require an explicit type |
+
+---
+
+## Installation
+
+### Prerequisites
+
+- Rust toolchain (`cargo`) — https://rustup.rs
+- LLVM 17 with clang
+
+```bash
+# Ubuntu / Linux Mint / Debian
+sudo apt install llvm-17 llvm-17-dev clang-17 libclang-17-dev
+```
+
+### Build from source
+
+```bash
+git clone https://github.com/your-org/rsts
+cd rsts
+cargo build --release
+sudo cp target/release/rsts /usr/local/bin/rsts
+```
+
+---
+
+## Compiler Architecture
+
+```
+source.rsts
+    │
+    ▼
+ Lexer (logos)
+    │  tokens: Ident, Const, Let, Arrow, StringLit, IntLit …
+    ▼
+ Parser
+    │  AST: Program { items: [Item::FnDecl, Item::Stmt, …] }
+    ▼
+ Borrow Checker
+    │  validates: ownership, moves, borrows, mutability, null safety
+    ▼
+ Code Generator (inkwell / LLVM)
+    │  emits: LLVM IR (.ll)
+    ▼
+ clang-17
+    │  produces: native binary
+    ▼
+ ./target/<name>
+```
+
+### Phases
+
+**Lexer** (`src/lexer.rs`) — powered by [logos](https://github.com/maciejhirsz/logos). Tokenizes the source into typed tokens. Keywords (`const`, `let`, `if`, `return`, etc.) are matched before the generic `Ident` rule. Whitespace and comments are skipped.
+
+**Parser** (`src/parser.rs`) — recursive descent parser. Produces a typed AST defined in `src/ast.rs`. Operator precedence (lowest to highest): `??` → `||` → `&&` → `===`/`!==` → `>`/`<`/`>=`/`<=` → `+`/`-` → `*`/`/` → unary → postfix.
+
+**Borrow Checker** (`src/borrow_checker.rs`) — walks the AST and enforces:
+- Each value has exactly one owner
+- Moved values cannot be used again
+- `const` variables cannot be reassigned or mutably borrowed
+- You may have N immutable borrows (`&T`) **or** one mutable borrow (`&mut T`), never both
+- Variables of type `T?` must be checked for `null` before use (narrowing)
+
+**Code Generator** (`src/codegen.rs`) — powered by [inkwell](https://github.com/TheDan64/inkwell) (safe LLVM bindings). Emits LLVM IR, then delegates to `clang` for the final compilation step.
+
+**Project loader** (`src/project.rs`) — reads `rsts.json` using `serde_json`.
+
+---
+
+## Project Structure
+
+```
+my-project/
+├── rsts.json          # project manifest
+├── .gitignore
+├── src/
+│   └── main.rsts      # entry point (required)
+└── target/
+    ├── my-project.ll  # generated LLVM IR (intermediate)
+    └── my-project     # compiled native binary
+```
+
+---
+
+## `rsts.json`
+
+```json
+{
+  "project": {
+    "name": "my-project",
+    "version": "0.1.0",
+    "authors": ["Your Name"],
+    "description": "My first rsts project"
+  },
+  "build": {
+    "entry": "src/main.rsts",
+    "optimize": false
+  },
+  "dependencies": {}
+}
+```
+
+---
+
+## CLI Commands
+
+```bash
+rsts new <name>    # scaffold a new project
+rsts info          # show name, version, description, and authors
+rsts build         # compile the project in the current directory
+rsts run           # compile and immediately run the binary
+rsts --version     # print compiler version
+rsts --help        # print usage
+```
+
+---
+
+## Language Reference — v1
+
+### Primitive types
+
+| Type | Description | Copy? |
+|------|-------------|-------|
+| `i32` | 32-bit signed integer | ✅ |
+| `i64` | 64-bit signed integer | ✅ |
+| `f32` | 32-bit float | ✅ |
+| `f64` | 64-bit float | ✅ |
+| `bool` | boolean (`true` / `false`) | ✅ |
+| `string` | UTF-8 string | ❌ (moved) |
+| `void` | no value (function return) | — |
+
+### Variables
+
+```typescript
+// immutable — cannot be reassigned or mutably borrowed
+const name: string = "rsts";
+
+// mutable — can be reassigned and mutably borrowed
+let counter: i32 = 0;
+counter = counter + 1;
+counter += 1;
+```
+
+### Ownership and move semantics
+
+Non-Copy types (`string`) are **moved** on assignment. The original variable becomes invalid after the move.
+
+```typescript
+const a: string = "hello";
+const b: string = a;   // ownership moved to b
+console.log(a);        // ERROR: use of moved value `a`
+console.log(b);        // OK
+```
+
+Primitive (Copy) types are **copied** — no move occurs:
+
+```typescript
+const x: i32 = 10;
+const y: i32 = x;   // copy
+console.log(x);     // OK — x is still valid
+console.log(y);     // OK
+```
+
+### Borrowing
+
+Borrow a value without transferring ownership:
+
+```typescript
+// Immutable borrow — multiple allowed simultaneously
+const name: string = "rsts";
+const r: &string = &name;
+console.log(name);  // OK — name still owns the value
+console.log(r);     // OK — reading through the borrow
+
+// Mutable borrow — only one allowed, no other borrows may exist
+let counter: i32 = 0;
+const m: &mut i32 = &mut counter;
+// console.log(counter); // ERROR: cannot use while mutably borrowed
+```
+
+Rules enforced at compile time:
+
+```
+1. Each value has exactly one owner.
+2. When the owner goes out of scope, the value is freed.
+3. You may have N immutable borrows (&T) OR one mutable borrow (&mut T) — never both.
+4. Borrows cannot outlive the owner.
+```
+
+### Nullable types (`T?`)
+
+`rsts` has no `undefined`. Nullable values use `T?`:
+
+```typescript
+const name: string? = null;      // explicitly nullable
+const other: string? = "hello";  // has a value
+
+// Must check before use
+if (name !== null) {
+    console.log(name);   // compiler knows name is string here (narrowing)
+}
+
+// Null coalescing operator
+const value: string? = name ?? "default";
+
+// Force unwrap — panics at runtime if null (use with care)
+const forced: string = name!;
+```
+
+`undefined` does not exist in `rsts`. Uninitialized variables are rejected at compile time.
+
+### Functions
+
+Functions are declared as arrow functions assigned to `const`:
+
+```typescript
+// Full block body
+const add = (a: i32, b: i32): i32 => {
+    return a + b;
+};
+
+// Expression body (implicit return)
+const double = (n: i32): i32 => n * 2;
+
+// Void function
+const greet = (name: &string): void => {
+    console.log("hello,");
+    console.log(name);
+};
+
+// Call
+const result: i32 = add(10, 32);
+```
+
+Arrow functions can also be stored and called as typed function values:
+
+```typescript
+const double: (i32) => i32 = (value: i32): i32 => value * 2;
+const result: i32 = double(21);
+```
+
+Function values are currently non-capturing. Referencing a variable from an
+outer scope is rejected; closure environments are not yet part of the runtime.
+
+Parameters can be annotated as mutable:
+
+```typescript
+const increment = (mut n: i32): i32 => {
+    n += 1;
+    return n;
+};
+```
+
+### Operators
+
+| Category | Operators |
+|----------|-----------|
+| Arithmetic | `+` `-` `*` `/` |
+| Comparison | `>` `<` `>=` `<=` `===` `!==` |
+| Logical | `&&` `\|\|` `!` |
+| Assignment | `=` `+=` `-=` `*=` `/=` |
+| Null safety | `??` `?.` `!` (postfix unwrap) |
+| Borrow | `&` `&mut` |
+
+### `console` methods
+
+```typescript
+console.log("message");     // stdout
+console.error("message");   // stderr
+console.warn("message");    // stderr
+```
+
+All accept `string`, `i32`, `i64`, `f32`, `f64`, or `bool`.
+
+### Control flow
+
+```typescript
+// if / else
+if (x > 10) {
+    console.log("greater");
+} else {
+    console.log("not greater");
+}
+
+// while
+let i: i32 = 0;
+while (i < 10) {
+    i += 1;
+}
+
+// for (TypeScript-style)
+for (let j: i32 = 0; j < 10; j += 1) {
+    console.log(j);
+}
+```
+
+### Scoping
+
+Variables are scoped to their enclosing block `{ }`. Accessing a variable outside its scope is a compile-time error:
+
+```typescript
+{
+    const x: i32 = 10;
+}
+console.log(x);  // ERROR: x is out of scope
+```
+
+---
+
+## What is NOT in v1 (planned for v2+)
+
+| Feature | Target version |
+|---------|---------------|
+| Arrays / slices | v2 |
+| `import` / `export` (multi-file) | v2 |
+| `interface` / `type` aliases | v2 |
+| Structs | v2 |
+| Explicit lifetimes (`'a`) | v2 |
+| Pattern matching | v2 |
+| Generics (`<T>`) | v3 |
+| Traits | v3 |
+| Closures capturing environment | v3 |
+
+---
+
+## Comparison with TypeScript and Rust
+
+| Feature | TypeScript | Rust | rsts |
+|---------|-----------|------|------|
+| Syntax | TS | Rust | **TS** |
+| Runtime | JS (V8/Node) | native | **native** |
+| Garbage collector | ✅ (V8 GC) | ❌ | ❌ |
+| Null safety | partial (`strictNullChecks`) | `Option<T>` | **`T?`** |
+| `undefined` | ✅ | ❌ | **❌** |
+| Move semantics | ❌ | ✅ | **✅** |
+| Borrow checker | ❌ | ✅ | **✅** |
+| Compiled via | tsc → JS | LLVM | **LLVM** |
+| Type annotations | optional | required | **required** |
+
+---
+
+## Compiler dependencies
+
+| Crate | Purpose |
+|-------|---------|
+| `logos` | Fast lexer via procedural macros |
+| `serde` + `serde_json` | Deserialize `rsts.json` |
+| `inkwell` | Safe LLVM bindings (LLVM IR generation) |
+
+---
+
+## License
+
+MIT
