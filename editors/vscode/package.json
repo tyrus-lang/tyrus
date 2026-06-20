@@ -23,9 +23,6 @@
     "language-server",
     "lsp"
   ],
-  "activationEvents": [
-    "onLanguage:rsts"
-  ],
   "main": "./dist/extension.js",
   "scripts": {
     "check": "tsc --noEmit",

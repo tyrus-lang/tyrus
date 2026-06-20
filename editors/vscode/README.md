@@ -18,7 +18,7 @@ O executável `rsts` precisa estar atualizado e disponível no `PATH`. Na raiz d
 repositório:
 
 ```bash
-./scripts/update-local.sh
+./scripts/rsts
 cd editors/vscode
 npm install
 npm run check
@@ -30,7 +30,16 @@ configure `rsts.server.path`.
 
 ## Empacotamento
 
+Na raiz do repositório, o processo completo de empacotamento e instalação pode
+ser executado com:
+
+```bash
+./scripts/code
+```
+
+Ou manualmente, dentro de `editors/vscode`:
+
 ```bash
 npm run package
-code --install-extension rsts-language-support-0.2.0.vsix
+code --install-extension rsts-language-support-0.2.0.vsix --force
 ```

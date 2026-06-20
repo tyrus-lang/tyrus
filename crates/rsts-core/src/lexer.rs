@@ -1,5 +1,31 @@
 use logos::Logos;
 
+fn decode_quoted_string(source: &str) -> String {
+    let mut decoded = String::new();
+    let mut chars = source[1..source.len() - 1].chars();
+    while let Some(character) = chars.next() {
+        if character != '\\' {
+            decoded.push(character);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => decoded.push('\n'),
+            Some('r') => decoded.push('\r'),
+            Some('t') => decoded.push('\t'),
+            Some('0') => decoded.push('\0'),
+            Some('\\') => decoded.push('\\'),
+            Some('\'') => decoded.push('\''),
+            Some('"') => decoded.push('"'),
+            Some(other) => {
+                decoded.push('\\');
+                decoded.push(other);
+            }
+            None => decoded.push('\\'),
+        }
+    }
+    decoded
+}
+
 /// All tokens recognized by the rsts lexer.
 /// Keywords are matched before the generic Ident rule.
 #[derive(Logos, Debug, PartialEq, Clone)]
@@ -64,10 +90,8 @@ pub enum Token {
     TyVoid,
 
     // ── Literals ─────────────────────────────────────────────────────────────
-    #[regex(r#""[^"]*""#, |lex| {
-        let s = lex.slice();
-        s[1..s.len()-1].to_string()
-    })]
+    #[regex(r#""([^"\\]|\\.)*""#, |lex| decode_quoted_string(lex.slice()))]
+    #[regex(r"'([^'\\]|\\.)*'", |lex| decode_quoted_string(lex.slice()))]
     StringLit(String),
 
     #[regex(r"`([^`\\]|\\.)*`", |lex| {
@@ -209,4 +233,35 @@ pub enum Token {
 
     #[regex(r"[ \t\n\r]+", logos::skip)]
     Whitespace,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_single_and_double_quoted_strings() {
+        let source = r#""It's rsts" 'Ele disse "olá"'"#;
+        let tokens = Token::lexer(source).collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(
+            tokens,
+            vec![
+                Token::StringLit("It's rsts".to_string()),
+                Token::StringLit("Ele disse \"olá\"".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn decodes_escaped_delimiters_and_control_characters() {
+        let source = r#""She said \"hello\"\n" 'It\'s rsts\t!'"#;
+        let tokens = Token::lexer(source).collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(
+            tokens,
+            vec![
+                Token::StringLit("She said \"hello\"\n".to_string()),
+                Token::StringLit("It's rsts\t!".to_string()),
+            ]
+        );
+    }
 }

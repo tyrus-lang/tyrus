@@ -56,13 +56,13 @@ sudo cp target/release/rsts /usr/local/bin/rsts
 After changing the compiler source, run the update script from any directory:
 
 ```bash
-/path/to/rsts/scripts/update-local.sh
+/path/to/rsts/scripts/rsts
 ```
 
 From the repository root, the shorter form is:
 
 ```bash
-./scripts/update-local.sh
+./scripts/rsts
 ```
 
 The script runs the test suite, builds the release binary, and installs it at
@@ -71,7 +71,7 @@ The script runs the test suite, builds the release binary, and installs it at
 To install in another directory, set `RSTS_INSTALL_DIR`:
 
 ```bash
-RSTS_INSTALL_DIR=/path/to/bin ./scripts/update-local.sh
+RSTS_INSTALL_DIR=/path/to/bin ./scripts/rsts
 ```
 
 ---
@@ -202,6 +202,20 @@ cd editors/vscode
 npm install
 npm run check
 npm run build
+```
+
+To package and reinstall the VS Code extension automatically, run from the
+repository root:
+
+```bash
+./scripts/code
+```
+
+Compiler and editor updates are intentionally separate. To update both:
+
+```bash
+./scripts/rsts
+./scripts/code
 ```
 
 For extension development, open `editors/vscode` in VS Code and press `F5`.

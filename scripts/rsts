@@ -17,7 +17,12 @@ cargo build --release
 
 echo "==> Atualizando ${destination}"
 mkdir -p "${install_dir}"
-cp target/release/rsts "${destination}"
+temporary="$(mktemp "${install_dir}/.rsts.XXXXXX")"
+trap 'rm -f "${temporary}"' EXIT
+install -m 755 target/release/rsts "${temporary}"
+mv -f "${temporary}" "${destination}"
+trap - EXIT
 
 echo "==> rsts atualizado com sucesso"
 "${destination}" --version
+echo "    Recarregue o editor para reiniciar um Language Server que já esteja em execução."
