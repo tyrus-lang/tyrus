@@ -89,6 +89,7 @@ pub enum BinOp {
 pub enum Expr {
     // Literals
     StrLit(String),
+    TemplateLit(Vec<TemplatePart>),
     IntLit(i64),
     FloatLit(f64),
     BoolLit(bool),
@@ -149,6 +150,12 @@ pub enum Expr {
         then_block: Vec<Stmt>,
         else_block: Option<Vec<Stmt>>,
     },
+}
+
+#[derive(Debug, Clone)]
+pub enum TemplatePart {
+    Text(String),
+    Expr(Expr),
 }
 
 /// Statements — constructs that do not produce a value.

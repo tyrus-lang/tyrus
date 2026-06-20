@@ -70,6 +70,12 @@ pub enum Token {
     })]
     StringLit(String),
 
+    #[regex(r"`([^`\\]|\\.)*`", |lex| {
+        let s = lex.slice();
+        s[1..s.len()-1].to_string()
+    })]
+    TemplateLit(String),
+
     #[regex(r"[0-9]+\.[0-9]+", |lex| lex.slice().parse::<f64>().unwrap_or(0.0))]
     FloatLit(f64),
 

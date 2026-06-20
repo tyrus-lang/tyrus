@@ -5,7 +5,7 @@ use inkwell::intrinsics::Intrinsic;
 use inkwell::module::Module;
 use inkwell::targets::TargetMachine;
 use inkwell::types::{BasicType, BasicTypeEnum, FunctionType, IntType};
-use inkwell::values::{BasicValueEnum, FunctionValue, PointerValue};
+use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue, PointerValue};
 use inkwell::IntPredicate;
 /// Code generation: AST → LLVM IR
 ///
@@ -127,6 +127,18 @@ impl<'ctx> Codegen<'ctx> {
         let i8_ptr = self.context.ptr_type(inkwell::AddressSpace::default());
         let printf_ty = self.context.i32_type().fn_type(&[i8_ptr.into()], true);
         self.module.add_function("printf", printf_ty, None)
+    }
+
+    fn declare_snprintf(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("snprintf") {
+            return f;
+        }
+        let ptr = self.context.ptr_type(inkwell::AddressSpace::default());
+        let ty = self.context.i32_type().fn_type(
+            &[ptr.into(), self.context.i64_type().into(), ptr.into()],
+            true,
+        );
+        self.module.add_function("snprintf", ty, None)
     }
 
     fn declare_libc_fn(
@@ -521,6 +533,8 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(global.as_pointer_value().into())
             }
 
+            Expr::TemplateLit(parts) => self.emit_template_literal(parts),
+
             Expr::Ident(name) => {
                 let (ptr, ty) = self
                     .load_var(name)
@@ -629,6 +643,121 @@ impl<'ctx> Codegen<'ctx> {
                 body,
             } => self.emit_arrow_fn(params, ret_type, body),
         }
+    }
+
+    fn emit_template_literal(
+        &mut self,
+        parts: &[TemplatePart],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let mut format = String::new();
+        let mut values = Vec::new();
+
+        for part in parts {
+            match part {
+                TemplatePart::Text(text) => format.push_str(&text.replace('%', "%%")),
+                TemplatePart::Expr(expr) => {
+                    let mut value = self.emit_expr(expr)?;
+                    if value.is_pointer_value() {
+                        format.push_str("%s");
+                    } else if value.is_float_value() {
+                        format.push_str("%f");
+                        let float = value.into_float_value();
+                        if float.get_type() == self.context.f32_type() {
+                            value = self
+                                .builder
+                                .build_float_ext(float, self.context.f64_type(), "template_float")
+                                .unwrap()
+                                .into();
+                        }
+                    } else if value.is_int_value() {
+                        let integer = value.into_int_value();
+                        let bits = integer.get_type().get_bit_width();
+                        if bits == 64 {
+                            format.push_str("%lld");
+                        } else {
+                            format.push_str("%d");
+                            if bits < 32 {
+                                value = self
+                                    .builder
+                                    .build_int_z_extend(
+                                        integer,
+                                        self.context.i32_type(),
+                                        "template_int",
+                                    )
+                                    .unwrap()
+                                    .into();
+                            }
+                        }
+                    } else {
+                        return Err(
+                            "error: unsupported value in template interpolation".to_string()
+                        );
+                    }
+                    values.push(value);
+                }
+            }
+        }
+
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let snprintf = self.declare_snprintf();
+        let format_ptr = self
+            .builder
+            .build_global_string_ptr(&format, "template_format")
+            .unwrap();
+
+        let mut size_args: Vec<BasicMetadataValueEnum<'ctx>> = vec![
+            ptr_type.const_null().into(),
+            i64_type.const_zero().into(),
+            format_ptr.as_pointer_value().into(),
+        ];
+        size_args.extend(values.iter().copied().map(BasicMetadataValueEnum::from));
+        let length = self
+            .builder
+            .build_call(snprintf, &size_args, "template_length")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let allocation_size = self
+            .builder
+            .build_int_z_extend(length, i64_type, "template_size")
+            .unwrap();
+        let allocation_size = self
+            .builder
+            .build_int_add(
+                allocation_size,
+                i64_type.const_int(1, false),
+                "template_size_nul",
+            )
+            .unwrap();
+        let calloc = self.declare_libc_fn(
+            "calloc",
+            &[i64_type.into(), i64_type.into()],
+            Some(ptr_type.into()),
+        );
+        let buffer = self
+            .builder
+            .build_call(
+                calloc,
+                &[allocation_size.into(), i64_type.const_int(1, false).into()],
+                "template",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+
+        let mut write_args: Vec<BasicMetadataValueEnum<'ctx>> = vec![
+            buffer.into(),
+            allocation_size.into(),
+            format_ptr.as_pointer_value().into(),
+        ];
+        write_args.extend(values.iter().copied().map(BasicMetadataValueEnum::from));
+        self.builder.build_call(snprintf, &write_args, "").unwrap();
+        Ok(buffer.into())
     }
 
     fn emit_arrow_fn(
@@ -1526,6 +1655,28 @@ mod tests {
     use crate::lexer::Token;
     use crate::parser::Parser;
     use logos::Logos;
+
+    #[test]
+    fn emits_runtime_string_for_template_literal() {
+        let source = r#"
+            const saudar = (nome: &string): void => {
+                console.log(`Olá, ${nome}`);
+            };
+        "#;
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let mut checker = BorrowChecker::new();
+        assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+        let output =
+            std::env::temp_dir().join(format!("rsts-template-test-{}", std::process::id()));
+        compile(&program, "template_test", output.to_str().unwrap()).unwrap();
+        let ir_path = output.with_extension("ll");
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
+        assert!(ir.contains("@snprintf"));
+        assert!(ir.contains("@calloc"));
+        std::fs::remove_file(ir_path).unwrap();
+    }
 
     #[test]
     fn emits_indirect_call_for_arrow_function_value() {

@@ -403,6 +403,14 @@ impl BorrowChecker {
 
             Expr::Not(inner) => self.check_expr_read(inner),
 
+            Expr::TemplateLit(parts) => {
+                for part in parts {
+                    if let TemplatePart::Expr(expr) = part {
+                        self.check_expr_read(expr);
+                    }
+                }
+            }
+
             Expr::FnCall { callee, args } => {
                 if let Some(var) = self.lookup(callee) {
                     if !var.owns {

@@ -1,5 +1,6 @@
 use crate::ast::*;
 use crate::lexer::Token;
+use logos::Logos;
 
 pub struct Parser {
     tokens: Vec<Token>,
@@ -635,6 +636,13 @@ impl Parser {
                     unreachable!()
                 }
             }
+            Some(Token::TemplateLit(_)) => {
+                if let Some(Token::TemplateLit(source)) = self.advance().cloned() {
+                    self.parse_template_literal(&source)
+                } else {
+                    unreachable!()
+                }
+            }
             Some(Token::IntLit(_)) => {
                 if let Some(Token::IntLit(n)) = self.advance().cloned() {
                     Ok(Expr::IntLit(n))
@@ -707,6 +715,69 @@ impl Parser {
 
             other => Err(format!("Unexpected token in expression: {:?}", other)),
         }
+    }
+
+    fn parse_template_literal(&self, source: &str) -> Result<Expr, String> {
+        let mut parts = Vec::new();
+        let mut text_start = 0;
+        let bytes = source.as_bytes();
+        let mut i = 0;
+
+        while i + 1 < bytes.len() {
+            if bytes[i] == b'\\' {
+                i += 2;
+                continue;
+            }
+            if bytes[i] != b'$' || bytes[i + 1] != b'{' {
+                i += 1;
+                continue;
+            }
+
+            if text_start < i {
+                parts.push(TemplatePart::Text(
+                    source[text_start..i].replace("\\`", "`"),
+                ));
+            }
+
+            let expr_start = i + 2;
+            let mut depth = 1;
+            i = expr_start;
+            while i < bytes.len() && depth > 0 {
+                match bytes[i] {
+                    b'{' => depth += 1,
+                    b'}' => depth -= 1,
+                    b'\"' | b'\'' => {
+                        let quote = bytes[i];
+                        i += 1;
+                        while i < bytes.len() && bytes[i] != quote {
+                            i += if bytes[i] == b'\\' { 2 } else { 1 };
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            if depth != 0 {
+                return Err("Unclosed interpolation in template literal".to_string());
+            }
+
+            let expression_source = &source[expr_start..i - 1];
+            let tokens = Token::lexer(expression_source)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| "Invalid token in template interpolation".to_string())?;
+            let mut parser = Parser::new(tokens);
+            let expression = parser.parse_expr()?;
+            if parser.peek().is_some() {
+                return Err("Unexpected token in template interpolation".to_string());
+            }
+            parts.push(TemplatePart::Expr(expression));
+            text_start = i;
+        }
+
+        if text_start < source.len() {
+            parts.push(TemplatePart::Text(source[text_start..].replace("\\`", "`")));
+        }
+        Ok(Expr::TemplateLit(parts))
     }
 
     /// Continues parsing after we already consumed an Ident token.
@@ -886,6 +957,24 @@ mod tests {
         };
         assert!(matches!(ty, Type::Function { .. }));
         assert!(matches!(value, Expr::ArrowFn { .. }));
+    }
+
+    #[test]
+    fn parses_template_literal_with_interpolation() {
+        let program = parse(
+            "export const saudar = (nome: &string): void => { console.log(`Olá, ${nome}`); };",
+        );
+        let Item::FnDecl { body, .. } = &program.items[0] else {
+            panic!("expected function declaration");
+        };
+        let Stmt::Expr(Expr::MethodCall { args, .. }) = &body[0] else {
+            panic!("expected console method call");
+        };
+        let Expr::TemplateLit(parts) = &args[0] else {
+            panic!("expected template literal");
+        };
+        assert!(matches!(&parts[0], TemplatePart::Text(text) if text == "Olá, "));
+        assert!(matches!(&parts[1], TemplatePart::Expr(Expr::Ident(name)) if name == "nome"));
     }
 
     #[test]
