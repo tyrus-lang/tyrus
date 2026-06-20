@@ -8,7 +8,8 @@ Official Visual Studio Code extension for the **rsts** language.
 - diagnostics for parser errors, ownership, unknown identifiers, and imports;
 - hover information for variables, parameters, and functions;
 - go to definition within a file and across modules;
-- completion for local symbols;
+- completion for local symbols with function call snippets;
+- parameter name Inlay Hints at call sites;
 - automatic imports for symbols exported by the project;
 - Quick Fix actions for identifiers that can be imported.
 

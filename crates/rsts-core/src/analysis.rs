@@ -75,6 +75,12 @@ pub struct ExpressionTypeInfo {
     pub ty: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct CallSite {
+    pub callee: String,
+    pub arguments: Vec<Range<usize>>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DocumentAnalysis {
     pub symbols: Vec<Symbol>,
@@ -82,6 +88,7 @@ pub struct DocumentAnalysis {
     pub diagnostics: Vec<AnalysisDiagnostic>,
     pub node_spans: Vec<NodeSpan>,
     pub expression_types: Vec<ExpressionTypeInfo>,
+    pub call_sites: Vec<CallSite>,
 }
 
 impl DocumentAnalysis {
@@ -179,7 +186,7 @@ pub fn analyze_with_imports(
     };
 
     let mut prototypes: HashMap<String, VecDeque<SymbolPrototype>> = HashMap::new();
-    let node_spans = NodeSpanCollector::new(&tokens, source.len()).collect(&program);
+    let (node_spans, call_sites) = NodeSpanCollector::new(&tokens, source.len()).collect(&program);
     collect_program_prototypes(&program, &mut prototypes);
     let exported = program.exports.iter().cloned().collect::<HashSet<_>>();
     let mut symbols = Vec::new();
@@ -335,6 +342,7 @@ pub fn analyze_with_imports(
         diagnostics,
         node_spans,
         expression_types,
+        call_sites,
     }
 }
 
@@ -343,6 +351,7 @@ struct NodeSpanCollector<'a> {
     cursor: usize,
     next_id: u32,
     nodes: Vec<NodeSpan>,
+    calls: Vec<CallSite>,
     source_len: usize,
 }
 
@@ -353,11 +362,12 @@ impl<'a> NodeSpanCollector<'a> {
             cursor: 0,
             next_id: 0,
             nodes: Vec::new(),
+            calls: Vec::new(),
             source_len,
         }
     }
 
-    fn collect(mut self, program: &Program) -> Vec<NodeSpan> {
+    fn collect(mut self, program: &Program) -> (Vec<NodeSpan>, Vec<CallSite>) {
         for import in &program.imports {
             let start = self.current_start();
             self.seek(|token| matches!(token, Token::Import));
@@ -385,7 +395,7 @@ impl<'a> NodeSpanCollector<'a> {
             self.item(item);
         }
         self.record(AstNodeKind::Program, 0..self.source_len);
-        self.nodes
+        (self.nodes, self.calls)
     }
 
     fn item(&mut self, item: &Item) -> Range<usize> {
@@ -431,7 +441,13 @@ impl<'a> NodeSpanCollector<'a> {
                 self.expression(value);
             }
             Stmt::Return(Some(expr)) => {
-                self.seek(|token| matches!(token, Token::Return));
+                let explicit_return = self.tokens[self.cursor..]
+                    .iter()
+                    .take_while(|token| !matches!(token.token, Token::Semicolon | Token::RBrace))
+                    .any(|token| matches!(token.token, Token::Return));
+                if explicit_return {
+                    self.seek(|token| matches!(token, Token::Return));
+                }
                 self.expression(expr);
             }
             Stmt::Return(None) => {
@@ -519,9 +535,14 @@ impl<'a> NodeSpanCollector<'a> {
             Expr::FnCall { callee, args } => {
                 self.seek(|token| matches!(token, Token::Ident(name) if name == callee));
                 start = self.last_start();
+                let mut arguments = Vec::with_capacity(args.len());
                 for arg in args {
-                    self.expression(arg);
+                    arguments.push(self.expression(arg));
                 }
+                self.calls.push(CallSite {
+                    callee: callee.clone(),
+                    arguments,
+                });
             }
             Expr::MethodCall {
                 object,
@@ -1065,6 +1086,17 @@ mod tests {
 
         assert_eq!(symbol.ty, "(left: i32, right: i32) => i32");
         assert!(matches!(symbol.semantic_type, Some(Type::Function { .. })));
+    }
+
+    #[test]
+    fn exposes_function_call_argument_ranges() {
+        let source = "const sum = (left: i32, right: i32): i32 => left + right; sum(20, 22);";
+        let analysis = analyze(source);
+        let call = analysis.call_sites.first().unwrap();
+
+        assert_eq!(call.callee, "sum");
+        assert_eq!(&source[call.arguments[0].clone()], "20");
+        assert_eq!(&source[call.arguments[1].clone()], "22");
     }
 
     #[test]

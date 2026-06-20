@@ -199,7 +199,9 @@ highlighting in a TextMate grammar and starts `rsts lsp` for semantic features:
 - diagnostics for syntax, ownership, unknown identifiers and imports;
 - hover information with symbol types;
 - go to definition within a file or across imported modules;
-- completion for local symbols and exported workspace symbols;
+- completion for local symbols and exported workspace symbols, with function
+  call snippets and Tab-selectable arguments;
+- parameter name Inlay Hints at call sites;
 - automatic import edits and Quick Fix actions.
 
 Automatic imports maintain a canonical import block at the top of the file:

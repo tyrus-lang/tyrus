@@ -16,6 +16,7 @@ use tower_lsp::{Client, LanguageServer, LspService, Server};
 struct IndexedExport {
     name: String,
     ty: String,
+    parameters: Vec<String>,
     kind: SymbolKind,
     uri: Url,
 }
@@ -171,6 +172,11 @@ impl Backend {
                 exports.push(IndexedExport {
                     name: symbol.name,
                     ty: symbol.ty,
+                    parameters: symbol
+                        .parameters
+                        .into_iter()
+                        .map(|parameter| parameter.name)
+                        .collect(),
                     kind: symbol.kind,
                     uri: uri.clone(),
                 });
@@ -199,6 +205,51 @@ impl Backend {
             range: byte_range_to_lsp(&target_source, target_symbol.declaration.clone()),
         })
     }
+
+    async fn call_parameter_names(
+        &self,
+        document_uri: &Url,
+        analysis: &DocumentAnalysis,
+        callee: &str,
+    ) -> Option<Vec<String>> {
+        let Some(symbol) = analysis.symbol_named(callee) else {
+            return None;
+        };
+        if symbol.kind != SymbolKind::Import {
+            return (symbol.kind == SymbolKind::Function).then(|| {
+                symbol
+                    .parameters
+                    .iter()
+                    .map(|parameter| parameter.name.clone())
+                    .collect()
+            });
+        }
+
+        let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+        if let Some(parameters) = symbol
+            .import_source
+            .as_deref()
+            .and_then(|module| native_parameter_names(module, imported))
+        {
+            return Some(parameters);
+        }
+        let Some(location) = self.imported_definition(document_uri, symbol).await else {
+            return None;
+        };
+        let Some(target_source) = self.source(&location.uri).await else {
+            return None;
+        };
+        analyze(&target_source)
+            .symbol_named(imported)
+            .filter(|target| target.kind == SymbolKind::Function)
+            .map(|target| {
+                target
+                    .parameters
+                    .iter()
+                    .map(|parameter| parameter.name.clone())
+                    .collect()
+            })
+    }
 }
 
 #[tower_lsp::async_trait]
@@ -224,6 +275,7 @@ impl LanguageServer for Backend {
                     trigger_characters: Some(vec![".".to_string()]),
                     ..CompletionOptions::default()
                 }),
+                inlay_hint_provider: Some(OneOf::Left(true)),
                 code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
                 ..ServerCapabilities::default()
             },
@@ -378,16 +430,20 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let analysis = analyze(&source);
-        let mut items = analysis
-            .symbols
-            .iter()
-            .map(|symbol| CompletionItem {
-                label: symbol.name.clone(),
-                kind: Some(completion_kind(symbol.kind)),
-                detail: Some(symbol.ty.clone()),
-                ..CompletionItem::default()
-            })
-            .collect::<Vec<_>>();
+        let mut items = Vec::new();
+        for symbol in &analysis.symbols {
+            let mut item = symbol_completion_item(symbol);
+            if symbol.kind == SymbolKind::Import {
+                if let Some(parameters) = self
+                    .call_parameter_names(&uri, &analysis, &symbol.name)
+                    .await
+                {
+                    item.kind = Some(CompletionItemKind::FUNCTION);
+                    apply_function_snippet(&mut item, &symbol.name, &parameters);
+                }
+            }
+            items.push(item);
+        }
 
         for (keyword, detail) in [
             ("const", "immutable declaration"),
@@ -425,17 +481,55 @@ impl LanguageServer for Backend {
             else {
                 continue;
             };
-            items.push(CompletionItem {
+            let mut item = CompletionItem {
                 label: export.name.clone(),
                 kind: Some(completion_kind(export.kind)),
                 detail: Some(format!("{} — auto import from {module}", export.ty)),
                 additional_text_edits: Some(vec![import_edit]),
                 sort_text: Some(format!("1_{}", export.name)),
                 ..CompletionItem::default()
-            });
+            };
+            apply_function_snippet(&mut item, &export.name, &export.parameters);
+            items.push(item);
         }
 
         Ok(Some(CompletionResponse::Array(items)))
+    }
+
+    async fn inlay_hint(&self, params: InlayHintParams) -> Result<Option<Vec<InlayHint>>> {
+        let uri = params.text_document.uri;
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let analysis = analyze(&source);
+        let visible_start = position_to_byte_offset(&source, params.range.start);
+        let visible_end = position_to_byte_offset(&source, params.range.end);
+        let mut hints = Vec::new();
+
+        for call in &analysis.call_sites {
+            let Some(parameters) = self
+                .call_parameter_names(&uri, &analysis, &call.callee)
+                .await
+            else {
+                continue;
+            };
+            for (argument, parameter) in call.arguments.iter().zip(parameters) {
+                if argument.start < visible_start || argument.start > visible_end {
+                    continue;
+                }
+                hints.push(InlayHint {
+                    position: byte_offset_to_position(&source, argument.start),
+                    label: InlayHintLabel::String(format!("{parameter}:")),
+                    kind: Some(InlayHintKind::PARAMETER),
+                    text_edits: None,
+                    tooltip: None,
+                    padding_left: None,
+                    padding_right: Some(true),
+                    data: None,
+                });
+            }
+        }
+        Ok(Some(hints))
     }
 
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
@@ -491,6 +585,36 @@ fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
     }
 }
 
+fn symbol_completion_item(symbol: &Symbol) -> CompletionItem {
+    let mut item = CompletionItem {
+        label: symbol.name.clone(),
+        kind: Some(completion_kind(symbol.kind)),
+        detail: Some(symbol.ty.clone()),
+        ..CompletionItem::default()
+    };
+    let parameters = symbol
+        .parameters
+        .iter()
+        .map(|parameter| parameter.name.clone())
+        .collect::<Vec<_>>();
+    apply_function_snippet(&mut item, &symbol.name, &parameters);
+    item
+}
+
+fn apply_function_snippet(item: &mut CompletionItem, name: &str, parameters: &[String]) {
+    if item.kind != Some(CompletionItemKind::FUNCTION) {
+        return;
+    }
+    let arguments = parameters
+        .iter()
+        .enumerate()
+        .map(|(index, parameter)| format!("${{{}:{parameter}}}", index + 1))
+        .collect::<Vec<_>>()
+        .join(", ");
+    item.insert_text = Some(format!("{name}({arguments})"));
+    item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+}
+
 fn native_import_type(module: &str, name: &str) -> Option<Type> {
     match (module, name) {
         ("rsts:fs", "readFileSync") => Some(Type::Function {
@@ -513,6 +637,20 @@ fn native_import_detail(module: &str, name: &str) -> Option<&'static str> {
         }
         _ => None,
     }
+}
+
+fn native_parameter_names(module: &str, name: &str) -> Option<Vec<String>> {
+    let parameters = match (module, name) {
+        ("rsts:fs", "readFileSync") => &["path", "encoding"][..],
+        ("rsts:fs", "writeFileSync") => &["path", "data", "encoding"][..],
+        _ => return None,
+    };
+    Some(
+        parameters
+            .iter()
+            .map(|parameter| (*parameter).to_string())
+            .collect(),
+    )
 }
 
 fn native_import_example(module: &str, imported: &str, local: &str) -> Option<String> {
@@ -566,6 +704,8 @@ fn native_exports() -> Vec<IndexedExport> {
             ty: native_import_detail("rsts:fs", name)
                 .expect("native export must have signature details")
                 .to_string(),
+            parameters: native_parameter_names("rsts:fs", name)
+                .expect("native export must have parameter names"),
             kind: SymbolKind::Function,
             uri: Url::parse("rsts:fs").expect("native module URI must be valid"),
         })
@@ -865,6 +1005,33 @@ mod tests {
         assert_eq!(
             function_usage_example("sum", analysis.symbol_named("sum").unwrap()).as_deref(),
             Some("sum(0, 0);")
+        );
+    }
+
+    #[test]
+    fn inserts_function_calls_as_snippets() {
+        let analysis = analyze("const sum = (left: i32, right: i32): i32 => left + right;");
+        let item = symbol_completion_item(analysis.symbol_named("sum").unwrap());
+
+        assert_eq!(
+            item.insert_text.as_deref(),
+            Some("sum(${1:left}, ${2:right})")
+        );
+        assert_eq!(item.insert_text_format, Some(InsertTextFormat::SNIPPET));
+
+        let mut native = CompletionItem {
+            label: "writeFileSync".to_string(),
+            kind: Some(CompletionItemKind::FUNCTION),
+            ..CompletionItem::default()
+        };
+        apply_function_snippet(
+            &mut native,
+            "writeFileSync",
+            &native_parameter_names("rsts:fs", "writeFileSync").unwrap(),
+        );
+        assert_eq!(
+            native.insert_text.as_deref(),
+            Some("writeFileSync(${1:path}, ${2:data}, ${3:encoding})")
         );
     }
 
