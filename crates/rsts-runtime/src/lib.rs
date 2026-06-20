@@ -25,11 +25,18 @@ pub struct HttpResponse {
 }
 
 #[repr(C)]
+pub struct RstsStringArray {
+    pub data: *const *const c_char,
+    pub length: i64,
+    pub capacity: i64,
+}
+
+#[repr(C)]
 pub struct CorsOptions {
-    pub origin: *const c_char,
-    pub methods: *const c_char,
-    pub allowed_headers: *const c_char,
-    pub exposed_headers: *const c_char,
+    pub origin: RstsStringArray,
+    pub methods: RstsStringArray,
+    pub allowed_headers: RstsStringArray,
+    pub exposed_headers: RstsStringArray,
     pub credentials: bool,
     pub max_age: i32,
 }
@@ -159,6 +166,14 @@ mod tests {
         (*response).body = NOT_FOUND_BODY.as_ptr().cast();
     }
 
+    fn native_array(values: &[*const c_char]) -> RstsStringArray {
+        RstsStringArray {
+            data: values.as_ptr(),
+            length: values.len() as i64,
+            capacity: values.len() as i64,
+        }
+    }
+
     #[tokio::test]
     async fn dispatches_registered_routes_and_fallbacks() {
         let router = rsts_http_router_new();
@@ -210,14 +225,19 @@ mod tests {
         let router = rsts_http_router_new();
         let health = CString::new("/health").unwrap();
         let origin = CString::new("http://localhost:5173").unwrap();
-        let methods = CString::new("GET, POST, OPTIONS").unwrap();
-        let allowed_headers = CString::new("Content-Type, Authorization").unwrap();
-        let exposed_headers = CString::new("").unwrap();
+        let get = CString::new("GET").unwrap();
+        let post = CString::new("POST").unwrap();
+        let options = CString::new("OPTIONS").unwrap();
+        let content_type = CString::new("Content-Type").unwrap();
+        let authorization = CString::new("Authorization").unwrap();
+        let origins = [origin.as_ptr()];
+        let methods = [get.as_ptr(), post.as_ptr(), options.as_ptr()];
+        let allowed_headers = [content_type.as_ptr(), authorization.as_ptr()];
         let cors = CorsOptions {
-            origin: origin.as_ptr(),
-            methods: methods.as_ptr(),
-            allowed_headers: allowed_headers.as_ptr(),
-            exposed_headers: exposed_headers.as_ptr(),
+            origin: native_array(&origins),
+            methods: native_array(&methods),
+            allowed_headers: native_array(&allowed_headers),
+            exposed_headers: native_array(&[]),
             credentials: true,
             max_age: 3600,
         };
@@ -269,12 +289,12 @@ mod tests {
     fn rejects_credentialed_wildcard_cors() {
         let router = rsts_http_router_new();
         let wildcard = CString::new("*").unwrap();
-        let empty = CString::new("").unwrap();
+        let wildcard_values = [wildcard.as_ptr()];
         let cors = CorsOptions {
-            origin: wildcard.as_ptr(),
-            methods: wildcard.as_ptr(),
-            allowed_headers: wildcard.as_ptr(),
-            exposed_headers: empty.as_ptr(),
+            origin: native_array(&wildcard_values),
+            methods: native_array(&wildcard_values),
+            allowed_headers: native_array(&wildcard_values),
+            exposed_headers: native_array(&[]),
             credentials: true,
             max_age: 0,
         };
@@ -339,23 +359,33 @@ pub unsafe extern "C" fn rsts_http_router_all(
     0
 }
 
-fn comma_separated(value: &str) -> impl Iterator<Item = &str> {
-    value
-        .split(',')
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
+fn string_array(value: &RstsStringArray, name: &str) -> Result<Vec<String>, String> {
+    let length = usize::try_from(value.length)
+        .map_err(|_| format!("CORS {name} array has an invalid length"))?;
+    let capacity = usize::try_from(value.capacity)
+        .map_err(|_| format!("CORS {name} array has an invalid capacity"))?;
+    if length > capacity || (length > 0 && value.data.is_null()) {
+        return Err(format!("CORS {name} array has an invalid native layout"));
+    }
+    let values = if length == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(value.data, length) }
+    };
+    values
+        .iter()
+        .map(|value| text(*value).map_err(|_| format!("CORS {name} contains invalid UTF-8")))
+        .collect()
 }
 
 fn cors_layer(options: &CorsOptions) -> Result<CorsLayer, String> {
-    let origin = text(options.origin).map_err(|_| "invalid CORS origin".to_string())?;
-    let methods = text(options.methods).map_err(|_| "invalid CORS methods".to_string())?;
-    let allowed_headers =
-        text(options.allowed_headers).map_err(|_| "invalid CORS allowed headers".to_string())?;
-    let exposed_headers =
-        text(options.exposed_headers).map_err(|_| "invalid CORS exposed headers".to_string())?;
-    let uses_wildcard = [&origin, &methods, &allowed_headers]
+    let origins = string_array(&options.origin, "origin")?;
+    let methods = string_array(&options.methods, "methods")?;
+    let allowed_headers = string_array(&options.allowed_headers, "allowedHeaders")?;
+    let exposed_headers = string_array(&options.exposed_headers, "exposedHeaders")?;
+    let uses_wildcard = [&origins, &methods, &allowed_headers]
         .iter()
-        .any(|value| value.trim() == "*");
+        .any(|values| values.iter().any(|value| value == "*"));
     if options.credentials && uses_wildcard {
         return Err(
             "CORS credentials cannot be combined with wildcard origin, methods, or headers"
@@ -364,10 +394,11 @@ fn cors_layer(options: &CorsOptions) -> Result<CorsLayer, String> {
     }
 
     let mut layer = CorsLayer::new().allow_credentials(options.credentials);
-    layer = if origin.trim() == "*" {
+    layer = if origins.as_slice() == ["*"] {
         layer.allow_origin(Any)
     } else {
-        let origins = comma_separated(&origin)
+        let origins = origins
+            .iter()
             .map(|value| {
                 value
                     .parse::<HeaderValue>()
@@ -379,10 +410,11 @@ fn cors_layer(options: &CorsOptions) -> Result<CorsLayer, String> {
         }
         layer.allow_origin(AllowOrigin::list(origins))
     };
-    layer = if methods.trim() == "*" {
+    layer = if methods.as_slice() == ["*"] {
         layer.allow_methods(Any)
     } else {
-        let methods = comma_separated(&methods)
+        let methods = methods
+            .iter()
             .map(|value| {
                 Method::from_bytes(value.as_bytes())
                     .map_err(|_| format!("invalid CORS method `{value}`"))
@@ -390,10 +422,11 @@ fn cors_layer(options: &CorsOptions) -> Result<CorsLayer, String> {
             .collect::<Result<Vec<_>, _>>()?;
         layer.allow_methods(AllowMethods::list(methods))
     };
-    layer = if allowed_headers.trim() == "*" {
+    layer = if allowed_headers.as_slice() == ["*"] {
         layer.allow_headers(Any)
     } else {
-        let headers = comma_separated(&allowed_headers)
+        let headers = allowed_headers
+            .iter()
             .map(|value| {
                 value
                     .parse::<HeaderName>()
@@ -402,8 +435,9 @@ fn cors_layer(options: &CorsOptions) -> Result<CorsLayer, String> {
             .collect::<Result<Vec<_>, _>>()?;
         layer.allow_headers(AllowHeaders::list(headers))
     };
-    if !exposed_headers.trim().is_empty() {
-        let headers = comma_separated(&exposed_headers)
+    if !exposed_headers.is_empty() {
+        let headers = exposed_headers
+            .iter()
             .map(|value| {
                 value
                     .parse::<HeaderName>()

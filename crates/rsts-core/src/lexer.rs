@@ -236,6 +236,12 @@ pub enum Token {
     #[token("}")]
     RBrace,
 
+    #[token("[")]
+    LBracket,
+
+    #[token("]")]
+    RBracket,
+
     // ── Skipped ──────────────────────────────────────────────────────────────
     #[regex(r"//[^\n]*", logos::skip)]
     LineComment,
@@ -272,6 +278,24 @@ mod tests {
         assert_eq!(
             tokens,
             vec![Token::AndEq, Token::OrEq, Token::NullCoalesceEq]
+        );
+    }
+
+    #[test]
+    fn tokenizes_array_delimiters() {
+        let tokens = Token::lexer("string[] [\"GET\"]")
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            tokens,
+            vec![
+                Token::TyString,
+                Token::LBracket,
+                Token::RBracket,
+                Token::LBracket,
+                Token::StringLit("GET".to_string()),
+                Token::RBracket,
+            ]
         );
     }
 

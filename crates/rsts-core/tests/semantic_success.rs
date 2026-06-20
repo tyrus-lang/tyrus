@@ -121,10 +121,10 @@ fn accepts_http_router_configuration() {
             };
             const app: HttpRouter = __rsts_http_createRouter();
             app.cors({
-                origin: "http://localhost:5173",
-                methods: "GET, POST, OPTIONS",
-                allowedHeaders: "Content-Type, Authorization",
-                exposedHeaders: "",
+                origin: ["http://localhost:5173"],
+                methods: ["GET", "POST", "OPTIONS"],
+                allowedHeaders: ["Content-Type", "Authorization"],
+                exposedHeaders: [],
                 credentials: true,
                 maxAge: 3600
             });
@@ -137,6 +137,22 @@ fn accepts_http_router_configuration() {
             app.all("/all", health);
             app.fallback(health);
             app.listen(3000);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_typed_arrays_indexing_and_length() {
+    assert_well_typed(
+        r#"
+            const names: string[] = ["Ada", "Linus"];
+            const first: string = names[0];
+            const count: i64 = names.length;
+            const empty: Array<string> = [];
+            let mutable: i32[] = [1, 2];
+            mutable[0] = 3;
+            console.log(first);
+            console.log(count);
         "#,
     );
 }

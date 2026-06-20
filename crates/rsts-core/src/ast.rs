@@ -9,6 +9,8 @@ pub enum Type {
     Str,
     Void,
     Named(String),
+    /// T[] / Array<T>
+    Array(Box<Type>),
     /// &T  (immutable borrow)
     Ref(Box<Type>),
     /// &mut T  (mutable borrow)
@@ -33,6 +35,7 @@ impl std::fmt::Display for Type {
             Type::Str => write!(f, "string"),
             Type::Void => write!(f, "void"),
             Type::Named(name) => write!(f, "{name}"),
+            Type::Array(element) => write!(f, "{element}[]"),
             Type::Ref(t) => write!(f, "&{t}"),
             Type::MutRef(t) => write!(f, "&mut {t}"),
             Type::Optional(t) => write!(f, "{t}?"),
@@ -103,12 +106,17 @@ pub enum Expr {
     BoolLit(bool),
     Null,
     ObjectLit(Vec<(String, Expr)>),
+    ArrayLit(Vec<Expr>),
 
     // Variable reference
     Ident(String),
     FieldAccess {
         object: Box<Expr>,
         field: String,
+    },
+    IndexAccess {
+        object: Box<Expr>,
+        index: Box<Expr>,
     },
 
     // Binary operation: left op right
@@ -187,6 +195,12 @@ pub enum Stmt {
     Assign {
         name: String,
         op: AssignOp,
+        value: Expr,
+    },
+
+    IndexAssign {
+        name: String,
+        index: Expr,
         value: Expr,
     },
 

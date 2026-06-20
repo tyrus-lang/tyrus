@@ -316,6 +316,21 @@ impl BorrowChecker {
                 }
             }
 
+            Stmt::IndexAssign { name, index, value } => {
+                match self.lookup(name) {
+                    None => self.error(format!("error: cannot assign to undeclared variable `{name}`")),
+                    Some(v) if !v.mutable => self.error(format!(
+                        "error: cannot assign through immutable array `{name}` (declared with `const`)"
+                    )),
+                    Some(v) if v.borrow != BorrowState::None => self.error(format!(
+                        "error: cannot assign through `{name}` while it is borrowed"
+                    )),
+                    _ => {}
+                }
+                self.check_expr_read(index);
+                self.check_expr_read(value);
+            }
+
             Stmt::Return(expr) => {
                 if let Some(e) = expr {
                     self.check_expr_read(e);
@@ -362,7 +377,16 @@ impl BorrowChecker {
                     self.check_expr_read(value);
                 }
             }
+            Expr::ArrayLit(values) => {
+                for value in values {
+                    self.check_expr_read(value);
+                }
+            }
             Expr::FieldAccess { object, .. } => self.check_expr_read(object),
+            Expr::IndexAccess { object, index } => {
+                self.check_expr_read(object);
+                self.check_expr_read(index);
+            }
             Expr::Ident(name) => match self.lookup(name) {
                 None if !self.external_names.contains(name) => {
                     self.error(format!("error: use of undeclared variable `{name}`"))

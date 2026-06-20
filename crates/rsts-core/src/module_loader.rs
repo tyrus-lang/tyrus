@@ -375,6 +375,11 @@ impl Renamer {
                 *name = self.rename_reference(name);
                 self.rename_expr(value);
             }
+            Stmt::IndexAssign { name, index, value } => {
+                *name = self.rename_reference(name);
+                self.rename_expr(index);
+                self.rename_expr(value);
+            }
             Stmt::Return(Some(expr)) | Stmt::Expr(expr) => self.rename_expr(expr),
             Stmt::Return(None) => {}
             Stmt::While { cond, body } => {
@@ -408,7 +413,16 @@ impl Renamer {
                     self.rename_expr(value);
                 }
             }
+            Expr::ArrayLit(values) => {
+                for value in values {
+                    self.rename_expr(value);
+                }
+            }
             Expr::FieldAccess { object, .. } => self.rename_expr(object),
+            Expr::IndexAccess { object, index } => {
+                self.rename_expr(object);
+                self.rename_expr(index);
+            }
             Expr::Ident(name) => *name = self.rename_reference(name),
             Expr::Borrow { name, .. } => *name = self.rename_reference(name),
             Expr::FnCall { callee, args } => {

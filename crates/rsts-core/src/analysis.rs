@@ -448,6 +448,11 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
                 self.expression(value);
             }
+            Stmt::IndexAssign { name, index, value } => {
+                self.seek(|token| matches!(token, Token::Ident(value) if value == name));
+                self.expression(index);
+                self.expression(value);
+            }
             Stmt::Return(Some(expr)) => {
                 let explicit_return = self.tokens[self.cursor..]
                     .iter()
@@ -535,6 +540,14 @@ impl<'a> NodeSpanCollector<'a> {
                 }
                 self.seek(|token| matches!(token, Token::RBrace));
             }
+            Expr::ArrayLit(values) => {
+                self.seek(|token| matches!(token, Token::LBracket));
+                start = self.last_start();
+                for value in values {
+                    self.expression(value);
+                }
+                self.seek(|token| matches!(token, Token::RBracket));
+            }
             Expr::Ident(name) => {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
                 start = self.last_start();
@@ -542,6 +555,11 @@ impl<'a> NodeSpanCollector<'a> {
             Expr::FieldAccess { object, field } => {
                 start = self.expression(object).start;
                 self.seek(|token| matches!(token, Token::Ident(name) if name == field));
+            }
+            Expr::IndexAccess { object, index } => {
+                start = self.expression(object).start;
+                self.expression(index);
+                self.seek(|token| matches!(token, Token::RBracket));
             }
             Expr::Borrow { name, .. } => {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
@@ -627,7 +645,16 @@ impl<'a> NodeSpanCollector<'a> {
                     self.synthetic_expression(value, range);
                 }
             }
+            Expr::ArrayLit(values) => {
+                for value in values {
+                    self.synthetic_expression(value, range);
+                }
+            }
             Expr::FieldAccess { object, .. } => self.synthetic_expression(object, range),
+            Expr::IndexAccess { object, index } => {
+                self.synthetic_expression(object, range);
+                self.synthetic_expression(index, range);
+            }
             Expr::BinOp { left, right, .. } => {
                 self.synthetic_expression(left, range);
                 self.synthetic_expression(right, range);
@@ -689,6 +716,10 @@ impl<'a> NodeSpanCollector<'a> {
             | Stmt::Assign { value, .. }
             | Stmt::Return(Some(value))
             | Stmt::Expr(value) => self.synthetic_expression(value, range),
+            Stmt::IndexAssign { index, value, .. } => {
+                self.synthetic_expression(index, range);
+                self.synthetic_expression(value, range);
+            }
             Stmt::Return(None) => {}
             Stmt::While { cond, body } => {
                 self.synthetic_expression(cond, range);
@@ -979,6 +1010,10 @@ fn collect_statement(
         Stmt::Assign { value, .. } | Stmt::Return(Some(value)) | Stmt::Expr(value) => {
             collect_expr(value, prototypes)
         }
+        Stmt::IndexAssign { index, value, .. } => {
+            collect_expr(index, prototypes);
+            collect_expr(value, prototypes);
+        }
         Stmt::Return(None) => {}
         Stmt::While { cond, body } => {
             collect_expr(cond, prototypes);
@@ -1005,7 +1040,16 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
                 collect_expr(value, prototypes);
             }
         }
+        Expr::ArrayLit(values) => {
+            for value in values {
+                collect_expr(value, prototypes);
+            }
+        }
         Expr::FieldAccess { object, .. } => collect_expr(object, prototypes),
+        Expr::IndexAccess { object, index } => {
+            collect_expr(object, prototypes);
+            collect_expr(index, prototypes);
+        }
         Expr::ArrowFn { params, body, .. } => {
             collect_params(params, prototypes);
             collect_statements(body, prototypes);

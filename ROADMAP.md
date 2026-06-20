@@ -59,6 +59,7 @@ JavaScript executado em navegadores.
 
 ## Plataforma de backend
 
+- [x] Arrays tipados com `T[]`, `Array<T>`, literais, indexação, `.length`, mutação e bounds check
 - [ ] Biblioteca padrão para strings, coleções e iteradores
 - [ ] Abstração nativa de sistema de arquivos na biblioteca padrão, sem dependência de Node.js
 - [ ] APIs de arquivos com erros tipados equivalentes a `Result`, sem encerrar o processo automaticamente

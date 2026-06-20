@@ -36,6 +36,7 @@ enum ValueType {
     Unknown,
     Error,
     Object(Vec<(String, ValueType)>),
+    Array(Vec<ValueType>),
 }
 
 impl ValueType {
@@ -48,6 +49,10 @@ impl ValueType {
             Self::Unknown => "unknown".to_string(),
             Self::Error => "<error>".to_string(),
             Self::Object(_) => "object".to_string(),
+            Self::Array(values) => values.first().map_or_else(
+                || "never[]".to_string(),
+                |value| format!("{}[]", value.display()),
+            ),
         }
     }
 
@@ -151,19 +156,19 @@ impl TypeChecker {
             vec![
                 crate::ast::Field {
                     name: "origin".to_string(),
-                    ty: Type::Str,
+                    ty: Type::Array(Box::new(Type::Str)),
                 },
                 crate::ast::Field {
                     name: "methods".to_string(),
-                    ty: Type::Str,
+                    ty: Type::Array(Box::new(Type::Str)),
                 },
                 crate::ast::Field {
                     name: "allowedHeaders".to_string(),
-                    ty: Type::Str,
+                    ty: Type::Array(Box::new(Type::Str)),
                 },
                 crate::ast::Field {
                     name: "exposedHeaders".to_string(),
-                    ty: Type::Str,
+                    ty: Type::Array(Box::new(Type::Str)),
                 },
                 crate::ast::Field {
                     name: "credentials".to_string(),
@@ -350,6 +355,50 @@ impl TypeChecker {
                     self.check_compound_assignment(name, target_ty, &actual, op);
                 }
             }
+            Stmt::IndexAssign { name, index, value } => {
+                let target = self.lookup(name).cloned();
+                let Some(target) = target else {
+                    self.error(
+                        "E0425",
+                        format!("cannot assign to undeclared identifier `{name}`"),
+                        Some(name),
+                    );
+                    self.check_expr(index);
+                    self.check_expr(value);
+                    return;
+                };
+                if !target.mutable {
+                    self.error(
+                        "E0384",
+                        format!("cannot assign through immutable array `{name}`"),
+                        Some(name),
+                    );
+                }
+                let index_ty = self.check_expr(index);
+                if !matches!(index_ty, ValueType::IntegerLiteral)
+                    && !matches!(index_ty, ValueType::Known(ref ty) if is_integer_type(transparent_type(ty)))
+                {
+                    self.error(
+                        "E0277",
+                        format!(
+                            "array index must be an integer, found `{}`",
+                            index_ty.display()
+                        ),
+                        expression_subject(index),
+                    );
+                }
+                let actual = self.check_expr(value);
+                match target.ty {
+                    ValueType::Known(Type::Array(element)) => {
+                        self.require_assignable(&element, &actual, name, "E0308");
+                    }
+                    other => self.error(
+                        "E0608",
+                        format!("cannot index into type `{}`", other.display()),
+                        Some(name),
+                    ),
+                }
+            }
             Stmt::Return(value) => {
                 let expected = self.expected_return.clone();
                 match (expected, value) {
@@ -453,9 +502,17 @@ impl TypeChecker {
                     .map(|(name, value)| (name.clone(), self.check_expr(value)))
                     .collect(),
             ),
+            Expr::ArrayLit(values) => {
+                ValueType::Array(values.iter().map(|value| self.check_expr(value)).collect())
+            }
             Expr::Ident(name) => self.read_symbol(name),
             Expr::FieldAccess { object, field } => {
                 let object_ty = self.check_expr(object);
+                if matches!(transparent_value_type(&object_ty), Some(Type::Array(_)))
+                    && field == "length"
+                {
+                    return ValueType::Known(Type::I64);
+                }
                 let named = match &object_ty {
                     ValueType::Known(Type::Named(name)) => Some(name.clone()),
                     ValueType::Known(Type::Ref(inner)) | ValueType::Known(Type::MutRef(inner)) => {
@@ -489,6 +546,54 @@ impl TypeChecker {
                         Some(field),
                     );
                     ValueType::Error
+                }
+            }
+            Expr::IndexAccess { object, index } => {
+                let object_ty = self.check_expr(object);
+                let index_ty = self.check_expr(index);
+                if !matches!(index_ty, ValueType::IntegerLiteral)
+                    && !matches!(
+                        index_ty,
+                        ValueType::Known(ref ty) if is_integer_type(transparent_type(ty))
+                    )
+                    && !matches!(index_ty, ValueType::Error | ValueType::Unknown)
+                {
+                    self.error(
+                        "E0277",
+                        format!(
+                            "array index must be an integer, found `{}`",
+                            index_ty.display()
+                        ),
+                        expression_subject(index),
+                    );
+                }
+                match object_ty {
+                    ValueType::Known(Type::Array(element)) => ValueType::Known(*element),
+                    ValueType::Known(Type::Ref(inner)) | ValueType::Known(Type::MutRef(inner)) => {
+                        match *inner {
+                            Type::Array(element) => ValueType::Known(*element),
+                            other => {
+                                self.error(
+                                    "E0608",
+                                    format!("cannot index into type `{other}`"),
+                                    expression_subject(object),
+                                );
+                                ValueType::Error
+                            }
+                        }
+                    }
+                    ValueType::Array(values) => infer_array_element_type(&values)
+                        .map(ValueType::Known)
+                        .unwrap_or(ValueType::Unknown),
+                    ValueType::Error => ValueType::Error,
+                    other => {
+                        self.error(
+                            "E0608",
+                            format!("cannot index into type `{}`", other.display()),
+                            expression_subject(object),
+                        );
+                        ValueType::Error
+                    }
                 }
             }
             Expr::Borrow { name, .. } => match self.read_symbol(name) {
@@ -966,6 +1071,18 @@ impl TypeChecker {
                 _ => false,
             };
         }
+        if let Type::Array(element) = transparent_type(expected) {
+            return match actual {
+                ValueType::Error | ValueType::Unknown => true,
+                ValueType::Array(values) => values
+                    .iter()
+                    .all(|value| self.is_assignable(element, value)),
+                ValueType::Known(Type::Array(actual)) => {
+                    transparent_type(element) == transparent_type(actual)
+                }
+                _ => false,
+            };
+        }
         is_assignable(expected, actual)
     }
 
@@ -1072,7 +1189,7 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
             Type::Optional(inner) => transparent_type(inner) == transparent_type(actual),
             _ => transparent_type(expected) == transparent_type(actual),
         },
-        ValueType::Object(_) => false,
+        ValueType::Object(_) | ValueType::Array(_) => false,
     }
 }
 
@@ -1091,8 +1208,36 @@ fn types_overlap(left: &ValueType, right: &ValueType) -> bool {
         (ValueType::Known(left), ValueType::Known(right)) => {
             transparent_type(left) == transparent_type(right)
         }
+        (ValueType::Array(left), ValueType::Array(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|(left, right)| types_overlap(left, right))
+        }
         _ => false,
     }
+}
+
+fn transparent_value_type(value: &ValueType) -> Option<&Type> {
+    match value {
+        ValueType::Known(ty) => Some(transparent_type(ty)),
+        _ => None,
+    }
+}
+
+fn infer_array_element_type(values: &[ValueType]) -> Option<Type> {
+    let first = values.first()?;
+    let inferred = match first {
+        ValueType::IntegerLiteral => Type::I32,
+        ValueType::FloatLiteral => Type::F64,
+        ValueType::Known(ty) => ty.clone(),
+        _ => return None,
+    };
+    values
+        .iter()
+        .all(|value| is_assignable(&inferred, value))
+        .then_some(inferred)
 }
 
 fn is_numeric(ty: &ValueType) -> bool {

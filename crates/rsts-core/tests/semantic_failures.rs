@@ -86,6 +86,10 @@ fn rejects_semantically_invalid_programs() {
             "const app: HttpRouter = __rsts_http_createRouter(); app.get('/health');",
             "E0061",
         ),
+        ("const values: i32[] = [1, 'two'];", "E0308"),
+        ("const values: i32[] = [1]; values[0] = 2;", "E0384"),
+        ("const values: string[] = ['one']; const value: string = values[1.5];", "E0277"),
+        ("const value: i32 = 1; const item: i32 = value[0];", "E0608"),
     ];
 
     for (source, expected) in cases {

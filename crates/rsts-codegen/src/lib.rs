@@ -87,19 +87,19 @@ impl<'ctx> Codegen<'ctx> {
                 vec![
                     Field {
                         name: "origin".to_string(),
-                        ty: Type::Str,
+                        ty: Type::Array(Box::new(Type::Str)),
                     },
                     Field {
                         name: "methods".to_string(),
-                        ty: Type::Str,
+                        ty: Type::Array(Box::new(Type::Str)),
                     },
                     Field {
                         name: "allowedHeaders".to_string(),
-                        ty: Type::Str,
+                        ty: Type::Array(Box::new(Type::Str)),
                     },
                     Field {
                         name: "exposedHeaders".to_string(),
-                        ty: Type::Str,
+                        ty: Type::Array(Box::new(Type::Str)),
                     },
                     Field {
                         name: "credentials".to_string(),
@@ -158,6 +158,19 @@ impl<'ctx> Codegen<'ctx> {
             Type::F32 => self.context.f32_type().into(),
             Type::F64 => self.context.f64_type().into(),
             Type::Bool => self.context.bool_type().into(),
+            Type::Array(_) => self
+                .context
+                .struct_type(
+                    &[
+                        self.context
+                            .ptr_type(inkwell::AddressSpace::default())
+                            .into(),
+                        self.context.i64_type().into(),
+                        self.context.i64_type().into(),
+                    ],
+                    false,
+                )
+                .into(),
             Type::Named(name) => {
                 if name == "HttpRouter" {
                     return self
@@ -520,6 +533,45 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
 
+            Stmt::IndexAssign { name, index, value } => {
+                let (array_slot, array_type) = self
+                    .load_var(name)
+                    .ok_or_else(|| format!("internal: array `{name}` not found in codegen"))?;
+                let Type::Array(element) = transparent_codegen_type(&array_type) else {
+                    return Err(format!("error: cannot index into type `{array_type}`"));
+                };
+                let array = self
+                    .builder
+                    .build_load(self.llvm_type(&array_type), array_slot, name)
+                    .unwrap()
+                    .into_struct_value();
+                let data = self
+                    .builder
+                    .build_extract_value(array, 0, "array_data")
+                    .unwrap()
+                    .into_pointer_value();
+                let length = self
+                    .builder
+                    .build_extract_value(array, 1, "array_length")
+                    .unwrap()
+                    .into_int_value();
+                let index = self.emit_expr_as(index, &Type::I64)?.into_int_value();
+                self.emit_array_bounds_check(index, length)?;
+                let target = unsafe {
+                    self.builder
+                        .build_gep(
+                            self.llvm_type(element),
+                            data,
+                            &[index],
+                            "array_index_target",
+                        )
+                        .unwrap()
+                };
+                let value = self.emit_expr_as(value, element)?;
+                self.builder.build_store(target, value).unwrap();
+                Ok(())
+            }
+
             Stmt::Return(expr) => {
                 match expr {
                     Some(e) => {
@@ -708,10 +760,25 @@ impl<'ctx> Codegen<'ctx> {
             Expr::ObjectLit(_) => {
                 Err("error: object literal requires an expected interface type".to_string())
             }
+            Expr::ArrayLit(values) => {
+                let element = self.infer_array_literal_type(values).ok_or_else(|| {
+                    "error: empty array requires an explicit element type".to_string()
+                })?;
+                self.emit_array_literal(values, &element)
+            }
             Expr::FieldAccess { object, field } => {
                 let object_type = self.expr_type_hint(object).ok_or_else(|| {
                     format!("error: cannot infer object type for field `{field}`")
                 })?;
+                if let Type::Array(_) = transparent_codegen_type(&object_type) {
+                    if field == "length" {
+                        let array = self.emit_expr(object)?.into_struct_value();
+                        return self
+                            .builder
+                            .build_extract_value(array, 1, "array_length")
+                            .map_err(|error| error.to_string());
+                    }
+                }
                 let Type::Named(name) = transparent_codegen_type(&object_type) else {
                     return Err(format!("error: field access requires an interface value"));
                 };
@@ -725,6 +792,7 @@ impl<'ctx> Codegen<'ctx> {
                     .build_extract_value(value, index as u32, field)
                     .map_err(|error| error.to_string())
             }
+            Expr::IndexAccess { object, index } => self.emit_array_index(object, index),
 
             Expr::StrLit(s) => {
                 let global = self.builder.build_global_string_ptr(s, "str").unwrap();
@@ -870,6 +938,9 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         match (expr, expected) {
             (Expr::ObjectLit(values), Type::Named(name)) => self.emit_object_literal(name, values),
+            (Expr::ArrayLit(values), Type::Array(element)) => {
+                self.emit_array_literal(values, element)
+            }
             (Expr::IntLit(value), Type::I32) => Ok(self
                 .context
                 .i32_type()
@@ -924,6 +995,181 @@ impl<'ctx> Codegen<'ctx> {
                 .into_struct_value();
         }
         Ok(result.into())
+    }
+
+    fn infer_array_literal_type(&self, values: &[Expr]) -> Option<Type> {
+        let first = values.first()?;
+        let inferred = match first {
+            Expr::IntLit(_) => Type::I32,
+            Expr::FloatLit(_) => Type::F64,
+            _ => self.expr_type_hint(first)?,
+        };
+        values
+            .iter()
+            .all(|value| {
+                matches!(value, Expr::IntLit(_)) && matches!(inferred, Type::I32)
+                    || matches!(value, Expr::FloatLit(_)) && matches!(inferred, Type::F64)
+                    || self.expr_type_hint(value).as_ref() == Some(&inferred)
+            })
+            .then_some(inferred)
+    }
+
+    fn emit_array_literal(
+        &mut self,
+        values: &[Expr],
+        element: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let element_type = self.llvm_type(element);
+        let i64_type = self.context.i64_type();
+        let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let length = i64_type.const_int(values.len() as u64, false);
+        let element_size = element_type
+            .size_of()
+            .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
+        let allocation_size = self
+            .builder
+            .build_int_mul(element_size, length, "array_allocation_size")
+            .unwrap();
+        let malloc = self.declare_libc_fn("malloc", &[i64_type.into()], Some(pointer_type.into()));
+        let data = self
+            .builder
+            .build_call(malloc, &[allocation_size.into()], "array_data")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        for (index, value) in values.iter().enumerate() {
+            let slot = unsafe {
+                self.builder
+                    .build_gep(
+                        element_type,
+                        data,
+                        &[i64_type.const_int(index as u64, false)],
+                        "array_element",
+                    )
+                    .unwrap()
+            };
+            let value = self.emit_expr_as(value, element)?;
+            self.builder.build_store(slot, value).unwrap();
+        }
+        let array_type = self.llvm_type(&Type::Array(Box::new(element.clone())));
+        let mut array = array_type.into_struct_type().get_undef();
+        array = self
+            .builder
+            .build_insert_value(array, data, 0, "array_data_field")
+            .unwrap()
+            .into_struct_value();
+        array = self
+            .builder
+            .build_insert_value(array, length, 1, "array_length_field")
+            .unwrap()
+            .into_struct_value();
+        array = self
+            .builder
+            .build_insert_value(array, length, 2, "array_capacity_field")
+            .unwrap()
+            .into_struct_value();
+        Ok(array.into())
+    }
+
+    fn emit_array_index(
+        &mut self,
+        object: &Expr,
+        index: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let array_type = self
+            .expr_type_hint(object)
+            .ok_or_else(|| "error: cannot infer indexed array type".to_string())?;
+        let Type::Array(element) = transparent_codegen_type(&array_type) else {
+            return Err(format!("error: cannot index into type `{array_type}`"));
+        };
+        let element = element.as_ref();
+        let array = self.emit_expr(object)?.into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(array, 0, "array_data")
+            .unwrap()
+            .into_pointer_value();
+        let length = self
+            .builder
+            .build_extract_value(array, 1, "array_length")
+            .unwrap()
+            .into_int_value();
+        let index = self.emit_expr_as(index, &Type::I64)?.into_int_value();
+        self.emit_array_bounds_check(index, length)?;
+        let slot = unsafe {
+            self.builder
+                .build_gep(self.llvm_type(element), data, &[index], "array_index")
+                .unwrap()
+        };
+        self.builder
+            .build_load(self.llvm_type(element), slot, "array_value")
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_array_bounds_check(
+        &self,
+        index: IntValue<'ctx>,
+        length: IntValue<'ctx>,
+    ) -> Result<(), String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: array access outside function")?;
+        let error = self
+            .context
+            .append_basic_block(function, "array.bounds.error");
+        let valid = self
+            .context
+            .append_basic_block(function, "array.bounds.valid");
+        let i64_type = self.context.i64_type();
+        let negative = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SLT,
+                index,
+                i64_type.const_zero(),
+                "index_negative",
+            )
+            .unwrap();
+        let too_large = self
+            .builder
+            .build_int_compare(IntPredicate::SGE, index, length, "index_too_large")
+            .unwrap();
+        let invalid = self
+            .builder
+            .build_or(negative, too_large, "index_invalid")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(invalid, error, valid)
+            .unwrap();
+
+        self.builder.position_at_end(error);
+        let message = self
+            .builder
+            .build_global_string_ptr(
+                "error: array index out of bounds: index %lld, length %lld\n",
+                "array_bounds_message",
+            )
+            .unwrap();
+        let dprintf = self.declare_dprintf();
+        self.builder
+            .build_call(
+                dprintf,
+                &[
+                    self.context.i32_type().const_int(2, false).into(),
+                    message.as_pointer_value().into(),
+                    index.into(),
+                    length.into(),
+                ],
+                "",
+            )
+            .unwrap();
+        self.emit_exit_failure();
+        self.builder.position_at_end(valid);
+        Ok(())
     }
 
     fn coerce_value(
@@ -1567,8 +1813,16 @@ impl<'ctx> Codegen<'ctx> {
     fn expr_type_hint(&self, expr: &Expr) -> Option<Type> {
         match expr {
             Expr::ObjectLit(_) => None,
+            Expr::ArrayLit(values) => self
+                .infer_array_literal_type(values)
+                .map(|element| Type::Array(Box::new(element))),
             Expr::FieldAccess { object, field } => {
                 let object_type = self.expr_type_hint(object)?;
+                if matches!(transparent_codegen_type(&object_type), Type::Array(_))
+                    && field == "length"
+                {
+                    return Some(Type::I64);
+                }
                 let Type::Named(name) = transparent_codegen_type(&object_type) else {
                     return None;
                 };
@@ -1577,6 +1831,13 @@ impl<'ctx> Codegen<'ctx> {
                     .iter()
                     .find(|candidate| candidate.name == *field)
                     .map(|field| field.ty.clone())
+            }
+            Expr::IndexAccess { object, .. } => {
+                let object_type = self.expr_type_hint(object)?;
+                match transparent_codegen_type(&object_type) {
+                    Type::Array(element) => Some((**element).clone()),
+                    _ => None,
+                }
             }
             Expr::Ident(name) | Expr::Borrow { name, .. } => self.load_var(name).map(|(_, ty)| ty),
             Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
@@ -3277,10 +3538,10 @@ mod tests {
             };
             const app: HttpRouter = __rsts_http_createRouter();
             app.cors({
-                origin: "http://localhost:5173",
-                methods: "GET, OPTIONS",
-                allowedHeaders: "Content-Type",
-                exposedHeaders: "",
+                origin: ["http://localhost:5173"],
+                methods: ["GET", "OPTIONS"],
+                allowedHeaders: ["Content-Type"],
+                exposedHeaders: [],
                 credentials: false,
                 maxAge: 3600
             });

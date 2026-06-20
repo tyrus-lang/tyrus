@@ -78,21 +78,34 @@ impl Parser {
             self.advance();
             if matches!(self.peek(), Some(Token::Ident(s)) if s == "mut") {
                 self.advance();
-                let inner = self.parse_base_type()?;
+                let inner = self.parse_type()?;
                 return Ok(Type::MutRef(Box::new(inner)));
             }
-            let inner = self.parse_base_type()?;
+            let inner = self.parse_type()?;
             return Ok(Type::Ref(Box::new(inner)));
         }
 
-        let base = self.parse_base_type()?;
+        let mut base = if matches!(self.peek(), Some(Token::Ident(name)) if name == "Array") {
+            self.advance();
+            self.expect(&Token::Lt)?;
+            let element = self.parse_type()?;
+            self.expect(&Token::Gt)?;
+            Type::Array(Box::new(element))
+        } else {
+            self.parse_base_type()?
+        };
+
+        while matches!(self.peek(), Some(Token::LBracket)) {
+            self.advance();
+            self.expect(&Token::RBracket)?;
+            base = Type::Array(Box::new(base));
+        }
 
         // T?
         if matches!(self.peek(), Some(Token::Question)) {
             self.advance();
-            return Ok(Type::Optional(Box::new(base)));
+            base = Type::Optional(Box::new(base));
         }
-
         Ok(base)
     }
 
@@ -369,6 +382,20 @@ impl Parser {
                     Some(Token::Ident(s)) => s.clone(),
                     _ => unreachable!(),
                 };
+
+                if matches!(self.peek(), Some(Token::LBracket)) {
+                    let checkpoint = self.pos;
+                    self.advance();
+                    let index = self.parse_expr()?;
+                    self.expect(&Token::RBracket)?;
+                    if matches!(self.peek(), Some(Token::Eq)) {
+                        self.advance();
+                        let value = self.parse_expr()?;
+                        self.skip_semicolon();
+                        return Ok(Stmt::IndexAssign { name, index, value });
+                    }
+                    self.pos = checkpoint;
+                }
 
                 let assign_op = match self.peek() {
                     Some(Token::Eq) => {
@@ -664,6 +691,15 @@ impl Parser {
                         };
                     }
                 }
+                Some(Token::LBracket) => {
+                    self.advance();
+                    let index = self.parse_expr()?;
+                    self.expect(&Token::RBracket)?;
+                    expr = Expr::IndexAccess {
+                        object: Box::new(expr),
+                        index: Box::new(index),
+                    };
+                }
                 // expr!  (unwrap nullable)
                 Some(Token::Bang) => {
                     self.advance();
@@ -738,6 +774,21 @@ impl Parser {
                 }
                 self.expect(&Token::RBrace)?;
                 Ok(Expr::ObjectLit(fields))
+            }
+
+            Some(Token::LBracket) => {
+                self.advance();
+                let mut values = Vec::new();
+                while !matches!(self.peek(), Some(Token::RBracket) | None) {
+                    values.push(self.parse_expr()?);
+                    if matches!(self.peek(), Some(Token::Comma)) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(&Token::RBracket)?;
+                Ok(Expr::ArrayLit(values))
             }
 
             Some(Token::LParen) => {
@@ -899,6 +950,15 @@ impl Parser {
                         args,
                     };
                 }
+                Some(Token::LBracket) => {
+                    self.advance();
+                    let index = self.parse_expr()?;
+                    self.expect(&Token::RBracket)?;
+                    expr = Expr::IndexAccess {
+                        object: Box::new(expr),
+                        index: Box::new(index),
+                    };
+                }
                 Some(Token::Bang) => {
                     self.advance();
                     expr = Expr::Unwrap(Box::new(expr));
@@ -1045,6 +1105,37 @@ mod tests {
         };
         assert!(matches!(&parts[0], TemplatePart::Text(text) if text == "Hello, "));
         assert!(matches!(&parts[1], TemplatePart::Expr(Expr::Ident(name)) if name == "name"));
+    }
+
+    #[test]
+    fn parses_array_types_literals_indexing_and_length() {
+        let program = parse(
+            r#"
+                const methods: string[] = ["GET", "POST"];
+                const statuses: Array<i32> = [200, 201];
+                const first: string = methods[0];
+                const count: i64 = methods.length;
+                let mutable: i32[] = [1, 2];
+                mutable[0] = 3;
+            "#,
+        );
+        let Item::Stmt(Stmt::VarDecl { ty, value, .. }) = &program.items[0] else {
+            panic!("expected array declaration");
+        };
+        assert_eq!(ty, &Type::Array(Box::new(Type::Str)));
+        assert!(matches!(value, Expr::ArrayLit(values) if values.len() == 2));
+        let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[2] else {
+            panic!("expected indexed declaration");
+        };
+        assert!(matches!(value, Expr::IndexAccess { .. }));
+        let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[3] else {
+            panic!("expected length declaration");
+        };
+        assert!(matches!(value, Expr::FieldAccess { field, .. } if field == "length"));
+        assert!(matches!(
+            program.items[5],
+            Item::Stmt(Stmt::IndexAssign { .. })
+        ));
     }
 
     #[test]

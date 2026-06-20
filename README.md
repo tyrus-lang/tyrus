@@ -460,10 +460,10 @@ const notFoundHandler = (request: &HttpRequest): HttpResponse => {
 
 const app: HttpRouter = createRouter();
 app.cors({
-    origin: "http://localhost:5173",
-    methods: "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS",
-    allowedHeaders: "Content-Type, Authorization",
-    exposedHeaders: "",
+    origin: ["http://localhost:5173"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+    exposedHeaders: [],
     credentials: true,
     maxAge: 86400
 });
@@ -479,8 +479,8 @@ registered route and method match. Without a custom fallback, Axum supplies its
 standard `404 Not Found` response.
 
 `cors` installs Tower HTTP's CORS middleware over the complete router. Origins,
-methods, and header names use HTTP comma-separated lists. `exposedHeaders` may
-be empty and `maxAge` uses seconds. Wildcards are accepted as `"*"`, but cannot
+methods, and header names use typed string arrays. `exposedHeaders` may be empty
+and `maxAge` uses seconds. Wildcards are accepted as `["*"]`, but cannot
 be combined with `credentials: true`, in accordance with browser CORS rules.
 Preflight `OPTIONS` requests are handled by the middleware before route
 dispatch.
@@ -529,6 +529,23 @@ console.log(user.name);
 ```
 
 Object literals are checked for missing, extra, and incorrectly typed fields.
+
+### Arrays
+
+Arrays use TypeScript syntax with a native `{ data, length, capacity }` layout:
+
+```typescript
+const names: string[] = ["Ada", "Linus"];
+const first: string = names[0];
+const count: i64 = names.length;
+
+let statuses: Array<i32> = [200, 201];
+statuses[1] = 204;
+```
+
+Both `T[]` and `Array<T>` are accepted. Elements are checked against the
+declared type, empty literals require contextual typing, and every indexed read
+or write performs a runtime bounds check. Element writes require a `let` array.
 
 ### Modules
 
