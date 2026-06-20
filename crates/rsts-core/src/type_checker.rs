@@ -146,6 +146,35 @@ impl TypeChecker {
                 },
             ],
         );
+        self.interfaces.insert(
+            "CorsOptions".to_string(),
+            vec![
+                crate::ast::Field {
+                    name: "origin".to_string(),
+                    ty: Type::Str,
+                },
+                crate::ast::Field {
+                    name: "methods".to_string(),
+                    ty: Type::Str,
+                },
+                crate::ast::Field {
+                    name: "allowedHeaders".to_string(),
+                    ty: Type::Str,
+                },
+                crate::ast::Field {
+                    name: "exposedHeaders".to_string(),
+                    ty: Type::Str,
+                },
+                crate::ast::Field {
+                    name: "credentials".to_string(),
+                    ty: Type::Bool,
+                },
+                crate::ast::Field {
+                    name: "maxAge".to_string(),
+                    ty: Type::I32,
+                },
+            ],
+        );
         for item in &program.items {
             if let Item::InterfaceDecl { name, fields } = item {
                 if self
@@ -668,8 +697,10 @@ impl TypeChecker {
                 ret: Box::new(Type::Named("HttpResponse".to_string())),
             };
             let expected = match method {
-                "get" | "post" | "put" | "patch" | "delete" => Some(vec![Type::Str, handler]),
+                "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "connect"
+                | "trace" | "all" => Some(vec![Type::Str, handler]),
                 "fallback" => Some(vec![handler]),
+                "cors" => Some(vec![Type::Named("CorsOptions".to_string())]),
                 "listen" => Some(vec![Type::I32]),
                 _ => None,
             };

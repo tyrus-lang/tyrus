@@ -120,8 +120,21 @@ fn accepts_http_router_configuration() {
                 return { status: 200, body: '{ "status": "ok" }' };
             };
             const app: HttpRouter = __rsts_http_createRouter();
+            app.cors({
+                origin: "http://localhost:5173",
+                methods: "GET, POST, OPTIONS",
+                allowedHeaders: "Content-Type, Authorization",
+                exposedHeaders: "",
+                credentials: true,
+                maxAge: 3600
+            });
             app.get("/health", health);
             app.post("/health", health);
+            app.head("/health", health);
+            app.options("/health", health);
+            app.connect("/health", health);
+            app.trace("/health", health);
+            app.all("/all", health);
             app.fallback(health);
             app.listen(3000);
         "#,

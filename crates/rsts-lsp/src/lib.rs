@@ -641,6 +641,32 @@ fn http_router_completion_items() -> Vec<CompletionItem> {
             &["path", "handler"][..],
         ),
         (
+            "head",
+            "(path: string, handler: HttpHandler) => void",
+            &["path", "handler"][..],
+        ),
+        (
+            "options",
+            "(path: string, handler: HttpHandler) => void",
+            &["path", "handler"][..],
+        ),
+        (
+            "connect",
+            "(path: string, handler: HttpHandler) => void",
+            &["path", "handler"][..],
+        ),
+        (
+            "trace",
+            "(path: string, handler: HttpHandler) => void",
+            &["path", "handler"][..],
+        ),
+        (
+            "all",
+            "(path: string, handler: HttpHandler) => void",
+            &["path", "handler"][..],
+        ),
+        ("cors", "(options: CorsOptions) => void", &["options"][..]),
+        (
             "fallback",
             "(handler: HttpHandler) => void",
             &["handler"][..],
@@ -1069,7 +1095,7 @@ mod tests {
             Some("app")
         );
         let items = http_router_completion_items();
-        assert_eq!(items.len(), 7);
+        assert_eq!(items.len(), 13);
         let get = items.iter().find(|item| item.label == "get").unwrap();
         assert_eq!(get.kind, Some(CompletionItemKind::METHOD));
         assert_eq!(

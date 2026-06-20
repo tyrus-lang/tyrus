@@ -68,6 +68,8 @@ JavaScript executado em navegadores.
 - [ ] Diretórios, processos e sinais
 - [x] Runtime HTTP nativo baseado em Axum, Hyper e Tokio, com roteador por método, fallback e processamento concorrente
 - [x] API `HttpRouter` com `get`, `post`, `put`, `patch`, `delete`, `fallback` e `listen`
+- [x] Métodos HTTP `head`, `options`, `connect`, `trace` e `all`
+- [x] CORS configurável por roteador com preflight, credentials, headers expostos e cache
 - [ ] Parâmetros de rota, query string, headers, cookies e respostas configuráveis
 - [ ] Middleware, estado compartilhado, tratamento tipado de erros e graceful shutdown
 - [ ] TCP, UDP, DNS, HTTP e TLS

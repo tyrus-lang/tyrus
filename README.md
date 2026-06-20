@@ -459,15 +459,31 @@ const notFoundHandler = (request: &HttpRequest): HttpResponse => {
 };
 
 const app: HttpRouter = createRouter();
+app.cors({
+    origin: "http://localhost:5173",
+    methods: "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS",
+    allowedHeaders: "Content-Type, Authorization",
+    exposedHeaders: "",
+    credentials: true,
+    maxAge: 86400
+});
 app.get("/health", healthHandler);
 app.fallback(notFoundHandler);
 app.listen(3333);
 ```
 
-`HttpRouter` supports `get`, `post`, `put`, `patch`, and `delete`. Every route
-receives an `HttpRequest` containing `method`, `path`, and `body`. The fallback
-handler runs only when no registered route and method match. Without a custom
-fallback, Axum supplies its standard `404 Not Found` response.
+`HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`,
+`options`, `connect`, `trace`, and `all`. Every route receives an `HttpRequest`
+containing `method`, `path`, and `body`. The fallback handler runs only when no
+registered route and method match. Without a custom fallback, Axum supplies its
+standard `404 Not Found` response.
+
+`cors` installs Tower HTTP's CORS middleware over the complete router. Origins,
+methods, and header names use HTTP comma-separated lists. `exposedHeaders` may
+be empty and `maxAge` uses seconds. Wildcards are accepted as `"*"`, but cannot
+be combined with `credentials: true`, in accordance with browser CORS rules.
+Preflight `OPTIONS` requests are handled by the middleware before route
+dispatch.
 
 On successful startup, the server prints a terminal-linkable URL:
 

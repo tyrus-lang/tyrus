@@ -82,6 +82,35 @@ impl<'ctx> Codegen<'ctx> {
                     },
                 ],
             ),
+            (
+                "CorsOptions".to_string(),
+                vec![
+                    Field {
+                        name: "origin".to_string(),
+                        ty: Type::Str,
+                    },
+                    Field {
+                        name: "methods".to_string(),
+                        ty: Type::Str,
+                    },
+                    Field {
+                        name: "allowedHeaders".to_string(),
+                        ty: Type::Str,
+                    },
+                    Field {
+                        name: "exposedHeaders".to_string(),
+                        ty: Type::Str,
+                    },
+                    Field {
+                        name: "credentials".to_string(),
+                        ty: Type::Bool,
+                    },
+                    Field {
+                        name: "maxAge".to_string(),
+                        ty: Type::I32,
+                    },
+                ],
+            ),
         ]);
         Self {
             context,
@@ -1825,6 +1854,27 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
         let router = self.emit_expr(object)?.into_pointer_value();
+        if method == "cors" {
+            let options_type = Type::Named("CorsOptions".to_string());
+            let options = self.emit_expr_as(&args[0], &options_type)?;
+            let options_slot = self
+                .builder
+                .build_alloca(self.llvm_type(&options_type), "cors_options")
+                .unwrap();
+            self.builder.build_store(options_slot, options).unwrap();
+            let function = self.declare_libc_fn(
+                "rsts_http_router_cors",
+                &[pointer.into(), pointer.into()],
+                Some(i32_type.into()),
+            );
+            return Ok(self
+                .builder
+                .build_call(function, &[router.into(), options_slot.into()], "http_cors")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap());
+        }
         if method == "listen" {
             let port = self.emit_expr_as(&args[0], &Type::I32)?.into_int_value();
             let function = self.declare_libc_fn(
@@ -1842,7 +1892,8 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         let (path, handler_index, symbol) = match method {
-            "get" | "post" | "put" | "patch" | "delete" => (
+            "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "connect"
+            | "trace" | "all" => (
                 Some(self.emit_expr(&args[0])?.into_pointer_value()),
                 1,
                 format!("rsts_http_router_{method}"),
@@ -3225,7 +3276,16 @@ mod tests {
                 return { status: 200, body: '{ "status": "ok" }' };
             };
             const app: HttpRouter = __rsts_http_createRouter();
+            app.cors({
+                origin: "http://localhost:5173",
+                methods: "GET, OPTIONS",
+                allowedHeaders: "Content-Type",
+                exposedHeaders: "",
+                credentials: false,
+                maxAge: 3600
+            });
             app.get("/health", handler);
+            app.options("/health", handler);
             app.listen(3000);
         "#;
         let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -3238,7 +3298,9 @@ mod tests {
         let ir_path = output.with_extension("ll");
         let ir = std::fs::read_to_string(&ir_path).unwrap();
         assert!(ir.contains("@rsts_http_router_new"));
+        assert!(ir.contains("@rsts_http_router_cors"));
         assert!(ir.contains("@rsts_http_router_get"));
+        assert!(ir.contains("@rsts_http_router_options"));
         assert!(ir.contains("@rsts_http_router_listen"));
         assert!(ir.contains("@__rsts_http_callback_handler"));
         std::fs::remove_file(ir_path).unwrap();

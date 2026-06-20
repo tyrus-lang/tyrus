@@ -32,6 +32,7 @@ tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread", "syn
 axum = "0.8.9"
 tower-lsp = "0.20"
 tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6.11", features = ["cors"] }
 
 [[bin]]
 name = "rsts"
