@@ -447,6 +447,18 @@ const handler = (): string => "{\"message\":\"Hello from rsts\"}";
 serve(3333, handler);
 ```
 
+On successful startup, the server prints a terminal-linkable URL:
+
+```text
+Server started at http://localhost:3333
+```
+
+If the address is already occupied, startup fails with a specific message:
+
+```text
+error: http://localhost:3333 is already in use
+```
+
 Run the program and request it with:
 
 ```bash

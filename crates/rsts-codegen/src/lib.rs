@@ -1818,7 +1818,7 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_int_value();
-        self.emit_abort_if_negative(bind_result, "bind", "http.bind")?;
+        self.emit_http_bind_abort_if_negative(bind_result, port_value)?;
 
         let listen = self.declare_libc_fn(
             "listen",
@@ -1838,6 +1838,26 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_int_value();
         self.emit_abort_if_negative(listen_result, "listen", "http.listen")?;
+
+        let started_format = self
+            .builder
+            .build_global_string_ptr(
+                "Server started at http://localhost:%d\n",
+                "http_started_format",
+            )
+            .unwrap();
+        let printf = self.declare_printf();
+        self.builder
+            .build_call(
+                printf,
+                &[started_format.as_pointer_value().into(), port_value.into()],
+                "",
+            )
+            .unwrap();
+        let fflush = self.declare_libc_fn("fflush", &[ptr_type.into()], Some(i32_type.into()));
+        self.builder
+            .build_call(fflush, &[ptr_type.const_null().into()], "")
+            .unwrap();
 
         let request_buffer = self
             .builder
@@ -2044,6 +2064,117 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(continue_block);
         Ok(())
+    }
+
+    fn emit_http_bind_abort_if_negative(
+        &self,
+        bind_result: IntValue<'ctx>,
+        port: IntValue<'ctx>,
+    ) -> Result<(), String> {
+        let current_function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: HTTP bind outside function")?;
+        let error_block = self
+            .context
+            .append_basic_block(current_function, "http.bind.error");
+        let address_in_use_block = self
+            .context
+            .append_basic_block(current_function, "http.bind.address_in_use");
+        let other_error_block = self
+            .context
+            .append_basic_block(current_function, "http.bind.other_error");
+        let continue_block = self
+            .context
+            .append_basic_block(current_function, "http.bind.ok");
+        let i32_type = self.context.i32_type();
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let failed = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SLT,
+                bind_result,
+                i32_type.const_zero(),
+                "bind_failed",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(failed, error_block, continue_block)
+            .unwrap();
+
+        self.builder.position_at_end(error_block);
+        let errno_location = self.declare_libc_fn("__errno_location", &[], Some(ptr_type.into()));
+        let errno_pointer = self
+            .builder
+            .build_call(errno_location, &[], "errno_pointer")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let errno = self
+            .builder
+            .build_load(i32_type, errno_pointer, "errno")
+            .unwrap()
+            .into_int_value();
+        let address_in_use = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                errno,
+                i32_type.const_int(98, false),
+                "address_in_use",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(address_in_use, address_in_use_block, other_error_block)
+            .unwrap();
+
+        self.builder.position_at_end(address_in_use_block);
+        let message = self
+            .builder
+            .build_global_string_ptr(
+                "error: http://localhost:%d is already in use\n",
+                "http_address_in_use",
+            )
+            .unwrap();
+        let dprintf = self.declare_dprintf();
+        self.builder
+            .build_call(
+                dprintf,
+                &[
+                    i32_type.const_int(2, false).into(),
+                    message.as_pointer_value().into(),
+                    port.into(),
+                ],
+                "",
+            )
+            .unwrap();
+        self.emit_exit_failure();
+
+        self.builder.position_at_end(other_error_block);
+        let operation = self
+            .builder
+            .build_global_string_ptr("bind", "http_bind_operation")
+            .unwrap();
+        let perror = self.declare_libc_fn("perror", &[ptr_type.into()], None);
+        self.builder
+            .build_call(perror, &[operation.as_pointer_value().into()], "")
+            .unwrap();
+        self.emit_exit_failure();
+
+        self.builder.position_at_end(continue_block);
+        Ok(())
+    }
+
+    fn emit_exit_failure(&self) {
+        let i32_type = self.context.i32_type();
+        let exit = self.declare_libc_fn("exit", &[i32_type.into()], None);
+        self.builder
+            .build_call(exit, &[i32_type.const_int(1, false).into()], "")
+            .unwrap();
+        self.builder.build_unreachable().unwrap();
     }
 
     fn emit_read_file_sync(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
