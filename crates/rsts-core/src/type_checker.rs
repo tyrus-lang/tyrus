@@ -35,6 +35,7 @@ enum ValueType {
     Null,
     Unknown,
     Error,
+    Object(Vec<(String, ValueType)>),
 }
 
 impl ValueType {
@@ -46,6 +47,7 @@ impl ValueType {
             Self::Null => "null".to_string(),
             Self::Unknown => "unknown".to_string(),
             Self::Error => "<error>".to_string(),
+            Self::Object(_) => "object".to_string(),
         }
     }
 
@@ -75,6 +77,7 @@ pub struct TypeChecker {
     diagnostics: Vec<CheckDiagnostic>,
     expected_return: Option<Type>,
     expressions: Vec<InferredExpression>,
+    interfaces: HashMap<String, Vec<crate::ast::Field>>,
 }
 
 impl Default for TypeChecker {
@@ -90,6 +93,7 @@ impl TypeChecker {
             diagnostics: Vec::new(),
             expected_return: None,
             expressions: Vec::new(),
+            interfaces: HashMap::new(),
         }
     }
 
@@ -112,6 +116,51 @@ impl TypeChecker {
         program: &Program,
         import_types: &HashMap<String, Type>,
     ) -> CheckResult {
+        self.interfaces.insert(
+            "HttpRequest".to_string(),
+            vec![
+                crate::ast::Field {
+                    name: "method".to_string(),
+                    ty: Type::Str,
+                },
+                crate::ast::Field {
+                    name: "path".to_string(),
+                    ty: Type::Str,
+                },
+                crate::ast::Field {
+                    name: "body".to_string(),
+                    ty: Type::Str,
+                },
+            ],
+        );
+        self.interfaces.insert(
+            "HttpResponse".to_string(),
+            vec![
+                crate::ast::Field {
+                    name: "status".to_string(),
+                    ty: Type::I32,
+                },
+                crate::ast::Field {
+                    name: "body".to_string(),
+                    ty: Type::Str,
+                },
+            ],
+        );
+        for item in &program.items {
+            if let Item::InterfaceDecl { name, fields } = item {
+                if self
+                    .interfaces
+                    .insert(name.clone(), fields.clone())
+                    .is_some()
+                {
+                    self.error(
+                        "E0428",
+                        format!("interface `{name}` is declared more than once"),
+                        Some(name),
+                    );
+                }
+            }
+        }
         for import in &program.imports {
             for specifier in &import.specifiers {
                 self.declare(
@@ -179,6 +228,7 @@ impl TypeChecker {
 
     fn check_item(&mut self, item: &Item) {
         match item {
+            Item::InterfaceDecl { .. } => {}
             Item::FnDecl {
                 params,
                 ret_type,
@@ -368,7 +418,50 @@ impl TypeChecker {
             Expr::FloatLit(_) => ValueType::FloatLiteral,
             Expr::BoolLit(_) => ValueType::Known(Type::Bool),
             Expr::Null => ValueType::Null,
+            Expr::ObjectLit(fields) => ValueType::Object(
+                fields
+                    .iter()
+                    .map(|(name, value)| (name.clone(), self.check_expr(value)))
+                    .collect(),
+            ),
             Expr::Ident(name) => self.read_symbol(name),
+            Expr::FieldAccess { object, field } => {
+                let object_ty = self.check_expr(object);
+                let named = match &object_ty {
+                    ValueType::Known(Type::Named(name)) => Some(name.clone()),
+                    ValueType::Known(Type::Ref(inner)) | ValueType::Known(Type::MutRef(inner)) => {
+                        match inner.as_ref() {
+                            Type::Named(name) => Some(name.clone()),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(name) = named {
+                    if let Some(field_ty) = self
+                        .interfaces
+                        .get(&name)
+                        .and_then(|fields| fields.iter().find(|candidate| candidate.name == *field))
+                        .map(|field| field.ty.clone())
+                    {
+                        ValueType::Known(field_ty)
+                    } else {
+                        self.error(
+                            "E0609",
+                            format!("no field `{field}` on type `{name}`"),
+                            Some(field),
+                        );
+                        ValueType::Error
+                    }
+                } else {
+                    self.error(
+                        "E0609",
+                        format!("cannot access field `{field}` on `{}`", object_ty.display()),
+                        Some(field),
+                    );
+                    ValueType::Error
+                }
+            }
             Expr::Borrow { name, .. } => match self.read_symbol(name) {
                 ValueType::Known(ty) => ValueType::Known(Type::Ref(Box::new(ty))),
                 other => other,
@@ -525,7 +618,7 @@ impl TypeChecker {
             let actual = self.check_expr(arg);
             if let Some(expected) = params.get(index) {
                 let label = format!("argument {} of `{callee}`", index + 1);
-                if !is_assignable(expected, &actual) {
+                if !self.is_assignable(expected, &actual) {
                     self.error(
                         "E0308",
                         format!(
@@ -741,7 +834,7 @@ impl TypeChecker {
         subject: &str,
         code: &'static str,
     ) {
-        if !is_assignable(expected, actual) {
+        if !self.is_assignable(expected, actual) {
             self.error(
                 code,
                 format!(
@@ -754,7 +847,7 @@ impl TypeChecker {
     }
 
     fn require_bool(&mut self, actual: &ValueType, context: &str) {
-        if !is_assignable(&Type::Bool, actual) {
+        if !self.is_assignable(&Type::Bool, actual) {
             self.error(
                 "E0308",
                 format!(
@@ -782,6 +875,26 @@ impl TypeChecker {
             Some(name),
         );
         ValueType::Error
+    }
+
+    fn is_assignable(&self, expected: &Type, actual: &ValueType) -> bool {
+        if let Type::Named(name) = transparent_type(expected) {
+            return match actual {
+                ValueType::Error | ValueType::Unknown => true,
+                ValueType::Known(Type::Named(actual)) => actual == name,
+                ValueType::Object(values) => self.interfaces.get(name).is_some_and(|fields| {
+                    fields.len() == values.len()
+                        && fields.iter().all(|field| {
+                            values
+                                .iter()
+                                .find(|(candidate, _)| candidate == &field.name)
+                                .is_some_and(|(_, value)| self.is_assignable(&field.ty, value))
+                        })
+                }),
+                _ => false,
+            };
+        }
+        is_assignable(expected, actual)
     }
 
     fn declare(&mut self, name: &str, symbol: Symbol) {
@@ -856,8 +969,8 @@ fn native_function_type(name: &str) -> Option<Type> {
             params: vec![
                 Type::I32,
                 Type::Function {
-                    params: Vec::new(),
-                    ret: Box::new(Type::Str),
+                    params: vec![Type::Ref(Box::new(Type::Named("HttpRequest".to_string())))],
+                    ret: Box::new(Type::Named("HttpResponse".to_string())),
                 },
             ],
             ret: Box::new(Type::Void),
@@ -883,6 +996,7 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
             Type::Optional(inner) => transparent_type(inner) == transparent_type(actual),
             _ => transparent_type(expected) == transparent_type(actual),
         },
+        ValueType::Object(_) => false,
     }
 }
 

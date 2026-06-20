@@ -41,8 +41,8 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
                 params: vec![
                     Type::I32,
                     Type::Function {
-                        params: Vec::new(),
-                        ret: Box::new(Type::Str),
+                        params: vec![Type::Ref(Box::new(Type::Named("HttpRequest".to_string())))],
+                        ret: Box::new(Type::Named("HttpResponse".to_string())),
                     },
                 ],
                 ret: Box::new(Type::Void),
@@ -303,6 +303,7 @@ impl Renamer {
 
     fn rename_item(&mut self, item: Item) -> Item {
         match item {
+            item @ Item::InterfaceDecl { .. } => item,
             Item::FnDecl {
                 name,
                 params,
@@ -388,6 +389,12 @@ impl Renamer {
 
     fn rename_expr(&mut self, expr: &mut Expr) {
         match expr {
+            Expr::ObjectLit(fields) => {
+                for (_, value) in fields {
+                    self.rename_expr(value);
+                }
+            }
+            Expr::FieldAccess { object, .. } => self.rename_expr(object),
             Expr::Ident(name) => *name = self.rename_reference(name),
             Expr::Borrow { name, .. } => *name = self.rename_reference(name),
             Expr::FnCall { callee, args } => {
@@ -535,7 +542,9 @@ mod tests {
             root.join("main.rsts"),
             r#"
                 import { serve } from "rsts:http";
-                const handler = (): string => "{\"status\":\"ok\"}";
+                const handler = (request: &HttpRequest): HttpResponse => {
+                    return { status: 200, body: '{ "status": "ok" }' };
+                };
                 serve(3000, handler);
             "#,
         )

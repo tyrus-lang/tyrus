@@ -70,6 +70,14 @@ fn rejects_semantically_invalid_programs() {
             "const main = (): void => { let value: string = \"x\"; value ??= \"y\"; };",
             "E0368",
         ),
+        (
+            "interface User { name: string; active: bool; } const user: User = { name: 'Ada' };",
+            "E0308",
+        ),
+        (
+            "interface User { name: string; } const user: User = { name: 'Ada' }; console.log(user.missing);",
+            "E0609",
+        ),
     ];
 
     for (source, expected) in cases {

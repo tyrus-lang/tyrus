@@ -8,6 +8,7 @@ pub enum Type {
     Bool,
     Str,
     Void,
+    Named(String),
     /// &T  (immutable borrow)
     Ref(Box<Type>),
     /// &mut T  (mutable borrow)
@@ -31,6 +32,7 @@ impl std::fmt::Display for Type {
             Type::Bool => write!(f, "bool"),
             Type::Str => write!(f, "string"),
             Type::Void => write!(f, "void"),
+            Type::Named(name) => write!(f, "{name}"),
             Type::Ref(t) => write!(f, "&{t}"),
             Type::MutRef(t) => write!(f, "&mut {t}"),
             Type::Optional(t) => write!(f, "{t}?"),
@@ -64,6 +66,12 @@ pub struct Param {
     pub mutable: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Field {
+    pub name: String,
+    pub ty: Type,
+}
+
 /// Binary operators
 #[derive(Debug, Clone)]
 pub enum BinOp {
@@ -94,9 +102,14 @@ pub enum Expr {
     FloatLit(f64),
     BoolLit(bool),
     Null,
+    ObjectLit(Vec<(String, Expr)>),
 
     // Variable reference
     Ident(String),
+    FieldAccess {
+        object: Box<Expr>,
+        field: String,
+    },
 
     // Binary operation: left op right
     BinOp {
@@ -212,6 +225,10 @@ pub enum AssignOp {
 /// Top-level items in a .rsts file.
 #[derive(Debug, Clone)]
 pub enum Item {
+    InterfaceDecl {
+        name: String,
+        fields: Vec<Field>,
+    },
     /// const name = (params): RetType => { body };
     FnDecl {
         name: String,

@@ -442,7 +442,19 @@ Node.js or an external runtime:
 ```typescript
 import { serve } from "rsts:http";
 
-const handler = (): string => "{\"message\":\"Hello from rsts\"}";
+const handler = (request: &HttpRequest): HttpResponse => {
+    if (request.method === "GET" && request.path === "/health") {
+        return {
+            status: 200,
+            body: '{ "status": "ok" }'
+        };
+    } else {
+        return {
+            status: 404,
+            body: '{ "error": "not found" }'
+        };
+    }
+};
 
 serve(3333, handler);
 ```
@@ -462,19 +474,40 @@ error: http://localhost:3333 is already in use
 Run the program and request it with:
 
 ```bash
-curl -i http://127.0.0.1:3333/
+curl -i http://127.0.0.1:3333/health
 ```
 
-`serve` binds to all interfaces, accepts connections sequentially, invokes the
-handler for each request, and returns its string as an HTTP 200 response with
+`serve` binds to all interfaces, accepts connections sequentially, parses the
+HTTP method, path, and body into `HttpRequest`, invokes the handler, and uses
+the returned `HttpResponse.status` and `HttpResponse.body` with
 `application/json; charset=utf-8` and an automatically calculated
 `Content-Length`.
 
 This first implementation targets POSIX/Linux sockets and is intentionally
-minimal: the handler does not receive request data yet, every path uses the same
-handler, and there are no typed requests, responses, routing, middleware,
-concurrency, TLS, or asynchronous I/O. Those capabilities remain part of the
-backend roadmap.
+minimal: routing is written directly in the handler, and there are no header
+collections, middleware, concurrency, TLS, or asynchronous I/O. Those
+capabilities remain part of the backend roadmap.
+
+### Interfaces and objects
+
+rsts supports TypeScript-style structural interfaces, object literals, and
+field access with native LLVM struct layouts:
+
+```typescript
+interface User {
+    name: string;
+    active: bool;
+}
+
+const user: User = {
+    name: 'Ada',
+    active: true
+};
+
+console.log(user.name);
+```
+
+Object literals are checked for missing, extra, and incorrectly typed fields.
 
 ### Modules
 

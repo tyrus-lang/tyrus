@@ -37,6 +37,7 @@ JavaScript executado em navegadores.
 - [x] Resolução de nomes, tabela de símbolos e spans para todos os nós semânticos
 - [x] Verificação de tipos em expressões, operadores, atribuições, chamadas e retornos
 - [x] Verificação de assinaturas importadas entre módulos
+- [x] Interfaces estruturais, object literals e acesso tipado a propriedades
 
 ## Próximos fundamentos da linguagem
 
@@ -65,7 +66,7 @@ JavaScript executado em navegadores.
 - [ ] Test runner, formatter, linter e gerador de documentação
 - [ ] Argumentos de linha de comando e variáveis de ambiente
 - [ ] Diretórios, processos e sinais
-- [x] Servidor HTTP nativo mínimo, bloqueante e sequencial com `rsts:http`
+- [x] Servidor HTTP nativo mínimo com `HttpRequest`, `HttpResponse`, status, método, path e body
 - [ ] TCP, UDP, DNS, HTTP e TLS
 - [ ] Runtime assíncrono com `async` / `await`, timers e cancelamento
 - [ ] Concorrência segura com threads, canais e tipos `Send` / `Sync`

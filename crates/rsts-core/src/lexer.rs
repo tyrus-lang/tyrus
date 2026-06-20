@@ -58,6 +58,9 @@ pub enum Token {
     #[token("export")]
     Export,
 
+    #[token("interface")]
+    Interface,
+
     #[token("from")]
     From,
 

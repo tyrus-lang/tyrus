@@ -105,6 +105,7 @@ impl Parser {
             Some(Token::TyBool) => Ok(Type::Bool),
             Some(Token::TyString) => Ok(Type::Str),
             Some(Token::TyVoid) => Ok(Type::Void),
+            Some(Token::Ident(name)) => Ok(Type::Named(name.clone())),
             Some(t) => Err(format!("Expected type, found {t:?}")),
             None => Err("Expected type, found EOF".to_string()),
         }
@@ -131,9 +132,9 @@ impl Parser {
             let item = self.parse_item()?;
             if exported {
                 let name = match &item {
-                    Item::FnDecl { name, .. } | Item::Stmt(Stmt::VarDecl { name, .. }) => {
-                        name.clone()
-                    }
+                    Item::InterfaceDecl { name, .. }
+                    | Item::FnDecl { name, .. }
+                    | Item::Stmt(Stmt::VarDecl { name, .. }) => name.clone(),
                     _ => {
                         return Err(
                             "`export` must be followed by a top-level declaration".to_string()
@@ -188,6 +189,34 @@ impl Parser {
     }
 
     fn parse_item(&mut self) -> Result<Item, String> {
+        if matches!(self.peek(), Some(Token::Interface)) {
+            self.advance();
+            let name = match self.advance() {
+                Some(Token::Ident(name)) => name.clone(),
+                other => return Err(format!("Expected interface name, found {other:?}")),
+            };
+            self.expect(&Token::LBrace)?;
+            let mut fields = Vec::new();
+            while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                let field_name = match self.advance() {
+                    Some(Token::Ident(name)) => name.clone(),
+                    other => return Err(format!("Expected field name, found {other:?}")),
+                };
+                self.expect(&Token::Colon)?;
+                let ty = self.parse_type()?;
+                self.skip_semicolon();
+                if matches!(self.peek(), Some(Token::Comma)) {
+                    self.advance();
+                }
+                fields.push(Field {
+                    name: field_name,
+                    ty,
+                });
+            }
+            self.expect(&Token::RBrace)?;
+            self.skip_semicolon();
+            return Ok(Item::InterfaceDecl { name, fields });
+        }
         // const name = (params): RetType => { body };   ← function declaration
         // const name: Type = expr;                      ← variable declaration
         if matches!(self.peek(), Some(Token::Const) | Some(Token::Let)) {
@@ -609,6 +638,11 @@ impl Parser {
                             method,
                             args,
                         };
+                    } else {
+                        expr = Expr::FieldAccess {
+                            object: Box::new(expr),
+                            field: method,
+                        };
                     }
                 }
                 // expr?.method(args)
@@ -683,6 +717,27 @@ impl Parser {
             Some(Token::Null) => {
                 self.advance();
                 Ok(Expr::Null)
+            }
+
+            Some(Token::LBrace) => {
+                self.advance();
+                let mut fields = Vec::new();
+                while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                    let name = match self.advance() {
+                        Some(Token::Ident(name)) => name.clone(),
+                        other => return Err(format!("Expected object field, found {other:?}")),
+                    };
+                    self.expect(&Token::Colon)?;
+                    let value = self.parse_expr()?;
+                    fields.push((name, value));
+                    if matches!(self.peek(), Some(Token::Comma)) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(&Token::RBrace)?;
+                Ok(Expr::ObjectLit(fields))
             }
 
             Some(Token::LParen) => {
@@ -1089,5 +1144,24 @@ mod tests {
         assert_eq!(program.imports[0].specifiers[0].local, "sum");
         assert_eq!(program.imports[0].specifiers[1].local, "factor");
         assert_eq!(program.exports, vec!["answer"]);
+    }
+
+    #[test]
+    fn parses_interfaces_object_literals_and_field_access() {
+        let program = parse(
+            r#"
+                interface User { name: string; active: bool; }
+                const user: User = { name: 'Ada', active: true };
+                console.log(user.name);
+            "#,
+        );
+        assert!(matches!(
+            &program.items[0],
+            Item::InterfaceDecl { name, fields } if name == "User" && fields.len() == 2
+        ));
+        let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[1] else {
+            panic!("expected object declaration");
+        };
+        assert!(matches!(value, Expr::ObjectLit(fields) if fields.len() == 2));
     }
 }

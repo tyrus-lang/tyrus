@@ -248,6 +248,7 @@ impl BorrowChecker {
 
     fn check_item(&mut self, item: &Item) {
         match item {
+            Item::InterfaceDecl { .. } => {}
             Item::FnDecl {
                 name: _,
                 params,
@@ -356,6 +357,12 @@ impl BorrowChecker {
 
     fn check_expr_read(&mut self, expr: &Expr) {
         match expr {
+            Expr::ObjectLit(fields) => {
+                for (_, value) in fields {
+                    self.check_expr_read(value);
+                }
+            }
+            Expr::FieldAccess { object, .. } => self.check_expr_read(object),
             Expr::Ident(name) => match self.lookup(name) {
                 None if !self.external_names.contains(name) => {
                     self.error(format!("error: use of undeclared variable `{name}`"))

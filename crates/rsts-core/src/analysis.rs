@@ -401,6 +401,14 @@ impl<'a> NodeSpanCollector<'a> {
     fn item(&mut self, item: &Item) -> Range<usize> {
         let start = self.current_start();
         match item {
+            Item::InterfaceDecl { name, fields } => {
+                self.seek(|token| matches!(token, Token::Interface));
+                self.seek(|token| matches!(token, Token::Ident(value) if value == name));
+                for field in fields {
+                    self.seek(|token| matches!(token, Token::Ident(value) if value == &field.name));
+                }
+                self.seek(|token| matches!(token, Token::RBrace));
+            }
             Item::FnDecl {
                 name, params, body, ..
             } => {
@@ -518,9 +526,22 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::Null));
                 start = self.last_start();
             }
+            Expr::ObjectLit(fields) => {
+                self.seek(|token| matches!(token, Token::LBrace));
+                start = self.last_start();
+                for (name, value) in fields {
+                    self.seek(|token| matches!(token, Token::Ident(field) if field == name));
+                    self.expression(value);
+                }
+                self.seek(|token| matches!(token, Token::RBrace));
+            }
             Expr::Ident(name) => {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
                 start = self.last_start();
+            }
+            Expr::FieldAccess { object, field } => {
+                start = self.expression(object).start;
+                self.seek(|token| matches!(token, Token::Ident(name) if name == field));
             }
             Expr::Borrow { name, .. } => {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
@@ -601,6 +622,12 @@ impl<'a> NodeSpanCollector<'a> {
 
     fn synthetic_expression(&mut self, expr: &Expr, range: &Range<usize>) {
         match expr {
+            Expr::ObjectLit(fields) => {
+                for (_, value) in fields {
+                    self.synthetic_expression(value, range);
+                }
+            }
+            Expr::FieldAccess { object, .. } => self.synthetic_expression(object, range),
             Expr::BinOp { left, right, .. } => {
                 self.synthetic_expression(left, range);
                 self.synthetic_expression(right, range);
@@ -882,6 +909,7 @@ fn collect_program_prototypes(
 ) {
     for item in &program.items {
         match item {
+            Item::InterfaceDecl { .. } => {}
             Item::FnDecl {
                 name,
                 params,
@@ -972,6 +1000,12 @@ fn collect_statement(
 
 fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPrototype>>) {
     match expr {
+        Expr::ObjectLit(fields) => {
+            for (_, value) in fields {
+                collect_expr(value, prototypes);
+            }
+        }
+        Expr::FieldAccess { object, .. } => collect_expr(object, prototypes),
         Expr::ArrowFn { params, body, .. } => {
             collect_params(params, prototypes);
             collect_statements(body, prototypes);

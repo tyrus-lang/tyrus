@@ -41,6 +41,7 @@ pub struct Codegen<'ctx> {
     fns: HashMap<String, FunctionValue<'ctx>>,
     fn_signatures: HashMap<String, (Vec<Type>, Type)>,
     return_types: Vec<Type>,
+    interfaces: HashMap<String, Vec<Field>>,
     /// Monotonic suffix for anonymous function symbols.
     arrow_fn_count: usize,
 }
@@ -50,6 +51,38 @@ impl<'ctx> Codegen<'ctx> {
         let module = context.create_module(module_name);
         module.set_triple(&TargetMachine::get_default_triple());
 
+        let interfaces = HashMap::from([
+            (
+                "HttpRequest".to_string(),
+                vec![
+                    Field {
+                        name: "method".to_string(),
+                        ty: Type::Str,
+                    },
+                    Field {
+                        name: "path".to_string(),
+                        ty: Type::Str,
+                    },
+                    Field {
+                        name: "body".to_string(),
+                        ty: Type::Str,
+                    },
+                ],
+            ),
+            (
+                "HttpResponse".to_string(),
+                vec![
+                    Field {
+                        name: "status".to_string(),
+                        ty: Type::I32,
+                    },
+                    Field {
+                        name: "body".to_string(),
+                        ty: Type::Str,
+                    },
+                ],
+            ),
+        ]);
         Self {
             context,
             module,
@@ -58,6 +91,7 @@ impl<'ctx> Codegen<'ctx> {
             fns: HashMap::new(),
             fn_signatures: HashMap::new(),
             return_types: Vec::new(),
+            interfaces,
             arrow_fn_count: 0,
         }
     }
@@ -95,6 +129,21 @@ impl<'ctx> Codegen<'ctx> {
             Type::F32 => self.context.f32_type().into(),
             Type::F64 => self.context.f64_type().into(),
             Type::Bool => self.context.bool_type().into(),
+            Type::Named(name) => {
+                let fields = self
+                    .interfaces
+                    .get(name)
+                    .unwrap_or_else(|| panic!("unknown interface `{name}`"));
+                self.context
+                    .struct_type(
+                        &fields
+                            .iter()
+                            .map(|field| self.llvm_type(&field.ty))
+                            .collect::<Vec<_>>(),
+                        false,
+                    )
+                    .into()
+            }
             Type::Ref(inner) | Type::MutRef(inner) => self.llvm_type(inner),
             Type::Str | Type::Optional(_) | Type::Function { .. } => self
                 .context
@@ -178,6 +227,11 @@ impl<'ctx> Codegen<'ctx> {
     // ── Entry point ───────────────────────────────────────────────────────────
 
     pub fn compile(mut self, program: &Program, output: &str) -> Result<(), String> {
+        for item in &program.items {
+            if let Item::InterfaceDecl { name, fields } = item {
+                self.interfaces.insert(name.clone(), fields.clone());
+            }
+        }
         // Forward-declare functions and module-level storage so references do
         // not depend on declaration order.
         for item in &program.items {
@@ -237,6 +291,7 @@ impl<'ctx> Codegen<'ctx> {
 
     fn emit_item(&mut self, item: &Item) -> Result<(), String> {
         match item {
+            Item::InterfaceDecl { .. } => Ok(()),
             Item::FnDecl {
                 name,
                 params,
@@ -615,6 +670,26 @@ impl<'ctx> Codegen<'ctx> {
                 let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
                 Ok(ptr_ty.const_null().into())
             }
+            Expr::ObjectLit(_) => {
+                Err("error: object literal requires an expected interface type".to_string())
+            }
+            Expr::FieldAccess { object, field } => {
+                let object_type = self.expr_type_hint(object).ok_or_else(|| {
+                    format!("error: cannot infer object type for field `{field}`")
+                })?;
+                let Type::Named(name) = transparent_codegen_type(&object_type) else {
+                    return Err(format!("error: field access requires an interface value"));
+                };
+                let index = self
+                    .interfaces
+                    .get(name)
+                    .and_then(|fields| fields.iter().position(|candidate| candidate.name == *field))
+                    .ok_or_else(|| format!("error: interface `{name}` has no field `{field}`"))?;
+                let value = self.emit_expr(object)?.into_struct_value();
+                self.builder
+                    .build_extract_value(value, index as u32, field)
+                    .map_err(|error| error.to_string())
+            }
 
             Expr::StrLit(s) => {
                 let global = self.builder.build_global_string_ptr(s, "str").unwrap();
@@ -758,6 +833,7 @@ impl<'ctx> Codegen<'ctx> {
         expected: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         match (expr, expected) {
+            (Expr::ObjectLit(values), Type::Named(name)) => self.emit_object_literal(name, values),
             (Expr::IntLit(value), Type::I32) => Ok(self
                 .context
                 .i32_type()
@@ -783,6 +859,35 @@ impl<'ctx> Codegen<'ctx> {
                 self.coerce_value(value, expected)
             }
         }
+    }
+
+    fn emit_object_literal(
+        &mut self,
+        name: &str,
+        values: &[(String, Expr)],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let fields = self
+            .interfaces
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
+        let struct_type = self
+            .llvm_type(&Type::Named(name.to_string()))
+            .into_struct_type();
+        let mut result = struct_type.get_undef();
+        for (index, field) in fields.iter().enumerate() {
+            let (_, expression) = values
+                .iter()
+                .find(|(candidate, _)| candidate == &field.name)
+                .ok_or_else(|| format!("error: missing field `{}` for `{name}`", field.name))?;
+            let value = self.emit_expr_as(expression, &field.ty)?;
+            result = self
+                .builder
+                .build_insert_value(result, value, index as u32, &field.name)
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+        }
+        Ok(result.into())
     }
 
     fn coerce_value(
@@ -1204,6 +1309,23 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .into())
                 } else if lv.is_pointer_value() && rv.is_pointer_value() {
+                    if matches!(
+                        self.expr_type_hint(left)
+                            .as_ref()
+                            .map(transparent_codegen_type),
+                        Some(Type::Str)
+                    ) && matches!(
+                        self.expr_type_hint(right)
+                            .as_ref()
+                            .map(transparent_codegen_type),
+                        Some(Type::Str)
+                    ) {
+                        return self.emit_string_equality(
+                            lv.into_pointer_value(),
+                            rv.into_pointer_value(),
+                            true,
+                        );
+                    }
                     let ptr = if matches!(right, Expr::Null) {
                         lv.into_pointer_value()
                     } else if matches!(left, Expr::Null) {
@@ -1240,6 +1362,23 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .into())
                 } else if lv.is_pointer_value() && rv.is_pointer_value() {
+                    if matches!(
+                        self.expr_type_hint(left)
+                            .as_ref()
+                            .map(transparent_codegen_type),
+                        Some(Type::Str)
+                    ) && matches!(
+                        self.expr_type_hint(right)
+                            .as_ref()
+                            .map(transparent_codegen_type),
+                        Some(Type::Str)
+                    ) {
+                        return self.emit_string_equality(
+                            lv.into_pointer_value(),
+                            rv.into_pointer_value(),
+                            false,
+                        );
+                    }
                     let ptr = if matches!(right, Expr::Null) {
                         lv.into_pointer_value()
                     } else if matches!(left, Expr::Null) {
@@ -1353,8 +1492,56 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    fn emit_string_equality(
+        &self,
+        left: PointerValue<'ctx>,
+        right: PointerValue<'ctx>,
+        equal: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let strcmp = self.declare_libc_fn(
+            "strcmp",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let result = self
+            .builder
+            .build_call(strcmp, &[left.into(), right.into()], "string_compare")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        Ok(self
+            .builder
+            .build_int_compare(
+                if equal {
+                    IntPredicate::EQ
+                } else {
+                    IntPredicate::NE
+                },
+                result,
+                self.context.i32_type().const_zero(),
+                "string_equal",
+            )
+            .unwrap()
+            .into())
+    }
+
     fn expr_type_hint(&self, expr: &Expr) -> Option<Type> {
         match expr {
+            Expr::ObjectLit(_) => None,
+            Expr::FieldAccess { object, field } => {
+                let object_type = self.expr_type_hint(object)?;
+                let Type::Named(name) = transparent_codegen_type(&object_type) else {
+                    return None;
+                };
+                self.interfaces
+                    .get(name)?
+                    .iter()
+                    .find(|candidate| candidate.name == *field)
+                    .map(|field| field.ty.clone())
+            }
             Expr::Ident(name) | Expr::Borrow { name, .. } => self.load_var(name).map(|(_, ty)| ty),
             Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
             Expr::BoolLit(_) | Expr::Not(_) => Some(Type::Bool),
@@ -1925,7 +2112,8 @@ impl<'ctx> Codegen<'ctx> {
             &[i32_type.into(), ptr_type.into(), i64_type.into()],
             Some(i64_type.into()),
         );
-        self.builder
+        let request_size = self
+            .builder
             .build_call(
                 read,
                 &[
@@ -1935,9 +2123,147 @@ impl<'ctx> Codegen<'ctx> {
                 ],
                 "request_size",
             )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let terminator = unsafe {
+            self.builder
+                .build_gep(
+                    i8_type,
+                    request_buffer,
+                    &[request_size],
+                    "request_terminator",
+                )
+                .unwrap()
+        };
+        self.builder
+            .build_store(terminator, i8_type.const_zero())
             .unwrap();
 
-        let body = self.emit_http_handler_call(handler_name)?;
+        let header_separator = self
+            .builder
+            .build_global_string_ptr("\r\n\r\n", "header_separator")
+            .unwrap();
+        let strstr = self.declare_libc_fn(
+            "strstr",
+            &[ptr_type.into(), ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        let header_end = self
+            .builder
+            .build_call(
+                strstr,
+                &[
+                    request_buffer.into(),
+                    header_separator.as_pointer_value().into(),
+                ],
+                "header_end",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let empty_body = self
+            .builder
+            .build_global_string_ptr("", "empty_body")
+            .unwrap();
+        let body_start = unsafe {
+            self.builder
+                .build_gep(
+                    i8_type,
+                    header_end,
+                    &[i64_type.const_int(4, false)],
+                    "body_start",
+                )
+                .unwrap()
+        };
+        let has_body = self
+            .builder
+            .build_is_not_null(header_end, "has_header_end")
+            .unwrap();
+        let request_body = self
+            .builder
+            .build_select(
+                has_body,
+                body_start,
+                empty_body.as_pointer_value(),
+                "request_body",
+            )
+            .unwrap()
+            .into_pointer_value();
+
+        let strchr = self.declare_libc_fn(
+            "strchr",
+            &[ptr_type.into(), i32_type.into()],
+            Some(ptr_type.into()),
+        );
+        let method = request_buffer;
+        let method_end = self
+            .builder
+            .build_call(
+                strchr,
+                &[method.into(), i32_type.const_int(32, false).into()],
+                "method_end",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.builder
+            .build_store(method_end, i8_type.const_zero())
+            .unwrap();
+        let path = unsafe {
+            self.builder
+                .build_gep(
+                    i8_type,
+                    method_end,
+                    &[i64_type.const_int(1, false)],
+                    "request_path",
+                )
+                .unwrap()
+        };
+        let path_end = self
+            .builder
+            .build_call(
+                strchr,
+                &[path.into(), i32_type.const_int(32, false).into()],
+                "path_end",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.builder
+            .build_store(path_end, i8_type.const_zero())
+            .unwrap();
+
+        let request_type = Type::Named("HttpRequest".to_string());
+        let request_struct_type = self.llvm_type(&request_type).into_struct_type();
+        let mut request = request_struct_type.get_undef();
+        for (index, value) in [method, path, request_body].into_iter().enumerate() {
+            request = self
+                .builder
+                .build_insert_value(request, value, index as u32, "request_field")
+                .unwrap()
+                .into_struct_value();
+        }
+
+        let response = self.emit_http_handler_call(handler_name, request.into())?;
+        let status = self
+            .builder
+            .build_extract_value(response, 0, "response_status")
+            .unwrap()
+            .into_int_value();
+        let body = self
+            .builder
+            .build_extract_value(response, 1, "response_body")
+            .unwrap()
+            .into_pointer_value();
         let strlen = self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
         let body_length = self
             .builder
@@ -1949,7 +2275,7 @@ impl<'ctx> Codegen<'ctx> {
         let response_format = self
             .builder
             .build_global_string_ptr(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
+                "HTTP/1.1 %d\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
                 "http_response_format",
             )
             .unwrap();
@@ -1960,6 +2286,7 @@ impl<'ctx> Codegen<'ctx> {
                 &[
                     client_fd.into(),
                     response_format.as_pointer_value().into(),
+                    status.into(),
                     body_length.into(),
                     body.into(),
                 ],
@@ -1978,10 +2305,14 @@ impl<'ctx> Codegen<'ctx> {
         Ok(i32_type.const_zero().into())
     }
 
-    fn emit_http_handler_call(&self, handler_name: &str) -> Result<PointerValue<'ctx>, String> {
+    fn emit_http_handler_call(
+        &self,
+        handler_name: &str,
+        request: BasicValueEnum<'ctx>,
+    ) -> Result<inkwell::values::StructValue<'ctx>, String> {
         let call = if let Some(handler) = self.fns.get(handler_name).copied() {
             self.builder
-                .build_call(handler, &[], "response_body")
+                .build_call(handler, &[request.into()], "http_response")
                 .unwrap()
         } else {
             let (slot, ty) = self
@@ -2001,15 +2332,15 @@ impl<'ctx> Codegen<'ctx> {
                 .build_indirect_call(
                     self.llvm_fn_type(params, ret),
                     pointer,
-                    &[],
-                    "response_body",
+                    &[request.into()],
+                    "http_response",
                 )
                 .unwrap()
         };
         call.try_as_basic_value()
             .basic()
-            .ok_or_else(|| "error: HTTP handler must return a string".to_string())
-            .map(BasicValueEnum::into_pointer_value)
+            .ok_or_else(|| "error: HTTP handler must return `HttpResponse`".to_string())
+            .map(BasicValueEnum::into_struct_value)
     }
 
     fn emit_abort_if_negative(
@@ -2509,6 +2840,13 @@ impl<'ctx> Codegen<'ctx> {
     }
 }
 
+fn transparent_codegen_type(ty: &Type) -> &Type {
+    match ty {
+        Type::Ref(inner) | Type::MutRef(inner) => transparent_codegen_type(inner),
+        _ => ty,
+    }
+}
+
 /// Public compile function called by main.rs
 pub fn compile(program: &Program, project_name: &str, output_path: &str) -> Result<(), String> {
     let context = Context::create();
@@ -2750,7 +3088,9 @@ mod tests {
     #[test]
     fn emits_native_http_server() {
         let source = r#"
-            const handler = (): string => "{\"status\":\"ok\"}";
+            const handler = (request: &HttpRequest): HttpResponse => {
+                return { status: 200, body: '{ "status": "ok" }' };
+            };
             __rsts_http_serve(3000, handler);
         "#;
         let tokens = Token::lexer(source).filter_map(Result::ok).collect();

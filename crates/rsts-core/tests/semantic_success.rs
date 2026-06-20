@@ -94,3 +94,20 @@ fn accepts_logical_assignments() {
         "#,
     );
 }
+
+#[test]
+fn accepts_structurally_typed_objects() {
+    assert_well_typed(
+        r#"
+            interface User {
+                name: string;
+                active: bool;
+            }
+            const user: User = {
+                name: 'Ada',
+                active: true
+            };
+            console.log(user.name);
+        "#,
+    );
+}

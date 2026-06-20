@@ -453,6 +453,7 @@ impl LanguageServer for Backend {
             ("while", "loop"),
             ("for", "loop"),
             ("return", "return from function"),
+            ("interface", "structural object type"),
             ("console.log", "write to stdout"),
         ] {
             items.push(CompletionItem {
@@ -629,8 +630,8 @@ fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![
                 Type::I32,
                 Type::Function {
-                    params: Vec::new(),
-                    ret: Box::new(Type::Str),
+                    params: vec![Type::Ref(Box::new(Type::Named("HttpRequest".to_string())))],
+                    ret: Box::new(Type::Named("HttpResponse".to_string())),
                 },
             ],
             ret: Box::new(Type::Void),
@@ -645,7 +646,9 @@ fn native_import_detail(module: &str, name: &str) -> Option<&'static str> {
         ("rsts:fs", "writeFileSync") => {
             Some("(path: string, data: string, encoding: string) => void")
         }
-        ("rsts:http", "serve") => Some("(port: i32, handler: () => string) => void"),
+        ("rsts:http", "serve") => {
+            Some("(port: i32, handler: (request: &HttpRequest) => HttpResponse) => void")
+        }
         _ => None,
     }
 }
@@ -694,6 +697,7 @@ fn function_usage_example(name: &str, symbol: &Symbol) -> Option<String> {
             Type::Ref(_) => format!("&{}", parameter.name),
             Type::MutRef(_) => format!("&mut {}", parameter.name),
             Type::Function { .. } => "callback".to_string(),
+            Type::Named(name) => name.to_ascii_lowercase(),
             Type::Void => "value".to_string(),
         })
         .collect::<Vec<_>>()
@@ -993,7 +997,7 @@ mod tests {
         assert!(native_import_type("rsts:fs", "missing").is_none());
         assert_eq!(
             native_import_detail("rsts:http", "serve"),
-            Some("(port: i32, handler: () => string) => void")
+            Some("(port: i32, handler: (request: &HttpRequest) => HttpResponse) => void")
         );
     }
 
