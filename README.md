@@ -202,6 +202,31 @@ highlighting in a TextMate grammar and starts `rsts lsp` for semantic features:
 - completion for local symbols and exported workspace symbols;
 - automatic import edits and Quick Fix actions.
 
+Automatic imports maintain a canonical import block at the top of the file:
+
+- imports from native `rsts:*` modules come first and are sorted by the module
+  name after the `rsts:` prefix;
+- a blank line separates native modules from local modules;
+- local modules are sorted by path without considering leading `./` or `../`;
+- symbols imported from the same module are merged into one declaration and
+  sorted alphabetically;
+- the final import is followed by a blank line before the source code.
+
+For example, importing `sum`, `writeFileSync`, and `readFileSync` through
+completion produces:
+
+```typescript
+import { readFileSync, writeFileSync } from "rsts:fs";
+
+import { sum } from "./functions/math";
+
+const main = (): void => {
+    // ...
+};
+```
+
+Completion and Quick Fix actions use the same import organization rules.
+
 Build and test the extension with:
 
 ```bash

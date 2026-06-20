@@ -421,14 +421,15 @@ impl LanguageServer for Backend {
             else {
                 continue;
             };
+            let Some(import_edit) = auto_import_edit(&source, &analysis, &module, &export.name)
+            else {
+                continue;
+            };
             items.push(CompletionItem {
                 label: export.name.clone(),
                 kind: Some(completion_kind(export.kind)),
                 detail: Some(format!("{} — auto import from {module}", export.ty)),
-                additional_text_edits: Some(vec![TextEdit {
-                    range: Range::new(Position::new(0, 0), Position::new(0, 0)),
-                    new_text: format!("import {{ {} }} from \"{}\";\n", export.name, module),
-                }]),
+                additional_text_edits: Some(vec![import_edit]),
                 sort_text: Some(format!("1_{}", export.name)),
                 ..CompletionItem::default()
             });
@@ -439,6 +440,10 @@ impl LanguageServer for Backend {
 
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
         let uri = params.text_document.uri;
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let analysis = analyze(&source);
         let Some(current_path) = uri.to_file_path().ok() else {
             return Ok(None);
         };
@@ -457,9 +462,8 @@ impl LanguageServer for Backend {
                 else {
                     continue;
                 };
-                let edit = TextEdit {
-                    range: Range::new(Position::new(0, 0), Position::new(0, 0)),
-                    new_text: format!("import {{ {name} }} from \"{module}\";\n"),
+                let Some(edit) = auto_import_edit(&source, &analysis, &module, name) else {
+                    continue;
                 };
                 actions.push(CodeActionOrCommand::CodeAction(CodeAction {
                     title: format!("Import `{name}` from `{module}`"),
@@ -575,6 +579,109 @@ fn import_source_for_export(current_path: Option<&Path>, export_uri: &Url) -> Op
     let current_path = current_path?;
     let export_path = export_uri.to_file_path().ok()?;
     relative_module_source(current_path, &export_path)
+}
+
+fn auto_import_edit(
+    source: &str,
+    analysis: &DocumentAnalysis,
+    module: &str,
+    name: &str,
+) -> Option<TextEdit> {
+    let imports = analysis
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.kind == SymbolKind::Import)
+        .collect::<Vec<_>>();
+    let mut grouped = HashMap::<String, Vec<String>>::new();
+    for symbol in &imports {
+        let source = symbol.import_source.as_ref()?;
+        let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+        let specifier = if imported == symbol.name {
+            imported.to_string()
+        } else {
+            format!("{imported} as {}", symbol.name)
+        };
+        grouped.entry(source.clone()).or_default().push(specifier);
+    }
+    grouped
+        .entry(module.to_string())
+        .or_default()
+        .push(name.to_string());
+
+    for specifiers in grouped.values_mut() {
+        specifiers.sort_by_key(|specifier| specifier.to_ascii_lowercase());
+        specifiers.dedup();
+    }
+    let mut native = grouped
+        .iter()
+        .filter(|(source, _)| source.starts_with("rsts:"))
+        .collect::<Vec<_>>();
+    native.sort_by_key(|(source, _)| source.trim_start_matches("rsts:").to_ascii_lowercase());
+    let mut internal = grouped
+        .iter()
+        .filter(|(source, _)| !source.starts_with("rsts:"))
+        .collect::<Vec<_>>();
+    internal.sort_by_key(|(source, _)| internal_import_sort_key(source).to_ascii_lowercase());
+
+    let render_group = |entries: &[(&String, &Vec<String>)]| {
+        entries
+            .iter()
+            .map(|(source, specifiers)| {
+                format!("import {{ {} }} from \"{source}\";", specifiers.join(", "))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut groups = Vec::new();
+    if !native.is_empty() {
+        groups.push(render_group(&native));
+    }
+    if !internal.is_empty() {
+        groups.push(render_group(&internal));
+    }
+    let new_text = format!("{}\n\n", groups.join("\n\n"));
+
+    let statement_ranges = imports
+        .iter()
+        .filter_map(|symbol| import_statement_range(source, &symbol.declaration))
+        .collect::<Vec<_>>();
+    let (start, mut end) = match (
+        statement_ranges.iter().map(|range| range.start).min(),
+        statement_ranges.iter().map(|range| range.end).max(),
+    ) {
+        (Some(start), Some(end)) => (start, end),
+        _ => (0, 0),
+    };
+    while end < source.len() && source.as_bytes()[end].is_ascii_whitespace() {
+        end += 1;
+    }
+    Some(TextEdit {
+        range: Range::new(
+            byte_offset_to_position(source, start),
+            byte_offset_to_position(source, end),
+        ),
+        new_text,
+    })
+}
+
+fn internal_import_sort_key(source: &str) -> &str {
+    let mut normalized = source;
+    while let Some(rest) = normalized
+        .strip_prefix("../")
+        .or_else(|| normalized.strip_prefix("./"))
+    {
+        normalized = rest;
+    }
+    normalized
+}
+
+fn import_statement_range(
+    source: &str,
+    declaration: &std::ops::Range<usize>,
+) -> Option<std::ops::Range<usize>> {
+    let start = source[..declaration.start].rfind("import")?;
+    let end = declaration.end + source[declaration.end..].find(';')? + 1;
+    Some(start..end)
 }
 
 fn diagnostic_to_lsp(source: &str, diagnostic: &AnalysisDiagnostic) -> Diagnostic {
@@ -758,6 +865,61 @@ mod tests {
         assert_eq!(
             function_usage_example("sum", analysis.symbol_named("sum").unwrap()).as_deref(),
             Some("sum(0, 0);")
+        );
+    }
+
+    #[test]
+    fn creates_first_auto_import_with_a_blank_line() {
+        let source = "writeFileSync(\"file.txt\", \"content\", \"utf8\");";
+        let analysis = analyze(source);
+        let edit = auto_import_edit(source, &analysis, "rsts:fs", "writeFileSync").unwrap();
+
+        assert_eq!(
+            edit.range,
+            Range::new(Position::new(0, 0), Position::new(0, 0))
+        );
+        assert_eq!(
+            edit.new_text,
+            "import { writeFileSync } from \"rsts:fs\";\n\n"
+        );
+    }
+
+    #[test]
+    fn merges_auto_imports_from_the_same_module() {
+        let source = "import { writeFileSync } from \"rsts:fs\";\n\nwriteFileSync(\"file.txt\", \"content\", \"utf8\");";
+        let analysis = analyze(source);
+        let edit = auto_import_edit(source, &analysis, "rsts:fs", "readFileSync").unwrap();
+        let start = position_to_byte_offset(source, edit.range.start);
+        let end = position_to_byte_offset(source, edit.range.end);
+        let mut updated = source.to_string();
+        updated.replace_range(start..end, &edit.new_text);
+
+        assert!(updated.starts_with("import { readFileSync, writeFileSync } from \"rsts:fs\";\n\n"));
+    }
+
+    #[test]
+    fn organizes_native_and_internal_auto_imports() {
+        let source = r#"import { zebra } from "../../zebra/tools";
+import { alpha } from "../alpha/math";
+import { readFileSync } from "rsts:fs";
+
+sum(1, 2);"#;
+        let analysis = analyze(source);
+        let edit = auto_import_edit(source, &analysis, "rsts:assert", "assert").unwrap();
+        let start = position_to_byte_offset(source, edit.range.start);
+        let end = position_to_byte_offset(source, edit.range.end);
+        let mut updated = source.to_string();
+        updated.replace_range(start..end, &edit.new_text);
+
+        assert_eq!(
+            updated,
+            r#"import { assert } from "rsts:assert";
+import { readFileSync } from "rsts:fs";
+
+import { alpha } from "../alpha/math";
+import { zebra } from "../../zebra/tools";
+
+sum(1, 2);"#
         );
     }
 }
