@@ -852,6 +852,16 @@ fn native_function_type(name: &str) -> Option<Type> {
             params: vec![Type::Str, Type::Str, Type::Str],
             ret: Box::new(Type::Void),
         }),
+        "__rsts_http_serve" => Some(Type::Function {
+            params: vec![
+                Type::I32,
+                Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Str),
+                },
+            ],
+            ret: Box::new(Type::Void),
+        }),
         _ => None,
     }
 }

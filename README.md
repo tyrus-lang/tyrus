@@ -434,6 +434,36 @@ console.log(message);
 `writeFileSync` also accepts `"utf8"` or `"utf-8"` as an optional third
 argument. File errors terminate the program with a non-zero exit status.
 
+### HTTP server
+
+The native `rsts:http` module provides a minimal blocking HTTP server without
+Node.js or an external runtime:
+
+```typescript
+import { serve } from "rsts:http";
+
+const handler = (): string => "{\"message\":\"Hello from rsts\"}";
+
+serve(3333, handler);
+```
+
+Run the program and request it with:
+
+```bash
+curl -i http://127.0.0.1:3333/
+```
+
+`serve` binds to all interfaces, accepts connections sequentially, invokes the
+handler for each request, and returns its string as an HTTP 200 response with
+`application/json; charset=utf-8` and an automatically calculated
+`Content-Length`.
+
+This first implementation targets POSIX/Linux sockets and is intentionally
+minimal: the handler does not receive request data yet, every path uses the same
+handler, and there are no typed requests, responses, routing, middleware,
+concurrency, TLS, or asynchronous I/O. Those capabilities remain part of the
+backend roadmap.
+
 ### Modules
 
 Local modules use named imports and declaration exports. Relative imports may

@@ -65,6 +65,7 @@ JavaScript executado em navegadores.
 - [ ] Test runner, formatter, linter e gerador de documentação
 - [ ] Argumentos de linha de comando e variáveis de ambiente
 - [ ] Diretórios, processos e sinais
+- [x] Servidor HTTP nativo mínimo, bloqueante e sequencial com `rsts:http`
 - [ ] TCP, UDP, DNS, HTTP e TLS
 - [ ] Runtime assíncrono com `async` / `await`, timers e cancelamento
 - [ ] Concorrência segura com threads, canais e tipos `Send` / `Sync`

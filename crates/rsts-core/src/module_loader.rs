@@ -32,6 +32,33 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
     ])
 }
 
+fn http_builtins() -> HashMap<String, ExportInfo> {
+    HashMap::from([(
+        "serve".to_string(),
+        ExportInfo {
+            target: "__rsts_http_serve".to_string(),
+            ty: Type::Function {
+                params: vec![
+                    Type::I32,
+                    Type::Function {
+                        params: Vec::new(),
+                        ret: Box::new(Type::Str),
+                    },
+                ],
+                ret: Box::new(Type::Void),
+            },
+        },
+    )])
+}
+
+fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
+    match source {
+        "rsts:fs" => Some(fs_builtins()),
+        "rsts:http" => Some(http_builtins()),
+        _ => None,
+    }
+}
+
 pub fn load_program(entry: &Path) -> Result<Program, String> {
     let entry = entry
         .canonicalize()
@@ -95,8 +122,10 @@ impl ModuleLoader {
         let mut occupied = HashSet::new();
 
         for import in &program.imports {
-            let imported_symbols = if import.source == "rsts:fs" {
-                fs_builtins()
+            let imported_symbols = if import.source.starts_with("rsts:") {
+                native_builtins(&import.source).ok_or_else(|| {
+                    format!("error: unsupported native module `{}`", import.source)
+                })?
             } else {
                 let dependency = resolve_local_path(path, &import.source)?;
                 self.resolve_module(&dependency, false)?
@@ -493,6 +522,31 @@ mod tests {
             value,
             Expr::FnCall { callee, .. } if callee == "__rsts_fs_readFileSync"
         ));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn resolves_native_http_server_import() {
+        let root =
+            std::env::temp_dir().join(format!("rsts-http-module-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("main.rsts"),
+            r#"
+                import { serve } from "rsts:http";
+                const handler = (): string => "{\"status\":\"ok\"}";
+                serve(3000, handler);
+            "#,
+        )
+        .unwrap();
+
+        let program = load_program(&root.join("main.rsts")).unwrap();
+        assert!(program.items.iter().any(|item| matches!(
+            item,
+            Item::Stmt(Stmt::Expr(Expr::FnCall { callee, .. }))
+                if callee == "__rsts_http_serve"
+        )));
         fs::remove_dir_all(root).unwrap();
     }
 

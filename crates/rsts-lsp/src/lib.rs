@@ -84,7 +84,7 @@ impl Backend {
                 continue;
             };
             let imported = import.imported_name.as_deref().unwrap_or(&import.name);
-            if source == "rsts:fs" {
+            if source.starts_with("rsts:") {
                 if let Some(ty) = native_import_type(source, imported) {
                     import_types.insert(import.name.clone(), ty);
                 } else {
@@ -92,7 +92,7 @@ impl Backend {
                         code: "E0432".to_string(),
                         range: import.declaration.clone(),
                         severity: DiagnosticSeverity::Error,
-                        message: format!("module `rsts:fs` does not export `{imported}`"),
+                        message: format!("module `{source}` does not export `{imported}`"),
                     });
                 }
                 continue;
@@ -625,6 +625,16 @@ fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![Type::Str, Type::Str, Type::Str],
             ret: Box::new(Type::Void),
         }),
+        ("rsts:http", "serve") => Some(Type::Function {
+            params: vec![
+                Type::I32,
+                Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Str),
+                },
+            ],
+            ret: Box::new(Type::Void),
+        }),
         _ => None,
     }
 }
@@ -635,6 +645,7 @@ fn native_import_detail(module: &str, name: &str) -> Option<&'static str> {
         ("rsts:fs", "writeFileSync") => {
             Some("(path: string, data: string, encoding: string) => void")
         }
+        ("rsts:http", "serve") => Some("(port: i32, handler: () => string) => void"),
         _ => None,
     }
 }
@@ -643,6 +654,7 @@ fn native_parameter_names(module: &str, name: &str) -> Option<Vec<String>> {
     let parameters = match (module, name) {
         ("rsts:fs", "readFileSync") => &["path", "encoding"][..],
         ("rsts:fs", "writeFileSync") => &["path", "data", "encoding"][..],
+        ("rsts:http", "serve") => &["port", "handler"][..],
         _ => return None,
     };
     Some(
@@ -661,6 +673,7 @@ fn native_import_example(module: &str, imported: &str, local: &str) -> Option<St
         ("rsts:fs", "writeFileSync") => Some(format!(
             "{local}(\"file.txt\", \"Hello from rsts\", \"utf8\");"
         )),
+        ("rsts:http", "serve") => Some(format!("{local}(3000, handler);")),
         _ => None,
     }
 }
@@ -697,19 +710,23 @@ fn hover_markdown(name: &str, detail: &str, example: Option<&str>) -> String {
 }
 
 fn native_exports() -> Vec<IndexedExport> {
-    ["readFileSync", "writeFileSync"]
-        .into_iter()
-        .map(|name| IndexedExport {
-            name: name.to_string(),
-            ty: native_import_detail("rsts:fs", name)
-                .expect("native export must have signature details")
-                .to_string(),
-            parameters: native_parameter_names("rsts:fs", name)
-                .expect("native export must have parameter names"),
-            kind: SymbolKind::Function,
-            uri: Url::parse("rsts:fs").expect("native module URI must be valid"),
-        })
-        .collect()
+    [
+        ("rsts:fs", "readFileSync"),
+        ("rsts:fs", "writeFileSync"),
+        ("rsts:http", "serve"),
+    ]
+    .into_iter()
+    .map(|(module, name)| IndexedExport {
+        name: name.to_string(),
+        ty: native_import_detail(module, name)
+            .expect("native export must have signature details")
+            .to_string(),
+        parameters: native_parameter_names(module, name)
+            .expect("native export must have parameter names"),
+        kind: SymbolKind::Function,
+        uri: Url::parse(module).expect("native module URI must be valid"),
+    })
+    .collect()
 }
 
 fn import_source_for_export(current_path: Option<&Path>, export_uri: &Url) -> Option<String> {
@@ -974,6 +991,10 @@ mod tests {
             Some("(path: string, data: string, encoding: string) => void")
         );
         assert!(native_import_type("rsts:fs", "missing").is_none());
+        assert_eq!(
+            native_import_detail("rsts:http", "serve"),
+            Some("(port: i32, handler: () => string) => void")
+        );
     }
 
     #[test]
