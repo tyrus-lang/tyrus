@@ -1,0 +1,579 @@
+use rsts_core::analysis::{
+    analyze, resolve_import_path, AnalysisDiagnostic, DiagnosticSeverity, DocumentAnalysis, Symbol,
+    SymbolKind,
+};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use tokio::sync::RwLock;
+use tower_lsp::jsonrpc::Result;
+use tower_lsp::lsp_types::*;
+use tower_lsp::{Client, LanguageServer, LspService, Server};
+
+#[derive(Debug, Clone)]
+struct IndexedExport {
+    name: String,
+    ty: String,
+    kind: SymbolKind,
+    uri: Url,
+}
+
+struct Backend {
+    client: Client,
+    documents: Arc<RwLock<HashMap<Url, String>>>,
+    workspace_root: Arc<RwLock<Option<PathBuf>>>,
+}
+
+impl Backend {
+    fn new(client: Client) -> Self {
+        Self {
+            client,
+            documents: Arc::new(RwLock::new(HashMap::new())),
+            workspace_root: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    async fn source(&self, uri: &Url) -> Option<String> {
+        if let Some(source) = self.documents.read().await.get(uri) {
+            return Some(source.clone());
+        }
+        fs::read_to_string(uri.to_file_path().ok()?).ok()
+    }
+
+    async fn publish_analysis(&self, uri: Url, source: &str, version: Option<i32>) {
+        let mut analysis = analyze(source);
+        self.add_import_diagnostics(&uri, &mut analysis).await;
+        let diagnostics = analysis
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic_to_lsp(source, diagnostic))
+            .collect();
+        self.client
+            .publish_diagnostics(uri, diagnostics, version)
+            .await;
+    }
+
+    async fn add_import_diagnostics(&self, uri: &Url, analysis: &mut DocumentAnalysis) {
+        let Ok(document_path) = uri.to_file_path() else {
+            return;
+        };
+        for import in analysis
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.kind == SymbolKind::Import)
+        {
+            let Some(source) = import.import_source.as_deref() else {
+                continue;
+            };
+            let imported = import.imported_name.as_deref().unwrap_or(&import.name);
+            if source == "rsts:fs" {
+                if !matches!(imported, "readFileSync" | "writeFileSync") {
+                    analysis.diagnostics.push(AnalysisDiagnostic {
+                        range: import.declaration.clone(),
+                        severity: DiagnosticSeverity::Error,
+                        message: format!("module `rsts:fs` does not export `{imported}`"),
+                    });
+                }
+                continue;
+            }
+            let Some(target) = resolve_import_path(&document_path, source) else {
+                analysis.diagnostics.push(AnalysisDiagnostic {
+                    range: import.declaration.clone(),
+                    severity: DiagnosticSeverity::Error,
+                    message: format!("unsupported module `{source}`"),
+                });
+                continue;
+            };
+            let Ok(target_uri) = Url::from_file_path(&target) else {
+                continue;
+            };
+            let Some(target_source) = self.source(&target_uri).await else {
+                analysis.diagnostics.push(AnalysisDiagnostic {
+                    range: import.declaration.clone(),
+                    severity: DiagnosticSeverity::Error,
+                    message: format!("cannot resolve module `{source}`"),
+                });
+                continue;
+            };
+            let target_analysis = analyze(&target_source);
+            if !target_analysis
+                .symbols
+                .iter()
+                .any(|symbol| symbol.exported && symbol.name == imported)
+            {
+                analysis.diagnostics.push(AnalysisDiagnostic {
+                    range: import.declaration.clone(),
+                    severity: DiagnosticSeverity::Error,
+                    message: format!("module `{source}` does not export `{imported}`"),
+                });
+            }
+        }
+    }
+
+    async fn exported_symbols(&self) -> Vec<IndexedExport> {
+        let Some(root) = self.workspace_root.read().await.clone() else {
+            return Vec::new();
+        };
+        let documents = self.documents.read().await.clone();
+        let mut files = Vec::new();
+        collect_rsts_files(&root, &mut files);
+        for uri in documents.keys() {
+            if let Ok(path) = uri.to_file_path() {
+                if !files.contains(&path) {
+                    files.push(path);
+                }
+            }
+        }
+
+        let mut exports = Vec::new();
+        for path in files {
+            let Ok(uri) = Url::from_file_path(&path) else {
+                continue;
+            };
+            let source = documents
+                .get(&uri)
+                .cloned()
+                .or_else(|| fs::read_to_string(&path).ok());
+            let Some(source) = source else { continue };
+            for symbol in analyze(&source)
+                .symbols
+                .into_iter()
+                .filter(|symbol| symbol.exported)
+            {
+                exports.push(IndexedExport {
+                    name: symbol.name,
+                    ty: symbol.ty,
+                    kind: symbol.kind,
+                    uri: uri.clone(),
+                });
+            }
+        }
+        exports
+    }
+
+    async fn imported_definition(&self, document_uri: &Url, symbol: &Symbol) -> Option<Location> {
+        let source = symbol.import_source.as_deref()?;
+        if source.starts_with("rsts:") {
+            return None;
+        }
+        let document = document_uri.to_file_path().ok()?;
+        let target = resolve_import_path(&document, source)?;
+        let target_uri = Url::from_file_path(&target).ok()?;
+        let target_source = self.source(&target_uri).await?;
+        let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+        let analysis = analyze(&target_source);
+        let target_symbol = analysis
+            .symbols
+            .iter()
+            .find(|candidate| candidate.exported && candidate.name == imported)?;
+        Some(Location {
+            uri: target_uri,
+            range: byte_range_to_lsp(&target_source, target_symbol.declaration.clone()),
+        })
+    }
+}
+
+#[tower_lsp::async_trait]
+impl LanguageServer for Backend {
+    async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
+        let root = params
+            .workspace_folders
+            .as_ref()
+            .and_then(|folders| folders.first())
+            .and_then(|folder| folder.uri.to_file_path().ok())
+            .or_else(|| params.root_uri.and_then(|uri| uri.to_file_path().ok()));
+        *self.workspace_root.write().await = root;
+
+        Ok(InitializeResult {
+            capabilities: ServerCapabilities {
+                text_document_sync: Some(TextDocumentSyncCapability::Kind(
+                    TextDocumentSyncKind::FULL,
+                )),
+                hover_provider: Some(HoverProviderCapability::Simple(true)),
+                definition_provider: Some(OneOf::Left(true)),
+                completion_provider: Some(CompletionOptions {
+                    resolve_provider: Some(false),
+                    trigger_characters: Some(vec![".".to_string()]),
+                    ..CompletionOptions::default()
+                }),
+                code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+                ..ServerCapabilities::default()
+            },
+            server_info: Some(ServerInfo {
+                name: "rsts-language-server".to_string(),
+                version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            }),
+        })
+    }
+
+    async fn initialized(&self, _: InitializedParams) {
+        self.client
+            .log_message(MessageType::INFO, "rsts Language Server initialized")
+            .await;
+    }
+
+    async fn shutdown(&self) -> Result<()> {
+        Ok(())
+    }
+
+    async fn did_open(&self, params: DidOpenTextDocumentParams) {
+        let document = params.text_document;
+        self.documents
+            .write()
+            .await
+            .insert(document.uri.clone(), document.text.clone());
+        self.publish_analysis(document.uri, &document.text, Some(document.version))
+            .await;
+    }
+
+    async fn did_change(&self, params: DidChangeTextDocumentParams) {
+        let Some(change) = params.content_changes.into_iter().last() else {
+            return;
+        };
+        self.documents
+            .write()
+            .await
+            .insert(params.text_document.uri.clone(), change.text.clone());
+        self.publish_analysis(
+            params.text_document.uri,
+            &change.text,
+            Some(params.text_document.version),
+        )
+        .await;
+    }
+
+    async fn did_close(&self, params: DidCloseTextDocumentParams) {
+        self.documents
+            .write()
+            .await
+            .remove(&params.text_document.uri);
+        self.client
+            .publish_diagnostics(params.text_document.uri, Vec::new(), None)
+            .await;
+    }
+
+    async fn did_change_watched_files(&self, _: DidChangeWatchedFilesParams) {
+        let documents = self.documents.read().await.clone();
+        for (uri, source) in documents {
+            self.publish_analysis(uri, &source, None).await;
+        }
+    }
+
+    async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
+        let text_document = params.text_document_position_params;
+        let Some(source) = self.source(&text_document.text_document.uri).await else {
+            return Ok(None);
+        };
+        let offset = position_to_byte_offset(&source, text_document.position);
+        let analysis = analyze(&source);
+        let Some(symbol) = analysis.symbol_at(offset) else {
+            return Ok(None);
+        };
+        let mut detail = symbol.ty.clone();
+        if symbol.kind == SymbolKind::Import {
+            if let Some(location) = self
+                .imported_definition(&text_document.text_document.uri, symbol)
+                .await
+            {
+                if let Some(target_source) = self.source(&location.uri).await {
+                    if let Some(target) = analyze(&target_source).symbols.iter().find(|candidate| {
+                        candidate.name == symbol.imported_name.as_deref().unwrap_or(&symbol.name)
+                    }) {
+                        detail = target.ty.clone();
+                    }
+                }
+            }
+        }
+        Ok(Some(Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: format!("```rsts\n{}: {}\n```", symbol.name, detail),
+            }),
+            range: Some(byte_range_to_lsp(&source, symbol.declaration.clone())),
+        }))
+    }
+
+    async fn goto_definition(
+        &self,
+        params: GotoDefinitionParams,
+    ) -> Result<Option<GotoDefinitionResponse>> {
+        let text_document = params.text_document_position_params;
+        let uri = text_document.text_document.uri;
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let offset = position_to_byte_offset(&source, text_document.position);
+        let analysis = analyze(&source);
+        let Some(symbol) = analysis.symbol_at(offset) else {
+            return Ok(None);
+        };
+        let location = if symbol.kind == SymbolKind::Import {
+            self.imported_definition(&uri, symbol).await
+        } else {
+            Some(Location {
+                uri,
+                range: byte_range_to_lsp(&source, symbol.declaration.clone()),
+            })
+        };
+        Ok(location.map(GotoDefinitionResponse::Scalar))
+    }
+
+    async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
+        let uri = params.text_document_position.text_document.uri;
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let analysis = analyze(&source);
+        let mut items = analysis
+            .symbols
+            .iter()
+            .map(|symbol| CompletionItem {
+                label: symbol.name.clone(),
+                kind: Some(completion_kind(symbol.kind)),
+                detail: Some(symbol.ty.clone()),
+                ..CompletionItem::default()
+            })
+            .collect::<Vec<_>>();
+
+        for (keyword, detail) in [
+            ("const", "immutable declaration"),
+            ("let", "mutable declaration"),
+            ("if", "conditional"),
+            ("else", "conditional branch"),
+            ("while", "loop"),
+            ("for", "loop"),
+            ("return", "return from function"),
+            ("console.log", "write to stdout"),
+        ] {
+            items.push(CompletionItem {
+                label: keyword.to_string(),
+                kind: Some(CompletionItemKind::KEYWORD),
+                detail: Some(detail.to_string()),
+                ..CompletionItem::default()
+            });
+        }
+
+        let current_path = uri.to_file_path().ok();
+        let declared = analysis
+            .symbols
+            .iter()
+            .map(|symbol| symbol.name.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        for export in self.exported_symbols().await {
+            if declared.contains(export.name.as_str()) || export.uri == uri {
+                continue;
+            }
+            let Some(current_path) = current_path.as_deref() else {
+                continue;
+            };
+            let Ok(export_path) = export.uri.to_file_path() else {
+                continue;
+            };
+            let Some(module) = relative_module_source(current_path, &export_path) else {
+                continue;
+            };
+            items.push(CompletionItem {
+                label: export.name.clone(),
+                kind: Some(completion_kind(export.kind)),
+                detail: Some(format!("{} — auto import from {module}", export.ty)),
+                additional_text_edits: Some(vec![TextEdit {
+                    range: Range::new(Position::new(0, 0), Position::new(0, 0)),
+                    new_text: format!("import {{ {} }} from \"{}\";\n", export.name, module),
+                }]),
+                sort_text: Some(format!("1_{}", export.name)),
+                ..CompletionItem::default()
+            });
+        }
+
+        Ok(Some(CompletionResponse::Array(items)))
+    }
+
+    async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
+        let uri = params.text_document.uri;
+        let Some(current_path) = uri.to_file_path().ok() else {
+            return Ok(None);
+        };
+        let exports = self.exported_symbols().await;
+        let mut actions = Vec::new();
+        for diagnostic in params.context.diagnostics {
+            let Some(name) = diagnostic
+                .message
+                .strip_prefix("use of undeclared identifier `")
+                .and_then(|value| value.strip_suffix('`'))
+            else {
+                continue;
+            };
+            for export in exports.iter().filter(|export| export.name == name) {
+                let Ok(export_path) = export.uri.to_file_path() else {
+                    continue;
+                };
+                let Some(module) = relative_module_source(&current_path, &export_path) else {
+                    continue;
+                };
+                let edit = TextEdit {
+                    range: Range::new(Position::new(0, 0), Position::new(0, 0)),
+                    new_text: format!("import {{ {name} }} from \"{module}\";\n"),
+                };
+                actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                    title: format!("Import `{name}` from `{module}`"),
+                    kind: Some(CodeActionKind::QUICKFIX),
+                    diagnostics: Some(vec![diagnostic.clone()]),
+                    edit: Some(WorkspaceEdit {
+                        changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+                        ..WorkspaceEdit::default()
+                    }),
+                    is_preferred: Some(true),
+                    ..CodeAction::default()
+                }));
+            }
+        }
+        Ok(Some(actions))
+    }
+}
+
+fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
+    match kind {
+        SymbolKind::Function => CompletionItemKind::FUNCTION,
+        SymbolKind::Variable => CompletionItemKind::VARIABLE,
+        SymbolKind::Parameter => CompletionItemKind::VALUE,
+        SymbolKind::Import => CompletionItemKind::REFERENCE,
+    }
+}
+
+fn diagnostic_to_lsp(source: &str, diagnostic: &AnalysisDiagnostic) -> Diagnostic {
+    Diagnostic {
+        range: byte_range_to_lsp(source, diagnostic.range.clone()),
+        severity: Some(match diagnostic.severity {
+            DiagnosticSeverity::Error => tower_lsp::lsp_types::DiagnosticSeverity::ERROR,
+            DiagnosticSeverity::Warning => tower_lsp::lsp_types::DiagnosticSeverity::WARNING,
+        }),
+        source: Some("rsts".to_string()),
+        message: diagnostic.message.clone(),
+        ..Diagnostic::default()
+    }
+}
+
+fn byte_range_to_lsp(source: &str, range: std::ops::Range<usize>) -> Range {
+    Range::new(
+        byte_offset_to_position(source, range.start),
+        byte_offset_to_position(source, range.end),
+    )
+}
+
+fn byte_offset_to_position(source: &str, offset: usize) -> Position {
+    let mut line = 0;
+    let mut character = 0;
+    for ch in source[..offset.min(source.len())].chars() {
+        if ch == '\n' {
+            line += 1;
+            character = 0;
+        } else {
+            character += ch.len_utf16() as u32;
+        }
+    }
+    Position::new(line, character)
+}
+
+fn position_to_byte_offset(source: &str, position: Position) -> usize {
+    let mut line = 0;
+    let mut utf16_column = 0;
+    for (offset, ch) in source.char_indices() {
+        if line == position.line && utf16_column >= position.character {
+            return offset;
+        }
+        if ch == '\n' {
+            if line == position.line {
+                return offset;
+            }
+            line += 1;
+            utf16_column = 0;
+        } else if line == position.line {
+            utf16_column += ch.len_utf16() as u32;
+        }
+    }
+    source.len()
+}
+
+fn collect_rsts_files(directory: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let ignored = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| matches!(name, ".git" | "target" | "node_modules"));
+            if !ignored {
+                collect_rsts_files(&path, files);
+            }
+        } else if path.extension().and_then(|extension| extension.to_str()) == Some("rsts") {
+            files.push(path);
+        }
+    }
+}
+
+fn relative_module_source(current: &Path, target: &Path) -> Option<String> {
+    let from = current.parent()?;
+    let mut from_components = from.components().collect::<Vec<_>>();
+    let mut target_components = target.components().collect::<Vec<_>>();
+    while from_components.first() == target_components.first() {
+        from_components.remove(0);
+        target_components.remove(0);
+    }
+    let mut relative = PathBuf::new();
+    for component in from_components {
+        if !matches!(component, Component::CurDir) {
+            relative.push("..");
+        }
+    }
+    for component in target_components {
+        relative.push(component.as_os_str());
+    }
+    relative.set_extension("");
+    let mut source = relative.to_string_lossy().replace('\\', "/");
+    if !source.starts_with('.') {
+        source = format!("./{source}");
+    }
+    Some(source)
+}
+
+pub fn run() {
+    let runtime = tokio::runtime::Runtime::new().expect("failed to create LSP runtime");
+    runtime.block_on(async {
+        let stdin = tokio::io::stdin();
+        let stdout = tokio::io::stdout();
+        let (service, socket) = LspService::new(Backend::new);
+        Server::new(stdin, stdout, socket).serve(service).await;
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handles_utf16_positions() {
+        let source = "Olá, name";
+        assert_eq!(
+            byte_offset_to_position(source, source.find("name").unwrap()),
+            Position::new(0, 5)
+        );
+        assert_eq!(
+            position_to_byte_offset(source, Position::new(0, 5)),
+            source.find("name").unwrap()
+        );
+    }
+
+    #[test]
+    fn builds_relative_module_paths() {
+        let current = Path::new("/workspace/src/main.rsts");
+        let target = Path::new("/workspace/src/functions/greetings.rsts");
+        assert_eq!(
+            relative_module_source(current, target).as_deref(),
+            Some("./functions/greetings")
+        );
+    }
+}

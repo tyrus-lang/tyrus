@@ -32,6 +32,7 @@ JavaScript executado em navegadores.
 - [x] Leitura e escrita síncrona com `readFileSync` e `writeFileSync` de `rsts:fs`
 - [x] Módulos locais com imports nomeados, aliases, exports por declaração e detecção de ciclos
 - [x] Módulos nativos com prefixo `rsts:`, começando por `rsts:fs`
+- [x] Language Server básico com diagnósticos, hover, definição, completion e auto-import
 
 ## Próximos fundamentos da linguagem
 
@@ -78,7 +79,7 @@ JavaScript executado em navegadores.
 - [ ] Sanitizers e fuzzing do parser e do compilador
 - [ ] Política de compatibilidade e versionamento da linguagem
 - [ ] Especificação formal da sintaxe e da semântica
-- [ ] Suporte de IDE via Language Server Protocol
+- [ ] Rename, referências, signature help, formatação e tokens semânticos via LSP
 
 ## Critério de segurança
 

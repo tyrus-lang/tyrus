@@ -1,17 +1,11 @@
-mod ast;
-mod borrow_checker;
-mod codegen;
-mod lexer;
-mod module_loader;
-mod parser;
-mod project;
-
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
 
-use borrow_checker::BorrowChecker;
+use rsts_codegen as codegen;
+use rsts_core::borrow_checker::BorrowChecker;
+use rsts_core::{module_loader, project};
 
 // ── CLI ───────────────────────────────────────────────────────────────────────
 
@@ -24,6 +18,7 @@ Usage:
   rsts info               Show project metadata
   rsts build [--release]  Compile the project in the current directory
   rsts run [--release]    Compile and run the project
+  rsts lsp                Start the Language Server over stdio
   rsts --version, -v      Print version
   rsts --help, -h         Print this help
 "#
@@ -55,6 +50,7 @@ fn main() {
             let binary = cmd_build(&dir, args.iter().any(|arg| arg == "--release"));
             cmd_run(&binary);
         }
+        Some("lsp") => rsts_lsp::run(),
         Some("--version") | Some("-v") => {
             println!("rsts 0.1.0");
         }

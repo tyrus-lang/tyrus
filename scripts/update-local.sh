@@ -10,7 +10,7 @@ destination="${install_dir}/rsts"
 cd "${project_dir}"
 
 echo "==> Executando testes"
-cargo test
+cargo test --workspace
 
 echo "==> Compilando em modo release"
 cargo build --release

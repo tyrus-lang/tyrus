@@ -1,0 +1,79 @@
+{
+  "name": "rsts-language-support",
+  "displayName": "rsts Language Support",
+  "description": "Syntax highlighting, diagnostics, navigation and IntelliSense for rsts.",
+  "version": "0.2.0",
+  "publisher": "rsts",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/titenq/rsts.git",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "keywords": [
+    "rsts",
+    "language",
+    "language-server",
+    "lsp"
+  ],
+  "activationEvents": [
+    "onLanguage:rsts"
+  ],
+  "main": "./dist/extension.js",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --minify --tree-shaking=true --legal-comments=none --outfile=dist/extension.js",
+    "watch": "npm run build -- --watch",
+    "package": "npm run check && npm run build && vsce package --no-dependencies"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "rsts",
+        "aliases": [
+          "rsts",
+          "RSTS"
+        ],
+        "extensions": [
+          ".rsts"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "rsts",
+        "scopeName": "source.rsts",
+        "path": "./syntaxes/rsts.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "rsts",
+      "properties": {
+        "rsts.server.path": {
+          "type": "string",
+          "default": "rsts",
+          "scope": "machine",
+          "description": "Path to the rsts executable used to start `rsts lsp`."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^10.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "@types/vscode": "1.91.0",
+    "@vscode/vsce": "^3.9.2",
+    "esbuild": "^0.28.1",
+    "typescript": "^5.9.3"
+  }
+}

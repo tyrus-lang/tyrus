@@ -78,6 +78,20 @@ RSTS_INSTALL_DIR=/path/to/bin ./scripts/update-local.sh
 
 ## Compiler Architecture
 
+The repository is a Cargo workspace with editor integrations kept separately:
+
+```text
+rsts/
+├── crates/
+│   ├── rsts-core/       # lexer, parser and semantic analysis
+│   ├── rsts-codegen/    # LLVM code generation
+│   └── rsts-lsp/        # editor-independent Language Server
+├── editors/
+│   └── vscode/          # TypeScript LSP client and TextMate grammar
+├── src/main.rs          # rsts CLI
+└── Cargo.toml
+```
+
 ```
 source.rsts
     │
@@ -102,20 +116,22 @@ source.rsts
 
 ### Phases
 
-**Lexer** (`src/lexer.rs`) — powered by [logos](https://github.com/maciejhirsz/logos). Tokenizes the source into typed tokens. Keywords (`const`, `let`, `if`, `return`, etc.) are matched before the generic `Ident` rule. Whitespace and comments are skipped.
+**Lexer** (`crates/rsts-core/src/lexer.rs`) — powered by [logos](https://github.com/maciejhirsz/logos). Tokenizes the source into typed tokens. Keywords (`const`, `let`, `if`, `return`, etc.) are matched before the generic `Ident` rule. Whitespace and comments are skipped.
 
-**Parser** (`src/parser.rs`) — recursive descent parser. Produces a typed AST defined in `src/ast.rs`. Operator precedence (lowest to highest): `??` → `||` → `&&` → `===`/`!==` → `>`/`<`/`>=`/`<=` → `+`/`-` → `*`/`/`/`%` → `**` → unary → postfix.
+**Parser** (`crates/rsts-core/src/parser.rs`) — recursive descent parser. Produces a typed AST defined in `crates/rsts-core/src/ast.rs`. Operator precedence (lowest to highest): `??` → `||` → `&&` → `===`/`!==` → `>`/`<`/`>=`/`<=` → `+`/`-` → `*`/`/`/`%` → `**` → unary → postfix.
 
-**Borrow Checker** (`src/borrow_checker.rs`) — walks the AST and enforces:
+**Borrow Checker** (`crates/rsts-core/src/borrow_checker.rs`) — walks the AST and enforces:
 - Each value has exactly one owner
 - Moved values cannot be used again
 - `const` variables cannot be reassigned or mutably borrowed
 - You may have N immutable borrows (`&T`) **or** one mutable borrow (`&mut T`), never both
 - Variables of type `T?` must be checked for `null` before use (narrowing)
 
-**Code Generator** (`src/codegen.rs`) — powered by [inkwell](https://github.com/TheDan64/inkwell) (safe LLVM bindings). Emits LLVM IR, then delegates to `clang` for the final compilation step.
+**Code Generator** (`crates/rsts-codegen/src/lib.rs`) — powered by [inkwell](https://github.com/TheDan64/inkwell) (safe LLVM bindings). Emits LLVM IR, then delegates to `clang` for the final compilation step.
 
-**Project loader** (`src/project.rs`) — reads `rsts.json` using `serde_json`.
+**Project loader** (`crates/rsts-core/src/project.rs`) — reads `rsts.json` using `serde_json`.
+
+**Language Server** (`crates/rsts-lsp/src/lib.rs`) — exposes semantic analysis through LSP over stdio without depending on LLVM.
 
 ---
 
@@ -161,9 +177,40 @@ rsts new <name>    # scaffold a new project
 rsts info          # show name, version, description, and authors
 rsts build         # compile the project in the current directory
 rsts run           # compile and immediately run the binary
+rsts lsp           # start the Language Server over stdio (used by editors)
 rsts --version     # print compiler version
 rsts --help        # print usage
 ```
+
+---
+
+## Editor support
+
+The official VS Code extension lives in `editors/vscode`. It keeps syntax
+highlighting in a TextMate grammar and starts `rsts lsp` for semantic features:
+
+- diagnostics for syntax, ownership, unknown identifiers and imports;
+- hover information with symbol types;
+- go to definition within a file or across imported modules;
+- completion for local symbols and exported workspace symbols;
+- automatic import edits and Quick Fix actions.
+
+Build and test the extension with:
+
+```bash
+cd editors/vscode
+npm install
+npm run check
+npm run build
+```
+
+For extension development, open `editors/vscode` in VS Code and press `F5`.
+The `rsts` executable must be available in `PATH`; alternatively configure
+`rsts.server.path` with an absolute path.
+
+The Language Server is written in Rust and reuses the compiler analysis. The
+VS Code-specific client is written in TypeScript. Other editors can connect
+directly to `rsts lsp` without duplicating language semantics.
 
 ---
 

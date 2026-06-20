@@ -1,19 +1,44 @@
 [package]
 name = "rsts"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "rsts — TypeScript syntax, Rust semantics. A systems programming language."
 authors = ["rsts contributors"]
+license.workspace = true
+repository.workspace = true
+
+[workspace]
+members = [
+    ".",
+    "crates/rsts-core",
+    "crates/rsts-codegen",
+    "crates/rsts-lsp",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/titenq/rsts"
+
+[workspace.dependencies]
+inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm17-0"] }
+logos = "0.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread", "sync"] }
+tower-lsp = "0.20"
 
 [[bin]]
 name = "rsts"
 path = "src/main.rs"
 
 [dependencies]
-logos = "0.14"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm17-0"] }
+rsts-codegen = { path = "crates/rsts-codegen" }
+rsts-core = { path = "crates/rsts-core" }
+rsts-lsp = { path = "crates/rsts-lsp" }
+serde_json.workspace = true
 
 [profile.release]
 opt-level = 3

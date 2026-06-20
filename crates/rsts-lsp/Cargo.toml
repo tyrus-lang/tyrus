@@ -1,0 +1,12 @@
+[package]
+name = "rsts-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Language Server Protocol implementation for rsts."
+
+[dependencies]
+rsts-core = { path = "../rsts-core" }
+tokio.workspace = true
+tower-lsp.workspace = true

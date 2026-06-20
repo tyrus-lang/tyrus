@@ -1,0 +1,12 @@
+[package]
+name = "rsts-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Parser and semantic analysis for the rsts programming language."
+
+[dependencies]
+logos.workspace = true
+serde.workspace = true
+serde_json.workspace = true

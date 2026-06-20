@@ -1,4 +1,3 @@
-use crate::ast::*;
 use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::intrinsics::Intrinsic;
@@ -7,6 +6,7 @@ use inkwell::targets::TargetMachine;
 use inkwell::types::{BasicType, BasicTypeEnum, FunctionType, IntType};
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue, PointerValue};
 use inkwell::IntPredicate;
+use rsts_core::ast::*;
 /// Code generation: AST → LLVM IR
 ///
 /// This module walks the typed, borrow-checked AST and emits LLVM IR using
@@ -1725,10 +1725,10 @@ pub fn compile(program: &Program, project_name: &str, output_path: &str) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::borrow_checker::BorrowChecker;
-    use crate::lexer::Token;
-    use crate::parser::Parser;
     use logos::Logos;
+    use rsts_core::borrow_checker::BorrowChecker;
+    use rsts_core::lexer::Token;
+    use rsts_core::parser::Parser;
 
     #[test]
     fn emits_runtime_string_concatenation() {
