@@ -130,6 +130,12 @@ impl<'ctx> Codegen<'ctx> {
             Type::F64 => self.context.f64_type().into(),
             Type::Bool => self.context.bool_type().into(),
             Type::Named(name) => {
+                if name == "HttpRouter" {
+                    return self
+                        .context
+                        .ptr_type(inkwell::AddressSpace::default())
+                        .into();
+                }
                 let fields = self
                     .interfaces
                     .get(name)
@@ -734,6 +740,7 @@ impl<'ctx> Codegen<'ctx> {
                     "__rsts_fs_readFileSync" => return self.emit_read_file_sync(args),
                     "__rsts_fs_writeFileSync" => return self.emit_write_file_sync(args),
                     "__rsts_http_serve" => return self.emit_http_serve(args),
+                    "__rsts_http_createRouter" => return self.emit_http_router_new(args),
                     _ => {}
                 }
                 let expected_params = self
@@ -1786,7 +1793,133 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpRouter")
+        {
+            return self.emit_http_router_method(object, method, args);
+        }
+
         Err(format!("error: unknown method call `{object:?}.{method}`"))
+    }
+
+    fn emit_http_router_new(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
+        if !args.is_empty() {
+            return Err("error: `createRouter` does not accept arguments".to_string());
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.declare_libc_fn("rsts_http_router_new", &[], Some(pointer.into()));
+        Ok(self
+            .builder
+            .build_call(function, &[], "http_router")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap())
+    }
+
+    fn emit_http_router_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let router = self.emit_expr(object)?.into_pointer_value();
+        if method == "listen" {
+            let port = self.emit_expr_as(&args[0], &Type::I32)?.into_int_value();
+            let function = self.declare_libc_fn(
+                "rsts_http_router_listen",
+                &[pointer.into(), i32_type.into()],
+                Some(i32_type.into()),
+            );
+            return Ok(self
+                .builder
+                .build_call(function, &[router.into(), port.into()], "http_listen")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap());
+        }
+
+        let (path, handler_index, symbol) = match method {
+            "get" | "post" | "put" | "patch" | "delete" => (
+                Some(self.emit_expr(&args[0])?.into_pointer_value()),
+                1,
+                format!("rsts_http_router_{method}"),
+            ),
+            "fallback" => (None, 0, "rsts_http_router_fallback".to_string()),
+            _ => return Err(format!("error: unsupported HttpRouter method `{method}`")),
+        };
+        let Expr::Ident(handler_name) = &args[handler_index] else {
+            return Err(format!(
+                "error: `{method}` handler must be a function identifier"
+            ));
+        };
+        let callback = self.emit_http_callback_wrapper(handler_name)?;
+        let params = if path.is_some() {
+            vec![pointer.into(), pointer.into(), pointer.into()]
+        } else {
+            vec![pointer.into(), pointer.into()]
+        };
+        let function = self.declare_libc_fn(&symbol, &params, Some(i32_type.into()));
+        let mut values: Vec<BasicMetadataValueEnum<'ctx>> = vec![router.into()];
+        if let Some(path) = path {
+            values.push(path.into());
+        }
+        values.push(callback.as_global_value().as_pointer_value().into());
+        Ok(self
+            .builder
+            .build_call(function, &values, "http_route")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap())
+    }
+
+    fn emit_http_callback_wrapper(
+        &mut self,
+        handler_name: &str,
+    ) -> Result<FunctionValue<'ctx>, String> {
+        let wrapper_name = format!("__rsts_http_callback_{handler_name}");
+        if let Some(wrapper) = self.module.get_function(&wrapper_name) {
+            return Ok(wrapper);
+        }
+        let handler = self
+            .fns
+            .get(handler_name)
+            .copied()
+            .ok_or_else(|| format!("error: HTTP handler `{handler_name}` was not found"))?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function_type = self
+            .context
+            .void_type()
+            .fn_type(&[pointer.into(), pointer.into()], false);
+        let wrapper = self.module.add_function(&wrapper_name, function_type, None);
+        let previous_block = self.builder.get_insert_block();
+        let entry = self.context.append_basic_block(wrapper, "entry");
+        self.builder.position_at_end(entry);
+        let request_pointer = wrapper.get_nth_param(0).unwrap().into_pointer_value();
+        let response_pointer = wrapper.get_nth_param(1).unwrap().into_pointer_value();
+        let request_type = self.llvm_type(&Type::Named("HttpRequest".to_string()));
+        let request = self
+            .builder
+            .build_load(request_type, request_pointer, "request")
+            .unwrap();
+        let response = self
+            .builder
+            .build_call(handler, &[request.into()], "response")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| "error: HTTP handler must return HttpResponse".to_string())?;
+        self.builder
+            .build_store(response_pointer, response)
+            .unwrap();
+        self.builder.build_return(None).unwrap();
+        if let Some(block) = previous_block {
+            self.builder.position_at_end(block);
+        }
+        Ok(wrapper)
     }
 
     fn emit_console_log(
@@ -3086,12 +3219,14 @@ mod tests {
     }
 
     #[test]
-    fn emits_native_http_server() {
+    fn emits_native_http_router_calls() {
         let source = r#"
             const handler = (request: &HttpRequest): HttpResponse => {
                 return { status: 200, body: '{ "status": "ok" }' };
             };
-            __rsts_http_serve(3000, handler);
+            const app: HttpRouter = __rsts_http_createRouter();
+            app.get("/health", handler);
+            app.listen(3000);
         "#;
         let tokens = Token::lexer(source).filter_map(Result::ok).collect();
         let program = Parser::new(tokens).parse_program().unwrap();
@@ -3102,11 +3237,10 @@ mod tests {
         compile(&program, "http_test", output.to_str().unwrap()).unwrap();
         let ir_path = output.with_extension("ll");
         let ir = std::fs::read_to_string(&ir_path).unwrap();
-        assert!(ir.contains("@socket"));
-        assert!(ir.contains("@bind"));
-        assert!(ir.contains("@listen"));
-        assert!(ir.contains("@accept"));
-        assert!(ir.contains("@dprintf"));
+        assert!(ir.contains("@rsts_http_router_new"));
+        assert!(ir.contains("@rsts_http_router_get"));
+        assert!(ir.contains("@rsts_http_router_listen"));
+        assert!(ir.contains("@__rsts_http_callback_handler"));
         std::fs::remove_file(ir_path).unwrap();
     }
 }

@@ -78,6 +78,14 @@ fn rejects_semantically_invalid_programs() {
             "interface User { name: string; } const user: User = { name: 'Ada' }; console.log(user.missing);",
             "E0609",
         ),
+        (
+            "const app: HttpRouter = __rsts_http_createRouter(); app.missing();",
+            "E0599",
+        ),
+        (
+            "const app: HttpRouter = __rsts_http_createRouter(); app.get('/health');",
+            "E0061",
+        ),
     ];
 
     for (source, expected) in cases {

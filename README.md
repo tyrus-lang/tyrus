@@ -85,7 +85,8 @@ rsts/
 ├── crates/
 │   ├── rsts-core/       # lexer, parser and semantic analysis
 │   ├── rsts-codegen/    # LLVM code generation
-│   └── rsts-lsp/        # editor-independent Language Server
+│   ├── rsts-lsp/        # editor-independent Language Server
+│   └── rsts-runtime/    # native runtime backed by the Rust ecosystem
 ├── editors/
 │   └── vscode/          # TypeScript LSP client and TextMate grammar
 ├── src/main.rs          # rsts CLI
@@ -139,6 +140,11 @@ source.rsts
 **Project loader** (`crates/rsts-core/src/project.rs`) — reads `rsts.json` using `serde_json`.
 
 **Language Server** (`crates/rsts-lsp/src/lib.rs`) — exposes semantic analysis through LSP over stdio without depending on LLVM.
+
+**Native Runtime** (`crates/rsts-runtime/src/lib.rs`) — provides stable C ABI
+entry points for services implemented with Rust libraries. HTTP routing uses
+Axum, Hyper, and Tokio and is linked into generated executables as a static
+library.
 
 ---
 
@@ -436,28 +442,32 @@ argument. File errors terminate the program with a non-zero exit status.
 
 ### HTTP server
 
-The native `rsts:http` module provides a minimal blocking HTTP server without
-Node.js or an external runtime:
+The native `rsts:http` module provides a method-aware router backed by the Rust
+HTTP ecosystem. rsts programs use a TypeScript-style API while the native
+runtime delegates routing and concurrent HTTP connection handling to Axum,
+Hyper, and Tokio:
 
 ```typescript
-import { serve } from "rsts:http";
+import { createRouter } from "rsts:http";
 
-const handler = (request: &HttpRequest): HttpResponse => {
-    if (request.method === "GET" && request.path === "/health") {
-        return {
-            status: 200,
-            body: '{ "status": "ok" }'
-        };
-    } else {
-        return {
-            status: 404,
-            body: '{ "error": "not found" }'
-        };
-    }
+const healthHandler = (request: &HttpRequest): HttpResponse => {
+    return { status: 200, body: '{ "status": "ok" }' };
 };
 
-serve(3333, handler);
+const notFoundHandler = (request: &HttpRequest): HttpResponse => {
+    return { status: 404, body: '{ "error": "not found" }' };
+};
+
+const app: HttpRouter = createRouter();
+app.get("/health", healthHandler);
+app.fallback(notFoundHandler);
+app.listen(3333);
 ```
+
+`HttpRouter` supports `get`, `post`, `put`, `patch`, and `delete`. Every route
+receives an `HttpRequest` containing `method`, `path`, and `body`. The fallback
+handler runs only when no registered route and method match. Without a custom
+fallback, Axum supplies its standard `404 Not Found` response.
 
 On successful startup, the server prints a terminal-linkable URL:
 
@@ -477,16 +487,11 @@ Run the program and request it with:
 curl -i http://127.0.0.1:3333/health
 ```
 
-`serve` binds to all interfaces, accepts connections sequentially, parses the
-HTTP method, path, and body into `HttpRequest`, invokes the handler, and uses
-the returned `HttpResponse.status` and `HttpResponse.body` with
-`application/json; charset=utf-8` and an automatically calculated
-`Content-Length`.
-
-This first implementation targets POSIX/Linux sockets and is intentionally
-minimal: routing is written directly in the handler, and there are no header
-collections, middleware, concurrency, TLS, or asynchronous I/O. Those
-capabilities remain part of the backend roadmap.
+The generated executable links the native `rsts-runtime` static library. The
+runtime validates the port and route paths, limits request bodies to 1 MiB,
+uses `application/json; charset=utf-8` responses, and calculates transport
+headers through Hyper. `./scripts/rsts` builds and installs the compiler and
+this runtime together.
 
 ### Interfaces and objects
 

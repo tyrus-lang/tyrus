@@ -66,7 +66,10 @@ JavaScript executado em navegadores.
 - [ ] Test runner, formatter, linter e gerador de documentação
 - [ ] Argumentos de linha de comando e variáveis de ambiente
 - [ ] Diretórios, processos e sinais
-- [x] Servidor HTTP nativo mínimo com `HttpRequest`, `HttpResponse`, status, método, path e body
+- [x] Runtime HTTP nativo baseado em Axum, Hyper e Tokio, com roteador por método, fallback e processamento concorrente
+- [x] API `HttpRouter` com `get`, `post`, `put`, `patch`, `delete`, `fallback` e `listen`
+- [ ] Parâmetros de rota, query string, headers, cookies e respostas configuráveis
+- [ ] Middleware, estado compartilhado, tratamento tipado de erros e graceful shutdown
 - [ ] TCP, UDP, DNS, HTTP e TLS
 - [ ] Runtime assíncrono com `async` / `await`, timers e cancelamento
 - [ ] Concorrência segura com threads, canais e tipos `Send` / `Sync`

@@ -1,0 +1,17 @@
+[package]
+name = "rsts-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Native runtime services for rsts programs."
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+axum.workspace = true
+tokio = { workspace = true, features = ["net"] }
+
+[dev-dependencies]
+tower.workspace = true

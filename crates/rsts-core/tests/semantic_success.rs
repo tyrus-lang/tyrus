@@ -111,3 +111,19 @@ fn accepts_structurally_typed_objects() {
         "#,
     );
 }
+
+#[test]
+fn accepts_http_router_configuration() {
+    assert_well_typed(
+        r#"
+            const health = (request: &HttpRequest): HttpResponse => {
+                return { status: 200, body: '{ "status": "ok" }' };
+            };
+            const app: HttpRouter = __rsts_http_createRouter();
+            app.get("/health", health);
+            app.post("/health", health);
+            app.fallback(health);
+            app.listen(3000);
+        "#,
+    );
+}

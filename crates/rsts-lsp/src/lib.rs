@@ -430,6 +430,21 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let analysis = analyze(&source);
+        let offset = position_to_byte_offset(&source, params.text_document_position.position);
+        if let Some(receiver) = member_completion_receiver(&source, offset) {
+            let is_http_router = analysis.symbols.iter().any(|symbol| {
+                symbol.name == receiver
+                    && matches!(
+                        symbol.semantic_type.as_ref(),
+                        Some(Type::Named(name)) if name == "HttpRouter"
+                    )
+            });
+            if is_http_router {
+                return Ok(Some(CompletionResponse::Array(
+                    http_router_completion_items(),
+                )));
+            }
+        }
         let mut items = Vec::new();
         for symbol in &analysis.symbols {
             let mut item = symbol_completion_item(symbol);
@@ -586,6 +601,70 @@ fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
     }
 }
 
+fn member_completion_receiver(source: &str, offset: usize) -> Option<String> {
+    let prefix = source.get(..offset)?.trim_end();
+    let receiver = prefix.strip_suffix('.')?.trim_end();
+    let start = receiver
+        .char_indices()
+        .rev()
+        .find(|(_, character)| !character.is_ascii_alphanumeric() && *character != '_')
+        .map_or(0, |(index, character)| index + character.len_utf8());
+    let receiver = &receiver[start..];
+    (!receiver.is_empty()).then(|| receiver.to_string())
+}
+
+fn http_router_completion_items() -> Vec<CompletionItem> {
+    [
+        (
+            "get",
+            "(path: string, handler: HttpHandler) => void",
+            &["path", "handler"][..],
+        ),
+        (
+            "post",
+            "(path: string, handler: HttpHandler) => void",
+            &["path", "handler"][..],
+        ),
+        (
+            "put",
+            "(path: string, handler: HttpHandler) => void",
+            &["path", "handler"][..],
+        ),
+        (
+            "patch",
+            "(path: string, handler: HttpHandler) => void",
+            &["path", "handler"][..],
+        ),
+        (
+            "delete",
+            "(path: string, handler: HttpHandler) => void",
+            &["path", "handler"][..],
+        ),
+        (
+            "fallback",
+            "(handler: HttpHandler) => void",
+            &["handler"][..],
+        ),
+        ("listen", "(port: i32) => void", &["port"][..]),
+    ]
+    .into_iter()
+    .map(|(name, detail, parameters)| {
+        let mut item = CompletionItem {
+            label: name.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(detail.to_string()),
+            ..CompletionItem::default()
+        };
+        let parameters = parameters
+            .iter()
+            .map(|parameter| (*parameter).to_string())
+            .collect::<Vec<_>>();
+        apply_function_snippet(&mut item, name, &parameters);
+        item
+    })
+    .collect()
+}
+
 fn symbol_completion_item(symbol: &Symbol) -> CompletionItem {
     let mut item = CompletionItem {
         label: symbol.name.clone(),
@@ -603,7 +682,10 @@ fn symbol_completion_item(symbol: &Symbol) -> CompletionItem {
 }
 
 fn apply_function_snippet(item: &mut CompletionItem, name: &str, parameters: &[String]) {
-    if item.kind != Some(CompletionItemKind::FUNCTION) {
+    if !matches!(
+        item.kind,
+        Some(CompletionItemKind::FUNCTION | CompletionItemKind::METHOD)
+    ) {
         return;
     }
     let arguments = parameters
@@ -626,6 +708,10 @@ fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![Type::Str, Type::Str, Type::Str],
             ret: Box::new(Type::Void),
         }),
+        ("rsts:http", "createRouter") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Named("HttpRouter".to_string())),
+        }),
         ("rsts:http", "serve") => Some(Type::Function {
             params: vec![
                 Type::I32,
@@ -646,6 +732,7 @@ fn native_import_detail(module: &str, name: &str) -> Option<&'static str> {
         ("rsts:fs", "writeFileSync") => {
             Some("(path: string, data: string, encoding: string) => void")
         }
+        ("rsts:http", "createRouter") => Some("() => HttpRouter"),
         ("rsts:http", "serve") => {
             Some("(port: i32, handler: (request: &HttpRequest) => HttpResponse) => void")
         }
@@ -657,6 +744,7 @@ fn native_parameter_names(module: &str, name: &str) -> Option<Vec<String>> {
     let parameters = match (module, name) {
         ("rsts:fs", "readFileSync") => &["path", "encoding"][..],
         ("rsts:fs", "writeFileSync") => &["path", "data", "encoding"][..],
+        ("rsts:http", "createRouter") => &[][..],
         ("rsts:http", "serve") => &["port", "handler"][..],
         _ => return None,
     };
@@ -676,6 +764,7 @@ fn native_import_example(module: &str, imported: &str, local: &str) -> Option<St
         ("rsts:fs", "writeFileSync") => Some(format!(
             "{local}(\"file.txt\", \"Hello from rsts\", \"utf8\");"
         )),
+        ("rsts:http", "createRouter") => Some(format!("const app: HttpRouter = {local}();")),
         ("rsts:http", "serve") => Some(format!("{local}(3000, handler);")),
         _ => None,
     }
@@ -717,6 +806,7 @@ fn native_exports() -> Vec<IndexedExport> {
     [
         ("rsts:fs", "readFileSync"),
         ("rsts:fs", "writeFileSync"),
+        ("rsts:http", "createRouter"),
         ("rsts:http", "serve"),
     ]
     .into_iter()
@@ -973,6 +1063,22 @@ mod tests {
     }
 
     #[test]
+    fn completes_http_router_methods() {
+        assert_eq!(
+            member_completion_receiver("app.", "app.".len()).as_deref(),
+            Some("app")
+        );
+        let items = http_router_completion_items();
+        assert_eq!(items.len(), 7);
+        let get = items.iter().find(|item| item.label == "get").unwrap();
+        assert_eq!(get.kind, Some(CompletionItemKind::METHOD));
+        assert_eq!(
+            get.insert_text.as_deref(),
+            Some("get(${1:path}, ${2:handler})")
+        );
+    }
+
+    #[test]
     fn builds_relative_module_paths() {
         let current = Path::new("/workspace/src/main.rsts");
         let target = Path::new("/workspace/src/functions/greetings.rsts");
@@ -996,8 +1102,8 @@ mod tests {
         );
         assert!(native_import_type("rsts:fs", "missing").is_none());
         assert_eq!(
-            native_import_detail("rsts:http", "serve"),
-            Some("(port: i32, handler: (request: &HttpRequest) => HttpResponse) => void")
+            native_import_detail("rsts:http", "createRouter"),
+            Some("() => HttpRouter")
         );
     }
 

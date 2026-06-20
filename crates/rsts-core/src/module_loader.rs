@@ -33,22 +33,36 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
 }
 
 fn http_builtins() -> HashMap<String, ExportInfo> {
-    HashMap::from([(
-        "serve".to_string(),
-        ExportInfo {
-            target: "__rsts_http_serve".to_string(),
-            ty: Type::Function {
-                params: vec![
-                    Type::I32,
-                    Type::Function {
-                        params: vec![Type::Ref(Box::new(Type::Named("HttpRequest".to_string())))],
-                        ret: Box::new(Type::Named("HttpResponse".to_string())),
-                    },
-                ],
-                ret: Box::new(Type::Void),
+    HashMap::from([
+        (
+            "createRouter".to_string(),
+            ExportInfo {
+                target: "__rsts_http_createRouter".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Named("HttpRouter".to_string())),
+                },
             },
-        },
-    )])
+        ),
+        (
+            "serve".to_string(),
+            ExportInfo {
+                target: "__rsts_http_serve".to_string(),
+                ty: Type::Function {
+                    params: vec![
+                        Type::I32,
+                        Type::Function {
+                            params: vec![Type::Ref(Box::new(Type::Named(
+                                "HttpRequest".to_string(),
+                            )))],
+                            ret: Box::new(Type::Named("HttpResponse".to_string())),
+                        },
+                    ],
+                    ret: Box::new(Type::Void),
+                },
+            },
+        ),
+    ])
 }
 
 fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
@@ -533,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn resolves_native_http_server_import() {
+    fn resolves_native_http_router_import() {
         let root =
             std::env::temp_dir().join(format!("rsts-http-module-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -541,11 +555,13 @@ mod tests {
         fs::write(
             root.join("main.rsts"),
             r#"
-                import { serve } from "rsts:http";
+                import { createRouter } from "rsts:http";
                 const handler = (request: &HttpRequest): HttpResponse => {
                     return { status: 200, body: '{ "status": "ok" }' };
                 };
-                serve(3000, handler);
+                const app: HttpRouter = createRouter();
+                app.get("/health", handler);
+                app.listen(3000);
             "#,
         )
         .unwrap();
@@ -553,8 +569,10 @@ mod tests {
         let program = load_program(&root.join("main.rsts")).unwrap();
         assert!(program.items.iter().any(|item| matches!(
             item,
-            Item::Stmt(Stmt::Expr(Expr::FnCall { callee, .. }))
-                if callee == "__rsts_http_serve"
+            Item::Stmt(Stmt::VarDecl {
+                value: Expr::FnCall { callee, .. },
+                ..
+            }) if callee == "__rsts_http_createRouter"
         )));
         fs::remove_dir_all(root).unwrap();
     }

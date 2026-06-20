@@ -237,6 +237,17 @@ fn cmd_build(dir: &Path, release: bool) -> PathBuf {
         clang_command.arg("-O0");
     }
     clang_command.arg("-lm");
+    let llvm_ir = fs::read_to_string(&ll_path).unwrap_or_default();
+    if llvm_ir.contains("rsts_http_") {
+        let runtime = find_runtime_library().unwrap_or_else(|| {
+            eprintln!(
+                "error: rsts HTTP runtime library was not found; reinstall with `./scripts/rsts`"
+            );
+            process::exit(1);
+        });
+        clang_command.arg(runtime);
+        clang_command.args(["-lpthread", "-ldl", "-lrt", "-lutil"]);
+    }
     let binary_arg = binary_path.to_string_lossy().to_string();
     let status = clang_command
         .args(["-o", &binary_arg])
@@ -253,6 +264,21 @@ fn cmd_build(dir: &Path, release: bool) -> PathBuf {
 
     println!("  Finished → {}", binary_path.display());
     binary_path
+}
+
+fn find_runtime_library() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("RSTS_RUNTIME_LIB").map(PathBuf::from) {
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let executable = std::env::current_exe().ok()?;
+    let executable_dir = executable.parent()?;
+    let candidates = [
+        executable_dir.join("librsts_runtime.a"),
+        executable_dir.join("../lib/rsts/librsts_runtime.a"),
+    ];
+    candidates.into_iter().find(|path| path.is_file())
 }
 
 // ── rsts run ──────────────────────────────────────────────────────────────────

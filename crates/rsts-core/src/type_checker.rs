@@ -662,6 +662,47 @@ impl TypeChecker {
         }
 
         let object_ty = self.check_expr(object);
+        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpRouter") {
+            let handler = Type::Function {
+                params: vec![Type::Ref(Box::new(Type::Named("HttpRequest".to_string())))],
+                ret: Box::new(Type::Named("HttpResponse".to_string())),
+            };
+            let expected = match method {
+                "get" | "post" | "put" | "patch" | "delete" => Some(vec![Type::Str, handler]),
+                "fallback" => Some(vec![handler]),
+                "listen" => Some(vec![Type::I32]),
+                _ => None,
+            };
+            let Some(expected) = expected else {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for type `HttpRouter`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            };
+            if args.len() != expected.len() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "method `{method}` expects {} argument(s), but {} were provided",
+                        expected.len(),
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for (index, arg) in args.iter().enumerate() {
+                let actual = self.check_expr(arg);
+                if let Some(expected) = expected.get(index) {
+                    self.require_assignable(expected, &actual, method, "E0308");
+                }
+            }
+            return ValueType::Known(Type::Void);
+        }
         for arg in args {
             self.check_expr(arg);
         }
@@ -974,6 +1015,10 @@ fn native_function_type(name: &str) -> Option<Type> {
                 },
             ],
             ret: Box::new(Type::Void),
+        }),
+        "__rsts_http_createRouter" => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Named("HttpRouter".to_string())),
         }),
         _ => None,
     }
