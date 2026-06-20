@@ -844,18 +844,24 @@ impl<'ctx> Codegen<'ctx> {
 
         match op {
             BinOp::Add => {
-                if lv.is_int_value() {
+                if lv.is_pointer_value() && rv.is_pointer_value() {
+                    self.emit_string_concat(lv.into_pointer_value(), rv.into_pointer_value())
+                } else if lv.is_pointer_value() || rv.is_pointer_value() {
+                    Err("error: string concatenation requires two string operands".to_string())
+                } else if lv.is_int_value() && rv.is_int_value() {
                     Ok(self
                         .builder
                         .build_int_add(lv.into_int_value(), rv.into_int_value(), "add")
                         .unwrap()
                         .into())
-                } else {
+                } else if lv.is_float_value() && rv.is_float_value() {
                     Ok(self
                         .builder
                         .build_float_add(lv.into_float_value(), rv.into_float_value(), "fadd")
                         .unwrap()
                         .into())
+                } else {
+                    Err("error: `+` requires operands of the same type".to_string())
                 }
             }
             BinOp::Sub => {
@@ -1108,6 +1114,74 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(result)
             }
         }
+    }
+
+    fn emit_string_concat(
+        &self,
+        left: PointerValue<'ctx>,
+        right: PointerValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let strlen = self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
+        let left_length = self
+            .builder
+            .build_call(strlen, &[left.into()], "left_length")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let right_length = self
+            .builder
+            .build_call(strlen, &[right.into()], "right_length")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let content_size = self
+            .builder
+            .build_int_add(left_length, right_length, "concat_length")
+            .unwrap();
+        let allocation_size = self
+            .builder
+            .build_int_add(content_size, i64_type.const_int(1, false), "concat_size")
+            .unwrap();
+        let calloc = self.declare_libc_fn(
+            "calloc",
+            &[i64_type.into(), i64_type.into()],
+            Some(ptr_type.into()),
+        );
+        let buffer = self
+            .builder
+            .build_call(
+                calloc,
+                &[allocation_size.into(), i64_type.const_int(1, false).into()],
+                "concat",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let strcpy = self.declare_libc_fn(
+            "strcpy",
+            &[ptr_type.into(), ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        let strcat = self.declare_libc_fn(
+            "strcat",
+            &[ptr_type.into(), ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        self.builder
+            .build_call(strcpy, &[buffer.into(), left.into()], "")
+            .unwrap();
+        self.builder
+            .build_call(strcat, &[buffer.into(), right.into()], "")
+            .unwrap();
+        Ok(buffer.into())
     }
 
     fn declare_int_pow(&mut self, int_type: IntType<'ctx>) -> FunctionValue<'ctx> {
@@ -1655,6 +1729,28 @@ mod tests {
     use crate::lexer::Token;
     use crate::parser::Parser;
     use logos::Logos;
+
+    #[test]
+    fn emits_runtime_string_concatenation() {
+        let source = r#"
+            export const greetingWithConcatenation = (name: &string): void => {
+                console.log("Hello, " + name);
+            };
+        "#;
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let mut checker = BorrowChecker::new();
+        assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+        let output = std::env::temp_dir().join(format!("rsts-concat-test-{}", std::process::id()));
+        compile(&program, "concat_test", output.to_str().unwrap()).unwrap();
+        let ir_path = output.with_extension("ll");
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
+        assert!(ir.contains("@strlen"));
+        assert!(ir.contains("@strcpy"));
+        assert!(ir.contains("@strcat"));
+        std::fs::remove_file(ir_path).unwrap();
+    }
 
     #[test]
     fn emits_runtime_string_for_template_literal() {
