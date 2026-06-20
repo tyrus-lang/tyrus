@@ -378,6 +378,12 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             Stmt::Assign { name, op, value } => {
+                if matches!(
+                    op,
+                    AssignOp::AndAssign | AssignOp::OrAssign | AssignOp::NullCoalesceAssign
+                ) {
+                    return self.emit_logical_assignment(name, op, value, fn_val);
+                }
                 let (ptr, target_ty) = self
                     .load_var(name)
                     .ok_or_else(|| format!("internal: variable `{name}` not found in codegen"))?;
@@ -400,6 +406,9 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     AssignOp::PowAssign => {
                         self.emit_binop(&BinOp::Pow, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::AndAssign | AssignOp::OrAssign | AssignOp::NullCoalesceAssign => {
+                        unreachable!()
                     }
                 };
                 self.builder.build_store(ptr, val).unwrap();
@@ -443,6 +452,52 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
         }
+    }
+
+    fn emit_logical_assignment(
+        &mut self,
+        name: &str,
+        op: &AssignOp,
+        value: &Expr,
+        function: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let (pointer, target_type) = self
+            .load_var(name)
+            .ok_or_else(|| format!("internal: variable `{name}` not found in codegen"))?;
+        let current = self
+            .builder
+            .build_load(self.llvm_type(&target_type), pointer, name)
+            .unwrap();
+        let assign_block = self.context.append_basic_block(function, "logical.assign");
+        let continue_block = self
+            .context
+            .append_basic_block(function, "logical.continue");
+
+        let assign_when_true = match op {
+            AssignOp::AndAssign => current.into_int_value(),
+            AssignOp::OrAssign => self
+                .builder
+                .build_not(current.into_int_value(), "logical.not")
+                .unwrap(),
+            AssignOp::NullCoalesceAssign => self
+                .builder
+                .build_is_null(current.into_pointer_value(), "is_null")
+                .unwrap(),
+            _ => unreachable!(),
+        };
+        self.builder
+            .build_conditional_branch(assign_when_true, assign_block, continue_block)
+            .unwrap();
+
+        self.builder.position_at_end(assign_block);
+        let assigned = self.emit_expr_as(value, &target_type)?;
+        self.builder.build_store(pointer, assigned).unwrap();
+        self.builder
+            .build_unconditional_branch(continue_block)
+            .unwrap();
+
+        self.builder.position_at_end(continue_block);
+        Ok(())
     }
 
     fn current_block_terminated(&self) -> bool {
@@ -1549,9 +1604,28 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                 }
                 other => {
-                    // For numeric/bool values, use printf with %d / %f
+                    let type_hint = self.expr_type_hint(other);
                     let val = self.emit_expr(other)?;
-                    if val.is_int_value() {
+                    if matches!(type_hint, Some(Type::Bool)) {
+                        let true_value = self
+                            .builder
+                            .build_global_string_ptr("true", "bool.true")
+                            .unwrap();
+                        let false_value = self
+                            .builder
+                            .build_global_string_ptr("false", "bool.false")
+                            .unwrap();
+                        let text = self
+                            .builder
+                            .build_select(
+                                val.into_int_value(),
+                                true_value.as_pointer_value(),
+                                false_value.as_pointer_value(),
+                                "bool.text",
+                            )
+                            .unwrap();
+                        self.builder.build_call(puts, &[text.into()], "").unwrap();
+                    } else if val.is_int_value() {
                         let fmt = self.builder.build_global_string_ptr("%d\n", "fmt").unwrap();
                         self.builder
                             .build_call(printf, &[fmt.as_pointer_value().into(), val.into()], "")
@@ -2112,6 +2186,42 @@ mod tests {
         let ir_path = output.with_extension("ll");
         let ir = std::fs::read_to_string(&ir_path).unwrap();
         assert!(ir.contains("@__rsts_pow_i32"));
+        std::fs::remove_file(ir_path).unwrap();
+    }
+
+    #[test]
+    fn emits_short_circuit_logical_assignments() {
+        let source = r#"
+            const main = (): void => {
+                let enabled: bool = true;
+                enabled &&= false;
+                enabled ||= true;
+                let name: string? = null;
+                name ??= "guest";
+                console.log(enabled);
+                console.log(name ?? "missing");
+            };
+        "#;
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let mut checker = BorrowChecker::new();
+        assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+        let output = std::env::temp_dir().join(format!(
+            "rsts-logical-assignments-test-{}",
+            std::process::id()
+        ));
+        compile(
+            &program,
+            "logical_assignments_test",
+            output.to_str().unwrap(),
+        )
+        .unwrap();
+        let ir_path = output.with_extension("ll");
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
+        assert!(ir.contains("logical.assign"));
+        assert!(ir.contains("logical.continue"));
+        assert!(ir.contains("is_null"));
         std::fs::remove_file(ir_path).unwrap();
     }
 }

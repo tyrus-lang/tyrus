@@ -16,7 +16,7 @@ JavaScript executado em navegadores.
 - [x] Operadores relacionais `>`, `<`, `>=`, `<=`, `===`, `!==`
 - [x] Operadores lógicos `&&`, `||`, `!`
 - [x] Operadores de atribuição composta `+=`, `-=`, `*=`, `/=`, `%=`, `**=`
-- [ ] Operadores de atribuição lógica `&&=`, `||=`, `??=`
+- [x] Operadores de atribuição lógica `&&=`, `||=`, `??=`
 - [x] Funções com parâmetros e retorno tipados
 - [x] Condicionais `if` / `else`
 - [x] Laços `while`
@@ -59,6 +59,8 @@ JavaScript executado em navegadores.
 ## Plataforma de backend
 
 - [ ] Biblioteca padrão para strings, coleções e iteradores
+- [ ] Abstração nativa de sistema de arquivos na biblioteca padrão, sem dependência de Node.js
+- [ ] APIs de arquivos com erros tipados equivalentes a `Result`, sem encerrar o processo automaticamente
 - [ ] Sistema de pacotes, resolução de dependências e lockfile
 - [ ] Test runner, formatter, linter e gerador de documentação
 - [ ] Argumentos de linha de comando e variáveis de ambiente

@@ -378,7 +378,7 @@ const increment = (mut n: i32): i32 => {
 | Arithmetic | `+` `-` `*` `/` `%` `**` |
 | Comparison | `>` `<` `>=` `<=` `===` `!==` |
 | Logical | `&&` `\|\|` `!` |
-| Assignment | `=` `+=` `-=` `*=` `/=` `%=` `**=` |
+| Assignment | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&&=` `\|\|=` `??=` |
 | Null safety | `??` `?.` `!` (postfix unwrap) |
 | Borrow | `&` `&mut` |
 

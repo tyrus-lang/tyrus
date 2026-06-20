@@ -77,3 +77,20 @@ fn accepts_null_narrowing_in_branches() {
         "#,
     );
 }
+
+#[test]
+fn accepts_logical_assignments() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                let active: bool = true;
+                active &&= false;
+                active ||= true;
+                let name: string? = null;
+                name ??= "guest";
+                console.log(active);
+                console.log(name ?? "missing");
+            };
+        "#,
+    );
+}

@@ -690,6 +690,33 @@ impl TypeChecker {
         value: &ValueType,
         op: &crate::ast::AssignOp,
     ) {
+        if matches!(
+            op,
+            crate::ast::AssignOp::AndAssign | crate::ast::AssignOp::OrAssign
+        ) {
+            if !matches!(target, Type::Bool) {
+                self.error(
+                    "E0368",
+                    format!("logical assignment is not supported for `{name}`"),
+                    Some(name),
+                );
+                return;
+            }
+            self.require_assignable(&Type::Bool, value, name, "E0308");
+            return;
+        }
+        if matches!(op, crate::ast::AssignOp::NullCoalesceAssign) {
+            if !matches!(target, Type::Optional(_)) {
+                self.error(
+                    "E0368",
+                    format!("nullish assignment is not supported for `{name}`"),
+                    Some(name),
+                );
+                return;
+            }
+            self.require_assignable(target, value, name, "E0308");
+            return;
+        }
         if matches!(op, crate::ast::AssignOp::AddAssign)
             && is_string(&ValueType::known(target))
             && is_string(value)

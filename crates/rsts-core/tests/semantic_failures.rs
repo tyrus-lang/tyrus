@@ -58,6 +58,18 @@ fn rejects_semantically_invalid_programs() {
         ),
         ("const value: i32 = 1!;", "E0277"),
         ("const value: string = null;", "E0308"),
+        (
+            "const main = (): void => { let value: bool = true; value &&= 1; };",
+            "E0308",
+        ),
+        (
+            "const main = (): void => { let value: i32 = 1; value ||= true; };",
+            "E0368",
+        ),
+        (
+            "const main = (): void => { let value: string = \"x\"; value ??= \"y\"; };",
+            "E0368",
+        ),
     ];
 
     for (source, expected) in cases {

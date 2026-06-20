@@ -147,6 +147,15 @@ pub enum Token {
     #[token("**=")]
     PowerEq,
 
+    #[token("&&=")]
+    AndEq,
+
+    #[token("||=")]
+    OrEq,
+
+    #[token("??=")]
+    NullCoalesceEq,
+
     #[token("**")]
     Power,
 
@@ -249,6 +258,17 @@ mod tests {
                 Token::StringLit("It's rsts".to_string()),
                 Token::StringLit("She said \"hello\"".to_string()),
             ]
+        );
+    }
+
+    #[test]
+    fn tokenizes_logical_assignment_operators() {
+        let tokens = Token::lexer("&&= ||= ??=")
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            tokens,
+            vec![Token::AndEq, Token::OrEq, Token::NullCoalesceEq]
         );
     }
 

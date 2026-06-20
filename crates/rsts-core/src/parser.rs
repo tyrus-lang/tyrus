@@ -370,6 +370,18 @@ impl Parser {
                         self.advance();
                         Some(AssignOp::PowAssign)
                     }
+                    Some(Token::AndEq) => {
+                        self.advance();
+                        Some(AssignOp::AndAssign)
+                    }
+                    Some(Token::OrEq) => {
+                        self.advance();
+                        Some(AssignOp::OrAssign)
+                    }
+                    Some(Token::NullCoalesceEq) => {
+                        self.advance();
+                        Some(AssignOp::NullCoalesceAssign)
+                    }
                     _ => None,
                 };
 
@@ -1027,6 +1039,37 @@ mod tests {
             body[2],
             Stmt::Assign {
                 op: AssignOp::PowAssign,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn parses_logical_assignments() {
+        let program = parse(
+            "const main = (): void => { let active: bool = true; active &&= false; active ||= true; let name: string? = null; name ??= \"guest\"; };",
+        );
+        let Item::FnDecl { body, .. } = &program.items[0] else {
+            panic!("expected function declaration");
+        };
+        assert!(matches!(
+            body[1],
+            Stmt::Assign {
+                op: AssignOp::AndAssign,
+                ..
+            }
+        ));
+        assert!(matches!(
+            body[2],
+            Stmt::Assign {
+                op: AssignOp::OrAssign,
+                ..
+            }
+        ));
+        assert!(matches!(
+            body[4],
+            Stmt::Assign {
+                op: AssignOp::NullCoalesceAssign,
                 ..
             }
         ));

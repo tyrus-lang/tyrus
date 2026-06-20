@@ -204,6 +204,9 @@ pub enum AssignOp {
     DivAssign,
     ModAssign,
     PowAssign,
+    AndAssign,
+    OrAssign,
+    NullCoalesceAssign,
 }
 
 /// Top-level items in a .rsts file.
