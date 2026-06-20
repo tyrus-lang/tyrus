@@ -1,0 +1,70 @@
+use logos::Logos;
+use rsts_core::lexer::Token;
+use rsts_core::parser::Parser;
+use rsts_core::type_checker::{CheckSeverity, TypeChecker};
+
+fn error_codes(source: &str) -> Vec<&'static str> {
+    let tokens = Token::lexer(source).collect::<Result<Vec<_>, _>>().unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .map(|diagnostic| diagnostic.code)
+        .collect()
+}
+
+#[test]
+fn rejects_semantically_invalid_programs() {
+    let cases = [
+        ("const value: i32 = \"text\";", "E0308"),
+        ("const value: i32 = 1 + false;", "E0369"),
+        (
+            "const f = (x: i32): i32 => x; f();",
+            "E0061",
+        ),
+        (
+            "const f = (x: i32): i32 => x; f(\"x\");",
+            "E0308",
+        ),
+        (
+            "const f = (): i32 => { return \"x\"; };",
+            "E0308",
+        ),
+        (
+            "const f = (): i32 => { const x: i32 = 1; };",
+            "E0310",
+        ),
+        ("missing();", "E0425"),
+        (
+            "const main = (): void => { if (true) { const hidden: i32 = 1; } console.log(hidden); };",
+            "E0425",
+        ),
+        (
+            "const main = (): void => { const x: i32 = 1; const x: i32 = 2; };",
+            "E0428",
+        ),
+        (
+            "const main = (): void => { if (1) { console.log(1); } };",
+            "E0308",
+        ),
+        (
+            "const main = (): void => { const x: i32 = 1; x = 2; };",
+            "E0384",
+        ),
+        (
+            "const main = (): void => { const x: i32 = 1; x(); };",
+            "E0618",
+        ),
+        ("const value: i32 = 1!;", "E0277"),
+        ("const value: string = null;", "E0308"),
+    ];
+
+    for (source, expected) in cases {
+        let codes = error_codes(source);
+        assert!(
+            codes.contains(&expected),
+            "expected {expected} for `{source}`, got {codes:?}"
+        );
+    }
+}

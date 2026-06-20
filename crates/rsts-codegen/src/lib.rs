@@ -36,6 +36,8 @@ pub struct Codegen<'ctx> {
     vars: Vec<HashMap<String, (PointerValue<'ctx>, Type)>>,
     /// Declared functions
     fns: HashMap<String, FunctionValue<'ctx>>,
+    fn_signatures: HashMap<String, (Vec<Type>, Type)>,
+    return_types: Vec<Type>,
     /// Monotonic suffix for anonymous function symbols.
     arrow_fn_count: usize,
 }
@@ -51,6 +53,8 @@ impl<'ctx> Codegen<'ctx> {
             builder: context.create_builder(),
             vars: vec![HashMap::new()],
             fns: HashMap::new(),
+            fn_signatures: HashMap::new(),
+            return_types: Vec::new(),
             arrow_fn_count: 0,
         }
     }
@@ -88,11 +92,8 @@ impl<'ctx> Codegen<'ctx> {
             Type::F32 => self.context.f32_type().into(),
             Type::F64 => self.context.f64_type().into(),
             Type::Bool => self.context.bool_type().into(),
-            Type::Str
-            | Type::Ref(_)
-            | Type::MutRef(_)
-            | Type::Optional(_)
-            | Type::Function { .. } => self
+            Type::Ref(inner) | Type::MutRef(inner) => self.llvm_type(inner),
+            Type::Str | Type::Optional(_) | Type::Function { .. } => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
@@ -213,6 +214,8 @@ impl<'ctx> Codegen<'ctx> {
 
         let fn_val = self.module.add_function(name, fn_type, None);
         self.fns.insert(name.to_string(), fn_val);
+        self.fn_signatures
+            .insert(name.to_string(), (params, ret_type.clone()));
     }
 
     // ── Items ─────────────────────────────────────────────────────────────────
@@ -246,6 +249,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
 
                 self.push_scope();
+                self.return_types.push(ret_type.clone());
 
                 // Allocate and store each parameter
                 for (i, param) in params.iter().enumerate() {
@@ -276,6 +280,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
 
                 self.pop_scope();
+                self.return_types.pop();
                 Ok(())
             }
 
@@ -324,7 +329,10 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn ensure_main_and_emit_global_var(&mut self, stmt: &Stmt) -> Result<(), String> {
-        let Stmt::VarDecl { name, value, .. } = stmt else {
+        let Stmt::VarDecl {
+            name, ty, value, ..
+        } = stmt
+        else {
             unreachable!()
         };
         self.ensure_main_block()?;
@@ -332,7 +340,7 @@ impl<'ctx> Codegen<'ctx> {
             .module
             .get_global(name)
             .ok_or_else(|| format!("internal: global `{name}` was not forward-declared"))?;
-        let value = self.emit_expr(value)?;
+        let value = self.emit_expr_as(value, ty)?;
         self.builder
             .build_store(global.as_pointer_value(), value)
             .unwrap();
@@ -363,18 +371,18 @@ impl<'ctx> Codegen<'ctx> {
             } => {
                 let llvm_ty = self.llvm_type(ty);
                 let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
-                let val = self.emit_expr(value)?;
+                let val = self.emit_expr_as(value, ty)?;
                 self.builder.build_store(alloca, val).unwrap();
                 self.store_var(name, alloca, ty.clone());
                 Ok(())
             }
 
             Stmt::Assign { name, op, value } => {
-                let (ptr, _) = self
+                let (ptr, target_ty) = self
                     .load_var(name)
                     .ok_or_else(|| format!("internal: variable `{name}` not found in codegen"))?;
                 let val = match op {
-                    AssignOp::Assign => self.emit_expr(value)?,
+                    AssignOp::Assign => self.emit_expr_as(value, &target_ty)?,
                     AssignOp::AddAssign => {
                         self.emit_binop(&BinOp::Add, &Expr::Ident(name.clone()), value)?
                     }
@@ -401,11 +409,21 @@ impl<'ctx> Codegen<'ctx> {
             Stmt::Return(expr) => {
                 match expr {
                     Some(e) => {
-                        let val = self.emit_expr(e)?;
+                        let val = if let Some(expected) = self.return_types.last().cloned() {
+                            self.emit_expr_as(e, &expected)?
+                        } else {
+                            self.emit_expr(e)?
+                        };
                         self.builder.build_return(Some(&val)).unwrap();
                     }
                     None => {
-                        self.builder.build_return(None).unwrap();
+                        if fn_val.get_name().to_bytes() == b"main" {
+                            self.builder
+                                .build_return(Some(&self.context.i32_type().const_zero()))
+                                .unwrap();
+                        } else {
+                            self.builder.build_return(None).unwrap();
+                        }
                     }
                 }
                 Ok(())
@@ -572,10 +590,28 @@ impl<'ctx> Codegen<'ctx> {
                     "__rsts_fs_writeFileSync" => return self.emit_write_file_sync(args),
                     _ => {}
                 }
-                let compiled_args: Vec<_> = args
-                    .iter()
-                    .map(|a| self.emit_expr(a).map(|v| v.into()))
-                    .collect::<Result<_, _>>()?;
+                let expected_params = self
+                    .fn_signatures
+                    .get(callee)
+                    .map(|(params, _)| params.clone())
+                    .or_else(|| {
+                        self.load_var(callee).and_then(|(_, ty)| match ty {
+                            Type::Function { params, .. } => Some(params),
+                            _ => None,
+                        })
+                    });
+                let mut compiled_args = Vec::with_capacity(args.len());
+                for (index, arg) in args.iter().enumerate() {
+                    let value = if let Some(expected) = expected_params
+                        .as_ref()
+                        .and_then(|params| params.get(index))
+                    {
+                        self.emit_expr_as(arg, expected)?
+                    } else {
+                        self.emit_expr(arg)?
+                    };
+                    compiled_args.push(value.into());
+                }
 
                 let call = if let Some(fn_val) = self.fns.get(callee).copied() {
                     self.builder
@@ -606,7 +642,7 @@ impl<'ctx> Codegen<'ctx> {
                         .into_pointer_value();
                     self.builder
                         .build_indirect_call(
-                            self.llvm_fn_type(&params, &ret),
+                            self.llvm_fn_type(params, ret),
                             pointer,
                             &compiled_args,
                             "call",
@@ -642,6 +678,100 @@ impl<'ctx> Codegen<'ctx> {
                 ret_type,
                 body,
             } => self.emit_arrow_fn(params, ret_type, body),
+        }
+    }
+
+    fn emit_expr_as(
+        &mut self,
+        expr: &Expr,
+        expected: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        match (expr, expected) {
+            (Expr::IntLit(value), Type::I32) => Ok(self
+                .context
+                .i32_type()
+                .const_int(*value as u64, true)
+                .into()),
+            (Expr::IntLit(value), Type::I64) => Ok(self
+                .context
+                .i64_type()
+                .const_int(*value as u64, true)
+                .into()),
+            (Expr::FloatLit(value), Type::F32) => {
+                Ok(self.context.f32_type().const_float(*value).into())
+            }
+            (Expr::FloatLit(value), Type::F64) => {
+                Ok(self.context.f64_type().const_float(*value).into())
+            }
+            (_, Type::Ref(inner) | Type::MutRef(inner)) => self.emit_expr_as(expr, inner),
+            (_, Type::Optional(inner)) if !matches!(expr, Expr::Null) => {
+                self.emit_expr_as(expr, inner)
+            }
+            _ => {
+                let value = self.emit_expr(expr)?;
+                self.coerce_value(value, expected)
+            }
+        }
+    }
+
+    fn coerce_value(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        expected: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        match expected {
+            Type::I32 | Type::I64 if value.is_int_value() => {
+                let value = value.into_int_value();
+                let target = match expected {
+                    Type::I32 => self.context.i32_type(),
+                    Type::I64 => self.context.i64_type(),
+                    _ => unreachable!(),
+                };
+                let source_bits = value.get_type().get_bit_width();
+                let target_bits = target.get_bit_width();
+                if source_bits < target_bits {
+                    Ok(self
+                        .builder
+                        .build_int_s_extend(value, target, "int_extend")
+                        .unwrap()
+                        .into())
+                } else if source_bits > target_bits {
+                    Ok(self
+                        .builder
+                        .build_int_truncate(value, target, "int_truncate")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(value.into())
+                }
+            }
+            Type::F32 | Type::F64 if value.is_float_value() => {
+                let value = value.into_float_value();
+                let target = match expected {
+                    Type::F32 => self.context.f32_type(),
+                    Type::F64 => self.context.f64_type(),
+                    _ => unreachable!(),
+                };
+                if value.get_type() == target {
+                    Ok(value.into())
+                } else if target == self.context.f64_type() {
+                    Ok(self
+                        .builder
+                        .build_float_ext(value, target, "float_extend")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_trunc(value, target, "float_truncate")
+                        .unwrap()
+                        .into())
+                }
+            }
+            Type::Optional(inner) | Type::Ref(inner) | Type::MutRef(inner) => {
+                self.coerce_value(value, inner)
+            }
+            _ => Ok(value),
         }
     }
 
@@ -776,6 +906,7 @@ impl<'ctx> Codegen<'ctx> {
 
         let outer_block = self.builder.get_insert_block();
         let outer_vars = std::mem::replace(&mut self.vars, vec![HashMap::new()]);
+        self.return_types.push(ret_type.clone());
         self.builder.position_at_end(entry);
 
         let result: Result<(), String> = (|| {
@@ -805,6 +936,7 @@ impl<'ctx> Codegen<'ctx> {
         })();
 
         self.vars = outer_vars;
+        self.return_types.pop();
         if let Some(block) = outer_block {
             self.builder.position_at_end(block);
         }
@@ -839,8 +971,19 @@ impl<'ctx> Codegen<'ctx> {
         left: &Expr,
         right: &Expr,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let lv = self.emit_expr(left)?;
-        let rv = self.emit_expr(right)?;
+        let hint = self
+            .expr_type_hint(left)
+            .or_else(|| self.expr_type_hint(right));
+        let lv = if let Some(expected) = &hint {
+            self.emit_expr_as(left, expected)?
+        } else {
+            self.emit_expr(left)?
+        };
+        let rv = if let Some(expected) = &hint {
+            self.emit_expr_as(right, expected)?
+        } else {
+            self.emit_expr(right)?
+        };
 
         match op {
             BinOp::Add => {
@@ -1052,46 +1195,34 @@ impl<'ctx> Codegen<'ctx> {
                         .into())
                 }
             }
-            BinOp::Gt => Ok(self
-                .builder
-                .build_int_compare(
-                    IntPredicate::SGT,
-                    lv.into_int_value(),
-                    rv.into_int_value(),
-                    "gt",
-                )
-                .unwrap()
-                .into()),
-            BinOp::Lt => Ok(self
-                .builder
-                .build_int_compare(
-                    IntPredicate::SLT,
-                    lv.into_int_value(),
-                    rv.into_int_value(),
-                    "lt",
-                )
-                .unwrap()
-                .into()),
-            BinOp::Gte => Ok(self
-                .builder
-                .build_int_compare(
-                    IntPredicate::SGE,
-                    lv.into_int_value(),
-                    rv.into_int_value(),
-                    "gte",
-                )
-                .unwrap()
-                .into()),
-            BinOp::Lte => Ok(self
-                .builder
-                .build_int_compare(
-                    IntPredicate::SLE,
-                    lv.into_int_value(),
-                    rv.into_int_value(),
-                    "lte",
-                )
-                .unwrap()
-                .into()),
+            BinOp::Gt => self.emit_comparison(
+                lv,
+                rv,
+                IntPredicate::SGT,
+                inkwell::FloatPredicate::OGT,
+                "gt",
+            ),
+            BinOp::Lt => self.emit_comparison(
+                lv,
+                rv,
+                IntPredicate::SLT,
+                inkwell::FloatPredicate::OLT,
+                "lt",
+            ),
+            BinOp::Gte => self.emit_comparison(
+                lv,
+                rv,
+                IntPredicate::SGE,
+                inkwell::FloatPredicate::OGE,
+                "gte",
+            ),
+            BinOp::Lte => self.emit_comparison(
+                lv,
+                rv,
+                IntPredicate::SLE,
+                inkwell::FloatPredicate::OLE,
+                "lte",
+            ),
             BinOp::And => Ok(self
                 .builder
                 .build_and(lv.into_int_value(), rv.into_int_value(), "and")
@@ -1113,6 +1244,73 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
+        }
+    }
+
+    fn emit_comparison(
+        &self,
+        left: BasicValueEnum<'ctx>,
+        right: BasicValueEnum<'ctx>,
+        int_predicate: IntPredicate,
+        float_predicate: inkwell::FloatPredicate,
+        name: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if left.is_int_value() && right.is_int_value() {
+            Ok(self
+                .builder
+                .build_int_compare(
+                    int_predicate,
+                    left.into_int_value(),
+                    right.into_int_value(),
+                    name,
+                )
+                .unwrap()
+                .into())
+        } else if left.is_float_value() && right.is_float_value() {
+            Ok(self
+                .builder
+                .build_float_compare(
+                    float_predicate,
+                    left.into_float_value(),
+                    right.into_float_value(),
+                    name,
+                )
+                .unwrap()
+                .into())
+        } else {
+            Err("error: comparison requires matching numeric operands".to_string())
+        }
+    }
+
+    fn expr_type_hint(&self, expr: &Expr) -> Option<Type> {
+        match expr {
+            Expr::Ident(name) | Expr::Borrow { name, .. } => self.load_var(name).map(|(_, ty)| ty),
+            Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
+            Expr::BoolLit(_) | Expr::Not(_) => Some(Type::Bool),
+            Expr::FnCall { callee, .. } => self
+                .fn_signatures
+                .get(callee)
+                .map(|(_, ret)| ret.clone())
+                .or_else(|| {
+                    self.load_var(callee).and_then(|(_, ty)| match ty {
+                        Type::Function { ret, .. } => Some(*ret),
+                        _ => None,
+                    })
+                }),
+            Expr::BinOp { left, right, .. } => self
+                .expr_type_hint(left)
+                .or_else(|| self.expr_type_hint(right)),
+            Expr::Unwrap(inner) => self.expr_type_hint(inner).map(|ty| match ty {
+                Type::Optional(inner) => *inner,
+                other => other,
+            }),
+            Expr::IntLit(_)
+            | Expr::FloatLit(_)
+            | Expr::Null
+            | Expr::MethodCall { .. }
+            | Expr::OptionalMethodCall { .. }
+            | Expr::ArrowFn { .. }
+            | Expr::If { .. } => None,
         }
     }
 
@@ -1731,6 +1929,47 @@ mod tests {
     use rsts_core::parser::Parser;
 
     #[test]
+    fn emits_context_typed_numeric_literals() {
+        let source = r#"
+            const calculate = (big: i64, small: f32): void => {
+                const next: i64 = big + 2;
+                const ratio: f32 = small + 2.5;
+                console.log(next);
+                console.log(ratio);
+            };
+        "#;
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let output =
+            std::env::temp_dir().join(format!("rsts-typed-numeric-{}", std::process::id()));
+        compile(&program, "typed_numeric", output.to_str().unwrap()).unwrap();
+        let ir_path = output.with_extension("ll");
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
+        assert!(ir.contains("add i64"));
+        assert!(ir.contains("fadd float"));
+        std::fs::remove_file(ir_path).unwrap();
+    }
+
+    #[test]
+    fn emits_transparent_primitive_borrows() {
+        let source = r#"
+            const increment = (value: &i32): i32 => value + 1;
+            const main = (): void => {
+                const value: i32 = 41;
+                console.log(increment(&value));
+            };
+        "#;
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let output = std::env::temp_dir().join(format!("rsts-borrow-{}", std::process::id()));
+        compile(&program, "borrow", output.to_str().unwrap()).unwrap();
+        let ir_path = output.with_extension("ll");
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
+        assert!(ir.contains("define i32 @increment(i32"));
+        std::fs::remove_file(ir_path).unwrap();
+    }
+
+    #[test]
     fn emits_runtime_string_concatenation() {
         let source = r#"
             export const greetingWithConcatenation = (name: &string): void => {
@@ -1755,8 +1994,8 @@ mod tests {
     #[test]
     fn emits_runtime_string_for_template_literal() {
         let source = r#"
-            const saudar = (nome: &string): void => {
-                console.log(`Olá, ${nome}`);
+            const greet = (name: &string): void => {
+                console.log(`Hello, ${name}`);
             };
         "#;
         let tokens = Token::lexer(source).filter_map(Result::ok).collect();

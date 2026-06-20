@@ -12,6 +12,10 @@ impl Parser {
         Self { tokens, pos: 0 }
     }
 
+    pub fn position(&self) -> usize {
+        self.pos.min(self.tokens.len().saturating_sub(1))
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     fn peek(&self) -> Option<&Token> {
@@ -34,8 +38,8 @@ impl Parser {
                 self.advance();
                 Ok(())
             }
-            Some(t) => Err(format!("Expected {:?}, found {:?}", expected, t)),
-            None => Err(format!("Expected {:?}, found EOF", expected)),
+            Some(t) => Err(format!("Expected {expected:?}, found {t:?}")),
+            None => Err(format!("Expected {expected:?}, found EOF")),
         }
     }
 
@@ -101,7 +105,7 @@ impl Parser {
             Some(Token::TyBool) => Ok(Type::Bool),
             Some(Token::TyString) => Ok(Type::Str),
             Some(Token::TyVoid) => Ok(Type::Void),
-            Some(t) => Err(format!("Expected type, found {:?}", t)),
+            Some(t) => Err(format!("Expected type, found {t:?}")),
             None => Err("Expected type, found EOF".to_string()),
         }
     }
@@ -155,13 +159,13 @@ impl Parser {
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
             let imported = match self.advance() {
                 Some(Token::Ident(name)) => name.clone(),
-                other => return Err(format!("Expected imported name, found {:?}", other)),
+                other => return Err(format!("Expected imported name, found {other:?}")),
             };
             let local = if matches!(self.peek(), Some(Token::As)) {
                 self.advance();
                 match self.advance() {
                     Some(Token::Ident(name)) => name.clone(),
-                    other => return Err(format!("Expected import alias, found {:?}", other)),
+                    other => return Err(format!("Expected import alias, found {other:?}")),
                 }
             } else {
                 imported.clone()
@@ -177,7 +181,7 @@ impl Parser {
         self.expect(&Token::From)?;
         let source = match self.advance() {
             Some(Token::StringLit(source)) => source.clone(),
-            other => return Err(format!("Expected module string, found {:?}", other)),
+            other => return Err(format!("Expected module string, found {other:?}")),
         };
         self.skip_semicolon();
         Ok(ImportDecl { source, specifiers })
@@ -192,22 +196,21 @@ impl Parser {
 
             let name = match self.advance() {
                 Some(Token::Ident(s)) => s.clone(),
-                other => return Err(format!("Expected identifier, found {:?}", other)),
+                other => return Err(format!("Expected identifier, found {other:?}")),
             };
 
             // const name = (params): RetType => { ... }  — function
-            if matches!(self.peek(), Some(Token::Eq)) {
-                if matches!(self.peek2(), Some(Token::LParen)) {
-                    self.advance(); // consume =
-                    let (params, ret_type, body) = self.parse_arrow_fn_parts()?;
-                    self.skip_semicolon();
-                    return Ok(Item::FnDecl {
-                        name,
-                        params,
-                        ret_type,
-                        body,
-                    });
-                }
+            if matches!(self.peek(), Some(Token::Eq)) && matches!(self.peek2(), Some(Token::LParen))
+            {
+                self.advance(); // consume =
+                let (params, ret_type, body) = self.parse_arrow_fn_parts()?;
+                self.skip_semicolon();
+                return Ok(Item::FnDecl {
+                    name,
+                    params,
+                    ret_type,
+                    body,
+                });
             }
 
             // variable declaration
@@ -294,7 +297,7 @@ impl Parser {
 
                 let name = match self.advance() {
                     Some(Token::Ident(s)) => s.clone(),
-                    other => return Err(format!("Expected identifier, found {:?}", other)),
+                    other => return Err(format!("Expected identifier, found {other:?}")),
                 };
 
                 let ty = if matches!(self.peek(), Some(Token::Colon)) {
@@ -566,7 +569,7 @@ impl Parser {
             };
             let name = match self.advance() {
                 Some(Token::Ident(s)) => s.clone(),
-                other => return Err(format!("Expected identifier after &, found {:?}", other)),
+                other => return Err(format!("Expected identifier after &, found {other:?}")),
             };
             return Ok(Expr::Borrow { mutable, name });
         }
@@ -584,7 +587,7 @@ impl Parser {
                     self.advance();
                     let method = match self.advance() {
                         Some(Token::Ident(s)) => s.clone(),
-                        other => return Err(format!("Expected method name, found {:?}", other)),
+                        other => return Err(format!("Expected method name, found {other:?}")),
                     };
                     if matches!(self.peek(), Some(Token::LParen)) {
                         self.advance();
@@ -602,7 +605,7 @@ impl Parser {
                     let method = match self.advance() {
                         Some(Token::Ident(s)) => s.clone(),
                         other => {
-                            return Err(format!("Expected method name after ?., found {:?}", other))
+                            return Err(format!("Expected method name after ?., found {other:?}"))
                         }
                     };
                     if matches!(self.peek(), Some(Token::LParen)) {
@@ -713,7 +716,7 @@ impl Parser {
                 })
             }
 
-            other => Err(format!("Unexpected token in expression: {:?}", other)),
+            other => Err(format!("Unexpected token in expression: {other:?}")),
         }
     }
 
@@ -803,7 +806,7 @@ impl Parser {
                     self.advance();
                     let method = match self.advance() {
                         Some(Token::Ident(s)) => s.clone(),
-                        other => return Err(format!("Expected method name, found {:?}", other)),
+                        other => return Err(format!("Expected method name, found {other:?}")),
                     };
                     self.expect(&Token::LParen)?;
                     let args = self.parse_args()?;
@@ -818,7 +821,7 @@ impl Parser {
                     let method = match self.advance() {
                         Some(Token::Ident(s)) => s.clone(),
                         other => {
-                            return Err(format!("Expected method name after ?., found {:?}", other))
+                            return Err(format!("Expected method name after ?., found {other:?}"))
                         }
                     };
                     self.expect(&Token::LParen)?;
@@ -896,7 +899,7 @@ impl Parser {
 
             let name = match self.advance() {
                 Some(Token::Ident(s)) => s.clone(),
-                other => return Err(format!("Expected parameter name, found {:?}", other)),
+                other => return Err(format!("Expected parameter name, found {other:?}")),
             };
 
             self.expect(&Token::Colon)?;
@@ -962,7 +965,7 @@ mod tests {
     #[test]
     fn parses_template_literal_with_interpolation() {
         let program = parse(
-            "export const saudar = (nome: &string): void => { console.log(`Olá, ${nome}`); };",
+            "export const greet = (name: &string): void => { console.log(`Hello, ${name}`); };",
         );
         let Item::FnDecl { body, .. } = &program.items[0] else {
             panic!("expected function declaration");
@@ -973,8 +976,8 @@ mod tests {
         let Expr::TemplateLit(parts) = &args[0] else {
             panic!("expected template literal");
         };
-        assert!(matches!(&parts[0], TemplatePart::Text(text) if text == "Olá, "));
-        assert!(matches!(&parts[1], TemplatePart::Expr(Expr::Ident(name)) if name == "nome"));
+        assert!(matches!(&parts[0], TemplatePart::Text(text) if text == "Hello, "));
+        assert!(matches!(&parts[1], TemplatePart::Expr(Expr::Ident(name)) if name == "name"));
     }
 
     #[test]

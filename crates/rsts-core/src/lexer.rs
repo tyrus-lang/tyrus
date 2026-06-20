@@ -241,13 +241,13 @@ mod tests {
 
     #[test]
     fn accepts_single_and_double_quoted_strings() {
-        let source = r#""It's rsts" 'Ele disse "olá"'"#;
+        let source = r#""It's rsts" 'She said "hello"'"#;
         let tokens = Token::lexer(source).collect::<Result<Vec<_>, _>>().unwrap();
         assert_eq!(
             tokens,
             vec![
                 Token::StringLit("It's rsts".to_string()),
-                Token::StringLit("Ele disse \"olá\"".to_string()),
+                Token::StringLit("She said \"hello\"".to_string()),
             ]
         );
     }

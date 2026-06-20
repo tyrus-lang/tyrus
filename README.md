@@ -102,6 +102,9 @@ source.rsts
  Parser
     │  AST: Program { items: [Item::FnDecl, Item::Stmt, …] }
     ▼
+ Semantic Analyzer / Type Checker
+    │  resolves scopes, infers expression types, validates calls and returns
+    ▼
  Borrow Checker
     │  validates: ownership, moves, borrows, mutability, null safety
     ▼
@@ -119,6 +122,10 @@ source.rsts
 **Lexer** (`crates/rsts-core/src/lexer.rs`) — powered by [logos](https://github.com/maciejhirsz/logos). Tokenizes the source into typed tokens. Keywords (`const`, `let`, `if`, `return`, etc.) are matched before the generic `Ident` rule. Whitespace and comments are skipped.
 
 **Parser** (`crates/rsts-core/src/parser.rs`) — recursive descent parser. Produces a typed AST defined in `crates/rsts-core/src/ast.rs`. Operator precedence (lowest to highest): `??` → `||` → `&&` → `===`/`!==` → `>`/`<`/`>=`/`<=` → `+`/`-` → `*`/`/`/`%` → `**` → unary → postfix.
+
+**Semantic Analyzer** (`crates/rsts-core/src/type_checker.rs`) — resolves lexical scopes and symbols, infers every expression type, validates assignments, operators, function arguments, return values and exhaustive return paths. Diagnostics carry stable error codes and source ranges. Imported signatures are checked across module boundaries before LLVM generation.
+
+**Source Analysis** (`crates/rsts-core/src/analysis.rs`) — maintains byte-accurate spans and node IDs for programs, imports, items, parameters, statements and expressions. It is shared by CLI diagnostics and the Language Server.
 
 **Borrow Checker** (`crates/rsts-core/src/borrow_checker.rs`) — walks the AST and enforces:
 - Each value has exactly one owner

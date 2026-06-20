@@ -33,11 +33,13 @@ JavaScript executado em navegadores.
 - [x] Módulos locais com imports nomeados, aliases, exports por declaração e detecção de ciclos
 - [x] Módulos nativos com prefixo `rsts:`, começando por `rsts:fs`
 - [x] Language Server básico com diagnósticos, hover, definição, completion e auto-import
+- [x] Diagnósticos estruturados com código, arquivo, linha, coluna e trecho do código
+- [x] Resolução de nomes, tabela de símbolos e spans para todos os nós semânticos
+- [x] Verificação de tipos em expressões, operadores, atribuições, chamadas e retornos
+- [x] Verificação de assinaturas importadas entre módulos
 
 ## Próximos fundamentos da linguagem
 
-- [ ] Diagnósticos com arquivo, linha, coluna e trecho do código
-- [ ] Verificação de tipos completa em expressões, chamadas e retornos
 - [ ] Análise de fluxo para ownership, moves e nullability em todos os caminhos
 - [ ] Lifetimes e validação de referências que escapam do escopo
 - [ ] Destruição determinística (`Drop`) para valores com recursos
@@ -71,8 +73,8 @@ JavaScript executado em navegadores.
 
 ## Desempenho e produção
 
-- [ ] Testes automatizados do lexer, parser, checker e codegen
-- [ ] Suíte de programas que devem falhar em compilação
+- [x] Testes automatizados do lexer, parser, checker e codegen
+- [x] Suíte de programas que devem falhar em compilação
 - [ ] Benchmarks reproduzíveis contra Node.js, Rust e outras runtimes
 - [ ] Configuração de otimização por projeto e perfil
 - [ ] LTO, otimização orientada por perfil e redução do tamanho do binário

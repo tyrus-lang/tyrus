@@ -1,0 +1,53 @@
+# Regras do projeto rsts
+
+## Comunicação
+
+- Sempre se comunique com o usuário em português.
+- Seja direto, técnico e explícito sobre resultados, limitações e próximos passos.
+
+## Idioma do repositório
+
+- Todo conteúdo do repositório deve ser escrito em inglês: código, identificadores,
+  comentários, mensagens, diagnósticos, documentação, exemplos, fixtures, testes e
+  saída de scripts.
+- As únicas exceções são `ROADMAP.md` e este `AGENTS.md`, que devem permanecer em
+  português.
+- Não introduza textos de interface ou demonstração em português fora dessas duas
+  exceções.
+
+## Direção da linguagem
+
+- O rsts combina sintaxe familiar de TypeScript com semântica, segurança e geração
+  de código nativo inspiradas em Rust.
+- Preserve sintaxe TypeScript sempre que ela não comprometer as garantias da
+  linguagem. Exemplos: `T?`, `null`, `??` e narrowing em vez de expor diretamente
+  `Option<T>`, `Some` e `None`.
+- O compilador e o Language Server devem compartilhar a mesma análise semântica.
+  Não duplique regras de tipos ou resolução no cliente do editor.
+- Funcionalidades específicas de editor devem usar LSP sempre que forem aplicáveis
+  a mais de um editor.
+
+## Arquitetura
+
+- `crates/rsts-core`: lexer, parser, AST, análise semântica, tipos, módulos e borrow
+  checker.
+- `crates/rsts-codegen`: geração de LLVM IR e código nativo.
+- `crates/rsts-lsp`: implementação independente de editor do Language Server.
+- `editors/vscode`: cliente TypeScript do VS Code, gramática e empacotamento.
+- `src`: CLI e integração dos componentes.
+- `scripts/rsts`: testa, compila e instala o compilador e o Language Server.
+- `scripts/code`: valida, empacota e reinstala somente a extensão do VS Code.
+
+## Qualidade
+
+- Adicione ou atualize testes para toda mudança comportamental.
+- Execute `cargo fmt --all -- --check`, `cargo test --workspace` e
+  `cargo check --workspace --all-targets` após mudanças em Rust.
+- Execute `npm run check` e `npm run build` em `editors/vscode` após mudanças na
+  extensão.
+- Diagnósticos devem possuir código estável, mensagem em inglês e intervalo de
+  origem preciso.
+- Hover e completion de funções devem exibir nomes e tipos dos parâmetros quando
+  disponíveis.
+- Preserve alterações existentes do usuário e não modifique arquivos fora do
+  escopo da tarefa.

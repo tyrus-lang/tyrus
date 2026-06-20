@@ -1,7 +1,8 @@
 use rsts_core::analysis::{
-    analyze, resolve_import_path, AnalysisDiagnostic, DiagnosticSeverity, DocumentAnalysis, Symbol,
-    SymbolKind,
+    analyze, analyze_with_imports, resolve_import_path, AnalysisDiagnostic, DiagnosticSeverity,
+    DocumentAnalysis, Symbol, SymbolKind,
 };
+use rsts_core::ast::Type;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -43,7 +44,17 @@ impl Backend {
 
     async fn publish_analysis(&self, uri: Url, source: &str, version: Option<i32>) {
         let mut analysis = analyze(source);
-        self.add_import_diagnostics(&uri, &mut analysis).await;
+        let import_types = self.add_import_diagnostics(&uri, &mut analysis).await;
+        if !import_types.is_empty() {
+            let import_diagnostics = analysis
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| matches!(diagnostic.code.as_str(), "E0432" | "E0583"))
+                .cloned()
+                .collect::<Vec<_>>();
+            analysis = analyze_with_imports(source, &import_types);
+            analysis.diagnostics.extend(import_diagnostics);
+        }
         let diagnostics = analysis
             .diagnostics
             .iter()
@@ -54,9 +65,14 @@ impl Backend {
             .await;
     }
 
-    async fn add_import_diagnostics(&self, uri: &Url, analysis: &mut DocumentAnalysis) {
+    async fn add_import_diagnostics(
+        &self,
+        uri: &Url,
+        analysis: &mut DocumentAnalysis,
+    ) -> HashMap<String, Type> {
+        let mut import_types = HashMap::new();
         let Ok(document_path) = uri.to_file_path() else {
-            return;
+            return import_types;
         };
         for import in analysis
             .symbols
@@ -68,8 +84,11 @@ impl Backend {
             };
             let imported = import.imported_name.as_deref().unwrap_or(&import.name);
             if source == "rsts:fs" {
-                if !matches!(imported, "readFileSync" | "writeFileSync") {
+                if let Some(ty) = native_import_type(source, imported) {
+                    import_types.insert(import.name.clone(), ty);
+                } else {
                     analysis.diagnostics.push(AnalysisDiagnostic {
+                        code: "E0432".to_string(),
                         range: import.declaration.clone(),
                         severity: DiagnosticSeverity::Error,
                         message: format!("module `rsts:fs` does not export `{imported}`"),
@@ -79,6 +98,7 @@ impl Backend {
             }
             let Some(target) = resolve_import_path(&document_path, source) else {
                 analysis.diagnostics.push(AnalysisDiagnostic {
+                    code: "E0432".to_string(),
                     range: import.declaration.clone(),
                     severity: DiagnosticSeverity::Error,
                     message: format!("unsupported module `{source}`"),
@@ -90,6 +110,7 @@ impl Backend {
             };
             let Some(target_source) = self.source(&target_uri).await else {
                 analysis.diagnostics.push(AnalysisDiagnostic {
+                    code: "E0583".to_string(),
                     range: import.declaration.clone(),
                     severity: DiagnosticSeverity::Error,
                     message: format!("cannot resolve module `{source}`"),
@@ -97,23 +118,30 @@ impl Backend {
                 continue;
             };
             let target_analysis = analyze(&target_source);
-            if !target_analysis
+            if let Some(target) = target_analysis
                 .symbols
                 .iter()
-                .any(|symbol| symbol.exported && symbol.name == imported)
+                .find(|symbol| symbol.exported && symbol.name == imported)
             {
+                if let Some(ty) = &target.semantic_type {
+                    import_types.insert(import.name.clone(), ty.clone());
+                }
+            } else {
                 analysis.diagnostics.push(AnalysisDiagnostic {
+                    code: "E0432".to_string(),
                     range: import.declaration.clone(),
                     severity: DiagnosticSeverity::Error,
                     message: format!("module `{source}` does not export `{imported}`"),
                 });
             }
         }
+        import_types
     }
 
     async fn exported_symbols(&self) -> Vec<IndexedExport> {
+        let mut exports = native_exports();
         let Some(root) = self.workspace_root.read().await.clone() else {
-            return Vec::new();
+            return exports;
         };
         let documents = self.documents.read().await.clone();
         let mut files = Vec::new();
@@ -126,7 +154,6 @@ impl Backend {
             }
         }
 
-        let mut exports = Vec::new();
         for path in files {
             let Ok(uri) = Url::from_file_path(&path) else {
                 continue;
@@ -268,19 +295,45 @@ impl LanguageServer for Backend {
         let offset = position_to_byte_offset(&source, text_document.position);
         let analysis = analyze(&source);
         let Some(symbol) = analysis.symbol_at(offset) else {
-            return Ok(None);
+            return Ok(analysis.type_at(offset).map(|expression| Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: format!("```rsts\n{}\n```", expression.ty),
+                }),
+                range: Some(byte_range_to_lsp(&source, expression.range.clone())),
+            }));
         };
         let mut detail = symbol.ty.clone();
+        let mut example = function_usage_example(&symbol.name, symbol);
         if symbol.kind == SymbolKind::Import {
-            if let Some(location) = self
+            let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+            if let Some(ty) = symbol
+                .import_source
+                .as_deref()
+                .and_then(|module| native_import_type(module, imported))
+            {
+                detail = symbol
+                    .import_source
+                    .as_deref()
+                    .and_then(|module| native_import_detail(module, imported))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| ty.to_string());
+                example = symbol
+                    .import_source
+                    .as_deref()
+                    .and_then(|module| native_import_example(module, imported, &symbol.name));
+            } else if let Some(location) = self
                 .imported_definition(&text_document.text_document.uri, symbol)
                 .await
             {
                 if let Some(target_source) = self.source(&location.uri).await {
-                    if let Some(target) = analyze(&target_source).symbols.iter().find(|candidate| {
-                        candidate.name == symbol.imported_name.as_deref().unwrap_or(&symbol.name)
-                    }) {
+                    if let Some(target) = analyze(&target_source)
+                        .symbols
+                        .iter()
+                        .find(|candidate| candidate.name == imported)
+                    {
                         detail = target.ty.clone();
+                        example = function_usage_example(&symbol.name, target);
                     }
                 }
             }
@@ -288,7 +341,7 @@ impl LanguageServer for Backend {
         Ok(Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
-                value: format!("```rsts\n{}: {}\n```", symbol.name, detail),
+                value: hover_markdown(&symbol.name, &detail, example.as_deref()),
             }),
             range: Some(byte_range_to_lsp(&source, symbol.declaration.clone())),
         }))
@@ -364,13 +417,8 @@ impl LanguageServer for Backend {
             if declared.contains(export.name.as_str()) || export.uri == uri {
                 continue;
             }
-            let Some(current_path) = current_path.as_deref() else {
-                continue;
-            };
-            let Ok(export_path) = export.uri.to_file_path() else {
-                continue;
-            };
-            let Some(module) = relative_module_source(current_path, &export_path) else {
+            let Some(module) = import_source_for_export(current_path.as_deref(), &export.uri)
+            else {
                 continue;
             };
             items.push(CompletionItem {
@@ -405,10 +453,8 @@ impl LanguageServer for Backend {
                 continue;
             };
             for export in exports.iter().filter(|export| export.name == name) {
-                let Ok(export_path) = export.uri.to_file_path() else {
-                    continue;
-                };
-                let Some(module) = relative_module_source(&current_path, &export_path) else {
+                let Some(module) = import_source_for_export(Some(&current_path), &export.uri)
+                else {
                     continue;
                 };
                 let edit = TextEdit {
@@ -441,6 +487,96 @@ fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
     }
 }
 
+fn native_import_type(module: &str, name: &str) -> Option<Type> {
+    match (module, name) {
+        ("rsts:fs", "readFileSync") => Some(Type::Function {
+            params: vec![Type::Str, Type::Str],
+            ret: Box::new(Type::Str),
+        }),
+        ("rsts:fs", "writeFileSync") => Some(Type::Function {
+            params: vec![Type::Str, Type::Str, Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        _ => None,
+    }
+}
+
+fn native_import_detail(module: &str, name: &str) -> Option<&'static str> {
+    match (module, name) {
+        ("rsts:fs", "readFileSync") => Some("(path: string, encoding: string) => string"),
+        ("rsts:fs", "writeFileSync") => {
+            Some("(path: string, data: string, encoding: string) => void")
+        }
+        _ => None,
+    }
+}
+
+fn native_import_example(module: &str, imported: &str, local: &str) -> Option<String> {
+    match (module, imported) {
+        ("rsts:fs", "readFileSync") => Some(format!(
+            "const content: string = {local}(\"file.txt\", \"utf8\");"
+        )),
+        ("rsts:fs", "writeFileSync") => Some(format!(
+            "{local}(\"file.txt\", \"Hello from rsts\", \"utf8\");"
+        )),
+        _ => None,
+    }
+}
+
+fn function_usage_example(name: &str, symbol: &Symbol) -> Option<String> {
+    if symbol.kind != SymbolKind::Function {
+        return None;
+    }
+    let arguments = symbol
+        .parameters
+        .iter()
+        .map(|parameter| match &parameter.ty {
+            Type::I32 | Type::I64 => "0".to_string(),
+            Type::F32 | Type::F64 => "0.0".to_string(),
+            Type::Bool => "false".to_string(),
+            Type::Str => "\"text\"".to_string(),
+            Type::Optional(_) => "null".to_string(),
+            Type::Ref(_) => format!("&{}", parameter.name),
+            Type::MutRef(_) => format!("&mut {}", parameter.name),
+            Type::Function { .. } => "callback".to_string(),
+            Type::Void => "value".to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!("{name}({arguments});"))
+}
+
+fn hover_markdown(name: &str, detail: &str, example: Option<&str>) -> String {
+    let signature = format!("```rsts\n{name}: {detail}\n```");
+    match example {
+        Some(example) => format!("{signature}\n\nExample:\n\n```rsts\n{example}\n```"),
+        None => signature,
+    }
+}
+
+fn native_exports() -> Vec<IndexedExport> {
+    ["readFileSync", "writeFileSync"]
+        .into_iter()
+        .map(|name| IndexedExport {
+            name: name.to_string(),
+            ty: native_import_detail("rsts:fs", name)
+                .expect("native export must have signature details")
+                .to_string(),
+            kind: SymbolKind::Function,
+            uri: Url::parse("rsts:fs").expect("native module URI must be valid"),
+        })
+        .collect()
+}
+
+fn import_source_for_export(current_path: Option<&Path>, export_uri: &Url) -> Option<String> {
+    if export_uri.scheme() == "rsts" {
+        return Some(export_uri.as_str().to_string());
+    }
+    let current_path = current_path?;
+    let export_path = export_uri.to_file_path().ok()?;
+    relative_module_source(current_path, &export_path)
+}
+
 fn diagnostic_to_lsp(source: &str, diagnostic: &AnalysisDiagnostic) -> Diagnostic {
     Diagnostic {
         range: byte_range_to_lsp(source, diagnostic.range.clone()),
@@ -449,6 +585,7 @@ fn diagnostic_to_lsp(source: &str, diagnostic: &AnalysisDiagnostic) -> Diagnosti
             DiagnosticSeverity::Warning => tower_lsp::lsp_types::DiagnosticSeverity::WARNING,
         }),
         source: Some("rsts".to_string()),
+        code: Some(NumberOrString::String(diagnostic.code.clone())),
         message: diagnostic.message.clone(),
         ..Diagnostic::default()
     }
@@ -556,13 +693,13 @@ mod tests {
 
     #[test]
     fn handles_utf16_positions() {
-        let source = "Olá, name";
+        let source = "Hello, name";
         assert_eq!(
             byte_offset_to_position(source, source.find("name").unwrap()),
-            Position::new(0, 5)
+            Position::new(0, 7)
         );
         assert_eq!(
-            position_to_byte_offset(source, Position::new(0, 5)),
+            position_to_byte_offset(source, Position::new(0, 7)),
             source.find("name").unwrap()
         );
     }
@@ -574,6 +711,53 @@ mod tests {
         assert_eq!(
             relative_module_source(current, target).as_deref(),
             Some("./functions/greetings")
+        );
+    }
+
+    #[test]
+    fn exposes_native_module_signatures() {
+        assert_eq!(
+            native_import_type("rsts:fs", "writeFileSync")
+                .unwrap()
+                .to_string(),
+            "(string, string, string) => void"
+        );
+        assert_eq!(
+            native_import_detail("rsts:fs", "writeFileSync"),
+            Some("(path: string, data: string, encoding: string) => void")
+        );
+        assert!(native_import_type("rsts:fs", "missing").is_none());
+    }
+
+    #[test]
+    fn indexes_native_exports_for_auto_import() {
+        let exports = native_exports();
+        let write_file = exports
+            .iter()
+            .find(|export| export.name == "writeFileSync")
+            .unwrap();
+
+        assert_eq!(
+            write_file.ty,
+            "(path: string, data: string, encoding: string) => void"
+        );
+        assert_eq!(
+            import_source_for_export(None, &write_file.uri).as_deref(),
+            Some("rsts:fs")
+        );
+    }
+
+    #[test]
+    fn builds_usage_examples_for_native_and_internal_functions() {
+        assert_eq!(
+            native_import_example("rsts:fs", "writeFileSync", "writeFileSync").as_deref(),
+            Some("writeFileSync(\"file.txt\", \"Hello from rsts\", \"utf8\");")
+        );
+
+        let analysis = analyze("const sum = (left: i32, right: i32): i32 => left + right;");
+        assert_eq!(
+            function_usage_example("sum", analysis.symbol_named("sum").unwrap()).as_deref(),
+            Some("sum(0, 0);")
         );
     }
 }

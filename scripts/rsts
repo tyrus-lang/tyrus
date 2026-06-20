@@ -9,13 +9,13 @@ destination="${install_dir}/rsts"
 
 cd "${project_dir}"
 
-echo "==> Executando testes"
+echo "==> Running tests"
 cargo test --workspace
 
-echo "==> Compilando em modo release"
+echo "==> Building in release mode"
 cargo build --release
 
-echo "==> Atualizando ${destination}"
+echo "==> Updating ${destination}"
 mkdir -p "${install_dir}"
 temporary="$(mktemp "${install_dir}/.rsts.XXXXXX")"
 trap 'rm -f "${temporary}"' EXIT
@@ -23,6 +23,6 @@ install -m 755 target/release/rsts "${temporary}"
 mv -f "${temporary}" "${destination}"
 trap - EXIT
 
-echo "==> rsts atualizado com sucesso"
+echo "==> rsts updated successfully"
 "${destination}" --version
-echo "    Recarregue o editor para reiniciar um Language Server que já esteja em execução."
+echo "    Reload the editor to restart any running Language Server."

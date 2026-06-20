@@ -1,3 +1,4 @@
+use crate::analysis::{analyze_with_imports, DiagnosticSeverity};
 use crate::ast::*;
 use crate::lexer::Token;
 use crate::parser::Parser;
@@ -6,10 +7,30 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const FS_BUILTINS: &[(&str, &str)] = &[
-    ("readFileSync", "__rsts_fs_readFileSync"),
-    ("writeFileSync", "__rsts_fs_writeFileSync"),
-];
+fn fs_builtins() -> HashMap<String, ExportInfo> {
+    HashMap::from([
+        (
+            "readFileSync".to_string(),
+            ExportInfo {
+                target: "__rsts_fs_readFileSync".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str, Type::Str],
+                    ret: Box::new(Type::Str),
+                },
+            },
+        ),
+        (
+            "writeFileSync".to_string(),
+            ExportInfo {
+                target: "__rsts_fs_writeFileSync".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str, Type::Str, Type::Str],
+                    ret: Box::new(Type::Void),
+                },
+            },
+        ),
+    ])
+}
 
 pub fn load_program(entry: &Path) -> Result<Program, String> {
     let entry = entry
@@ -26,10 +47,16 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
 
 #[derive(Default)]
 struct ModuleLoader {
-    cache: HashMap<PathBuf, HashMap<String, String>>,
+    cache: HashMap<PathBuf, HashMap<String, ExportInfo>>,
     visiting: Vec<PathBuf>,
     items: Vec<Item>,
     next_module_id: usize,
+}
+
+#[derive(Debug, Clone)]
+struct ExportInfo {
+    target: String,
+    ty: Type,
 }
 
 impl ModuleLoader {
@@ -37,7 +64,7 @@ impl ModuleLoader {
         &mut self,
         path: &Path,
         is_entry: bool,
-    ) -> Result<HashMap<String, String>, String> {
+    ) -> Result<HashMap<String, ExportInfo>, String> {
         if let Some(exports) = self.cache.get(path) {
             return Ok(exports.clone());
         }
@@ -64,14 +91,12 @@ impl ModuleLoader {
         let module_id = self.next_module_id;
         self.next_module_id += 1;
         let mut symbols = HashMap::new();
+        let mut import_types = HashMap::new();
         let mut occupied = HashSet::new();
 
         for import in &program.imports {
             let imported_symbols = if import.source == "rsts:fs" {
-                FS_BUILTINS
-                    .iter()
-                    .map(|(name, symbol)| (name.to_string(), symbol.to_string()))
-                    .collect()
+                fs_builtins()
             } else {
                 let dependency = resolve_local_path(path, &import.source)?;
                 self.resolve_module(&dependency, false)?
@@ -91,8 +116,24 @@ impl ModuleLoader {
                         import.source, specifier.imported
                     )
                 })?;
-                symbols.insert(specifier.local.clone(), target.clone());
+                symbols.insert(specifier.local.clone(), target.target.clone());
+                import_types.insert(specifier.local.clone(), target.ty.clone());
             }
+        }
+
+        let analysis = analyze_with_imports(&source, &import_types);
+        let errors = analysis
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
+            .collect::<Vec<_>>();
+        if !errors.is_empty() {
+            let rendered = errors
+                .into_iter()
+                .map(|diagnostic| render_diagnostic(path, &source, diagnostic))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(rendered);
         }
 
         let mut declarations = HashMap::new();
@@ -111,7 +152,11 @@ impl ModuleLoader {
             } else {
                 format!("__rsts_module_{module_id}_{name}")
             };
-            declarations.insert(name.to_string(), target.clone());
+            let info = ExportInfo {
+                target: target.clone(),
+                ty: item_type(item).unwrap(),
+            };
+            declarations.insert(name.to_string(), info);
             symbols.insert(name.to_string(), target);
         }
 
@@ -144,6 +189,35 @@ impl ModuleLoader {
     }
 }
 
+fn render_diagnostic(
+    path: &Path,
+    source: &str,
+    diagnostic: &crate::analysis::AnalysisDiagnostic,
+) -> String {
+    let offset = diagnostic.range.start.min(source.len());
+    let prefix = &source[..offset];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let line_start = prefix.rfind('\n').map_or(0, |index| index + 1);
+    let column = source[line_start..offset].chars().count() + 1;
+    let line_text = source[offset..]
+        .find('\n')
+        .map(|length| &source[line_start..offset + length])
+        .unwrap_or(&source[line_start..]);
+    let underline_width = diagnostic
+        .range
+        .end
+        .saturating_sub(diagnostic.range.start)
+        .max(1);
+    format!(
+        "error[{}]: {}\n --> {}:{line}:{column}\n  |\n{line:>3} | {line_text}\n  | {}{}",
+        diagnostic.code,
+        diagnostic.message,
+        path.display(),
+        " ".repeat(column.saturating_sub(1)),
+        "^".repeat(underline_width),
+    )
+}
+
 fn resolve_local_path(importer: &Path, source: &str) -> Result<PathBuf, String> {
     if !source.starts_with('.') {
         return Err(format!(
@@ -168,6 +242,19 @@ fn resolve_local_path(importer: &Path, source: &str) -> Result<PathBuf, String> 
 fn item_name(item: &Item) -> Option<&str> {
     match item {
         Item::FnDecl { name, .. } | Item::Stmt(Stmt::VarDecl { name, .. }) => Some(name),
+        _ => None,
+    }
+}
+
+fn item_type(item: &Item) -> Option<Type> {
+    match item {
+        Item::FnDecl {
+            params, ret_type, ..
+        } => Some(Type::Function {
+            params: params.iter().map(|param| param.ty.clone()).collect(),
+            ret: Box::new(ret_type.clone()),
+        }),
+        Item::Stmt(Stmt::VarDecl { ty, .. }) => Some(ty.clone()),
         _ => None,
     }
 }
@@ -428,6 +515,29 @@ mod tests {
 
         let error = load_program(&root.join("a.rsts")).unwrap_err();
         assert!(error.contains("circular module import"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_invalid_arguments_across_modules_with_source_location() {
+        let root =
+            std::env::temp_dir().join(format!("rsts-module-types-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("math.rsts"),
+            "export const add = (left: i32, right: i32): i32 => left + right;",
+        )
+        .unwrap();
+        fs::write(
+            root.join("main.rsts"),
+            "import { add } from \"./math\";\nadd(\"wrong\", 2);",
+        )
+        .unwrap();
+
+        let error = load_program(&root.join("main.rsts")).unwrap_err();
+        assert!(error.contains("error[E0308]"));
+        assert!(error.contains("main.rsts:2:1"));
         fs::remove_dir_all(root).unwrap();
     }
 }

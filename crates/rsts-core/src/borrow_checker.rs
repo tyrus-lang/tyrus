@@ -1,5 +1,5 @@
 use crate::ast::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Tracks the ownership and borrow state of a variable.
 #[derive(Debug, Clone)]
@@ -104,6 +104,13 @@ pub struct BorrowChecker {
     scopes: Vec<Scope>,
     errors: Vec<String>,
     warnings: Vec<String>,
+    external_names: HashSet<String>,
+}
+
+impl Default for BorrowChecker {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl BorrowChecker {
@@ -112,6 +119,7 @@ impl BorrowChecker {
             scopes: vec![HashMap::new()],
             errors: vec![],
             warnings: vec![],
+            external_names: HashSet::new(),
         }
     }
 
@@ -200,6 +208,13 @@ impl BorrowChecker {
     // ── Public API ────────────────────────────────────────────────────────────
 
     pub fn check_program(&mut self, program: &Program) -> Vec<String> {
+        self.external_names.extend(
+            program
+                .imports
+                .iter()
+                .flat_map(|import| import.specifiers.iter())
+                .map(|specifier| specifier.local.clone()),
+        );
         // Module-level bindings are visible to every function in the module,
         // including functions declared before the binding's initializer.
         for item in &program.items {
@@ -208,6 +223,21 @@ impl BorrowChecker {
             }) = item
             {
                 self.declare(name, *mutable, ty.clone());
+            } else if let Item::FnDecl {
+                name,
+                params,
+                ret_type,
+                ..
+            } = item
+            {
+                self.declare(
+                    name,
+                    false,
+                    Type::Function {
+                        params: params.iter().map(|param| param.ty.clone()).collect(),
+                        ret: Box::new(ret_type.clone()),
+                    },
+                );
             }
         }
         for item in &program.items {
@@ -327,7 +357,9 @@ impl BorrowChecker {
     fn check_expr_read(&mut self, expr: &Expr) {
         match expr {
             Expr::Ident(name) => match self.lookup(name) {
-                None => self.error(format!("error: use of undeclared variable `{name}`")),
+                None if !self.external_names.contains(name) => {
+                    self.error(format!("error: use of undeclared variable `{name}`"))
+                }
                 Some(v) if !v.owns => self.error(format!("error: use of moved value `{name}`")),
                 _ => {}
             },
@@ -339,9 +371,10 @@ impl BorrowChecker {
                     .map(|v| (v.owns, v.mutable, v.borrow.clone()));
 
                 match state {
-                    None => {
+                    None if !self.external_names.contains(name) => {
                         self.error(format!("error: cannot borrow undeclared variable `{name}`"))
                     }
+                    None => {}
                     Some((owns, var_mutable, borrow)) => {
                         if !owns {
                             self.error(format!("error: cannot borrow moved value `{name}`"));
@@ -357,24 +390,20 @@ impl BorrowChecker {
                                 self.error(format!(
                                     "error: cannot borrow `{name}` as mutable because it is already borrowed"
                                 ));
-                            } else {
-                                if let Some(v) = self.lookup_mut(name) {
-                                    v.borrow = BorrowState::Mutable;
-                                }
+                            } else if let Some(v) = self.lookup_mut(name) {
+                                v.borrow = BorrowState::Mutable;
                             }
+                        } else if borrow == BorrowState::Mutable {
+                            self.error(format!(
+                                "error: cannot borrow `{name}` as immutable because it is already mutably borrowed"
+                            ));
                         } else {
-                            if borrow == BorrowState::Mutable {
-                                self.error(format!(
-                                    "error: cannot borrow `{name}` as immutable because it is already mutably borrowed"
-                                ));
-                            } else {
-                                let count = match &borrow {
-                                    BorrowState::Immutable(n) => n + 1,
-                                    _ => 1,
-                                };
-                                if let Some(v) = self.lookup_mut(name) {
-                                    v.borrow = BorrowState::Immutable(count);
-                                }
+                            let count = match &borrow {
+                                BorrowState::Immutable(n) => n + 1,
+                                _ => 1,
+                            };
+                            if let Some(v) = self.lookup_mut(name) {
+                                v.borrow = BorrowState::Immutable(count);
                             }
                         }
                     }

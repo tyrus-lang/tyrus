@@ -38,8 +38,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     client = undefined;
     const message = error instanceof Error ? error.message : String(error);
     void vscode.window.showErrorMessage(
-      `Não foi possível iniciar o rsts Language Server: ${message}. ` +
-        "Verifique rsts.server.path.",
+      `Could not start the rsts Language Server: ${message}. ` +
+        "Check rsts.server.path.",
     );
   }
 }

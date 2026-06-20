@@ -1,0 +1,79 @@
+use logos::Logos;
+use rsts_core::lexer::Token;
+use rsts_core::parser::Parser;
+use rsts_core::type_checker::{CheckSeverity, TypeChecker};
+
+fn assert_well_typed(source: &str) {
+    let tokens = Token::lexer(source).collect::<Result<Vec<_>, _>>().unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let errors = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
+fn accepts_well_typed_language_constructs() {
+    assert_well_typed(
+        r#"
+            const add = (left: i64, right: i64): i64 => left + right;
+            const total: i64 = add(20, 22);
+            const ratio: f32 = 1.5;
+            const message: string = "total: " + "42";
+            const optional: string? = null;
+            console.log(total);
+            console.log(ratio);
+            console.log(message);
+            console.log(optional ?? "none");
+        "#,
+    );
+}
+
+#[test]
+fn accepts_recursion_and_exhaustive_returns() {
+    assert_well_typed(
+        r#"
+            const factorial = (n: i32): i32 => {
+                if (n <= 1) {
+                    return 1;
+                } else {
+                    return n * factorial(n - 1);
+                }
+            };
+            console.log(factorial(5));
+        "#,
+    );
+}
+
+#[test]
+fn accepts_lexical_shadowing() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const value: i32 = 1;
+                if (true) {
+                    const value: string = "inner";
+                    console.log(value);
+                }
+                console.log(value);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_null_narrowing_in_branches() {
+    assert_well_typed(
+        r#"
+            const show = (value: string?): void => {
+                if (value !== null) {
+                    console.log(value);
+                } else {
+                    console.log("none");
+                }
+            };
+        "#,
+    );
+}

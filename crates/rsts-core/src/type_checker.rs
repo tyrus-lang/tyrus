@@ -1,0 +1,1023 @@
+use crate::ast::{BinOp, Expr, Item, Param, Program, Stmt, TemplatePart, Type};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckSeverity {
+    Error,
+    Warning,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckDiagnostic {
+    pub code: &'static str,
+    pub severity: CheckSeverity,
+    pub message: String,
+    pub subject: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InferredExpression {
+    pub ordinal: u32,
+    pub ty: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CheckResult {
+    pub diagnostics: Vec<CheckDiagnostic>,
+    pub expressions: Vec<InferredExpression>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum ValueType {
+    Known(Type),
+    IntegerLiteral,
+    FloatLiteral,
+    Null,
+    Unknown,
+    Error,
+}
+
+impl ValueType {
+    fn display(&self) -> String {
+        match self {
+            Self::Known(ty) => ty.to_string(),
+            Self::IntegerLiteral => "integer literal".to_string(),
+            Self::FloatLiteral => "float literal".to_string(),
+            Self::Null => "null".to_string(),
+            Self::Unknown => "unknown".to_string(),
+            Self::Error => "<error>".to_string(),
+        }
+    }
+
+    fn known(ty: &Type) -> Self {
+        Self::Known(ty.clone())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SymbolKind {
+    Variable,
+    Parameter,
+    Function,
+    Import,
+}
+
+#[derive(Debug, Clone)]
+struct Symbol {
+    ty: ValueType,
+    mutable: bool,
+    kind: SymbolKind,
+    used: bool,
+}
+
+pub struct TypeChecker {
+    scopes: Vec<HashMap<String, Symbol>>,
+    diagnostics: Vec<CheckDiagnostic>,
+    expected_return: Option<Type>,
+    expressions: Vec<InferredExpression>,
+}
+
+impl Default for TypeChecker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TypeChecker {
+    pub fn new() -> Self {
+        Self {
+            scopes: vec![HashMap::new()],
+            diagnostics: Vec::new(),
+            expected_return: None,
+            expressions: Vec::new(),
+        }
+    }
+
+    pub fn check_program(self, program: &Program) -> Vec<CheckDiagnostic> {
+        self.analyze_program_with_imports(program, &HashMap::new())
+            .diagnostics
+    }
+
+    pub fn check_program_with_imports(
+        self,
+        program: &Program,
+        import_types: &HashMap<String, Type>,
+    ) -> Vec<CheckDiagnostic> {
+        self.analyze_program_with_imports(program, import_types)
+            .diagnostics
+    }
+
+    pub fn analyze_program_with_imports(
+        mut self,
+        program: &Program,
+        import_types: &HashMap<String, Type>,
+    ) -> CheckResult {
+        for import in &program.imports {
+            for specifier in &import.specifiers {
+                self.declare(
+                    &specifier.local,
+                    Symbol {
+                        ty: import_types
+                            .get(&specifier.local)
+                            .map(ValueType::known)
+                            .unwrap_or(ValueType::Unknown),
+                        mutable: false,
+                        kind: SymbolKind::Import,
+                        used: false,
+                    },
+                );
+            }
+        }
+
+        // Top-level declarations are hoisted for forward references and recursion.
+        for item in &program.items {
+            match item {
+                Item::FnDecl {
+                    name,
+                    params,
+                    ret_type,
+                    ..
+                } => {
+                    let ty = Type::Function {
+                        params: params.iter().map(|param| param.ty.clone()).collect(),
+                        ret: Box::new(ret_type.clone()),
+                    };
+                    self.declare(
+                        name,
+                        Symbol {
+                            ty: ValueType::Known(ty),
+                            mutable: false,
+                            kind: SymbolKind::Function,
+                            used: false,
+                        },
+                    );
+                }
+                Item::Stmt(Stmt::VarDecl {
+                    mutable, name, ty, ..
+                }) => self.declare(
+                    name,
+                    Symbol {
+                        ty: ValueType::known(ty),
+                        mutable: *mutable,
+                        kind: SymbolKind::Variable,
+                        used: false,
+                    },
+                ),
+                _ => {}
+            }
+        }
+
+        for item in &program.items {
+            self.check_item(item);
+        }
+        self.report_unused_imports();
+        CheckResult {
+            diagnostics: self.diagnostics,
+            expressions: self.expressions,
+        }
+    }
+
+    fn check_item(&mut self, item: &Item) {
+        match item {
+            Item::FnDecl {
+                params,
+                ret_type,
+                body,
+                ..
+            } => self.check_function(params, ret_type, body),
+            Item::Stmt(Stmt::VarDecl {
+                name, ty, value, ..
+            }) => {
+                let actual = self.check_expr(value);
+                self.require_assignable(ty, &actual, name, "E0308");
+            }
+            Item::Stmt(statement) => self.check_stmt(statement),
+        }
+    }
+
+    fn check_function(&mut self, params: &[Param], ret_type: &Type, body: &[Stmt]) {
+        let previous_return = self.expected_return.replace(ret_type.clone());
+        self.push_scope();
+        for param in params {
+            self.declare(
+                &param.name,
+                Symbol {
+                    ty: ValueType::known(&param.ty),
+                    mutable: param.mutable,
+                    kind: SymbolKind::Parameter,
+                    used: false,
+                },
+            );
+        }
+        for statement in body {
+            self.check_stmt(statement);
+        }
+        if !matches!(ret_type, Type::Void) && !block_always_returns(body) {
+            self.error(
+                "E0310",
+                format!("function with return type `{ret_type}` does not return on every path"),
+                None,
+            );
+        }
+        self.pop_scope();
+        self.expected_return = previous_return;
+    }
+
+    fn check_stmt(&mut self, statement: &Stmt) {
+        match statement {
+            Stmt::VarDecl {
+                mutable,
+                name,
+                ty,
+                value,
+            } => {
+                let actual = self.check_expr(value);
+                self.require_assignable(ty, &actual, name, "E0308");
+                self.declare(
+                    name,
+                    Symbol {
+                        ty: ValueType::known(ty),
+                        mutable: *mutable,
+                        kind: SymbolKind::Variable,
+                        used: false,
+                    },
+                );
+            }
+            Stmt::Assign { name, op, value } => {
+                let target = self.lookup(name).cloned();
+                let Some(target) = target else {
+                    self.error(
+                        "E0425",
+                        format!("cannot assign to undeclared identifier `{name}`"),
+                        Some(name),
+                    );
+                    self.check_expr(value);
+                    return;
+                };
+                if !target.mutable {
+                    self.error(
+                        "E0384",
+                        format!("cannot assign to immutable variable `{name}`"),
+                        Some(name),
+                    );
+                }
+                let actual = self.check_expr(value);
+                let ValueType::Known(target_ty) = &target.ty else {
+                    return;
+                };
+                if matches!(op, crate::ast::AssignOp::Assign) {
+                    self.require_assignable(target_ty, &actual, name, "E0308");
+                } else {
+                    self.check_compound_assignment(name, target_ty, &actual, op);
+                }
+            }
+            Stmt::Return(value) => {
+                let expected = self.expected_return.clone();
+                match (expected, value) {
+                    (None, _) => self.error(
+                        "E0572",
+                        "return statement outside a function".to_string(),
+                        None,
+                    ),
+                    (Some(Type::Void), None) => {}
+                    (Some(Type::Void), Some(expr)) => {
+                        self.check_expr(expr);
+                        self.error(
+                            "E0069",
+                            "a void function cannot return a value".to_string(),
+                            None,
+                        );
+                    }
+                    (Some(expected), Some(expr)) => {
+                        let actual = self.check_expr(expr);
+                        self.require_assignable(&expected, &actual, "return", "E0308");
+                    }
+                    (Some(expected), None) => self.error(
+                        "E0069",
+                        format!("expected return value of type `{expected}`"),
+                        None,
+                    ),
+                }
+            }
+            Stmt::While { cond, body } => {
+                let condition = self.check_expr(cond);
+                self.require_bool(&condition, "while condition");
+                self.check_block(body);
+            }
+            Stmt::For {
+                init,
+                cond,
+                update,
+                body,
+            } => {
+                self.push_scope();
+                self.check_stmt(init);
+                let condition = self.check_expr(cond);
+                self.require_bool(&condition, "for condition");
+                self.check_stmt(update);
+                self.check_block(body);
+                self.pop_scope();
+            }
+            Stmt::Expr(expr) => {
+                self.check_expr(expr);
+            }
+        }
+    }
+
+    fn check_block(&mut self, statements: &[Stmt]) {
+        self.push_scope();
+        for statement in statements {
+            self.check_stmt(statement);
+        }
+        self.pop_scope();
+    }
+
+    fn check_expr(&mut self, expr: &Expr) -> ValueType {
+        let ty = self.check_expr_inner(expr);
+        let ordinal = self.expressions.len() as u32;
+        self.expressions.push(InferredExpression {
+            ordinal,
+            ty: ty.display(),
+        });
+        ty
+    }
+
+    fn check_expr_inner(&mut self, expr: &Expr) -> ValueType {
+        match expr {
+            Expr::StrLit(_) | Expr::TemplateLit(_) => {
+                if let Expr::TemplateLit(parts) = expr {
+                    for part in parts {
+                        if let TemplatePart::Expr(expr) = part {
+                            let ty = self.check_expr(expr);
+                            if !is_template_value(&ty) {
+                                self.error(
+                                    "E0277",
+                                    format!(
+                                        "type `{}` cannot be interpolated into a string",
+                                        ty.display()
+                                    ),
+                                    expression_subject(expr),
+                                );
+                            }
+                        }
+                    }
+                }
+                ValueType::Known(Type::Str)
+            }
+            Expr::IntLit(_) => ValueType::IntegerLiteral,
+            Expr::FloatLit(_) => ValueType::FloatLiteral,
+            Expr::BoolLit(_) => ValueType::Known(Type::Bool),
+            Expr::Null => ValueType::Null,
+            Expr::Ident(name) => self.read_symbol(name),
+            Expr::Borrow { name, .. } => match self.read_symbol(name) {
+                ValueType::Known(ty) => ValueType::Known(Type::Ref(Box::new(ty))),
+                other => other,
+            },
+            Expr::Unwrap(inner) => match self.check_expr(inner) {
+                ValueType::Known(Type::Optional(inner)) => ValueType::Known(*inner),
+                ValueType::Error => ValueType::Error,
+                actual => {
+                    self.error(
+                        "E0277",
+                        format!("cannot unwrap non-optional type `{}`", actual.display()),
+                        expression_subject(inner),
+                    );
+                    ValueType::Error
+                }
+            },
+            Expr::Not(inner) => {
+                let actual = self.check_expr(inner);
+                self.require_bool(&actual, "operand of `!`");
+                ValueType::Known(Type::Bool)
+            }
+            Expr::BinOp { op, left, right } => self.check_binary(op, left, right),
+            Expr::FnCall { callee, args } => self.check_call(callee, args),
+            Expr::MethodCall {
+                object,
+                method,
+                args,
+            } => self.check_method_call(object, method, args, false),
+            Expr::OptionalMethodCall {
+                object,
+                method,
+                args,
+            } => self.check_method_call(object, method, args, true),
+            Expr::ArrowFn {
+                params,
+                ret_type,
+                body,
+            } => {
+                self.check_function(params, ret_type, body);
+                ValueType::Known(Type::Function {
+                    params: params.iter().map(|param| param.ty.clone()).collect(),
+                    ret: Box::new(ret_type.clone()),
+                })
+            }
+            Expr::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                let condition = self.check_expr(cond);
+                self.require_bool(&condition, "if condition");
+                let narrowing = null_narrowing(cond);
+                self.check_narrowed_block(then_block, narrowing.as_ref(), true);
+                if let Some(block) = else_block {
+                    self.check_narrowed_block(block, narrowing.as_ref(), false);
+                }
+                ValueType::Known(Type::Void)
+            }
+        }
+    }
+
+    fn check_binary(&mut self, op: &BinOp, left: &Expr, right: &Expr) -> ValueType {
+        let left_ty = self.check_expr(left);
+        let right_ty = self.check_expr(right);
+        match op {
+            BinOp::Add => {
+                if is_string(&left_ty) || is_string(&right_ty) {
+                    if is_string(&left_ty) && is_string(&right_ty) {
+                        ValueType::Known(Type::Str)
+                    } else {
+                        self.binary_mismatch("+", &left_ty, &right_ty, left, right)
+                    }
+                } else {
+                    self.numeric_result("+", &left_ty, &right_ty, left, right)
+                }
+            }
+            BinOp::Sub => self.numeric_result("-", &left_ty, &right_ty, left, right),
+            BinOp::Mul => self.numeric_result("*", &left_ty, &right_ty, left, right),
+            BinOp::Div => self.numeric_result("/", &left_ty, &right_ty, left, right),
+            BinOp::Mod => self.numeric_result("%", &left_ty, &right_ty, left, right),
+            BinOp::Pow => self.numeric_result("**", &left_ty, &right_ty, left, right),
+            BinOp::Gt | BinOp::Lt | BinOp::Gte | BinOp::Lte => {
+                self.numeric_result("comparison", &left_ty, &right_ty, left, right);
+                ValueType::Known(Type::Bool)
+            }
+            BinOp::Eq | BinOp::Neq => {
+                if !types_overlap(&left_ty, &right_ty) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "cannot compare `{}` with `{}`",
+                            left_ty.display(),
+                            right_ty.display()
+                        ),
+                        expression_subject(right),
+                    );
+                }
+                ValueType::Known(Type::Bool)
+            }
+            BinOp::And | BinOp::Or => {
+                self.require_bool(&left_ty, "left logical operand");
+                self.require_bool(&right_ty, "right logical operand");
+                ValueType::Known(Type::Bool)
+            }
+            BinOp::NullCoalesce => match &left_ty {
+                ValueType::Known(Type::Optional(inner)) => {
+                    self.require_assignable(inner, &right_ty, "right operand of `??`", "E0308");
+                    ValueType::Known((**inner).clone())
+                }
+                ValueType::Unknown | ValueType::Error => left_ty,
+                _ => {
+                    self.error(
+                        "E0277",
+                        format!(
+                            "left operand of `??` must be optional, found `{}`",
+                            left_ty.display()
+                        ),
+                        expression_subject(left),
+                    );
+                    ValueType::Error
+                }
+            },
+        }
+    }
+
+    fn check_call(&mut self, callee: &str, args: &[Expr]) -> ValueType {
+        let callee_ty = self.read_symbol(callee);
+        let ValueType::Known(Type::Function { params, ret }) = callee_ty else {
+            for arg in args {
+                self.check_expr(arg);
+            }
+            if !matches!(callee_ty, ValueType::Unknown | ValueType::Error) {
+                self.error("E0618", format!("`{callee}` is not callable"), Some(callee));
+            }
+            return if matches!(callee_ty, ValueType::Unknown) {
+                ValueType::Unknown
+            } else {
+                ValueType::Error
+            };
+        };
+
+        if args.len() != params.len() {
+            self.error(
+                "E0061",
+                format!(
+                    "function `{callee}` expects {} argument(s), but {} were provided",
+                    params.len(),
+                    args.len()
+                ),
+                Some(callee),
+            );
+        }
+        for (index, arg) in args.iter().enumerate() {
+            let actual = self.check_expr(arg);
+            if let Some(expected) = params.get(index) {
+                let label = format!("argument {} of `{callee}`", index + 1);
+                if !is_assignable(expected, &actual) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "type mismatch for `{label}`: expected `{expected}`, found `{}`",
+                            actual.display()
+                        ),
+                        expression_subject(arg).or(Some(callee)),
+                    );
+                }
+            }
+        }
+        ValueType::Known(*ret)
+    }
+
+    fn check_method_call(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+        optional: bool,
+    ) -> ValueType {
+        if matches!(object, Expr::Ident(name) if name == "console") {
+            if !matches!(method, "log" | "error" | "warn") {
+                self.error(
+                    "E0599",
+                    format!("unknown console method `{method}`"),
+                    Some(method),
+                );
+            }
+            for arg in args {
+                let ty = self.check_expr(arg);
+                if !is_console_value(&ty) {
+                    self.error(
+                        "E0277",
+                        format!("console output does not support type `{}`", ty.display()),
+                        expression_subject(arg),
+                    );
+                }
+            }
+            return ValueType::Known(Type::Void);
+        }
+
+        let object_ty = self.check_expr(object);
+        for arg in args {
+            self.check_expr(arg);
+        }
+        if optional
+            && !matches!(
+                object_ty,
+                ValueType::Known(Type::Optional(_)) | ValueType::Unknown
+            )
+        {
+            self.error(
+                "E0277",
+                format!(
+                    "optional chaining requires an optional value, found `{}`",
+                    object_ty.display()
+                ),
+                expression_subject(object),
+            );
+        }
+        self.error(
+            "E0599",
+            format!(
+                "no method named `{method}` for type `{}`",
+                object_ty.display()
+            ),
+            Some(method),
+        );
+        ValueType::Error
+    }
+
+    fn check_narrowed_block(
+        &mut self,
+        statements: &[Stmt],
+        narrowing: Option<&(String, bool)>,
+        then_branch: bool,
+    ) {
+        self.push_scope();
+        if let Some((name, non_null_in_then)) = narrowing {
+            if *non_null_in_then == then_branch {
+                if let Some(symbol) = self.lookup(name).cloned() {
+                    if let ValueType::Known(Type::Optional(inner)) = symbol.ty.clone() {
+                        self.declare(
+                            name,
+                            Symbol {
+                                ty: ValueType::Known(*inner),
+                                ..symbol
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        for statement in statements {
+            self.check_stmt(statement);
+        }
+        self.pop_scope();
+    }
+
+    fn numeric_result(
+        &mut self,
+        operator: &str,
+        left: &ValueType,
+        right: &ValueType,
+        left_expr: &Expr,
+        right_expr: &Expr,
+    ) -> ValueType {
+        if !is_numeric(left) || !is_numeric(right) {
+            return self.binary_mismatch(operator, left, right, left_expr, right_expr);
+        }
+        match (left, right) {
+            (ValueType::IntegerLiteral, ValueType::IntegerLiteral) => ValueType::Known(Type::I32),
+            (ValueType::FloatLiteral, ValueType::FloatLiteral) => ValueType::Known(Type::F64),
+            (ValueType::Known(left), ValueType::Known(right))
+                if transparent_type(left) == transparent_type(right) =>
+            {
+                ValueType::Known(transparent_type(left).clone())
+            }
+            (ValueType::Known(ty), ValueType::IntegerLiteral)
+            | (ValueType::IntegerLiteral, ValueType::Known(ty))
+                if is_integer_type(transparent_type(ty)) =>
+            {
+                ValueType::Known(transparent_type(ty).clone())
+            }
+            (ValueType::Known(ty), ValueType::FloatLiteral)
+            | (ValueType::FloatLiteral, ValueType::Known(ty))
+                if is_float_type(transparent_type(ty)) =>
+            {
+                ValueType::Known(transparent_type(ty).clone())
+            }
+            (ValueType::Unknown, _) | (_, ValueType::Unknown) => ValueType::Unknown,
+            (ValueType::Error, _) | (_, ValueType::Error) => ValueType::Error,
+            _ => self.binary_mismatch(operator, left, right, left_expr, right_expr),
+        }
+    }
+
+    fn binary_mismatch(
+        &mut self,
+        operator: &str,
+        left: &ValueType,
+        right: &ValueType,
+        _left_expr: &Expr,
+        right_expr: &Expr,
+    ) -> ValueType {
+        self.error(
+            "E0369",
+            format!(
+                "operator `{operator}` cannot be applied to `{}` and `{}`",
+                left.display(),
+                right.display()
+            ),
+            expression_subject(right_expr),
+        );
+        ValueType::Error
+    }
+
+    fn check_compound_assignment(
+        &mut self,
+        name: &str,
+        target: &Type,
+        value: &ValueType,
+        op: &crate::ast::AssignOp,
+    ) {
+        if matches!(op, crate::ast::AssignOp::AddAssign)
+            && is_string(&ValueType::known(target))
+            && is_string(value)
+        {
+            return;
+        }
+        if !is_numeric(&ValueType::known(target)) || !is_numeric(value) {
+            self.error(
+                "E0368",
+                format!("compound assignment is not supported for `{name}`"),
+                Some(name),
+            );
+            return;
+        }
+        self.require_assignable(target, value, name, "E0308");
+    }
+
+    fn require_assignable(
+        &mut self,
+        expected: &Type,
+        actual: &ValueType,
+        subject: &str,
+        code: &'static str,
+    ) {
+        if !is_assignable(expected, actual) {
+            self.error(
+                code,
+                format!(
+                    "type mismatch for `{subject}`: expected `{expected}`, found `{}`",
+                    actual.display()
+                ),
+                Some(subject),
+            );
+        }
+    }
+
+    fn require_bool(&mut self, actual: &ValueType, context: &str) {
+        if !is_assignable(&Type::Bool, actual) {
+            self.error(
+                "E0308",
+                format!(
+                    "{context} must have type `bool`, found `{}`",
+                    actual.display()
+                ),
+                expression_subject_name(context),
+            );
+        }
+    }
+
+    fn read_symbol(&mut self, name: &str) -> ValueType {
+        for scope in self.scopes.iter_mut().rev() {
+            if let Some(symbol) = scope.get_mut(name) {
+                symbol.used = true;
+                return symbol.ty.clone();
+            }
+        }
+        if let Some(ty) = native_function_type(name) {
+            return ValueType::Known(ty);
+        }
+        self.error(
+            "E0425",
+            format!("use of undeclared identifier `{name}`"),
+            Some(name),
+        );
+        ValueType::Error
+    }
+
+    fn declare(&mut self, name: &str, symbol: Symbol) {
+        let scope = self.scopes.last_mut().unwrap();
+        if scope.contains_key(name) {
+            self.error(
+                "E0428",
+                format!("identifier `{name}` is declared more than once in this scope"),
+                Some(name),
+            );
+        } else {
+            scope.insert(name.to_string(), symbol);
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<&Symbol> {
+        self.scopes.iter().rev().find_map(|scope| scope.get(name))
+    }
+
+    fn report_unused_imports(&mut self) {
+        let unused = self
+            .scopes
+            .first()
+            .into_iter()
+            .flat_map(|scope| scope.iter())
+            .filter(|(_, symbol)| symbol.kind == SymbolKind::Import && !symbol.used)
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>();
+        for name in unused {
+            self.warning("W0001", format!("unused import `{name}`"), Some(&name));
+        }
+    }
+
+    fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.scopes.pop();
+    }
+
+    fn error(&mut self, code: &'static str, message: String, subject: Option<&str>) {
+        self.diagnostics.push(CheckDiagnostic {
+            code,
+            severity: CheckSeverity::Error,
+            message,
+            subject: subject.map(str::to_string),
+        });
+    }
+
+    fn warning(&mut self, code: &'static str, message: String, subject: Option<&str>) {
+        self.diagnostics.push(CheckDiagnostic {
+            code,
+            severity: CheckSeverity::Warning,
+            message,
+            subject: subject.map(str::to_string),
+        });
+    }
+}
+
+fn native_function_type(name: &str) -> Option<Type> {
+    match name {
+        "__rsts_fs_readFileSync" => Some(Type::Function {
+            params: vec![Type::Str, Type::Str],
+            ret: Box::new(Type::Str),
+        }),
+        "__rsts_fs_writeFileSync" => Some(Type::Function {
+            params: vec![Type::Str, Type::Str, Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        _ => None,
+    }
+}
+
+fn transparent_type(ty: &Type) -> &Type {
+    match ty {
+        Type::Ref(inner) | Type::MutRef(inner) => transparent_type(inner),
+        _ => ty,
+    }
+}
+
+fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
+    match actual {
+        ValueType::Error | ValueType::Unknown => true,
+        ValueType::IntegerLiteral => is_integer_type(transparent_type(expected)),
+        ValueType::FloatLiteral => is_float_type(transparent_type(expected)),
+        ValueType::Null => matches!(expected, Type::Optional(_)),
+        ValueType::Known(actual) => match expected {
+            Type::Optional(inner) => transparent_type(inner) == transparent_type(actual),
+            _ => transparent_type(expected) == transparent_type(actual),
+        },
+    }
+}
+
+fn types_overlap(left: &ValueType, right: &ValueType) -> bool {
+    match (left, right) {
+        (ValueType::Error | ValueType::Unknown, _) | (_, ValueType::Error | ValueType::Unknown) => {
+            true
+        }
+        (ValueType::Null, ValueType::Known(Type::Optional(_)))
+        | (ValueType::Known(Type::Optional(_)), ValueType::Null)
+        | (ValueType::Null, ValueType::Null) => true,
+        (ValueType::IntegerLiteral, other) | (other, ValueType::IntegerLiteral) => {
+            is_numeric(other)
+        }
+        (ValueType::FloatLiteral, other) | (other, ValueType::FloatLiteral) => is_numeric(other),
+        (ValueType::Known(left), ValueType::Known(right)) => {
+            transparent_type(left) == transparent_type(right)
+        }
+        _ => false,
+    }
+}
+
+fn is_numeric(ty: &ValueType) -> bool {
+    matches!(ty, ValueType::IntegerLiteral | ValueType::FloatLiteral)
+        || matches!(ty, ValueType::Known(known) if is_numeric_type(transparent_type(known)))
+        || matches!(ty, ValueType::Unknown | ValueType::Error)
+}
+
+fn is_numeric_type(ty: &Type) -> bool {
+    is_integer_type(ty) || is_float_type(ty)
+}
+
+fn is_integer_type(ty: &Type) -> bool {
+    matches!(ty, Type::I32 | Type::I64)
+}
+
+fn is_float_type(ty: &Type) -> bool {
+    matches!(ty, Type::F32 | Type::F64)
+}
+
+fn is_string(ty: &ValueType) -> bool {
+    matches!(ty, ValueType::Known(known) if matches!(transparent_type(known), Type::Str))
+}
+
+fn is_console_value(ty: &ValueType) -> bool {
+    matches!(ty, ValueType::Unknown | ValueType::Error)
+        || is_numeric(ty)
+        || is_string(ty)
+        || matches!(ty, ValueType::Known(known) if matches!(transparent_type(known), Type::Bool))
+}
+
+fn is_template_value(ty: &ValueType) -> bool {
+    is_console_value(ty) || matches!(ty, ValueType::Null)
+}
+
+fn expression_subject(expr: &Expr) -> Option<&str> {
+    match expr {
+        Expr::Ident(name) | Expr::Borrow { name, .. } => Some(name),
+        Expr::FnCall { callee, .. } => Some(callee),
+        _ => None,
+    }
+}
+
+fn expression_subject_name(context: &str) -> Option<&str> {
+    context.split_whitespace().last()
+}
+
+fn null_narrowing(condition: &Expr) -> Option<(String, bool)> {
+    let Expr::BinOp {
+        op, left, right, ..
+    } = condition
+    else {
+        return None;
+    };
+    let name = match (left.as_ref(), right.as_ref()) {
+        (Expr::Ident(name), Expr::Null) | (Expr::Null, Expr::Ident(name)) => name.clone(),
+        _ => return None,
+    };
+    match op {
+        BinOp::Neq => Some((name, true)),
+        BinOp::Eq => Some((name, false)),
+        _ => None,
+    }
+}
+
+fn block_always_returns(body: &[Stmt]) -> bool {
+    body.last().is_some_and(stmt_always_returns)
+}
+
+fn stmt_always_returns(statement: &Stmt) -> bool {
+    match statement {
+        Stmt::Return(_) => true,
+        Stmt::Expr(Expr::If {
+            then_block,
+            else_block: Some(else_block),
+            ..
+        }) => block_always_returns(then_block) && block_always_returns(else_block),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::Token;
+    use crate::parser::Parser;
+    use logos::Logos;
+
+    fn diagnostics(source: &str) -> Vec<CheckDiagnostic> {
+        let tokens = Token::lexer(source).collect::<Result<Vec<_>, _>>().unwrap();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        TypeChecker::new().check_program(&program)
+    }
+
+    fn assert_error(source: &str, code: &str) {
+        let diagnostics = diagnostics(source);
+        assert!(
+            diagnostics.iter().any(|diagnostic| diagnostic.code == code),
+            "expected {code}, got {diagnostics:#?}"
+        );
+    }
+
+    #[test]
+    fn accepts_well_typed_program() {
+        let source = r#"
+            const add = (left: i32, right: i32): i32 => left + right;
+            const result: i32 = add(20, 22);
+            console.log(result);
+        "#;
+        assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+    }
+
+    #[test]
+    fn rejects_variable_type_mismatch() {
+        assert_error("const age: i32 = \"twenty\";", "E0308");
+    }
+
+    #[test]
+    fn rejects_invalid_binary_operands() {
+        assert_error("const result: bool = 10 + false;", "E0369");
+    }
+
+    #[test]
+    fn rejects_wrong_call_arity_and_argument_type() {
+        let source = r#"
+            const add = (a: i32, b: i32): i32 => a + b;
+            add("10");
+        "#;
+        assert_error(source, "E0061");
+        assert_error(source, "E0308");
+    }
+
+    #[test]
+    fn rejects_wrong_return_type() {
+        assert_error("const greet = (): i32 => { return \"hello\"; };", "E0308");
+    }
+
+    #[test]
+    fn rejects_missing_return_path() {
+        assert_error("const value = (): i32 => { const x: i32 = 1; };", "E0310");
+    }
+
+    #[test]
+    fn rejects_undeclared_identifier() {
+        assert_error("missing();", "E0425");
+    }
+
+    #[test]
+    fn rejects_duplicate_declaration_in_scope() {
+        assert_error(
+            "const main = (): void => { const x: i32 = 1; const x: i32 = 2; };",
+            "E0428",
+        );
+    }
+}

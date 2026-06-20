@@ -2,6 +2,7 @@ use crate::ast::{Expr, Item, Param, Program, Stmt, TemplatePart, Type};
 use crate::borrow_checker::BorrowChecker;
 use crate::lexer::Token;
 use crate::parser::Parser;
+use crate::type_checker::{CheckSeverity, TypeChecker};
 use logos::Logos;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
@@ -15,6 +16,7 @@ pub enum DiagnosticSeverity {
 
 #[derive(Debug, Clone)]
 pub struct AnalysisDiagnostic {
+    pub code: String,
     pub range: Range<usize>,
     pub severity: DiagnosticSeverity,
     pub message: String,
@@ -32,8 +34,11 @@ pub enum SymbolKind {
 pub struct Symbol {
     pub name: String,
     pub ty: String,
+    pub semantic_type: Option<Type>,
+    pub parameters: Vec<Param>,
     pub kind: SymbolKind,
     pub declaration: Range<usize>,
+    pub scope: Range<usize>,
     pub exported: bool,
     pub import_source: Option<String>,
     pub imported_name: Option<String>,
@@ -43,6 +48,31 @@ pub struct Symbol {
 pub struct Reference {
     pub name: String,
     pub range: Range<usize>,
+    pub definition: Option<Range<usize>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AstNodeKind {
+    Program,
+    Import,
+    ImportSpecifier,
+    Item,
+    Parameter,
+    Statement,
+    Expression,
+}
+
+#[derive(Debug, Clone)]
+pub struct NodeSpan {
+    pub id: u32,
+    pub kind: AstNodeKind,
+    pub range: Range<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExpressionTypeInfo {
+    pub range: Range<usize>,
+    pub ty: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -50,6 +80,8 @@ pub struct DocumentAnalysis {
     pub symbols: Vec<Symbol>,
     pub references: Vec<Reference>,
     pub diagnostics: Vec<AnalysisDiagnostic>,
+    pub node_spans: Vec<NodeSpan>,
+    pub expression_types: Vec<ExpressionTypeInfo>,
 }
 
 impl DocumentAnalysis {
@@ -65,19 +97,23 @@ impl DocumentAnalysis {
             .references
             .iter()
             .find(|reference| reference.range.contains(&offset))?;
-        self.symbols
-            .iter()
-            .rev()
-            .find(|symbol| symbol.name == reference.name && symbol.declaration.start <= offset)
-            .or_else(|| {
-                self.symbols
-                    .iter()
-                    .find(|symbol| symbol.name == reference.name)
-            })
+        reference.definition.as_ref().and_then(|definition| {
+            self.symbols
+                .iter()
+                .find(|symbol| symbol.declaration == *definition)
+        })
     }
 
     pub fn symbol_named(&self, name: &str) -> Option<&Symbol> {
         self.symbols.iter().find(|symbol| symbol.name == name)
+    }
+
+    pub fn type_at(&self, offset: usize) -> Option<&ExpressionTypeInfo> {
+        self.expression_types
+            .iter()
+            .rev()
+            .filter(|expression| expression.range.contains(&offset))
+            .min_by_key(|expression| expression.range.end - expression.range.start)
     }
 }
 
@@ -89,11 +125,20 @@ struct SpannedToken {
 
 #[derive(Debug, Clone)]
 struct SymbolPrototype {
-    ty: String,
+    ty: Type,
+    display_ty: Option<String>,
+    parameters: Vec<Param>,
     kind: SymbolKind,
 }
 
 pub fn analyze(source: &str) -> DocumentAnalysis {
+    analyze_with_imports(source, &HashMap::new())
+}
+
+pub fn analyze_with_imports(
+    source: &str,
+    import_types: &HashMap<String, Type>,
+) -> DocumentAnalysis {
     let mut diagnostics = Vec::new();
     let tokens = Token::lexer(source)
         .spanned()
@@ -101,6 +146,7 @@ pub fn analyze(source: &str) -> DocumentAnalysis {
             Ok(token) => Some(SpannedToken { token, range }),
             Err(_) => {
                 diagnostics.push(AnalysisDiagnostic {
+                    code: "E0001".to_string(),
                     range,
                     severity: DiagnosticSeverity::Error,
                     message: "invalid token".to_string(),
@@ -111,11 +157,17 @@ pub fn analyze(source: &str) -> DocumentAnalysis {
         .collect::<Vec<_>>();
 
     let parser_tokens = tokens.iter().map(|token| token.token.clone()).collect();
-    let program = match Parser::new(parser_tokens).parse_program() {
+    let mut parser = Parser::new(parser_tokens);
+    let program = match parser.parse_program() {
         Ok(program) => program,
         Err(message) => {
+            let range = tokens
+                .get(parser.position())
+                .map(|token| token.range.clone())
+                .unwrap_or(0..source.len().min(1));
             diagnostics.push(AnalysisDiagnostic {
-                range: 0..source.len().min(1),
+                code: "E0002".to_string(),
+                range,
                 severity: DiagnosticSeverity::Error,
                 message,
             });
@@ -127,6 +179,7 @@ pub fn analyze(source: &str) -> DocumentAnalysis {
     };
 
     let mut prototypes: HashMap<String, VecDeque<SymbolPrototype>> = HashMap::new();
+    let node_spans = NodeSpanCollector::new(&tokens, source.len()).collect(&program);
     collect_program_prototypes(&program, &mut prototypes);
     let exported = program.exports.iter().cloned().collect::<HashSet<_>>();
     let mut symbols = Vec::new();
@@ -140,6 +193,12 @@ pub fn analyze(source: &str) -> DocumentAnalysis {
         &mut declaration_tokens,
         &mut import_tokens,
     );
+    for symbol in &mut symbols {
+        if let Some(ty) = import_types.get(&symbol.name) {
+            symbol.ty = ty.to_string();
+            symbol.semantic_type = Some(ty.clone());
+        }
+    }
 
     for (index, token) in tokens.iter().enumerate() {
         let Token::Ident(name) = &token.token else {
@@ -160,7 +219,9 @@ pub fn analyze(source: &str) -> DocumentAnalysis {
             .get_mut(name)
             .and_then(VecDeque::pop_front)
             .unwrap_or(SymbolPrototype {
-                ty: "unknown".to_string(),
+                ty: Type::Void,
+                display_ty: None,
+                parameters: Vec::new(),
                 kind: if parameter_declaration {
                     SymbolKind::Parameter
                 } else {
@@ -168,11 +229,17 @@ pub fn analyze(source: &str) -> DocumentAnalysis {
                 },
             });
         declaration_tokens.insert(index);
+        let display_ty = prototype
+            .display_ty
+            .unwrap_or_else(|| prototype.ty.to_string());
         symbols.push(Symbol {
             name: name.clone(),
-            ty: prototype.ty,
+            ty: display_ty,
+            semantic_type: Some(prototype.ty),
+            parameters: prototype.parameters,
             kind: prototype.kind,
             declaration: token.range.clone(),
+            scope: 0..source.len(),
             exported: exported.contains(name),
             import_source: None,
             imported_name: None,
@@ -194,40 +261,50 @@ pub fn analyze(source: &str) -> DocumentAnalysis {
         references.push(Reference {
             name: name.clone(),
             range: token.range.clone(),
+            definition: None,
         });
     }
 
-    let declared = symbols
-        .iter()
-        .map(|symbol| symbol.name.as_str())
-        .collect::<HashSet<_>>();
-    let builtins = ["console"];
-    for reference in &references {
-        if !declared.contains(reference.name.as_str())
-            && !builtins.contains(&reference.name.as_str())
-        {
-            diagnostics.push(AnalysisDiagnostic {
-                range: reference.range.clone(),
-                severity: DiagnosticSeverity::Error,
-                message: format!("use of undeclared identifier `{}`", reference.name),
-            });
-        }
+    assign_symbol_scopes(&mut symbols, &tokens, source.len());
+    for reference in &mut references {
+        reference.definition = symbols
+            .iter()
+            .filter(|symbol| {
+                symbol.name == reference.name
+                    && symbol.scope.start <= reference.range.start
+                    && reference.range.start <= symbol.scope.end
+                    && (symbol.declaration.start <= reference.range.start
+                        || matches!(symbol.kind, SymbolKind::Function | SymbolKind::Import))
+            })
+            .max_by_key(|symbol| (symbol.scope.start, symbol.declaration.start))
+            .map(|symbol| symbol.declaration.clone());
     }
 
-    for symbol in symbols
+    let check_result = TypeChecker::new().analyze_program_with_imports(&program, import_types);
+    let expression_types = node_spans
         .iter()
-        .filter(|symbol| symbol.kind == SymbolKind::Import)
-    {
-        if !references
-            .iter()
-            .any(|reference| reference.name == symbol.name)
-        {
-            diagnostics.push(AnalysisDiagnostic {
-                range: symbol.declaration.clone(),
-                severity: DiagnosticSeverity::Warning,
-                message: format!("unused import `{}`", symbol.name),
-            });
-        }
+        .filter(|node| node.kind == AstNodeKind::Expression)
+        .zip(check_result.expressions.iter())
+        .map(|(node, inferred)| ExpressionTypeInfo {
+            range: node.range.clone(),
+            ty: inferred.ty.clone(),
+        })
+        .collect::<Vec<_>>();
+    for diagnostic in check_result.diagnostics {
+        let range = diagnostic
+            .subject
+            .as_deref()
+            .and_then(|subject| find_subject_range(subject, &symbols, &references))
+            .unwrap_or_else(|| fallback_diagnostic_range(&diagnostic.message, &tokens));
+        diagnostics.push(AnalysisDiagnostic {
+            code: diagnostic.code.to_string(),
+            range,
+            severity: match diagnostic.severity {
+                CheckSeverity::Error => DiagnosticSeverity::Error,
+                CheckSeverity::Warning => DiagnosticSeverity::Warning,
+            },
+            message: diagnostic.message,
+        });
     }
 
     let mut checker = BorrowChecker::new();
@@ -237,6 +314,7 @@ pub fn analyze(source: &str) -> DocumentAnalysis {
             &symbols,
             &references,
             DiagnosticSeverity::Error,
+            "E0500",
             message,
         );
     }
@@ -246,6 +324,7 @@ pub fn analyze(source: &str) -> DocumentAnalysis {
             &symbols,
             &references,
             DiagnosticSeverity::Warning,
+            "W0500",
             message.clone(),
         );
     }
@@ -254,6 +333,365 @@ pub fn analyze(source: &str) -> DocumentAnalysis {
         symbols,
         references,
         diagnostics,
+        node_spans,
+        expression_types,
+    }
+}
+
+struct NodeSpanCollector<'a> {
+    tokens: &'a [SpannedToken],
+    cursor: usize,
+    next_id: u32,
+    nodes: Vec<NodeSpan>,
+    source_len: usize,
+}
+
+impl<'a> NodeSpanCollector<'a> {
+    fn new(tokens: &'a [SpannedToken], source_len: usize) -> Self {
+        Self {
+            tokens,
+            cursor: 0,
+            next_id: 0,
+            nodes: Vec::new(),
+            source_len,
+        }
+    }
+
+    fn collect(mut self, program: &Program) -> Vec<NodeSpan> {
+        for import in &program.imports {
+            let start = self.current_start();
+            self.seek(|token| matches!(token, Token::Import));
+            for specifier in &import.specifiers {
+                let specifier_start = self.current_start();
+                self.seek(
+                    |token| matches!(token, Token::Ident(name) if name == &specifier.imported),
+                );
+                if specifier.imported != specifier.local {
+                    self.seek(
+                        |token| matches!(token, Token::Ident(name) if name == &specifier.local),
+                    );
+                }
+                self.record(
+                    AstNodeKind::ImportSpecifier,
+                    specifier_start..self.last_end(),
+                );
+            }
+            self.seek(
+                |token| matches!(token, Token::StringLit(source) if source == &import.source),
+            );
+            self.record(AstNodeKind::Import, start..self.last_end());
+        }
+        for item in &program.items {
+            self.item(item);
+        }
+        self.record(AstNodeKind::Program, 0..self.source_len);
+        self.nodes
+    }
+
+    fn item(&mut self, item: &Item) -> Range<usize> {
+        let start = self.current_start();
+        match item {
+            Item::FnDecl {
+                name, params, body, ..
+            } => {
+                self.seek(|token| matches!(token, Token::Ident(value) if value == name));
+                for param in params {
+                    self.param(param);
+                }
+                for statement in body {
+                    self.statement(statement);
+                }
+            }
+            Item::Stmt(statement) => {
+                self.statement(statement);
+            }
+        }
+        let range = start..self.last_end();
+        self.record(AstNodeKind::Item, range.clone());
+        range
+    }
+
+    fn param(&mut self, param: &Param) -> Range<usize> {
+        let start = self.current_start();
+        self.seek(|token| matches!(token, Token::Ident(name) if name == &param.name));
+        let range = start..self.last_end();
+        self.record(AstNodeKind::Parameter, range.clone());
+        range
+    }
+
+    fn statement(&mut self, statement: &Stmt) -> Range<usize> {
+        let start = self.current_start();
+        match statement {
+            Stmt::VarDecl { name, value, .. } => {
+                self.seek(|token| matches!(token, Token::Ident(value) if value == name));
+                self.expression(value);
+            }
+            Stmt::Assign { name, value, .. } => {
+                self.seek(|token| matches!(token, Token::Ident(value) if value == name));
+                self.expression(value);
+            }
+            Stmt::Return(Some(expr)) => {
+                self.seek(|token| matches!(token, Token::Return));
+                self.expression(expr);
+            }
+            Stmt::Return(None) => {
+                self.seek(|token| matches!(token, Token::Return));
+            }
+            Stmt::While { cond, body } => {
+                self.seek(|token| matches!(token, Token::While));
+                self.expression(cond);
+                for statement in body {
+                    self.statement(statement);
+                }
+            }
+            Stmt::For {
+                init,
+                cond,
+                update,
+                body,
+            } => {
+                self.seek(|token| matches!(token, Token::For));
+                self.statement(init);
+                self.expression(cond);
+                self.statement(update);
+                for statement in body {
+                    self.statement(statement);
+                }
+            }
+            Stmt::Expr(expr) => {
+                self.expression(expr);
+            }
+        }
+        let range = start..self.last_end();
+        self.record(AstNodeKind::Statement, range.clone());
+        range
+    }
+
+    fn expression(&mut self, expr: &Expr) -> Range<usize> {
+        let mut start = self.current_start();
+        match expr {
+            Expr::StrLit(value) => {
+                self.seek(|token| matches!(token, Token::StringLit(text) if text == value));
+                start = self.last_start();
+            }
+            Expr::TemplateLit(parts) => {
+                self.seek(|token| matches!(token, Token::TemplateLit(_)));
+                start = self.last_start();
+                let template_range = start..self.last_end();
+                for part in parts {
+                    if let TemplatePart::Expr(expr) = part {
+                        self.synthetic_expression(expr, &template_range);
+                    }
+                }
+            }
+            Expr::IntLit(value) => {
+                self.seek(|token| matches!(token, Token::IntLit(number) if number == value));
+                start = self.last_start();
+            }
+            Expr::FloatLit(value) => {
+                self.seek(|token| matches!(token, Token::FloatLit(number) if number == value));
+                start = self.last_start();
+            }
+            Expr::BoolLit(value) => {
+                self.seek(|token| {
+                    matches!((token, value), (Token::True, true) | (Token::False, false))
+                });
+                start = self.last_start();
+            }
+            Expr::Null => {
+                self.seek(|token| matches!(token, Token::Null));
+                start = self.last_start();
+            }
+            Expr::Ident(name) => {
+                self.seek(|token| matches!(token, Token::Ident(value) if value == name));
+                start = self.last_start();
+            }
+            Expr::Borrow { name, .. } => {
+                self.seek(|token| matches!(token, Token::Ident(value) if value == name));
+            }
+            Expr::BinOp { left, right, .. } => {
+                start = self.expression(left).start;
+                self.expression(right);
+            }
+            Expr::Not(inner) | Expr::Unwrap(inner) => {
+                self.expression(inner);
+            }
+            Expr::FnCall { callee, args } => {
+                self.seek(|token| matches!(token, Token::Ident(name) if name == callee));
+                start = self.last_start();
+                for arg in args {
+                    self.expression(arg);
+                }
+            }
+            Expr::MethodCall {
+                object,
+                method,
+                args,
+            }
+            | Expr::OptionalMethodCall {
+                object,
+                method,
+                args,
+            } => {
+                start = self.expression(object).start;
+                self.seek(|token| matches!(token, Token::Ident(name) if name == method));
+                for arg in args {
+                    self.expression(arg);
+                }
+            }
+            Expr::ArrowFn { params, body, .. } => {
+                for param in params {
+                    self.param(param);
+                }
+                for statement in body {
+                    self.statement(statement);
+                }
+            }
+            Expr::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.seek(|token| matches!(token, Token::If));
+                self.expression(cond);
+                for statement in then_block {
+                    self.statement(statement);
+                }
+                if let Some(block) = else_block {
+                    for statement in block {
+                        self.statement(statement);
+                    }
+                }
+            }
+        }
+        let range = start..self.last_end();
+        self.record(AstNodeKind::Expression, range.clone());
+        range
+    }
+
+    fn seek(&mut self, predicate: impl Fn(&Token) -> bool) {
+        while let Some(token) = self.tokens.get(self.cursor) {
+            self.cursor += 1;
+            if predicate(&token.token) {
+                break;
+            }
+        }
+    }
+
+    fn synthetic_expression(&mut self, expr: &Expr, range: &Range<usize>) {
+        match expr {
+            Expr::BinOp { left, right, .. } => {
+                self.synthetic_expression(left, range);
+                self.synthetic_expression(right, range);
+            }
+            Expr::Not(inner) | Expr::Unwrap(inner) => self.synthetic_expression(inner, range),
+            Expr::TemplateLit(parts) => {
+                for part in parts {
+                    if let TemplatePart::Expr(expr) = part {
+                        self.synthetic_expression(expr, range);
+                    }
+                }
+            }
+            Expr::MethodCall { object, args, .. }
+            | Expr::OptionalMethodCall { object, args, .. } => {
+                self.synthetic_expression(object, range);
+                for arg in args {
+                    self.synthetic_expression(arg, range);
+                }
+            }
+            Expr::FnCall { args, .. } => {
+                for arg in args {
+                    self.synthetic_expression(arg, range);
+                }
+            }
+            Expr::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.synthetic_expression(cond, range);
+                for statement in then_block {
+                    self.synthetic_statement(statement, range);
+                }
+                if let Some(block) = else_block {
+                    for statement in block {
+                        self.synthetic_statement(statement, range);
+                    }
+                }
+            }
+            Expr::ArrowFn { body, .. } => {
+                for statement in body {
+                    self.synthetic_statement(statement, range);
+                }
+            }
+            Expr::StrLit(_)
+            | Expr::IntLit(_)
+            | Expr::FloatLit(_)
+            | Expr::BoolLit(_)
+            | Expr::Null
+            | Expr::Ident(_)
+            | Expr::Borrow { .. } => {}
+        }
+        self.record(AstNodeKind::Expression, range.clone());
+    }
+
+    fn synthetic_statement(&mut self, statement: &Stmt, range: &Range<usize>) {
+        match statement {
+            Stmt::VarDecl { value, .. }
+            | Stmt::Assign { value, .. }
+            | Stmt::Return(Some(value))
+            | Stmt::Expr(value) => self.synthetic_expression(value, range),
+            Stmt::Return(None) => {}
+            Stmt::While { cond, body } => {
+                self.synthetic_expression(cond, range);
+                for statement in body {
+                    self.synthetic_statement(statement, range);
+                }
+            }
+            Stmt::For {
+                init,
+                cond,
+                update,
+                body,
+            } => {
+                self.synthetic_statement(init, range);
+                self.synthetic_expression(cond, range);
+                self.synthetic_statement(update, range);
+                for statement in body {
+                    self.synthetic_statement(statement, range);
+                }
+            }
+        }
+        self.record(AstNodeKind::Statement, range.clone());
+    }
+
+    fn current_start(&self) -> usize {
+        self.tokens
+            .get(self.cursor)
+            .map(|token| token.range.start)
+            .unwrap_or(self.source_len)
+    }
+
+    fn last_end(&self) -> usize {
+        self.cursor
+            .checked_sub(1)
+            .and_then(|index| self.tokens.get(index))
+            .map(|token| token.range.end)
+            .unwrap_or(0)
+    }
+
+    fn last_start(&self) -> usize {
+        self.cursor
+            .checked_sub(1)
+            .and_then(|index| self.tokens.get(index))
+            .map(|token| token.range.start)
+            .unwrap_or(0)
+    }
+
+    fn record(&mut self, kind: AstNodeKind, range: Range<usize>) {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.nodes.push(NodeSpan { id, kind, range });
     }
 }
 
@@ -262,8 +700,15 @@ fn push_checker_diagnostic(
     symbols: &[Symbol],
     references: &[Reference],
     severity: DiagnosticSeverity,
+    code: &str,
     message: String,
 ) {
+    if diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message == message)
+    {
+        return;
+    }
     let quoted = message
         .split('`')
         .nth(1)
@@ -281,10 +726,49 @@ fn push_checker_diagnostic(
         })
         .unwrap_or(0..0);
     diagnostics.push(AnalysisDiagnostic {
+        code: code.to_string(),
         range: quoted,
         severity,
         message,
     });
+}
+
+fn find_subject_range(
+    subject: &str,
+    symbols: &[Symbol],
+    references: &[Reference],
+) -> Option<Range<usize>> {
+    references
+        .iter()
+        .find(|reference| reference.name == subject)
+        .map(|reference| reference.range.clone())
+        .or_else(|| {
+            symbols
+                .iter()
+                .find(|symbol| symbol.name == subject)
+                .map(|symbol| symbol.declaration.clone())
+        })
+}
+
+fn fallback_diagnostic_range(message: &str, tokens: &[SpannedToken]) -> Range<usize> {
+    let keyword = if message.contains("return") {
+        Some(Token::Return)
+    } else if message.contains("condition") {
+        tokens
+            .iter()
+            .find(|token| matches!(token.token, Token::If | Token::While | Token::For))
+            .map(|token| token.token.clone())
+    } else {
+        None
+    };
+    keyword
+        .and_then(|keyword| {
+            tokens
+                .iter()
+                .find(|token| token.token == keyword)
+                .map(|token| token.range.clone())
+        })
+        .unwrap_or(0..0)
 }
 
 fn collect_import_symbols(
@@ -319,15 +803,55 @@ fn collect_import_symbols(
             declarations.insert(index);
             symbols.push(Symbol {
                 name: specifier.local.clone(),
-                ty: format!("import {}", specifier.imported),
+                ty: "unknown".to_string(),
+                semantic_type: None,
+                parameters: Vec::new(),
                 kind: SymbolKind::Import,
                 declaration: tokens[index].range.clone(),
+                scope: 0..usize::MAX,
                 exported: false,
                 import_source: Some(import.source.clone()),
                 imported_name: Some(specifier.imported.clone()),
             });
         }
         token_index = token_index.saturating_add(1);
+    }
+}
+
+fn assign_symbol_scopes(symbols: &mut [Symbol], tokens: &[SpannedToken], source_len: usize) {
+    let mut stack = Vec::new();
+    let mut scopes = Vec::new();
+    for token in tokens {
+        match token.token {
+            Token::LBrace => stack.push(token.range.start),
+            Token::RBrace => {
+                if let Some(start) = stack.pop() {
+                    scopes.push(start..token.range.end);
+                }
+            }
+            _ => {}
+        }
+    }
+    scopes.sort_by_key(|scope| (scope.start, scope.end));
+
+    for symbol in symbols {
+        symbol.scope = match symbol.kind {
+            SymbolKind::Import | SymbolKind::Function => 0..source_len,
+            SymbolKind::Parameter => scopes
+                .iter()
+                .filter(|scope| scope.start > symbol.declaration.end)
+                .min_by_key(|scope| scope.start)
+                .cloned()
+                .unwrap_or(0..source_len),
+            SymbolKind::Variable => scopes
+                .iter()
+                .filter(|scope| {
+                    scope.start <= symbol.declaration.start && symbol.declaration.end <= scope.end
+                })
+                .min_by_key(|scope| scope.end - scope.start)
+                .cloned()
+                .unwrap_or(0..source_len),
+        };
     }
 }
 
@@ -343,16 +867,27 @@ fn collect_program_prototypes(
                 ret_type,
                 body,
             } => {
-                push_prototype(
-                    prototypes,
-                    name,
-                    Type::Function {
-                        params: params.iter().map(|param| param.ty.clone()).collect(),
-                        ret: Box::new(ret_type.clone()),
-                    }
-                    .to_string(),
-                    SymbolKind::Function,
+                let ty = Type::Function {
+                    params: params.iter().map(|param| param.ty.clone()).collect(),
+                    ret: Box::new(ret_type.clone()),
+                };
+                let display_ty = format!(
+                    "({}) => {ret_type}",
+                    params
+                        .iter()
+                        .map(|param| format!("{}: {}", param.name, param.ty))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 );
+                prototypes
+                    .entry(name.clone())
+                    .or_default()
+                    .push_back(SymbolPrototype {
+                        ty,
+                        display_ty: Some(display_ty),
+                        parameters: params.clone(),
+                        kind: SymbolKind::Function,
+                    });
                 collect_params(params, prototypes);
                 collect_statements(body, prototypes);
             }
@@ -366,7 +901,7 @@ fn collect_params(params: &[Param], prototypes: &mut HashMap<String, VecDeque<Sy
         push_prototype(
             prototypes,
             &param.name,
-            param.ty.to_string(),
+            param.ty.clone(),
             SymbolKind::Parameter,
         );
     }
@@ -389,7 +924,7 @@ fn collect_statement(
         Stmt::VarDecl {
             name, ty, value, ..
         } => {
-            push_prototype(prototypes, name, ty.to_string(), SymbolKind::Variable);
+            push_prototype(prototypes, name, ty.clone(), SymbolKind::Variable);
             collect_expr(value, prototypes);
         }
         Stmt::Assign { value, .. } | Stmt::Return(Some(value)) | Stmt::Expr(value) => {
@@ -467,13 +1002,18 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
 fn push_prototype(
     prototypes: &mut HashMap<String, VecDeque<SymbolPrototype>>,
     name: &str,
-    ty: String,
+    ty: Type,
     kind: SymbolKind,
 ) {
     prototypes
         .entry(name.to_string())
         .or_default()
-        .push_back(SymbolPrototype { ty, kind });
+        .push_back(SymbolPrototype {
+            ty,
+            display_ty: None,
+            parameters: Vec::new(),
+            kind,
+        });
 }
 
 pub fn resolve_import_path(document: &Path, source: &str) -> Option<PathBuf> {
@@ -516,5 +1056,146 @@ mod tests {
         let symbol = analysis.symbol_at(offset).unwrap();
         assert_eq!(symbol.name, "name");
         assert_eq!(symbol.ty, "&string");
+    }
+
+    #[test]
+    fn preserves_function_parameter_names_in_symbol_details() {
+        let analysis = analyze("export const sum = (left: i32, right: i32): i32 => left + right;");
+        let symbol = analysis.symbol_named("sum").unwrap();
+
+        assert_eq!(symbol.ty, "(left: i32, right: i32) => i32");
+        assert!(matches!(symbol.semantic_type, Some(Type::Function { .. })));
+    }
+
+    #[test]
+    fn assigns_source_ranges_to_all_semantic_nodes() {
+        let source = "const add = (left: i32, right: i32): i32 => left + right;";
+        let analysis = analyze(source);
+        assert!(analysis
+            .node_spans
+            .iter()
+            .any(|node| node.kind == AstNodeKind::Program && node.range == (0..source.len())));
+        assert!(
+            analysis
+                .node_spans
+                .iter()
+                .filter(|node| node.kind == AstNodeKind::Parameter)
+                .count()
+                >= 2
+        );
+        assert!(analysis
+            .node_spans
+            .iter()
+            .all(|node| node.range.start <= node.range.end && node.range.end <= source.len()));
+    }
+
+    #[test]
+    fn positions_parser_diagnostics_at_the_offending_token() {
+        let source = "const value: i32 = ;";
+        let analysis = analyze(source);
+        let diagnostic = analysis.diagnostics.first().unwrap();
+        assert_eq!(diagnostic.code, "E0002");
+        assert!(diagnostic.range.start > 0);
+    }
+
+    #[test]
+    fn positions_type_errors_at_the_declaration() {
+        let source = "const age: i32 = \"twenty\";";
+        let analysis = analyze(source);
+        let diagnostic = analysis
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "E0308")
+            .unwrap();
+        assert_eq!(&source[diagnostic.range.clone()], "age");
+    }
+
+    #[test]
+    fn resolves_shadowed_names_to_their_lexical_scope() {
+        let source = r#"
+            const main = (): void => {
+                const value: i32 = 1;
+                if (true) {
+                    const value: i32 = 2;
+                    console.log(value);
+                }
+                console.log(value);
+            };
+        "#;
+        let analysis = analyze(source);
+        let declarations = analysis
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.name == "value")
+            .collect::<Vec<_>>();
+        let references = analysis
+            .references
+            .iter()
+            .filter(|reference| reference.name == "value")
+            .collect::<Vec<_>>();
+        assert_eq!(declarations.len(), 2);
+        assert_eq!(references.len(), 2);
+        assert_eq!(
+            references[0].definition,
+            Some(declarations[1].declaration.clone())
+        );
+        assert_eq!(
+            references[1].definition,
+            Some(declarations[0].declaration.clone())
+        );
+    }
+
+    #[test]
+    fn checks_calls_using_resolved_import_types() {
+        let source = r#"
+            import { add } from "./math";
+            add("wrong", 2);
+        "#;
+        let imports = HashMap::from([(
+            "add".to_string(),
+            Type::Function {
+                params: vec![Type::I32, Type::I32],
+                ret: Box::new(Type::I32),
+            },
+        )]);
+        let analysis = analyze_with_imports(source, &imports);
+        assert!(analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0308"));
+    }
+
+    #[test]
+    fn exposes_inferred_expression_types_by_source_range() {
+        let source = "const result: i32 = 20 + 22;";
+        let analysis = analyze(source);
+        let operator = source.find('+').unwrap();
+        assert_eq!(analysis.type_at(operator).unwrap().ty, "i32");
+        assert_eq!(
+            analysis.expression_types.len(),
+            analysis
+                .node_spans
+                .iter()
+                .filter(|node| node.kind == AstNodeKind::Expression)
+                .count()
+        );
+    }
+
+    #[test]
+    fn keeps_template_interpolation_types_aligned_with_spans() {
+        let source = "const message: string = `sum: ${1 + 2}`;";
+        let analysis = analyze(source);
+        assert_eq!(
+            analysis.expression_types.len(),
+            analysis
+                .node_spans
+                .iter()
+                .filter(|node| node.kind == AstNodeKind::Expression)
+                .count()
+        );
+        assert_eq!(
+            analysis.type_at(source.find('`').unwrap()).unwrap().ty,
+            "string"
+        );
     }
 }

@@ -7,16 +7,16 @@ extension_dir="${project_dir}/editors/vscode"
 code_command="${CODE_BIN:-code}"
 
 if ! command -v "${code_command}" >/dev/null 2>&1; then
-    echo "error: '${code_command}' não foi encontrado no PATH" >&2
+    echo "error: '${code_command}' was not found in PATH" >&2
     exit 1
 fi
 
 cd "${extension_dir}"
 
-echo "==> Instalando dependências da extensão"
+echo "==> Installing extension dependencies"
 npm install
 
-echo "==> Validando e empacotando a extensão"
+echo "==> Validating and packaging the extension"
 npm run package
 
 package_name="$(node -p "require('./package.json').name")"
@@ -24,12 +24,12 @@ package_version="$(node -p "require('./package.json').version")"
 vsix="${extension_dir}/${package_name}-${package_version}.vsix"
 
 if [[ ! -f "${vsix}" ]]; then
-    echo "error: pacote VSIX não foi gerado em '${vsix}'" >&2
+    echo "error: VSIX package was not generated at '${vsix}'" >&2
     exit 1
 fi
 
-echo "==> Instalando ${vsix}"
+echo "==> Installing ${vsix}"
 "${code_command}" --install-extension "${vsix}" --force
 
-echo "==> Extensão do VS Code atualizada com sucesso"
-echo "    Execute 'Developer: Reload Window' na janela em que será testada."
+echo "==> VS Code extension updated successfully"
+echo "    Run 'Developer: Reload Window' in the window where it will be tested."

@@ -1,21 +1,21 @@
 # rsts Language Support
 
-Extensão oficial do Visual Studio Code para a linguagem **rsts**.
+Official Visual Studio Code extension for the **rsts** language.
 
-## Recursos
+## Features
 
-- syntax highlight e configuração de edição para `.rsts`;
-- diagnósticos de parser, ownership, identificadores desconhecidos e imports;
-- hover com o tipo de variáveis, parâmetros e funções;
-- go to definition local e entre módulos;
-- autocomplete de símbolos locais;
-- auto-import de símbolos exportados pelo projeto;
-- Quick Fix para identificadores que podem ser importados.
+- syntax highlighting and editing configuration for `.rsts`;
+- diagnostics for parser errors, ownership, unknown identifiers, and imports;
+- hover information for variables, parameters, and functions;
+- go to definition within a file and across modules;
+- completion for local symbols;
+- automatic imports for symbols exported by the project;
+- Quick Fix actions for identifiers that can be imported.
 
-## Desenvolvimento
+## Development
 
-O executável `rsts` precisa estar atualizado e disponível no `PATH`. Na raiz do
-repositório:
+The `rsts` executable must be up to date and available in `PATH`. From the
+repository root:
 
 ```bash
 ./scripts/rsts
@@ -25,19 +25,19 @@ npm run check
 npm run build
 ```
 
-Abra `editors/vscode` no VS Code e pressione `F5`. Para usar outro executável,
+Open `editors/vscode` in VS Code and press `F5`. To use a different executable,
 configure `rsts.server.path`.
 
-## Empacotamento
+## Packaging
 
-Na raiz do repositório, o processo completo de empacotamento e instalação pode
-ser executado com:
+From the repository root, run the complete packaging and installation process
+with:
 
 ```bash
 ./scripts/code
 ```
 
-Ou manualmente, dentro de `editors/vscode`:
+Or run it manually from `editors/vscode`:
 
 ```bash
 npm run package
