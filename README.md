@@ -580,6 +580,26 @@ rsts. It rejects indexed writes and mutating methods such as `push`, `unshift`,
 arrays without changing the original. Declare the receiver with `let` when
 in-place element writes or mutating methods are required.
 
+### Closures
+
+Function values use a native closure representation containing a function
+pointer and an environment pointer. Copy values referenced from an outer scope
+are captured by value:
+
+```typescript
+const factor: i32 = 3;
+const offset: i32 = 2;
+const transform: (i32) => i32 =
+    (value: i32): i32 => value * factor + offset;
+
+console.log(transform(10)); // 32
+```
+
+The compiler analyzes referenced names, allocates a typed native environment,
+emits an environment-aware LLVM function, and passes the environment through
+indirect calls. Capture ownership for non-Copy resources and escaping-borrow
+lifetime validation remain prerequisites for unrestricted closures.
+
 ### Modules
 
 Local modules use named imports and declaration exports. Relative imports may

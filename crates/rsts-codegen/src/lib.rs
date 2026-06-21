@@ -3,7 +3,7 @@ use inkwell::context::Context;
 use inkwell::intrinsics::Intrinsic;
 use inkwell::module::Module;
 use inkwell::targets::TargetMachine;
-use inkwell::types::{BasicType, BasicTypeEnum, FunctionType, IntType};
+use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType};
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue,
 };
@@ -28,7 +28,116 @@ use rsts_core::ast::*;
 ///
 /// Ownership and borrowing are enforced entirely at the borrow-checker phase;
 /// the codegen phase treats borrows as transparent pointers.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<String> {
+    fn expression(expr: &Expr, names: &mut HashSet<String>) {
+        match expr {
+            Expr::Ident(name) | Expr::Borrow { name, .. } => {
+                names.insert(name.clone());
+            }
+            Expr::FnCall { callee, args } => {
+                names.insert(callee.clone());
+                for arg in args {
+                    expression(arg, names);
+                }
+            }
+            Expr::ObjectLit(fields) => {
+                for (_, value) in fields {
+                    expression(value, names);
+                }
+            }
+            Expr::ArrayLit(values) => {
+                for value in values {
+                    expression(value, names);
+                }
+            }
+            Expr::FieldAccess { object, .. } => expression(object, names),
+            Expr::IndexAccess { object, index } => {
+                expression(object, names);
+                expression(index, names);
+            }
+            Expr::BinOp { left, right, .. } => {
+                expression(left, names);
+                expression(right, names);
+            }
+            Expr::Not(value) | Expr::Unwrap(value) => expression(value, names),
+            Expr::TemplateLit(parts) => {
+                for part in parts {
+                    if let TemplatePart::Expr(value) = part {
+                        expression(value, names);
+                    }
+                }
+            }
+            Expr::MethodCall { object, args, .. }
+            | Expr::OptionalMethodCall { object, args, .. } => {
+                expression(object, names);
+                for arg in args {
+                    expression(arg, names);
+                }
+            }
+            Expr::ArrowFn { .. } => {}
+            Expr::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                expression(cond, names);
+                statements(then_block, names);
+                if let Some(block) = else_block {
+                    statements(block, names);
+                }
+            }
+            Expr::StrLit(_)
+            | Expr::IntLit(_)
+            | Expr::FloatLit(_)
+            | Expr::BoolLit(_)
+            | Expr::Null => {}
+        }
+    }
+    fn statements(body: &[Stmt], names: &mut HashSet<String>) {
+        for statement in body {
+            match statement {
+                Stmt::VarDecl { value, .. }
+                | Stmt::Assign { value, .. }
+                | Stmt::Return(Some(value))
+                | Stmt::Expr(value) => expression(value, names),
+                Stmt::IndexAssign { name, index, value } => {
+                    names.insert(name.clone());
+                    expression(index, names);
+                    expression(value, names);
+                }
+                Stmt::While { cond, body } => {
+                    expression(cond, names);
+                    statements(body, names);
+                }
+                Stmt::For {
+                    init,
+                    cond,
+                    update,
+                    body,
+                } => {
+                    statements(std::slice::from_ref(init), names);
+                    expression(cond, names);
+                    statements(std::slice::from_ref(update), names);
+                    statements(body, names);
+                }
+                Stmt::Return(None) => {}
+            }
+        }
+    }
+    let mut names = HashSet::new();
+    statements(body, &mut names);
+    for parameter in params {
+        names.remove(&parameter.name);
+    }
+    for statement in body {
+        if let Stmt::VarDecl { name, .. } = statement {
+            names.remove(name);
+        }
+    }
+    names
+}
 use std::path::Path;
 
 pub struct Codegen<'ctx> {
@@ -193,7 +302,21 @@ impl<'ctx> Codegen<'ctx> {
                     .into()
             }
             Type::Ref(inner) | Type::MutRef(inner) => self.llvm_type(inner),
-            Type::Str | Type::Optional(_) | Type::Function { .. } => self
+            Type::Function { .. } => self
+                .context
+                .struct_type(
+                    &[
+                        self.context
+                            .ptr_type(inkwell::AddressSpace::default())
+                            .into(),
+                        self.context
+                            .ptr_type(inkwell::AddressSpace::default())
+                            .into(),
+                    ],
+                    false,
+                )
+                .into(),
+            Type::Str | Type::Optional(_) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
@@ -204,6 +327,20 @@ impl<'ctx> Codegen<'ctx> {
     fn llvm_fn_type(&self, params: &[Type], ret_type: &Type) -> FunctionType<'ctx> {
         let param_types: Vec<_> = params.iter().map(|ty| self.llvm_type(ty).into()).collect();
 
+        match ret_type {
+            Type::Void => self.context.void_type().fn_type(&param_types, false),
+            ty => self.llvm_type(ty).fn_type(&param_types, false),
+        }
+    }
+
+    fn llvm_closure_fn_type(&self, params: &[Type], ret_type: &Type) -> FunctionType<'ctx> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let mut param_types: Vec<BasicMetadataTypeEnum<'ctx>> = vec![pointer.into()];
+        param_types.extend(
+            params
+                .iter()
+                .map(|ty| BasicMetadataTypeEnum::from(self.llvm_type(ty))),
+        );
         match ret_type {
             Type::Void => self.context.void_type().fn_type(&param_types, false),
             ty => self.llvm_type(ty).fn_type(&param_types, false),
@@ -893,16 +1030,27 @@ impl<'ctx> Codegen<'ctx> {
                             args.len()
                         ));
                     }
-                    let pointer = self
+                    let closure = self
                         .builder
                         .build_load(self.llvm_type(&ty), slot, callee)
                         .unwrap()
+                        .into_struct_value();
+                    let pointer = self
+                        .builder
+                        .build_extract_value(closure, 0, "closure_function")
+                        .unwrap()
                         .into_pointer_value();
+                    let environment = self
+                        .builder
+                        .build_extract_value(closure, 1, "closure_environment")
+                        .unwrap();
+                    let mut closure_args = vec![environment.into()];
+                    closure_args.extend(compiled_args);
                     self.builder
                         .build_indirect_call(
-                            self.llvm_fn_type(params, ret),
+                            self.llvm_closure_fn_type(params, ret),
                             pointer,
-                            &compiled_args,
+                            &closure_args,
                             "call",
                         )
                         .unwrap()
@@ -1366,7 +1514,50 @@ impl<'ctx> Codegen<'ctx> {
         self.arrow_fn_count += 1;
 
         let param_types: Vec<_> = params.iter().map(|param| param.ty.clone()).collect();
-        let fn_type = self.llvm_fn_type(&param_types, ret_type);
+        let capture_names = closure_captures(params, body);
+        let captures = capture_names
+            .into_iter()
+            .filter_map(|name| self.load_var(&name).map(|(slot, ty)| (name, slot, ty)))
+            .collect::<Vec<_>>();
+        let environment_type = self.context.struct_type(
+            &captures
+                .iter()
+                .map(|(_, _, ty)| self.llvm_type(ty))
+                .collect::<Vec<_>>(),
+            false,
+        );
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let environment = if captures.is_empty() {
+            pointer.const_null()
+        } else {
+            let size = environment_type.size_of().unwrap();
+            let malloc = self.declare_libc_fn(
+                "malloc",
+                &[self.context.i64_type().into()],
+                Some(pointer.into()),
+            );
+            let environment = self
+                .builder
+                .build_call(malloc, &[size.into()], "closure_environment")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value();
+            for (index, (_, slot, ty)) in captures.iter().enumerate() {
+                let field = self
+                    .builder
+                    .build_struct_gep(environment_type, environment, index as u32, "capture")
+                    .unwrap();
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(ty), *slot, "capture_value")
+                    .unwrap();
+                self.builder.build_store(field, value).unwrap();
+            }
+            environment
+        };
+        let fn_type = self.llvm_closure_fn_type(&param_types, ret_type);
         let fn_val = self.module.add_function(&symbol, fn_type, None);
         let entry = self.context.append_basic_block(fn_val, "entry");
 
@@ -1376,10 +1567,24 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(entry);
 
         let result: Result<(), String> = (|| {
+            let environment = fn_val.get_nth_param(0).unwrap().into_pointer_value();
+            for (index, (name, _, ty)) in captures.iter().enumerate() {
+                let field = self
+                    .builder
+                    .build_struct_gep(environment_type, environment, index as u32, name)
+                    .unwrap();
+                let slot = self.builder.build_alloca(self.llvm_type(ty), name).unwrap();
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(ty), field, name)
+                    .unwrap();
+                self.builder.build_store(slot, value).unwrap();
+                self.store_var(name, slot, ty.clone());
+            }
             for (index, param) in params.iter().enumerate() {
                 let llvm_ty = self.llvm_type(&param.ty);
                 let alloca = self.builder.build_alloca(llvm_ty, &param.name).unwrap();
-                let value = fn_val.get_nth_param(index as u32).unwrap();
+                let value = fn_val.get_nth_param(index as u32 + 1).unwrap();
                 self.builder.build_store(alloca, value).unwrap();
                 self.store_var(&param.name, alloca, param.ty.clone());
             }
@@ -1408,7 +1613,29 @@ impl<'ctx> Codegen<'ctx> {
         }
         result?;
 
-        Ok(fn_val.as_global_value().as_pointer_value().into())
+        let closure_type = self
+            .llvm_type(&Type::Function {
+                params: param_types,
+                ret: Box::new(ret_type.clone()),
+            })
+            .into_struct_type();
+        let mut closure = closure_type.get_undef();
+        closure = self
+            .builder
+            .build_insert_value(
+                closure,
+                fn_val.as_global_value().as_pointer_value(),
+                0,
+                "closure_function",
+            )
+            .unwrap()
+            .into_struct_value();
+        closure = self
+            .builder
+            .build_insert_value(closure, environment, 1, "closure_environment")
+            .unwrap()
+            .into_struct_value();
+        Ok(closure.into())
     }
 
     fn emit_expr_for_side_effects(
@@ -3799,7 +4026,8 @@ mod tests {
     fn emits_indirect_call_for_arrow_function_value() {
         let source = r#"
             const main = (): void => {
-                const double: (i32) => i32 = (value: i32): i32 => value * 2;
+                const factor: i32 = 2;
+                const double: (i32) => i32 = (value: i32): i32 => value * factor;
                 const result: i32 = double(21);
                 console.log(result);
             };
@@ -3814,6 +4042,7 @@ mod tests {
         let ir_path = output.with_extension("ll");
         let ir = std::fs::read_to_string(&ir_path).unwrap();
         assert!(ir.contains("__rsts_arrow_0"));
+        assert!(ir.contains("closure_environment"));
         assert!(ir.contains("call i32 %"));
         std::fs::remove_file(ir_path).unwrap();
     }

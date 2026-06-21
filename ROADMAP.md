@@ -51,6 +51,9 @@ JavaScript executado em navegadores.
 - [ ] Pattern matching com checagem de exaustividade
 - [ ] Generics, traits e bounds
 - [ ] Closures com captura de ambiente
+- [x] Closure conversion nativa para capturas por valor de tipos `Copy`, com representação `{ function, environment }` e chamadas indiretas via LLVM
+- [ ] Captura de recursos não-`Copy`, escolha entre move/borrow e validação de closures que escapam do escopo
+- [ ] Compatibilidade progressiva com a superfície moderna do TypeScript 7, com matriz explícita de recursos suportados, divergentes e pendentes
 - [ ] Imports default e por namespace, reexports e resolução de pacotes externos
 - [ ] Visibilidade pública e privada
 - [ ] Inferência local de tipos sem enfraquecer a segurança
@@ -62,6 +65,10 @@ JavaScript executado em navegadores.
 
 - [x] Métodos nativos de arrays: `push`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`, `toReversed`, `with` e `join`
 - [ ] Métodos funcionais de arrays (`map`, `filter`, `reduce`, `find`, `some`, `every`) após generics e closures capturantes
+- [ ] Closure conversion com ambiente nativo, captura por valor/referência, ownership, lifetimes e ABI estável para callbacks
+- [ ] Inferência genérica contextual para callbacks e métodos de coleções, incluindo acumuladores heterogêneos em `reduce`
+- [ ] Conjunto funcional completo de arrays: `map`, `filter`, `reduce`, `reduceRight`, `find`, `findIndex`, `findLast`, `findLastIndex`, `some`, `every`, `forEach`, `sort`, `toSorted`, `flat` e `flatMap`
+- [ ] API `Temporal` nativa em Rust alinhada à especificação ECMAScript, sem dependência de Node.js
 - [ ] Biblioteca padrão para strings, coleções e iteradores
 - [ ] Abstração nativa de sistema de arquivos na biblioteca padrão, sem dependência de Node.js
 - [ ] APIs de arquivos com erros tipados equivalentes a `Result`, sem encerrar o processo automaticamente

@@ -66,13 +66,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_capture_in_arrow_function_value() {
+    fn accepts_copy_capture_in_arrow_function_value() {
         let errors = errors_for(
             "const main = (): void => { const offset: i32 = 1; const add: (i32) => i32 = (value: i32): i32 => value + offset; };",
         );
-        assert!(errors
-            .iter()
-            .any(|error| error.contains("undeclared variable `offset`")));
+        assert!(errors.is_empty(), "unexpected errors: {errors:?}");
     }
 
     #[test]
@@ -526,17 +524,14 @@ impl BorrowChecker {
             }
 
             Expr::ArrowFn { params, body, .. } => {
-                // Function values are plain function pointers. They deliberately
-                // get an isolated scope because closures/captures need an
-                // environment representation and lifetime analysis.
-                let outer_scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+                self.push_scope();
                 for p in params {
                     self.declare(&p.name, p.mutable, p.ty.clone());
                 }
                 for stmt in body {
                     self.check_stmt(stmt);
                 }
-                self.scopes = outer_scopes;
+                self.pop_scope();
             }
 
             // Literals and null are always fine
