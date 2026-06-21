@@ -9,6 +9,7 @@ JavaScript executado em navegadores.
 
 - [x] Projetos com manifesto `rsts.json` e ponto de entrada configurável
 - [x] Lexer e parser para arquivos `.rsts`
+- [x] `rsts fmt` — formatador de código nativo com configuração `rsts-fmt.json`
 - [x] Tipos `i32`, `i64`, `f32`, `f64`, `bool`, `string` e `void`
 - [x] Variáveis imutáveis com `const` e mutáveis com `let`
 - [x] Anotações de tipo obrigatórias em declarações, com contextual typing para callbacks
@@ -145,7 +146,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] Abstração nativa de sistema de arquivos na biblioteca padrão, sem dependência de Node.js
 - [ ] APIs de arquivos com erros tipados equivalentes a `Result`, sem encerrar o processo automaticamente
 - [ ] Sistema de pacotes, resolução de dependências e lockfile
-- [ ] `rsts fmt` — formatador de código nativo (seguir `dprint` ou `rustfmt` como referência)
+- [x] `rsts fmt` — formatador de código nativo (seguir `dprint` ou `rustfmt` como referência)
 - [ ] Test runner, linter e gerador de documentação
 - [ ] Modo de desenvolvimento com hot reload para HTTP e outros executáveis, avaliando `rsts dev` como interface principal e `rsts run --watch` como alternativa, com file watcher, debounce, recompilação incremental, reinício do processo e graceful shutdown
 - [ ] Argumentos de linha de comando e variáveis de ambiente

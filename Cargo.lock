@@ -693,6 +693,7 @@ version = "0.1.0"
 dependencies = [
  "rsts-codegen",
  "rsts-core",
+ "rsts-fmt",
  "rsts-lsp",
  "serde_json",
 ]
@@ -711,6 +712,16 @@ name = "rsts-core"
 version = "0.1.0"
 dependencies = [
  "logos",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rsts-fmt"
+version = "0.1.0"
+dependencies = [
+ "logos",
+ "rsts-core",
  "serde",
  "serde_json",
 ]

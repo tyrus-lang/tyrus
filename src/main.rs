@@ -7,6 +7,7 @@ use rsts_codegen as codegen;
 use rsts_core::borrow_checker::BorrowChecker;
 use rsts_core::type_checker::{CheckSeverity, TypeChecker};
 use rsts_core::{module_loader, project};
+use rsts_fmt;
 
 // ── CLI ───────────────────────────────────────────────────────────────────────
 
@@ -17,9 +18,10 @@ fn usage() -> ! {
 Usage:
   rsts new <name>         Create a new rsts project
   rsts info               Show project metadata
-  rsts build [--release]  Compile the project in the current directory
-  rsts run [--release]    Compile and run the project
-  rsts lsp                Start the Language Server over stdio
+   rsts build [--release]  Compile the project in the current directory
+   rsts run [--release]    Compile and run the project
+   rsts fmt [--check]      Format source files in the project
+   rsts lsp                Start the Language Server over stdio
   rsts --version, -v      Print version
   rsts --help, -h         Print this help
 "#
@@ -50,6 +52,10 @@ fn main() {
             let dir = env::current_dir().unwrap();
             let binary = cmd_build(&dir, args.iter().any(|arg| arg == "--release"));
             cmd_run(&binary);
+        }
+        Some("fmt") => {
+            let dir = env::current_dir().unwrap();
+            cmd_fmt(&dir, args.iter().any(|arg| arg == "--check"));
         }
         Some("lsp") => rsts_lsp::run(),
         Some("--version") | Some("-v") => {
@@ -140,6 +146,33 @@ fn cmd_new(name: &str) {
     println!("  Get started:");
     println!("    cd {name}");
     println!("    rsts run");
+}
+
+// ── rsts fmt ─────────────────────────────────────────────────────────────────
+
+fn cmd_fmt(dir: &Path, check: bool) {
+    let results = rsts_fmt::format_project(dir).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        process::exit(1);
+    });
+
+    let mut changed = false;
+    for (path, formatted) in &results {
+        let original = std::fs::read_to_string(path).unwrap_or_default();
+        if original != *formatted {
+            if check {
+                println!("  Would format {path}");
+                changed = true;
+            } else {
+                std::fs::write(path, formatted).unwrap();
+                println!("  Formatted {path}");
+            }
+        }
+    }
+
+    if check && changed {
+        process::exit(1);
+    }
 }
 
 // ── rsts build ────────────────────────────────────────────────────────────────

@@ -1,0 +1,79 @@
+use std::ops::Range;
+
+#[derive(Debug, Clone)]
+pub struct Comment {
+    pub text: String,
+    pub range: Range<usize>,
+    pub line: usize,
+    pub is_block: bool,
+}
+
+pub fn extract_comments(source: &str) -> Vec<Comment> {
+    let mut comments = Vec::new();
+    let bytes = source.as_bytes();
+    let mut i = 0;
+
+    while i < source.len() {
+        // Line comment: //
+        if i + 1 < source.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            let start = i;
+            i += 2;
+            while i < source.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            let text = source[start..i].to_string();
+            let line = source[..start].lines().count().saturating_sub(1);
+            comments.push(Comment {
+                text,
+                range: start..i,
+                line,
+                is_block: false,
+            });
+            continue;
+        }
+
+        // Block comment: /* ... */
+        if i + 1 < source.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            let start = i;
+            i += 2;
+            while i + 1 < source.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            if i + 1 < source.len() {
+                i += 2; // skip */
+            }
+            let text = source[start..i].to_string();
+            let line = source[..start].lines().count().saturating_sub(1);
+            comments.push(Comment {
+                text,
+                range: start..i,
+                line,
+                is_block: true,
+            });
+            continue;
+        }
+
+        i += 1;
+    }
+
+    comments
+}
+
+pub fn format_comments(comments: &[Comment], indent: &str, indent_level: usize) -> String {
+    let mut out = String::new();
+    let prefix = indent.repeat(indent_level);
+
+    for comment in comments {
+        if comment.is_block {
+            out.push_str(&prefix);
+            out.push_str(&comment.text);
+            out.push('\n');
+        } else {
+            out.push_str(&prefix);
+            out.push_str(&comment.text);
+            out.push('\n');
+        }
+    }
+
+    out
+}

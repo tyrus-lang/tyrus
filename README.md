@@ -190,10 +190,45 @@ rsts new <name>    # scaffold a new project
 rsts info          # show name, version, description, and authors
 rsts build         # compile the project in the current directory
 rsts run           # compile and immediately run the binary
+rsts fmt [--check] # format source files (use --check to verify without writing)
 rsts lsp           # start the Language Server over stdio (used by editors)
 rsts --version     # print compiler version
 rsts --help        # print usage
 ```
+
+### `rsts fmt`
+
+Formats all `.rsts` files under `src/` using configuration from `rsts-fmt.json`
+in the project root (falls back to defaults if absent):
+
+```json
+{
+    "indent_width": 4,
+    "indent_style": "spaces",
+    "line_width": 80,
+    "trailing_comma": "es5",
+    "quote_style": "double",
+    "arrow_parens": "always",
+    "brace_style": "same-line",
+    "semicolons": "always",
+    "bracket_spacing": true
+}
+```
+
+| Option | Values | Default |
+|--------|--------|---------|
+| `indent_style` | `"spaces"` / `"tab"` | `"spaces"` |
+| `indent_width` | integer | `4` |
+| `line_width` | integer | `80` |
+| `trailing_comma` | `"es5"` / `"all"` / `"none"` | `"es5"` |
+| `quote_style` | `"double"` / `"single"` | `"double"` |
+| `arrow_parens` | `"always"` / `"as-needed"` | `"always"` |
+| `brace_style` | `"same-line"` / `"next-line"` | `"same-line"` |
+| `semicolons` | `"always"` / `"none"` | `"always"` |
+| `bracket_spacing` | `true` / `false` | `true` |
+
+Use `--check` to verify formatting without modifying files (exits non-zero
+if any file would change).
 
 ---
 
