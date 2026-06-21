@@ -213,6 +213,9 @@ impl<'ctx> Codegen<'ctx> {
         method: &str,
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        if is_functional_array_method(method) {
+            return self.emit_functional_array_method(object, method, args, None);
+        }
         let array_type = self
             .expr_type_hint(object)
             .ok_or_else(|| "error: cannot infer array receiver type".to_string())?;

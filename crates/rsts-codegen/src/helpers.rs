@@ -113,6 +113,7 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
 
 pub(super) fn transparent_codegen_type(ty: &Type) -> &Type {
     match ty {
+        Type::Infer => ty,
         Type::Ref(inner) | Type::MutRef(inner) => transparent_codegen_type(inner),
         _ => ty,
     }
@@ -195,6 +196,7 @@ pub(super) fn infer_codegen_generics(
 
 pub(super) fn mangle_type(ty: &Type) -> String {
     match ty {
+        Type::Infer => "inferred".to_string(),
         Type::I32 => "i32".to_string(),
         Type::I64 => "i64".to_string(),
         Type::F32 => "f32".to_string(),
@@ -222,4 +224,25 @@ pub(super) fn mangle_type(ty: &Type) -> String {
             mangle_type(ret)
         ),
     }
+}
+
+pub(super) fn is_functional_array_method(method: &str) -> bool {
+    matches!(
+        method,
+        "map"
+            | "filter"
+            | "some"
+            | "every"
+            | "find"
+            | "findLast"
+            | "findIndex"
+            | "findLastIndex"
+            | "forEach"
+            | "reduce"
+            | "reduceRight"
+            | "sort"
+            | "toSorted"
+            | "flat"
+            | "flatMap"
+    )
 }

@@ -213,9 +213,35 @@ impl BorrowChecker {
                     params, ret_type, ..
                 } = value
                 {
+                    let contextual = match ty {
+                        Type::Function {
+                            params: expected_params,
+                            ret: expected_return,
+                        } => Some((expected_params.as_slice(), expected_return.as_ref())),
+                        _ => None,
+                    };
                     let actual = Type::Function {
-                        params: params.iter().map(|param| param.ty.clone()).collect(),
-                        ret: Box::new(ret_type.clone()),
+                        params: params
+                            .iter()
+                            .enumerate()
+                            .map(|(index, param)| {
+                                if matches!(param.ty, Type::Infer) {
+                                    contextual
+                                        .and_then(|(params, _)| params.get(index))
+                                        .cloned()
+                                        .unwrap_or(Type::Infer)
+                                } else {
+                                    param.ty.clone()
+                                }
+                            })
+                            .collect(),
+                        ret: Box::new(if matches!(ret_type, Type::Infer) {
+                            contextual
+                                .map(|(_, ret)| ret.clone())
+                                .unwrap_or(Type::Infer)
+                        } else {
+                            ret_type.clone()
+                        }),
                     };
                     if ty != &actual {
                         self.error(format!(

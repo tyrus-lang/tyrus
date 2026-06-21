@@ -52,9 +52,11 @@ JavaScript executado em navegadores.
 - [ ] Generics, traits e bounds completos
 - [x] Funções genéricas nomeadas com sintaxe `<T>`, argumentos explícitos, inferência por argumentos, constraints `extends` e substituição recursiva de tipos
 - [x] Monomorfização LLVM sob demanda, com uma especialização reutilizável por combinação concreta de tipos
-- [ ] Funções genéricas como valores, inferência contextual de callbacks, múltiplas constraints e bounds equivalentes a traits
+- [ ] Funções genéricas como valores, múltiplas constraints e bounds equivalentes a traits
+- [x] Contextual typing de arrow functions em callbacks e valores de função, com inferência de parâmetros e retorno
 - [ ] Closures com captura de ambiente completa
 - [x] Closure conversion nativa para capturas por valor de tipos `Copy`, com representação `{ function, environment }` e chamadas indiretas via LLVM
+- [x] ABI tipada para callbacks síncronos, com liberação de ambientes temporários e preservação de closures armazenadas
 - [ ] Captura de recursos não-`Copy`, escolha entre move/borrow e validação de closures que escapam do escopo
 - [ ] Compatibilidade progressiva com a superfície moderna do TypeScript 7, com matriz explícita de recursos suportados, divergentes e pendentes
 - [ ] Imports default e por namespace, reexports e resolução de pacotes externos
@@ -67,10 +69,11 @@ JavaScript executado em navegadores.
 ## Plataforma de backend
 
 - [x] Métodos nativos de arrays: `push`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`, `toReversed`, `with` e `join`
-- [ ] Métodos funcionais de arrays (`map`, `filter`, `reduce`, `find`, `some`, `every`) após generics e closures capturantes
-- [ ] Closure conversion com ambiente nativo, captura por valor/referência, ownership, lifetimes e ABI estável para callbacks
-- [ ] Inferência genérica contextual para callbacks e métodos de coleções, incluindo acumuladores heterogêneos em `reduce`
-- [ ] Conjunto funcional completo de arrays: `map`, `filter`, `reduce`, `reduceRight`, `find`, `findIndex`, `findLast`, `findLastIndex`, `some`, `every`, `forEach`, `sort`, `toSorted`, `flat` e `flatMap`
+- [x] Métodos funcionais de arrays `map`, `filter`, `reduce`, `find`, `some`, `every` e `forEach`
+- [ ] Estender ownership e lifetimes da ABI de closures para callbacks assíncronos ou que escapem da chamada
+- [x] Inferência genérica contextual para callbacks e métodos de coleções, incluindo acumuladores heterogêneos em `reduce`
+- [x] Conjunto funcional de arrays: `map`, `filter`, `reduce`, `reduceRight`, `find`, `findIndex`, `findLast`, `findLastIndex`, `some`, `every`, `forEach`, `sort`, `toSorted`, `flat` e `flatMap`
+- [ ] Generalizar `flat` para profundidade determinada em runtime quando o sistema de tipos suportar representação existencial do resultado
 - [ ] API `Temporal` nativa em Rust alinhada à especificação ECMAScript, sem dependência de Node.js
 - [ ] Biblioteca padrão para strings, coleções e iteradores
 - [ ] Abstração nativa de sistema de arquivos na biblioteca padrão, sem dependência de Node.js

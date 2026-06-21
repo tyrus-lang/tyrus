@@ -100,6 +100,18 @@ fn rejects_semantically_invalid_programs() {
             "const identity = <T extends string>(value: T): T => value; const value: i32 = identity<i32>(1);",
             "E0277",
         ),
+        (
+            "const values: i32[] = [1]; const result: i32[] = values.filter(value => value);",
+            "E0308",
+        ),
+        (
+            "const values: i32[] = [1]; values.sort();",
+            "E0384",
+        ),
+        (
+            "const values: i32[][] = [[1]]; const depth: i64 = 1; const result: i32[] = values.flat(depth);",
+            "E0747",
+        ),
     ];
 
     for (source, expected) in cases {

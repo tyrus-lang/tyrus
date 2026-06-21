@@ -21,14 +21,15 @@ mod arrays;
 mod core;
 mod expressions;
 mod filesystem;
+mod functional_arrays;
 mod helpers;
 mod http;
 mod methods;
 mod statements;
 
 use helpers::{
-    closure_captures, infer_codegen_generics, mangle_type, substitute_type,
-    transparent_codegen_type,
+    closure_captures, infer_codegen_generics, is_functional_array_method, mangle_type,
+    substitute_type, transparent_codegen_type,
 };
 
 pub struct Codegen<'ctx> {

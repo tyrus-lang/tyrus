@@ -116,6 +116,7 @@ impl<'ctx> Codegen<'ctx> {
             return self.llvm_type(&resolved);
         }
         match ty {
+            Type::Infer => unreachable!("contextual type reached LLVM code generation"),
             Type::I32 => self.context.i32_type().into(),
             Type::I64 => self.context.i64_type().into(),
             Type::F32 => self.context.f32_type().into(),

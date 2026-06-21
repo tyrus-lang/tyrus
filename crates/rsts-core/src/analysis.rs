@@ -215,7 +215,12 @@ pub fn analyze_with_imports(
             index > 0 && matches!(tokens[index - 1].token, Token::Const | Token::Let);
         let parameter_declaration = index + 1 < tokens.len()
             && matches!(tokens[index + 1].token, Token::Colon)
-            && !import_tokens.contains(&index);
+            && !import_tokens.contains(&index)
+            || node_spans.iter().any(|node| {
+                node.kind == AstNodeKind::Parameter
+                    && node.range.start <= token.range.start
+                    && token.range.end <= node.range.end
+            });
         if !variable_declaration && !parameter_declaration {
             continue;
         }
@@ -288,6 +293,17 @@ pub fn analyze_with_imports(
     }
 
     let check_result = TypeChecker::new().analyze_program_with_imports(&program, import_types);
+    let mut contextual_parameters = check_result.contextual_parameters.iter();
+    for symbol in symbols.iter_mut().filter(|symbol| {
+        symbol.kind == SymbolKind::Parameter && matches!(symbol.semantic_type, Some(Type::Infer))
+    }) {
+        if let Some(inferred) =
+            contextual_parameters.find(|parameter| parameter.name == symbol.name)
+        {
+            symbol.ty = inferred.ty.to_string();
+            symbol.semantic_type = Some(inferred.ty.clone());
+        }
+    }
     let expression_types = node_spans
         .iter()
         .filter(|node| node.kind == AstNodeKind::Expression)

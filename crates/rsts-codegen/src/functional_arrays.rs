@@ -1,0 +1,1238 @@
+//! Functional array methods and synchronous typed callback invocation.
+
+use super::*;
+
+struct ArrayView<'ctx> {
+    slot: PointerValue<'ctx>,
+    value: inkwell::values::StructValue<'ctx>,
+    data: PointerValue<'ctx>,
+    length: IntValue<'ctx>,
+    array_type: Type,
+    element_type: Type,
+    llvm_array_type: BasicTypeEnum<'ctx>,
+}
+
+impl<'ctx> Codegen<'ctx> {
+    pub(super) fn emit_functional_array_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+        expected: Option<&Type>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let view = self.functional_array_view(object)?;
+        match method {
+            "map" => self.emit_map(&view, args, expected),
+            "filter" => self.emit_filter(&view, args),
+            "some" => self.emit_predicate_terminal(&view, args, false, true, "some"),
+            "every" => self.emit_predicate_terminal(&view, args, true, false, "every"),
+            "find" => self.emit_find_variant(&view, args, false, false),
+            "findLast" => self.emit_find_variant(&view, args, true, false),
+            "findIndex" => self.emit_find_variant(&view, args, false, true),
+            "findLastIndex" => self.emit_find_variant(&view, args, true, true),
+            "forEach" => self.emit_for_each(&view, args),
+            "reduce" => self.emit_reduce(&view, args, expected, false),
+            "reduceRight" => self.emit_reduce(&view, args, expected, true),
+            "sort" => self.emit_sort(&view, args, false),
+            "toSorted" => self.emit_sort(&view, args, true),
+            "flat" => self.emit_flat(&view, args),
+            "flatMap" => self.emit_flat_map(&view, args, expected),
+            _ => Err(format!(
+                "error: unsupported functional array method `{method}`"
+            )),
+        }
+    }
+
+    fn functional_array_view(&mut self, object: &Expr) -> Result<ArrayView<'ctx>, String> {
+        let array_type = self
+            .expr_type_hint(object)
+            .ok_or_else(|| "error: cannot infer array receiver type".to_string())?;
+        let Type::Array(element) = transparent_codegen_type(&array_type) else {
+            return Err(format!(
+                "error: functional method requires an array, found `{array_type}`"
+            ));
+        };
+        let element_type = element.as_ref().clone();
+        let llvm_array_type = self.llvm_type(&array_type);
+        let slot = if let Expr::Ident(name) = object {
+            self.load_var(name)
+                .map(|(slot, _)| slot)
+                .ok_or_else(|| format!("internal: array `{name}` was not found"))?
+        } else {
+            let value = self.emit_expr(object)?;
+            let slot = self
+                .builder
+                .build_alloca(llvm_array_type, "functional_array_receiver")
+                .unwrap();
+            self.builder.build_store(slot, value).unwrap();
+            slot
+        };
+        let value = self
+            .builder
+            .build_load(llvm_array_type, slot, "functional_array")
+            .unwrap()
+            .into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(value, 0, "functional_array_data")
+            .unwrap()
+            .into_pointer_value();
+        let length = self
+            .builder
+            .build_extract_value(value, 1, "functional_array_length")
+            .unwrap()
+            .into_int_value();
+        Ok(ArrayView {
+            slot,
+            value,
+            data,
+            length,
+            array_type,
+            element_type,
+            llvm_array_type,
+        })
+    }
+
+    fn callback_arity(&self, callback: &Expr) -> Result<usize, String> {
+        match callback {
+            Expr::ArrowFn { params, .. } => Ok(params.len()),
+            Expr::Ident(name) => self
+                .expr_type_hint(callback)
+                .and_then(|ty| match ty {
+                    Type::Function { params, .. } => Some(params.len()),
+                    _ => None,
+                })
+                .ok_or_else(|| format!("error: `{name}` is not a callback function")),
+            _ => Err("error: array callback must be a function value".to_string()),
+        }
+    }
+
+    pub(super) fn infer_callback_return_type(
+        &self,
+        callback: &Expr,
+        available_params: &[Type],
+    ) -> Option<Type> {
+        match callback {
+            Expr::Ident(_) => match self.expr_type_hint(callback)? {
+                Type::Function { ret, .. } => Some(*ret),
+                _ => None,
+            },
+            Expr::ArrowFn {
+                params,
+                ret_type,
+                body,
+                ..
+            } => {
+                if !matches!(ret_type, Type::Infer) {
+                    return Some(ret_type.clone());
+                }
+                let bindings = params
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, parameter)| {
+                        available_params
+                            .get(index)
+                            .map(|ty| (parameter.name.clone(), ty.clone()))
+                    })
+                    .collect::<HashMap<_, _>>();
+                body.iter().find_map(|statement| match statement {
+                    Stmt::Return(Some(expression)) => {
+                        self.contextual_expr_type_hint(expression, &bindings)
+                    }
+                    _ => None,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn contextual_expr_type_hint(
+        &self,
+        expression: &Expr,
+        bindings: &HashMap<String, Type>,
+    ) -> Option<Type> {
+        match expression {
+            Expr::Ident(name) => bindings
+                .get(name)
+                .cloned()
+                .or_else(|| self.expr_type_hint(expression)),
+            Expr::IntLit(_) => Some(Type::I32),
+            Expr::FloatLit(_) => Some(Type::F64),
+            Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
+            Expr::BoolLit(_) | Expr::Not(_) => Some(Type::Bool),
+            Expr::ArrayLit(values) => values.first().and_then(|value| {
+                self.contextual_expr_type_hint(value, bindings)
+                    .map(|element| Type::Array(Box::new(element)))
+            }),
+            Expr::BinOp { op, left, right } => {
+                if matches!(
+                    op,
+                    BinOp::Eq
+                        | BinOp::Neq
+                        | BinOp::Gt
+                        | BinOp::Lt
+                        | BinOp::Gte
+                        | BinOp::Lte
+                        | BinOp::And
+                        | BinOp::Or
+                ) {
+                    Some(Type::Bool)
+                } else {
+                    self.contextual_expr_type_hint(left, bindings)
+                        .or_else(|| self.contextual_expr_type_hint(right, bindings))
+                }
+            }
+            _ => self.expr_type_hint(expression),
+        }
+    }
+
+    fn emit_callback(
+        &mut self,
+        callback: &Expr,
+        available_params: &[Type],
+        return_type: &Type,
+    ) -> Result<(BasicValueEnum<'ctx>, Vec<Type>), String> {
+        let arity = self.callback_arity(callback)?;
+        if arity > available_params.len() {
+            return Err(format!(
+                "error: callback accepts {arity} parameters, but at most {} are available",
+                available_params.len()
+            ));
+        }
+        let params = available_params[..arity].to_vec();
+        let callback_type = Type::Function {
+            params: params.clone(),
+            ret: Box::new(return_type.clone()),
+        };
+        let closure = self.emit_expr_as(callback, &callback_type)?;
+        Ok((closure, params))
+    }
+
+    fn callback_arguments(
+        &self,
+        arity: usize,
+        element: BasicValueEnum<'ctx>,
+        index: IntValue<'ctx>,
+        array: inkwell::values::StructValue<'ctx>,
+    ) -> Vec<BasicValueEnum<'ctx>> {
+        [element, index.into(), array.into()]
+            .into_iter()
+            .take(arity)
+            .collect()
+    }
+
+    fn load_array_element(
+        &self,
+        view: &ArrayView<'ctx>,
+        index: IntValue<'ctx>,
+    ) -> BasicValueEnum<'ctx> {
+        let slot = unsafe {
+            self.builder
+                .build_gep(
+                    self.llvm_type(&view.element_type),
+                    view.data,
+                    &[index],
+                    "functional_array_index",
+                )
+                .unwrap()
+        };
+        self.builder
+            .build_load(
+                self.llvm_type(&view.element_type),
+                slot,
+                "functional_array_value",
+            )
+            .unwrap()
+    }
+
+    fn empty_array_slot(
+        &self,
+        element: &Type,
+        name: &str,
+    ) -> (PointerValue<'ctx>, BasicTypeEnum<'ctx>) {
+        let array_type = self.llvm_type(&Type::Array(Box::new(element.clone())));
+        let slot = self.builder.build_alloca(array_type, name).unwrap();
+        self.builder
+            .build_store(slot, array_type.const_zero())
+            .unwrap();
+        (slot, array_type)
+    }
+
+    fn push_array_value(
+        &mut self,
+        array: PointerValue<'ctx>,
+        element_type: &Type,
+        value: BasicValueEnum<'ctx>,
+    ) -> Result<(), String> {
+        let value_slot = self
+            .builder
+            .build_alloca(
+                self.llvm_type(element_type),
+                "functional_array_output_value",
+            )
+            .unwrap();
+        self.builder.build_store(value_slot, value).unwrap();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let push = self.declare_libc_fn(
+            "rsts_array_push",
+            &[pointer.into(), pointer.into(), i64_type.into()],
+            Some(i64_type.into()),
+        );
+        let size = self
+            .llvm_type(element_type)
+            .size_of()
+            .ok_or_else(|| format!("error: type `{element_type}` has no native size"))?;
+        self.builder
+            .build_call(push, &[array.into(), value_slot.into(), size.into()], "")
+            .unwrap();
+        Ok(())
+    }
+
+    fn emit_forward_loop<F>(
+        &mut self,
+        length: IntValue<'ctx>,
+        label: &str,
+        mut body: F,
+    ) -> Result<(), String>
+    where
+        F: FnMut(&mut Self, IntValue<'ctx>) -> Result<(), String>,
+    {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: array method outside function")?;
+        let index_slot = self
+            .builder
+            .build_alloca(self.context.i64_type(), &format!("{label}_index"))
+            .unwrap();
+        self.builder
+            .build_store(index_slot, self.context.i64_type().const_zero())
+            .unwrap();
+        let condition = self
+            .context
+            .append_basic_block(function, &format!("{label}.condition"));
+        let loop_body = self
+            .context
+            .append_basic_block(function, &format!("{label}.body"));
+        let done = self
+            .context
+            .append_basic_block(function, &format!("{label}.done"));
+        self.builder.build_unconditional_branch(condition).unwrap();
+        self.builder.position_at_end(condition);
+        let index = self
+            .builder
+            .build_load(self.context.i64_type(), index_slot, "index")
+            .unwrap()
+            .into_int_value();
+        let continues = self
+            .builder
+            .build_int_compare(
+                IntPredicate::ULT,
+                index,
+                length,
+                "array_iteration_continues",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(continues, loop_body, done)
+            .unwrap();
+        self.builder.position_at_end(loop_body);
+        body(self, index)?;
+        if !self.current_block_terminated() {
+            let next = self
+                .builder
+                .build_int_add(
+                    index,
+                    self.context.i64_type().const_int(1, false),
+                    "next_index",
+                )
+                .unwrap();
+            self.builder.build_store(index_slot, next).unwrap();
+            self.builder.build_unconditional_branch(condition).unwrap();
+        }
+        self.builder.position_at_end(done);
+        Ok(())
+    }
+
+    fn emit_map(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+        expected: Option<&Type>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let inferred_output;
+        let result_type = if let Some(expected) = expected {
+            expected
+        } else {
+            inferred_output = Type::Array(Box::new(
+                self.infer_callback_return_type(
+                    &args[0],
+                    &[
+                        view.element_type.clone(),
+                        Type::I64,
+                        view.array_type.clone(),
+                    ],
+                )
+                .ok_or("error: cannot infer `map` callback return type")?,
+            ));
+            &inferred_output
+        };
+        let Type::Array(output_element) = result_type else {
+            return Err("error: `map` result must be an array".to_string());
+        };
+        let available = [
+            view.element_type.clone(),
+            Type::I64,
+            view.array_type.clone(),
+        ];
+        let (callback, callback_params) =
+            self.emit_callback(&args[0], &available, output_element)?;
+        let (output, output_type) = self.empty_array_slot(output_element, "map_output");
+        self.emit_forward_loop(view.length, "array.map", |this, index| {
+            let element = this.load_array_element(view, index);
+            let arguments =
+                this.callback_arguments(callback_params.len(), element, index, view.value);
+            let mapped = this
+                .emit_closure_call(callback, &callback_params, output_element, &arguments)?
+                .ok_or("internal: map callback returned void")?;
+            this.push_array_value(output, output_element, mapped)
+        })?;
+        self.release_synchronous_closure(callback, matches!(args[0], Expr::ArrowFn { .. }))?;
+        self.builder
+            .build_load(output_type, output, "map_result")
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_filter(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let available = [
+            view.element_type.clone(),
+            Type::I64,
+            view.array_type.clone(),
+        ];
+        let (callback, callback_params) = self.emit_callback(&args[0], &available, &Type::Bool)?;
+        let (output, output_type) = self.empty_array_slot(&view.element_type, "filter_output");
+        self.emit_forward_loop(view.length, "array.filter", |this, index| {
+            let element = this.load_array_element(view, index);
+            let arguments =
+                this.callback_arguments(callback_params.len(), element, index, view.value);
+            let keep = this
+                .emit_closure_call(callback, &callback_params, &Type::Bool, &arguments)?
+                .unwrap()
+                .into_int_value();
+            let function = this
+                .builder
+                .get_insert_block()
+                .unwrap()
+                .get_parent()
+                .unwrap();
+            let append = this.context.append_basic_block(function, "filter.append");
+            let resume = this.context.append_basic_block(function, "filter.resume");
+            this.builder
+                .build_conditional_branch(keep, append, resume)
+                .unwrap();
+            this.builder.position_at_end(append);
+            this.push_array_value(output, &view.element_type, element)?;
+            this.builder.build_unconditional_branch(resume).unwrap();
+            this.builder.position_at_end(resume);
+            Ok(())
+        })?;
+        self.release_synchronous_closure(callback, matches!(args[0], Expr::ArrowFn { .. }))?;
+        self.builder
+            .build_load(output_type, output, "filter_result")
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_for_each(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let available = [
+            view.element_type.clone(),
+            Type::I64,
+            view.array_type.clone(),
+        ];
+        let (callback, callback_params) = self.emit_callback(&args[0], &available, &Type::Void)?;
+        self.emit_forward_loop(view.length, "array.forEach", |this, index| {
+            let element = this.load_array_element(view, index);
+            let arguments =
+                this.callback_arguments(callback_params.len(), element, index, view.value);
+            this.emit_closure_call(callback, &callback_params, &Type::Void, &arguments)?;
+            Ok(())
+        })?;
+        self.release_synchronous_closure(callback, matches!(args[0], Expr::ArrowFn { .. }))?;
+        Ok(self.context.i32_type().const_zero().into())
+    }
+
+    fn emit_predicate_terminal(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+        initial: bool,
+        terminal: bool,
+        label: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let available = [
+            view.element_type.clone(),
+            Type::I64,
+            view.array_type.clone(),
+        ];
+        let (callback, callback_params) = self.emit_callback(&args[0], &available, &Type::Bool)?;
+        let result = self
+            .builder
+            .build_alloca(self.context.bool_type(), "predicate_result")
+            .unwrap();
+        self.builder
+            .build_store(
+                result,
+                self.context.bool_type().const_int(initial as u64, false),
+            )
+            .unwrap();
+        let function = self
+            .builder
+            .get_insert_block()
+            .unwrap()
+            .get_parent()
+            .unwrap();
+        let done = self
+            .context
+            .append_basic_block(function, &format!("array.{label}.terminal"));
+        self.emit_forward_loop(view.length, &format!("array.{label}"), |this, index| {
+            let element = this.load_array_element(view, index);
+            let arguments =
+                this.callback_arguments(callback_params.len(), element, index, view.value);
+            let predicate = this
+                .emit_closure_call(callback, &callback_params, &Type::Bool, &arguments)?
+                .unwrap()
+                .into_int_value();
+            let reached = if terminal {
+                predicate
+            } else {
+                this.builder
+                    .build_not(predicate, "predicate_negated")
+                    .unwrap()
+            };
+            let resume = this
+                .context
+                .append_basic_block(function, "predicate.resume");
+            let terminal_block = this
+                .context
+                .append_basic_block(function, "predicate.terminal");
+            this.builder
+                .build_conditional_branch(reached, terminal_block, resume)
+                .unwrap();
+            this.builder.position_at_end(terminal_block);
+            this.builder
+                .build_store(
+                    result,
+                    this.context.bool_type().const_int(terminal as u64, false),
+                )
+                .unwrap();
+            this.builder.build_unconditional_branch(done).unwrap();
+            this.builder.position_at_end(resume);
+            Ok(())
+        })?;
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(done);
+        self.release_synchronous_closure(callback, matches!(args[0], Expr::ArrowFn { .. }))?;
+        self.builder
+            .build_load(self.context.bool_type(), result, "predicate_result")
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_find_variant(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+        reverse: bool,
+        return_index: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let available = [
+            view.element_type.clone(),
+            Type::I64,
+            view.array_type.clone(),
+        ];
+        let (callback, callback_params) = self.emit_callback(&args[0], &available, &Type::Bool)?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let result_type: BasicTypeEnum<'ctx> = if return_index {
+            i64_type.into()
+        } else {
+            pointer.into()
+        };
+        let result = self
+            .builder
+            .build_alloca(result_type, "find_result")
+            .unwrap();
+        let initial_result: BasicValueEnum<'ctx> = if return_index {
+            i64_type.const_int(u64::MAX, true).into()
+        } else {
+            pointer.const_null().into()
+        };
+        self.builder.build_store(result, initial_result).unwrap();
+        let function = self
+            .builder
+            .get_insert_block()
+            .unwrap()
+            .get_parent()
+            .unwrap();
+        let done = self.context.append_basic_block(function, "array.find.done");
+        let condition = self.context.append_basic_block(function, "find.condition");
+        let body = self.context.append_basic_block(function, "find.body");
+        let found = self.context.append_basic_block(function, "find.found");
+        let advance = self.context.append_basic_block(function, "find.advance");
+        let index_slot = self.builder.build_alloca(i64_type, "find_index").unwrap();
+        let start = if reverse {
+            self.builder
+                .build_int_sub(view.length, i64_type.const_int(1, false), "find_last_start")
+                .unwrap()
+        } else {
+            i64_type.const_zero()
+        };
+        self.builder.build_store(index_slot, start).unwrap();
+        self.builder.build_unconditional_branch(condition).unwrap();
+        self.builder.position_at_end(condition);
+        let index = self
+            .builder
+            .build_load(i64_type, index_slot, "find_index")
+            .unwrap()
+            .into_int_value();
+        let continues = if reverse {
+            self.builder
+                .build_int_compare(
+                    IntPredicate::SGE,
+                    index,
+                    i64_type.const_zero(),
+                    "find_continues",
+                )
+                .unwrap()
+        } else {
+            self.builder
+                .build_int_compare(IntPredicate::ULT, index, view.length, "find_continues")
+                .unwrap()
+        };
+        self.builder
+            .build_conditional_branch(continues, body, done)
+            .unwrap();
+        self.builder.position_at_end(body);
+        let element = self.load_array_element(view, index);
+        let arguments = self.callback_arguments(callback_params.len(), element, index, view.value);
+        let matches = self
+            .emit_closure_call(callback, &callback_params, &Type::Bool, &arguments)?
+            .unwrap()
+            .into_int_value();
+        self.builder
+            .build_conditional_branch(matches, found, advance)
+            .unwrap();
+        self.builder.position_at_end(found);
+        if return_index {
+            self.builder.build_store(result, index).unwrap();
+        } else {
+            let size = self.llvm_type(&view.element_type).size_of().unwrap();
+            let malloc = self.declare_libc_fn("malloc", &[i64_type.into()], Some(pointer.into()));
+            let storage = self
+                .builder
+                .build_call(malloc, &[size.into()], "find_storage")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value();
+            self.builder.build_store(storage, element).unwrap();
+            self.builder.build_store(result, storage).unwrap();
+        }
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(advance);
+        let next = if reverse {
+            self.builder
+                .build_int_sub(index, i64_type.const_int(1, false), "find_previous")
+                .unwrap()
+        } else {
+            self.builder
+                .build_int_add(index, i64_type.const_int(1, false), "find_next")
+                .unwrap()
+        };
+        self.builder.build_store(index_slot, next).unwrap();
+        self.builder.build_unconditional_branch(condition).unwrap();
+        self.builder.position_at_end(done);
+        self.release_synchronous_closure(callback, matches!(args[0], Expr::ArrowFn { .. }))?;
+        self.builder
+            .build_load(result_type, result, "find_result")
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_reduce(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+        expected: Option<&Type>,
+        reverse: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let accumulator_type = expected
+            .cloned()
+            .or_else(|| args.get(1).and_then(|value| self.codegen_expr_type(value)))
+            .unwrap_or_else(|| view.element_type.clone());
+        let accumulator = self
+            .builder
+            .build_alloca(self.llvm_type(&accumulator_type), "reduce_accumulator")
+            .unwrap();
+        let start = if let Some(initial) = args.get(1) {
+            let value = self.emit_expr_as(initial, &accumulator_type)?;
+            self.builder.build_store(accumulator, value).unwrap();
+            if reverse {
+                self.builder
+                    .build_int_sub(
+                        view.length,
+                        self.context.i64_type().const_int(1, false),
+                        "reduce_right_start",
+                    )
+                    .unwrap()
+            } else {
+                self.context.i64_type().const_zero()
+            }
+        } else {
+            self.emit_array_bounds_check(self.context.i64_type().const_zero(), view.length)?;
+            let initial_index = if reverse {
+                self.builder
+                    .build_int_sub(
+                        view.length,
+                        self.context.i64_type().const_int(1, false),
+                        "reduce_right_initial",
+                    )
+                    .unwrap()
+            } else {
+                self.context.i64_type().const_zero()
+            };
+            let value = self.load_array_element(view, initial_index);
+            self.builder.build_store(accumulator, value).unwrap();
+            if reverse {
+                self.builder
+                    .build_int_sub(
+                        initial_index,
+                        self.context.i64_type().const_int(1, false),
+                        "reduce_right_next",
+                    )
+                    .unwrap()
+            } else {
+                self.context.i64_type().const_int(1, false)
+            }
+        };
+        let available = [
+            accumulator_type.clone(),
+            view.element_type.clone(),
+            Type::I64,
+            view.array_type.clone(),
+        ];
+        let (callback, callback_params) =
+            self.emit_callback(&args[0], &available, &accumulator_type)?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .unwrap()
+            .get_parent()
+            .unwrap();
+        let index_slot = self
+            .builder
+            .build_alloca(self.context.i64_type(), "reduce_index")
+            .unwrap();
+        self.builder.build_store(index_slot, start).unwrap();
+        let condition = self
+            .context
+            .append_basic_block(function, "reduce.condition");
+        let body = self.context.append_basic_block(function, "reduce.body");
+        let done = self.context.append_basic_block(function, "reduce.done");
+        self.builder.build_unconditional_branch(condition).unwrap();
+        self.builder.position_at_end(condition);
+        let index = self
+            .builder
+            .build_load(self.context.i64_type(), index_slot, "reduce_index")
+            .unwrap()
+            .into_int_value();
+        let continues = if reverse {
+            self.builder
+                .build_int_compare(
+                    IntPredicate::SGE,
+                    index,
+                    self.context.i64_type().const_zero(),
+                    "reduce_right_continues",
+                )
+                .unwrap()
+        } else {
+            self.builder
+                .build_int_compare(IntPredicate::ULT, index, view.length, "reduce_continues")
+                .unwrap()
+        };
+        self.builder
+            .build_conditional_branch(continues, body, done)
+            .unwrap();
+        self.builder.position_at_end(body);
+        let current = self
+            .builder
+            .build_load(
+                self.llvm_type(&accumulator_type),
+                accumulator,
+                "accumulator",
+            )
+            .unwrap();
+        let element = self.load_array_element(view, index);
+        let all = [current, element, index.into(), view.value.into()];
+        let callback_args = all
+            .into_iter()
+            .take(callback_params.len())
+            .collect::<Vec<_>>();
+        let next = self
+            .emit_closure_call(
+                callback,
+                &callback_params,
+                &accumulator_type,
+                &callback_args,
+            )?
+            .unwrap();
+        self.builder.build_store(accumulator, next).unwrap();
+        let next_index = if reverse {
+            self.builder
+                .build_int_sub(
+                    index,
+                    self.context.i64_type().const_int(1, false),
+                    "reduce_right_next",
+                )
+                .unwrap()
+        } else {
+            self.builder
+                .build_int_add(
+                    index,
+                    self.context.i64_type().const_int(1, false),
+                    "reduce_next",
+                )
+                .unwrap()
+        };
+        self.builder.build_store(index_slot, next_index).unwrap();
+        self.builder.build_unconditional_branch(condition).unwrap();
+        self.builder.position_at_end(done);
+        self.release_synchronous_closure(callback, matches!(args[0], Expr::ArrowFn { .. }))?;
+        self.builder
+            .build_load(
+                self.llvm_type(&accumulator_type),
+                accumulator,
+                "reduce_result",
+            )
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_sort(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+        copy: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let target = if copy {
+            let output = self
+                .builder
+                .build_alloca(view.llvm_array_type, "sorted_output")
+                .unwrap();
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let i64_type = self.context.i64_type();
+            let i32_type = self.context.i32_type();
+            let slice = self.declare_libc_fn(
+                "rsts_array_slice",
+                &[
+                    pointer.into(),
+                    i64_type.into(),
+                    i64_type.into(),
+                    i64_type.into(),
+                    pointer.into(),
+                ],
+                Some(i32_type.into()),
+            );
+            let size = self.llvm_type(&view.element_type).size_of().unwrap();
+            self.builder
+                .build_call(
+                    slice,
+                    &[
+                        view.slot.into(),
+                        i64_type.const_zero().into(),
+                        view.length.into(),
+                        size.into(),
+                        output.into(),
+                    ],
+                    "array_to_sorted_copy",
+                )
+                .unwrap();
+            output
+        } else {
+            view.slot
+        };
+        let target_value = self
+            .builder
+            .build_load(view.llvm_array_type, target, "sort_array")
+            .unwrap()
+            .into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(target_value, 0, "sort_data")
+            .unwrap()
+            .into_pointer_value();
+        let callback = if let Some(callback) = args.first() {
+            Some(self.emit_callback(
+                callback,
+                &[view.element_type.clone(), view.element_type.clone()],
+                &Type::I32,
+            )?)
+        } else {
+            None
+        };
+
+        let function = self
+            .builder
+            .get_insert_block()
+            .unwrap()
+            .get_parent()
+            .unwrap();
+        let i64_type = self.context.i64_type();
+        let outer_index = self
+            .builder
+            .build_alloca(i64_type, "sort_outer_index")
+            .unwrap();
+        let inner_index = self
+            .builder
+            .build_alloca(i64_type, "sort_inner_index")
+            .unwrap();
+        self.builder
+            .build_store(outer_index, i64_type.const_int(1, false))
+            .unwrap();
+        let outer_condition = self
+            .context
+            .append_basic_block(function, "sort.outer.condition");
+        let outer_body = self.context.append_basic_block(function, "sort.outer.body");
+        let inner_condition = self
+            .context
+            .append_basic_block(function, "sort.inner.condition");
+        let compare_block = self.context.append_basic_block(function, "sort.compare");
+        let swap_block = self.context.append_basic_block(function, "sort.swap");
+        let next_outer = self.context.append_basic_block(function, "sort.next.outer");
+        let done = self.context.append_basic_block(function, "sort.done");
+        self.builder
+            .build_unconditional_branch(outer_condition)
+            .unwrap();
+
+        self.builder.position_at_end(outer_condition);
+        let outer = self
+            .builder
+            .build_load(i64_type, outer_index, "sort_outer")
+            .unwrap()
+            .into_int_value();
+        let has_outer = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, outer, view.length, "sort_has_outer")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(has_outer, outer_body, done)
+            .unwrap();
+        self.builder.position_at_end(outer_body);
+        self.builder.build_store(inner_index, outer).unwrap();
+        self.builder
+            .build_unconditional_branch(inner_condition)
+            .unwrap();
+
+        self.builder.position_at_end(inner_condition);
+        let inner = self
+            .builder
+            .build_load(i64_type, inner_index, "sort_inner")
+            .unwrap()
+            .into_int_value();
+        let can_compare = self
+            .builder
+            .build_int_compare(
+                IntPredicate::UGT,
+                inner,
+                i64_type.const_zero(),
+                "sort_can_compare",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(can_compare, compare_block, next_outer)
+            .unwrap();
+
+        self.builder.position_at_end(compare_block);
+        let left_index = self
+            .builder
+            .build_int_sub(inner, i64_type.const_int(1, false), "sort_left_index")
+            .unwrap();
+        let left_slot = unsafe {
+            self.builder
+                .build_gep(
+                    self.llvm_type(&view.element_type),
+                    data,
+                    &[left_index],
+                    "sort_left",
+                )
+                .unwrap()
+        };
+        let right_slot = unsafe {
+            self.builder
+                .build_gep(
+                    self.llvm_type(&view.element_type),
+                    data,
+                    &[inner],
+                    "sort_right",
+                )
+                .unwrap()
+        };
+        let left = self
+            .builder
+            .build_load(
+                self.llvm_type(&view.element_type),
+                left_slot,
+                "sort_left_value",
+            )
+            .unwrap();
+        let right = self
+            .builder
+            .build_load(
+                self.llvm_type(&view.element_type),
+                right_slot,
+                "sort_right_value",
+            )
+            .unwrap();
+        let comparison = if let Some((closure, params)) = &callback {
+            self.emit_closure_call(*closure, params, &Type::I32, &[left, right])?
+                .unwrap()
+                .into_int_value()
+        } else {
+            self.emit_default_sort_comparison(&view.element_type, left, right)?
+        };
+        let should_swap = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SGT,
+                comparison,
+                self.context.i32_type().const_zero(),
+                "sort_should_swap",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(should_swap, swap_block, next_outer)
+            .unwrap();
+
+        self.builder.position_at_end(swap_block);
+        self.builder.build_store(left_slot, right).unwrap();
+        self.builder.build_store(right_slot, left).unwrap();
+        self.builder.build_store(inner_index, left_index).unwrap();
+        self.builder
+            .build_unconditional_branch(inner_condition)
+            .unwrap();
+
+        self.builder.position_at_end(next_outer);
+        let next = self
+            .builder
+            .build_int_add(outer, i64_type.const_int(1, false), "sort_next_outer")
+            .unwrap();
+        self.builder.build_store(outer_index, next).unwrap();
+        self.builder
+            .build_unconditional_branch(outer_condition)
+            .unwrap();
+
+        self.builder.position_at_end(done);
+        if let Some((closure, _)) = callback {
+            self.release_synchronous_closure(
+                closure,
+                matches!(args.first(), Some(Expr::ArrowFn { .. })),
+            )?;
+        }
+        self.builder
+            .build_load(view.llvm_array_type, target, "sort_result")
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_default_sort_comparison(
+        &self,
+        element_type: &Type,
+        left: BasicValueEnum<'ctx>,
+        right: BasicValueEnum<'ctx>,
+    ) -> Result<IntValue<'ctx>, String> {
+        let greater = match element_type {
+            Type::I32 | Type::I64 | Type::Bool => self
+                .builder
+                .build_int_compare(
+                    IntPredicate::SGT,
+                    left.into_int_value(),
+                    right.into_int_value(),
+                    "sort_greater",
+                )
+                .unwrap(),
+            Type::F32 | Type::F64 => self
+                .builder
+                .build_float_compare(
+                    inkwell::FloatPredicate::OGT,
+                    left.into_float_value(),
+                    right.into_float_value(),
+                    "sort_greater",
+                )
+                .unwrap(),
+            Type::Str => {
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let strcmp = self.declare_libc_fn(
+                    "strcmp",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.i32_type().into()),
+                );
+                let comparison = self
+                    .builder
+                    .build_call(strcmp, &[left.into(), right.into()], "sort_strcmp")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                return Ok(comparison);
+            }
+            _ => {
+                return Err(format!(
+                    "error: default sort is not available for `{element_type}`; provide a comparator"
+                ));
+            }
+        };
+        Ok(self
+            .builder
+            .build_int_z_extend(greater, self.context.i32_type(), "sort_comparison")
+            .unwrap())
+    }
+
+    fn emit_flat(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let depth = match args.first() {
+            None => 1,
+            Some(Expr::IntLit(depth)) if *depth >= 0 => *depth as usize,
+            Some(_) => {
+                return Err(
+                    "error: `flat` depth must be a non-negative integer literal in native rsts"
+                        .to_string(),
+                );
+            }
+        };
+        let output_element = flatten_array_element(&view.element_type, depth);
+        let (output, output_type) = self.empty_array_slot(&output_element, "flat_output");
+        self.emit_forward_loop(view.length, "array.flat", |this, index| {
+            let value = this.load_array_element(view, index);
+            this.emit_flattened_value(output, &output_element, &view.element_type, value, depth)
+        })?;
+        self.builder
+            .build_load(output_type, output, "flat_result")
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_flat_map(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+        expected: Option<&Type>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let inferred_output;
+        let result_type = if let Some(expected) = expected {
+            expected
+        } else {
+            let callback_return = self
+                .infer_callback_return_type(
+                    &args[0],
+                    &[
+                        view.element_type.clone(),
+                        Type::I64,
+                        view.array_type.clone(),
+                    ],
+                )
+                .ok_or("error: cannot infer `flatMap` callback return type")?;
+            let Type::Array(element) = callback_return else {
+                return Err("error: `flatMap` callback must return an array".to_string());
+            };
+            inferred_output = Type::Array(element);
+            &inferred_output
+        };
+        let Type::Array(output_element) = result_type else {
+            return Err("error: `flatMap` result must be an array".to_string());
+        };
+        let callback_return = Type::Array(output_element.clone());
+        let available = [
+            view.element_type.clone(),
+            Type::I64,
+            view.array_type.clone(),
+        ];
+        let (callback, callback_params) =
+            self.emit_callback(&args[0], &available, &callback_return)?;
+        let (output, output_type) = self.empty_array_slot(output_element, "flat_map_output");
+        self.emit_forward_loop(view.length, "array.flatMap", |this, index| {
+            let element = this.load_array_element(view, index);
+            let arguments =
+                this.callback_arguments(callback_params.len(), element, index, view.value);
+            let mapped = this
+                .emit_closure_call(callback, &callback_params, &callback_return, &arguments)?
+                .ok_or("internal: flatMap callback returned void")?;
+            this.emit_flattened_value(output, output_element, &callback_return, mapped, 1)
+        })?;
+        self.release_synchronous_closure(callback, matches!(args[0], Expr::ArrowFn { .. }))?;
+        self.builder
+            .build_load(output_type, output, "flat_map_result")
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_flattened_value(
+        &mut self,
+        output: PointerValue<'ctx>,
+        output_element: &Type,
+        value_type: &Type,
+        value: BasicValueEnum<'ctx>,
+        depth: usize,
+    ) -> Result<(), String> {
+        if depth > 0 {
+            if let Type::Array(inner) = value_type {
+                let array = value.into_struct_value();
+                let data = self
+                    .builder
+                    .build_extract_value(array, 0, "flat_nested_data")
+                    .unwrap()
+                    .into_pointer_value();
+                let length = self
+                    .builder
+                    .build_extract_value(array, 1, "flat_nested_length")
+                    .unwrap()
+                    .into_int_value();
+                return self.emit_forward_loop(length, "array.flat.nested", |this, index| {
+                    let slot = unsafe {
+                        this.builder
+                            .build_gep(this.llvm_type(inner), data, &[index], "flat_nested_index")
+                            .unwrap()
+                    };
+                    let nested = this
+                        .builder
+                        .build_load(this.llvm_type(inner), slot, "flat_nested_value")
+                        .unwrap();
+                    this.emit_flattened_value(output, output_element, inner, nested, depth - 1)
+                });
+            }
+        }
+        if value_type != output_element {
+            return Err(format!(
+                "error: cannot flatten `{value_type}` into `{output_element}[]`"
+            ));
+        }
+        self.push_array_value(output, output_element, value)
+    }
+}
+
+fn flatten_array_element(element: &Type, depth: usize) -> Type {
+    if depth == 0 {
+        return element.clone();
+    }
+    match element {
+        Type::Array(inner) => flatten_array_element(inner, depth - 1),
+        other => other.clone(),
+    }
+}

@@ -343,3 +343,88 @@ fn emits_native_typescript_array_methods() {
     }
     std::fs::remove_file(ir_path).unwrap();
 }
+
+#[test]
+fn emits_contextual_synchronous_functional_array_methods() {
+    let source = r#"
+        const main = (): void => {
+            const values: i32[] = [1, 2, 3, 4];
+            const mapped: i32[] = values.map(value => value * 2);
+            const filtered: i32[] = mapped.filter(value => value > 2);
+            const found: i32? = filtered.findLast(value => value === 8);
+            const total: i32 = filtered.reduce((sum, value) => sum + value, 0);
+            const right: i32 = filtered.reduceRight((sum, value) => sum - value);
+            let sortable: i32[] = [3, 1, 2];
+            sortable.sort((left, right) => left - right);
+            const sorted: i32[] = sortable.toSorted();
+            const nested: i32[][] = [[1], [2, 3]];
+            const flat: i32[] = nested.flat();
+            const expanded: i32[] = values.flatMap(value => [value, value]);
+            filtered.forEach(value => { console.log(value); });
+            console.log(found ?? 0);
+            console.log(total);
+            console.log(right);
+            console.log(sorted[0]);
+            console.log(flat[0]);
+            console.log(expanded[0]);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!(
+        "rsts-functional-array-methods-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "functional_array_methods",
+        output.to_str().unwrap(),
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    for marker in [
+        "array.map.condition",
+        "array.filter.condition",
+        "array.find.done",
+        "reduce.condition",
+        "sort.outer.condition",
+        "array.flat.condition",
+        "array.flatMap.condition",
+        "array.forEach.condition",
+        "call void @free",
+    ] {
+        assert!(ir.contains(marker), "missing LLVM marker `{marker}`");
+    }
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn preserves_the_environment_of_a_stored_callback() {
+    let source = r#"
+        const main = (): void => {
+            const factor: i32 = 3;
+            const scale: (i32) => i32 = value => value * factor;
+            const values: i32[] = [1, 2];
+            const first: i32[] = values.map(scale);
+            const second: i32[] = values.map(scale);
+            console.log(first[0]);
+            console.log(second[1]);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-stored-callback-{}", std::process::id()));
+    compile(&program, "stored_callback", output.to_str().unwrap()).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("closure_environment"));
+    assert!(
+        !ir.contains("call void @free"),
+        "a synchronous method must not release an environment owned by a stored closure"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}

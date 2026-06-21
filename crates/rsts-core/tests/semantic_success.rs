@@ -192,3 +192,34 @@ fn accepts_explicit_and_inferred_generic_calls() {
         "#,
     );
 }
+
+#[test]
+fn accepts_contextually_typed_callbacks_and_functional_array_methods() {
+    assert_well_typed(
+        r#"
+            const transform: (i32) => i32 = value => value * 2;
+            const values: i32[] = [1, 2, 3, 4];
+            const mapped: i32[] = values.map((value, index) => {
+                console.log(index);
+                return value + 1;
+            });
+            const filtered: i32[] = mapped.filter(value => value > 2);
+            const some: bool = filtered.some(value => value === 4);
+            const every: bool = filtered.every(value => value > 0);
+            const found: i32? = filtered.find(value => value === 4);
+            const last: i32? = filtered.findLast(value => value > 0);
+            const index: i64 = filtered.findIndex(value => value === 4);
+            const lastIndex: i64 = filtered.findLastIndex(value => value > 0);
+            filtered.forEach(value => { console.log(value); });
+            const total: i32 = filtered.reduce((sum, value) => sum + value, 0);
+            const right: i32 = filtered.reduceRight((sum, value) => sum - value);
+            let mutable: i32[] = [3, 1, 2];
+            mutable.sort((left, right) => left - right);
+            const sorted: i32[] = mutable.toSorted((left, right) => right - left);
+            const nested: i32[][] = [[1], [2, 3]];
+            const flat: i32[] = nested.flat();
+            const expanded: i32[] = values.flatMap(value => [value, value]);
+            const chained: i32[] = values.map(transform).filter(value => value > 2);
+        "#,
+    );
+}

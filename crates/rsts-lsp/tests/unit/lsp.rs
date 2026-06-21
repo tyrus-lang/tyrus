@@ -32,10 +32,13 @@ fn completes_http_router_methods() {
 #[test]
 fn completes_array_methods() {
     let items = array_completion_items();
-    assert_eq!(items.len(), 15);
+    assert_eq!(items.len(), 30);
     let push = items.iter().find(|item| item.label == "push").unwrap();
     assert_eq!(push.kind, Some(CompletionItemKind::METHOD));
     assert_eq!(push.insert_text.as_deref(), Some("push(${1:item})"));
+    let map = items.iter().find(|item| item.label == "map").unwrap();
+    assert!(map.detail.as_deref().unwrap().contains("<U>"));
+    assert_eq!(map.insert_text.as_deref(), Some("map(${1:callback})"));
     assert_eq!(
         items
             .iter()

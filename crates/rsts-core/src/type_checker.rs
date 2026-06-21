@@ -1,6 +1,10 @@
 use crate::ast::{BinOp, Expr, Item, Param, Program, Stmt, TemplatePart, Type};
 use std::collections::HashMap;
 
+mod functional_arrays;
+
+use functional_arrays::is_functional_array_method;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckSeverity {
     Error,
@@ -25,6 +29,13 @@ pub struct InferredExpression {
 pub struct CheckResult {
     pub diagnostics: Vec<CheckDiagnostic>,
     pub expressions: Vec<InferredExpression>,
+    pub contextual_parameters: Vec<InferredParameter>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct InferredParameter {
+    pub name: String,
+    pub ty: Type,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,7 +92,9 @@ pub struct TypeChecker {
     scopes: Vec<HashMap<String, Symbol>>,
     diagnostics: Vec<CheckDiagnostic>,
     expected_return: Option<Type>,
+    inferred_returns: Vec<Vec<ValueType>>,
     expressions: Vec<InferredExpression>,
+    contextual_parameters: Vec<InferredParameter>,
     interfaces: HashMap<String, Vec<crate::ast::Field>>,
 }
 
@@ -97,7 +110,9 @@ impl TypeChecker {
             scopes: vec![HashMap::new()],
             diagnostics: Vec::new(),
             expected_return: None,
+            inferred_returns: Vec::new(),
             expressions: Vec::new(),
+            contextual_parameters: Vec::new(),
             interfaces: HashMap::new(),
         }
     }
@@ -267,6 +282,7 @@ impl TypeChecker {
         CheckResult {
             diagnostics: self.diagnostics,
             expressions: self.expressions,
+            contextual_parameters: self.contextual_parameters,
         }
     }
 
@@ -282,7 +298,7 @@ impl TypeChecker {
             Item::Stmt(Stmt::VarDecl {
                 name, ty, value, ..
             }) => {
-                let actual = self.check_expr(value);
+                let actual = self.check_expr_as(value, ty);
                 self.require_assignable(ty, &actual, name, "E0308");
             }
             Item::Stmt(statement) => self.check_stmt(statement),
@@ -306,7 +322,7 @@ impl TypeChecker {
         for statement in body {
             self.check_stmt(statement);
         }
-        if !matches!(ret_type, Type::Void) && !block_always_returns(body) {
+        if !matches!(ret_type, Type::Void | Type::Infer) && !block_always_returns(body) {
             self.error(
                 "E0310",
                 format!("function with return type `{ret_type}` does not return on every path"),
@@ -325,7 +341,7 @@ impl TypeChecker {
                 ty,
                 value,
             } => {
-                let actual = self.check_expr(value);
+                let actual = self.check_expr_as(value, ty);
                 self.require_assignable(ty, &actual, name, "E0308");
                 self.declare(
                     name,
@@ -426,6 +442,17 @@ impl TypeChecker {
                             None,
                         );
                     }
+                    (Some(Type::Infer), Some(expr)) => {
+                        let actual = self.check_expr(expr);
+                        if let Some(returns) = self.inferred_returns.last_mut() {
+                            returns.push(actual);
+                        }
+                    }
+                    (Some(Type::Infer), None) => {
+                        if let Some(returns) = self.inferred_returns.last_mut() {
+                            returns.push(ValueType::Known(Type::Void));
+                        }
+                    }
                     (Some(expected), Some(expr)) => {
                         let actual = self.check_expr(expr);
                         self.require_assignable(&expected, &actual, "return", "E0308");
@@ -471,13 +498,111 @@ impl TypeChecker {
     }
 
     fn check_expr(&mut self, expr: &Expr) -> ValueType {
-        let ty = self.check_expr_inner(expr);
+        self.check_expr_with_expected(expr, None)
+    }
+
+    fn check_expr_as(&mut self, expr: &Expr, expected: &Type) -> ValueType {
+        self.check_expr_with_expected(expr, Some(expected))
+    }
+
+    fn check_expr_with_expected(&mut self, expr: &Expr, expected: Option<&Type>) -> ValueType {
+        let ty = if let Expr::ArrowFn {
+            type_params,
+            params,
+            ret_type,
+            body,
+        } = expr
+        {
+            self.check_arrow(type_params, params, ret_type, body, expected)
+        } else {
+            self.check_expr_inner(expr)
+        };
         let ordinal = self.expressions.len() as u32;
         self.expressions.push(InferredExpression {
             ordinal,
             ty: ty.display(),
         });
         ty
+    }
+
+    fn check_arrow(
+        &mut self,
+        type_params: &[crate::ast::TypeParam],
+        params: &[Param],
+        declared_return: &Type,
+        body: &[Stmt],
+        expected: Option<&Type>,
+    ) -> ValueType {
+        let expected_function = match expected {
+            Some(Type::Function { params, ret }) => Some((params.as_slice(), ret.as_ref())),
+            _ => None,
+        };
+        let resolved_params = params
+            .iter()
+            .enumerate()
+            .map(|(index, parameter)| {
+                let mut parameter = parameter.clone();
+                if matches!(parameter.ty, Type::Infer) {
+                    if let Some(expected) =
+                        expected_function.and_then(|(parameters, _)| parameters.get(index))
+                    {
+                        parameter.ty = expected.clone();
+                    } else {
+                        self.error(
+                            "E0282",
+                            format!("cannot infer type of parameter `{}`", parameter.name),
+                            Some(&parameter.name),
+                        );
+                    }
+                }
+                parameter
+            })
+            .collect::<Vec<_>>();
+        for (declared, resolved) in params.iter().zip(&resolved_params) {
+            if matches!(declared.ty, Type::Infer) && !matches!(resolved.ty, Type::Infer) {
+                self.contextual_parameters.push(InferredParameter {
+                    name: declared.name.clone(),
+                    ty: resolved.ty.clone(),
+                });
+            }
+        }
+        let contextual_return = expected_function.map(|(_, ret)| ret);
+        let return_type = if matches!(declared_return, Type::Infer) {
+            contextual_return
+                .filter(|ty| !matches!(ty, Type::Infer))
+                .cloned()
+                .unwrap_or(Type::Infer)
+        } else {
+            declared_return.clone()
+        };
+
+        self.inferred_returns.push(Vec::new());
+        self.check_function(&resolved_params, &return_type, body);
+        let inferred = self.inferred_returns.pop().unwrap_or_default();
+        let return_type = if matches!(return_type, Type::Infer) {
+            infer_callback_return(&inferred).unwrap_or(Type::Void)
+        } else {
+            return_type
+        };
+        let function = if type_params.is_empty() {
+            Type::Function {
+                params: resolved_params
+                    .iter()
+                    .map(|parameter| parameter.ty.clone())
+                    .collect(),
+                ret: Box::new(return_type),
+            }
+        } else {
+            Type::GenericFunction {
+                type_params: type_params.to_vec(),
+                params: resolved_params
+                    .iter()
+                    .map(|parameter| parameter.ty.clone())
+                    .collect(),
+                ret: Box::new(return_type),
+            }
+        };
+        ValueType::Known(function)
     }
 
     fn check_expr_inner(&mut self, expr: &Expr) -> ValueType {
@@ -643,26 +768,7 @@ impl TypeChecker {
                 method,
                 args,
             } => self.check_method_call(object, method, args, true),
-            Expr::ArrowFn {
-                type_params,
-                params,
-                ret_type,
-                body,
-            } => {
-                self.check_function(params, ret_type, body);
-                if type_params.is_empty() {
-                    ValueType::Known(Type::Function {
-                        params: params.iter().map(|param| param.ty.clone()).collect(),
-                        ret: Box::new(ret_type.clone()),
-                    })
-                } else {
-                    ValueType::Known(Type::GenericFunction {
-                        type_params: type_params.clone(),
-                        params: params.iter().map(|param| param.ty.clone()).collect(),
-                        ret: Box::new(ret_type.clone()),
-                    })
-                }
-            }
+            Expr::ArrowFn { .. } => unreachable!("arrow functions are checked contextually"),
             Expr::If {
                 cond,
                 then_block,
@@ -831,8 +937,11 @@ impl TypeChecker {
             );
         }
         for (index, arg) in args.iter().enumerate() {
-            let actual = self.check_expr(arg);
-            if let Some(expected) = params.get(index) {
+            let expected = params.get(index);
+            let actual = expected
+                .map(|expected| self.check_expr_as(arg, expected))
+                .unwrap_or_else(|| self.check_expr(arg));
+            if let Some(expected) = expected {
                 let label = format!("argument {} of `{callee}`", index + 1);
                 if !self.is_assignable(expected, &actual) {
                     self.error(
@@ -880,6 +989,9 @@ impl TypeChecker {
         let object_ty = self.check_expr(object);
         if let ValueType::Known(Type::Array(element)) = &object_ty {
             let element = element.as_ref();
+            if is_functional_array_method(method) {
+                return self.check_functional_array_method(object, element, method, args);
+            }
             let (minimum, maximum, return_type, mutates) = match method {
                 "push" | "unshift" => (0, usize::MAX, Type::I64, true),
                 "reverse" => (0, 0, Type::Array(Box::new(element.clone())), true),
@@ -1346,13 +1458,21 @@ fn transparent_type(ty: &Type) -> &Type {
 }
 
 fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
+    if matches!(expected, Type::Infer) {
+        return true;
+    }
     match actual {
         ValueType::Error | ValueType::Unknown => true,
         ValueType::IntegerLiteral => is_integer_type(transparent_type(expected)),
         ValueType::FloatLiteral => is_float_type(transparent_type(expected)),
         ValueType::Null => matches!(expected, Type::Optional(_)),
         ValueType::Known(actual) => match expected {
-            Type::Optional(inner) => transparent_type(inner) == transparent_type(actual),
+            Type::Optional(inner) => match actual {
+                Type::Optional(actual_inner) => {
+                    transparent_type(inner) == transparent_type(actual_inner)
+                }
+                _ => transparent_type(inner) == transparent_type(actual),
+            },
             _ => transparent_type(expected) == transparent_type(actual),
         },
         ValueType::Object(_) | ValueType::Array(_) => false,
@@ -1452,6 +1572,32 @@ fn infer_array_element_type(values: &[ValueType]) -> Option<Type> {
         .iter()
         .all(|value| is_assignable(&inferred, value))
         .then_some(inferred)
+}
+
+fn infer_callback_return(values: &[ValueType]) -> Option<Type> {
+    let first = values.first()?;
+    let inferred = match first {
+        ValueType::IntegerLiteral => Type::I32,
+        ValueType::FloatLiteral => Type::F64,
+        ValueType::Known(ty) => ty.clone(),
+        ValueType::Null => return None,
+        ValueType::Array(values) => Type::Array(Box::new(infer_array_element_type(values)?)),
+        ValueType::Unknown | ValueType::Error | ValueType::Object(_) => return None,
+    };
+    values
+        .iter()
+        .all(|value| concrete_value_type(value).as_ref() == Some(&inferred))
+        .then_some(inferred)
+}
+
+fn concrete_value_type(value: &ValueType) -> Option<Type> {
+    match value {
+        ValueType::Known(ty) => Some(ty.clone()),
+        ValueType::IntegerLiteral => Some(Type::I32),
+        ValueType::FloatLiteral => Some(Type::F64),
+        ValueType::Array(values) => Some(Type::Array(Box::new(infer_array_element_type(values)?))),
+        ValueType::Null | ValueType::Unknown | ValueType::Error | ValueType::Object(_) => None,
+    }
 }
 
 fn is_numeric(ty: &ValueType) -> bool {

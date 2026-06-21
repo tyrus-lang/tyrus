@@ -557,12 +557,37 @@ Both `T[]` and `Array<T>` are accepted. Elements are checked against the
 declared type, empty literals require contextual typing, and every indexed read
 or write performs a runtime bounds check. Element writes require a `let` array.
 
-The native runtime implements `push`, `unshift`, `reverse`, `includes`,
+The native backend implements `push`, `unshift`, `reverse`, `includes`,
 `indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`,
-`toReversed`, `with`, and `join`. Mutating methods require a `let` receiver.
-Callback-based methods such as `map`, `filter`, and `reduce` are intentionally
-deferred until contextual generic inference and callback ownership can preserve
-their TypeScript signatures without weakening ownership checks.
+`toReversed`, `with`, `join`, `map`, `filter`, `some`, `every`, `find`,
+`findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`,
+`sort`, `toSorted`, `flat`, and `flatMap`. Mutating methods require a `let`
+receiver.
+
+Functional methods contextually infer callback parameter and return types. A
+callback may consume any prefix of the `(value, index, array)` parameter list:
+
+```typescript
+const values: i32[] = [1, 2, 3, 4];
+const doubled: i32[] = values.map(value => value * 2);
+const selected: i32[] = doubled.filter((value, index) => value > index);
+const total: i32 = selected.reduce((sum, value) => sum + value, 0);
+const found: i32? = selected.find(value => value === 8);
+const expanded: i32[] = values.flatMap(value => [value, value * 10]);
+```
+
+Callbacks execute synchronously through a typed native closure ABI. Temporary
+callback environments are released when the method finishes, while closure
+values supplied through variables retain ownership of their environments.
+`reduce` and `reduceRight` reject an empty array without an initial value at
+runtime. `find` and `findLast` return `T?`; index variants return `-1` when no
+element matches.
+
+`sort` mutates a `let` array, while `toSorted` returns a copy. Default sorting
+supports native numeric, boolean, and string arrays; other element types require
+a comparator. `flat` accepts a non-negative integer literal depth so its native
+result type is known at compile time. This is an intentional difference from
+JavaScript's dynamically typed depth expressions.
 
 `length` follows the TypeScript API. `capacity` is a read-only rsts extension
 that exposes the reserved native storage used by the Rust-backed array. The
@@ -598,8 +623,10 @@ console.log(transform(10)); // 32
 
 The compiler analyzes referenced names, allocates a typed native environment,
 emits an environment-aware LLVM function, and passes the environment through
-indirect calls. Capture ownership for non-Copy resources and escaping-borrow
-lifetime validation remain prerequisites for unrestricted closures.
+indirect calls. Synchronous functional-array callbacks may capture lexical
+values without transferring ownership of the captured resource. Capture
+ownership for escaping non-Copy closures and escaping-borrow lifetime validation
+remain prerequisites for unrestricted closures.
 
 ### Generics
 
@@ -621,8 +648,9 @@ combination; no runtime type metadata or dynamic dispatch is added. Generic
 substitution is recursive through arrays, references, optionals, and function
 types.
 
-Generic function values, contextual callback inference, trait-style bounds, and
-generic collection methods remain pending. This prevents the current subset
+Generic function values and trait-style bounds remain pending. Contextual
+callback inference and generic collection methods are supported by native
+arrays. The remaining gaps prevent the current subset
 from being described as full TypeScript generic compatibility.
 
 ### Modules

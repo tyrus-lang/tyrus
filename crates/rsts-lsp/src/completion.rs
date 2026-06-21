@@ -132,6 +132,29 @@ pub(super) fn array_completion_items() -> Vec<CompletionItem> {
             &["index", "value"][..],
         ),
         ("join", "(separator?: string) => string", &["separator"][..]),
+        (
+            "map",
+            "<U>(callback: (value: T, index: i64, array: T[]) => U) => U[]",
+            &["callback"][..],
+        ),
+        (
+            "filter",
+            "(callback: (value: T, index: i64, array: T[]) => bool) => T[]",
+            &["callback"][..],
+        ),
+        ("some", "(callback: (value: T, index: i64, array: T[]) => bool) => bool", &["callback"][..]),
+        ("every", "(callback: (value: T, index: i64, array: T[]) => bool) => bool", &["callback"][..]),
+        ("find", "(callback: (value: T, index: i64, array: T[]) => bool) => T?", &["callback"][..]),
+        ("findLast", "(callback: (value: T, index: i64, array: T[]) => bool) => T?", &["callback"][..]),
+        ("findIndex", "(callback: (value: T, index: i64, array: T[]) => bool) => i64", &["callback"][..]),
+        ("findLastIndex", "(callback: (value: T, index: i64, array: T[]) => bool) => i64", &["callback"][..]),
+        ("forEach", "(callback: (value: T, index: i64, array: T[]) => void) => void", &["callback"][..]),
+        ("reduce", "<U>(callback: (accumulator: U, value: T, index: i64, array: T[]) => U, initialValue?: U) => U", &["callback", "initialValue"][..]),
+        ("reduceRight", "<U>(callback: (accumulator: U, value: T, index: i64, array: T[]) => U, initialValue?: U) => U", &["callback", "initialValue"][..]),
+        ("sort", "(compareFn?: (left: T, right: T) => i32) => T[]", &["compareFn"][..]),
+        ("toSorted", "(compareFn?: (left: T, right: T) => i32) => T[]", &["compareFn"][..]),
+        ("flat", "(depth?: i64) => FlatArray<T>[]", &["depth"][..]),
+        ("flatMap", "<U>(callback: (value: T, index: i64, array: T[]) => U[]) => U[]", &["callback"][..]),
     ]
     .into_iter()
     .map(|(name, detail, parameters)| {

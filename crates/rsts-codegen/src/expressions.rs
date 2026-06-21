@@ -94,7 +94,18 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(val)
             }
 
-            Expr::Unwrap(inner) => self.emit_expr(inner),
+            Expr::Unwrap(inner) => {
+                let Type::Optional(value_type) = self
+                    .expr_type_hint(inner)
+                    .ok_or("error: cannot infer optional value type")?
+                else {
+                    return Err("error: cannot unwrap a non-optional value".to_string());
+                };
+                let pointer = self.emit_expr(inner)?.into_pointer_value();
+                self.builder
+                    .build_load(self.llvm_type(&value_type), pointer, "optional_unwrap")
+                    .map_err(|error| error.to_string())
+            }
 
             Expr::FnCall {
                 callee,
@@ -234,6 +245,34 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_expr_as(expr, &resolved_expected);
         }
         match (expr, expected) {
+            (
+                Expr::ArrowFn {
+                    params,
+                    ret_type,
+                    body,
+                    ..
+                },
+                Type::Function {
+                    params: expected_params,
+                    ret: expected_return,
+                },
+            ) => self.emit_contextual_arrow_fn(
+                params,
+                ret_type,
+                body,
+                expected_params,
+                expected_return,
+            ),
+            (
+                Expr::MethodCall {
+                    object,
+                    method,
+                    args,
+                },
+                expected,
+            ) if is_functional_array_method(method) => {
+                self.emit_functional_array_method(object, method, args, Some(expected))
+            }
             (Expr::ObjectLit(values), Type::Named(name)) => self.emit_object_literal(name, values),
             (Expr::ArrayLit(values), Type::Array(element)) => {
                 self.emit_array_literal(values, element)
@@ -255,8 +294,36 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(self.context.f64_type().const_float(*value).into())
             }
             (_, Type::Ref(inner) | Type::MutRef(inner)) => self.emit_expr_as(expr, inner),
+            (_, Type::Optional(_))
+                if self
+                    .expr_type_hint(expr)
+                    .as_ref()
+                    .is_some_and(|actual| actual == expected) =>
+            {
+                self.emit_expr(expr)
+            }
             (_, Type::Optional(inner)) if !matches!(expr, Expr::Null) => {
-                self.emit_expr_as(expr, inner)
+                let value = self.emit_expr_as(expr, inner)?;
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let size = self
+                    .llvm_type(inner)
+                    .size_of()
+                    .ok_or_else(|| format!("error: optional type `{inner}` has no native size"))?;
+                let malloc = self.declare_libc_fn(
+                    "malloc",
+                    &[self.context.i64_type().into()],
+                    Some(pointer.into()),
+                );
+                let storage = self
+                    .builder
+                    .build_call(malloc, &[size.into()], "optional_storage")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value();
+                self.builder.build_store(storage, value).unwrap();
+                Ok(storage.into())
             }
             _ => {
                 let value = self.emit_expr(expr)?;
@@ -447,6 +514,16 @@ impl<'ctx> Codegen<'ctx> {
         ret_type: &Type,
         body: &[Stmt],
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        if params
+            .iter()
+            .any(|parameter| matches!(parameter.ty, Type::Infer))
+            || matches!(ret_type, Type::Infer)
+        {
+            return Err(
+                "error: arrow function requires a contextual type for inferred parameters or return type"
+                    .to_string(),
+            );
+        }
         let symbol = format!("__rsts_arrow_{}", self.arrow_fn_count);
         self.arrow_fn_count += 1;
 
@@ -573,6 +650,99 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_struct_value();
         Ok(closure.into())
+    }
+
+    pub(super) fn emit_contextual_arrow_fn(
+        &mut self,
+        params: &[Param],
+        declared_return: &Type,
+        body: &[Stmt],
+        expected_params: &[Type],
+        expected_return: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let params = params
+            .iter()
+            .enumerate()
+            .map(|(index, parameter)| {
+                let mut parameter = parameter.clone();
+                if matches!(parameter.ty, Type::Infer) {
+                    parameter.ty = expected_params.get(index).cloned().ok_or_else(|| {
+                        format!(
+                            "error: cannot infer type of callback parameter `{}`",
+                            parameter.name
+                        )
+                    })?;
+                }
+                Ok(parameter)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let return_type = if matches!(declared_return, Type::Infer) {
+            expected_return.clone()
+        } else {
+            declared_return.clone()
+        };
+        if matches!(return_type, Type::Infer) {
+            return Err(
+                "error: cannot infer callback return type during code generation".to_string(),
+            );
+        }
+        self.emit_arrow_fn(&params, &return_type, body)
+    }
+
+    pub(super) fn emit_closure_call(
+        &mut self,
+        closure: BasicValueEnum<'ctx>,
+        params: &[Type],
+        ret: &Type,
+        args: &[BasicValueEnum<'ctx>],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        let closure = closure.into_struct_value();
+        let function = self
+            .builder
+            .build_extract_value(closure, 0, "callback_function")
+            .unwrap()
+            .into_pointer_value();
+        let environment = self
+            .builder
+            .build_extract_value(closure, 1, "callback_environment")
+            .unwrap();
+        let mut call_args = vec![environment.into()];
+        call_args.extend(args.iter().copied().map(BasicMetadataValueEnum::from));
+        let call = self
+            .builder
+            .build_indirect_call(
+                self.llvm_closure_fn_type(params, ret),
+                function,
+                &call_args,
+                "callback_call",
+            )
+            .unwrap();
+        Ok(call.try_as_basic_value().basic())
+    }
+
+    pub(super) fn release_synchronous_closure(
+        &self,
+        closure: BasicValueEnum<'ctx>,
+        owned: bool,
+    ) -> Result<(), String> {
+        if !owned {
+            return Ok(());
+        }
+        let environment = self
+            .builder
+            .build_extract_value(
+                closure.into_struct_value(),
+                1,
+                "callback_environment_release",
+            )
+            .unwrap()
+            .into_pointer_value();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[environment.into()], "")
+            .unwrap();
+        Ok(())
     }
 
     pub(super) fn emit_expr_for_side_effects(
@@ -898,15 +1068,51 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap()
                 .into()),
             BinOp::NullCoalesce => {
-                // If lv is not null, return lv, else return rv.
-                // For v1, both sides are pointers (optional strings).
                 let lv_ptr = lv.into_pointer_value();
                 let is_null = self.builder.build_is_null(lv_ptr, "is_null").unwrap();
-                let result = self
+                let Type::Optional(inner) = self
+                    .expr_type_hint(left)
+                    .ok_or("error: cannot infer nullish operand type")?
+                else {
+                    return Err("error: left operand of `??` must be optional".to_string());
+                };
+                let function = self
                     .builder
-                    .build_select(is_null, rv, lv, "coalesce")
+                    .get_insert_block()
+                    .unwrap()
+                    .get_parent()
                     .unwrap();
-                Ok(result)
+                let fallback = self
+                    .context
+                    .append_basic_block(function, "coalesce.fallback");
+                let present = self
+                    .context
+                    .append_basic_block(function, "coalesce.present");
+                let merge = self.context.append_basic_block(function, "coalesce.merge");
+                self.builder
+                    .build_conditional_branch(is_null, fallback, present)
+                    .unwrap();
+                self.builder.position_at_end(fallback);
+                let fallback_value = self.emit_expr_as(right, &inner)?;
+                self.builder.build_unconditional_branch(merge).unwrap();
+                let fallback_block = self.builder.get_insert_block().unwrap();
+                self.builder.position_at_end(present);
+                let present_value = self
+                    .builder
+                    .build_load(self.llvm_type(&inner), lv_ptr, "optional_value")
+                    .unwrap();
+                self.builder.build_unconditional_branch(merge).unwrap();
+                let present_block = self.builder.get_insert_block().unwrap();
+                self.builder.position_at_end(merge);
+                let phi = self
+                    .builder
+                    .build_phi(self.llvm_type(&inner), "coalesce")
+                    .unwrap();
+                phi.add_incoming(&[
+                    (&fallback_value, fallback_block),
+                    (&present_value, present_block),
+                ]);
+                Ok(phi.as_basic_value())
             }
         }
     }
@@ -1031,11 +1237,54 @@ impl<'ctx> Codegen<'ctx> {
                 Type::Optional(inner) => *inner,
                 other => other,
             }),
+            Expr::MethodCall {
+                object,
+                method,
+                args,
+            }
+            | Expr::OptionalMethodCall {
+                object,
+                method,
+                args,
+            } => {
+                let Type::Array(element) = self.expr_type_hint(object)? else {
+                    return None;
+                };
+                match method.as_str() {
+                    "map" => self
+                        .infer_callback_return_type(
+                            args.first()?,
+                            &[(*element).clone(), Type::I64, Type::Array(element.clone())],
+                        )
+                        .map(|result| Type::Array(Box::new(result))),
+                    "flatMap" => self
+                        .infer_callback_return_type(
+                            args.first()?,
+                            &[(*element).clone(), Type::I64, Type::Array(element.clone())],
+                        )
+                        .and_then(|result| match result {
+                            Type::Array(inner) => Some(Type::Array(inner)),
+                            _ => None,
+                        }),
+                    "filter" | "sort" | "toSorted" => Some(Type::Array(element)),
+                    "some" | "every" => Some(Type::Bool),
+                    "find" | "findLast" => Some(Type::Optional(element)),
+                    "findIndex" | "findLastIndex" => Some(Type::I64),
+                    "forEach" => Some(Type::Void),
+                    "reduce" | "reduceRight" => args
+                        .get(1)
+                        .and_then(|initial| self.codegen_expr_type(initial))
+                        .or_else(|| Some((*element).clone())),
+                    "flat" => match *element {
+                        Type::Array(inner) => Some(Type::Array(inner)),
+                        other => Some(Type::Array(Box::new(other))),
+                    },
+                    _ => None,
+                }
+            }
             Expr::IntLit(_)
             | Expr::FloatLit(_)
             | Expr::Null
-            | Expr::MethodCall { .. }
-            | Expr::OptionalMethodCall { .. }
             | Expr::ArrowFn { .. }
             | Expr::If { .. } => None,
         }

@@ -830,7 +830,26 @@ impl Parser {
             }
 
             Some(Token::Ident(name)) => {
+                let name = name.clone();
                 self.advance();
+                if matches!(self.peek(), Some(Token::Arrow)) {
+                    self.advance();
+                    let body = if matches!(self.peek(), Some(Token::LBrace)) {
+                        self.parse_block()?
+                    } else {
+                        vec![Stmt::Return(Some(self.parse_expr()?))]
+                    };
+                    return Ok(Expr::ArrowFn {
+                        type_params: Vec::new(),
+                        params: vec![Param {
+                            name,
+                            ty: Type::Infer,
+                            mutable: false,
+                        }],
+                        ret_type: Type::Infer,
+                        body,
+                    });
+                }
                 self.parse_expr_from_ident(name)
             }
 
@@ -1055,7 +1074,7 @@ impl Parser {
             self.advance();
             self.parse_type()?
         } else {
-            Type::Void
+            Type::Infer
         };
 
         self.expect(&Token::Arrow)?;
@@ -1123,8 +1142,12 @@ impl Parser {
                 other => return Err(format!("Expected parameter name, found {other:?}")),
             };
 
-            self.expect(&Token::Colon)?;
-            let ty = self.parse_type()?;
+            let ty = if matches!(self.peek(), Some(Token::Colon)) {
+                self.advance();
+                self.parse_type()?
+            } else {
+                Type::Infer
+            };
 
             params.push(Param { name, ty, mutable });
 

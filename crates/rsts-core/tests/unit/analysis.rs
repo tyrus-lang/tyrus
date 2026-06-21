@@ -26,6 +26,19 @@ fn exposes_types_for_hover() {
 }
 
 #[test]
+fn exposes_contextually_inferred_callback_parameter_types() {
+    let source = "const main = (): void => { const values: i32[] = [1]; const mapped: i32[] = values.map(value => value * 2); };";
+    let analysis = analyze(source);
+    let parameter = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.kind == SymbolKind::Parameter && symbol.name == "value")
+        .unwrap_or_else(|| panic!("symbols: {:#?}", analysis.symbols));
+    assert_eq!(parameter.ty, "i32");
+    assert_eq!(parameter.semantic_type, Some(Type::I32));
+}
+
+#[test]
 fn preserves_function_parameter_names_in_symbol_details() {
     let analysis = analyze("export const sum = (left: i32, right: i32): i32 => left + right;");
     let symbol = analysis.symbol_named("sum").unwrap();

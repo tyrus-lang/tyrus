@@ -82,6 +82,7 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
         .parameters
         .iter()
         .map(|parameter| match &parameter.ty {
+            Type::Infer => parameter.name.clone(),
             Type::I32 | Type::I64 => "0".to_string(),
             Type::F32 | Type::F64 => "0.0".to_string(),
             Type::Bool => "false".to_string(),

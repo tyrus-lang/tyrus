@@ -1,6 +1,8 @@
 /// All types available in rsts v1.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Type {
+    /// Internal placeholder for a type that must be resolved contextually.
+    Infer,
     I32,
     I64,
     F32,
@@ -39,6 +41,7 @@ pub struct TypeParam {
 impl std::fmt::Display for Type {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Type::Infer => write!(f, "<inferred>"),
             Type::I32 => write!(f, "i32"),
             Type::I64 => write!(f, "i64"),
             Type::F32 => write!(f, "f32"),

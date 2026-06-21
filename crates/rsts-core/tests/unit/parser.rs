@@ -116,6 +116,32 @@ fn parses_typescript_style_generic_functions_and_calls() {
 }
 
 #[test]
+fn parses_contextually_typed_arrow_functions() {
+    let program = parse(
+        "const main = (): void => { const values: i32[] = [1]; const mapped: i32[] = values.map((value, index) => value + index); const filtered: i32[] = mapped.filter(value => value > 0); };",
+    );
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    let Stmt::VarDecl {
+        value: Expr::MethodCall { args, .. },
+        ..
+    } = &body[1]
+    else {
+        panic!("expected map call");
+    };
+    let Expr::ArrowFn {
+        params, ret_type, ..
+    } = &args[0]
+    else {
+        panic!("expected arrow callback");
+    };
+    assert_eq!(params.len(), 2);
+    assert!(params.iter().all(|param| param.ty == Type::Infer));
+    assert_eq!(ret_type, &Type::Infer);
+}
+
+#[test]
 fn parses_modulo_and_right_associative_exponentiation() {
     let program = parse("const value: i32 = 10 % 4 * 2 ** 3 ** 2;");
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[0] else {
