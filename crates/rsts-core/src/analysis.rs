@@ -482,6 +482,15 @@ impl<'a> NodeSpanCollector<'a> {
             Stmt::Return(None) => {
                 self.seek(|token| matches!(token, Token::Return));
             }
+
+            Stmt::Break => {
+                self.seek(|token| matches!(token, Token::Break));
+            }
+
+            Stmt::Continue => {
+                self.seek(|token| matches!(token, Token::Continue));
+            }
+
             Stmt::While { cond, body } => {
                 self.seek(|token| matches!(token, Token::While));
                 self.expression(cond);
@@ -587,6 +596,21 @@ impl<'a> NodeSpanCollector<'a> {
             Expr::Not(inner) | Expr::Neg(inner) | Expr::Unwrap(inner) => {
                 self.expression(inner);
             }
+            Expr::PrefixIncr(inner)
+            | Expr::PrefixDecr(inner)
+            | Expr::PostfixIncr(inner)
+            | Expr::PostfixDecr(inner) => {
+                self.expression(inner);
+            }
+            Expr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                self.expression(cond);
+                self.expression(then_expr);
+                self.expression(else_expr);
+            }
             Expr::FnCall { callee, args, .. } => {
                 self.seek(|token| matches!(token, Token::Ident(name) if name == callee));
                 start = self.last_start();
@@ -678,6 +702,19 @@ impl<'a> NodeSpanCollector<'a> {
             Expr::Not(inner) | Expr::Neg(inner) | Expr::Unwrap(inner) => {
                 self.synthetic_expression(inner, range)
             }
+            Expr::PrefixIncr(inner)
+            | Expr::PrefixDecr(inner)
+            | Expr::PostfixIncr(inner)
+            | Expr::PostfixDecr(inner) => self.synthetic_expression(inner, range),
+            Expr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                self.synthetic_expression(cond, range);
+                self.synthetic_expression(then_expr, range);
+                self.synthetic_expression(else_expr, range);
+            }
             Expr::TemplateLit(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(expr) = part {
@@ -739,6 +776,7 @@ impl<'a> NodeSpanCollector<'a> {
                 self.synthetic_expression(value, range);
             }
             Stmt::Return(None) => {}
+            Stmt::Break | Stmt::Continue => {}
             Stmt::While { cond, body } => {
                 self.synthetic_expression(cond, range);
                 for statement in body {
@@ -1034,6 +1072,7 @@ fn collect_statement(
             collect_expr(value, prototypes);
         }
         Stmt::Return(None) => {}
+        Stmt::Break | Stmt::Continue => {}
         Stmt::While { cond, body } => {
             collect_expr(cond, prototypes);
             collect_statements(body, prototypes);
@@ -1079,6 +1118,19 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
         }
         Expr::Not(inner) | Expr::Neg(inner) | Expr::Unwrap(inner) => {
             collect_expr(inner, prototypes)
+        }
+        Expr::PrefixIncr(inner)
+        | Expr::PrefixDecr(inner)
+        | Expr::PostfixIncr(inner)
+        | Expr::PostfixDecr(inner) => collect_expr(inner, prototypes),
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            collect_expr(cond, prototypes);
+            collect_expr(then_expr, prototypes);
+            collect_expr(else_expr, prototypes);
         }
         Expr::TemplateLit(parts) => {
             for part in parts {

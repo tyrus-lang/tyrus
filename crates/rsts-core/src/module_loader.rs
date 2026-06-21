@@ -384,6 +384,7 @@ impl Renamer {
             }
             Stmt::Return(Some(expr)) | Stmt::Expr(expr) => self.rename_expr(expr),
             Stmt::Return(None) => {}
+            Stmt::Break | Stmt::Continue => {}
             Stmt::While { cond, body } => {
                 self.rename_expr(cond);
                 self.push_scope();
@@ -438,6 +439,19 @@ impl Renamer {
                 self.rename_expr(right);
             }
             Expr::Not(inner) | Expr::Neg(inner) | Expr::Unwrap(inner) => self.rename_expr(inner),
+            Expr::PrefixIncr(inner)
+            | Expr::PrefixDecr(inner)
+            | Expr::PostfixIncr(inner)
+            | Expr::PostfixDecr(inner) => self.rename_expr(inner),
+            Expr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                self.rename_expr(cond);
+                self.rename_expr(then_expr);
+                self.rename_expr(else_expr);
+            }
             Expr::TemplateLit(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(expr) = part {

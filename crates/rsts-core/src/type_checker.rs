@@ -96,6 +96,7 @@ pub struct TypeChecker {
     expressions: Vec<InferredExpression>,
     contextual_parameters: Vec<InferredParameter>,
     interfaces: HashMap<String, Vec<crate::ast::Field>>,
+    loop_depth: usize,
 }
 
 impl Default for TypeChecker {
@@ -114,6 +115,7 @@ impl TypeChecker {
             expressions: Vec::new(),
             contextual_parameters: Vec::new(),
             interfaces: HashMap::new(),
+            loop_depth: 0,
         }
     }
 
@@ -464,10 +466,26 @@ impl TypeChecker {
                     ),
                 }
             }
+            Stmt::Break => {
+                if self.loop_depth == 0 {
+                    self.error("E0425", "break outside a loop".to_string(), Some("break"));
+                }
+            }
+            Stmt::Continue => {
+                if self.loop_depth == 0 {
+                    self.error(
+                        "E0425",
+                        "continue outside a loop".to_string(),
+                        Some("continue"),
+                    );
+                }
+            }
             Stmt::While { cond, body } => {
                 let condition = self.check_expr(cond);
                 self.require_bool(&condition, "while condition");
+                self.loop_depth += 1;
                 self.check_block(body);
+                self.loop_depth -= 1;
             }
             Stmt::For {
                 init,
@@ -480,7 +498,9 @@ impl TypeChecker {
                 let condition = self.check_expr(cond);
                 self.require_bool(&condition, "for condition");
                 self.check_stmt(update);
+                self.loop_depth += 1;
                 self.check_block(body);
+                self.loop_depth -= 1;
                 self.pop_scope();
             }
             Stmt::Expr(expr) => {
@@ -788,6 +808,38 @@ impl TypeChecker {
                 args,
             } => self.check_method_call(object, method, args, true),
             Expr::ArrowFn { .. } => unreachable!("arrow functions are checked contextually"),
+            Expr::PrefixIncr(inner) | Expr::PrefixDecr(inner) => {
+                let actual = self.check_expr(inner);
+                self.require_mutable_numeric_target(inner, &actual);
+                actual
+            }
+            Expr::PostfixIncr(inner) | Expr::PostfixDecr(inner) => {
+                let actual = self.check_expr(inner);
+                self.require_mutable_numeric_target(inner, &actual);
+                actual
+            }
+            Expr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                let condition = self.check_expr(cond);
+                self.require_bool(&condition, "ternary condition");
+                let then_ty = self.check_expr(then_expr);
+                let else_ty = self.check_expr(else_expr);
+                if !is_same_value_type(&then_ty, &else_ty) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "ternary types do not match: `{}` and `{}`",
+                            then_ty.display(),
+                            else_ty.display()
+                        ),
+                        expression_subject(cond),
+                    );
+                }
+                then_ty
+            }
             Expr::If {
                 cond,
                 then_block,
@@ -1452,6 +1504,39 @@ impl TypeChecker {
         }
     }
 
+    fn require_mutable_numeric_target(&mut self, target: &Expr, ty: &ValueType) {
+        let name = expression_subject(target);
+        if let Some(name) = name {
+            match self.lookup(name) {
+                None => {
+                    self.error(
+                        "E0425",
+                        format!("cannot assign to undeclared identifier `{name}`"),
+                        Some(name),
+                    );
+                }
+                Some(sym) if !sym.mutable => {
+                    self.error(
+                        "E0384",
+                        format!("cannot mutate immutable variable `{name}` through `++`/`--`"),
+                        Some(name),
+                    );
+                }
+                _ => {}
+            }
+        }
+        if !is_numeric(ty) {
+            self.error(
+                "E0308",
+                format!(
+                    "operand of `++`/`--` must be a number, found `{}`",
+                    ty.display()
+                ),
+                expression_subject(target),
+            );
+        }
+    }
+
     fn read_symbol(&mut self, name: &str) -> ValueType {
         for scope in self.scopes.iter_mut().rev() {
             if let Some(symbol) = scope.get_mut(name) {
@@ -1791,6 +1876,14 @@ fn optional_value_type(value: ValueType, optional: bool) -> ValueType {
         ValueType::Known(Type::Optional(inner)) => ValueType::Known(Type::Optional(inner)),
         ValueType::Known(ty) => ValueType::Known(Type::Optional(Box::new(ty))),
         other => other,
+    }
+}
+
+fn is_same_value_type(a: &ValueType, b: &ValueType) -> bool {
+    match (a, b) {
+        (ValueType::Error, _) | (_, ValueType::Error) => true,
+        (ValueType::Unknown, _) | (_, ValueType::Unknown) => true,
+        _ => a.display() == b.display(),
     }
 }
 

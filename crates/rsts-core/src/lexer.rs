@@ -52,6 +52,12 @@ pub enum Token {
     #[token("for")]
     For,
 
+    #[token("break")]
+    Break,
+
+    #[token("continue")]
+    Continue,
+
     #[token("import")]
     Import,
 
@@ -164,6 +170,12 @@ pub enum Token {
 
     #[token("**")]
     Power,
+
+    #[token("++")]
+    PlusPlus,
+
+    #[token("--")]
+    MinusMinus,
 
     #[token("+")]
     Plus,

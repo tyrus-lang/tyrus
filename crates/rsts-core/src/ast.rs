@@ -165,6 +165,21 @@ pub enum Expr {
     // Unary: -expr
     Neg(Box<Expr>),
 
+    // ++expr / --expr
+    PrefixIncr(Box<Expr>),
+    PrefixDecr(Box<Expr>),
+
+    // expr++ / expr--
+    PostfixIncr(Box<Expr>),
+    PostfixDecr(Box<Expr>),
+
+    // Ternary: cond ? then : else
+    Ternary {
+        cond: Box<Expr>,
+        then_expr: Box<Expr>,
+        else_expr: Box<Expr>,
+    },
+
     // Borrow: &name  or  &mut name
     Borrow {
         mutable: bool,
@@ -244,6 +259,12 @@ pub enum Stmt {
 
     /// return expr;
     Return(Option<Expr>),
+
+    /// break;
+    Break,
+
+    /// continue;
+    Continue,
 
     /// while (condition) { body }
     While { cond: Expr, body: Vec<Stmt> },

@@ -3,6 +3,7 @@
 //! The public facade owns the shared code-generation state. Implementation
 //! details are grouped by backend responsibility in sibling modules.
 
+use inkwell::basic_block::BasicBlock;
 use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::intrinsics::Intrinsic;
@@ -49,6 +50,8 @@ pub struct Codegen<'ctx> {
     interfaces: HashMap<String, Vec<Field>>,
     /// Monotonic suffix for anonymous function symbols.
     arrow_fn_count: usize,
+    /// Loop nest stack: (continue_bb, break_bb)
+    loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
 }
 
 #[derive(Clone)]

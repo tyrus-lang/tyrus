@@ -317,6 +317,18 @@ impl Parser {
 
     fn parse_stmt(&mut self) -> Result<Stmt, String> {
         match self.peek() {
+            Some(Token::Break) => {
+                self.advance();
+                self.skip_semicolon();
+                Ok(Stmt::Break)
+            }
+
+            Some(Token::Continue) => {
+                self.advance();
+                self.skip_semicolon();
+                Ok(Stmt::Continue)
+            }
+
             Some(Token::While) => {
                 self.advance();
                 self.expect(&Token::LParen)?;
@@ -341,8 +353,18 @@ impl Parser {
                         "for initializer must be a variable declaration or assignment".to_string(),
                     );
                 }
-                if !matches!(update.as_ref(), Stmt::Assign { .. }) {
-                    return Err("for update must be an assignment".to_string());
+                let is_update = matches!(
+                    update.as_ref(),
+                    Stmt::Assign { .. }
+                        | Stmt::Expr(Expr::PrefixIncr(_))
+                        | Stmt::Expr(Expr::PrefixDecr(_))
+                        | Stmt::Expr(Expr::PostfixIncr(_))
+                        | Stmt::Expr(Expr::PostfixDecr(_))
+                );
+                if !is_update {
+                    return Err(
+                        "for update must be an assignment or increment/decrement".to_string()
+                    );
                 }
 
                 Ok(Stmt::For {
@@ -489,11 +511,11 @@ impl Parser {
     }
 
     fn parse_null_coalesce(&mut self) -> Result<Expr, String> {
-        let mut left = self.parse_or()?;
+        let mut left = self.parse_ternary()?;
 
         while matches!(self.peek(), Some(Token::NullCoalesce)) {
             self.advance();
-            let right = self.parse_or()?;
+            let right = self.parse_ternary()?;
             left = Expr::BinOp {
                 op: BinOp::NullCoalesce,
                 left: Box::new(left),
@@ -502,6 +524,22 @@ impl Parser {
         }
 
         Ok(left)
+    }
+
+    fn parse_ternary(&mut self) -> Result<Expr, String> {
+        let expr = self.parse_or()?;
+        if matches!(self.peek(), Some(Token::Question)) {
+            self.advance();
+            let then_expr = self.parse_expr()?;
+            self.expect(&Token::Colon)?;
+            let else_expr = self.parse_ternary()?;
+            return Ok(Expr::Ternary {
+                cond: Box::new(expr),
+                then_expr: Box::new(then_expr),
+                else_expr: Box::new(else_expr),
+            });
+        }
+        Ok(expr)
     }
 
     fn parse_or(&mut self) -> Result<Expr, String> {
@@ -640,6 +678,18 @@ impl Parser {
     }
 
     fn parse_unary(&mut self) -> Result<Expr, String> {
+        if matches!(self.peek(), Some(Token::PlusPlus)) {
+            self.advance();
+            let expr = self.parse_unary()?;
+            return Ok(Expr::PrefixIncr(Box::new(expr)));
+        }
+
+        if matches!(self.peek(), Some(Token::MinusMinus)) {
+            self.advance();
+            let expr = self.parse_unary()?;
+            return Ok(Expr::PrefixDecr(Box::new(expr)));
+        }
+
         if matches!(self.peek(), Some(Token::Bang)) {
             self.advance();
             let expr = self.parse_unary()?;
@@ -738,6 +788,14 @@ impl Parser {
                 }
                 _ => break,
             }
+        }
+
+        if matches!(self.peek(), Some(Token::PlusPlus)) {
+            self.advance();
+            expr = Expr::PostfixIncr(Box::new(expr));
+        } else if matches!(self.peek(), Some(Token::MinusMinus)) {
+            self.advance();
+            expr = Expr::PostfixDecr(Box::new(expr));
         }
 
         Ok(expr)
@@ -1053,6 +1111,14 @@ impl Parser {
                 }
                 _ => break,
             }
+        }
+
+        if matches!(self.peek(), Some(Token::PlusPlus)) {
+            self.advance();
+            expr = Expr::PostfixIncr(Box::new(expr));
+        } else if matches!(self.peek(), Some(Token::MinusMinus)) {
+            self.advance();
+            expr = Expr::PostfixDecr(Box::new(expr));
         }
 
         Ok(expr)

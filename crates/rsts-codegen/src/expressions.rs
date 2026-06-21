@@ -294,6 +294,17 @@ impl<'ctx> Codegen<'ctx> {
                 args,
             } => self.emit_optional_method_call(object, method, args),
 
+            Expr::PrefixIncr(inner) => self.emit_incr_decr(inner, false, false),
+            Expr::PrefixDecr(inner) => self.emit_incr_decr(inner, true, false),
+            Expr::PostfixIncr(inner) => self.emit_incr_decr(inner, false, true),
+            Expr::PostfixDecr(inner) => self.emit_incr_decr(inner, true, true),
+
+            Expr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => self.emit_ternary(cond, then_expr, else_expr),
+
             Expr::If {
                 cond,
                 then_block,
@@ -1467,6 +1478,11 @@ impl<'ctx> Codegen<'ctx> {
             | Expr::ArrowFn { .. }
             | Expr::If { .. } => None,
             Expr::Neg(inner) => self.expr_type_hint(inner),
+            Expr::PrefixIncr(inner)
+            | Expr::PostfixIncr(inner)
+            | Expr::PrefixDecr(inner)
+            | Expr::PostfixDecr(inner) => self.expr_type_hint(inner),
+            Expr::Ternary { then_expr, .. } => self.expr_type_hint(then_expr),
         }
     }
 
@@ -1664,5 +1680,109 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.position_at_end(block);
         }
         function
+    }
+
+    fn emit_incr_decr(
+        &mut self,
+        inner: &Expr,
+        is_dec: bool,
+        is_post: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let val = self.emit_expr(inner)?;
+        let (ptr, ty) = self.load_var_for_mutation(inner)?;
+        let llvm_ty = self.llvm_type(&ty);
+        let one = self.numeric_one(llvm_ty);
+        let result = if val.is_int_value() {
+            let int_val = val.into_int_value();
+            let one_int = one.into_int_value();
+            if is_dec {
+                self.builder
+                    .build_int_sub(int_val, one_int, "decr")
+                    .unwrap()
+                    .into()
+            } else {
+                self.builder
+                    .build_int_add(int_val, one_int, "incr")
+                    .unwrap()
+                    .into()
+            }
+        } else {
+            let float_val = val.into_float_value();
+            let one_float = one.into_float_value();
+            if is_dec {
+                self.builder
+                    .build_float_sub(float_val, one_float, "decr")
+                    .unwrap()
+                    .into()
+            } else {
+                self.builder
+                    .build_float_add(float_val, one_float, "incr")
+                    .unwrap()
+                    .into()
+            }
+        };
+        self.builder.build_store(ptr, result).unwrap();
+        if is_post {
+            Ok(val)
+        } else {
+            Ok(result)
+        }
+    }
+
+    fn emit_ternary(
+        &mut self,
+        cond: &Expr,
+        then_expr: &Expr,
+        else_expr: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let current_fn = self
+            .builder
+            .get_insert_block()
+            .and_then(|b| b.get_parent())
+            .ok_or("internal: ternary outside function")?;
+        let cond_val = self.emit_expr(cond)?.into_int_value();
+
+        let then_bb = self.context.append_basic_block(current_fn, "tern.then");
+        let else_bb = self.context.append_basic_block(current_fn, "tern.else");
+        let merge_bb = self.context.append_basic_block(current_fn, "tern.merge");
+
+        self.builder
+            .build_conditional_branch(cond_val, then_bb, else_bb)
+            .unwrap();
+
+        self.builder.position_at_end(then_bb);
+        let then_val = self.emit_expr(then_expr)?;
+        let then_end = self.builder.get_insert_block().unwrap();
+        self.builder.build_unconditional_branch(merge_bb).unwrap();
+
+        self.builder.position_at_end(else_bb);
+        let else_val = self.emit_expr(else_expr)?;
+        let else_end = self.builder.get_insert_block().unwrap();
+        self.builder.build_unconditional_branch(merge_bb).unwrap();
+
+        self.builder.position_at_end(merge_bb);
+        let phi = self
+            .builder
+            .build_phi(then_val.get_type(), "tern.phi")
+            .unwrap();
+        phi.add_incoming(&[(&then_val, then_end), (&else_val, else_end)]);
+        Ok(phi.as_basic_value())
+    }
+
+    fn load_var_for_mutation(&self, expr: &Expr) -> Result<(PointerValue<'ctx>, Type), String> {
+        match expr {
+            Expr::Ident(name) => self
+                .load_var(name)
+                .ok_or_else(|| format!("internal: `{name}` not in codegen scope")),
+            _ => Err("internal: increment/decrement target must be a variable".to_string()),
+        }
+    }
+
+    fn numeric_one(&self, ty: BasicTypeEnum<'ctx>) -> BasicValueEnum<'ctx> {
+        match ty {
+            BasicTypeEnum::IntType(int_ty) => int_ty.const_int(1, false).into(),
+            BasicTypeEnum::FloatType(float_ty) => float_ty.const_float(1.0).into(),
+            _ => panic!("numeric_one called on non-numeric type"),
+        }
     }
 }

@@ -121,6 +121,26 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
 
+            Stmt::Break => {
+                let (_, break_bb) = self
+                    .loop_stack
+                    .last()
+                    .ok_or("internal: break outside loop")?;
+                self.builder.build_unconditional_branch(*break_bb).unwrap();
+                Ok(())
+            }
+
+            Stmt::Continue => {
+                let (continue_bb, _) = self
+                    .loop_stack
+                    .last()
+                    .ok_or("internal: continue outside loop")?;
+                self.builder
+                    .build_unconditional_branch(*continue_bb)
+                    .unwrap();
+                Ok(())
+            }
+
             Stmt::While { cond, body } => self.emit_while(cond, body, fn_val),
 
             Stmt::For {
@@ -209,12 +229,14 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(body_bb);
         self.push_scope();
+        self.loop_stack.push((cond_bb, end_bb));
         for stmt in body {
             if self.current_block_terminated() {
                 break;
             }
             self.emit_stmt(stmt, fn_val)?;
         }
+        self.loop_stack.pop();
         self.pop_scope();
         if !self.current_block_terminated() {
             self.builder.build_unconditional_branch(cond_bb).unwrap();
@@ -249,12 +271,14 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(body_bb);
         self.push_scope();
+        self.loop_stack.push((update_bb, end_bb));
         for stmt in body {
             if self.current_block_terminated() {
                 break;
             }
             self.emit_stmt(stmt, fn_val)?;
         }
+        self.loop_stack.pop();
         self.pop_scope();
         if !self.current_block_terminated() {
             self.builder.build_unconditional_branch(update_bb).unwrap();

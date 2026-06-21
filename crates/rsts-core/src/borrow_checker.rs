@@ -295,6 +295,8 @@ impl BorrowChecker {
                 }
             }
 
+            Stmt::Break | Stmt::Continue => {}
+
             Stmt::While { cond, body } => {
                 self.check_expr_read(cond);
                 self.push_scope();
@@ -420,6 +422,36 @@ impl BorrowChecker {
             }
 
             Expr::Not(inner) | Expr::Neg(inner) => self.check_expr_read(inner),
+
+            Expr::PrefixIncr(inner)
+            | Expr::PrefixDecr(inner)
+            | Expr::PostfixIncr(inner)
+            | Expr::PostfixDecr(inner) => {
+                if let Expr::Ident(name) = inner.as_ref() {
+                    match self.lookup(name) {
+                        None => self.error(format!("error: use of undeclared variable `{name}`")),
+                        Some(v) if !v.mutable => {
+                            self.error(format!("error: cannot mutate immutable variable `{name}`"))
+                        }
+                        Some(v) if v.borrow != BorrowState::None => self.error(format!(
+                            "error: cannot mutate `{name}` while it is borrowed"
+                        )),
+                        _ => {}
+                    }
+                } else {
+                    self.check_expr_read(inner);
+                }
+            }
+
+            Expr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                self.check_expr_read(cond);
+                self.check_expr_read(then_expr);
+                self.check_expr_read(else_expr);
+            }
 
             Expr::TemplateLit(parts) => {
                 for part in parts {

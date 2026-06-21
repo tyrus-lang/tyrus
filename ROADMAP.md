@@ -57,10 +57,10 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 ### Expressões e operadores
 
-- [ ] Operadores unários numéricos `-value` e `+value`
-- [ ] Incremento e decremento prefixo e postfixo: `++value`, `value++`, `--value`, `value--`
+- [x] Operadores unários numéricos `-value` e `+value`
+- [x] Incremento e decremento prefixo e postfixo: `++value`, `value++`, `--value`, `value--`
 - [ ] Operadores bitwise `&`, `|`, `^`, `~`, `<<`, `>>` e `>>>`, incluindo atribuições compostas
-- [ ] Operador condicional ternário `condition ? whenTrue : whenFalse`
+- [x] Operador condicional ternário `condition ? whenTrue : whenFalse`
 - [ ] Operador `as` para type assertions (`value as Type`)
 - [ ] Operadores de narrowing `typeof` e `in`, compartilhados pelo compilador e LSP
 - [ ] `typeof` type query operator para reuso de tipos (`type T = typeof expr`)
@@ -69,8 +69,8 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 ### Controle de fluxo
 
-- [ ] `break` e `continue` com validação de contexto
-- [ ] Encadeamento `else if`
+- [x] `break` e `continue` com validação de contexto
+- [x] Encadeamento `else if`
 - [ ] Laço `do ... while`
 - [ ] Laço `for...of` para iteração sobre arrays
 - [ ] `switch` com `case`, `default`, fallthrough explícito e análise de fluxo
@@ -98,7 +98,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 ### Ordem recomendada para os próximos ciclos
 
 1. Corrigir short-circuit, optional chaining, unwrap, divisão por zero e ordem de avaliação.
-2. Operadores unários, incremento/decremento, `break`, `continue`, `else if`, ternário e literais numéricos completos.
+2. ~~Operadores unários, incremento/decremento, `break`, `continue`, `else if`, ternário e literais numéricos completos.~~ ✅ concluído
 3. ~~API nativa de `string`~~ ✅ concluída
 4. Parâmetros opcionais/default/rest, inferência de retorno e desestruturação.
 5. Bitwise, `do ... while`, `switch`, spread/rest e refinamento da análise de fluxo.

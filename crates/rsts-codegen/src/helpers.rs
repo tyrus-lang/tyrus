@@ -34,6 +34,19 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                 expression(right, names);
             }
             Expr::Not(value) | Expr::Neg(value) | Expr::Unwrap(value) => expression(value, names),
+            Expr::PrefixIncr(value)
+            | Expr::PrefixDecr(value)
+            | Expr::PostfixIncr(value)
+            | Expr::PostfixDecr(value) => expression(value, names),
+            Expr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                expression(cond, names);
+                expression(then_expr, names);
+                expression(else_expr, names);
+            }
             Expr::TemplateLit(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(value) = part {
@@ -95,6 +108,7 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                     statements(body, names);
                 }
                 Stmt::Return(None) => {}
+                Stmt::Break | Stmt::Continue => {}
             }
         }
     }

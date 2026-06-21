@@ -437,8 +437,10 @@ const increment = (mut n: i32): i32 => {
 | Category | Operators |
 |----------|-----------|
 | Arithmetic | `+` `-` `*` `/` `%` `**` |
+| Unary | `-` `+` `++` `--` `!` |
 | Comparison | `>` `<` `>=` `<=` `===` `!==` |
-| Logical | `&&` `\|\|` `!` |
+| Logical | `&&` `\|\|` |
+| Ternary | `? :` |
 | Assignment | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&&=` `\|\|=` `??=` |
 | Null safety | `??` `?.` `!` (postfix unwrap) |
 | Borrow | `&` `&mut` |
@@ -707,11 +709,13 @@ imports, reexports and external packages are not supported yet.
 ### Control flow
 
 ```typescript
-// if / else
+// if / else if / else
 if (x > 10) {
     console.log("greater");
+} else if (x === 10) {
+    console.log("exactly ten");
 } else {
-    console.log("not greater");
+    console.log("less");
 }
 
 // while
@@ -722,9 +726,49 @@ while (i < 10) {
 
 // for (TypeScript-style)
 for (let j: i32 = 0; j < 10; j += 1) {
+    if (j === 5) {
+        break;
+    }
+
     console.log(j);
 }
+
+// do … while
+// (pending)
 ```
+
+### Unary operators
+
+Numeric negation and identity, with `++`/`--` in both prefix and postfix forms:
+
+```typescript
+const value: i32 = -42;
+const neg: i32 = -value;  // numeric negation
+const pos: i32 = +value;  // numeric identity (no-op)
+
+let counter: i32 = 0;
+counter++;       // postfix increment → 1
+++counter;       // prefix increment → 2
+counter--;       // postfix decrement → 1
+--counter;       // prefix decrement → 0
+
+const pre: i32 = ++counter;  // pre: 1, counter: 1
+const post: i32 = counter++; // post: 1, counter: 2
+```
+
+`++` and `--` require a mutable numeric target and work with both integers and floats.
+
+### Ternary operator
+
+Conditional expression `condition ? whenTrue : whenFalse`:
+
+```typescript
+const value: i64 = 42;
+const label: string = value > 0 ? "positive" : "non-positive";
+const grade: string = score >= 90 ? "A" : score >= 80 ? "B" : "C";
+```
+
+The condition must evaluate to `bool` and both branches must have the same type. Ternary associates right-to-left for chaining.
 
 ### Scoping
 

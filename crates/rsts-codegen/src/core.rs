@@ -81,6 +81,7 @@ impl<'ctx> Codegen<'ctx> {
             return_types: Vec::new(),
             interfaces,
             arrow_fn_count: 0,
+            loop_stack: Vec::new(),
         }
     }
 
