@@ -55,7 +55,15 @@ fn main() {
         }
         Some("fmt") => {
             let dir = env::current_dir().unwrap();
-            cmd_fmt(&dir, args.iter().any(|arg| arg == "--check"));
+            let check = args.iter().any(|arg| arg == "--check");
+            let stdout = args.iter().any(|arg| arg == "--stdout");
+            let files: Vec<&str> = args
+                .iter()
+                .skip(2)
+                .filter(|a| !a.starts_with('-'))
+                .map(|a| a.as_str())
+                .collect();
+            cmd_fmt(&dir, &files, check, stdout);
         }
         Some("lsp") => rsts_lsp::run(),
         Some("--version") | Some("-v") => {
@@ -117,12 +125,34 @@ fn cmd_new(name: &str) {
             "entry": "src/main.rsts",
             "optimize": false
         },
+        "scripts": {
+            "fmt": "rsts fmt"
+        },
         "dependencies": {}
     });
 
     fs::write(
         root.join("rsts.json"),
         serde_json::to_string_pretty(&config).unwrap() + "\n",
+    )
+    .unwrap();
+
+    // rsts-fmt.json
+    let fmt_config = serde_json::json!({
+        "indent_width": 4,
+        "indent_style": "spaces",
+        "line_width": 80,
+        "trailing_comma": "es5",
+        "quote_style": "double",
+        "arrow_parens": "always",
+        "brace_style": "same-line",
+        "semicolons": "always",
+        "bracket_spacing": true
+    });
+
+    fs::write(
+        root.join("rsts-fmt.json"),
+        serde_json::to_string_pretty(&fmt_config).unwrap() + "\n",
     )
     .unwrap();
 
@@ -150,28 +180,66 @@ fn cmd_new(name: &str) {
 
 // ── rsts fmt ─────────────────────────────────────────────────────────────────
 
-fn cmd_fmt(dir: &Path, check: bool) {
-    let results = rsts_fmt::format_project(dir).unwrap_or_else(|e| {
-        eprintln!("{e}");
-        process::exit(1);
-    });
+fn cmd_fmt(dir: &Path, files: &[&str], check: bool, stdout: bool) {
+    if files.is_empty() {
+        // Project-wide formatting (scan src/)
+        let results = rsts_fmt::format_project(dir).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            process::exit(1);
+        });
 
-    let mut changed = false;
-    for (path, formatted) in &results {
-        let original = std::fs::read_to_string(path).unwrap_or_default();
-        if original != *formatted {
-            if check {
-                println!("  Would format {path}");
-                changed = true;
-            } else {
-                std::fs::write(path, formatted).unwrap();
-                println!("  Formatted {path}");
+        let mut changed = false;
+        for (path, formatted) in &results {
+            let original = std::fs::read_to_string(path).unwrap_or_default();
+            if original != *formatted {
+                if check {
+                    println!("  Would format {path}");
+                    changed = true;
+                } else {
+                    std::fs::write(path, formatted).unwrap();
+                    println!("  Formatted {path}");
+                }
             }
         }
-    }
 
-    if check && changed {
-        process::exit(1);
+        if check && changed {
+            process::exit(1);
+        }
+    } else {
+        // Specific files
+        for file_path in files {
+            let path = if Path::new(file_path).is_absolute() {
+                PathBuf::from(file_path)
+            } else {
+                dir.join(file_path)
+            };
+
+            let original = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                eprintln!("error: could not read `{file_path}`: {e}");
+                process::exit(1);
+            });
+
+            let result = rsts_fmt::format_file(&path, Some(dir));
+            let formatted = match result {
+                Ok(f) => f,
+                Err(e) => {
+                    eprintln!("{e}");
+                    process::exit(1);
+                }
+            };
+
+            if stdout {
+                print!("{formatted}");
+            } else if original != formatted {
+                if check {
+                    println!("  Would format {file_path}");
+                    process::exit(1);
+                } else {
+                    std::fs::write(&path, &formatted).unwrap();
+                    println!("  Formatted {file_path}");
+                }
+            }
+        }
     }
 }
 

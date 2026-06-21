@@ -297,6 +297,19 @@ For extension development, open `editors/vscode` in VS Code and press `F5`.
 The `rsts` executable must be available in `PATH`; alternatively configure
 `rsts.server.path` with an absolute path.
 
+**Format on save** — open user settings (`Ctrl+Shift+P` → "Preferences: Open
+User Settings (JSON)") and add:
+
+```json
+"[rsts]": {
+    "editor.defaultFormatter": "rsts.rsts-language-support",
+    "editor.formatOnSave": true
+}
+```
+
+This registers the `rsts fmt` formatter for `.rsts` files. You can disable it
+with `"rsts.format.enable": false`.
+
 The Language Server is written in Rust and reuses the compiler analysis. The
 VS Code-specific client is written in TypeScript. Other editors can connect
 directly to `rsts lsp` without duplicating language semantics.

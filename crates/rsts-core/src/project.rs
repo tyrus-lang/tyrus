@@ -1,14 +1,17 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Serialize, Debug)]
 pub struct ProjectConfig {
     pub project: ProjectInfo,
     pub build: BuildConfig,
+    #[serde(default)]
+    pub scripts: ScriptsConfig,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Serialize, Debug)]
 pub struct ProjectInfo {
     pub name: String,
     pub version: String,
@@ -18,12 +21,14 @@ pub struct ProjectInfo {
     pub description: String,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Serialize, Debug)]
 pub struct BuildConfig {
     pub entry: String,
     #[serde(default)]
     pub optimize: bool,
 }
+
+pub type ScriptsConfig = HashMap<String, String>;
 
 pub fn load_project(dir: &Path) -> Result<ProjectConfig, String> {
     let config_path = dir.join("rsts.json");

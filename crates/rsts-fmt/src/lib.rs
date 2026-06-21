@@ -26,11 +26,11 @@ pub fn format_source(source: &str, config: &Config) -> String {
     p.into_string()
 }
 
-pub fn format_file(path: &Path) -> Result<String, String> {
+pub fn format_file(path: &Path, config_dir: Option<&Path>) -> Result<String, String> {
     let source = fs::read_to_string(path)
         .map_err(|e| format!("error: could not read `{}`: {e}", path.display()))?;
 
-    let dir = path.parent().unwrap_or(Path::new("."));
+    let dir = config_dir.unwrap_or_else(|| path.parent().unwrap_or(Path::new(".")));
     let config = Config::load(dir);
 
     Ok(format_source(&source, &config))

@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import * as cp from "child_process";
 import {
   LanguageClient,
   LanguageClientOptions,
@@ -42,9 +43,72 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         "Check rsts.server.path.",
     );
   }
+
+  // Register the formatter provider
+  if (configuration.get<boolean>("format.enable", true)) {
+    context.subscriptions.push(
+      vscode.languages.registerDocumentFormattingEditProvider("rsts", {
+        async provideDocumentFormattingEdits(
+          document: vscode.TextDocument,
+        ): Promise<vscode.TextEdit[]> {
+          const rstsPath = configuration.get<string>("server.path", "rsts");
+          const text = document.getText();
+          const filePath = document.uri.fsPath;
+
+          try {
+            const formatted = await runFormatter(rstsPath, filePath);
+            if (formatted === text) {
+              return [];
+            }
+            const fullRange = new vscode.Range(
+              document.positionAt(0),
+              document.positionAt(text.length),
+            );
+            return [vscode.TextEdit.replace(fullRange, formatted)];
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            console.error(`rsts fmt failed: ${message}`);
+            return [];
+          }
+        },
+      }),
+    );
+  }
 }
 
 export async function deactivate(): Promise<void> {
   await client?.stop();
   client = undefined;
+}
+
+function runFormatter(rstsPath: string, filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const proc = cp.spawn(rstsPath, ["fmt", "--stdout", filePath], {
+      cwd: undefined,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    let stdout = "";
+    let stderr = "";
+
+    proc.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+
+    proc.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+
+    proc.on("close", (code: number | null) => {
+      if (code !== 0) {
+        reject(new Error(stderr.trim() || `rsts fmt exited with code ${code}`));
+        return;
+      }
+      resolve(stdout);
+    });
+
+    proc.on("error", (err: Error) => {
+      reject(err);
+    });
+  });
 }

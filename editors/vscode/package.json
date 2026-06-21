@@ -15,6 +15,7 @@
   },
   "categories": [
     "Programming Languages",
+    "Formatters",
     "Linters"
   ],
   "keywords": [
@@ -59,6 +60,12 @@
           "default": "rsts",
           "scope": "machine",
           "description": "Path to the rsts executable used to start `rsts lsp`."
+        },
+        "rsts.format.enable": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Enable/disable the rsts formatter. When enabled, the extension registers a DocumentFormattingEditProvider for .rsts files."
         }
       }
     }
