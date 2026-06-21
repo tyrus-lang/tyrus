@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import * as path from "path";
 import * as cp from "child_process";
 import {
   LanguageClient,
@@ -83,8 +84,11 @@ export async function deactivate(): Promise<void> {
 
 function runFormatter(rstsPath: string, filePath: string): Promise<string> {
   return new Promise((resolve, reject) => {
+    const cwd =
+      vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ??
+      path.dirname(filePath);
     const proc = cp.spawn(rstsPath, ["fmt", "--stdout", filePath], {
-      cwd: undefined,
+      cwd,
       stdio: ["ignore", "pipe", "pipe"],
     });
 

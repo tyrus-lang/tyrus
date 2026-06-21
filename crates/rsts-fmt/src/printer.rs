@@ -433,25 +433,7 @@ impl Printer {
             Expr::BoolLit(false) => self.push("false"),
             Expr::Null => self.push("null"),
             Expr::ObjectLit(fields) => {
-                self.push("{");
-                if fields.is_empty() {
-                    self.push(" }");
-                    return;
-                }
-                self.newline_indent();
-                let mut first = true;
-                for (key, val) in fields {
-                    if !first {
-                        self.push(",");
-                        self.newline();
-                    }
-                    first = false;
-                    self.push(key);
-                    self.push(": ");
-                    self.print_expr(val);
-                }
-                self.newline_dedent();
-                self.push("}");
+                self.print_object_lit(fields);
             }
             Expr::ArrayLit(elements) => {
                 self.print_array_lit(elements);
@@ -678,7 +660,27 @@ impl Printer {
 
     fn print_array_lit(&mut self, elements: &[Expr]) {
         self.push("[");
-        if !elements.is_empty() {
+        if elements.is_empty() {
+            self.push("]");
+            return;
+        }
+        if self.should_expand_array(elements) {
+            self.newline_indent();
+            let mut first = true;
+            for elem in elements {
+                if !first {
+                    self.push(",");
+                    self.newline();
+                }
+                first = false;
+                self.print_expr(elem);
+            }
+            if self.has_trailing_comma() {
+                self.push(",");
+            }
+            self.newline_dedent();
+            self.push("]");
+        } else {
             let mut first = true;
             for elem in elements {
                 if !first {
@@ -687,8 +689,95 @@ impl Printer {
                 first = false;
                 self.print_expr(elem);
             }
+            self.push("]");
         }
-        self.push("]");
+    }
+
+    fn print_object_lit(&mut self, fields: &[(String, Expr)]) {
+        self.push("{");
+        if fields.is_empty() {
+            self.push(" }");
+            return;
+        }
+        if self.should_expand_object(fields) {
+            self.newline_indent();
+            let mut first = true;
+            for (key, val) in fields {
+                if !first {
+                    self.push(",");
+                    self.newline();
+                }
+                first = false;
+                self.push(key);
+                self.push(": ");
+                self.print_expr(val);
+            }
+            if self.has_trailing_comma() {
+                self.push(",");
+            }
+            self.newline_dedent();
+            self.push("}");
+        } else {
+            let mut first = true;
+            for (key, val) in fields {
+                if !first {
+                    self.push(", ");
+                }
+                first = false;
+                self.push(key);
+                self.push(": ");
+                self.print_expr(val);
+            }
+            self.push(" }");
+        }
+    }
+
+    fn has_trailing_comma(&self) -> bool {
+        matches!(
+            self.config.trailing_comma,
+            crate::config::TrailingComma::Es5 | crate::config::TrailingComma::All
+        )
+    }
+
+    fn should_expand_array(&self, elements: &[Expr]) -> bool {
+        match self.config.array_expand {
+            crate::config::LiteralExpand::ExpandAll => elements.len() > 1,
+            crate::config::LiteralExpand::Simple => {
+                elements.len() > 1 && elements.iter().any(|e| self.is_complex_expr(e))
+            }
+        }
+    }
+
+    fn should_expand_object(&self, fields: &[(String, Expr)]) -> bool {
+        match self.config.object_expand {
+            crate::config::LiteralExpand::ExpandAll => fields.len() > 1,
+            crate::config::LiteralExpand::Simple => {
+                fields.len() > 1 && fields.iter().any(|(_, v)| self.is_complex_expr(v))
+            }
+        }
+    }
+
+    fn is_complex_expr(&self, expr: &Expr) -> bool {
+        matches!(
+            expr,
+            Expr::FnCall { .. }
+                | Expr::MethodCall { .. }
+                | Expr::ObjectLit(..)
+                | Expr::ArrayLit(..)
+                | Expr::TemplateLit(..)
+                | Expr::BinOp { .. }
+                | Expr::ArrowFn { .. }
+                | Expr::If { .. }
+                | Expr::OptionalMethodCall { .. }
+                | Expr::Unwrap(..)
+                | Expr::PrefixIncr(..)
+                | Expr::PrefixDecr(..)
+                | Expr::PostfixIncr(..)
+                | Expr::PostfixDecr(..)
+                | Expr::Not(..)
+                | Expr::Neg(..)
+                | Expr::Ternary { .. }
+        )
     }
 }
 

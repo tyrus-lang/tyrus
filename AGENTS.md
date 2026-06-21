@@ -69,3 +69,12 @@
   disponíveis.
 - Preserve alterações existentes do usuário e não modifique arquivos fora do
   escopo da tarefa.
+
+## Configuração do formatador (`rsts-fmt`)
+
+- Toda nova propriedade do `rsts-fmt` deve ser documentada em `RSTS-FMT.md` e
+  incluída no boilerplate gerado por `rsts new` em `src/main.rs`.
+- O enum correspondente em `crates/rsts-fmt/src/config.rs` deve usar
+  `#[serde(rename_all = "kebab-case")]` e implementar `Default`.
+- Novas variantes de enum devem ser adicionadas ao `RSTS-FMT.md` e ao JSON de
+  exemplo em `src/main.rs`.

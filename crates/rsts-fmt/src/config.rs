@@ -16,7 +16,7 @@ impl Default for IndentStyle {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 pub enum TrailingComma {
     All,
     Es5,
@@ -43,7 +43,7 @@ impl Default for QuoteStyle {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 pub enum ArrowParens {
     Always,
     AsNeeded,
@@ -56,7 +56,7 @@ impl Default for ArrowParens {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 pub enum BraceStyle {
     SameLine,
     NextLine,
@@ -82,6 +82,19 @@ impl Default for Semicolons {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LiteralExpand {
+    Simple,
+    ExpandAll,
+}
+
+impl Default for LiteralExpand {
+    fn default() -> Self {
+        Self::Simple
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct Config {
     #[serde(default = "default_indent_width")]
     pub indent_width: u8,
@@ -101,6 +114,10 @@ pub struct Config {
     pub semicolons: Semicolons,
     #[serde(default = "default_true")]
     pub bracket_spacing: bool,
+    #[serde(default)]
+    pub array_expand: LiteralExpand,
+    #[serde(default)]
+    pub object_expand: LiteralExpand,
 }
 
 fn default_indent_width() -> u8 {
@@ -127,6 +144,8 @@ impl Default for Config {
             brace_style: BraceStyle::SameLine,
             semicolons: Semicolons::Always,
             bracket_spacing: true,
+            array_expand: LiteralExpand::Simple,
+            object_expand: LiteralExpand::Simple,
         }
     }
 }

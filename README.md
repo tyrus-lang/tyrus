@@ -211,7 +211,9 @@ in the project root (falls back to defaults if absent):
     "arrow_parens": "always",
     "brace_style": "same-line",
     "semicolons": "always",
-    "bracket_spacing": true
+    "bracket_spacing": true,
+    "array_expand": "simple",
+    "object_expand": "simple"
 }
 ```
 
@@ -226,6 +228,10 @@ in the project root (falls back to defaults if absent):
 | `brace_style` | `"same-line"` / `"next-line"` | `"same-line"` |
 | `semicolons` | `"always"` / `"none"` | `"always"` |
 | `bracket_spacing` | `true` / `false` | `true` |
+| `array_expand` | `"simple"` / `"expand-all"` | `"simple"` |
+| `object_expand` | `"simple"` / `"expand-all"` | `"simple"` |
+
+See [`RSTS-FMT.md`](RSTS-FMT.md) for the full configuration reference.
 
 Use `--check` to verify formatting without modifying files (exits non-zero
 if any file would change).

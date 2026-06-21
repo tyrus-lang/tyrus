@@ -147,7 +147,9 @@ fn cmd_new(name: &str) {
         "arrow_parens": "always",
         "brace_style": "same-line",
         "semicolons": "always",
-        "bracket_spacing": true
+        "bracket_spacing": true,
+        "array_expand": "simple",
+        "object_expand": "simple"
     });
 
     fs::write(

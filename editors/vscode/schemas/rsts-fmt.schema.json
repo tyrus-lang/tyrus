@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "rsts-fmt Configuration",
+  "description": "Configuration schema for the rsts formatter.",
+  "type": "object",
+  "properties": {
+    "indent_width": {
+      "type": "integer",
+      "default": 4,
+      "minimum": 0,
+      "description": "Number of spaces per indentation level."
+    },
+    "indent_style": {
+      "type": "string",
+      "default": "spaces",
+      "enum": ["spaces", "tab"],
+      "description": "Indentation character."
+    },
+    "line_width": {
+      "type": "integer",
+      "default": 80,
+      "minimum": 0,
+      "description": "Maximum line length in characters."
+    },
+    "trailing_comma": {
+      "type": "string",
+      "default": "es5",
+      "enum": ["es5", "all", "none"],
+      "description": "Controls trailing comma in multi-line literals."
+    },
+    "quote_style": {
+      "type": "string",
+      "default": "double",
+      "enum": ["double", "single"],
+      "description": "Preferred quotation mark for string literals."
+    },
+    "arrow_parens": {
+      "type": "string",
+      "default": "always",
+      "enum": ["always", "as-needed"],
+      "description": "Parentheses around single arrow-function parameter."
+    },
+    "brace_style": {
+      "type": "string",
+      "default": "same-line",
+      "enum": ["same-line", "next-line"],
+      "description": "Placement of opening braces."
+    },
+    "semicolons": {
+      "type": "string",
+      "default": "always",
+      "enum": ["always", "none"],
+      "description": "Semicolon usage."
+    },
+    "bracket_spacing": {
+      "type": "boolean",
+      "default": true,
+      "description": "Space between brackets and content."
+    },
+    "array_expand": {
+      "type": "string",
+      "default": "simple",
+      "enum": ["simple", "expand-all"],
+      "description": "When to expand array literals to multi-line."
+    },
+    "object_expand": {
+      "type": "string",
+      "default": "simple",
+      "enum": ["simple", "expand-all"],
+      "description": "When to expand object literals to multi-line."
+    }
+  }
+}
