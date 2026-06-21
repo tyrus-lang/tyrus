@@ -1,0 +1,190 @@
+use super::*;
+
+#[test]
+fn handles_utf16_positions() {
+    let source = "Hello, name";
+    assert_eq!(
+        byte_offset_to_position(source, source.find("name").unwrap()),
+        Position::new(0, 7)
+    );
+    assert_eq!(
+        position_to_byte_offset(source, Position::new(0, 7)),
+        source.find("name").unwrap()
+    );
+}
+
+#[test]
+fn completes_http_router_methods() {
+    assert_eq!(
+        member_completion_receiver("app.", "app.".len()).as_deref(),
+        Some("app")
+    );
+    let items = http_router_completion_items();
+    assert_eq!(items.len(), 13);
+    let get = items.iter().find(|item| item.label == "get").unwrap();
+    assert_eq!(get.kind, Some(CompletionItemKind::METHOD));
+    assert_eq!(
+        get.insert_text.as_deref(),
+        Some("get(${1:path}, ${2:handler})")
+    );
+}
+
+#[test]
+fn completes_array_methods() {
+    let items = array_completion_items();
+    assert_eq!(items.len(), 15);
+    let push = items.iter().find(|item| item.label == "push").unwrap();
+    assert_eq!(push.kind, Some(CompletionItemKind::METHOD));
+    assert_eq!(push.insert_text.as_deref(), Some("push(${1:item})"));
+    assert_eq!(
+        items
+            .iter()
+            .find(|item| item.label == "capacity")
+            .unwrap()
+            .kind,
+        Some(CompletionItemKind::FIELD)
+    );
+}
+
+#[test]
+fn builds_relative_module_paths() {
+    let current = Path::new("/workspace/src/main.rsts");
+    let target = Path::new("/workspace/src/functions/greetings.rsts");
+    assert_eq!(
+        relative_module_source(current, target).as_deref(),
+        Some("./functions/greetings")
+    );
+}
+
+#[test]
+fn exposes_native_module_signatures() {
+    assert_eq!(
+        native_import_type("rsts:fs", "writeFileSync")
+            .unwrap()
+            .to_string(),
+        "(string, string, string) => void"
+    );
+    assert_eq!(
+        native_import_detail("rsts:fs", "writeFileSync"),
+        Some("(path: string, data: string, encoding: string) => void")
+    );
+    assert!(native_import_type("rsts:fs", "missing").is_none());
+    assert_eq!(
+        native_import_detail("rsts:http", "createRouter"),
+        Some("() => HttpRouter")
+    );
+}
+
+#[test]
+fn indexes_native_exports_for_auto_import() {
+    let exports = native_exports();
+    let write_file = exports
+        .iter()
+        .find(|export| export.name == "writeFileSync")
+        .unwrap();
+
+    assert_eq!(
+        write_file.ty,
+        "(path: string, data: string, encoding: string) => void"
+    );
+    assert_eq!(
+        import_source_for_export(None, &write_file.uri).as_deref(),
+        Some("rsts:fs")
+    );
+}
+
+#[test]
+fn builds_usage_examples_for_native_and_internal_functions() {
+    assert_eq!(
+        native_import_example("rsts:fs", "writeFileSync", "writeFileSync").as_deref(),
+        Some("writeFileSync(\"file.txt\", \"Hello from rsts\", \"utf8\");")
+    );
+
+    let analysis = analyze("const sum = (left: i32, right: i32): i32 => left + right;");
+    assert_eq!(
+        function_usage_example("sum", analysis.symbol_named("sum").unwrap()).as_deref(),
+        Some("sum(0, 0);")
+    );
+}
+
+#[test]
+fn inserts_function_calls_as_snippets() {
+    let analysis = analyze("const sum = (left: i32, right: i32): i32 => left + right;");
+    let item = symbol_completion_item(analysis.symbol_named("sum").unwrap());
+
+    assert_eq!(
+        item.insert_text.as_deref(),
+        Some("sum(${1:left}, ${2:right})")
+    );
+    assert_eq!(item.insert_text_format, Some(InsertTextFormat::SNIPPET));
+
+    let mut native = CompletionItem {
+        label: "writeFileSync".to_string(),
+        kind: Some(CompletionItemKind::FUNCTION),
+        ..CompletionItem::default()
+    };
+    apply_function_snippet(
+        &mut native,
+        "writeFileSync",
+        &native_parameter_names("rsts:fs", "writeFileSync").unwrap(),
+    );
+    assert_eq!(
+        native.insert_text.as_deref(),
+        Some("writeFileSync(${1:path}, ${2:data}, ${3:encoding})")
+    );
+}
+
+#[test]
+fn creates_first_auto_import_with_a_blank_line() {
+    let source = "writeFileSync(\"file.txt\", \"content\", \"utf8\");";
+    let analysis = analyze(source);
+    let edit = auto_import_edit(source, &analysis, "rsts:fs", "writeFileSync").unwrap();
+
+    assert_eq!(
+        edit.range,
+        Range::new(Position::new(0, 0), Position::new(0, 0))
+    );
+    assert_eq!(
+        edit.new_text,
+        "import { writeFileSync } from \"rsts:fs\";\n\n"
+    );
+}
+
+#[test]
+fn merges_auto_imports_from_the_same_module() {
+    let source = "import { writeFileSync } from \"rsts:fs\";\n\nwriteFileSync(\"file.txt\", \"content\", \"utf8\");";
+    let analysis = analyze(source);
+    let edit = auto_import_edit(source, &analysis, "rsts:fs", "readFileSync").unwrap();
+    let start = position_to_byte_offset(source, edit.range.start);
+    let end = position_to_byte_offset(source, edit.range.end);
+    let mut updated = source.to_string();
+    updated.replace_range(start..end, &edit.new_text);
+
+    assert!(updated.starts_with("import { readFileSync, writeFileSync } from \"rsts:fs\";\n\n"));
+}
+
+#[test]
+fn organizes_native_and_internal_auto_imports() {
+    let source = r#"import { zebra } from "../../zebra/tools";
+import { alpha } from "../alpha/math";
+import { readFileSync } from "rsts:fs";
+
+sum(1, 2);"#;
+    let analysis = analyze(source);
+    let edit = auto_import_edit(source, &analysis, "rsts:assert", "assert").unwrap();
+    let start = position_to_byte_offset(source, edit.range.start);
+    let end = position_to_byte_offset(source, edit.range.end);
+    let mut updated = source.to_string();
+    updated.replace_range(start..end, &edit.new_text);
+
+    assert_eq!(
+        updated,
+        r#"import { assert } from "rsts:assert";
+import { readFileSync } from "rsts:fs";
+
+import { alpha } from "../alpha/math";
+import { zebra } from "../../zebra/tools";
+
+sum(1, 2);"#
+    );
+}
