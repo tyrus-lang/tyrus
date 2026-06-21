@@ -263,6 +263,79 @@ fn emits_short_circuit_logical_assignments() {
 }
 
 #[test]
+fn emits_lazy_logical_and_nullish_expressions() {
+    let source = r#"
+        const evaluateBoolean = (): bool => true;
+        const evaluateString = (): string => "fallback";
+        const main = (): void => {
+            const disabled: bool = false;
+            const enabled: bool = true;
+            const missing: string? = null;
+            console.log(disabled && evaluateBoolean());
+            console.log(enabled || evaluateBoolean());
+            console.log(missing ?? evaluateString());
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-lazy-operators-{}", std::process::id()));
+    compile(&program, "lazy_operators", output.to_str().unwrap()).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+
+    assert!(ir.matches("logical.right").count() >= 2);
+    assert!(ir.matches("logical.merge").count() >= 2);
+    assert!(ir.contains("coalesce.fallback:"));
+    assert!(ir.contains("coalesce.present:"));
+    assert!(ir.contains("coalesce.merge:"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn guards_optional_unwrap_at_runtime() {
+    let source = r#"
+        const main = (): void => {
+            const value: string? = null;
+            console.log(value!);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-guarded-unwrap-{}", std::process::id()));
+    compile(&program, "guarded_unwrap", output.to_str().unwrap()).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+
+    assert!(ir.contains("unwrap.failure:"));
+    assert!(ir.contains("unwrap.present:"));
+    assert!(ir.contains("call void @abort()"));
+    assert!(ir.contains("rsts runtime error: attempted to unwrap null"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn emits_lazy_optional_method_calls() {
+    let source = r#"
+        const main = (): void => {
+            const values: i32[]? = null;
+            const contains: bool? = values?.includes(2);
+            console.log(contains ?? false);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-optional-method-{}", std::process::id()));
+    compile(&program, "optional_method", output.to_str().unwrap()).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+
+    assert!(ir.contains("optional.absent:"));
+    assert!(ir.contains("optional.present:"));
+    assert!(ir.contains("optional.merge:"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_native_http_router_calls() {
     let source = r#"
         const handler = (request: &HttpRequest): HttpResponse => {

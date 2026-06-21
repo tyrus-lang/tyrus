@@ -294,6 +294,33 @@ counter = counter + 1;
 counter += 1;
 ```
 
+### Comments
+
+rsts supports TypeScript-style line and block comments. Comments are discarded
+by the lexer and do not affect semantic analysis or native code generation.
+
+```typescript
+// A line comment continues to the end of the current line.
+const port: i32 = 3333;
+
+/* A block comment may span
+   multiple lines. */
+const host: string = "localhost";
+```
+
+Comment delimiters inside quoted strings and template literals are treated as
+string content rather than comments:
+
+```typescript
+const path: string = "https://example.com/api";
+const marker: string = "/* not a comment */";
+```
+
+The VS Code extension provides syntax highlighting and editor commands for
+both `//` and `/* ... */`. Documentation comments such as `/** ... */` are
+currently accepted as ordinary block comments; structured documentation
+extraction is planned but not yet implemented.
+
 ### Ownership and move semantics
 
 Non-Copy types (`string`) are **moved** on assignment. The original variable becomes invalid after the move.

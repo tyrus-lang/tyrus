@@ -102,6 +102,38 @@ impl<'ctx> Codegen<'ctx> {
                     return Err("error: cannot unwrap a non-optional value".to_string());
                 };
                 let pointer = self.emit_expr(inner)?.into_pointer_value();
+                let function = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent())
+                    .ok_or("internal: unwrap expression outside function")?;
+                let failure = self.context.append_basic_block(function, "unwrap.failure");
+                let present = self.context.append_basic_block(function, "unwrap.present");
+                let is_null = self
+                    .builder
+                    .build_is_null(pointer, "unwrap.is_null")
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(is_null, failure, present)
+                    .unwrap();
+
+                self.builder.position_at_end(failure);
+                let message = self
+                    .builder
+                    .build_global_string_ptr(
+                        "rsts runtime error: attempted to unwrap null",
+                        "unwrap.message",
+                    )
+                    .unwrap();
+                let puts = self.declare_puts();
+                self.builder
+                    .build_call(puts, &[message.as_pointer_value().into()], "")
+                    .unwrap();
+                let abort = self.declare_libc_fn("abort", &[], None);
+                self.builder.build_call(abort, &[], "").unwrap();
+                self.builder.build_unreachable().unwrap();
+
+                self.builder.position_at_end(present);
                 self.builder
                     .build_load(self.llvm_type(&value_type), pointer, "optional_unwrap")
                     .map_err(|error| error.to_string())
@@ -213,12 +245,12 @@ impl<'ctx> Codegen<'ctx> {
                 object,
                 method,
                 args,
-            }
-            | Expr::OptionalMethodCall {
+            } => self.emit_method_call(object, method, args),
+            Expr::OptionalMethodCall {
                 object,
                 method,
                 args,
-            } => self.emit_method_call(object, method, args),
+            } => self.emit_optional_method_call(object, method, args),
 
             Expr::If {
                 cond,
@@ -771,6 +803,13 @@ impl<'ctx> Codegen<'ctx> {
         left: &Expr,
         right: &Expr,
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        if matches!(op, BinOp::And | BinOp::Or) {
+            return self.emit_short_circuit_boolean(op, left, right);
+        }
+        if matches!(op, BinOp::NullCoalesce) {
+            return self.emit_null_coalesce(left, right);
+        }
+
         let hint = self
             .expr_type_hint(left)
             .or_else(|| self.expr_type_hint(right));
@@ -1057,64 +1096,111 @@ impl<'ctx> Codegen<'ctx> {
                 inkwell::FloatPredicate::OLE,
                 "lte",
             ),
-            BinOp::And => Ok(self
-                .builder
-                .build_and(lv.into_int_value(), rv.into_int_value(), "and")
-                .unwrap()
-                .into()),
-            BinOp::Or => Ok(self
-                .builder
-                .build_or(lv.into_int_value(), rv.into_int_value(), "or")
-                .unwrap()
-                .into()),
-            BinOp::NullCoalesce => {
-                let lv_ptr = lv.into_pointer_value();
-                let is_null = self.builder.build_is_null(lv_ptr, "is_null").unwrap();
-                let Type::Optional(inner) = self
-                    .expr_type_hint(left)
-                    .ok_or("error: cannot infer nullish operand type")?
-                else {
-                    return Err("error: left operand of `??` must be optional".to_string());
-                };
-                let function = self
-                    .builder
-                    .get_insert_block()
-                    .unwrap()
-                    .get_parent()
-                    .unwrap();
-                let fallback = self
-                    .context
-                    .append_basic_block(function, "coalesce.fallback");
-                let present = self
-                    .context
-                    .append_basic_block(function, "coalesce.present");
-                let merge = self.context.append_basic_block(function, "coalesce.merge");
-                self.builder
-                    .build_conditional_branch(is_null, fallback, present)
-                    .unwrap();
-                self.builder.position_at_end(fallback);
-                let fallback_value = self.emit_expr_as(right, &inner)?;
-                self.builder.build_unconditional_branch(merge).unwrap();
-                let fallback_block = self.builder.get_insert_block().unwrap();
-                self.builder.position_at_end(present);
-                let present_value = self
-                    .builder
-                    .build_load(self.llvm_type(&inner), lv_ptr, "optional_value")
-                    .unwrap();
-                self.builder.build_unconditional_branch(merge).unwrap();
-                let present_block = self.builder.get_insert_block().unwrap();
-                self.builder.position_at_end(merge);
-                let phi = self
-                    .builder
-                    .build_phi(self.llvm_type(&inner), "coalesce")
-                    .unwrap();
-                phi.add_incoming(&[
-                    (&fallback_value, fallback_block),
-                    (&present_value, present_block),
-                ]);
-                Ok(phi.as_basic_value())
+            BinOp::And | BinOp::Or | BinOp::NullCoalesce => {
+                unreachable!("lazy operators are emitted before eager operands")
             }
         }
+    }
+
+    fn emit_short_circuit_boolean(
+        &mut self,
+        op: &BinOp,
+        left: &Expr,
+        right: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let left_value = self.emit_expr_as(left, &Type::Bool)?.into_int_value();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: logical expression outside function")?;
+        let right_block = self.context.append_basic_block(function, "logical.right");
+        let merge_block = self.context.append_basic_block(function, "logical.merge");
+        let left_block = self.builder.get_insert_block().unwrap();
+
+        match op {
+            BinOp::And => self
+                .builder
+                .build_conditional_branch(left_value, right_block, merge_block)
+                .unwrap(),
+            BinOp::Or => self
+                .builder
+                .build_conditional_branch(left_value, merge_block, right_block)
+                .unwrap(),
+            _ => unreachable!(),
+        };
+
+        self.builder.position_at_end(right_block);
+        let right_value = self.emit_expr_as(right, &Type::Bool)?.into_int_value();
+        self.builder
+            .build_unconditional_branch(merge_block)
+            .unwrap();
+        let evaluated_right_block = self.builder.get_insert_block().unwrap();
+
+        self.builder.position_at_end(merge_block);
+        let phi = self
+            .builder
+            .build_phi(self.context.bool_type(), "logical")
+            .unwrap();
+        phi.add_incoming(&[
+            (&left_value, left_block),
+            (&right_value, evaluated_right_block),
+        ]);
+        Ok(phi.as_basic_value())
+    }
+
+    fn emit_null_coalesce(
+        &mut self,
+        left: &Expr,
+        right: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let Type::Optional(inner) = self
+            .expr_type_hint(left)
+            .ok_or("error: cannot infer nullish operand type")?
+        else {
+            return Err("error: left operand of `??` must be optional".to_string());
+        };
+        let left_pointer = self.emit_expr(left)?.into_pointer_value();
+        let is_null = self.builder.build_is_null(left_pointer, "is_null").unwrap();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: nullish expression outside function")?;
+        let fallback = self
+            .context
+            .append_basic_block(function, "coalesce.fallback");
+        let present = self
+            .context
+            .append_basic_block(function, "coalesce.present");
+        let merge = self.context.append_basic_block(function, "coalesce.merge");
+        self.builder
+            .build_conditional_branch(is_null, fallback, present)
+            .unwrap();
+
+        self.builder.position_at_end(fallback);
+        let fallback_value = self.emit_expr_as(right, &inner)?;
+        self.builder.build_unconditional_branch(merge).unwrap();
+        let fallback_block = self.builder.get_insert_block().unwrap();
+
+        self.builder.position_at_end(present);
+        let present_value = self
+            .builder
+            .build_load(self.llvm_type(&inner), left_pointer, "optional_value")
+            .unwrap();
+        self.builder.build_unconditional_branch(merge).unwrap();
+        let present_block = self.builder.get_insert_block().unwrap();
+
+        self.builder.position_at_end(merge);
+        let phi = self
+            .builder
+            .build_phi(self.llvm_type(&inner), "coalesce")
+            .unwrap();
+        phi.add_incoming(&[
+            (&fallback_value, fallback_block),
+            (&present_value, present_block),
+        ]);
+        Ok(phi.as_basic_value())
     }
 
     pub(super) fn emit_comparison(
@@ -1247,10 +1333,15 @@ impl<'ctx> Codegen<'ctx> {
                 method,
                 args,
             } => {
-                let Type::Array(element) = self.expr_type_hint(object)? else {
+                let object_type = self.expr_type_hint(object)?;
+                let (object_type, optional) = match object_type {
+                    Type::Optional(inner) => (*inner, true),
+                    other => (other, false),
+                };
+                let Type::Array(element) = object_type else {
                     return None;
                 };
-                match method.as_str() {
+                let result = match method.as_str() {
                     "map" => self
                         .infer_callback_return_type(
                             args.first()?,
@@ -1279,8 +1370,23 @@ impl<'ctx> Codegen<'ctx> {
                         Type::Array(inner) => Some(Type::Array(inner)),
                         other => Some(Type::Array(Box::new(other))),
                     },
+                    "push" | "unshift" | "indexOf" | "lastIndexOf" => Some(Type::I64),
+                    "includes" => Some(Type::Bool),
+                    "reverse" | "slice" | "concat" | "fill" | "copyWithin" | "toReversed"
+                    | "with" => Some(Type::Array(element)),
+                    "join" => Some(Type::Str),
                     _ => None,
-                }
+                };
+                result.map(|ty| {
+                    if optional {
+                        match ty {
+                            Type::Optional(_) => ty,
+                            other => Type::Optional(Box::new(other)),
+                        }
+                    } else {
+                        ty
+                    }
+                })
             }
             Expr::IntLit(_)
             | Expr::FloatLit(_)

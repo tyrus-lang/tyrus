@@ -11,7 +11,7 @@ JavaScript executado em navegadores.
 - [x] Lexer e parser para arquivos `.rsts`
 - [x] Tipos `i32`, `i64`, `f32`, `f64`, `bool`, `string` e `void`
 - [x] Variáveis imutáveis com `const` e mutáveis com `let`
-- [x] Anotações de tipo obrigatórias
+- [x] Anotações de tipo obrigatórias em declarações, com contextual typing para callbacks
 - [x] Operadores aritméticos `+`, `-`, `*`, `/`, `%`, `**`
 - [x] Operadores relacionais `>`, `<`, `>=`, `<=`, `===`, `!==`
 - [x] Operadores lógicos `&&`, `||`, `!`
@@ -28,7 +28,7 @@ JavaScript executado em navegadores.
 - [x] Verificações básicas de exclusividade de empréstimos em compilação
 - [x] Geração de LLVM IR e binários nativos
 - [x] Perfis debug (`-O0`) e release (`-O3`) com `--release`
-- [x] `console.log` e `console.error` básicos
+- [x] `console.log`, `console.error` e `console.warn` básicos
 - [x] Leitura e escrita síncrona com `readFileSync` e `writeFileSync` de `rsts:fs`
 - [x] Módulos locais com imports nomeados, aliases, exports por declaração e detecção de ciclos
 - [x] Módulos nativos com prefixo `rsts:`, começando por `rsts:fs`
@@ -38,17 +38,81 @@ JavaScript executado em navegadores.
 - [x] Verificação de tipos em expressões, operadores, atribuições, chamadas e retornos
 - [x] Verificação de assinaturas importadas entre módulos
 - [x] Interfaces estruturais, object literals e acesso tipado a propriedades
+- [x] Comentários de linha `//` e de bloco `/* ... */`, incluindo syntax highlighting no VS Code
+- [x] Métodos funcionais de arrays com callbacks síncronos tipados e inferência contextual
+
+## Prioridade imediata: completude básica da linguagem
+
+Antes de ampliar HTTP, banco de dados, concorrência ou outras plataformas,
+fechar as construções cotidianas abaixo. Esses itens devem permanecer à frente
+de funcionalidades grandes enquanto ainda houver lacunas básicas.
+
+### Correções semânticas prioritárias
+
+- [x] Garantir curto-circuito real de `&&`, `||` e `??`, sem avaliar o operando direito desnecessariamente
+- [x] Tornar `?.` lazy no codegen e propagar `null` com o tipo opcional correto
+- [x] Validar unwrap `!` em runtime e emitir erro controlado em vez de dereferenciar `null`
+- [ ] Definir e testar divisão por zero, overflow aritmético e casts fora do intervalo em debug e release
+- [ ] Auditar avaliação única e ordem esquerda-para-direita de operandos, argumentos e callbacks
+
+### Expressões e operadores
+
+- [ ] Operadores unários numéricos `-value` e `+value`
+- [ ] Incremento e decremento prefixo e postfixo: `++value`, `value++`, `--value`, `value--`
+- [ ] Operadores bitwise `&`, `|`, `^`, `~`, `<<`, `>>` e `>>>`, incluindo atribuições compostas
+- [ ] Operador condicional ternário `condition ? whenTrue : whenFalse`
+- [ ] Operadores de narrowing `typeof` e `in`, compartilhados pelo compilador e LSP
+- [ ] Literais numéricos hexadecimais, binários, octais, notação científica e separadores `_`
+- [ ] Conversões numéricas explícitas, com regras documentadas para truncamento, sinal, overflow e divisão por zero
+
+### Controle de fluxo
+
+- [ ] `break` e `continue` com validação de contexto
+- [ ] Encadeamento `else if`
+- [ ] Laço `do ... while`
+- [ ] `switch` com `case`, `default`, fallthrough explícito e análise de fluxo
+- [ ] Código inalcançável e validação consistente de todos os caminhos de retorno
+
+### Funções e declarações
+
+- [ ] Parâmetros opcionais, valores padrão e parâmetros rest
+- [ ] Inferência de retorno para funções nomeadas sem anotação explícita
+- [ ] Desestruturação de arrays e objetos em declarações e parâmetros
+- [ ] Operadores spread e rest para arrays e objetos
+- [ ] Type aliases, tipos literais, unions e narrowing correspondente
+- [ ] Modificadores `readonly` para referências, propriedades e arrays
+
+### Tipos e biblioteca essencial
+
+- [ ] API nativa de `string`: `length`, indexação, comparação, busca, recorte, substituição, casing, trim, split e concatenação
+- [ ] Interpolação e conversão explícita para string de todos os tipos primitivos
+- [ ] `Array.isArray` e métodos essenciais ainda ausentes, com matriz de compatibilidade documentada
+- [ ] Objetos com propriedades opcionais, readonly, atualização imutável e verificação de excesso de propriedades
+- [ ] Definir os equivalentes seguros de `unknown`, `never` e `undefined`, sem introduzir `any` implicitamente
+- [ ] Comentários de documentação `/** ... */` integrados a hover, completion e futura geração automática de documentação
+
+### Ordem recomendada para os próximos ciclos
+
+1. Corrigir short-circuit, optional chaining, unwrap, divisão por zero e ordem de avaliação.
+2. Operadores unários, incremento/decremento, `break`, `continue`, `else if`, ternário e literais numéricos completos.
+3. API nativa de `string`, pois praticamente toda aplicação HTTP, CLI e de arquivos depende dela.
+4. Parâmetros opcionais/default/rest, inferência de retorno e desestruturação.
+5. Bitwise, `do ... while`, `switch`, spread/rest e refinamento da análise de fluxo.
+6. Type aliases, unions, tipos literais, `readonly`, `unknown` e `never`.
 
 ## Próximos fundamentos da linguagem
 
 - [ ] Análise de fluxo para ownership, moves e nullability em todos os caminhos
 - [ ] Lifetimes e validação de referências que escapam do escopo
 - [ ] Destruição determinística (`Drop`) para valores com recursos
-- [ ] `break`, `continue` e rótulos de laço
 - [x] Arrays tipados, mutáveis e com indexação verificada em runtime
 - [ ] Slices emprestados com integração ao borrow checker
-- [ ] Tuplas, structs e enums
-- [ ] Pattern matching com checagem de exaustividade
+- [ ] Tuplas e structs
+- [ ] Enums algébricos nativos, fechados e nominais, sem reproduzir o objeto JavaScript emitido pelo TypeScript
+- [ ] Variantes de enum unitárias, com payload posicional e com campos nomeados
+- [ ] Representação LLVM discriminada (`tag` + payload), com layout estável somente quando declarado explicitamente para FFI ou persistência
+- [ ] Proibir enums heterogêneos e conversões implícitas de inteiros ou strings; parsing, serialização e acesso ao nome da variante devem ser explícitos
+- [ ] Pattern matching com checagem de exaustividade e detecção de braços inalcançáveis
 - [ ] Generics, traits e bounds completos
 - [x] Funções genéricas nomeadas com sintaxe `<T>`, argumentos explícitos, inferência por argumentos, constraints `extends` e substituição recursiva de tipos
 - [x] Monomorfização LLVM sob demanda, com uma especialização reutilizável por combinação concreta de tipos
@@ -61,8 +125,6 @@ JavaScript executado em navegadores.
 - [ ] Compatibilidade progressiva com a superfície moderna do TypeScript 7, com matriz explícita de recursos suportados, divergentes e pendentes
 - [ ] Imports default e por namespace, reexports e resolução de pacotes externos
 - [ ] Visibilidade pública e privada
-- [ ] Inferência local de tipos sem enfraquecer a segurança
-- [ ] Conversões numéricas explícitas e política definida para overflow
 - [ ] Tratamento de erros com tipos equivalentes a `Result<T, E>` e `?`
 - [ ] Operações `unsafe` isoladas e auditáveis para FFI e baixo nível
 

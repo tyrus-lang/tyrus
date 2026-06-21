@@ -987,10 +987,30 @@ impl TypeChecker {
         }
 
         let object_ty = self.check_expr(object);
+        let (object_ty, optional_receiver) = if optional {
+            match object_ty {
+                ValueType::Known(Type::Optional(inner)) => (ValueType::Known(*inner), true),
+                other @ (ValueType::Unknown | ValueType::Error) => (other, true),
+                other => {
+                    self.error(
+                        "E0277",
+                        format!(
+                            "optional chaining requires an optional value, found `{}`",
+                            other.display()
+                        ),
+                        expression_subject(object),
+                    );
+                    (other, false)
+                }
+            }
+        } else {
+            (object_ty, false)
+        };
         if let ValueType::Known(Type::Array(element)) = &object_ty {
             let element = element.as_ref();
             if is_functional_array_method(method) {
-                return self.check_functional_array_method(object, element, method, args);
+                let result = self.check_functional_array_method(object, element, method, args);
+                return optional_value_type(result, optional_receiver);
             }
             let (minimum, maximum, return_type, mutates) = match method {
                 "push" | "unshift" => (0, usize::MAX, Type::I64, true),
@@ -1072,7 +1092,7 @@ impl TypeChecker {
                     self.require_assignable(&Type::I64, &actual, method, "E0308");
                 }
             }
-            return ValueType::Known(return_type);
+            return optional_value_type(ValueType::Known(return_type), optional_receiver);
         }
         if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpRouter") {
             let handler = Type::Function {
@@ -1119,21 +1139,6 @@ impl TypeChecker {
         }
         for arg in args {
             self.check_expr(arg);
-        }
-        if optional
-            && !matches!(
-                object_ty,
-                ValueType::Known(Type::Optional(_)) | ValueType::Unknown
-            )
-        {
-            self.error(
-                "E0277",
-                format!(
-                    "optional chaining requires an optional value, found `{}`",
-                    object_ty.display()
-                ),
-                expression_subject(object),
-            );
         }
         self.error(
             "E0599",
@@ -1643,6 +1648,17 @@ fn expression_subject(expr: &Expr) -> Option<&str> {
 
 fn expression_subject_name(context: &str) -> Option<&str> {
     context.split_whitespace().last()
+}
+
+fn optional_value_type(value: ValueType, optional: bool) -> ValueType {
+    if !optional {
+        return value;
+    }
+    match value {
+        ValueType::Known(Type::Optional(inner)) => ValueType::Known(Type::Optional(inner)),
+        ValueType::Known(ty) => ValueType::Known(Type::Optional(Box::new(ty))),
+        other => other,
+    }
 }
 
 fn null_narrowing(condition: &Expr) -> Option<(String, bool)> {
