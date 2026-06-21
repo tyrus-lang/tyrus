@@ -1,15 +1,21 @@
 use crate::ast::*;
 use crate::lexer::Token;
 use logos::Logos;
+use std::collections::HashSet;
 
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    type_parameter_scopes: Vec<HashSet<String>>,
 }
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, pos: 0 }
+        Self {
+            tokens,
+            pos: 0,
+            type_parameter_scopes: Vec::new(),
+        }
     }
 
     pub fn position(&self) -> usize {
@@ -118,7 +124,19 @@ impl Parser {
             Some(Token::TyBool) => Ok(Type::Bool),
             Some(Token::TyString) => Ok(Type::Str),
             Some(Token::TyVoid) => Ok(Type::Void),
-            Some(Token::Ident(name)) => Ok(Type::Named(name.clone())),
+            Some(Token::Ident(name)) => {
+                let name = name.clone();
+                if self
+                    .type_parameter_scopes
+                    .iter()
+                    .rev()
+                    .any(|scope| scope.contains(&name))
+                {
+                    Ok(Type::Generic(name))
+                } else {
+                    Ok(Type::Named(name))
+                }
+            }
             Some(t) => Err(format!("Expected type, found {t:?}")),
             None => Err("Expected type, found EOF".to_string()),
         }
@@ -242,13 +260,15 @@ impl Parser {
             };
 
             // const name = (params): RetType => { ... }  — function
-            if matches!(self.peek(), Some(Token::Eq)) && matches!(self.peek2(), Some(Token::LParen))
+            if matches!(self.peek(), Some(Token::Eq))
+                && matches!(self.peek2(), Some(Token::LParen) | Some(Token::Lt))
             {
                 self.advance(); // consume =
-                let (params, ret_type, body) = self.parse_arrow_fn_parts()?;
+                let (type_params, params, ret_type, body) = self.parse_arrow_fn_parts()?;
                 self.skip_semicolon();
                 return Ok(Item::FnDecl {
                     name,
+                    type_params,
                     params,
                     ret_type,
                     body,
@@ -793,8 +813,9 @@ impl Parser {
 
             Some(Token::LParen) => {
                 let start = self.pos;
-                if let Ok((params, ret_type, body)) = self.parse_arrow_fn_parts() {
+                if let Ok((type_params, params, ret_type, body)) = self.parse_arrow_fn_parts() {
                     return Ok(Expr::ArrowFn {
+                        type_params,
                         params,
                         ret_type,
                         body,
@@ -903,11 +924,44 @@ impl Parser {
 
     /// Continues parsing after we already consumed an Ident token.
     fn parse_expr_from_ident(&mut self, name: String) -> Result<Expr, String> {
+        let checkpoint = self.pos;
+        let type_args = if matches!(self.peek(), Some(Token::Lt)) {
+            let parsed = (|| -> Result<Vec<Type>, String> {
+                self.advance();
+                let mut types = Vec::new();
+                while !matches!(self.peek(), Some(Token::Gt) | None) {
+                    types.push(self.parse_type()?);
+                    if matches!(self.peek(), Some(Token::Comma)) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(&Token::Gt)?;
+                if !matches!(self.peek(), Some(Token::LParen)) {
+                    return Err("not a generic call".to_string());
+                }
+                Ok(types)
+            })();
+            match parsed {
+                Ok(types) => types,
+                Err(_) => {
+                    self.pos = checkpoint;
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
         // name(args)  — function call
         if matches!(self.peek(), Some(Token::LParen)) {
             self.advance();
             let args = self.parse_args()?;
-            return Ok(Expr::FnCall { callee: name, args });
+            return Ok(Expr::FnCall {
+                callee: name,
+                type_args,
+                args,
+            });
         }
 
         Ok(Expr::Ident(name))
@@ -986,7 +1040,12 @@ impl Parser {
 
     // ── Arrow function ────────────────────────────────────────────────────────
 
-    fn parse_arrow_fn_parts(&mut self) -> Result<(Vec<Param>, Type, Vec<Stmt>), String> {
+    fn parse_arrow_fn_parts(
+        &mut self,
+    ) -> Result<(Vec<TypeParam>, Vec<Param>, Type, Vec<Stmt>), String> {
+        let type_params = self.parse_type_params()?;
+        self.type_parameter_scopes
+            .push(type_params.iter().map(|param| param.name.clone()).collect());
         self.expect(&Token::LParen)?;
         let params = self.parse_params()?;
         self.expect(&Token::RParen)?;
@@ -1004,12 +1063,47 @@ impl Parser {
         // => expr  (single expression body)
         if !matches!(self.peek(), Some(Token::LBrace)) {
             let expr = self.parse_expr()?;
-            return Ok((params, ret_type, vec![Stmt::Return(Some(expr))]));
+            self.type_parameter_scopes.pop();
+            return Ok((
+                type_params,
+                params,
+                ret_type,
+                vec![Stmt::Return(Some(expr))],
+            ));
         }
 
         // => { body }
         let body = self.parse_block()?;
-        Ok((params, ret_type, body))
+        self.type_parameter_scopes.pop();
+        Ok((type_params, params, ret_type, body))
+    }
+
+    fn parse_type_params(&mut self) -> Result<Vec<TypeParam>, String> {
+        if !matches!(self.peek(), Some(Token::Lt)) {
+            return Ok(Vec::new());
+        }
+        self.advance();
+        let mut params = Vec::new();
+        while !matches!(self.peek(), Some(Token::Gt) | None) {
+            let name = match self.advance() {
+                Some(Token::Ident(name)) => name.clone(),
+                other => return Err(format!("Expected type parameter, found {other:?}")),
+            };
+            let constraint = if matches!(self.peek(), Some(Token::Extends)) {
+                self.advance();
+                Some(self.parse_type()?)
+            } else {
+                None
+            };
+            params.push(TypeParam { name, constraint });
+            if matches!(self.peek(), Some(Token::Comma)) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        self.expect(&Token::Gt)?;
+        Ok(params)
     }
 
     fn parse_params(&mut self) -> Result<Vec<Param>, String> {
@@ -1136,6 +1230,33 @@ mod tests {
             program.items[5],
             Item::Stmt(Stmt::IndexAssign { .. })
         ));
+    }
+
+    #[test]
+    fn parses_typescript_style_generic_functions_and_calls() {
+        let program = parse(
+            "const identity = <T>(value: T): T => value; const result: i32 = identity<i32>(42);",
+        );
+        let Item::FnDecl {
+            type_params,
+            params,
+            ret_type,
+            ..
+        } = &program.items[0]
+        else {
+            panic!("expected generic function");
+        };
+        assert_eq!(type_params[0].name, "T");
+        assert_eq!(params[0].ty, Type::Generic("T".to_string()));
+        assert_eq!(ret_type, &Type::Generic("T".to_string()));
+        let Item::Stmt(Stmt::VarDecl {
+            value: Expr::FnCall { type_args, .. },
+            ..
+        }) = &program.items[1]
+        else {
+            panic!("expected generic call");
+        };
+        assert_eq!(type_args, &vec![Type::I32]);
     }
 
     #[test]

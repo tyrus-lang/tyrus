@@ -252,6 +252,7 @@ impl BorrowChecker {
                 params,
                 ret_type: _,
                 body,
+                ..
             } => {
                 self.push_scope();
                 for p in params {
@@ -469,7 +470,7 @@ impl BorrowChecker {
                 }
             }
 
-            Expr::FnCall { callee, args } => {
+            Expr::FnCall { callee, args, .. } => {
                 if let Some(var) = self.lookup(callee) {
                     if !var.owns {
                         self.error(format!("error: use of moved value `{callee}`"));

@@ -181,3 +181,14 @@ fn accepts_typescript_style_array_methods() {
         "#,
     );
 }
+
+#[test]
+fn accepts_explicit_and_inferred_generic_calls() {
+    assert_well_typed(
+        r#"
+            const identity = <T>(value: T): T => value;
+            const explicit: i32 = identity<i32>(42);
+            const inferred: string = identity("rsts");
+        "#,
+    );
+}

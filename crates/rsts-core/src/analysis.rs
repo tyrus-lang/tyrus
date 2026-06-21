@@ -571,7 +571,7 @@ impl<'a> NodeSpanCollector<'a> {
             Expr::Not(inner) | Expr::Unwrap(inner) => {
                 self.expression(inner);
             }
-            Expr::FnCall { callee, args } => {
+            Expr::FnCall { callee, args, .. } => {
                 self.seek(|token| matches!(token, Token::Ident(name) if name == callee));
                 start = self.last_start();
                 let mut arguments = Vec::with_capacity(args.len());
@@ -946,6 +946,7 @@ fn collect_program_prototypes(
                 params,
                 ret_type,
                 body,
+                ..
             } => {
                 let ty = Type::Function {
                     params: params.iter().map(|param| param.ty.clone()).collect(),

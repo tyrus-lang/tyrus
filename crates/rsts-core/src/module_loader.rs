@@ -320,6 +320,7 @@ impl Renamer {
             item @ Item::InterfaceDecl { .. } => item,
             Item::FnDecl {
                 name,
+                type_params,
                 params,
                 ret_type,
                 mut body,
@@ -333,6 +334,7 @@ impl Renamer {
                 self.pop_scope();
                 Item::FnDecl {
                     name: renamed,
+                    type_params,
                     params,
                     ret_type,
                     body,
@@ -425,7 +427,7 @@ impl Renamer {
             }
             Expr::Ident(name) => *name = self.rename_reference(name),
             Expr::Borrow { name, .. } => *name = self.rename_reference(name),
-            Expr::FnCall { callee, args } => {
+            Expr::FnCall { callee, args, .. } => {
                 *callee = self.rename_reference(callee);
                 for arg in args {
                     self.rename_expr(arg);

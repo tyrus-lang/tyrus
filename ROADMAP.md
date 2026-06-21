@@ -49,8 +49,11 @@ JavaScript executado em navegadores.
 - [ ] Slices emprestados com integração ao borrow checker
 - [ ] Tuplas, structs e enums
 - [ ] Pattern matching com checagem de exaustividade
-- [ ] Generics, traits e bounds
-- [ ] Closures com captura de ambiente
+- [ ] Generics, traits e bounds completos
+- [x] Funções genéricas nomeadas com sintaxe `<T>`, argumentos explícitos, inferência por argumentos, constraints `extends` e substituição recursiva de tipos
+- [x] Monomorfização LLVM sob demanda, com uma especialização reutilizável por combinação concreta de tipos
+- [ ] Funções genéricas como valores, inferência contextual de callbacks, múltiplas constraints e bounds equivalentes a traits
+- [ ] Closures com captura de ambiente completa
 - [x] Closure conversion nativa para capturas por valor de tipos `Copy`, com representação `{ function, environment }` e chamadas indiretas via LLVM
 - [ ] Captura de recursos não-`Copy`, escolha entre move/borrow e validação de closures que escapam do escopo
 - [ ] Compatibilidade progressiva com a superfície moderna do TypeScript 7, com matriz explícita de recursos suportados, divergentes e pendentes

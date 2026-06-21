@@ -217,13 +217,23 @@ impl TypeChecker {
             match item {
                 Item::FnDecl {
                     name,
+                    type_params,
                     params,
                     ret_type,
                     ..
                 } => {
-                    let ty = Type::Function {
-                        params: params.iter().map(|param| param.ty.clone()).collect(),
-                        ret: Box::new(ret_type.clone()),
+                    let parameter_types = params.iter().map(|param| param.ty.clone()).collect();
+                    let ty = if type_params.is_empty() {
+                        Type::Function {
+                            params: parameter_types,
+                            ret: Box::new(ret_type.clone()),
+                        }
+                    } else {
+                        Type::GenericFunction {
+                            type_params: type_params.clone(),
+                            params: parameter_types,
+                            ret: Box::new(ret_type.clone()),
+                        }
                     };
                     self.declare(
                         name,
@@ -618,7 +628,11 @@ impl TypeChecker {
                 ValueType::Known(Type::Bool)
             }
             Expr::BinOp { op, left, right } => self.check_binary(op, left, right),
-            Expr::FnCall { callee, args } => self.check_call(callee, args),
+            Expr::FnCall {
+                callee,
+                type_args,
+                args,
+            } => self.check_call(callee, type_args, args),
             Expr::MethodCall {
                 object,
                 method,
@@ -630,15 +644,24 @@ impl TypeChecker {
                 args,
             } => self.check_method_call(object, method, args, true),
             Expr::ArrowFn {
+                type_params,
                 params,
                 ret_type,
                 body,
             } => {
                 self.check_function(params, ret_type, body);
-                ValueType::Known(Type::Function {
-                    params: params.iter().map(|param| param.ty.clone()).collect(),
-                    ret: Box::new(ret_type.clone()),
-                })
+                if type_params.is_empty() {
+                    ValueType::Known(Type::Function {
+                        params: params.iter().map(|param| param.ty.clone()).collect(),
+                        ret: Box::new(ret_type.clone()),
+                    })
+                } else {
+                    ValueType::Known(Type::GenericFunction {
+                        type_params: type_params.clone(),
+                        params: params.iter().map(|param| param.ty.clone()).collect(),
+                        ret: Box::new(ret_type.clone()),
+                    })
+                }
             }
             Expr::If {
                 cond,
@@ -721,8 +744,67 @@ impl TypeChecker {
         }
     }
 
-    fn check_call(&mut self, callee: &str, args: &[Expr]) -> ValueType {
+    fn check_call(&mut self, callee: &str, type_args: &[Type], args: &[Expr]) -> ValueType {
         let callee_ty = self.read_symbol(callee);
+        if let ValueType::Known(Type::GenericFunction {
+            type_params,
+            params,
+            ret,
+        }) = callee_ty.clone()
+        {
+            if !type_args.is_empty() && type_args.len() != type_params.len() {
+                self.error(
+                    "E0107",
+                    format!(
+                        "function `{callee}` expects {} type argument(s), but {} were provided",
+                        type_params.len(),
+                        type_args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            let actuals = args
+                .iter()
+                .map(|arg| self.check_expr(arg))
+                .collect::<Vec<_>>();
+            let mut substitutions = HashMap::new();
+            for (parameter, explicit) in type_params.iter().zip(type_args) {
+                substitutions.insert(parameter.name.clone(), explicit.clone());
+            }
+            for (expected, actual) in params.iter().zip(&actuals) {
+                infer_generic_types(expected, actual, &mut substitutions);
+            }
+            for parameter in &type_params {
+                if !substitutions.contains_key(&parameter.name) {
+                    self.error(
+                        "E0282",
+                        format!(
+                            "cannot infer type parameter `{}` for `{callee}`",
+                            parameter.name
+                        ),
+                        Some(callee),
+                    );
+                }
+                if let (Some(constraint), Some(actual)) =
+                    (&parameter.constraint, substitutions.get(&parameter.name))
+                {
+                    if !self.is_assignable(constraint, &ValueType::Known(actual.clone())) {
+                        self.error(
+                            "E0277",
+                            format!("type `{actual}` does not satisfy constraint `{constraint}`"),
+                            Some(callee),
+                        );
+                    }
+                }
+            }
+            for (index, (expected, actual)) in params.iter().zip(&actuals).enumerate() {
+                let expected = substitute_generics(expected, &substitutions);
+                if !self.is_assignable(&expected, actual) {
+                    self.error("E0308", format!("type mismatch for argument {} of `{callee}`: expected `{expected}`, found `{}`", index + 1, actual.display()), Some(callee));
+                }
+            }
+            return ValueType::Known(substitute_generics(&ret, &substitutions));
+        }
         let ValueType::Known(Type::Function { params, ret }) = callee_ty else {
             for arg in args {
                 self.check_expr(arg);
@@ -1307,6 +1389,54 @@ fn transparent_value_type(value: &ValueType) -> Option<&Type> {
     match value {
         ValueType::Known(ty) => Some(transparent_type(ty)),
         _ => None,
+    }
+}
+
+fn infer_generic_types(
+    expected: &Type,
+    actual: &ValueType,
+    substitutions: &mut HashMap<String, Type>,
+) {
+    let actual = match actual {
+        ValueType::Known(ty) => Some(ty.clone()),
+        ValueType::IntegerLiteral => Some(Type::I32),
+        ValueType::FloatLiteral => Some(Type::F64),
+        _ => None,
+    };
+    match (expected, actual) {
+        (Type::Generic(name), Some(actual)) => {
+            substitutions.entry(name.clone()).or_insert(actual);
+        }
+        (Type::Array(expected), Some(Type::Array(actual)))
+        | (Type::Ref(expected), Some(Type::Ref(actual)))
+        | (Type::MutRef(expected), Some(Type::MutRef(actual)))
+        | (Type::Optional(expected), Some(Type::Optional(actual))) => {
+            infer_generic_types(expected, &ValueType::Known(*actual), substitutions);
+        }
+        _ => {}
+    }
+}
+
+fn substitute_generics(ty: &Type, substitutions: &HashMap<String, Type>) -> Type {
+    match ty {
+        Type::Generic(name) => substitutions
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| ty.clone()),
+        Type::Array(inner) => Type::Array(Box::new(substitute_generics(inner, substitutions))),
+        Type::Ref(inner) => Type::Ref(Box::new(substitute_generics(inner, substitutions))),
+        Type::MutRef(inner) => Type::MutRef(Box::new(substitute_generics(inner, substitutions))),
+        Type::Optional(inner) => {
+            Type::Optional(Box::new(substitute_generics(inner, substitutions)))
+        }
+        Type::Function { params, ret } => Type::Function {
+            params: params
+                .iter()
+                .map(|param| substitute_generics(param, substitutions))
+                .collect(),
+            ret: Box::new(substitute_generics(ret, substitutions)),
+        },
+        _ => ty.clone(),
     }
 }
 

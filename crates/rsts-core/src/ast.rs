@@ -9,6 +9,7 @@ pub enum Type {
     Str,
     Void,
     Named(String),
+    Generic(String),
     /// T[] / Array<T>
     Array(Box<Type>),
     /// &T  (immutable borrow)
@@ -22,6 +23,17 @@ pub enum Type {
         params: Vec<Type>,
         ret: Box<Type>,
     },
+    GenericFunction {
+        type_params: Vec<TypeParam>,
+        params: Vec<Type>,
+        ret: Box<Type>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeParam {
+    pub name: String,
+    pub constraint: Option<Type>,
 }
 
 impl std::fmt::Display for Type {
@@ -35,6 +47,7 @@ impl std::fmt::Display for Type {
             Type::Str => write!(f, "string"),
             Type::Void => write!(f, "void"),
             Type::Named(name) => write!(f, "{name}"),
+            Type::Generic(name) => write!(f, "{name}"),
             Type::Array(element) => write!(f, "{element}[]"),
             Type::Ref(t) => write!(f, "&{t}"),
             Type::MutRef(t) => write!(f, "&mut {t}"),
@@ -46,6 +59,23 @@ impl std::fmt::Display for Type {
                     .collect::<Vec<_>>()
                     .join(", ");
                 write!(f, "({params}) => {ret}")
+            }
+            Type::GenericFunction {
+                type_params,
+                params,
+                ret,
+            } => {
+                let type_params = type_params
+                    .iter()
+                    .map(|param| param.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let params = params
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(f, "<{type_params}>({params}) => {ret}")
             }
         }
     }
@@ -155,11 +185,13 @@ pub enum Expr {
     // fn(args)
     FnCall {
         callee: String,
+        type_args: Vec<Type>,
         args: Vec<Expr>,
     },
 
     // (params): RetType => { body }
     ArrowFn {
+        type_params: Vec<TypeParam>,
         params: Vec<Param>,
         ret_type: Type,
         body: Vec<Stmt>,
@@ -246,6 +278,7 @@ pub enum Item {
     /// const name = (params): RetType => { body };
     FnDecl {
         name: String,
+        type_params: Vec<TypeParam>,
         params: Vec<Param>,
         ret_type: Type,
         body: Vec<Stmt>,

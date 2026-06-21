@@ -36,7 +36,7 @@ fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<String> {
             Expr::Ident(name) | Expr::Borrow { name, .. } => {
                 names.insert(name.clone());
             }
-            Expr::FnCall { callee, args } => {
+            Expr::FnCall { callee, args, .. } => {
                 names.insert(callee.clone());
                 for arg in args {
                     expression(arg, names);
@@ -149,10 +149,21 @@ pub struct Codegen<'ctx> {
     /// Declared functions
     fns: HashMap<String, FunctionValue<'ctx>>,
     fn_signatures: HashMap<String, (Vec<Type>, Type)>,
+    generic_fns: HashMap<String, GenericFunctionDefinition>,
+    generic_specializations: HashMap<String, FunctionValue<'ctx>>,
+    type_substitutions: Vec<HashMap<String, Type>>,
     return_types: Vec<Type>,
     interfaces: HashMap<String, Vec<Field>>,
     /// Monotonic suffix for anonymous function symbols.
     arrow_fn_count: usize,
+}
+
+#[derive(Clone)]
+struct GenericFunctionDefinition {
+    type_params: Vec<rsts_core::ast::TypeParam>,
+    params: Vec<Param>,
+    ret_type: Type,
+    body: Vec<Stmt>,
 }
 
 impl<'ctx> Codegen<'ctx> {
@@ -228,6 +239,9 @@ impl<'ctx> Codegen<'ctx> {
             vars: vec![HashMap::new()],
             fns: HashMap::new(),
             fn_signatures: HashMap::new(),
+            generic_fns: HashMap::new(),
+            generic_specializations: HashMap::new(),
+            type_substitutions: Vec::new(),
             return_types: Vec::new(),
             interfaces,
             arrow_fn_count: 0,
@@ -261,6 +275,10 @@ impl<'ctx> Codegen<'ctx> {
     // ── LLVM type helpers ─────────────────────────────────────────────────────
 
     fn llvm_type(&self, ty: &Type) -> BasicTypeEnum<'ctx> {
+        let resolved = self.resolve_type(ty);
+        if &resolved != ty {
+            return self.llvm_type(&resolved);
+        }
         match ty {
             Type::I32 => self.context.i32_type().into(),
             Type::I64 => self.context.i64_type().into(),
@@ -302,7 +320,7 @@ impl<'ctx> Codegen<'ctx> {
                     .into()
             }
             Type::Ref(inner) | Type::MutRef(inner) => self.llvm_type(inner),
-            Type::Function { .. } => self
+            Type::Function { .. } | Type::GenericFunction { .. } => self
                 .context
                 .struct_type(
                     &[
@@ -316,11 +334,18 @@ impl<'ctx> Codegen<'ctx> {
                     false,
                 )
                 .into(),
-            Type::Str | Type::Optional(_) => self
+            Type::Str | Type::Optional(_) | Type::Generic(_) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
             Type::Void => unreachable!("void has no value representation"),
+        }
+    }
+
+    fn resolve_type(&self, ty: &Type) -> Type {
+        match self.type_substitutions.last() {
+            Some(substitutions) => substitute_type(ty, substitutions),
+            None => ty.clone(),
         }
     }
 
@@ -423,6 +448,23 @@ impl<'ctx> Codegen<'ctx> {
             match item {
                 Item::FnDecl {
                     name,
+                    type_params,
+                    params,
+                    ret_type,
+                    body,
+                } if !type_params.is_empty() => {
+                    self.generic_fns.insert(
+                        name.clone(),
+                        GenericFunctionDefinition {
+                            type_params: type_params.clone(),
+                            params: params.clone(),
+                            ret_type: ret_type.clone(),
+                            body: body.clone(),
+                        },
+                    );
+                }
+                Item::FnDecl {
+                    name,
                     params,
                     ret_type,
                     ..
@@ -472,6 +514,124 @@ impl<'ctx> Codegen<'ctx> {
             .insert(name.to_string(), (params, ret_type.clone()));
     }
 
+    fn specialize_generic_function(
+        &mut self,
+        name: &str,
+        type_args: &[Type],
+        args: &[Expr],
+    ) -> Result<(FunctionValue<'ctx>, Vec<Type>, Type), String> {
+        let definition = self
+            .generic_fns
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("internal: generic function `{name}` was not registered"))?;
+        if !type_args.is_empty() && type_args.len() != definition.type_params.len() {
+            return Err(format!(
+                "error: generic function `{name}` expects {} type argument(s), found {}",
+                definition.type_params.len(),
+                type_args.len()
+            ));
+        }
+
+        let mut substitutions = HashMap::new();
+        for (parameter, concrete) in definition.type_params.iter().zip(type_args) {
+            substitutions.insert(parameter.name.clone(), self.resolve_type(concrete));
+        }
+        for (parameter, argument) in definition.params.iter().zip(args) {
+            if let Some(actual) = self.codegen_expr_type(argument) {
+                infer_codegen_generics(&parameter.ty, &actual, &mut substitutions)?;
+            }
+        }
+        for parameter in &definition.type_params {
+            if !substitutions.contains_key(&parameter.name) {
+                return Err(format!(
+                    "error: cannot infer type parameter `{}` for `{name}`",
+                    parameter.name
+                ));
+            }
+        }
+
+        let params = definition
+            .params
+            .iter()
+            .map(|parameter| substitute_type(&parameter.ty, &substitutions))
+            .collect::<Vec<_>>();
+        let ret_type = substitute_type(&definition.ret_type, &substitutions);
+        let symbol = format!(
+            "{name}.__rsts_generic.{}",
+            definition
+                .type_params
+                .iter()
+                .map(|parameter| mangle_type(&substitutions[&parameter.name]))
+                .collect::<Vec<_>>()
+                .join(".")
+        );
+        if let Some(function) = self.generic_specializations.get(&symbol).copied() {
+            return Ok((function, params, ret_type));
+        }
+
+        let function =
+            self.module
+                .add_function(&symbol, self.llvm_fn_type(&params, &ret_type), None);
+        // Register before emitting the body so recursive generic calls reuse it.
+        self.generic_specializations
+            .insert(symbol.clone(), function);
+
+        let previous_block = self.builder.get_insert_block();
+        let global_scope = self.vars.first().cloned().unwrap_or_default();
+        let previous_vars = std::mem::replace(&mut self.vars, vec![global_scope]);
+        self.type_substitutions.push(substitutions);
+        self.return_types.push(ret_type.clone());
+        self.push_scope();
+
+        let result = (|| -> Result<(), String> {
+            let entry = self.context.append_basic_block(function, "entry");
+            self.builder.position_at_end(entry);
+            for (index, (parameter, concrete_type)) in
+                definition.params.iter().zip(&params).enumerate()
+            {
+                let alloca = self
+                    .builder
+                    .build_alloca(self.llvm_type(concrete_type), &parameter.name)
+                    .unwrap();
+                let value = function.get_nth_param(index as u32).unwrap();
+                self.builder.build_store(alloca, value).unwrap();
+                self.store_var(&parameter.name, alloca, concrete_type.clone());
+            }
+            for statement in &definition.body {
+                self.emit_stmt(statement, function)?;
+            }
+            if !self.current_block_terminated() {
+                if matches!(ret_type, Type::Void) {
+                    self.builder.build_return(None).unwrap();
+                } else {
+                    self.builder.build_unreachable().unwrap();
+                }
+            }
+            Ok(())
+        })();
+
+        self.pop_scope();
+        self.return_types.pop();
+        self.type_substitutions.pop();
+        self.vars = previous_vars;
+        if let Some(block) = previous_block {
+            self.builder.position_at_end(block);
+        }
+        result?;
+        Ok((function, params, ret_type))
+    }
+
+    fn codegen_expr_type(&self, expression: &Expr) -> Option<Type> {
+        match expression {
+            Expr::IntLit(_) => Some(Type::I32),
+            Expr::FloatLit(_) => Some(Type::F64),
+            _ => self
+                .expr_type_hint(expression)
+                .map(|ty| self.resolve_type(&ty)),
+        }
+    }
+
     // ── Items ─────────────────────────────────────────────────────────────────
 
     fn emit_item(&mut self, item: &Item) -> Result<(), String> {
@@ -479,10 +639,14 @@ impl<'ctx> Codegen<'ctx> {
             Item::InterfaceDecl { .. } => Ok(()),
             Item::FnDecl {
                 name,
+                type_params,
                 params,
                 ret_type,
                 body,
             } => {
+                if !type_params.is_empty() {
+                    return Ok(());
+                }
                 let fn_val = *self
                     .fns
                     .get(name)
@@ -624,11 +788,12 @@ impl<'ctx> Codegen<'ctx> {
             Stmt::VarDecl {
                 name, ty, value, ..
             } => {
-                let llvm_ty = self.llvm_type(ty);
+                let ty = self.resolve_type(ty);
+                let llvm_ty = self.llvm_type(&ty);
                 let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
-                let val = self.emit_expr_as(value, ty)?;
+                let val = self.emit_expr_as(value, &ty)?;
                 self.builder.build_store(alloca, val).unwrap();
-                self.store_var(name, alloca, ty.clone());
+                self.store_var(name, alloca, ty);
                 Ok(())
             }
 
@@ -977,7 +1142,11 @@ impl<'ctx> Codegen<'ctx> {
 
             Expr::Unwrap(inner) => self.emit_expr(inner),
 
-            Expr::FnCall { callee, args } => {
+            Expr::FnCall {
+                callee,
+                type_args,
+                args,
+            } => {
                 match callee.as_str() {
                     "__rsts_fs_readFileSync" => return self.emit_read_file_sync(args),
                     "__rsts_fs_writeFileSync" => return self.emit_write_file_sync(args),
@@ -985,15 +1154,24 @@ impl<'ctx> Codegen<'ctx> {
                     "__rsts_http_createRouter" => return self.emit_http_router_new(args),
                     _ => {}
                 }
-                let expected_params = self
-                    .fn_signatures
-                    .get(callee)
-                    .map(|(params, _)| params.clone())
+                let generic_call = if self.generic_fns.contains_key(callee) {
+                    Some(self.specialize_generic_function(callee, type_args, args)?)
+                } else {
+                    None
+                };
+                let expected_params = generic_call
+                    .as_ref()
+                    .map(|(_, params, _)| params.clone())
                     .or_else(|| {
-                        self.load_var(callee).and_then(|(_, ty)| match ty {
-                            Type::Function { params, .. } => Some(params),
-                            _ => None,
-                        })
+                        self.fn_signatures
+                            .get(callee)
+                            .map(|(params, _)| params.clone())
+                            .or_else(|| {
+                                self.load_var(callee).and_then(|(_, ty)| match ty {
+                                    Type::Function { params, .. } => Some(params),
+                                    _ => None,
+                                })
+                            })
                     });
                 let mut compiled_args = Vec::with_capacity(args.len());
                 for (index, arg) in args.iter().enumerate() {
@@ -1008,7 +1186,11 @@ impl<'ctx> Codegen<'ctx> {
                     compiled_args.push(value.into());
                 }
 
-                let call = if let Some(fn_val) = self.fns.get(callee).copied() {
+                let call = if let Some((fn_val, _, _)) = generic_call {
+                    self.builder
+                        .build_call(fn_val, &compiled_args, "generic_call")
+                        .unwrap()
+                } else if let Some(fn_val) = self.fns.get(callee).copied() {
                     self.builder
                         .build_call(fn_val, &compiled_args, "call")
                         .unwrap()
@@ -1083,6 +1265,7 @@ impl<'ctx> Codegen<'ctx> {
                 params,
                 ret_type,
                 body,
+                ..
             } => self.emit_arrow_fn(params, ret_type, body),
         }
     }
@@ -1092,6 +1275,10 @@ impl<'ctx> Codegen<'ctx> {
         expr: &Expr,
         expected: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        let resolved_expected = self.resolve_type(expected);
+        if &resolved_expected != expected {
+            return self.emit_expr_as(expr, &resolved_expected);
+        }
         match (expr, expected) {
             (Expr::ObjectLit(values), Type::Named(name)) => self.emit_object_literal(name, values),
             (Expr::ArrayLit(values), Type::Array(element)) => {
@@ -3923,6 +4110,111 @@ fn transparent_codegen_type(ty: &Type) -> &Type {
 }
 
 /// Public compile function called by main.rs
+fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) -> Type {
+    match ty {
+        Type::Generic(name) => substitutions
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| ty.clone()),
+        Type::Array(inner) => Type::Array(Box::new(substitute_type(inner, substitutions))),
+        Type::Ref(inner) => Type::Ref(Box::new(substitute_type(inner, substitutions))),
+        Type::MutRef(inner) => Type::MutRef(Box::new(substitute_type(inner, substitutions))),
+        Type::Optional(inner) => Type::Optional(Box::new(substitute_type(inner, substitutions))),
+        Type::Function { params, ret } => Type::Function {
+            params: params
+                .iter()
+                .map(|parameter| substitute_type(parameter, substitutions))
+                .collect(),
+            ret: Box::new(substitute_type(ret, substitutions)),
+        },
+        Type::GenericFunction {
+            type_params,
+            params,
+            ret,
+        } => Type::GenericFunction {
+            type_params: type_params.clone(),
+            params: params
+                .iter()
+                .map(|parameter| substitute_type(parameter, substitutions))
+                .collect(),
+            ret: Box::new(substitute_type(ret, substitutions)),
+        },
+        _ => ty.clone(),
+    }
+}
+
+fn infer_codegen_generics(
+    expected: &Type,
+    actual: &Type,
+    substitutions: &mut HashMap<String, Type>,
+) -> Result<(), String> {
+    match (expected, actual) {
+        (Type::Generic(name), actual) => match substitutions.get(name) {
+            Some(existing) if existing != actual => Err(format!(
+                "error: conflicting inferred types `{existing}` and `{actual}` for `{name}`"
+            )),
+            Some(_) => Ok(()),
+            None => {
+                substitutions.insert(name.clone(), actual.clone());
+                Ok(())
+            }
+        },
+        (Type::Array(expected), Type::Array(actual))
+        | (Type::Ref(expected), Type::Ref(actual))
+        | (Type::MutRef(expected), Type::MutRef(actual))
+        | (Type::Optional(expected), Type::Optional(actual)) => {
+            infer_codegen_generics(expected, actual, substitutions)
+        }
+        (
+            Type::Function {
+                params: expected_params,
+                ret: expected_ret,
+            },
+            Type::Function {
+                params: actual_params,
+                ret: actual_ret,
+            },
+        ) => {
+            for (expected, actual) in expected_params.iter().zip(actual_params) {
+                infer_codegen_generics(expected, actual, substitutions)?;
+            }
+            infer_codegen_generics(expected_ret, actual_ret, substitutions)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn mangle_type(ty: &Type) -> String {
+    match ty {
+        Type::I32 => "i32".to_string(),
+        Type::I64 => "i64".to_string(),
+        Type::F32 => "f32".to_string(),
+        Type::F64 => "f64".to_string(),
+        Type::Bool => "bool".to_string(),
+        Type::Str => "string".to_string(),
+        Type::Void => "void".to_string(),
+        Type::Named(name) | Type::Generic(name) => name
+            .chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() {
+                    character
+                } else {
+                    '_'
+                }
+            })
+            .collect(),
+        Type::Array(inner) => format!("array_{}", mangle_type(inner)),
+        Type::Ref(inner) => format!("ref_{}", mangle_type(inner)),
+        Type::MutRef(inner) => format!("mut_ref_{}", mangle_type(inner)),
+        Type::Optional(inner) => format!("optional_{}", mangle_type(inner)),
+        Type::Function { params, ret } | Type::GenericFunction { params, ret, .. } => format!(
+            "fn_{}_to_{}",
+            params.iter().map(mangle_type).collect::<Vec<_>>().join("_"),
+            mangle_type(ret)
+        ),
+    }
+}
+
 pub fn compile(program: &Program, project_name: &str, output_path: &str) -> Result<(), String> {
     let context = Context::create();
     let codegen = Codegen::new(&context, project_name);
@@ -4044,6 +4336,43 @@ mod tests {
         assert!(ir.contains("__rsts_arrow_0"));
         assert!(ir.contains("closure_environment"));
         assert!(ir.contains("call i32 %"));
+        std::fs::remove_file(ir_path).unwrap();
+    }
+
+    #[test]
+    fn monomorphizes_explicit_and_inferred_generic_calls() {
+        let source = r#"
+            const identity = <T>(value: T): T => value;
+
+            const main = (): void => {
+                const number: i32 = identity<i32>(42);
+                const message: string = identity("rsts");
+                console.log(number);
+                console.log(message);
+            };
+        "#;
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let mut checker = BorrowChecker::new();
+        assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+        let output =
+            std::env::temp_dir().join(format!("rsts-generics-test-{}", std::process::id()));
+        compile(&program, "generics_test", output.to_str().unwrap()).unwrap();
+        let ir_path = output.with_extension("ll");
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
+        assert!(ir.contains("@identity.__rsts_generic.i32"));
+        assert!(ir.contains("@identity.__rsts_generic.string"));
+        assert_eq!(
+            ir.matches("define i32 @identity.__rsts_generic.i32")
+                .count(),
+            1
+        );
+        assert_eq!(
+            ir.matches("define ptr @identity.__rsts_generic.string")
+                .count(),
+            1
+        );
         std::fs::remove_file(ir_path).unwrap();
     }
 

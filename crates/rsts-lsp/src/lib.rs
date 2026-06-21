@@ -880,6 +880,8 @@ fn function_usage_example(name: &str, symbol: &Symbol) -> Option<String> {
             Type::MutRef(_) => format!("&mut {}", parameter.name),
             Type::Function { .. } => "callback".to_string(),
             Type::Named(name) => name.to_ascii_lowercase(),
+            Type::Generic(name) => name.to_ascii_lowercase(),
+            Type::GenericFunction { .. } => "callback".to_string(),
             Type::Array(_) => "[]".to_string(),
             Type::Void => "value".to_string(),
         })

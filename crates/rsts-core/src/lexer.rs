@@ -67,6 +67,9 @@ pub enum Token {
     #[token("as")]
     As,
 
+    #[token("extends")]
+    Extends,
+
     #[token("null")]
     Null,
 

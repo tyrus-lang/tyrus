@@ -54,6 +54,11 @@
 ## Qualidade
 
 - Adicione ou atualize testes para toda mudança comportamental.
+- Para cada nova funcionalidade da linguagem, runtime, biblioteca padrão ou
+  integração, adicione ou atualize um exemplo executável em `../hello-rsts`.
+  Organize o exemplo em uma pasta temática dentro de `src`, mantenha todo o seu
+  conteúdo em inglês e exponha uma função que possa ser importada pelo
+  `src/main.rsts`. Exemplos não substituem testes automatizados.
 - Execute `cargo fmt --all -- --check`, `cargo test --workspace` e
   `cargo check --workspace --all-targets` após mudanças em Rust.
 - Execute `npm run check` e `npm run build` em `editors/vscode` após mudanças na

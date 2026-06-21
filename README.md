@@ -392,8 +392,9 @@ const double: (i32) => i32 = (value: i32): i32 => value * 2;
 const result: i32 = double(21);
 ```
 
-Function values are currently non-capturing. Referencing a variable from an
-outer scope is rejected; closure environments are not yet part of the runtime.
+Function values may capture `Copy` values from an outer scope. See
+[Closures](#closures) for the native representation and current ownership
+limitations.
 
 Parameters can be annotated as mutable:
 
@@ -560,8 +561,8 @@ The native runtime implements `push`, `unshift`, `reverse`, `includes`,
 `indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`,
 `toReversed`, `with`, and `join`. Mutating methods require a `let` receiver.
 Callback-based methods such as `map`, `filter`, and `reduce` are intentionally
-deferred until generic functions and capturing closures can preserve their
-TypeScript signatures without weakening ownership checks.
+deferred until contextual generic inference and callback ownership can preserve
+their TypeScript signatures without weakening ownership checks.
 
 `length` follows the TypeScript API. `capacity` is a read-only rsts extension
 that exposes the reserved native storage used by the Rust-backed array. The
@@ -599,6 +600,30 @@ The compiler analyzes referenced names, allocates a typed native environment,
 emits an environment-aware LLVM function, and passes the environment through
 indirect calls. Capture ownership for non-Copy resources and escaping-borrow
 lifetime validation remain prerequisites for unrestricted closures.
+
+### Generics
+
+Named functions support TypeScript-style type parameters, explicit type
+arguments, local inference from arguments, and `extends` constraints:
+
+```typescript
+const identity = <T>(value: T): T => value;
+const first = <T extends string>(value: T): T => value;
+
+const number: i32 = identity<i32>(42);
+const message: string = identity("rsts");
+const constrained: string = first("native");
+```
+
+Generics use native monomorphization. The compiler infers or validates each
+concrete type combination and emits one LLVM function specialization per unique
+combination; no runtime type metadata or dynamic dispatch is added. Generic
+substitution is recursive through arrays, references, optionals, and function
+types.
+
+Generic function values, contextual callback inference, trait-style bounds, and
+generic collection methods remain pending. This prevents the current subset
+from being described as full TypeScript generic compatibility.
 
 ### Modules
 
@@ -668,9 +693,9 @@ console.log(x);  // ERROR: x is out of scope
 | Structs | v2 |
 | Explicit lifetimes (`'a`) | v2 |
 | Pattern matching | v2 |
-| Generics (`<T>`) | v3 |
+| Generic function values and trait-style bounds | v3 |
 | Traits | v3 |
-| Closures capturing environment | v3 |
+| Non-`Copy` and borrowed closure captures | v3 |
 
 ---
 
