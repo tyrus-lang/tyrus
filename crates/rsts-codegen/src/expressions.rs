@@ -43,6 +43,23 @@ impl<'ctx> Codegen<'ctx> {
                             .map_err(|error| error.to_string());
                     }
                 }
+                if matches!(transparent_codegen_type(&object_type), Type::Str) && field == "length"
+                {
+                    let s = self.emit_expr(object)?.into_pointer_value();
+                    let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+                    let i64_type = self.context.i64_type();
+                    let strlen =
+                        self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
+                    let length = self
+                        .builder
+                        .build_call(strlen, &[s.into()], "string_length")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap()
+                        .into_int_value();
+                    return Ok(length.into());
+                }
                 let Type::Named(name) = transparent_codegen_type(&object_type) else {
                     return Err(format!("error: field access requires an interface value"));
                 };
@@ -1287,6 +1304,10 @@ impl<'ctx> Codegen<'ctx> {
                 {
                     return Some(Type::I64);
                 }
+                if matches!(transparent_codegen_type(&object_type), Type::Str) && field == "length"
+                {
+                    return Some(Type::I64);
+                }
                 let Type::Named(name) = transparent_codegen_type(&object_type) else {
                     return None;
                 };
@@ -1338,6 +1359,33 @@ impl<'ctx> Codegen<'ctx> {
                     Type::Optional(inner) => (*inner, true),
                     other => (other, false),
                 };
+                if let Type::Str = transparent_codegen_type(&object_type) {
+                    let result = match method.as_str() {
+                        "charAt" => Some(Type::Str),
+                        "charCodeAt" => Some(Type::I32),
+                        "indexOf" | "lastIndexOf" => Some(Type::I64),
+                        "includes" | "startsWith" | "endsWith" => Some(Type::Bool),
+                        "slice" | "substring" => Some(Type::Str),
+                        "trim" | "trimStart" | "trimEnd" => Some(Type::Str),
+                        "toLowerCase" | "toUpperCase" => Some(Type::Str),
+                        "split" => Some(Type::Array(Box::new(Type::Str))),
+                        "concat" => Some(Type::Str),
+                        "replace" => Some(Type::Str),
+                        "repeat" => Some(Type::Str),
+                        "padStart" | "padEnd" => Some(Type::Str),
+                        _ => None,
+                    };
+                    return result.map(|ty| {
+                        if optional {
+                            match ty {
+                                Type::Optional(_) => ty,
+                                other => Type::Optional(Box::new(other)),
+                            }
+                        } else {
+                            ty
+                        }
+                    });
+                }
                 let Type::Array(element) = object_type else {
                     return None;
                 };

@@ -1,0 +1,394 @@
+//! String method code generation.
+//!
+//! Each method is emitted either inline via libc or as a call to a native
+//! runtime function in `rsts-runtime`.
+
+use super::*;
+
+impl<'ctx> Codegen<'ctx> {
+    pub(super) fn emit_string_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let i32_type = self.context.i32_type();
+
+        let s = self.emit_expr(object)?.into_pointer_value();
+
+        match method {
+            "charAt" => {
+                let index = self.emit_expr(&args[0])?.into_int_value();
+                let index = if index.get_type() == i32_type {
+                    self.builder
+                        .build_int_z_extend(index, i64_type, "char_at_index")
+                        .unwrap()
+                } else {
+                    index
+                };
+                let function = self.declare_libc_fn(
+                    "rsts_string_char_at",
+                    &[ptr_type.into(), i64_type.into()],
+                    Some(ptr_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(function, &[s.into(), index.into()], "char_at")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value();
+                Ok(result.into())
+            }
+
+            "charCodeAt" => {
+                let index = self.emit_expr(&args[0])?.into_int_value();
+                let index = if index.get_type() == i32_type {
+                    self.builder
+                        .build_int_z_extend(index, i64_type, "char_code_at_index")
+                        .unwrap()
+                } else {
+                    index
+                };
+                let function = self.declare_libc_fn(
+                    "rsts_string_char_code_at",
+                    &[ptr_type.into(), i64_type.into()],
+                    Some(i32_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(function, &[s.into(), index.into()], "char_code_at")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                Ok(result.into())
+            }
+
+            "includes" | "startsWith" | "endsWith" => {
+                let search = self.emit_expr(&args[0])?.into_pointer_value();
+                let runtime_name = match method {
+                    "includes" => "rsts_string_includes",
+                    "startsWith" => "rsts_string_starts_with",
+                    "endsWith" => "rsts_string_ends_with",
+                    _ => unreachable!(),
+                };
+                let function = self.declare_libc_fn(
+                    runtime_name,
+                    &[ptr_type.into(), ptr_type.into()],
+                    Some(i64_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(function, &[s.into(), search.into()], method)
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                let is_true = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::NE,
+                        result,
+                        i64_type.const_int(0, false),
+                        method,
+                    )
+                    .unwrap();
+                Ok(is_true.into())
+            }
+
+            "indexOf" => {
+                let search = self.emit_expr(&args[0])?.into_pointer_value();
+                let from_index = if args.len() > 1 {
+                    let idx = self.emit_expr(&args[1])?.into_int_value();
+                    if idx.get_type() == i32_type {
+                        self.builder
+                            .build_int_z_extend(idx, i64_type, "from_index")
+                            .unwrap()
+                    } else {
+                        idx
+                    }
+                } else {
+                    i64_type.const_int(0, false)
+                };
+                let function = self.declare_libc_fn(
+                    "rsts_string_index_of",
+                    &[ptr_type.into(), ptr_type.into(), i64_type.into()],
+                    Some(i64_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(
+                        function,
+                        &[s.into(), search.into(), from_index.into()],
+                        "index_of",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                Ok(result.into())
+            }
+
+            "lastIndexOf" => {
+                let search = self.emit_expr(&args[0])?.into_pointer_value();
+                let from_index = if args.len() > 1 {
+                    let idx = self.emit_expr(&args[1])?.into_int_value();
+                    if idx.get_type() == i32_type {
+                        self.builder
+                            .build_int_z_extend(idx, i64_type, "from_index")
+                            .unwrap()
+                    } else {
+                        idx
+                    }
+                } else {
+                    i64_type.const_int(u64::MAX, false)
+                };
+                let function = self.declare_libc_fn(
+                    "rsts_string_last_index_of",
+                    &[ptr_type.into(), ptr_type.into(), i64_type.into()],
+                    Some(i64_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(
+                        function,
+                        &[s.into(), search.into(), from_index.into()],
+                        "last_index_of",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                Ok(result.into())
+            }
+
+            "slice" | "substring" => {
+                let start = self.emit_expr(&args[0])?.into_int_value();
+                let start = if start.get_type() == i32_type {
+                    self.builder
+                        .build_int_z_extend(start, i64_type, "slice_start")
+                        .unwrap()
+                } else {
+                    start
+                };
+                let end = if args.len() > 1 {
+                    let e = self.emit_expr(&args[1])?.into_int_value();
+                    if e.get_type() == i32_type {
+                        self.builder
+                            .build_int_z_extend(e, i64_type, "slice_end")
+                            .unwrap()
+                    } else {
+                        e
+                    }
+                } else {
+                    i64_type.const_int(u64::MAX, false)
+                };
+                let runtime_name = if method == "slice" {
+                    "rsts_string_slice"
+                } else {
+                    "rsts_string_substring"
+                };
+                let function = self.declare_libc_fn(
+                    runtime_name,
+                    &[ptr_type.into(), i64_type.into(), i64_type.into()],
+                    Some(ptr_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(function, &[s.into(), start.into(), end.into()], method)
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value();
+                Ok(result.into())
+            }
+
+            "trim" | "trimStart" | "trimEnd" => {
+                let runtime_name = match method {
+                    "trim" => "rsts_string_trim",
+                    "trimStart" => "rsts_string_trim_start",
+                    "trimEnd" => "rsts_string_trim_end",
+                    _ => unreachable!(),
+                };
+                let function =
+                    self.declare_libc_fn(runtime_name, &[ptr_type.into()], Some(ptr_type.into()));
+                let result = self
+                    .builder
+                    .build_call(function, &[s.into()], method)
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value();
+                Ok(result.into())
+            }
+
+            "toLowerCase" | "toUpperCase" => {
+                let runtime_name = if method == "toLowerCase" {
+                    "rsts_string_to_lower"
+                } else {
+                    "rsts_string_to_upper"
+                };
+                let function =
+                    self.declare_libc_fn(runtime_name, &[ptr_type.into()], Some(ptr_type.into()));
+                let result = self
+                    .builder
+                    .build_call(function, &[s.into()], method)
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value();
+                Ok(result.into())
+            }
+
+            "replace" => {
+                let search = self.emit_expr(&args[0])?.into_pointer_value();
+                let replacement = self.emit_expr(&args[1])?.into_pointer_value();
+                let function = self.declare_libc_fn(
+                    "rsts_string_replace",
+                    &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+                    Some(ptr_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(
+                        function,
+                        &[s.into(), search.into(), replacement.into()],
+                        "replace",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value();
+                Ok(result.into())
+            }
+
+            "repeat" => {
+                let count = self.emit_expr(&args[0])?.into_int_value();
+                let count = if count.get_type() == i32_type {
+                    self.builder
+                        .build_int_z_extend(count, i64_type, "repeat_count")
+                        .unwrap()
+                } else {
+                    count
+                };
+                let function = self.declare_libc_fn(
+                    "rsts_string_repeat",
+                    &[ptr_type.into(), i64_type.into()],
+                    Some(ptr_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(function, &[s.into(), count.into()], "repeat")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value();
+                Ok(result.into())
+            }
+
+            "padStart" | "padEnd" => {
+                let target_length = self.emit_expr(&args[0])?.into_int_value();
+                let target_length = if target_length.get_type() == i32_type {
+                    self.builder
+                        .build_int_z_extend(target_length, i64_type, "pad_target_length")
+                        .unwrap()
+                } else {
+                    target_length
+                };
+                let pad_string = if args.len() > 1 {
+                    self.emit_expr(&args[1])?.into_pointer_value()
+                } else {
+                    // Default pad string is " "
+                    self.builder
+                        .build_global_string_ptr(" ", "pad_default")
+                        .unwrap()
+                        .as_pointer_value()
+                };
+                let runtime_name = if method == "padStart" {
+                    "rsts_string_pad_start"
+                } else {
+                    "rsts_string_pad_end"
+                };
+                let function = self.declare_libc_fn(
+                    runtime_name,
+                    &[ptr_type.into(), i64_type.into(), ptr_type.into()],
+                    Some(ptr_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(
+                        function,
+                        &[s.into(), target_length.into(), pad_string.into()],
+                        method,
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value();
+                Ok(result.into())
+            }
+
+            "concat" => {
+                let mut result = s;
+                for arg in args {
+                    let other = self.emit_expr(arg)?.into_pointer_value();
+                    let function = self.declare_libc_fn(
+                        "rsts_string_concat",
+                        &[ptr_type.into(), ptr_type.into()],
+                        Some(ptr_type.into()),
+                    );
+                    let call_result = self
+                        .builder
+                        .build_call(function, &[result.into(), other.into()], "concat")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap()
+                        .into_pointer_value();
+                    result = call_result;
+                }
+                Ok(result.into())
+            }
+
+            "split" => {
+                let separator = self.emit_expr(&args[0])?.into_pointer_value();
+                // Allocate space for output RstsArray struct
+                let array_type = self.llvm_type(&Type::Array(Box::new(Type::Str)));
+                let out_slot = self.builder.build_alloca(array_type, "split_out").unwrap();
+                let function = self.declare_libc_fn(
+                    "rsts_string_split",
+                    &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(
+                        function,
+                        &[s.into(), separator.into(), out_slot.into()],
+                        "split",
+                    )
+                    .unwrap();
+                let result = self
+                    .builder
+                    .build_load(array_type, out_slot, "split_result")
+                    .unwrap();
+                Ok(result)
+            }
+
+            other => Err(format!("error: unknown string method `{other}`")),
+        }
+    }
+}

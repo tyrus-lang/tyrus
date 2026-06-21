@@ -26,6 +26,7 @@ mod helpers;
 mod http;
 mod methods;
 mod statements;
+mod strings;
 
 use helpers::{
     closure_captures, infer_codegen_generics, is_functional_array_method, mangle_type,

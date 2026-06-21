@@ -15,11 +15,13 @@ use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, 
 mod arrays;
 mod cors;
 mod http;
+mod strings;
 mod types;
 
 pub use arrays::*;
 pub use cors::*;
 pub use http::*;
+pub use strings::*;
 pub use types::*;
 
 use types::text;

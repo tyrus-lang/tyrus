@@ -131,6 +131,10 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_array_method(object, method, args);
         }
 
+        if matches!(self.expr_type_hint(object), Some(Type::Str)) {
+            return self.emit_string_method(object, method, args);
+        }
+
         if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpRouter")
         {
             return self.emit_http_router_method(object, method, args);

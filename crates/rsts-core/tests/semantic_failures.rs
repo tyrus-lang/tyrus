@@ -112,6 +112,10 @@ fn rejects_semantically_invalid_programs() {
             "const values: i32[][] = [[1]]; const depth: i64 = 1; const result: i32[] = values.flat(depth);",
             "E0747",
         ),
+        ("const name: string = \"rsts\"; name.unknownMethod();", "E0599"),
+        ("const name: string = \"rsts\"; const len: string = name.length;", "E0308"),
+        ("const name: string = \"rsts\"; name.charAt(0, 1);", "E0061"),
+        ("const name: string = \"rsts\"; name.indexOf();", "E0061"),
     ];
 
     for (source, expected) in cases {

@@ -61,7 +61,9 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] Incremento e decremento prefixo e postfixo: `++value`, `value++`, `--value`, `value--`
 - [ ] Operadores bitwise `&`, `|`, `^`, `~`, `<<`, `>>` e `>>>`, incluindo atribuições compostas
 - [ ] Operador condicional ternário `condition ? whenTrue : whenFalse`
+- [ ] Operador `as` para type assertions (`value as Type`)
 - [ ] Operadores de narrowing `typeof` e `in`, compartilhados pelo compilador e LSP
+- [ ] `typeof` type query operator para reuso de tipos (`type T = typeof expr`)
 - [ ] Literais numéricos hexadecimais, binários, octais, notação científica e separadores `_`
 - [ ] Conversões numéricas explícitas, com regras documentadas para truncamento, sinal, overflow e divisão por zero
 
@@ -70,6 +72,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] `break` e `continue` com validação de contexto
 - [ ] Encadeamento `else if`
 - [ ] Laço `do ... while`
+- [ ] Laço `for...of` para iteração sobre arrays
 - [ ] `switch` com `case`, `default`, fallthrough explícito e análise de fluxo
 - [ ] Código inalcançável e validação consistente de todos os caminhos de retorno
 
@@ -84,18 +87,19 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 ### Tipos e biblioteca essencial
 
-- [ ] API nativa de `string`: `length`, indexação, comparação, busca, recorte, substituição, casing, trim, split e concatenação
+- [x] API nativa de `string`: `length`, `charAt`, `charCodeAt`, `indexOf`, `lastIndexOf`, `includes`, `startsWith`, `endsWith`, `slice`, `substring`, `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `split`, `concat`, `replace`, `repeat`, `padStart` e `padEnd`
 - [ ] Interpolação e conversão explícita para string de todos os tipos primitivos
 - [ ] `Array.isArray` e métodos essenciais ainda ausentes, com matriz de compatibilidade documentada
 - [ ] Objetos com propriedades opcionais, readonly, atualização imutável e verificação de excesso de propriedades
 - [ ] Definir os equivalentes seguros de `unknown`, `never` e `undefined`, sem introduzir `any` implicitamente
+- [ ] `as const` para literais profundamente imutáveis com tipo widening controlado
 - [ ] Comentários de documentação `/** ... */` integrados a hover, completion e futura geração automática de documentação
 
 ### Ordem recomendada para os próximos ciclos
 
 1. Corrigir short-circuit, optional chaining, unwrap, divisão por zero e ordem de avaliação.
 2. Operadores unários, incremento/decremento, `break`, `continue`, `else if`, ternário e literais numéricos completos.
-3. API nativa de `string`, pois praticamente toda aplicação HTTP, CLI e de arquivos depende dela.
+3. ~~API nativa de `string`~~ ✅ concluída
 4. Parâmetros opcionais/default/rest, inferência de retorno e desestruturação.
 5. Bitwise, `do ... while`, `switch`, spread/rest e refinamento da análise de fluxo.
 6. Type aliases, unions, tipos literais, `readonly`, `unknown` e `never`.
@@ -141,7 +145,8 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] Abstração nativa de sistema de arquivos na biblioteca padrão, sem dependência de Node.js
 - [ ] APIs de arquivos com erros tipados equivalentes a `Result`, sem encerrar o processo automaticamente
 - [ ] Sistema de pacotes, resolução de dependências e lockfile
-- [ ] Test runner, formatter, linter e gerador de documentação
+- [ ] `rsts fmt` — formatador de código nativo (seguir `dprint` ou `rustfmt` como referência)
+- [ ] Test runner, linter e gerador de documentação
 - [ ] Modo de desenvolvimento com hot reload para HTTP e outros executáveis, avaliando `rsts dev` como interface principal e `rsts run --watch` como alternativa, com file watcher, debounce, recompilação incremental, reinício do processo e graceful shutdown
 - [ ] Argumentos de linha de comando e variáveis de ambiente
 - [ ] Diretórios, processos e sinais

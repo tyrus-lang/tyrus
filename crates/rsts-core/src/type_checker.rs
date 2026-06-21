@@ -648,6 +648,11 @@ impl TypeChecker {
                 {
                     return ValueType::Known(Type::I64);
                 }
+                if matches!(transparent_value_type(&object_ty), Some(Type::Str))
+                    && field == "length"
+                {
+                    return ValueType::Known(Type::I64);
+                }
                 let named = match &object_ty {
                     ValueType::Known(Type::Named(name)) => Some(name.clone()),
                     ValueType::Known(Type::Ref(inner)) | ValueType::Known(Type::MutRef(inner)) => {
@@ -1090,6 +1095,120 @@ impl TypeChecker {
                     self.require_assignable(&expected, &actual, method, "E0308");
                 } else {
                     self.require_assignable(&Type::I64, &actual, method, "E0308");
+                }
+            }
+            return optional_value_type(ValueType::Known(return_type), optional_receiver);
+        }
+        if let ValueType::Known(Type::Str) = &object_ty {
+            let (minimum, maximum, return_type) = match method {
+                "charAt" => (1, 1, Type::Str),
+                "charCodeAt" => (1, 1, Type::I32),
+                "indexOf" => (1, 2, Type::I64),
+                "lastIndexOf" => (1, 2, Type::I64),
+                "includes" => (1, 1, Type::Bool),
+                "startsWith" | "endsWith" => (1, 1, Type::Bool),
+                "slice" => (1, 2, Type::Str),
+                "substring" => (1, 2, Type::Str),
+                "trim" | "trimStart" | "trimEnd" => (0, 0, Type::Str),
+                "toLowerCase" | "toUpperCase" => (0, 0, Type::Str),
+                "split" => (1, 1, Type::Array(Box::new(Type::Str))),
+                "concat" => (1, usize::MAX, Type::Str),
+                "replace" => (2, 2, Type::Str),
+                "repeat" => (1, 1, Type::Str),
+                "padStart" | "padEnd" => (1, 2, Type::Str),
+                _ => {
+                    self.error(
+                        "E0599",
+                        format!("no method named `{method}` for type `string`",),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return ValueType::Error;
+                }
+            };
+            if args.len() < minimum || args.len() > maximum {
+                self.error(
+                    "E0061",
+                    format!("method `{method}` expects {minimum} to {maximum} argument(s), but {} were provided", args.len()),
+                    Some(method),
+                );
+            }
+            if matches!(
+                method,
+                "charAt"
+                    | "charCodeAt"
+                    | "indexOf"
+                    | "lastIndexOf"
+                    | "slice"
+                    | "substring"
+                    | "repeat"
+                    | "padStart"
+                    | "padEnd"
+            ) {
+                for (index, arg) in args.iter().enumerate() {
+                    let actual = self.check_expr(arg);
+                    let expected = match method {
+                        "charAt" | "charCodeAt" => Some(Type::I64),
+                        "indexOf" | "lastIndexOf" => {
+                            if index == 0 {
+                                Some(Type::Str)
+                            } else {
+                                Some(Type::I64)
+                            }
+                        }
+                        "slice" | "substring" => {
+                            if index == 0 {
+                                Some(Type::I64)
+                            } else {
+                                Some(Type::I64)
+                            }
+                        }
+                        "includes" | "startsWith" | "endsWith" => Some(Type::Str),
+                        "split" => Some(Type::Str),
+                        "replace" => {
+                            if index == 0 {
+                                Some(Type::Str)
+                            } else {
+                                Some(Type::Str)
+                            }
+                        }
+                        "repeat" => Some(Type::I64),
+                        "padStart" | "padEnd" => {
+                            if index == 0 {
+                                Some(Type::I64)
+                            } else {
+                                Some(Type::Str)
+                            }
+                        }
+                        "concat" => Some(Type::Str),
+                        _ => None,
+                    };
+                    if let Some(expected) = expected {
+                        self.require_assignable(&expected, &actual, method, "E0308");
+                    }
+                }
+            } else {
+                for (index, arg) in args.iter().enumerate() {
+                    let actual = self.check_expr(arg);
+                    let expected = match method {
+                        "includes" | "startsWith" | "endsWith" => Some(Type::Str),
+                        "split" => Some(Type::Str),
+                        "replace" => Some(Type::Str),
+                        "concat" => Some(Type::Str),
+                        "padStart" | "padEnd" => {
+                            if index == 0 {
+                                None
+                            } else {
+                                Some(Type::Str)
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some(expected) = expected {
+                        self.require_assignable(&expected, &actual, method, "E0308");
+                    }
                 }
             }
             return optional_value_type(ValueType::Known(return_type), optional_receiver);

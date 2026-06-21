@@ -223,3 +223,52 @@ fn accepts_contextually_typed_callbacks_and_functional_array_methods() {
         "#,
     );
 }
+
+#[test]
+fn accepts_string_length_and_methods() {
+    assert_well_typed(
+        r#"
+            const name: string = "rsts";
+            const len: i64 = name.length;
+            const ch: string = name.charAt(0);
+            const code: i32 = name.charCodeAt(1);
+            const found: bool = name.includes("r");
+            const starts: bool = name.startsWith("rs");
+            const ends: bool = name.endsWith("ts");
+            const idx: i64 = name.indexOf("s");
+            const last: i64 = name.lastIndexOf("s");
+            const sliced: string = name.slice(0, 2);
+            const sub: string = name.substring(1, 3);
+            const trimmed: string = name.trim();
+            const leftTrimmed: string = name.trimStart();
+            const rightTrimmed: string = name.trimEnd();
+            const lower: string = name.toLowerCase();
+            const upper: string = name.toUpperCase();
+            const replaced: string = name.replace("r", "R");
+            const repeated: string = name.repeat(3);
+            const padded: string = name.padStart(10, "-");
+            const paddedEnd: string = name.padEnd(10, "-");
+            const concated: string = name.concat(" is", " great");
+            console.log(len);
+            console.log(ch);
+            console.log(code);
+            console.log(trimmed);
+            console.log(lower);
+            console.log(upper);
+            console.log(replaced);
+            console.log(repeated);
+            console.log(padded);
+            console.log(paddedEnd);
+            console.log(concated);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_string_length_on_literal() {
+    assert_well_typed(
+        r#"
+            const len: i64 = "hello".length;
+        "#,
+    );
+}

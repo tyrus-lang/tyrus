@@ -476,6 +476,65 @@ fn emits_contextual_synchronous_functional_array_methods() {
 }
 
 #[test]
+fn emits_native_string_methods() {
+    let source = r#"
+        const main = (): void => {
+            const name: string = "rsts";
+            const len: i64 = name.length;
+            const ch: string = name.charAt(0);
+            const code: i32 = name.charCodeAt(1);
+            const found: bool = name.includes("r");
+            const sliced: string = name.slice(0, 2);
+            const trimmed: string = name.trim();
+            const lower: string = name.toLowerCase();
+            const upper: string = name.toUpperCase();
+            const replaced: string = name.replace("s", "S");
+            const repeated: string = name.repeat(3);
+            const padded: string = name.padStart(10, "-");
+            const joined: string = name.concat("!", "?");
+            console.log(len);
+            console.log(ch);
+            console.log(code);
+            console.log(found);
+            console.log(sliced);
+            console.log(trimmed);
+            console.log(lower);
+            console.log(upper);
+            console.log(replaced);
+            console.log(repeated);
+            console.log(padded);
+            console.log(joined);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-string-methods-{}", std::process::id()));
+    compile(&program, "string_methods", output.to_str().unwrap()).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    for symbol in [
+        "@strlen",
+        "rsts_string_char_at",
+        "rsts_string_char_code_at",
+        "rsts_string_includes",
+        "rsts_string_slice",
+        "rsts_string_trim",
+        "rsts_string_to_lower",
+        "rsts_string_to_upper",
+        "rsts_string_replace",
+        "rsts_string_repeat",
+        "rsts_string_pad_start",
+        "rsts_string_concat",
+    ] {
+        assert!(ir.contains(symbol), "missing native call `{symbol}`");
+    }
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn preserves_the_environment_of_a_stored_callback() {
     let source = r#"
         const main = (): void => {
