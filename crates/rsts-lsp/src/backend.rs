@@ -1,0 +1,232 @@
+//! Document storage, semantic analysis, and workspace symbol indexing.
+
+use super::*;
+
+impl Backend {
+    pub(super) fn new(client: Client) -> Self {
+        Self {
+            client,
+            documents: Arc::new(RwLock::new(HashMap::new())),
+            workspace_root: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    pub(super) async fn source(&self, uri: &Url) -> Option<String> {
+        if let Some(source) = self.documents.read().await.get(uri) {
+            return Some(source.clone());
+        }
+        fs::read_to_string(uri.to_file_path().ok()?).ok()
+    }
+
+    pub(super) async fn publish_analysis(&self, uri: Url, source: &str, version: Option<i32>) {
+        let mut analysis = analyze(source);
+        let import_types = self.add_import_diagnostics(&uri, &mut analysis).await;
+        if !import_types.is_empty() {
+            let import_diagnostics = analysis
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| matches!(diagnostic.code.as_str(), "E0432" | "E0583"))
+                .cloned()
+                .collect::<Vec<_>>();
+            analysis = analyze_with_imports(source, &import_types);
+            analysis.diagnostics.extend(import_diagnostics);
+        }
+        let diagnostics = analysis
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic_to_lsp(source, diagnostic))
+            .collect();
+        self.client
+            .publish_diagnostics(uri, diagnostics, version)
+            .await;
+    }
+
+    pub(super) async fn add_import_diagnostics(
+        &self,
+        uri: &Url,
+        analysis: &mut DocumentAnalysis,
+    ) -> HashMap<String, Type> {
+        let mut import_types = HashMap::new();
+        let Ok(document_path) = uri.to_file_path() else {
+            return import_types;
+        };
+        for import in analysis
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.kind == SymbolKind::Import)
+        {
+            let Some(source) = import.import_source.as_deref() else {
+                continue;
+            };
+            let imported = import.imported_name.as_deref().unwrap_or(&import.name);
+            if source.starts_with("rsts:") {
+                if let Some(ty) = native_import_type(source, imported) {
+                    import_types.insert(import.name.clone(), ty);
+                } else {
+                    analysis.diagnostics.push(AnalysisDiagnostic {
+                        code: "E0432".to_string(),
+                        range: import.declaration.clone(),
+                        severity: DiagnosticSeverity::Error,
+                        message: format!("module `{source}` does not export `{imported}`"),
+                    });
+                }
+                continue;
+            }
+            let Some(target) = resolve_import_path(&document_path, source) else {
+                analysis.diagnostics.push(AnalysisDiagnostic {
+                    code: "E0432".to_string(),
+                    range: import.declaration.clone(),
+                    severity: DiagnosticSeverity::Error,
+                    message: format!("unsupported module `{source}`"),
+                });
+                continue;
+            };
+            let Ok(target_uri) = Url::from_file_path(&target) else {
+                continue;
+            };
+            let Some(target_source) = self.source(&target_uri).await else {
+                analysis.diagnostics.push(AnalysisDiagnostic {
+                    code: "E0583".to_string(),
+                    range: import.declaration.clone(),
+                    severity: DiagnosticSeverity::Error,
+                    message: format!("cannot resolve module `{source}`"),
+                });
+                continue;
+            };
+            let target_analysis = analyze(&target_source);
+            if let Some(target) = target_analysis
+                .symbols
+                .iter()
+                .find(|symbol| symbol.exported && symbol.name == imported)
+            {
+                if let Some(ty) = &target.semantic_type {
+                    import_types.insert(import.name.clone(), ty.clone());
+                }
+            } else {
+                analysis.diagnostics.push(AnalysisDiagnostic {
+                    code: "E0432".to_string(),
+                    range: import.declaration.clone(),
+                    severity: DiagnosticSeverity::Error,
+                    message: format!("module `{source}` does not export `{imported}`"),
+                });
+            }
+        }
+        import_types
+    }
+
+    pub(super) async fn exported_symbols(&self) -> Vec<IndexedExport> {
+        let mut exports = native_exports();
+        let Some(root) = self.workspace_root.read().await.clone() else {
+            return exports;
+        };
+        let documents = self.documents.read().await.clone();
+        let mut files = Vec::new();
+        collect_rsts_files(&root, &mut files);
+        for uri in documents.keys() {
+            if let Ok(path) = uri.to_file_path() {
+                if !files.contains(&path) {
+                    files.push(path);
+                }
+            }
+        }
+
+        for path in files {
+            let Ok(uri) = Url::from_file_path(&path) else {
+                continue;
+            };
+            let source = documents
+                .get(&uri)
+                .cloned()
+                .or_else(|| fs::read_to_string(&path).ok());
+            let Some(source) = source else { continue };
+            for symbol in analyze(&source)
+                .symbols
+                .into_iter()
+                .filter(|symbol| symbol.exported)
+            {
+                exports.push(IndexedExport {
+                    name: symbol.name,
+                    ty: symbol.ty,
+                    parameters: symbol
+                        .parameters
+                        .into_iter()
+                        .map(|parameter| parameter.name)
+                        .collect(),
+                    kind: symbol.kind,
+                    uri: uri.clone(),
+                });
+            }
+        }
+        exports
+    }
+
+    pub(super) async fn imported_definition(
+        &self,
+        document_uri: &Url,
+        symbol: &Symbol,
+    ) -> Option<Location> {
+        let source = symbol.import_source.as_deref()?;
+        if source.starts_with("rsts:") {
+            return None;
+        }
+        let document = document_uri.to_file_path().ok()?;
+        let target = resolve_import_path(&document, source)?;
+        let target_uri = Url::from_file_path(&target).ok()?;
+        let target_source = self.source(&target_uri).await?;
+        let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+        let analysis = analyze(&target_source);
+        let target_symbol = analysis
+            .symbols
+            .iter()
+            .find(|candidate| candidate.exported && candidate.name == imported)?;
+        Some(Location {
+            uri: target_uri,
+            range: byte_range_to_lsp(&target_source, target_symbol.declaration.clone()),
+        })
+    }
+
+    pub(super) async fn call_parameter_names(
+        &self,
+        document_uri: &Url,
+        analysis: &DocumentAnalysis,
+        callee: &str,
+    ) -> Option<Vec<String>> {
+        let Some(symbol) = analysis.symbol_named(callee) else {
+            return None;
+        };
+        if symbol.kind != SymbolKind::Import {
+            return (symbol.kind == SymbolKind::Function).then(|| {
+                symbol
+                    .parameters
+                    .iter()
+                    .map(|parameter| parameter.name.clone())
+                    .collect()
+            });
+        }
+
+        let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+        if let Some(parameters) = symbol
+            .import_source
+            .as_deref()
+            .and_then(|module| native_parameter_names(module, imported))
+        {
+            return Some(parameters);
+        }
+        let Some(location) = self.imported_definition(document_uri, symbol).await else {
+            return None;
+        };
+        let Some(target_source) = self.source(&location.uri).await else {
+            return None;
+        };
+        analyze(&target_source)
+            .symbol_named(imported)
+            .filter(|target| target.kind == SymbolKind::Function)
+            .map(|target| {
+                target
+                    .parameters
+                    .iter()
+                    .map(|parameter| parameter.name.clone())
+                    .collect()
+            })
+    }
+}

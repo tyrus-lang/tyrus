@@ -1,0 +1,131 @@
+//! Native module signatures, parameter names, and usage examples.
+
+use super::*;
+
+pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
+    match (module, name) {
+        ("rsts:fs", "readFileSync") => Some(Type::Function {
+            params: vec![Type::Str, Type::Str],
+            ret: Box::new(Type::Str),
+        }),
+        ("rsts:fs", "writeFileSync") => Some(Type::Function {
+            params: vec![Type::Str, Type::Str, Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        ("rsts:http", "createRouter") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Named("HttpRouter".to_string())),
+        }),
+        ("rsts:http", "serve") => Some(Type::Function {
+            params: vec![
+                Type::I32,
+                Type::Function {
+                    params: vec![Type::Ref(Box::new(Type::Named("HttpRequest".to_string())))],
+                    ret: Box::new(Type::Named("HttpResponse".to_string())),
+                },
+            ],
+            ret: Box::new(Type::Void),
+        }),
+        _ => None,
+    }
+}
+
+pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static str> {
+    match (module, name) {
+        ("rsts:fs", "readFileSync") => Some("(path: string, encoding: string) => string"),
+        ("rsts:fs", "writeFileSync") => {
+            Some("(path: string, data: string, encoding: string) => void")
+        }
+        ("rsts:http", "createRouter") => Some("() => HttpRouter"),
+        ("rsts:http", "serve") => {
+            Some("(port: i32, handler: (request: &HttpRequest) => HttpResponse) => void")
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<String>> {
+    let parameters = match (module, name) {
+        ("rsts:fs", "readFileSync") => &["path", "encoding"][..],
+        ("rsts:fs", "writeFileSync") => &["path", "data", "encoding"][..],
+        ("rsts:http", "createRouter") => &[][..],
+        ("rsts:http", "serve") => &["port", "handler"][..],
+        _ => return None,
+    };
+    Some(
+        parameters
+            .iter()
+            .map(|parameter| (*parameter).to_string())
+            .collect(),
+    )
+}
+
+pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -> Option<String> {
+    match (module, imported) {
+        ("rsts:fs", "readFileSync") => Some(format!(
+            "const content: string = {local}(\"file.txt\", \"utf8\");"
+        )),
+        ("rsts:fs", "writeFileSync") => Some(format!(
+            "{local}(\"file.txt\", \"Hello from rsts\", \"utf8\");"
+        )),
+        ("rsts:http", "createRouter") => Some(format!("const app: HttpRouter = {local}();")),
+        ("rsts:http", "serve") => Some(format!("{local}(3000, handler);")),
+        _ => None,
+    }
+}
+
+pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<String> {
+    if symbol.kind != SymbolKind::Function {
+        return None;
+    }
+    let arguments = symbol
+        .parameters
+        .iter()
+        .map(|parameter| match &parameter.ty {
+            Type::I32 | Type::I64 => "0".to_string(),
+            Type::F32 | Type::F64 => "0.0".to_string(),
+            Type::Bool => "false".to_string(),
+            Type::Str => "\"text\"".to_string(),
+            Type::Optional(_) => "null".to_string(),
+            Type::Ref(_) => format!("&{}", parameter.name),
+            Type::MutRef(_) => format!("&mut {}", parameter.name),
+            Type::Function { .. } => "callback".to_string(),
+            Type::Named(name) => name.to_ascii_lowercase(),
+            Type::Generic(name) => name.to_ascii_lowercase(),
+            Type::GenericFunction { .. } => "callback".to_string(),
+            Type::Array(_) => "[]".to_string(),
+            Type::Void => "value".to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!("{name}({arguments});"))
+}
+
+pub(super) fn hover_markdown(name: &str, detail: &str, example: Option<&str>) -> String {
+    let signature = format!("```rsts\n{name}: {detail}\n```");
+    match example {
+        Some(example) => format!("{signature}\n\nExample:\n\n```rsts\n{example}\n```"),
+        None => signature,
+    }
+}
+
+pub(super) fn native_exports() -> Vec<IndexedExport> {
+    [
+        ("rsts:fs", "readFileSync"),
+        ("rsts:fs", "writeFileSync"),
+        ("rsts:http", "createRouter"),
+        ("rsts:http", "serve"),
+    ]
+    .into_iter()
+    .map(|(module, name)| IndexedExport {
+        name: name.to_string(),
+        ty: native_import_detail(module, name)
+            .expect("native export must have signature details")
+            .to_string(),
+        parameters: native_parameter_names(module, name)
+            .expect("native export must have parameter names"),
+        kind: SymbolKind::Function,
+        uri: Url::parse(module).expect("native module URI must be valid"),
+    })
+    .collect()
+}

@@ -1,0 +1,346 @@
+//! Language Server Protocol request and notification handlers.
+
+use super::*;
+
+#[tower_lsp::async_trait]
+impl LanguageServer for Backend {
+    async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
+        let root = params
+            .workspace_folders
+            .as_ref()
+            .and_then(|folders| folders.first())
+            .and_then(|folder| folder.uri.to_file_path().ok())
+            .or_else(|| params.root_uri.and_then(|uri| uri.to_file_path().ok()));
+        *self.workspace_root.write().await = root;
+
+        Ok(InitializeResult {
+            capabilities: ServerCapabilities {
+                text_document_sync: Some(TextDocumentSyncCapability::Kind(
+                    TextDocumentSyncKind::FULL,
+                )),
+                hover_provider: Some(HoverProviderCapability::Simple(true)),
+                definition_provider: Some(OneOf::Left(true)),
+                completion_provider: Some(CompletionOptions {
+                    resolve_provider: Some(false),
+                    trigger_characters: Some(vec![".".to_string()]),
+                    ..CompletionOptions::default()
+                }),
+                inlay_hint_provider: Some(OneOf::Left(true)),
+                code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+                ..ServerCapabilities::default()
+            },
+            server_info: Some(ServerInfo {
+                name: "rsts-language-server".to_string(),
+                version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            }),
+        })
+    }
+
+    async fn initialized(&self, _: InitializedParams) {
+        self.client
+            .log_message(MessageType::INFO, "rsts Language Server initialized")
+            .await;
+    }
+
+    async fn shutdown(&self) -> Result<()> {
+        Ok(())
+    }
+
+    async fn did_open(&self, params: DidOpenTextDocumentParams) {
+        let document = params.text_document;
+        self.documents
+            .write()
+            .await
+            .insert(document.uri.clone(), document.text.clone());
+        self.publish_analysis(document.uri, &document.text, Some(document.version))
+            .await;
+    }
+
+    async fn did_change(&self, params: DidChangeTextDocumentParams) {
+        let Some(change) = params.content_changes.into_iter().last() else {
+            return;
+        };
+        self.documents
+            .write()
+            .await
+            .insert(params.text_document.uri.clone(), change.text.clone());
+        self.publish_analysis(
+            params.text_document.uri,
+            &change.text,
+            Some(params.text_document.version),
+        )
+        .await;
+    }
+
+    async fn did_close(&self, params: DidCloseTextDocumentParams) {
+        self.documents
+            .write()
+            .await
+            .remove(&params.text_document.uri);
+        self.client
+            .publish_diagnostics(params.text_document.uri, Vec::new(), None)
+            .await;
+    }
+
+    async fn did_change_watched_files(&self, _: DidChangeWatchedFilesParams) {
+        let documents = self.documents.read().await.clone();
+        for (uri, source) in documents {
+            self.publish_analysis(uri, &source, None).await;
+        }
+    }
+
+    async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
+        let text_document = params.text_document_position_params;
+        let Some(source) = self.source(&text_document.text_document.uri).await else {
+            return Ok(None);
+        };
+        let offset = position_to_byte_offset(&source, text_document.position);
+        let analysis = analyze(&source);
+        let Some(symbol) = analysis.symbol_at(offset) else {
+            return Ok(analysis.type_at(offset).map(|expression| Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: format!("```rsts\n{}\n```", expression.ty),
+                }),
+                range: Some(byte_range_to_lsp(&source, expression.range.clone())),
+            }));
+        };
+        let mut detail = symbol.ty.clone();
+        let mut example = function_usage_example(&symbol.name, symbol);
+        if symbol.kind == SymbolKind::Import {
+            let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+            if let Some(ty) = symbol
+                .import_source
+                .as_deref()
+                .and_then(|module| native_import_type(module, imported))
+            {
+                detail = symbol
+                    .import_source
+                    .as_deref()
+                    .and_then(|module| native_import_detail(module, imported))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| ty.to_string());
+                example = symbol
+                    .import_source
+                    .as_deref()
+                    .and_then(|module| native_import_example(module, imported, &symbol.name));
+            } else if let Some(location) = self
+                .imported_definition(&text_document.text_document.uri, symbol)
+                .await
+            {
+                if let Some(target_source) = self.source(&location.uri).await {
+                    if let Some(target) = analyze(&target_source)
+                        .symbols
+                        .iter()
+                        .find(|candidate| candidate.name == imported)
+                    {
+                        detail = target.ty.clone();
+                        example = function_usage_example(&symbol.name, target);
+                    }
+                }
+            }
+        }
+        Ok(Some(Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: hover_markdown(&symbol.name, &detail, example.as_deref()),
+            }),
+            range: Some(byte_range_to_lsp(&source, symbol.declaration.clone())),
+        }))
+    }
+
+    async fn goto_definition(
+        &self,
+        params: GotoDefinitionParams,
+    ) -> Result<Option<GotoDefinitionResponse>> {
+        let text_document = params.text_document_position_params;
+        let uri = text_document.text_document.uri;
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let offset = position_to_byte_offset(&source, text_document.position);
+        let analysis = analyze(&source);
+        let Some(symbol) = analysis.symbol_at(offset) else {
+            return Ok(None);
+        };
+        let location = if symbol.kind == SymbolKind::Import {
+            self.imported_definition(&uri, symbol).await
+        } else {
+            Some(Location {
+                uri,
+                range: byte_range_to_lsp(&source, symbol.declaration.clone()),
+            })
+        };
+        Ok(location.map(GotoDefinitionResponse::Scalar))
+    }
+
+    async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
+        let uri = params.text_document_position.text_document.uri;
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let analysis = analyze(&source);
+        let offset = position_to_byte_offset(&source, params.text_document_position.position);
+        if let Some(receiver) = member_completion_receiver(&source, offset) {
+            let receiver_type = analysis
+                .symbols
+                .iter()
+                .find(|symbol| symbol.name == receiver)
+                .and_then(|symbol| symbol.semantic_type.as_ref());
+            let is_http_router =
+                matches!(receiver_type, Some(Type::Named(name)) if name == "HttpRouter");
+            if is_http_router {
+                return Ok(Some(CompletionResponse::Array(
+                    http_router_completion_items(),
+                )));
+            }
+            if matches!(receiver_type, Some(Type::Array(_))) {
+                return Ok(Some(CompletionResponse::Array(array_completion_items())));
+            }
+        }
+        let mut items = Vec::new();
+        for symbol in &analysis.symbols {
+            let mut item = symbol_completion_item(symbol);
+            if symbol.kind == SymbolKind::Import {
+                if let Some(parameters) = self
+                    .call_parameter_names(&uri, &analysis, &symbol.name)
+                    .await
+                {
+                    item.kind = Some(CompletionItemKind::FUNCTION);
+                    apply_function_snippet(&mut item, &symbol.name, &parameters);
+                }
+            }
+            items.push(item);
+        }
+
+        for (keyword, detail) in [
+            ("const", "immutable declaration"),
+            ("let", "mutable declaration"),
+            ("if", "conditional"),
+            ("else", "conditional branch"),
+            ("while", "loop"),
+            ("for", "loop"),
+            ("return", "return from function"),
+            ("interface", "structural object type"),
+            ("console.log", "write to stdout"),
+        ] {
+            items.push(CompletionItem {
+                label: keyword.to_string(),
+                kind: Some(CompletionItemKind::KEYWORD),
+                detail: Some(detail.to_string()),
+                ..CompletionItem::default()
+            });
+        }
+
+        let current_path = uri.to_file_path().ok();
+        let declared = analysis
+            .symbols
+            .iter()
+            .map(|symbol| symbol.name.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        for export in self.exported_symbols().await {
+            if declared.contains(export.name.as_str()) || export.uri == uri {
+                continue;
+            }
+            let Some(module) = import_source_for_export(current_path.as_deref(), &export.uri)
+            else {
+                continue;
+            };
+            let Some(import_edit) = auto_import_edit(&source, &analysis, &module, &export.name)
+            else {
+                continue;
+            };
+            let mut item = CompletionItem {
+                label: export.name.clone(),
+                kind: Some(completion_kind(export.kind)),
+                detail: Some(format!("{} — auto import from {module}", export.ty)),
+                additional_text_edits: Some(vec![import_edit]),
+                sort_text: Some(format!("1_{}", export.name)),
+                ..CompletionItem::default()
+            };
+            apply_function_snippet(&mut item, &export.name, &export.parameters);
+            items.push(item);
+        }
+
+        Ok(Some(CompletionResponse::Array(items)))
+    }
+
+    async fn inlay_hint(&self, params: InlayHintParams) -> Result<Option<Vec<InlayHint>>> {
+        let uri = params.text_document.uri;
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let analysis = analyze(&source);
+        let visible_start = position_to_byte_offset(&source, params.range.start);
+        let visible_end = position_to_byte_offset(&source, params.range.end);
+        let mut hints = Vec::new();
+
+        for call in &analysis.call_sites {
+            let Some(parameters) = self
+                .call_parameter_names(&uri, &analysis, &call.callee)
+                .await
+            else {
+                continue;
+            };
+            for (argument, parameter) in call.arguments.iter().zip(parameters) {
+                if argument.start < visible_start || argument.start > visible_end {
+                    continue;
+                }
+                hints.push(InlayHint {
+                    position: byte_offset_to_position(&source, argument.start),
+                    label: InlayHintLabel::String(format!("{parameter}:")),
+                    kind: Some(InlayHintKind::PARAMETER),
+                    text_edits: None,
+                    tooltip: None,
+                    padding_left: None,
+                    padding_right: Some(true),
+                    data: None,
+                });
+            }
+        }
+        Ok(Some(hints))
+    }
+
+    async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
+        let uri = params.text_document.uri;
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let analysis = analyze(&source);
+        let Some(current_path) = uri.to_file_path().ok() else {
+            return Ok(None);
+        };
+        let exports = self.exported_symbols().await;
+        let mut actions = Vec::new();
+        for diagnostic in params.context.diagnostics {
+            let Some(name) = diagnostic
+                .message
+                .strip_prefix("use of undeclared identifier `")
+                .and_then(|value| value.strip_suffix('`'))
+            else {
+                continue;
+            };
+            for export in exports.iter().filter(|export| export.name == name) {
+                let Some(module) = import_source_for_export(Some(&current_path), &export.uri)
+                else {
+                    continue;
+                };
+                let Some(edit) = auto_import_edit(&source, &analysis, &module, name) else {
+                    continue;
+                };
+                actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                    title: format!("Import `{name}` from `{module}`"),
+                    kind: Some(CodeActionKind::QUICKFIX),
+                    diagnostics: Some(vec![diagnostic.clone()]),
+                    edit: Some(WorkspaceEdit {
+                        changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+                        ..WorkspaceEdit::default()
+                    }),
+                    is_preferred: Some(true),
+                    ..CodeAction::default()
+                }));
+            }
+        }
+        Ok(Some(actions))
+    }
+}

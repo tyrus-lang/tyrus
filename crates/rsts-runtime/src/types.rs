@@ -1,0 +1,57 @@
+//! Stable C-compatible layouts shared by runtime subsystems.
+
+use super::*;
+
+#[repr(C)]
+pub struct HttpRequest {
+    pub method: *const c_char,
+    pub path: *const c_char,
+    pub body: *const c_char,
+}
+
+#[repr(C)]
+pub struct HttpResponse {
+    pub status: i32,
+    pub body: *const c_char,
+}
+
+#[repr(C)]
+pub struct RstsStringArray {
+    pub data: *const *const c_char,
+    pub length: i64,
+    pub capacity: i64,
+}
+
+#[repr(C)]
+pub struct RstsArray {
+    pub data: *mut u8,
+    pub length: i64,
+    pub capacity: i64,
+}
+
+#[repr(C)]
+pub struct CorsOptions {
+    pub origin: RstsStringArray,
+    pub methods: RstsStringArray,
+    pub allowed_headers: RstsStringArray,
+    pub exposed_headers: RstsStringArray,
+    pub credentials: bool,
+    pub max_age: i32,
+}
+
+pub type HttpHandler = unsafe extern "C" fn(*const HttpRequest, *mut HttpResponse);
+
+pub struct HttpRouter {
+    pub(super) router: Router,
+    pub(super) cors: Option<CorsLayer>,
+}
+
+pub(super) fn text(value: *const c_char) -> Result<String, ()> {
+    if value.is_null() {
+        return Err(());
+    }
+    unsafe { CStr::from_ptr(value) }
+        .to_str()
+        .map(str::to_owned)
+        .map_err(|_| ())
+}
