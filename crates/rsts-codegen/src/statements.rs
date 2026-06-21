@@ -295,7 +295,12 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_stmt(stmt, fn_val)?;
         }
         self.pop_scope();
-        if then_bb.get_terminator().is_none() {
+        if self
+            .builder
+            .get_insert_block()
+            .and_then(|b| b.get_terminator())
+            .is_none()
+        {
             self.builder.build_unconditional_branch(merge_bb).unwrap();
         }
 
@@ -308,7 +313,12 @@ impl<'ctx> Codegen<'ctx> {
             }
             self.pop_scope();
         }
-        if else_bb.get_terminator().is_none() {
+        if self
+            .builder
+            .get_insert_block()
+            .and_then(|b| b.get_terminator())
+            .is_none()
+        {
             self.builder.build_unconditional_branch(merge_bb).unwrap();
         }
 

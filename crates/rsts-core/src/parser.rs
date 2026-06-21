@@ -862,7 +862,11 @@ impl Parser {
 
                 let else_block = if matches!(self.peek(), Some(Token::Else)) {
                     self.advance();
-                    Some(self.parse_block()?)
+                    if matches!(self.peek(), Some(Token::If)) {
+                        Some(vec![Stmt::Expr(self.parse_expr()?)])
+                    } else {
+                        Some(self.parse_block()?)
+                    }
                 } else {
                     None
                 };

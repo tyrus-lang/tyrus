@@ -265,6 +265,26 @@ fn accepts_string_length_and_methods() {
 }
 
 #[test]
+fn accepts_else_if_chaining() {
+    assert_well_typed(
+        r#"
+            const score: i32 = 75;
+            let grade: string = "";
+            if (score >= 90) {
+                grade = "A";
+            } else if (score >= 80) {
+                grade = "B";
+            } else if (score >= 70) {
+                grade = "C";
+            } else {
+                grade = "D";
+            }
+            console.log(grade);
+        "#,
+    );
+}
+
+#[test]
 fn accepts_string_length_on_literal() {
     assert_well_typed(
         r#"

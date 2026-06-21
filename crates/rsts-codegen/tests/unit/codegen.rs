@@ -560,3 +560,36 @@ fn preserves_the_environment_of_a_stored_callback() {
     );
     std::fs::remove_file(ir_path).unwrap();
 }
+
+#[test]
+fn emits_else_if_chain() {
+    let source = r#"
+        const main = (): void => {
+            const score: i64 = 75;
+            let grade: string = "";
+            if (score >= 90) {
+                grade = "A";
+            } else if (score >= 80) {
+                grade = "B";
+            } else if (score >= 70) {
+                grade = "C";
+            } else {
+                grade = "D";
+            }
+            console.log(grade);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-else-if-{}", std::process::id()));
+    compile(&program, "else_if", output.to_str().unwrap()).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("br label"),
+        "expected at least one branch in LLVM IR"
+    );
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
