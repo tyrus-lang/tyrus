@@ -67,6 +67,7 @@ JavaScript executado em navegadores.
 - [ ] APIs de arquivos com erros tipados equivalentes a `Result`, sem encerrar o processo automaticamente
 - [ ] Sistema de pacotes, resolução de dependências e lockfile
 - [ ] Test runner, formatter, linter e gerador de documentação
+- [ ] Modo de desenvolvimento com hot reload para HTTP e outros executáveis, avaliando `rsts dev` como interface principal e `rsts run --watch` como alternativa, com file watcher, debounce, recompilação incremental, reinício do processo e graceful shutdown
 - [ ] Argumentos de linha de comando e variáveis de ambiente
 - [ ] Diretórios, processos e sinais
 - [x] Runtime HTTP nativo baseado em Axum, Hyper e Tokio, com roteador por método, fallback e processamento concorrente
