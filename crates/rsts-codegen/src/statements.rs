@@ -1,0 +1,335 @@
+//! Statement, loop, assignment, and conditional emission.
+
+use super::*;
+
+impl<'ctx> Codegen<'ctx> {
+    pub(super) fn emit_stmt(
+        &mut self,
+        stmt: &Stmt,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        match stmt {
+            Stmt::VarDecl {
+                name, ty, value, ..
+            } => {
+                let ty = self.resolve_type(ty);
+                let llvm_ty = self.llvm_type(&ty);
+                let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
+                let val = self.emit_expr_as(value, &ty)?;
+                self.builder.build_store(alloca, val).unwrap();
+                self.store_var(name, alloca, ty);
+                Ok(())
+            }
+
+            Stmt::Assign { name, op, value } => {
+                if matches!(
+                    op,
+                    AssignOp::AndAssign | AssignOp::OrAssign | AssignOp::NullCoalesceAssign
+                ) {
+                    return self.emit_logical_assignment(name, op, value, fn_val);
+                }
+                let (ptr, target_ty) = self
+                    .load_var(name)
+                    .ok_or_else(|| format!("internal: variable `{name}` not found in codegen"))?;
+                let val = match op {
+                    AssignOp::Assign => self.emit_expr_as(value, &target_ty)?,
+                    AssignOp::AddAssign => {
+                        self.emit_binop(&BinOp::Add, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::SubAssign => {
+                        self.emit_binop(&BinOp::Sub, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::MulAssign => {
+                        self.emit_binop(&BinOp::Mul, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::DivAssign => {
+                        self.emit_binop(&BinOp::Div, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::ModAssign => {
+                        self.emit_binop(&BinOp::Mod, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::PowAssign => {
+                        self.emit_binop(&BinOp::Pow, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::AndAssign | AssignOp::OrAssign | AssignOp::NullCoalesceAssign => {
+                        unreachable!()
+                    }
+                };
+                self.builder.build_store(ptr, val).unwrap();
+                Ok(())
+            }
+
+            Stmt::IndexAssign { name, index, value } => {
+                let (array_slot, array_type) = self
+                    .load_var(name)
+                    .ok_or_else(|| format!("internal: array `{name}` not found in codegen"))?;
+                let Type::Array(element) = transparent_codegen_type(&array_type) else {
+                    return Err(format!("error: cannot index into type `{array_type}`"));
+                };
+                let array = self
+                    .builder
+                    .build_load(self.llvm_type(&array_type), array_slot, name)
+                    .unwrap()
+                    .into_struct_value();
+                let data = self
+                    .builder
+                    .build_extract_value(array, 0, "array_data")
+                    .unwrap()
+                    .into_pointer_value();
+                let length = self
+                    .builder
+                    .build_extract_value(array, 1, "array_length")
+                    .unwrap()
+                    .into_int_value();
+                let index = self.emit_expr_as(index, &Type::I64)?.into_int_value();
+                self.emit_array_bounds_check(index, length)?;
+                let target = unsafe {
+                    self.builder
+                        .build_gep(
+                            self.llvm_type(element),
+                            data,
+                            &[index],
+                            "array_index_target",
+                        )
+                        .unwrap()
+                };
+                let value = self.emit_expr_as(value, element)?;
+                self.builder.build_store(target, value).unwrap();
+                Ok(())
+            }
+
+            Stmt::Return(expr) => {
+                match expr {
+                    Some(e) => {
+                        let val = if let Some(expected) = self.return_types.last().cloned() {
+                            self.emit_expr_as(e, &expected)?
+                        } else {
+                            self.emit_expr(e)?
+                        };
+                        self.builder.build_return(Some(&val)).unwrap();
+                    }
+                    None => {
+                        if fn_val.get_name().to_bytes() == b"main" {
+                            self.builder
+                                .build_return(Some(&self.context.i32_type().const_zero()))
+                                .unwrap();
+                        } else {
+                            self.builder.build_return(None).unwrap();
+                        }
+                    }
+                }
+                Ok(())
+            }
+
+            Stmt::While { cond, body } => self.emit_while(cond, body, fn_val),
+
+            Stmt::For {
+                init,
+                cond,
+                update,
+                body,
+            } => self.emit_for(init, cond, update, body, fn_val),
+
+            Stmt::Expr(expr) => {
+                self.emit_expr_for_side_effects(expr, fn_val)?;
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn emit_logical_assignment(
+        &mut self,
+        name: &str,
+        op: &AssignOp,
+        value: &Expr,
+        function: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let (pointer, target_type) = self
+            .load_var(name)
+            .ok_or_else(|| format!("internal: variable `{name}` not found in codegen"))?;
+        let current = self
+            .builder
+            .build_load(self.llvm_type(&target_type), pointer, name)
+            .unwrap();
+        let assign_block = self.context.append_basic_block(function, "logical.assign");
+        let continue_block = self
+            .context
+            .append_basic_block(function, "logical.continue");
+
+        let assign_when_true = match op {
+            AssignOp::AndAssign => current.into_int_value(),
+            AssignOp::OrAssign => self
+                .builder
+                .build_not(current.into_int_value(), "logical.not")
+                .unwrap(),
+            AssignOp::NullCoalesceAssign => self
+                .builder
+                .build_is_null(current.into_pointer_value(), "is_null")
+                .unwrap(),
+            _ => unreachable!(),
+        };
+        self.builder
+            .build_conditional_branch(assign_when_true, assign_block, continue_block)
+            .unwrap();
+
+        self.builder.position_at_end(assign_block);
+        let assigned = self.emit_expr_as(value, &target_type)?;
+        self.builder.build_store(pointer, assigned).unwrap();
+        self.builder
+            .build_unconditional_branch(continue_block)
+            .unwrap();
+
+        self.builder.position_at_end(continue_block);
+        Ok(())
+    }
+
+    pub(super) fn current_block_terminated(&self) -> bool {
+        self.builder
+            .get_insert_block()
+            .and_then(|block| block.get_terminator())
+            .is_some()
+    }
+
+    pub(super) fn emit_while(
+        &mut self,
+        cond: &Expr,
+        body: &[Stmt],
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let cond_bb = self.context.append_basic_block(fn_val, "while.cond");
+        let body_bb = self.context.append_basic_block(fn_val, "while.body");
+        let end_bb = self.context.append_basic_block(fn_val, "while.end");
+
+        self.builder.build_unconditional_branch(cond_bb).unwrap();
+        self.builder.position_at_end(cond_bb);
+        let cond_val = self.emit_expr(cond)?.into_int_value();
+        self.builder
+            .build_conditional_branch(cond_val, body_bb, end_bb)
+            .unwrap();
+
+        self.builder.position_at_end(body_bb);
+        self.push_scope();
+        for stmt in body {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(stmt, fn_val)?;
+        }
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(cond_bb).unwrap();
+        }
+
+        self.builder.position_at_end(end_bb);
+        Ok(())
+    }
+
+    pub(super) fn emit_for(
+        &mut self,
+        init: &Stmt,
+        cond: &Expr,
+        update: &Stmt,
+        body: &[Stmt],
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        self.push_scope();
+        self.emit_stmt(init, fn_val)?;
+
+        let cond_bb = self.context.append_basic_block(fn_val, "for.cond");
+        let body_bb = self.context.append_basic_block(fn_val, "for.body");
+        let update_bb = self.context.append_basic_block(fn_val, "for.update");
+        let end_bb = self.context.append_basic_block(fn_val, "for.end");
+
+        self.builder.build_unconditional_branch(cond_bb).unwrap();
+        self.builder.position_at_end(cond_bb);
+        let cond_val = self.emit_expr(cond)?.into_int_value();
+        self.builder
+            .build_conditional_branch(cond_val, body_bb, end_bb)
+            .unwrap();
+
+        self.builder.position_at_end(body_bb);
+        self.push_scope();
+        for stmt in body {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(stmt, fn_val)?;
+        }
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(update_bb).unwrap();
+        }
+
+        self.builder.position_at_end(update_bb);
+        self.emit_stmt(update, fn_val)?;
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(cond_bb).unwrap();
+        }
+
+        self.builder.position_at_end(end_bb);
+        self.pop_scope();
+        Ok(())
+    }
+
+    pub(super) fn emit_if_stmt(
+        &mut self,
+        cond: &Expr,
+        then_block: &[Stmt],
+        else_block: Option<&[Stmt]>,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let cond_val = self.emit_expr(cond)?.into_int_value();
+
+        let then_bb = self.context.append_basic_block(fn_val, "then");
+        let else_bb = self.context.append_basic_block(fn_val, "else");
+        let merge_bb = self.context.append_basic_block(fn_val, "merge");
+
+        self.builder
+            .build_conditional_branch(cond_val, then_bb, else_bb)
+            .unwrap();
+
+        // then
+        self.builder.position_at_end(then_bb);
+        self.push_scope();
+        for stmt in then_block {
+            self.emit_stmt(stmt, fn_val)?;
+        }
+        self.pop_scope();
+        if then_bb.get_terminator().is_none() {
+            self.builder.build_unconditional_branch(merge_bb).unwrap();
+        }
+
+        // else
+        self.builder.position_at_end(else_bb);
+        if let Some(else_stmts) = else_block {
+            self.push_scope();
+            for stmt in else_stmts {
+                self.emit_stmt(stmt, fn_val)?;
+            }
+            self.pop_scope();
+        }
+        if else_bb.get_terminator().is_none() {
+            self.builder.build_unconditional_branch(merge_bb).unwrap();
+        }
+
+        self.builder.position_at_end(merge_bb);
+        Ok(())
+    }
+
+    pub(super) fn emit_if_expr(
+        &mut self,
+        cond: &Expr,
+        then_block: &[Stmt],
+        else_block: Option<&[Stmt]>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        // For expression context, we just emit as a statement (no phi nodes in v1)
+        let current_fn = self
+            .builder
+            .get_insert_block()
+            .and_then(|b| b.get_parent())
+            .ok_or("internal: if expression outside function")?;
+
+        self.emit_if_stmt(cond, then_block, else_block, current_fn)?;
+        Ok(self.context.i32_type().const_int(0, false).into())
+    }
+}

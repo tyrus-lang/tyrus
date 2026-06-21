@@ -1,0 +1,225 @@
+//! Capture analysis and generic type transformation helpers.
+
+use super::*;
+
+pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<String> {
+    fn expression(expr: &Expr, names: &mut HashSet<String>) {
+        match expr {
+            Expr::Ident(name) | Expr::Borrow { name, .. } => {
+                names.insert(name.clone());
+            }
+            Expr::FnCall { callee, args, .. } => {
+                names.insert(callee.clone());
+                for arg in args {
+                    expression(arg, names);
+                }
+            }
+            Expr::ObjectLit(fields) => {
+                for (_, value) in fields {
+                    expression(value, names);
+                }
+            }
+            Expr::ArrayLit(values) => {
+                for value in values {
+                    expression(value, names);
+                }
+            }
+            Expr::FieldAccess { object, .. } => expression(object, names),
+            Expr::IndexAccess { object, index } => {
+                expression(object, names);
+                expression(index, names);
+            }
+            Expr::BinOp { left, right, .. } => {
+                expression(left, names);
+                expression(right, names);
+            }
+            Expr::Not(value) | Expr::Unwrap(value) => expression(value, names),
+            Expr::TemplateLit(parts) => {
+                for part in parts {
+                    if let TemplatePart::Expr(value) = part {
+                        expression(value, names);
+                    }
+                }
+            }
+            Expr::MethodCall { object, args, .. }
+            | Expr::OptionalMethodCall { object, args, .. } => {
+                expression(object, names);
+                for arg in args {
+                    expression(arg, names);
+                }
+            }
+            Expr::ArrowFn { .. } => {}
+            Expr::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                expression(cond, names);
+                statements(then_block, names);
+                if let Some(block) = else_block {
+                    statements(block, names);
+                }
+            }
+            Expr::StrLit(_)
+            | Expr::IntLit(_)
+            | Expr::FloatLit(_)
+            | Expr::BoolLit(_)
+            | Expr::Null => {}
+        }
+    }
+    fn statements(body: &[Stmt], names: &mut HashSet<String>) {
+        for statement in body {
+            match statement {
+                Stmt::VarDecl { value, .. }
+                | Stmt::Assign { value, .. }
+                | Stmt::Return(Some(value))
+                | Stmt::Expr(value) => expression(value, names),
+                Stmt::IndexAssign { name, index, value } => {
+                    names.insert(name.clone());
+                    expression(index, names);
+                    expression(value, names);
+                }
+                Stmt::While { cond, body } => {
+                    expression(cond, names);
+                    statements(body, names);
+                }
+                Stmt::For {
+                    init,
+                    cond,
+                    update,
+                    body,
+                } => {
+                    statements(std::slice::from_ref(init), names);
+                    expression(cond, names);
+                    statements(std::slice::from_ref(update), names);
+                    statements(body, names);
+                }
+                Stmt::Return(None) => {}
+            }
+        }
+    }
+    let mut names = HashSet::new();
+    statements(body, &mut names);
+    for parameter in params {
+        names.remove(&parameter.name);
+    }
+    for statement in body {
+        if let Stmt::VarDecl { name, .. } = statement {
+            names.remove(name);
+        }
+    }
+    names
+}
+
+pub(super) fn transparent_codegen_type(ty: &Type) -> &Type {
+    match ty {
+        Type::Ref(inner) | Type::MutRef(inner) => transparent_codegen_type(inner),
+        _ => ty,
+    }
+}
+
+/// Public compile function called by main.rs
+pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) -> Type {
+    match ty {
+        Type::Generic(name) => substitutions
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| ty.clone()),
+        Type::Array(inner) => Type::Array(Box::new(substitute_type(inner, substitutions))),
+        Type::Ref(inner) => Type::Ref(Box::new(substitute_type(inner, substitutions))),
+        Type::MutRef(inner) => Type::MutRef(Box::new(substitute_type(inner, substitutions))),
+        Type::Optional(inner) => Type::Optional(Box::new(substitute_type(inner, substitutions))),
+        Type::Function { params, ret } => Type::Function {
+            params: params
+                .iter()
+                .map(|parameter| substitute_type(parameter, substitutions))
+                .collect(),
+            ret: Box::new(substitute_type(ret, substitutions)),
+        },
+        Type::GenericFunction {
+            type_params,
+            params,
+            ret,
+        } => Type::GenericFunction {
+            type_params: type_params.clone(),
+            params: params
+                .iter()
+                .map(|parameter| substitute_type(parameter, substitutions))
+                .collect(),
+            ret: Box::new(substitute_type(ret, substitutions)),
+        },
+        _ => ty.clone(),
+    }
+}
+
+pub(super) fn infer_codegen_generics(
+    expected: &Type,
+    actual: &Type,
+    substitutions: &mut HashMap<String, Type>,
+) -> Result<(), String> {
+    match (expected, actual) {
+        (Type::Generic(name), actual) => match substitutions.get(name) {
+            Some(existing) if existing != actual => Err(format!(
+                "error: conflicting inferred types `{existing}` and `{actual}` for `{name}`"
+            )),
+            Some(_) => Ok(()),
+            None => {
+                substitutions.insert(name.clone(), actual.clone());
+                Ok(())
+            }
+        },
+        (Type::Array(expected), Type::Array(actual))
+        | (Type::Ref(expected), Type::Ref(actual))
+        | (Type::MutRef(expected), Type::MutRef(actual))
+        | (Type::Optional(expected), Type::Optional(actual)) => {
+            infer_codegen_generics(expected, actual, substitutions)
+        }
+        (
+            Type::Function {
+                params: expected_params,
+                ret: expected_ret,
+            },
+            Type::Function {
+                params: actual_params,
+                ret: actual_ret,
+            },
+        ) => {
+            for (expected, actual) in expected_params.iter().zip(actual_params) {
+                infer_codegen_generics(expected, actual, substitutions)?;
+            }
+            infer_codegen_generics(expected_ret, actual_ret, substitutions)
+        }
+        _ => Ok(()),
+    }
+}
+
+pub(super) fn mangle_type(ty: &Type) -> String {
+    match ty {
+        Type::I32 => "i32".to_string(),
+        Type::I64 => "i64".to_string(),
+        Type::F32 => "f32".to_string(),
+        Type::F64 => "f64".to_string(),
+        Type::Bool => "bool".to_string(),
+        Type::Str => "string".to_string(),
+        Type::Void => "void".to_string(),
+        Type::Named(name) | Type::Generic(name) => name
+            .chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() {
+                    character
+                } else {
+                    '_'
+                }
+            })
+            .collect(),
+        Type::Array(inner) => format!("array_{}", mangle_type(inner)),
+        Type::Ref(inner) => format!("ref_{}", mangle_type(inner)),
+        Type::MutRef(inner) => format!("mut_ref_{}", mangle_type(inner)),
+        Type::Optional(inner) => format!("optional_{}", mangle_type(inner)),
+        Type::Function { params, ret } | Type::GenericFunction { params, ret, .. } => format!(
+            "fn_{}_to_{}",
+            params.iter().map(mangle_type).collect::<Vec<_>>().join("_"),
+            mangle_type(ret)
+        ),
+    }
+}

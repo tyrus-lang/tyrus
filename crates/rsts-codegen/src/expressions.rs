@@ -1,0 +1,1239 @@
+//! Expression, closure, template literal, and operator emission.
+
+use super::*;
+
+impl<'ctx> Codegen<'ctx> {
+    pub(super) fn emit_expr(&mut self, expr: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
+        match expr {
+            Expr::IntLit(n) => Ok(self.context.i32_type().const_int(*n as u64, true).into()),
+            Expr::FloatLit(f) => Ok(self.context.f64_type().const_float(*f).into()),
+            Expr::BoolLit(b) => Ok(self.context.bool_type().const_int(*b as u64, false).into()),
+            Expr::Null => {
+                // Null as a null i8 pointer
+                let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+                Ok(ptr_ty.const_null().into())
+            }
+            Expr::ObjectLit(_) => {
+                Err("error: object literal requires an expected interface type".to_string())
+            }
+            Expr::ArrayLit(values) => {
+                let element = self.infer_array_literal_type(values).ok_or_else(|| {
+                    "error: empty array requires an explicit element type".to_string()
+                })?;
+                self.emit_array_literal(values, &element)
+            }
+            Expr::FieldAccess { object, field } => {
+                let object_type = self.expr_type_hint(object).ok_or_else(|| {
+                    format!("error: cannot infer object type for field `{field}`")
+                })?;
+                if let Type::Array(_) = transparent_codegen_type(&object_type) {
+                    if matches!(field.as_str(), "length" | "capacity") {
+                        let array = self.emit_expr(object)?.into_struct_value();
+                        return self
+                            .builder
+                            .build_extract_value(
+                                array,
+                                if field == "length" { 1 } else { 2 },
+                                if field == "length" {
+                                    "array_length"
+                                } else {
+                                    "array_capacity"
+                                },
+                            )
+                            .map_err(|error| error.to_string());
+                    }
+                }
+                let Type::Named(name) = transparent_codegen_type(&object_type) else {
+                    return Err(format!("error: field access requires an interface value"));
+                };
+                let index = self
+                    .interfaces
+                    .get(name)
+                    .and_then(|fields| fields.iter().position(|candidate| candidate.name == *field))
+                    .ok_or_else(|| format!("error: interface `{name}` has no field `{field}`"))?;
+                let value = self.emit_expr(object)?.into_struct_value();
+                self.builder
+                    .build_extract_value(value, index as u32, field)
+                    .map_err(|error| error.to_string())
+            }
+            Expr::IndexAccess { object, index } => self.emit_array_index(object, index),
+
+            Expr::StrLit(s) => {
+                let global = self.builder.build_global_string_ptr(s, "str").unwrap();
+                Ok(global.as_pointer_value().into())
+            }
+
+            Expr::TemplateLit(parts) => self.emit_template_literal(parts),
+
+            Expr::Ident(name) => {
+                let (ptr, ty) = self
+                    .load_var(name)
+                    .ok_or_else(|| format!("internal: `{name}` not in codegen scope"))?;
+                let llvm_ty = self.llvm_type(&ty);
+                let val = self.builder.build_load(llvm_ty, ptr, name).unwrap();
+                Ok(val)
+            }
+
+            Expr::BinOp { op, left, right } => self.emit_binop(op, left, right),
+
+            Expr::Not(inner) => {
+                let val = self.emit_expr(inner)?;
+                let bool_val = val.into_int_value();
+                let result = self.builder.build_not(bool_val, "not").unwrap();
+                Ok(result.into())
+            }
+
+            Expr::Borrow { name, .. } => {
+                // A borrow compiles to a pointer load — same as an Ident load
+                // The distinction matters only to the borrow checker.
+                let (ptr, ty) = self
+                    .load_var(name)
+                    .ok_or_else(|| format!("internal: `{name}` not in codegen scope"))?;
+                let llvm_ty = self.llvm_type(&ty);
+                let val = self.builder.build_load(llvm_ty, ptr, name).unwrap();
+                Ok(val)
+            }
+
+            Expr::Unwrap(inner) => self.emit_expr(inner),
+
+            Expr::FnCall {
+                callee,
+                type_args,
+                args,
+            } => {
+                match callee.as_str() {
+                    "__rsts_fs_readFileSync" => return self.emit_read_file_sync(args),
+                    "__rsts_fs_writeFileSync" => return self.emit_write_file_sync(args),
+                    "__rsts_http_serve" => return self.emit_http_serve(args),
+                    "__rsts_http_createRouter" => return self.emit_http_router_new(args),
+                    _ => {}
+                }
+                let generic_call = if self.generic_fns.contains_key(callee) {
+                    Some(self.specialize_generic_function(callee, type_args, args)?)
+                } else {
+                    None
+                };
+                let expected_params = generic_call
+                    .as_ref()
+                    .map(|(_, params, _)| params.clone())
+                    .or_else(|| {
+                        self.fn_signatures
+                            .get(callee)
+                            .map(|(params, _)| params.clone())
+                            .or_else(|| {
+                                self.load_var(callee).and_then(|(_, ty)| match ty {
+                                    Type::Function { params, .. } => Some(params),
+                                    _ => None,
+                                })
+                            })
+                    });
+                let mut compiled_args = Vec::with_capacity(args.len());
+                for (index, arg) in args.iter().enumerate() {
+                    let value = if let Some(expected) = expected_params
+                        .as_ref()
+                        .and_then(|params| params.get(index))
+                    {
+                        self.emit_expr_as(arg, expected)?
+                    } else {
+                        self.emit_expr(arg)?
+                    };
+                    compiled_args.push(value.into());
+                }
+
+                let call = if let Some((fn_val, _, _)) = generic_call {
+                    self.builder
+                        .build_call(fn_val, &compiled_args, "generic_call")
+                        .unwrap()
+                } else if let Some(fn_val) = self.fns.get(callee).copied() {
+                    self.builder
+                        .build_call(fn_val, &compiled_args, "call")
+                        .unwrap()
+                } else {
+                    let (slot, ty) = self
+                        .load_var(callee)
+                        .ok_or_else(|| format!("error: call to unknown function `{callee}`"))?;
+                    let Type::Function {
+                        ref params,
+                        ref ret,
+                    } = ty
+                    else {
+                        return Err(format!("error: `{callee}` is not callable"));
+                    };
+                    if params.len() != args.len() {
+                        return Err(format!(
+                            "error: `{callee}` expects {} argument(s), found {}",
+                            params.len(),
+                            args.len()
+                        ));
+                    }
+                    let closure = self
+                        .builder
+                        .build_load(self.llvm_type(&ty), slot, callee)
+                        .unwrap()
+                        .into_struct_value();
+                    let pointer = self
+                        .builder
+                        .build_extract_value(closure, 0, "closure_function")
+                        .unwrap()
+                        .into_pointer_value();
+                    let environment = self
+                        .builder
+                        .build_extract_value(closure, 1, "closure_environment")
+                        .unwrap();
+                    let mut closure_args = vec![environment.into()];
+                    closure_args.extend(compiled_args);
+                    self.builder
+                        .build_indirect_call(
+                            self.llvm_closure_fn_type(params, ret),
+                            pointer,
+                            &closure_args,
+                            "call",
+                        )
+                        .unwrap()
+                };
+
+                Ok(call
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap_or_else(|| self.context.i32_type().const_int(0, false).into()))
+            }
+
+            Expr::MethodCall {
+                object,
+                method,
+                args,
+            }
+            | Expr::OptionalMethodCall {
+                object,
+                method,
+                args,
+            } => self.emit_method_call(object, method, args),
+
+            Expr::If {
+                cond,
+                then_block,
+                else_block,
+            } => self.emit_if_expr(cond, then_block, else_block.as_deref()),
+
+            Expr::ArrowFn {
+                params,
+                ret_type,
+                body,
+                ..
+            } => self.emit_arrow_fn(params, ret_type, body),
+        }
+    }
+
+    pub(super) fn emit_expr_as(
+        &mut self,
+        expr: &Expr,
+        expected: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let resolved_expected = self.resolve_type(expected);
+        if &resolved_expected != expected {
+            return self.emit_expr_as(expr, &resolved_expected);
+        }
+        match (expr, expected) {
+            (Expr::ObjectLit(values), Type::Named(name)) => self.emit_object_literal(name, values),
+            (Expr::ArrayLit(values), Type::Array(element)) => {
+                self.emit_array_literal(values, element)
+            }
+            (Expr::IntLit(value), Type::I32) => Ok(self
+                .context
+                .i32_type()
+                .const_int(*value as u64, true)
+                .into()),
+            (Expr::IntLit(value), Type::I64) => Ok(self
+                .context
+                .i64_type()
+                .const_int(*value as u64, true)
+                .into()),
+            (Expr::FloatLit(value), Type::F32) => {
+                Ok(self.context.f32_type().const_float(*value).into())
+            }
+            (Expr::FloatLit(value), Type::F64) => {
+                Ok(self.context.f64_type().const_float(*value).into())
+            }
+            (_, Type::Ref(inner) | Type::MutRef(inner)) => self.emit_expr_as(expr, inner),
+            (_, Type::Optional(inner)) if !matches!(expr, Expr::Null) => {
+                self.emit_expr_as(expr, inner)
+            }
+            _ => {
+                let value = self.emit_expr(expr)?;
+                self.coerce_value(value, expected)
+            }
+        }
+    }
+
+    pub(super) fn coerce_value(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        expected: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        match expected {
+            Type::I32 | Type::I64 if value.is_int_value() => {
+                let value = value.into_int_value();
+                let target = match expected {
+                    Type::I32 => self.context.i32_type(),
+                    Type::I64 => self.context.i64_type(),
+                    _ => unreachable!(),
+                };
+                let source_bits = value.get_type().get_bit_width();
+                let target_bits = target.get_bit_width();
+                if source_bits < target_bits {
+                    Ok(self
+                        .builder
+                        .build_int_s_extend(value, target, "int_extend")
+                        .unwrap()
+                        .into())
+                } else if source_bits > target_bits {
+                    Ok(self
+                        .builder
+                        .build_int_truncate(value, target, "int_truncate")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(value.into())
+                }
+            }
+            Type::F32 | Type::F64 if value.is_float_value() => {
+                let value = value.into_float_value();
+                let target = match expected {
+                    Type::F32 => self.context.f32_type(),
+                    Type::F64 => self.context.f64_type(),
+                    _ => unreachable!(),
+                };
+                if value.get_type() == target {
+                    Ok(value.into())
+                } else if target == self.context.f64_type() {
+                    Ok(self
+                        .builder
+                        .build_float_ext(value, target, "float_extend")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_trunc(value, target, "float_truncate")
+                        .unwrap()
+                        .into())
+                }
+            }
+            Type::Optional(inner) | Type::Ref(inner) | Type::MutRef(inner) => {
+                self.coerce_value(value, inner)
+            }
+            _ => Ok(value),
+        }
+    }
+
+    pub(super) fn emit_template_literal(
+        &mut self,
+        parts: &[TemplatePart],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let mut format = String::new();
+        let mut values = Vec::new();
+
+        for part in parts {
+            match part {
+                TemplatePart::Text(text) => format.push_str(&text.replace('%', "%%")),
+                TemplatePart::Expr(expr) => {
+                    let mut value = self.emit_expr(expr)?;
+                    if value.is_pointer_value() {
+                        format.push_str("%s");
+                    } else if value.is_float_value() {
+                        format.push_str("%f");
+                        let float = value.into_float_value();
+                        if float.get_type() == self.context.f32_type() {
+                            value = self
+                                .builder
+                                .build_float_ext(float, self.context.f64_type(), "template_float")
+                                .unwrap()
+                                .into();
+                        }
+                    } else if value.is_int_value() {
+                        let integer = value.into_int_value();
+                        let bits = integer.get_type().get_bit_width();
+                        if bits == 64 {
+                            format.push_str("%lld");
+                        } else {
+                            format.push_str("%d");
+                            if bits < 32 {
+                                value = self
+                                    .builder
+                                    .build_int_z_extend(
+                                        integer,
+                                        self.context.i32_type(),
+                                        "template_int",
+                                    )
+                                    .unwrap()
+                                    .into();
+                            }
+                        }
+                    } else {
+                        return Err(
+                            "error: unsupported value in template interpolation".to_string()
+                        );
+                    }
+                    values.push(value);
+                }
+            }
+        }
+
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let snprintf = self.declare_snprintf();
+        let format_ptr = self
+            .builder
+            .build_global_string_ptr(&format, "template_format")
+            .unwrap();
+
+        let mut size_args: Vec<BasicMetadataValueEnum<'ctx>> = vec![
+            ptr_type.const_null().into(),
+            i64_type.const_zero().into(),
+            format_ptr.as_pointer_value().into(),
+        ];
+        size_args.extend(values.iter().copied().map(BasicMetadataValueEnum::from));
+        let length = self
+            .builder
+            .build_call(snprintf, &size_args, "template_length")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let allocation_size = self
+            .builder
+            .build_int_z_extend(length, i64_type, "template_size")
+            .unwrap();
+        let allocation_size = self
+            .builder
+            .build_int_add(
+                allocation_size,
+                i64_type.const_int(1, false),
+                "template_size_nul",
+            )
+            .unwrap();
+        let calloc = self.declare_libc_fn(
+            "calloc",
+            &[i64_type.into(), i64_type.into()],
+            Some(ptr_type.into()),
+        );
+        let buffer = self
+            .builder
+            .build_call(
+                calloc,
+                &[allocation_size.into(), i64_type.const_int(1, false).into()],
+                "template",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+
+        let mut write_args: Vec<BasicMetadataValueEnum<'ctx>> = vec![
+            buffer.into(),
+            allocation_size.into(),
+            format_ptr.as_pointer_value().into(),
+        ];
+        write_args.extend(values.iter().copied().map(BasicMetadataValueEnum::from));
+        self.builder.build_call(snprintf, &write_args, "").unwrap();
+        Ok(buffer.into())
+    }
+
+    pub(super) fn emit_arrow_fn(
+        &mut self,
+        params: &[Param],
+        ret_type: &Type,
+        body: &[Stmt],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let symbol = format!("__rsts_arrow_{}", self.arrow_fn_count);
+        self.arrow_fn_count += 1;
+
+        let param_types: Vec<_> = params.iter().map(|param| param.ty.clone()).collect();
+        let capture_names = closure_captures(params, body);
+        let captures = capture_names
+            .into_iter()
+            .filter_map(|name| self.load_var(&name).map(|(slot, ty)| (name, slot, ty)))
+            .collect::<Vec<_>>();
+        let environment_type = self.context.struct_type(
+            &captures
+                .iter()
+                .map(|(_, _, ty)| self.llvm_type(ty))
+                .collect::<Vec<_>>(),
+            false,
+        );
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let environment = if captures.is_empty() {
+            pointer.const_null()
+        } else {
+            let size = environment_type.size_of().unwrap();
+            let malloc = self.declare_libc_fn(
+                "malloc",
+                &[self.context.i64_type().into()],
+                Some(pointer.into()),
+            );
+            let environment = self
+                .builder
+                .build_call(malloc, &[size.into()], "closure_environment")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value();
+            for (index, (_, slot, ty)) in captures.iter().enumerate() {
+                let field = self
+                    .builder
+                    .build_struct_gep(environment_type, environment, index as u32, "capture")
+                    .unwrap();
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(ty), *slot, "capture_value")
+                    .unwrap();
+                self.builder.build_store(field, value).unwrap();
+            }
+            environment
+        };
+        let fn_type = self.llvm_closure_fn_type(&param_types, ret_type);
+        let fn_val = self.module.add_function(&symbol, fn_type, None);
+        let entry = self.context.append_basic_block(fn_val, "entry");
+
+        let outer_block = self.builder.get_insert_block();
+        let outer_vars = std::mem::replace(&mut self.vars, vec![HashMap::new()]);
+        self.return_types.push(ret_type.clone());
+        self.builder.position_at_end(entry);
+
+        let result: Result<(), String> = (|| {
+            let environment = fn_val.get_nth_param(0).unwrap().into_pointer_value();
+            for (index, (name, _, ty)) in captures.iter().enumerate() {
+                let field = self
+                    .builder
+                    .build_struct_gep(environment_type, environment, index as u32, name)
+                    .unwrap();
+                let slot = self.builder.build_alloca(self.llvm_type(ty), name).unwrap();
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(ty), field, name)
+                    .unwrap();
+                self.builder.build_store(slot, value).unwrap();
+                self.store_var(name, slot, ty.clone());
+            }
+            for (index, param) in params.iter().enumerate() {
+                let llvm_ty = self.llvm_type(&param.ty);
+                let alloca = self.builder.build_alloca(llvm_ty, &param.name).unwrap();
+                let value = fn_val.get_nth_param(index as u32 + 1).unwrap();
+                self.builder.build_store(alloca, value).unwrap();
+                self.store_var(&param.name, alloca, param.ty.clone());
+            }
+
+            for stmt in body {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(stmt, fn_val)?;
+            }
+
+            if !self.current_block_terminated() {
+                if matches!(ret_type, Type::Void) {
+                    self.builder.build_return(None).unwrap();
+                } else {
+                    self.builder.build_unreachable().unwrap();
+                }
+            }
+            Ok(())
+        })();
+
+        self.vars = outer_vars;
+        self.return_types.pop();
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        result?;
+
+        let closure_type = self
+            .llvm_type(&Type::Function {
+                params: param_types,
+                ret: Box::new(ret_type.clone()),
+            })
+            .into_struct_type();
+        let mut closure = closure_type.get_undef();
+        closure = self
+            .builder
+            .build_insert_value(
+                closure,
+                fn_val.as_global_value().as_pointer_value(),
+                0,
+                "closure_function",
+            )
+            .unwrap()
+            .into_struct_value();
+        closure = self
+            .builder
+            .build_insert_value(closure, environment, 1, "closure_environment")
+            .unwrap()
+            .into_struct_value();
+        Ok(closure.into())
+    }
+
+    pub(super) fn emit_expr_for_side_effects(
+        &mut self,
+        expr: &Expr,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        match expr {
+            Expr::If {
+                cond,
+                then_block,
+                else_block,
+            } => self.emit_if_stmt(cond, then_block, else_block.as_deref(), fn_val),
+            _ => {
+                self.emit_expr(expr)?;
+                Ok(())
+            }
+        }
+    }
+
+    // ── Binary operations ─────────────────────────────────────────────────────
+
+    pub(super) fn emit_binop(
+        &mut self,
+        op: &BinOp,
+        left: &Expr,
+        right: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let hint = self
+            .expr_type_hint(left)
+            .or_else(|| self.expr_type_hint(right));
+        let lv = if let Some(expected) = &hint {
+            self.emit_expr_as(left, expected)?
+        } else {
+            self.emit_expr(left)?
+        };
+        let rv = if let Some(expected) = &hint {
+            self.emit_expr_as(right, expected)?
+        } else {
+            self.emit_expr(right)?
+        };
+
+        match op {
+            BinOp::Add => {
+                if lv.is_pointer_value() && rv.is_pointer_value() {
+                    self.emit_string_concat(lv.into_pointer_value(), rv.into_pointer_value())
+                } else if lv.is_pointer_value() || rv.is_pointer_value() {
+                    Err("error: string concatenation requires two string operands".to_string())
+                } else if lv.is_int_value() && rv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_add(lv.into_int_value(), rv.into_int_value(), "add")
+                        .unwrap()
+                        .into())
+                } else if lv.is_float_value() && rv.is_float_value() {
+                    Ok(self
+                        .builder
+                        .build_float_add(lv.into_float_value(), rv.into_float_value(), "fadd")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `+` requires operands of the same type".to_string())
+                }
+            }
+            BinOp::Sub => {
+                if lv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_sub(lv.into_int_value(), rv.into_int_value(), "sub")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_sub(lv.into_float_value(), rv.into_float_value(), "fsub")
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Mul => {
+                if lv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_mul(lv.into_int_value(), rv.into_int_value(), "mul")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_mul(lv.into_float_value(), rv.into_float_value(), "fmul")
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Div => {
+                if lv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_signed_div(lv.into_int_value(), rv.into_int_value(), "div")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_div(lv.into_float_value(), rv.into_float_value(), "fdiv")
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Mod => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    if lv.into_int_value().get_type() != rv.into_int_value().get_type() {
+                        return Err(
+                            "error: `%` requires operands of the same numeric type".to_string()
+                        );
+                    }
+                    Ok(self
+                        .builder
+                        .build_int_signed_rem(lv.into_int_value(), rv.into_int_value(), "remainder")
+                        .unwrap()
+                        .into())
+                } else if lv.is_float_value() && rv.is_float_value() {
+                    if lv.into_float_value().get_type() != rv.into_float_value().get_type() {
+                        return Err(
+                            "error: `%` requires operands of the same numeric type".to_string()
+                        );
+                    }
+                    Ok(self
+                        .builder
+                        .build_float_rem(lv.into_float_value(), rv.into_float_value(), "fremainder")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `%` requires operands of the same numeric type".to_string())
+                }
+            }
+            BinOp::Pow => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    let left = lv.into_int_value();
+                    let right = rv.into_int_value();
+                    if left.get_type() != right.get_type() {
+                        return Err(
+                            "error: `**` requires operands of the same numeric type".to_string()
+                        );
+                    }
+                    let pow = self.declare_int_pow(left.get_type());
+                    Ok(self
+                        .builder
+                        .build_call(pow, &[left.into(), right.into()], "power")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                } else if lv.is_float_value() && rv.is_float_value() {
+                    let left = lv.into_float_value();
+                    let right = rv.into_float_value();
+                    if left.get_type() != right.get_type() {
+                        return Err(
+                            "error: `**` requires operands of the same numeric type".to_string()
+                        );
+                    }
+                    let pow = Intrinsic::find("llvm.pow")
+                        .and_then(|intrinsic| {
+                            intrinsic.get_declaration(&self.module, &[left.get_type().into()])
+                        })
+                        .ok_or("internal: LLVM `pow` intrinsic is unavailable")?;
+                    Ok(self
+                        .builder
+                        .build_call(pow, &[left.into(), right.into()], "power")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                } else {
+                    Err("error: `**` requires operands of the same numeric type".to_string())
+                }
+            }
+            BinOp::Eq => {
+                if lv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            lv.into_int_value(),
+                            rv.into_int_value(),
+                            "eq",
+                        )
+                        .unwrap()
+                        .into())
+                } else if lv.is_pointer_value() && rv.is_pointer_value() {
+                    if matches!(
+                        self.expr_type_hint(left)
+                            .as_ref()
+                            .map(transparent_codegen_type),
+                        Some(Type::Str)
+                    ) && matches!(
+                        self.expr_type_hint(right)
+                            .as_ref()
+                            .map(transparent_codegen_type),
+                        Some(Type::Str)
+                    ) {
+                        return self.emit_string_equality(
+                            lv.into_pointer_value(),
+                            rv.into_pointer_value(),
+                            true,
+                        );
+                    }
+                    let ptr = if matches!(right, Expr::Null) {
+                        lv.into_pointer_value()
+                    } else if matches!(left, Expr::Null) {
+                        rv.into_pointer_value()
+                    } else {
+                        return Err(
+                            "error: pointer equality is only supported against `null`".to_string()
+                        );
+                    };
+                    Ok(self.builder.build_is_null(ptr, "is_null").unwrap().into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_compare(
+                            inkwell::FloatPredicate::OEQ,
+                            lv.into_float_value(),
+                            rv.into_float_value(),
+                            "feq",
+                        )
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Neq => {
+                if lv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::NE,
+                            lv.into_int_value(),
+                            rv.into_int_value(),
+                            "neq",
+                        )
+                        .unwrap()
+                        .into())
+                } else if lv.is_pointer_value() && rv.is_pointer_value() {
+                    if matches!(
+                        self.expr_type_hint(left)
+                            .as_ref()
+                            .map(transparent_codegen_type),
+                        Some(Type::Str)
+                    ) && matches!(
+                        self.expr_type_hint(right)
+                            .as_ref()
+                            .map(transparent_codegen_type),
+                        Some(Type::Str)
+                    ) {
+                        return self.emit_string_equality(
+                            lv.into_pointer_value(),
+                            rv.into_pointer_value(),
+                            false,
+                        );
+                    }
+                    let ptr = if matches!(right, Expr::Null) {
+                        lv.into_pointer_value()
+                    } else if matches!(left, Expr::Null) {
+                        rv.into_pointer_value()
+                    } else {
+                        return Err("error: pointer inequality is only supported against `null`"
+                            .to_string());
+                    };
+                    Ok(self
+                        .builder
+                        .build_is_not_null(ptr, "is_not_null")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_compare(
+                            inkwell::FloatPredicate::ONE,
+                            lv.into_float_value(),
+                            rv.into_float_value(),
+                            "fneq",
+                        )
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Gt => self.emit_comparison(
+                lv,
+                rv,
+                IntPredicate::SGT,
+                inkwell::FloatPredicate::OGT,
+                "gt",
+            ),
+            BinOp::Lt => self.emit_comparison(
+                lv,
+                rv,
+                IntPredicate::SLT,
+                inkwell::FloatPredicate::OLT,
+                "lt",
+            ),
+            BinOp::Gte => self.emit_comparison(
+                lv,
+                rv,
+                IntPredicate::SGE,
+                inkwell::FloatPredicate::OGE,
+                "gte",
+            ),
+            BinOp::Lte => self.emit_comparison(
+                lv,
+                rv,
+                IntPredicate::SLE,
+                inkwell::FloatPredicate::OLE,
+                "lte",
+            ),
+            BinOp::And => Ok(self
+                .builder
+                .build_and(lv.into_int_value(), rv.into_int_value(), "and")
+                .unwrap()
+                .into()),
+            BinOp::Or => Ok(self
+                .builder
+                .build_or(lv.into_int_value(), rv.into_int_value(), "or")
+                .unwrap()
+                .into()),
+            BinOp::NullCoalesce => {
+                // If lv is not null, return lv, else return rv.
+                // For v1, both sides are pointers (optional strings).
+                let lv_ptr = lv.into_pointer_value();
+                let is_null = self.builder.build_is_null(lv_ptr, "is_null").unwrap();
+                let result = self
+                    .builder
+                    .build_select(is_null, rv, lv, "coalesce")
+                    .unwrap();
+                Ok(result)
+            }
+        }
+    }
+
+    pub(super) fn emit_comparison(
+        &self,
+        left: BasicValueEnum<'ctx>,
+        right: BasicValueEnum<'ctx>,
+        int_predicate: IntPredicate,
+        float_predicate: inkwell::FloatPredicate,
+        name: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if left.is_int_value() && right.is_int_value() {
+            Ok(self
+                .builder
+                .build_int_compare(
+                    int_predicate,
+                    left.into_int_value(),
+                    right.into_int_value(),
+                    name,
+                )
+                .unwrap()
+                .into())
+        } else if left.is_float_value() && right.is_float_value() {
+            Ok(self
+                .builder
+                .build_float_compare(
+                    float_predicate,
+                    left.into_float_value(),
+                    right.into_float_value(),
+                    name,
+                )
+                .unwrap()
+                .into())
+        } else {
+            Err("error: comparison requires matching numeric operands".to_string())
+        }
+    }
+
+    pub(super) fn emit_string_equality(
+        &self,
+        left: PointerValue<'ctx>,
+        right: PointerValue<'ctx>,
+        equal: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let strcmp = self.declare_libc_fn(
+            "strcmp",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let result = self
+            .builder
+            .build_call(strcmp, &[left.into(), right.into()], "string_compare")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        Ok(self
+            .builder
+            .build_int_compare(
+                if equal {
+                    IntPredicate::EQ
+                } else {
+                    IntPredicate::NE
+                },
+                result,
+                self.context.i32_type().const_zero(),
+                "string_equal",
+            )
+            .unwrap()
+            .into())
+    }
+
+    pub(super) fn expr_type_hint(&self, expr: &Expr) -> Option<Type> {
+        match expr {
+            Expr::ObjectLit(_) => None,
+            Expr::ArrayLit(values) => self
+                .infer_array_literal_type(values)
+                .map(|element| Type::Array(Box::new(element))),
+            Expr::FieldAccess { object, field } => {
+                let object_type = self.expr_type_hint(object)?;
+                if matches!(transparent_codegen_type(&object_type), Type::Array(_))
+                    && matches!(field.as_str(), "length" | "capacity")
+                {
+                    return Some(Type::I64);
+                }
+                let Type::Named(name) = transparent_codegen_type(&object_type) else {
+                    return None;
+                };
+                self.interfaces
+                    .get(name)?
+                    .iter()
+                    .find(|candidate| candidate.name == *field)
+                    .map(|field| field.ty.clone())
+            }
+            Expr::IndexAccess { object, .. } => {
+                let object_type = self.expr_type_hint(object)?;
+                match transparent_codegen_type(&object_type) {
+                    Type::Array(element) => Some((**element).clone()),
+                    _ => None,
+                }
+            }
+            Expr::Ident(name) | Expr::Borrow { name, .. } => self.load_var(name).map(|(_, ty)| ty),
+            Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
+            Expr::BoolLit(_) | Expr::Not(_) => Some(Type::Bool),
+            Expr::FnCall { callee, .. } => self
+                .fn_signatures
+                .get(callee)
+                .map(|(_, ret)| ret.clone())
+                .or_else(|| {
+                    self.load_var(callee).and_then(|(_, ty)| match ty {
+                        Type::Function { ret, .. } => Some(*ret),
+                        _ => None,
+                    })
+                }),
+            Expr::BinOp { left, right, .. } => self
+                .expr_type_hint(left)
+                .or_else(|| self.expr_type_hint(right)),
+            Expr::Unwrap(inner) => self.expr_type_hint(inner).map(|ty| match ty {
+                Type::Optional(inner) => *inner,
+                other => other,
+            }),
+            Expr::IntLit(_)
+            | Expr::FloatLit(_)
+            | Expr::Null
+            | Expr::MethodCall { .. }
+            | Expr::OptionalMethodCall { .. }
+            | Expr::ArrowFn { .. }
+            | Expr::If { .. } => None,
+        }
+    }
+
+    pub(super) fn emit_string_concat(
+        &self,
+        left: PointerValue<'ctx>,
+        right: PointerValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let strlen = self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
+        let left_length = self
+            .builder
+            .build_call(strlen, &[left.into()], "left_length")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let right_length = self
+            .builder
+            .build_call(strlen, &[right.into()], "right_length")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let content_size = self
+            .builder
+            .build_int_add(left_length, right_length, "concat_length")
+            .unwrap();
+        let allocation_size = self
+            .builder
+            .build_int_add(content_size, i64_type.const_int(1, false), "concat_size")
+            .unwrap();
+        let calloc = self.declare_libc_fn(
+            "calloc",
+            &[i64_type.into(), i64_type.into()],
+            Some(ptr_type.into()),
+        );
+        let buffer = self
+            .builder
+            .build_call(
+                calloc,
+                &[allocation_size.into(), i64_type.const_int(1, false).into()],
+                "concat",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let strcpy = self.declare_libc_fn(
+            "strcpy",
+            &[ptr_type.into(), ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        let strcat = self.declare_libc_fn(
+            "strcat",
+            &[ptr_type.into(), ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        self.builder
+            .build_call(strcpy, &[buffer.into(), left.into()], "")
+            .unwrap();
+        self.builder
+            .build_call(strcat, &[buffer.into(), right.into()], "")
+            .unwrap();
+        Ok(buffer.into())
+    }
+
+    pub(super) fn declare_int_pow(&mut self, int_type: IntType<'ctx>) -> FunctionValue<'ctx> {
+        let name = format!("__rsts_pow_i{}", int_type.get_bit_width());
+        if let Some(function) = self.module.get_function(&name) {
+            return function;
+        }
+
+        let outer_block = self.builder.get_insert_block();
+        let function_type = int_type.fn_type(&[int_type.into(), int_type.into()], false);
+        let function = self.module.add_function(&name, function_type, None);
+        let entry = self.context.append_basic_block(function, "entry");
+        let invalid = self
+            .context
+            .append_basic_block(function, "invalid_exponent");
+        let init = self.context.append_basic_block(function, "init");
+        let condition = self.context.append_basic_block(function, "condition");
+        let body = self.context.append_basic_block(function, "body");
+        let done = self.context.append_basic_block(function, "done");
+        let zero = int_type.const_zero();
+        let one = int_type.const_int(1, false);
+        let base = function.get_nth_param(0).unwrap().into_int_value();
+        let exponent = function.get_nth_param(1).unwrap().into_int_value();
+
+        self.builder.position_at_end(entry);
+        let is_negative = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, exponent, zero, "is_negative")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(is_negative, invalid, init)
+            .unwrap();
+
+        self.builder.position_at_end(invalid);
+        let message = self
+            .builder
+            .build_global_string_ptr("error: integer exponent must be non-negative", "pow_error")
+            .unwrap();
+        let puts = self.declare_puts();
+        self.builder
+            .build_call(puts, &[message.as_pointer_value().into()], "")
+            .unwrap();
+        let exit = self.declare_libc_fn("exit", &[self.context.i32_type().into()], None);
+        self.builder
+            .build_call(
+                exit,
+                &[self.context.i32_type().const_int(1, false).into()],
+                "",
+            )
+            .unwrap();
+        self.builder.build_unreachable().unwrap();
+
+        self.builder.position_at_end(init);
+        let result_slot = self.builder.build_alloca(int_type, "result").unwrap();
+        let base_slot = self.builder.build_alloca(int_type, "base").unwrap();
+        let exponent_slot = self.builder.build_alloca(int_type, "exponent").unwrap();
+        self.builder.build_store(result_slot, one).unwrap();
+        self.builder.build_store(base_slot, base).unwrap();
+        self.builder.build_store(exponent_slot, exponent).unwrap();
+        self.builder.build_unconditional_branch(condition).unwrap();
+
+        self.builder.position_at_end(condition);
+        let current_exponent = self
+            .builder
+            .build_load(int_type, exponent_slot, "current_exponent")
+            .unwrap()
+            .into_int_value();
+        let has_more = self
+            .builder
+            .build_int_compare(IntPredicate::SGT, current_exponent, zero, "has_more")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(has_more, body, done)
+            .unwrap();
+
+        self.builder.position_at_end(body);
+        let current_result = self
+            .builder
+            .build_load(int_type, result_slot, "current_result")
+            .unwrap()
+            .into_int_value();
+        let current_base = self
+            .builder
+            .build_load(int_type, base_slot, "current_base")
+            .unwrap()
+            .into_int_value();
+        let odd_bit = self
+            .builder
+            .build_and(current_exponent, one, "odd_bit")
+            .unwrap();
+        let is_odd = self
+            .builder
+            .build_int_compare(IntPredicate::NE, odd_bit, zero, "is_odd")
+            .unwrap();
+        let multiplied = self
+            .builder
+            .build_int_mul(current_result, current_base, "multiplied")
+            .unwrap();
+        let next_result = self
+            .builder
+            .build_select(is_odd, multiplied, current_result, "next_result")
+            .unwrap();
+        let next_base = self
+            .builder
+            .build_int_mul(current_base, current_base, "next_base")
+            .unwrap();
+        let next_exponent = self
+            .builder
+            .build_right_shift(current_exponent, one, false, "next_exponent")
+            .unwrap();
+        self.builder.build_store(result_slot, next_result).unwrap();
+        self.builder.build_store(base_slot, next_base).unwrap();
+        self.builder
+            .build_store(exponent_slot, next_exponent)
+            .unwrap();
+        self.builder.build_unconditional_branch(condition).unwrap();
+
+        self.builder.position_at_end(done);
+        let result = self
+            .builder
+            .build_load(int_type, result_slot, "power_result")
+            .unwrap();
+        self.builder.build_return(Some(&result)).unwrap();
+
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        function
+    }
+}
