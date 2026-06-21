@@ -1221,6 +1221,19 @@ mod tests {
     }
 
     #[test]
+    fn positions_mutating_array_method_errors_at_the_receiver() {
+        let source = r#"const words: string[] = ["rsts"]; words.push("test");"#;
+        let analysis = analyze(source);
+        let diagnostic = analysis
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "E0384")
+            .unwrap();
+        assert_eq!(&source[diagnostic.range.clone()], "words");
+        assert!(diagnostic.range.start > source.find(';').unwrap());
+    }
+
+    #[test]
     fn resolves_shadowed_names_to_their_lexical_scope() {
         let source = r#"
             const main = (): void => {

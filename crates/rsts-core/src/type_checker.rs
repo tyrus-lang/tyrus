@@ -840,14 +840,18 @@ impl TypeChecker {
                     Some(method),
                 );
             }
-            if mutates
-                && matches!(object, Expr::Ident(name) if self.lookup(name).is_some_and(|symbol| !symbol.mutable))
-            {
-                self.error(
-                    "E0384",
-                    format!("cannot call mutating method `{method}` on an immutable array"),
-                    Some(method),
-                );
+            if mutates {
+                if let Expr::Ident(name) = object {
+                    if self.lookup(name).is_some_and(|symbol| !symbol.mutable) {
+                        self.error(
+                            "E0384",
+                            format!(
+                                "cannot call mutating method `{method}` on immutable array `{name}`"
+                            ),
+                            Some(name),
+                        );
+                    }
+                }
             }
             for (index, arg) in args.iter().enumerate() {
                 let actual = self.check_expr(arg);
