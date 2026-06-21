@@ -757,6 +757,20 @@ impl TypeChecker {
                 self.require_bool(&actual, "operand of `!`");
                 ValueType::Known(Type::Bool)
             }
+            Expr::Neg(inner) => {
+                let actual = self.check_expr(inner);
+                if !is_numeric(&actual) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "operand of unary `-` must be a number, found `{}`",
+                            actual.display()
+                        ),
+                        expression_subject(inner),
+                    );
+                }
+                actual
+            }
             Expr::BinOp { op, left, right } => self.check_binary(op, left, right),
             Expr::FnCall {
                 callee,

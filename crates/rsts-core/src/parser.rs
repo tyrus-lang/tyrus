@@ -646,6 +646,17 @@ impl Parser {
             return Ok(Expr::Not(Box::new(expr)));
         }
 
+        if matches!(self.peek(), Some(Token::Minus)) {
+            self.advance();
+            let expr = self.parse_unary()?;
+            return Ok(Expr::Neg(Box::new(expr)));
+        }
+
+        if matches!(self.peek(), Some(Token::Plus)) {
+            self.advance();
+            return self.parse_unary();
+        }
+
         // &mut name  or  &name
         if matches!(self.peek(), Some(Token::Ampersand)) {
             self.advance();

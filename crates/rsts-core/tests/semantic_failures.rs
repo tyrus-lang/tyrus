@@ -116,6 +116,7 @@ fn rejects_semantically_invalid_programs() {
         ("const name: string = \"rsts\"; const len: string = name.length;", "E0308"),
         ("const name: string = \"rsts\"; name.charAt(0, 1);", "E0061"),
         ("const name: string = \"rsts\"; name.indexOf();", "E0061"),
+        ("const name: string = \"rsts\"; const neg: string = -name;", "E0308"),
     ];
 
     for (source, expected) in cases {

@@ -100,6 +100,31 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(result.into())
             }
 
+            Expr::Neg(inner) => {
+                let val = self.emit_expr(inner)?;
+                if val.is_int_value() {
+                    let int_val = val.into_int_value();
+                    let ty = int_val.get_type();
+                    let zero = ty.const_int(0, false);
+                    Ok(self
+                        .builder
+                        .build_int_sub(zero, int_val, "neg")
+                        .unwrap()
+                        .into())
+                } else if val.is_float_value() {
+                    let float_val = val.into_float_value();
+                    let ty = float_val.get_type();
+                    let neg_zero = ty.const_float(-0.0);
+                    Ok(self
+                        .builder
+                        .build_float_sub(neg_zero, float_val, "neg")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("unary `-` requires a numeric value".to_string())
+                }
+            }
+
             Expr::Borrow { name, .. } => {
                 // A borrow compiles to a pointer load — same as an Ident load
                 // The distinction matters only to the borrow checker.
@@ -1441,6 +1466,7 @@ impl<'ctx> Codegen<'ctx> {
             | Expr::Null
             | Expr::ArrowFn { .. }
             | Expr::If { .. } => None,
+            Expr::Neg(inner) => self.expr_type_hint(inner),
         }
     }
 

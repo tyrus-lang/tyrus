@@ -285,6 +285,19 @@ fn accepts_else_if_chaining() {
 }
 
 #[test]
+fn accepts_unary_minus() {
+    assert_well_typed(
+        r#"
+            const neg: i32 = -1;
+            const negFloat: f64 = -2.5;
+            const value: i64 = 42;
+            const result: i64 = -value;
+            const combined: i64 = -value + 10;
+        "#,
+    );
+}
+
+#[test]
 fn accepts_string_length_on_literal() {
     assert_well_typed(
         r#"

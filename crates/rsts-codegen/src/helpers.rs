@@ -33,7 +33,7 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                 expression(left, names);
                 expression(right, names);
             }
-            Expr::Not(value) | Expr::Unwrap(value) => expression(value, names),
+            Expr::Not(value) | Expr::Neg(value) | Expr::Unwrap(value) => expression(value, names),
             Expr::TemplateLit(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(value) = part {

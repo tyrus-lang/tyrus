@@ -419,7 +419,7 @@ impl BorrowChecker {
                 self.check_expr_read(right);
             }
 
-            Expr::Not(inner) => self.check_expr_read(inner),
+            Expr::Not(inner) | Expr::Neg(inner) => self.check_expr_read(inner),
 
             Expr::TemplateLit(parts) => {
                 for part in parts {

@@ -593,3 +593,27 @@ fn emits_else_if_chain() {
     );
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn emits_unary_minus() {
+    let source = r#"
+        const main = (): void => {
+            const val: i64 = 42;
+            const result: i64 = -val;
+            console.log(result);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-unary-minus-{}", std::process::id()));
+    compile(&program, "unary_minus", output.to_str().unwrap()).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("sub i64 0"),
+        "expected i64 negation via `sub i64 0, %val`"
+    );
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}

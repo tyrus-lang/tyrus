@@ -162,6 +162,9 @@ pub enum Expr {
     // Unary: !expr
     Not(Box<Expr>),
 
+    // Unary: -expr
+    Neg(Box<Expr>),
+
     // Borrow: &name  or  &mut name
     Borrow {
         mutable: bool,

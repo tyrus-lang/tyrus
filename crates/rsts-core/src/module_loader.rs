@@ -437,7 +437,7 @@ impl Renamer {
                 self.rename_expr(left);
                 self.rename_expr(right);
             }
-            Expr::Not(inner) | Expr::Unwrap(inner) => self.rename_expr(inner),
+            Expr::Not(inner) | Expr::Neg(inner) | Expr::Unwrap(inner) => self.rename_expr(inner),
             Expr::TemplateLit(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(expr) = part {
