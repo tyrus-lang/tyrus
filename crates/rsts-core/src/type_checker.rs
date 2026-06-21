@@ -509,7 +509,7 @@ impl TypeChecker {
             Expr::FieldAccess { object, field } => {
                 let object_ty = self.check_expr(object);
                 if matches!(transparent_value_type(&object_ty), Some(Type::Array(_)))
-                    && field == "length"
+                    && matches!(field.as_str(), "length" | "capacity")
                 {
                     return ValueType::Known(Type::I64);
                 }
@@ -796,6 +796,86 @@ impl TypeChecker {
         }
 
         let object_ty = self.check_expr(object);
+        if let ValueType::Known(Type::Array(element)) = &object_ty {
+            let element = element.as_ref();
+            let (minimum, maximum, return_type, mutates) = match method {
+                "push" | "unshift" => (0, usize::MAX, Type::I64, true),
+                "reverse" => (0, 0, Type::Array(Box::new(element.clone())), true),
+                "includes" => (1, 1, Type::Bool, false),
+                "indexOf" | "lastIndexOf" => (1, 1, Type::I64, false),
+                "slice" => (0, 2, Type::Array(Box::new(element.clone())), false),
+                "concat" => (1, 1, Type::Array(Box::new(element.clone())), false),
+                "fill" => (1, 3, Type::Array(Box::new(element.clone())), true),
+                "copyWithin" => (2, 3, Type::Array(Box::new(element.clone())), true),
+                "toReversed" => (0, 0, Type::Array(Box::new(element.clone())), false),
+                "with" => (2, 2, Type::Array(Box::new(element.clone())), false),
+                "join" if matches!(element, Type::Str) => (0, 1, Type::Str, false),
+                "join" => {
+                    self.error(
+                        "E0277",
+                        "`join` currently requires a `string[]` receiver".to_string(),
+                        Some(method),
+                    );
+                    (0, 1, Type::Str, false)
+                }
+                _ => {
+                    self.error(
+                        "E0599",
+                        format!(
+                            "no method named `{method}` for type `{object_ty_display}`",
+                            object_ty_display = object_ty.display()
+                        ),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return ValueType::Error;
+                }
+            };
+            if args.len() < minimum || args.len() > maximum {
+                self.error(
+                    "E0061",
+                    format!("method `{method}` expects {minimum} to {maximum} argument(s), but {} were provided", args.len()),
+                    Some(method),
+                );
+            }
+            if mutates
+                && matches!(object, Expr::Ident(name) if self.lookup(name).is_some_and(|symbol| !symbol.mutable))
+            {
+                self.error(
+                    "E0384",
+                    format!("cannot call mutating method `{method}` on an immutable array"),
+                    Some(method),
+                );
+            }
+            for (index, arg) in args.iter().enumerate() {
+                let actual = self.check_expr(arg);
+                let expected = match method {
+                    "push" | "unshift" => Some(element.clone()),
+                    "includes" | "indexOf" | "lastIndexOf" | "fill" => {
+                        (index == 0).then(|| element.clone())
+                    }
+                    "concat" => None,
+                    "with" => (index == 1).then(|| element.clone()),
+                    "join" => Some(Type::Str),
+                    _ => None,
+                };
+                if method == "concat" {
+                    self.require_assignable(
+                        &Type::Array(Box::new(element.clone())),
+                        &actual,
+                        method,
+                        "E0308",
+                    );
+                } else if let Some(expected) = expected {
+                    self.require_assignable(&expected, &actual, method, "E0308");
+                } else {
+                    self.require_assignable(&Type::I64, &actual, method, "E0308");
+                }
+            }
+            return ValueType::Known(return_type);
+        }
         if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpRouter") {
             let handler = Type::Function {
                 params: vec![Type::Ref(Box::new(Type::Named("HttpRequest".to_string())))],

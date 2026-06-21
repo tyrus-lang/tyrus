@@ -771,11 +771,19 @@ impl<'ctx> Codegen<'ctx> {
                     format!("error: cannot infer object type for field `{field}`")
                 })?;
                 if let Type::Array(_) = transparent_codegen_type(&object_type) {
-                    if field == "length" {
+                    if matches!(field.as_str(), "length" | "capacity") {
                         let array = self.emit_expr(object)?.into_struct_value();
                         return self
                             .builder
-                            .build_extract_value(array, 1, "array_length")
+                            .build_extract_value(
+                                array,
+                                if field == "length" { 1 } else { 2 },
+                                if field == "length" {
+                                    "array_length"
+                                } else {
+                                    "array_capacity"
+                                },
+                            )
                             .map_err(|error| error.to_string());
                     }
                 }
@@ -1819,7 +1827,7 @@ impl<'ctx> Codegen<'ctx> {
             Expr::FieldAccess { object, field } => {
                 let object_type = self.expr_type_hint(object)?;
                 if matches!(transparent_codegen_type(&object_type), Type::Array(_))
-                    && field == "length"
+                    && matches!(field.as_str(), "length" | "capacity")
                 {
                     return Some(Type::I64);
                 }
@@ -2083,12 +2091,407 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        if matches!(self.expr_type_hint(object), Some(Type::Array(_))) {
+            return self.emit_array_method(object, method, args);
+        }
+
         if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpRouter")
         {
             return self.emit_http_router_method(object, method, args);
         }
 
         Err(format!("error: unknown method call `{object:?}.{method}`"))
+    }
+
+    fn emit_array_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let array_type = self
+            .expr_type_hint(object)
+            .ok_or_else(|| "error: cannot infer array receiver type".to_string())?;
+        let Type::Array(element) = transparent_codegen_type(&array_type) else {
+            unreachable!()
+        };
+        let element = element.as_ref();
+        let llvm_array_type = self.llvm_type(&array_type);
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let i32_type = self.context.i32_type();
+        let array_slot = if let Expr::Ident(name) = object {
+            self.load_var(name)
+                .map(|(slot, _)| slot)
+                .ok_or_else(|| format!("internal: array `{name}` was not found"))?
+        } else {
+            let value = self.emit_expr(object)?;
+            let slot = self
+                .builder
+                .build_alloca(llvm_array_type, "array_receiver")
+                .unwrap();
+            self.builder.build_store(slot, value).unwrap();
+            slot
+        };
+        let element_size = self
+            .llvm_type(element)
+            .size_of()
+            .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
+
+        let value_pointer = |this: &mut Self, value: &Expr| -> Result<PointerValue<'ctx>, String> {
+            let slot = this
+                .builder
+                .build_alloca(this.llvm_type(element), "array_method_value")
+                .unwrap();
+            let value = this.emit_expr_as(value, element)?;
+            this.builder.build_store(slot, value).unwrap();
+            Ok(slot)
+        };
+
+        match method {
+            "push" | "unshift" => {
+                let symbol = format!("rsts_array_{method}");
+                let function = self.declare_libc_fn(
+                    &symbol,
+                    &[pointer.into(), pointer.into(), i64_type.into()],
+                    Some(i64_type.into()),
+                );
+                let mut result = self.array_length_from_slot(array_slot, llvm_array_type);
+                let values: Box<dyn Iterator<Item = &Expr>> = if method == "unshift" {
+                    Box::new(args.iter().rev())
+                } else {
+                    Box::new(args.iter())
+                };
+                for value in values {
+                    let value = value_pointer(self, value)?;
+                    result = self
+                        .builder
+                        .build_call(
+                            function,
+                            &[array_slot.into(), value.into(), element_size.into()],
+                            "array_length",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap()
+                        .into_int_value();
+                }
+                Ok(result.into())
+            }
+            "includes" | "indexOf" | "lastIndexOf" => {
+                let value = value_pointer(self, &args[0])?;
+                let function = self.declare_libc_fn(
+                    "rsts_array_index_of",
+                    &[
+                        pointer.into(),
+                        pointer.into(),
+                        i64_type.into(),
+                        i32_type.into(),
+                        self.context.bool_type().into(),
+                    ],
+                    Some(i64_type.into()),
+                );
+                let index = self
+                    .builder
+                    .build_call(
+                        function,
+                        &[
+                            array_slot.into(),
+                            value.into(),
+                            element_size.into(),
+                            i32_type
+                                .const_int(matches!(element, Type::Str) as u64, false)
+                                .into(),
+                            self.context
+                                .bool_type()
+                                .const_int((method == "lastIndexOf") as u64, false)
+                                .into(),
+                        ],
+                        "array_index_of",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                if method == "includes" {
+                    Ok(self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::NE,
+                            index,
+                            i64_type.const_int(u64::MAX, true),
+                            "array_includes",
+                        )
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(index.into())
+                }
+            }
+            "reverse" | "fill" | "copyWithin" => {
+                let symbol = format!(
+                    "rsts_array_{}",
+                    if method == "copyWithin" {
+                        "copy_within"
+                    } else {
+                        method
+                    }
+                );
+                let result = if method == "reverse" {
+                    let function = self.declare_libc_fn(
+                        &symbol,
+                        &[pointer.into(), i64_type.into()],
+                        Some(i32_type.into()),
+                    );
+                    self.builder.build_call(
+                        function,
+                        &[array_slot.into(), element_size.into()],
+                        "array_mutation",
+                    )
+                } else if method == "fill" {
+                    let value = value_pointer(self, &args[0])?;
+                    let length = self.array_length_from_slot(array_slot, llvm_array_type);
+                    let start = if args.len() > 1 {
+                        self.emit_expr_as(&args[1], &Type::I64)?.into_int_value()
+                    } else {
+                        i64_type.const_zero()
+                    };
+                    let end = if args.len() > 2 {
+                        self.emit_expr_as(&args[2], &Type::I64)?.into_int_value()
+                    } else {
+                        length
+                    };
+                    let function = self.declare_libc_fn(
+                        &symbol,
+                        &[
+                            pointer.into(),
+                            pointer.into(),
+                            i64_type.into(),
+                            i64_type.into(),
+                            i64_type.into(),
+                        ],
+                        Some(i32_type.into()),
+                    );
+                    self.builder.build_call(
+                        function,
+                        &[
+                            array_slot.into(),
+                            value.into(),
+                            start.into(),
+                            end.into(),
+                            element_size.into(),
+                        ],
+                        "array_mutation",
+                    )
+                } else {
+                    let length = self.array_length_from_slot(array_slot, llvm_array_type);
+                    let target = self.emit_expr_as(&args[0], &Type::I64)?.into_int_value();
+                    let start = self.emit_expr_as(&args[1], &Type::I64)?.into_int_value();
+                    let end = if args.len() > 2 {
+                        self.emit_expr_as(&args[2], &Type::I64)?.into_int_value()
+                    } else {
+                        length
+                    };
+                    let function = self.declare_libc_fn(
+                        &symbol,
+                        &[
+                            pointer.into(),
+                            i64_type.into(),
+                            i64_type.into(),
+                            i64_type.into(),
+                            i64_type.into(),
+                        ],
+                        Some(i32_type.into()),
+                    );
+                    self.builder.build_call(
+                        function,
+                        &[
+                            array_slot.into(),
+                            target.into(),
+                            start.into(),
+                            end.into(),
+                            element_size.into(),
+                        ],
+                        "array_mutation",
+                    )
+                };
+                let result = result
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                self.emit_abort_if_negative(result, method, "array.method")?;
+                self.builder
+                    .build_load(llvm_array_type, array_slot, "array_result")
+                    .map_err(|error| error.to_string())
+            }
+            "slice" | "concat" | "toReversed" | "with" => {
+                let output = self
+                    .builder
+                    .build_alloca(llvm_array_type, "array_output")
+                    .unwrap();
+                let result = if method == "concat" {
+                    let right_value = self.emit_expr_as(&args[0], &array_type)?;
+                    let right = self
+                        .builder
+                        .build_alloca(llvm_array_type, "array_concat_right")
+                        .unwrap();
+                    self.builder.build_store(right, right_value).unwrap();
+                    let function = self.declare_libc_fn(
+                        "rsts_array_concat",
+                        &[
+                            pointer.into(),
+                            pointer.into(),
+                            i64_type.into(),
+                            pointer.into(),
+                        ],
+                        Some(i32_type.into()),
+                    );
+                    self.builder.build_call(
+                        function,
+                        &[
+                            array_slot.into(),
+                            right.into(),
+                            element_size.into(),
+                            output.into(),
+                        ],
+                        "array_copy",
+                    )
+                } else if method == "with" {
+                    let index = self.emit_expr_as(&args[0], &Type::I64)?.into_int_value();
+                    let value = value_pointer(self, &args[1])?;
+                    let function = self.declare_libc_fn(
+                        "rsts_array_with",
+                        &[
+                            pointer.into(),
+                            i64_type.into(),
+                            pointer.into(),
+                            i64_type.into(),
+                            pointer.into(),
+                        ],
+                        Some(i32_type.into()),
+                    );
+                    self.builder.build_call(
+                        function,
+                        &[
+                            array_slot.into(),
+                            index.into(),
+                            value.into(),
+                            element_size.into(),
+                            output.into(),
+                        ],
+                        "array_copy",
+                    )
+                } else {
+                    let length = self.array_length_from_slot(array_slot, llvm_array_type);
+                    let start = if method == "toReversed" || args.is_empty() {
+                        i64_type.const_zero()
+                    } else {
+                        self.emit_expr_as(&args[0], &Type::I64)?.into_int_value()
+                    };
+                    let end = if method == "toReversed" || args.len() < 2 {
+                        length
+                    } else {
+                        self.emit_expr_as(&args[1], &Type::I64)?.into_int_value()
+                    };
+                    let function = self.declare_libc_fn(
+                        "rsts_array_slice",
+                        &[
+                            pointer.into(),
+                            i64_type.into(),
+                            i64_type.into(),
+                            i64_type.into(),
+                            pointer.into(),
+                        ],
+                        Some(i32_type.into()),
+                    );
+                    self.builder.build_call(
+                        function,
+                        &[
+                            array_slot.into(),
+                            start.into(),
+                            end.into(),
+                            element_size.into(),
+                            output.into(),
+                        ],
+                        "array_copy",
+                    )
+                };
+                let result = result
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                self.emit_abort_if_negative(result, method, "array.method")?;
+                if method == "toReversed" {
+                    let reverse = self.declare_libc_fn(
+                        "rsts_array_reverse",
+                        &[pointer.into(), i64_type.into()],
+                        Some(i32_type.into()),
+                    );
+                    self.builder
+                        .build_call(
+                            reverse,
+                            &[output.into(), element_size.into()],
+                            "array_reverse",
+                        )
+                        .unwrap();
+                }
+                self.builder
+                    .build_load(llvm_array_type, output, "array_result")
+                    .map_err(|error| error.to_string())
+            }
+            "join" => {
+                let separator = if args.is_empty() {
+                    self.builder
+                        .build_global_string_ptr(",", "array_join_separator")
+                        .unwrap()
+                        .as_pointer_value()
+                } else {
+                    self.emit_expr_as(&args[0], &Type::Str)?
+                        .into_pointer_value()
+                };
+                let function = self.declare_libc_fn(
+                    "rsts_array_join",
+                    &[pointer.into(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                Ok(self
+                    .builder
+                    .build_call(
+                        function,
+                        &[array_slot.into(), separator.into()],
+                        "array_join",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap())
+            }
+            _ => Err(format!("error: unsupported array method `{method}`")),
+        }
+    }
+
+    fn array_length_from_slot(
+        &self,
+        slot: PointerValue<'ctx>,
+        array_type: BasicTypeEnum<'ctx>,
+    ) -> IntValue<'ctx> {
+        self.builder
+            .build_extract_value(
+                self.builder
+                    .build_load(array_type, slot, "array")
+                    .unwrap()
+                    .into_struct_value(),
+                1,
+                "array_length",
+            )
+            .unwrap()
+            .into_int_value()
     }
 
     fn emit_http_router_new(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
@@ -3564,6 +3967,52 @@ mod tests {
         assert!(ir.contains("@rsts_http_router_options"));
         assert!(ir.contains("@rsts_http_router_listen"));
         assert!(ir.contains("@__rsts_http_callback_handler"));
+        std::fs::remove_file(ir_path).unwrap();
+    }
+
+    #[test]
+    fn emits_native_typescript_array_methods() {
+        let source = r#"
+            const main = (): void => {
+                let values: i32[] = [1, 2, 3];
+                values.push(4);
+                values.unshift(0);
+                console.log(values.includes(2));
+                const part: i32[] = values.slice(1, 3);
+                const combined: i32[] = values.concat(part);
+                values.reverse();
+                values.fill(7, 0, 1);
+                values.copyWithin(1, 2, 3);
+                const reversed: i32[] = values.toReversed();
+                const replaced: i32[] = values.with(0, 9);
+                const words: string[] = ["rsts", "arrays"];
+                console.log(words.join(" "));
+            };
+        "#;
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let mut checker = BorrowChecker::new();
+        assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+        let output =
+            std::env::temp_dir().join(format!("rsts-array-methods-{}", std::process::id()));
+        compile(&program, "array_methods_test", output.to_str().unwrap()).unwrap();
+        let ir_path = output.with_extension("ll");
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
+        for symbol in [
+            "rsts_array_push",
+            "rsts_array_unshift",
+            "rsts_array_index_of",
+            "rsts_array_slice",
+            "rsts_array_concat",
+            "rsts_array_reverse",
+            "rsts_array_fill",
+            "rsts_array_copy_within",
+            "rsts_array_with",
+            "rsts_array_join",
+        ] {
+            assert!(ir.contains(symbol), "missing native call `{symbol}`");
+        }
         std::fs::remove_file(ir_path).unwrap();
     }
 }

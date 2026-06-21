@@ -238,7 +238,7 @@ fn cmd_build(dir: &Path, release: bool) -> PathBuf {
     }
     clang_command.arg("-lm");
     let llvm_ir = fs::read_to_string(&ll_path).unwrap_or_default();
-    if llvm_ir.contains("rsts_http_") {
+    if llvm_ir.contains("rsts_http_") || llvm_ir.contains("rsts_array_") {
         let runtime = find_runtime_library().unwrap_or_else(|| {
             eprintln!(
                 "error: rsts HTTP runtime library was not found; reinstall with `./scripts/rsts`"

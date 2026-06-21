@@ -538,14 +538,47 @@ Arrays use TypeScript syntax with a native `{ data, length, capacity }` layout:
 const names: string[] = ["Ada", "Linus"];
 const first: string = names[0];
 const count: i64 = names.length;
+const reserved: i64 = names.capacity;
 
 let statuses: Array<i32> = [200, 201];
 statuses[1] = 204;
+statuses.push(202);
+
+const successful: bool = statuses.includes(200);
+const page: i32[] = statuses.slice(0, 2);
+const immutableReverse: i32[] = statuses.toReversed();
+
+const words: string[] = ["native", "Rust", "arrays"];
+console.log(words.join(" "));
 ```
 
 Both `T[]` and `Array<T>` are accepted. Elements are checked against the
 declared type, empty literals require contextual typing, and every indexed read
 or write performs a runtime bounds check. Element writes require a `let` array.
+
+The native runtime implements `push`, `unshift`, `reverse`, `includes`,
+`indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`,
+`toReversed`, `with`, and `join`. Mutating methods require a `let` receiver.
+Callback-based methods such as `map`, `filter`, and `reduce` are intentionally
+deferred until generic functions and capturing closures can preserve their
+TypeScript signatures without weakening ownership checks.
+
+`length` follows the TypeScript API. `capacity` is a read-only rsts extension
+that exposes the reserved native storage used by the Rust-backed array. The
+internal data pointer is deliberately not accessible from safe rsts code.
+
+Array capacity cannot currently be assigned or reserved explicitly. A literal
+starts with capacity equal to its element count, so `[10, 20, 30]` has length
+and capacity `3`; an empty literal starts with capacity `0`. Mutating operations
+grow capacity automatically when length would exceed it. The growth factor is
+an implementation detail and programs must not depend on its exact value.
+
+Unlike JavaScript and TypeScript, `const` provides deep array immutability in
+rsts. It rejects indexed writes and mutating methods such as `push`, `unshift`,
+`reverse`, `fill`, and `copyWithin`. Read-only methods remain available.
+`toReversed`, `slice`, `concat`, and `with` can be used to produce modified
+arrays without changing the original. Declare the receiver with `let` when
+in-place element writes or mutating methods are required.
 
 ### Modules
 
@@ -610,8 +643,8 @@ console.log(x);  // ERROR: x is out of scope
 
 | Feature | Target version |
 |---------|---------------|
-| Arrays / slices | v2 |
-| `interface` / `type` aliases | v2 |
+| Borrowed slices | v2 |
+| `type` aliases | v2 |
 | Structs | v2 |
 | Explicit lifetimes (`'a`) | v2 |
 | Pattern matching | v2 |

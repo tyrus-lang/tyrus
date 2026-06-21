@@ -45,7 +45,8 @@ JavaScript executado em navegadores.
 - [ ] Lifetimes e validação de referências que escapam do escopo
 - [ ] Destruição determinística (`Drop`) para valores com recursos
 - [ ] `break`, `continue` e rótulos de laço
-- [ ] Arrays, slices e indexação com verificação de limites
+- [x] Arrays tipados, mutáveis e com indexação verificada em runtime
+- [ ] Slices emprestados com integração ao borrow checker
 - [ ] Tuplas, structs e enums
 - [ ] Pattern matching com checagem de exaustividade
 - [ ] Generics, traits e bounds
@@ -59,7 +60,8 @@ JavaScript executado em navegadores.
 
 ## Plataforma de backend
 
-- [x] Arrays tipados com `T[]`, `Array<T>`, literais, indexação, `.length`, mutação e bounds check
+- [x] Métodos nativos de arrays: `push`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`, `toReversed`, `with` e `join`
+- [ ] Métodos funcionais de arrays (`map`, `filter`, `reduce`, `find`, `some`, `every`) após generics e closures capturantes
 - [ ] Biblioteca padrão para strings, coleções e iteradores
 - [ ] Abstração nativa de sistema de arquivos na biblioteca padrão, sem dependência de Node.js
 - [ ] APIs de arquivos com erros tipados equivalentes a `Result`, sem encerrar o processo automaticamente
@@ -73,6 +75,7 @@ JavaScript executado em navegadores.
 - [x] CORS configurável por roteador com preflight, credentials, headers expostos e cache
 - [ ] Parâmetros de rota, query string, headers, cookies e respostas configuráveis
 - [ ] Middleware, estado compartilhado, tratamento tipado de erros e graceful shutdown
+- [ ] Geração automática de documentação OpenAPI e interface Swagger UI a partir de rotas e tipos HTTP
 - [ ] TCP, UDP, DNS, HTTP e TLS
 - [ ] Runtime assíncrono com `async` / `await`, timers e cancelamento
 - [ ] Concorrência segura com threads, canais e tipos `Send` / `Sync`

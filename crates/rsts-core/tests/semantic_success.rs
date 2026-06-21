@@ -148,11 +148,36 @@ fn accepts_typed_arrays_indexing_and_length() {
             const names: string[] = ["Ada", "Linus"];
             const first: string = names[0];
             const count: i64 = names.length;
+            const capacity: i64 = names.capacity;
             const empty: Array<string> = [];
             let mutable: i32[] = [1, 2];
             mutable[0] = 3;
             console.log(first);
             console.log(count);
+            console.log(capacity);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_typescript_style_array_methods() {
+    assert_well_typed(
+        r#"
+            let values: i32[] = [1, 2, 3];
+            const pushed: i64 = values.push(4, 5);
+            const unshifted: i64 = values.unshift(0);
+            const includes: bool = values.includes(3);
+            const firstIndex: i64 = values.indexOf(2);
+            const lastIndex: i64 = values.lastIndexOf(2);
+            const part: i32[] = values.slice(1, 3);
+            const combined: i32[] = values.concat(part);
+            values.reverse();
+            values.fill(9, 0, 1);
+            values.copyWithin(1, 2, 3);
+            const reversed: i32[] = values.toReversed();
+            const replaced: i32[] = values.with(0, 7);
+            const words: string[] = ["rsts", "array"];
+            const joined: string = words.join("-");
         "#,
     );
 }

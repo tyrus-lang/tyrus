@@ -432,17 +432,20 @@ impl LanguageServer for Backend {
         let analysis = analyze(&source);
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
         if let Some(receiver) = member_completion_receiver(&source, offset) {
-            let is_http_router = analysis.symbols.iter().any(|symbol| {
-                symbol.name == receiver
-                    && matches!(
-                        symbol.semantic_type.as_ref(),
-                        Some(Type::Named(name)) if name == "HttpRouter"
-                    )
-            });
+            let receiver_type = analysis
+                .symbols
+                .iter()
+                .find(|symbol| symbol.name == receiver)
+                .and_then(|symbol| symbol.semantic_type.as_ref());
+            let is_http_router =
+                matches!(receiver_type, Some(Type::Named(name)) if name == "HttpRouter");
             if is_http_router {
                 return Ok(Some(CompletionResponse::Array(
                     http_router_completion_items(),
                 )));
+            }
+            if matches!(receiver_type, Some(Type::Array(_))) {
+                return Ok(Some(CompletionResponse::Array(array_completion_items())));
             }
         }
         let mut items = Vec::new();
@@ -689,6 +692,70 @@ fn http_router_completion_items() -> Vec<CompletionItem> {
         item
     })
     .collect()
+}
+
+fn array_completion_items() -> Vec<CompletionItem> {
+    let mut items = [
+        ("push", "(...items: T[]) => i64", &["item"][..]),
+        ("unshift", "(...items: T[]) => i64", &["item"][..]),
+        ("reverse", "() => T[]", &[][..]),
+        ("includes", "(value: T) => bool", &["value"][..]),
+        ("indexOf", "(value: T) => i64", &["value"][..]),
+        ("lastIndexOf", "(value: T) => i64", &["value"][..]),
+        (
+            "slice",
+            "(start?: i64, end?: i64) => T[]",
+            &["start", "end"][..],
+        ),
+        ("concat", "(other: T[]) => T[]", &["other"][..]),
+        (
+            "fill",
+            "(value: T, start?: i64, end?: i64) => T[]",
+            &["value", "start", "end"][..],
+        ),
+        (
+            "copyWithin",
+            "(target: i64, start: i64, end?: i64) => T[]",
+            &["target", "start", "end"][..],
+        ),
+        ("toReversed", "() => T[]", &[][..]),
+        (
+            "with",
+            "(index: i64, value: T) => T[]",
+            &["index", "value"][..],
+        ),
+        ("join", "(separator?: string) => string", &["separator"][..]),
+    ]
+    .into_iter()
+    .map(|(name, detail, parameters)| {
+        let mut item = CompletionItem {
+            label: name.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(detail.to_string()),
+            ..CompletionItem::default()
+        };
+        apply_function_snippet(
+            &mut item,
+            name,
+            &parameters
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect::<Vec<_>>(),
+        );
+        item
+    })
+    .collect::<Vec<_>>();
+    items.extend(
+        ["length", "capacity"]
+            .into_iter()
+            .map(|name| CompletionItem {
+                label: name.to_string(),
+                kind: Some(CompletionItemKind::FIELD),
+                detail: Some("i64".to_string()),
+                ..CompletionItem::default()
+            }),
+    );
+    items
 }
 
 fn symbol_completion_item(symbol: &Symbol) -> CompletionItem {
@@ -1102,6 +1169,23 @@ mod tests {
         assert_eq!(
             get.insert_text.as_deref(),
             Some("get(${1:path}, ${2:handler})")
+        );
+    }
+
+    #[test]
+    fn completes_array_methods() {
+        let items = array_completion_items();
+        assert_eq!(items.len(), 15);
+        let push = items.iter().find(|item| item.label == "push").unwrap();
+        assert_eq!(push.kind, Some(CompletionItemKind::METHOD));
+        assert_eq!(push.insert_text.as_deref(), Some("push(${1:item})"));
+        assert_eq!(
+            items
+                .iter()
+                .find(|item| item.label == "capacity")
+                .unwrap()
+                .kind,
+            Some(CompletionItemKind::FIELD)
         );
     }
 
