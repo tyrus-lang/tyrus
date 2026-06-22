@@ -325,7 +325,13 @@ fn cmd_build(dir: &Path, release: bool) -> PathBuf {
     let ll_stem = target_dir.join(project_name);
     let ll_path = format!("{}.ll", ll_stem.display());
 
-    codegen::compile(&program, project_name, &ll_stem.to_string_lossy()).unwrap_or_else(|e| {
+    codegen::compile(
+        &program,
+        project_name,
+        &ll_stem.to_string_lossy(),
+        optimized,
+    )
+    .unwrap_or_else(|e| {
         eprintln!("error[codegen]: {e}");
         process::exit(1);
     });

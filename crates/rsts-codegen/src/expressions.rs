@@ -3,6 +3,203 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    /// Emit a runtime check that the divisor is not zero, then abort on failure.
+    pub(super) fn emit_zero_check(&self, divisor: IntValue<'ctx>, message: &str) {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: zero check outside function");
+        let zero_block = self.context.append_basic_block(function, "div.zero");
+        let ok_block = self.context.append_basic_block(function, "div.ok");
+        let is_zero = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                divisor,
+                divisor.get_type().const_zero(),
+                "divisor_zero",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(is_zero, zero_block, ok_block)
+            .unwrap();
+        self.builder.position_at_end(zero_block);
+        let msg_ptr = self
+            .builder
+            .build_global_string_ptr(message, "div_zero_msg")
+            .unwrap();
+        let puts = self.declare_puts();
+        self.builder
+            .build_call(puts, &[msg_ptr.as_pointer_value().into()], "")
+            .unwrap();
+        let exit = self.declare_libc_fn("exit", &[self.context.i32_type().into()], None);
+        self.builder
+            .build_call(
+                exit,
+                &[self.context.i32_type().const_int(1, false).into()],
+                "",
+            )
+            .unwrap();
+        self.builder.build_unreachable().unwrap();
+        self.builder.position_at_end(ok_block);
+    }
+
+    /// Emit an overflow check after a signed integer operation in debug mode.
+    /// `same_sign_operands`: true for Add, false for Sub.
+    /// Checks if the operands have the expected sign relationship but the result
+    /// has a different sign from the operands.
+    pub(super) fn emit_signed_overflow_check(
+        &self,
+        a: IntValue<'ctx>,
+        b: IntValue<'ctx>,
+        result: IntValue<'ctx>,
+        same_sign_operands: bool,
+        op_name: &str,
+    ) {
+        if self.optimized {
+            return;
+        }
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: overflow check outside function");
+        let overflow_block = self.context.append_basic_block(function, "overflow.error");
+        let ok_block = self.context.append_basic_block(function, "overflow.ok");
+
+        let zero = a.get_type().const_zero();
+        let a_sign = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, a, zero, "a_sign")
+            .unwrap();
+        let b_sign = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, b, zero, "b_sign")
+            .unwrap();
+        let r_sign = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, result, zero, "r_sign")
+            .unwrap();
+        // operands_same_sign = (a_sign == b_sign)
+        let operands_same_sign = self
+            .builder
+            .build_xor(a_sign, b_sign, "operands_same_sign")
+            .unwrap();
+        let operands_same_sign = self
+            .builder
+            .build_not(operands_same_sign, "operands_same_sign_not")
+            .unwrap();
+        // If we expect same sign (Add): operands_same_sign must be true.
+        // If we expect different sign (Sub): operands_same_sign must be false.
+        let expected = if same_sign_operands {
+            operands_same_sign
+        } else {
+            self.builder
+                .build_not(operands_same_sign, "expected_diff_sign")
+                .unwrap()
+        };
+        // result sign differs from operand signs
+        let sign_diff = self.builder.build_xor(a_sign, r_sign, "sign_diff").unwrap();
+        let overflow = self
+            .builder
+            .build_and(expected, sign_diff, "overflow")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(overflow, overflow_block, ok_block)
+            .unwrap();
+
+        self.builder.position_at_end(overflow_block);
+        let message = format!("rsts runtime error: integer overflow in `{op_name}`");
+        let msg_ptr = self
+            .builder
+            .build_global_string_ptr(&message, "overflow_msg")
+            .unwrap();
+        let puts = self.declare_puts();
+        self.builder
+            .build_call(puts, &[msg_ptr.as_pointer_value().into()], "")
+            .unwrap();
+        let exit = self.declare_libc_fn("exit", &[self.context.i32_type().into()], None);
+        self.builder
+            .build_call(
+                exit,
+                &[self.context.i32_type().const_int(1, false).into()],
+                "",
+            )
+            .unwrap();
+        self.builder.build_unreachable().unwrap();
+        self.builder.position_at_end(ok_block);
+    }
+
+    /// Emit a range check for narrowing integer casts in debug mode.
+    pub(super) fn emit_narrowing_range_check(
+        &self,
+        value: IntValue<'ctx>,
+        _source_bits: u32,
+        target_bits: u32,
+    ) {
+        if self.optimized {
+            return;
+        }
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: range check outside function");
+        let error_block = self
+            .context
+            .append_basic_block(function, "cast.range.error");
+        let ok_block = self.context.append_basic_block(function, "cast.range.ok");
+
+        let i64_type = self.context.i64_type();
+        let extended = self
+            .builder
+            .build_int_s_extend(value, i64_type, "cast_extend")
+            .unwrap();
+        let signed_max = (1i128 << (target_bits - 1)) - 1;
+        let signed_min = -(1i128 << (target_bits - 1));
+        let min_val = i64_type.const_int(signed_min as u64, true);
+        let max_val = i64_type.const_int(signed_max as u64, true);
+
+        let below_min = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, extended, min_val, "range_min")
+            .unwrap();
+        let above_max = self
+            .builder
+            .build_int_compare(IntPredicate::SGT, extended, max_val, "range_max")
+            .unwrap();
+        let out_of_range = self
+            .builder
+            .build_or(below_min, above_max, "out_of_range")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(out_of_range, error_block, ok_block)
+            .unwrap();
+
+        self.builder.position_at_end(error_block);
+        let message =
+            format!("rsts runtime error: value out of range for {target_bits}-bit integer");
+        let msg_ptr = self
+            .builder
+            .build_global_string_ptr(&message, "range_msg")
+            .unwrap();
+        let puts = self.declare_puts();
+        self.builder
+            .build_call(puts, &[msg_ptr.as_pointer_value().into()], "")
+            .unwrap();
+        let exit = self.declare_libc_fn("exit", &[self.context.i32_type().into()], None);
+        self.builder
+            .build_call(
+                exit,
+                &[self.context.i32_type().const_int(1, false).into()],
+                "",
+            )
+            .unwrap();
+        self.builder.build_unreachable().unwrap();
+        self.builder.position_at_end(ok_block);
+    }
+
     pub(super) fn emit_expr(&mut self, expr: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
         match expr {
             Expr::IntLit(n) => Ok(self.context.i32_type().const_int(*n as u64, true).into()),
@@ -439,6 +636,7 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .into())
                 } else if source_bits > target_bits {
+                    self.emit_narrowing_range_check(value, source_bits, target_bits);
                     Ok(self
                         .builder
                         .build_int_truncate(value, target, "int_truncate")
@@ -884,11 +1082,11 @@ impl<'ctx> Codegen<'ctx> {
                 } else if lv.is_pointer_value() || rv.is_pointer_value() {
                     Err("error: string concatenation requires two string operands".to_string())
                 } else if lv.is_int_value() && rv.is_int_value() {
-                    Ok(self
-                        .builder
-                        .build_int_add(lv.into_int_value(), rv.into_int_value(), "add")
-                        .unwrap()
-                        .into())
+                    let a = lv.into_int_value();
+                    let b = rv.into_int_value();
+                    let r = self.builder.build_int_add(a, b, "add").unwrap();
+                    self.emit_signed_overflow_check(a, b, r, true, "+");
+                    Ok(r.into())
                 } else if lv.is_float_value() && rv.is_float_value() {
                     Ok(self
                         .builder
@@ -901,11 +1099,11 @@ impl<'ctx> Codegen<'ctx> {
             }
             BinOp::Sub => {
                 if lv.is_int_value() {
-                    Ok(self
-                        .builder
-                        .build_int_sub(lv.into_int_value(), rv.into_int_value(), "sub")
-                        .unwrap()
-                        .into())
+                    let a = lv.into_int_value();
+                    let b = rv.into_int_value();
+                    let r = self.builder.build_int_sub(a, b, "sub").unwrap();
+                    self.emit_signed_overflow_check(a, b, r, false, "-");
+                    Ok(r.into())
                 } else {
                     Ok(self
                         .builder
@@ -931,9 +1129,12 @@ impl<'ctx> Codegen<'ctx> {
             }
             BinOp::Div => {
                 if lv.is_int_value() {
+                    let divisor = rv.into_int_value();
+                    let message = format!("rsts runtime error: integer division by zero");
+                    self.emit_zero_check(divisor, &message);
                     Ok(self
                         .builder
-                        .build_int_signed_div(lv.into_int_value(), rv.into_int_value(), "div")
+                        .build_int_signed_div(lv.into_int_value(), divisor, "div")
                         .unwrap()
                         .into())
                 } else {
@@ -951,9 +1152,12 @@ impl<'ctx> Codegen<'ctx> {
                             "error: `%` requires operands of the same numeric type".to_string()
                         );
                     }
+                    let divisor = rv.into_int_value();
+                    let message = format!("rsts runtime error: integer remainder by zero");
+                    self.emit_zero_check(divisor, &message);
                     Ok(self
                         .builder
-                        .build_int_signed_rem(lv.into_int_value(), rv.into_int_value(), "remainder")
+                        .build_int_signed_rem(lv.into_int_value(), divisor, "remainder")
                         .unwrap()
                         .into())
                 } else if lv.is_float_value() && rv.is_float_value() {

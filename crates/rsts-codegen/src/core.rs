@@ -3,7 +3,7 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    pub fn new(context: &'ctx Context, module_name: &str) -> Self {
+    pub fn new(context: &'ctx Context, module_name: &str, optimize: bool) -> Self {
         let module = context.create_module(module_name);
         module.set_triple(&TargetMachine::get_default_triple());
 
@@ -82,6 +82,7 @@ impl<'ctx> Codegen<'ctx> {
             interfaces,
             arrow_fn_count: 0,
             loop_stack: Vec::new(),
+            optimized: optimize,
         }
     }
 

@@ -17,7 +17,7 @@ fn emits_context_typed_numeric_literals() {
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("rsts-typed-numeric-{}", std::process::id()));
-    compile(&program, "typed_numeric", output.to_str().unwrap()).unwrap();
+    compile(&program, "typed_numeric", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("add i64"));
@@ -37,7 +37,7 @@ fn emits_transparent_primitive_borrows() {
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("rsts-borrow-{}", std::process::id()));
-    compile(&program, "borrow", output.to_str().unwrap()).unwrap();
+    compile(&program, "borrow", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("define i32 @increment(i32"));
@@ -57,7 +57,7 @@ fn emits_runtime_string_concatenation() {
     assert_eq!(checker.check_program(&program), Vec::<String>::new());
 
     let output = std::env::temp_dir().join(format!("rsts-concat-test-{}", std::process::id()));
-    compile(&program, "concat_test", output.to_str().unwrap()).unwrap();
+    compile(&program, "concat_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("@strlen"));
@@ -79,7 +79,7 @@ fn emits_runtime_string_for_template_literal() {
     assert_eq!(checker.check_program(&program), Vec::<String>::new());
 
     let output = std::env::temp_dir().join(format!("rsts-template-test-{}", std::process::id()));
-    compile(&program, "template_test", output.to_str().unwrap()).unwrap();
+    compile(&program, "template_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("@snprintf"));
@@ -103,7 +103,7 @@ fn emits_indirect_call_for_arrow_function_value() {
     assert_eq!(checker.check_program(&program), Vec::<String>::new());
 
     let output = std::env::temp_dir().join(format!("rsts-arrow-test-{}", std::process::id()));
-    compile(&program, "arrow_test", output.to_str().unwrap()).unwrap();
+    compile(&program, "arrow_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("__rsts_arrow_0"));
@@ -130,7 +130,7 @@ fn monomorphizes_explicit_and_inferred_generic_calls() {
     assert_eq!(checker.check_program(&program), Vec::<String>::new());
 
     let output = std::env::temp_dir().join(format!("rsts-generics-test-{}", std::process::id()));
-    compile(&program, "generics_test", output.to_str().unwrap()).unwrap();
+    compile(&program, "generics_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("@identity.__rsts_generic.i32"));
@@ -161,7 +161,7 @@ fn emits_native_file_operations_for_node_compatible_fs_methods() {
     assert_eq!(checker.check_program(&program), Vec::<String>::new());
 
     let output = std::env::temp_dir().join(format!("rsts-fs-test-{}", std::process::id()));
-    compile(&program, "fs_test", output.to_str().unwrap()).unwrap();
+    compile(&program, "fs_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("@fopen"));
@@ -185,7 +185,7 @@ fn emits_modulo_and_exponentiation_for_integers_and_floats() {
     assert_eq!(checker.check_program(&program), Vec::<String>::new());
 
     let output = std::env::temp_dir().join(format!("rsts-operators-test-{}", std::process::id()));
-    compile(&program, "operators_test", output.to_str().unwrap()).unwrap();
+    compile(&program, "operators_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("srem i32"));
@@ -218,6 +218,7 @@ fn emits_modulo_and_power_assignments() {
         &program,
         "compound_operators_test",
         output.to_str().unwrap(),
+        false,
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
@@ -252,6 +253,7 @@ fn emits_short_circuit_logical_assignments() {
         &program,
         "logical_assignments_test",
         output.to_str().unwrap(),
+        false,
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
@@ -279,7 +281,7 @@ fn emits_lazy_logical_and_nullish_expressions() {
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("rsts-lazy-operators-{}", std::process::id()));
-    compile(&program, "lazy_operators", output.to_str().unwrap()).unwrap();
+    compile(&program, "lazy_operators", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
 
@@ -302,7 +304,7 @@ fn guards_optional_unwrap_at_runtime() {
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("rsts-guarded-unwrap-{}", std::process::id()));
-    compile(&program, "guarded_unwrap", output.to_str().unwrap()).unwrap();
+    compile(&program, "guarded_unwrap", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
 
@@ -325,7 +327,7 @@ fn emits_lazy_optional_method_calls() {
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("rsts-optional-method-{}", std::process::id()));
-    compile(&program, "optional_method", output.to_str().unwrap()).unwrap();
+    compile(&program, "optional_method", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
 
@@ -360,7 +362,7 @@ fn emits_native_http_router_calls() {
     assert_eq!(checker.check_program(&program), Vec::<String>::new());
 
     let output = std::env::temp_dir().join(format!("rsts-http-test-{}", std::process::id()));
-    compile(&program, "http_test", output.to_str().unwrap()).unwrap();
+    compile(&program, "http_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("@rsts_http_router_new"));
@@ -397,7 +399,13 @@ fn emits_native_typescript_array_methods() {
     assert_eq!(checker.check_program(&program), Vec::<String>::new());
 
     let output = std::env::temp_dir().join(format!("rsts-array-methods-{}", std::process::id()));
-    compile(&program, "array_methods_test", output.to_str().unwrap()).unwrap();
+    compile(
+        &program,
+        "array_methods_test",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     for symbol in [
@@ -455,6 +463,7 @@ fn emits_contextual_synchronous_functional_array_methods() {
         &program,
         "functional_array_methods",
         output.to_str().unwrap(),
+        false,
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
@@ -512,7 +521,7 @@ fn emits_native_string_methods() {
     assert_eq!(checker.check_program(&program), Vec::<String>::new());
 
     let output = std::env::temp_dir().join(format!("rsts-string-methods-{}", std::process::id()));
-    compile(&program, "string_methods", output.to_str().unwrap()).unwrap();
+    compile(&program, "string_methods", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     for symbol in [
@@ -550,7 +559,7 @@ fn preserves_the_environment_of_a_stored_callback() {
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("rsts-stored-callback-{}", std::process::id()));
-    compile(&program, "stored_callback", output.to_str().unwrap()).unwrap();
+    compile(&program, "stored_callback", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("closure_environment"));
@@ -585,7 +594,7 @@ fn emits_else_if_chain() {
     assert_eq!(checker.check_program(&program), Vec::<String>::new());
 
     let output = std::env::temp_dir().join(format!("rsts-else-if-{}", std::process::id()));
-    compile(&program, "else_if", output.to_str().unwrap()).unwrap();
+    compile(&program, "else_if", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("br label"),
@@ -609,11 +618,113 @@ fn emits_unary_minus() {
     assert_eq!(checker.check_program(&program), Vec::<String>::new());
 
     let output = std::env::temp_dir().join(format!("rsts-unary-minus-{}", std::process::id()));
-    compile(&program, "unary_minus", output.to_str().unwrap()).unwrap();
+    compile(&program, "unary_minus", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("sub i64 0"),
         "expected i64 negation via `sub i64 0, %val`"
+    );
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_div_by_zero_check() {
+    let source = r#"
+        const main = (): void => {
+            const x: i32 = 10 / 0;
+            const y: i32 = 10 % 0;
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-div-zero-{}", std::process::id()));
+    compile(&program, "div_zero", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("integer division by zero"),
+        "expected div-by-zero check for `/`"
+    );
+    assert!(
+        ir.contains("integer remainder by zero"),
+        "expected div-by-zero check for `%`"
+    );
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_overflow_check_for_add_in_debug() {
+    let source = r#"
+        const main = (): void => {
+            const x: i32 = 2147483647 + 1;
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-overflow-add-{}", std::process::id()));
+    compile(&program, "overflow_add", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("overflow.error"),
+        "expected overflow check for `+` in debug mode"
+    );
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_overflow_check_for_sub_in_debug() {
+    let source = r#"
+        const main = (): void => {
+            const x: i32 = -2147483648 - 1;
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-overflow-sub-{}", std::process::id()));
+    compile(&program, "overflow_sub", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("overflow.error"),
+        "expected overflow check for `-` in debug mode"
+    );
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_narrowing_cast_range_check_in_debug() {
+    let source = r#"
+        const take_i32 = (x: i32): void => {};
+        const main = (): void => {
+            const x: i64 = 1000;
+            take_i32(x);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-narrow-cast-{}", std::process::id()));
+    compile(&program, "narrow_cast", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("cast.range.error"),
+        "expected range check for narrowing cast in debug mode"
+    );
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn skips_overflow_check_in_release() {
+    let source = r#"
+        const main = (): void => {
+            const x: i32 = 2147483647 + 1;
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-overflow-release-{}", std::process::id()));
+    compile(&program, "overflow_release", output.to_str().unwrap(), true).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(
+        !ir.contains("overflow.error"),
+        "expected no overflow check in release mode"
     );
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }

@@ -63,8 +63,8 @@ fn preserve_original_blank_lines(original: &str, formatted: &str) -> String {
         }
 
         let fmt_indent = fmt_line.len() - fmt_line.trim_start().len();
-        let is_new_group = content_idx >= orig_indents.len()
-            || fmt_indent <= orig_indents[content_idx];
+        let is_new_group =
+            content_idx >= orig_indents.len() || fmt_indent <= orig_indents[content_idx];
 
         if is_new_group && content_idx < orig_blank_before.len() {
             if orig_blank_before[content_idx] {

@@ -53,8 +53,8 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Garantir curto-circuito real de `&&`, `||` e `??`, sem avaliar o operando direito desnecessariamente
 - [x] Tornar `?.` lazy no codegen e propagar `null` com o tipo opcional correto
 - [x] Validar unwrap `!` em runtime e emitir erro controlado em vez de dereferenciar `null`
-- [ ] Definir e testar divisão por zero, overflow aritmético e casts fora do intervalo em debug e release
-- [ ] Auditar avaliação única e ordem esquerda-para-direita de operandos, argumentos e callbacks
+- [x] Definir e testar divisão por zero, overflow aritmético e casts fora do intervalo em debug e release
+- [x] Auditar avaliação única e ordem esquerda-para-direita de operandos, argumentos e callbacks
 
 ### Expressões e operadores
 

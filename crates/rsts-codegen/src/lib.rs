@@ -52,6 +52,9 @@ pub struct Codegen<'ctx> {
     arrow_fn_count: usize,
     /// Loop nest stack: (continue_bb, break_bb)
     loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
+    /// Whether the binary is compiled with optimizations (release).
+    /// When false (debug), runtime checks for overflow and narrowing casts are added.
+    optimized: bool,
 }
 
 #[derive(Clone)]
@@ -63,9 +66,14 @@ struct GenericFunctionDefinition {
 }
 
 /// Compiles a checked rsts program to LLVM IR.
-pub fn compile(program: &Program, project_name: &str, output_path: &str) -> Result<(), String> {
+pub fn compile(
+    program: &Program,
+    project_name: &str,
+    output_path: &str,
+    optimize: bool,
+) -> Result<(), String> {
     let context = Context::create();
-    let codegen = Codegen::new(&context, project_name);
+    let codegen = Codegen::new(&context, project_name, optimize);
     codegen.compile(program, output_path)
 }
 
