@@ -1,4 +1,4 @@
-use crate::ast::{Expr, Item, Param, Program, Stmt, TemplatePart, Type};
+use crate::ast::{Expr, Item, Param, ParamPattern, Program, Stmt, TemplatePart, Type};
 use crate::borrow_checker::BorrowChecker;
 use crate::lexer::Token;
 use crate::parser::Parser;
@@ -447,7 +447,17 @@ impl<'a> NodeSpanCollector<'a> {
 
     fn param(&mut self, param: &Param) -> Range<usize> {
         let start = self.current_start();
-        self.seek(|token| matches!(token, Token::Ident(name) if name == &param.name));
+        match &param.pattern {
+            ParamPattern::Name(name) => {
+                self.seek(|token| matches!(token, Token::Ident(n) if n == name));
+            }
+            ParamPattern::Array(_) => {
+                self.seek(|token| matches!(token, Token::LBracket));
+            }
+            ParamPattern::Object(_) => {
+                self.seek(|token| matches!(token, Token::LBrace));
+            }
+        }
         let range = start..self.last_end();
         self.record(AstNodeKind::Parameter, range.clone());
         range
@@ -1044,7 +1054,14 @@ fn collect_program_prototypes(
                     "({}) => {ret_type}",
                     params
                         .iter()
-                        .map(|param| format!("{}: {}", param.name, param.ty))
+                        .map(|param| {
+                            let pattern_str = match &param.pattern {
+                                ParamPattern::Name(n) => n.clone(),
+                                ParamPattern::Array(names) => format!("[{}]", names.join(", ")),
+                                ParamPattern::Object(names) => format!("{{{}}}", names.join(", ")),
+                            };
+                            format!("{pattern_str}: {}", param.ty)
+                        })
                         .collect::<Vec<_>>()
                         .join(", ")
                 );
@@ -1067,12 +1084,9 @@ fn collect_program_prototypes(
 
 fn collect_params(params: &[Param], prototypes: &mut HashMap<String, VecDeque<SymbolPrototype>>) {
     for param in params {
-        push_prototype(
-            prototypes,
-            &param.name,
-            param.ty.clone(),
-            SymbolKind::Parameter,
-        );
+        for name in param.pattern.binding_names() {
+            push_prototype(prototypes, name, param.ty.clone(), SymbolKind::Parameter);
+        }
     }
 }
 

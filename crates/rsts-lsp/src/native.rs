@@ -81,21 +81,30 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
     let arguments = symbol
         .parameters
         .iter()
-        .map(|parameter| match &parameter.ty {
-            Type::Infer => parameter.name.clone(),
-            Type::I32 | Type::I64 => "0".to_string(),
-            Type::F32 | Type::F64 => "0.0".to_string(),
-            Type::Bool => "false".to_string(),
-            Type::Str => "\"text\"".to_string(),
-            Type::Optional(_) => "null".to_string(),
-            Type::Ref(_) => format!("&{}", parameter.name),
-            Type::MutRef(_) => format!("&mut {}", parameter.name),
-            Type::Function { .. } => "callback".to_string(),
-            Type::Named(name) => name.to_ascii_lowercase(),
-            Type::Generic(name) => name.to_ascii_lowercase(),
-            Type::GenericFunction { .. } => "callback".to_string(),
-            Type::Array(_) => "[]".to_string(),
-            Type::Void => "value".to_string(),
+        .map(|parameter| {
+            let param_name = parameter
+                .pattern
+                .binding_names()
+                .first()
+                .copied()
+                .unwrap_or("param")
+                .to_string();
+            match &parameter.ty {
+                Type::Infer => param_name,
+                Type::I32 | Type::I64 => "0".to_string(),
+                Type::F32 | Type::F64 => "0.0".to_string(),
+                Type::Bool => "false".to_string(),
+                Type::Str => "\"text\"".to_string(),
+                Type::Optional(_) => "null".to_string(),
+                Type::Ref(_) => format!("&{param_name}"),
+                Type::MutRef(_) => format!("&mut {param_name}"),
+                Type::Function { .. } => "callback".to_string(),
+                Type::Named(name) => name.to_ascii_lowercase(),
+                Type::Generic(name) => name.to_ascii_lowercase(),
+                Type::GenericFunction { .. } => "callback".to_string(),
+                Type::Array(_) => "[]".to_string(),
+                Type::Void => "value".to_string(),
+            }
         })
         .collect::<Vec<_>>()
         .join(", ");

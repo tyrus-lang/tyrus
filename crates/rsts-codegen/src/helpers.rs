@@ -126,7 +126,9 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
     let mut names = HashSet::new();
     statements(body, &mut names);
     for parameter in params {
-        names.remove(&parameter.name);
+        for name in parameter.pattern.binding_names() {
+            names.remove(name);
+        }
     }
     for statement in body {
         match statement {

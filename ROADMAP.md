@@ -81,7 +81,8 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 - [x] Parâmetros opcionais, valores padrão e parâmetros rest
 - [x] Inferência de retorno para funções nomeadas sem anotação explícita
-- [x] Desestruturação de arrays e objetos em declarações e parâmetros
+- [x] Desestruturação de arrays e objetos em declarações
+- [ ] Desestruturação de arrays e objetos em parâmetros
 - [ ] Operadores spread e rest para arrays e objetos
 - [ ] Type aliases, tipos literais, unions e narrowing correspondente
 - [ ] Modificadores `readonly` para referências, propriedades e arrays
@@ -280,10 +281,10 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 ### Ordem recomendada para os próximos ciclos
 
-1. Corrigir short-circuit, optional chaining, unwrap, divisão por zero e ordem de avaliação.
+1. ~~Corrigir short-circuit, optional chaining, unwrap, divisão por zero e ordem de avaliação.~~ ✅ concluído
 2. ~~Operadores unários, incremento/decremento, `break`, `continue`, `else if`, ternário e literais numéricos completos.~~ ✅ concluído
 3. ~~API nativa de `string`~~ ✅ concluída
-4. Parâmetros opcionais/default/rest, inferência de retorno e desestruturação.
+4. ~~Parâmetros opcionais/default/rest, inferência de retorno e desestruturação.~~ ✅ concluído
 5. Bitwise, `do ... while`, `switch`, spread/rest e refinamento da análise de fluxo.
 6. Type aliases, unions, tipos literais, `readonly`, `unknown` e `never`.
 

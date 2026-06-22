@@ -94,11 +94,38 @@ impl Type {
     }
 }
 
-/// A function parameter: `name: Type`, with optional support for `?`, `= expr`,
-/// and `...name` (rest).
+/// A single binding name from a destructuring parameter pattern.
+/// During parsing only the name is known; `ty` is resolved in the type checker.
+pub type BindingName = String;
+
+/// What a parameter looks like before the `: Type` annotation.
+#[derive(Debug, Clone)]
+pub enum ParamPattern {
+    /// Simple named parameter: `name`
+    Name(String),
+    /// Array destructuring: `[a, b]`
+    Array(Vec<BindingName>),
+    /// Object destructuring: `{x, y}`
+    Object(Vec<BindingName>),
+}
+
+impl ParamPattern {
+    /// Returns all binding names in this pattern.
+    pub fn binding_names(&self) -> Vec<&str> {
+        match self {
+            ParamPattern::Name(n) => vec![n.as_str()],
+            ParamPattern::Array(names) | ParamPattern::Object(names) => {
+                names.iter().map(|s| s.as_str()).collect()
+            }
+        }
+    }
+}
+
+/// A function parameter: `name: Type` or `{x, y}: Type`, with optional support
+/// for `?`, `= expr`, and `...name` (rest).
 #[derive(Debug, Clone)]
 pub struct Param {
-    pub name: String,
+    pub pattern: ParamPattern,
     pub ty: Type,
     pub mutable: bool,
     /// Whether the parameter is optional (`name?: Type`)

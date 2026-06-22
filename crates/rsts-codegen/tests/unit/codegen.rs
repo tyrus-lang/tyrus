@@ -728,3 +728,39 @@ fn skips_overflow_check_in_release() {
     );
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn emits_destructured_array_parameter() {
+    let source = r#"
+        const sumPair = ([a, b]: i32[]): i32 => a + b;
+        const main = (): void => {
+            console.log(sumPair([3, 7]));
+        };
+    "#;
+    let tokens: Vec<Token> = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-destructure-arr-{}", std::process::id()));
+    compile(&program, "destructure_arr", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(ir.contains("sumPair"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_destructured_object_parameter() {
+    let source = r#"
+        interface Point { x: i32; y: i32; }
+
+        const getX = ({x}: Point): i32 => x;
+        const main = (): void => {
+            console.log(getX({ x: 42, y: 0 }));
+        };
+    "#;
+    let tokens: Vec<Token> = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-destructure-obj-{}", std::process::id()));
+    compile(&program, "destructure_obj", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(ir.contains("getX"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}

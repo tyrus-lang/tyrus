@@ -12,7 +12,16 @@ impl<'ctx> Codegen<'ctx> {
             Stmt::VarDecl {
                 name, ty, value, ..
             } => {
-                let ty = self.resolve_type(ty);
+                let effective_ty = match value {
+                    Expr::ArrowFn {
+                        params, ret_type, ..
+                    } if matches!(ty, Type::Infer) => Type::Function {
+                        params: params.iter().map(|p| p.ty.clone()).collect(),
+                        ret: Box::new(ret_type.clone()),
+                    },
+                    _ => ty.clone(),
+                };
+                let ty = self.resolve_type(&effective_ty);
                 let llvm_ty = self.llvm_type(&ty);
                 let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
                 let val = self.emit_expr_as(value, &ty)?;

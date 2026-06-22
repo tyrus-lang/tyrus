@@ -1,4 +1,4 @@
-use crate::ast::{BinOp, Expr, Item, Param, Program, Stmt, TemplatePart, Type};
+use crate::ast::{BinOp, Expr, Item, Param, ParamPattern, Program, Stmt, TemplatePart, Type};
 use std::collections::HashMap;
 
 mod functional_arrays;
@@ -339,19 +339,86 @@ impl TypeChecker {
             } else {
                 param.ty.clone()
             };
-            self.declare(
-                &param.name,
-                Symbol {
-                    ty: ValueType::known(&param_type),
-                    mutable: param.mutable,
-                    kind: SymbolKind::Parameter,
-                    used: false,
-                },
-            );
-            // Type-check default value if present
-            if let Some(default) = &param.default_value {
-                let actual = self.check_expr_as(default, &param.ty);
-                self.require_assignable(&param.ty, &actual, &param.name, "E0308");
+            match &param.pattern {
+                ParamPattern::Name(name) => {
+                    self.declare(
+                        name,
+                        Symbol {
+                            ty: ValueType::known(&param_type),
+                            mutable: param.mutable,
+                            kind: SymbolKind::Parameter,
+                            used: false,
+                        },
+                    );
+                    // Type-check default value if present
+                    if let Some(default) = &param.default_value {
+                        let actual = self.check_expr_as(default, &param.ty);
+                        self.require_assignable(&param.ty, &actual, name, "E0308");
+                    }
+                }
+                ParamPattern::Array(names) => {
+                    let element_ty = match &param_type {
+                        Type::Array(element) => *element.clone(),
+                        other => {
+                            self.error(
+                                "E0308",
+                                format!("cannot destructure array parameter from type `{}`", other),
+                                None,
+                            );
+                            Type::Void
+                        }
+                    };
+                    for name in names {
+                        self.declare(
+                            name,
+                            Symbol {
+                                ty: ValueType::known(&element_ty),
+                                mutable: param.mutable,
+                                kind: SymbolKind::Parameter,
+                                used: false,
+                            },
+                        );
+                    }
+                }
+                ParamPattern::Object(names) => {
+                    let fields = match &param_type {
+                        Type::Named(name) => self.interfaces.get(name).cloned().unwrap_or_default(),
+                        other => {
+                            self.error(
+                                "E0308",
+                                format!(
+                                    "cannot destructure object parameter from type `{}`",
+                                    other
+                                ),
+                                None,
+                            );
+                            vec![]
+                        }
+                    };
+                    for name in names {
+                        let field_ty = fields
+                            .iter()
+                            .find(|f| f.name == *name)
+                            .map(|f| f.ty.clone())
+                            .unwrap_or_else(|| {
+                                self.error(
+                                    "E0425",
+                                    format!("field `{name}` not found in parameter type"),
+                                    None,
+                                );
+                                Type::Void
+                            });
+                        self.declare(
+                            name,
+                            Symbol {
+                                ty: ValueType::known(&field_ty),
+                                mutable: param.mutable,
+                                kind: SymbolKind::Parameter,
+                                used: false,
+                            },
+                        );
+                    }
+                }
             }
         }
         for statement in body {
@@ -377,13 +444,22 @@ impl TypeChecker {
                 value,
             } => {
                 let actual = self.check_expr_as(value, ty);
-                self.require_assignable(ty, &actual, name, "E0308");
+                let resolved_ty = match &actual {
+                    ValueType::Known(actual_ty) if matches!(ty, Type::Infer) => actual_ty.clone(),
+                    _ => ty.clone(),
+                };
+                self.require_assignable(&resolved_ty, &actual, name, "E0308");
+                let kind = if matches!(actual, ValueType::Known(Type::Function { .. })) {
+                    SymbolKind::Function
+                } else {
+                    SymbolKind::Variable
+                };
                 self.declare(
                     name,
                     Symbol {
-                        ty: ValueType::known(ty),
+                        ty: ValueType::known(&resolved_ty),
                         mutable: *mutable,
-                        kind: SymbolKind::Variable,
+                        kind,
                         used: false,
                     },
                 );
@@ -782,10 +858,17 @@ impl TypeChecker {
                     {
                         parameter.ty = expected.clone();
                     } else {
+                        let param_name = parameter
+                            .pattern
+                            .binding_names()
+                            .first()
+                            .copied()
+                            .unwrap_or("param")
+                            .to_string();
                         self.error(
                             "E0282",
-                            format!("cannot infer type of parameter `{}`", parameter.name),
-                            Some(&parameter.name),
+                            format!("cannot infer type of parameter `{param_name}`"),
+                            Some(&param_name),
                         );
                     }
                 }
@@ -795,7 +878,13 @@ impl TypeChecker {
         for (declared, resolved) in params.iter().zip(&resolved_params) {
             if matches!(declared.ty, Type::Infer) && !matches!(resolved.ty, Type::Infer) {
                 self.contextual_parameters.push(InferredParameter {
-                    name: declared.name.clone(),
+                    name: declared
+                        .pattern
+                        .binding_names()
+                        .first()
+                        .copied()
+                        .unwrap_or("param")
+                        .to_string(),
                     ty: resolved.ty.clone(),
                 });
             }

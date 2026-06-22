@@ -198,7 +198,15 @@ pub(super) fn symbol_completion_item(symbol: &Symbol) -> CompletionItem {
     let parameters = symbol
         .parameters
         .iter()
-        .map(|parameter| parameter.name.clone())
+        .map(|parameter| {
+            parameter
+                .pattern
+                .binding_names()
+                .first()
+                .copied()
+                .unwrap_or("param")
+                .to_string()
+        })
         .collect::<Vec<_>>();
     apply_function_snippet(&mut item, &symbol.name, &parameters);
     item

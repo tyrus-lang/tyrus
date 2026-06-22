@@ -432,10 +432,18 @@ impl<'ctx> Codegen<'ctx> {
                                             self.context.ptr_type(inkwell::AddressSpace::default());
                                         ptr_ty.const_null().into()
                                     } else {
+                                        let pattern_display = match &param.pattern {
+                                            ParamPattern::Name(n) => n.clone(),
+                                            ParamPattern::Array(names) => {
+                                                format!("[{}]", names.join(", "))
+                                            }
+                                            ParamPattern::Object(names) => {
+                                                format!("{{{}}}", names.join(", "))
+                                            }
+                                        };
                                         return Err(format!(
-                                            "error: missing required argument for `{callee}` param `{}`",
-                                            param.name
-                                        ));
+                                                "error: missing required argument for `{callee}` param `{pattern_display}`"
+                                            ));
                                     }
                                 } else {
                                     // No metadata for this param — unexpected
@@ -950,11 +958,117 @@ impl<'ctx> Codegen<'ctx> {
                 } else {
                     param.ty.clone()
                 };
-                let llvm_ty = self.llvm_type(&storage_type);
-                let alloca = self.builder.build_alloca(llvm_ty, &param.name).unwrap();
-                let value = fn_val.get_nth_param(index as u32 + 1).unwrap();
-                self.builder.build_store(alloca, value).unwrap();
-                self.store_var(&param.name, alloca, storage_type);
+                let param_idx = index as u32 + 1;
+                match &param.pattern {
+                    ParamPattern::Name(name) => {
+                        let llvm_ty = self.llvm_type(&storage_type);
+                        let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
+                        let value = fn_val.get_nth_param(param_idx).unwrap();
+                        self.builder.build_store(alloca, value).unwrap();
+                        self.store_var(name, alloca, storage_type);
+                    }
+                    ParamPattern::Array(names) => {
+                        let llvm_ty = self.llvm_type(&storage_type);
+                        let alloca = self
+                            .builder
+                            .build_alloca(llvm_ty, "arrow_param_array")
+                            .unwrap();
+                        let value = fn_val.get_nth_param(param_idx).unwrap();
+                        self.builder.build_store(alloca, value).unwrap();
+
+                        let array_val = self
+                            .builder
+                            .build_load(llvm_ty, alloca, "arrow_param_array_loaded")
+                            .map_err(|e| e.to_string())?
+                            .into_struct_value();
+
+                        let data = self
+                            .builder
+                            .build_extract_value(array_val, 0, "arrow_param_data")
+                            .unwrap()
+                            .into_pointer_value();
+                        let length = self
+                            .builder
+                            .build_extract_value(array_val, 1, "arrow_param_len")
+                            .unwrap()
+                            .into_int_value();
+
+                        let Type::Array(element) = &storage_type else {
+                            return Err(
+                                "error: arrow fn array destructure param must have array type"
+                                    .to_string(),
+                            );
+                        };
+                        let resolved_element = self.resolve_type(element);
+                        let element_llvm = self.llvm_type(&resolved_element);
+                        let i64_type = self.context.i64_type();
+                        for (j, binding_name) in names.iter().enumerate() {
+                            let idx = i64_type.const_int(j as u64, false);
+                            self.emit_array_bounds_check(idx, length)?;
+                            let slot = unsafe {
+                                self.builder
+                                    .build_gep(element_llvm, data, &[idx], binding_name)
+                                    .unwrap()
+                            };
+                            let val = self
+                                .builder
+                                .build_load(element_llvm, slot, binding_name)
+                                .map_err(|e| e.to_string())?;
+                            let binding_alloca = self
+                                .builder
+                                .build_alloca(element_llvm, binding_name)
+                                .unwrap();
+                            self.builder.build_store(binding_alloca, val).unwrap();
+                            self.store_var(binding_name, binding_alloca, resolved_element.clone());
+                        }
+                    }
+                    ParamPattern::Object(names) => {
+                        let llvm_ty = self.llvm_type(&storage_type);
+                        let alloca = self
+                            .builder
+                            .build_alloca(llvm_ty, "arrow_param_obj")
+                            .unwrap();
+                        let value = fn_val.get_nth_param(param_idx).unwrap();
+                        self.builder.build_store(alloca, value).unwrap();
+
+                        let struct_val = self
+                            .builder
+                            .build_load(llvm_ty, alloca, "arrow_param_obj_loaded")
+                            .map_err(|e| e.to_string())?
+                            .into_struct_value();
+
+                        let Type::Named(name) = &storage_type else {
+                            return Err(
+                                "error: arrow fn object destructure param must have a named type"
+                                    .to_string(),
+                            );
+                        };
+                        let interface = self
+                            .interfaces
+                            .get(name.as_str())
+                            .cloned()
+                            .unwrap_or_default();
+                        for binding_name in names {
+                            let index = interface
+                                .iter()
+                                .position(|c| c.name == *binding_name)
+                                .ok_or_else(|| {
+                                    format!("error: type `{name}` has no field `{binding_name}`")
+                                })?;
+                            let field_val = self
+                                .builder
+                                .build_extract_value(struct_val, index as u32, binding_name)
+                                .map_err(|e| e.to_string())?;
+                            let field_ty = interface[index].ty.clone();
+                            let resolved_ty = self.resolve_type(&field_ty);
+                            let llvm_field = self.llvm_type(&resolved_ty);
+                            let binding_alloca =
+                                self.builder.build_alloca(llvm_field, binding_name).unwrap();
+                            self.builder.build_store(binding_alloca, field_val).unwrap();
+                            self.store_var(binding_name, binding_alloca, resolved_ty);
+                        }
+                    }
+                }
             }
 
             for stmt in body {
@@ -1019,12 +1133,16 @@ impl<'ctx> Codegen<'ctx> {
             .enumerate()
             .map(|(index, parameter)| {
                 let mut parameter = parameter.clone();
+                let param_name = parameter
+                    .pattern
+                    .binding_names()
+                    .first()
+                    .copied()
+                    .unwrap_or("param")
+                    .to_string();
                 if matches!(parameter.ty, Type::Infer) {
                     parameter.ty = expected_params.get(index).cloned().ok_or_else(|| {
-                        format!(
-                            "error: cannot infer type of callback parameter `{}`",
-                            parameter.name
-                        )
+                        format!("error: cannot infer type of callback parameter `{param_name}`",)
                     })?;
                 }
                 Ok(parameter)

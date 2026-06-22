@@ -328,7 +328,9 @@ impl Renamer {
                 let renamed = self.rename_global(&name);
                 self.push_scope();
                 for param in &params {
-                    self.declare_local(&param.name);
+                    for name in param.pattern.binding_names() {
+                        self.declare_local(name);
+                    }
                 }
                 self.rename_stmts(&mut body);
                 self.pop_scope();
@@ -480,7 +482,9 @@ impl Renamer {
             Expr::ArrowFn { params, body, .. } => {
                 self.push_scope();
                 for param in params {
-                    self.declare_local(&param.name);
+                    for name in param.pattern.binding_names() {
+                        self.declare_local(name);
+                    }
                 }
                 self.rename_stmts(body);
                 self.pop_scope();

@@ -404,6 +404,26 @@ impl Parser {
                     other => return Err(format!("Expected identifier, found {other:?}")),
                 };
 
+                // const name = (params): RetType => { ... }  — function
+                if matches!(self.peek(), Some(Token::Eq))
+                    && matches!(self.peek2(), Some(Token::LParen) | Some(Token::Lt))
+                {
+                    self.advance(); // consume =
+                    let (type_params, params, ret_type, body) = self.parse_arrow_fn_parts()?;
+                    self.skip_semicolon();
+                    return Ok(Stmt::VarDecl {
+                        mutable,
+                        name,
+                        ty: Type::Infer,
+                        value: Expr::ArrowFn {
+                            type_params,
+                            params,
+                            ret_type,
+                            body,
+                        },
+                    });
+                }
+
                 let ty = if matches!(self.peek(), Some(Token::Colon)) {
                     self.advance();
                     self.parse_type()?
@@ -931,7 +951,7 @@ impl Parser {
                     return Ok(Expr::ArrowFn {
                         type_params: Vec::new(),
                         params: vec![Param {
-                            name,
+                            pattern: ParamPattern::Name(name),
                             ty: Type::Infer,
                             mutable: false,
                             optional: false,
@@ -1349,19 +1369,74 @@ impl Parser {
                 false
             };
 
-            let name = match self.advance() {
-                Some(Token::Ident(s)) => s.clone(),
-                other => return Err(format!("Expected parameter name, found {other:?}")),
+            // Parse the parameter pattern: {x, y}, [a, b], or a simple name
+            let pattern = match self.peek() {
+                Some(Token::LBrace) => {
+                    self.advance();
+                    let mut names = vec![];
+                    while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                        match self.advance() {
+                            Some(Token::Ident(s)) => names.push(s.clone()),
+                            other => {
+                                return Err(format!(
+                                    "Expected identifier in destructure pattern, found {other:?}"
+                                ))
+                            }
+                        }
+                        if matches!(self.peek(), Some(Token::Comma)) {
+                            self.advance();
+                        }
+                    }
+                    if !matches!(self.peek(), Some(Token::RBrace)) {
+                        return Err("Expected `}}` after object destructure pattern".to_string());
+                    }
+                    self.advance(); // RBrace
+                    ParamPattern::Object(names)
+                }
+                Some(Token::LBracket) => {
+                    self.advance();
+                    let mut names = vec![];
+                    while !matches!(self.peek(), Some(Token::RBracket) | None) {
+                        match self.advance() {
+                            Some(Token::Ident(s)) => names.push(s.clone()),
+                            other => {
+                                return Err(format!(
+                                    "Expected identifier in destructure pattern, found {other:?}"
+                                ))
+                            }
+                        }
+                        if matches!(self.peek(), Some(Token::Comma)) {
+                            self.advance();
+                        }
+                    }
+                    if !matches!(self.peek(), Some(Token::RBracket)) {
+                        return Err("Expected `]` after array destructure pattern".to_string());
+                    }
+                    self.advance(); // RBracket
+                    ParamPattern::Array(names)
+                }
+                _ => {
+                    let name = match self.advance() {
+                        Some(Token::Ident(s)) => s.clone(),
+                        other => return Err(format!("Expected parameter name, found {other:?}")),
+                    };
+                    ParamPattern::Name(name)
+                }
             };
 
-            // name?: Type  (optional parameter)
-            let optional = if matches!(self.peek(), Some(Token::Question)) {
-                self.advance();
-                true
+            // name?: Type  (optional parameter — only for Name patterns)
+            let optional = if let ParamPattern::Name(_) = &pattern {
+                if matches!(self.peek(), Some(Token::Question)) {
+                    self.advance();
+                    true
+                } else {
+                    false
+                }
             } else {
                 false
             };
 
+            // pattern: Type
             let ty = if matches!(self.peek(), Some(Token::Colon)) {
                 self.advance();
                 if matches!(self.peek(), Some(Token::RParen) | Some(Token::Comma)) {
@@ -1373,16 +1448,20 @@ impl Parser {
                 Type::Infer
             };
 
-            // name: Type = expr  (default value)
-            let default_value = if matches!(self.peek(), Some(Token::Eq)) {
-                self.advance();
-                Some(Box::new(self.parse_expr()?))
+            // name: Type = expr  (default value — only for Name patterns)
+            let default_value = if let ParamPattern::Name(_) = &pattern {
+                if matches!(self.peek(), Some(Token::Eq)) {
+                    self.advance();
+                    Some(Box::new(self.parse_expr()?))
+                } else {
+                    None
+                }
             } else {
                 None
             };
 
             params.push(Param {
-                name,
+                pattern,
                 ty,
                 mutable,
                 optional,

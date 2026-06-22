@@ -189,7 +189,9 @@ impl BorrowChecker {
             } => {
                 self.push_scope();
                 for p in params {
-                    self.declare(&p.name, p.mutable, p.ty.clone());
+                    for binding in p.pattern.binding_names() {
+                        self.declare(&binding, p.mutable, p.ty.clone());
+                    }
                 }
                 for stmt in body {
                     self.check_stmt(stmt);
@@ -209,7 +211,7 @@ impl BorrowChecker {
                 value,
             } => {
                 self.check_expr_read(value);
-                if let Expr::ArrowFn {
+                let inferred_type = if let Expr::ArrowFn {
                     params, ret_type, ..
                 } = value
                 {
@@ -243,17 +245,21 @@ impl BorrowChecker {
                             ret_type.clone()
                         }),
                     };
-                    if ty != &actual {
+                    if !matches!(ty, Type::Infer) && ty != &actual {
                         self.error(format!(
                             "error: arrow function has type `{actual}`, but variable `{name}` is declared as `{ty}`"
                         ));
                     }
-                }
+                    Some(actual)
+                } else {
+                    None
+                };
                 // If the value is a move (non-Copy Ident), invalidate the source
                 if let Expr::Ident(src) = value {
                     self.maybe_move(src, ty);
                 }
-                self.declare(name, *mutable, ty.clone());
+                let declare_ty = inferred_type.as_ref().unwrap_or(ty);
+                self.declare(name, *mutable, declare_ty.clone());
             }
 
             Stmt::Assign { name, op: _, value } => {
@@ -538,7 +544,9 @@ impl BorrowChecker {
             Expr::ArrowFn { params, body, .. } => {
                 self.push_scope();
                 for p in params {
-                    self.declare(&p.name, p.mutable, p.ty.clone());
+                    for binding in p.pattern.binding_names() {
+                        self.declare(&binding, p.mutable, p.ty.clone());
+                    }
                 }
                 for stmt in body {
                     self.check_stmt(stmt);

@@ -311,7 +311,29 @@ impl Printer {
             if param.mutable {
                 self.push("mut ");
             }
-            self.push(&param.name);
+            match &param.pattern {
+                ParamPattern::Name(n) => self.push(n),
+                ParamPattern::Array(names) => {
+                    self.push("[");
+                    for (i, n) in names.iter().enumerate() {
+                        if i > 0 {
+                            self.push(", ");
+                        }
+                        self.push(n);
+                    }
+                    self.push("]");
+                }
+                ParamPattern::Object(names) => {
+                    self.push("{");
+                    for (i, n) in names.iter().enumerate() {
+                        if i > 0 {
+                            self.push(", ");
+                        }
+                        self.push(n);
+                    }
+                    self.push("}");
+                }
+            }
             if param.optional {
                 self.push("?");
             }

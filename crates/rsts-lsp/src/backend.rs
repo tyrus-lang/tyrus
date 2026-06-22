@@ -150,7 +150,15 @@ impl Backend {
                     parameters: symbol
                         .parameters
                         .into_iter()
-                        .map(|parameter| parameter.name)
+                        .map(|parameter| {
+                            parameter
+                                .pattern
+                                .binding_names()
+                                .first()
+                                .copied()
+                                .unwrap_or("param")
+                                .to_string()
+                        })
                         .collect(),
                     kind: symbol.kind,
                     uri: uri.clone(),
@@ -199,7 +207,15 @@ impl Backend {
                 symbol
                     .parameters
                     .iter()
-                    .map(|parameter| parameter.name.clone())
+                    .map(|parameter| {
+                        parameter
+                            .pattern
+                            .binding_names()
+                            .first()
+                            .copied()
+                            .unwrap_or("param")
+                            .to_string()
+                    })
                     .collect()
             });
         }
@@ -225,7 +241,15 @@ impl Backend {
                 target
                     .parameters
                     .iter()
-                    .map(|parameter| parameter.name.clone())
+                    .map(|parameter| {
+                        parameter
+                            .pattern
+                            .binding_names()
+                            .first()
+                            .copied()
+                            .unwrap_or("param")
+                            .to_string()
+                    })
                     .collect()
             })
     }

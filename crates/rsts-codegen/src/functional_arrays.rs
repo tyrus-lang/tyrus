@@ -130,9 +130,16 @@ impl<'ctx> Codegen<'ctx> {
                     .iter()
                     .enumerate()
                     .filter_map(|(index, parameter)| {
-                        available_params
-                            .get(index)
-                            .map(|ty| (parameter.name.clone(), ty.clone()))
+                        available_params.get(index).map(|ty| {
+                            let name = parameter
+                                .pattern
+                                .binding_names()
+                                .first()
+                                .copied()
+                                .unwrap_or("param")
+                                .to_string();
+                            (name, ty.clone())
+                        })
                     })
                     .collect::<HashMap<_, _>>();
                 body.iter().find_map(|statement| match statement {
