@@ -144,14 +144,15 @@ Controls when an object literal is expanded to multi-line.
 
 Controls blank lines between top-level items (imports, declarations, statements).
 
-| Default   | Values                   |
-|-----------|--------------------------|
-| `"off"`   | `"off"`, `"collapse"`    |
+| Default      | Values                   |
+|--------------|--------------------------|
+| `"collapse"` | `"collapse"`, `"off"`    |
 
-- `"off"` — blank line handling is disabled. Original blank lines between
-  top-level items are preserved as-is.
-- `"collapse"` — collapses blank lines between items, but inserts a blank
-  line between the imports section and the items section.
+- `"collapse"` — add blank lines between imports and items sections and
+  around control flow blocks (if, while, for) inside function bodies.
+  Original blank lines between other statements are preserved.
+- `"off"` — blank line handling is disabled. The formatter returns the
+  source unchanged.
 
 ---
 

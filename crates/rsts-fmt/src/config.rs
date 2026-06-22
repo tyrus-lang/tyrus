@@ -103,7 +103,7 @@ pub enum BlankLines {
 
 impl Default for BlankLines {
     fn default() -> Self {
-        Self::Off
+        Self::Collapse
     }
 }
 
@@ -163,7 +163,7 @@ impl Default for Config {
             bracket_spacing: true,
             array_expand: LiteralExpand::Simple,
             object_expand: LiteralExpand::Simple,
-            blank_lines: BlankLines::Off,
+            blank_lines: BlankLines::Collapse,
             final_newline: true,
         }
     }

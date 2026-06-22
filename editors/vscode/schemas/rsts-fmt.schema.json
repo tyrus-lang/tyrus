@@ -71,9 +71,9 @@
     },
     "blank_lines": {
       "type": "string",
-      "default": "off",
-      "enum": ["off", "collapse"],
-      "description": "Blank lines between top-level items (imports, declarations)."
+      "default": "collapse",
+      "enum": ["collapse", "off"],
+      "description": "Blank lines between imports/items sections and around control flow blocks."
     },
     "final_newline": {
       "type": "boolean",

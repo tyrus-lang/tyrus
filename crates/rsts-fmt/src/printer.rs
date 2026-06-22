@@ -923,7 +923,7 @@ mod tests {
         let result = fmt("import{x}from\"mod\";const main=():void=>{};");
         assert_eq!(
             result,
-            "import { x } from \"mod\";\nconst main = (): void => {};\n"
+            "import { x } from \"mod\";\n\nconst main = (): void => {};\n"
         );
         let result2 = fmt("const main=():void=>{return 1;};");
         assert_eq!(result2, "const main = (): void => {\n    return 1;\n};\n");
