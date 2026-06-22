@@ -138,8 +138,9 @@ impl Printer {
             } => {
                 self.push("const ");
                 self.push(name);
+                self.push(" = ");
                 self.print_type_params(type_params);
-                self.push(" = (");
+                self.push("(");
                 self.print_params(params);
                 self.push("): ");
                 self.print_type(ret_type);
@@ -402,11 +403,22 @@ impl Printer {
             return;
         }
         self.indent += 1;
-        for stmt in stmts {
+        for (i, stmt) in stmts.iter().enumerate() {
+            if i > 0 && (self.is_control_stmt(stmt) || self.is_control_stmt(&stmts[i - 1])) {
+                self.buf.push('\n');
+                self.line_len = 0;
+            }
             self.newline();
             self.print_stmt(stmt, true);
         }
         self.indent -= 1;
+    }
+
+    fn is_control_stmt(&self, stmt: &Stmt) -> bool {
+        matches!(
+            stmt,
+            Stmt::While { .. } | Stmt::For { .. } | Stmt::Expr(Expr::If { .. })
+        )
     }
 
     fn assign_op_str(op: &AssignOp) -> &'static str {
