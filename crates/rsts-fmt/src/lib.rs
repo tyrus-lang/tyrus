@@ -2,6 +2,7 @@ pub mod comments;
 pub mod config;
 pub mod printer;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -10,9 +11,56 @@ use logos::Logos;
 use printer::Printer;
 use rsts_core::{lexer::Token, parser::Parser};
 
+/// A comment together with a flag indicating whether it trailed code on the
+/// same source line.
+type Anchored = BTreeMap<usize, Vec<(bool, String)>>;
+
 pub fn format_source(source: &str, config: &Config) -> String {
     if matches!(config.blank_lines, config::BlankLines::Off) {
         return source.to_string();
+    }
+
+    let comments = comments::extract_comments(source);
+
+    // Compute an anchor for each comment: the 0-based index of the next code
+    // line (non-comment, non-blank) in the original source.  Anchors are
+    // sequence positions, not raw line numbers.
+    let src_lines: Vec<&str> = source.lines().collect();
+    let mut code_line_of: Vec<Option<usize>> = vec![None; src_lines.len()];
+    let mut seq = 0usize;
+    for (i, line) in src_lines.iter().enumerate() {
+        let t = line.trim();
+        if !t.is_empty() && !t.starts_with("//") && !t.starts_with("/*") {
+            code_line_of[i] = Some(seq);
+            seq += 1;
+        }
+    }
+
+    let mut anchored: Anchored = BTreeMap::new();
+    for comment in &comments {
+        let line = comment.line;
+        // Find the next code line after this comment and get its sequence
+        // position.
+        let anchor_seq = src_lines[line..]
+            .iter()
+            .enumerate()
+            .find_map(|(offset, l)| {
+                let t = l.trim();
+                if !t.is_empty() && !t.starts_with("//") && !t.starts_with("/*") {
+                    code_line_of[line + offset]
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(seq);
+        // A comment is trailing when its source line contains code before the
+        // comment marker.
+        let trimmed_src = src_lines[line].trim();
+        let is_trailing = !trimmed_src.starts_with("//") && !trimmed_src.starts_with("/*");
+        anchored
+            .entry(anchor_seq)
+            .or_default()
+            .push((is_trailing, comment.text.trim_end().to_string()));
     }
 
     let tokens: Vec<Token> = Token::lexer(source)
@@ -33,7 +81,82 @@ pub fn format_source(source: &str, config: &Config) -> String {
         formatted = preserve_original_blank_lines(source, &formatted);
     }
 
+    if !comments.is_empty() {
+        formatted = reinsert_comments(&formatted, &anchored);
+    }
+
     formatted
+}
+
+fn reinsert_comments(formatted: &str, anchored: &Anchored) -> String {
+    let fmt_lines: Vec<&str> = formatted.lines().collect();
+    let mut result: Vec<String> = Vec::new();
+
+    let mut ordered: Vec<usize> = anchored.keys().copied().collect();
+    ordered.sort();
+    let mut ai = 0usize;
+    let mut seq = 0usize;
+
+    for fmt_line in &fmt_lines {
+        let trimmed = fmt_line.trim();
+        let is_code =
+            !trimmed.is_empty() && !trimmed.starts_with("//") && !trimmed.starts_with("/*");
+
+        // Draining already-processed anchors that are *behind* the current
+        // position (they belonged to code lines the formatter eliminated).
+        while ai < ordered.len() && ordered[ai] < seq {
+            for (_trailing, text) in &anchored[&ordered[ai]] {
+                result.push(text.clone());
+            }
+            ai += 1;
+        }
+
+        if is_code {
+            // Insert all leading comments anchored to this code line.
+            let indent = " ".repeat(fmt_line.len() - fmt_line.trim_start().len());
+            if ai < ordered.len() && ordered[ai] == seq {
+                for (trailing, text) in &anchored[&seq] {
+                    if !trailing {
+                        result.push(format!("{indent}{text}"));
+                    }
+                }
+            }
+
+            // The code line itself, with trailing comments appended.
+            if ai < ordered.len() && ordered[ai] == seq {
+                let trail: Vec<&str> = anchored[&seq]
+                    .iter()
+                    .filter_map(|(t, txt)| if *t { Some(txt.as_str()) } else { None })
+                    .collect();
+                if trail.is_empty() {
+                    result.push(fmt_line.to_string());
+                } else {
+                    let line = fmt_line.trim_end();
+                    result.push(format!("{}  {}", line, trail.join("  ")));
+                }
+                ai += 1;
+            } else {
+                result.push(fmt_line.to_string());
+            }
+            seq += 1;
+        } else {
+            result.push(fmt_line.to_string());
+        }
+    }
+
+    // Flush remaining.
+    while ai < ordered.len() {
+        for (_trailing, text) in &anchored[&ordered[ai]] {
+            result.push(text.clone());
+        }
+        ai += 1;
+    }
+
+    let mut out = result.join("\n");
+    if formatted.ends_with('\n') {
+        out.push('\n');
+    }
+    out
 }
 
 fn preserve_original_blank_lines(original: &str, formatted: &str) -> String {
@@ -43,10 +166,26 @@ fn preserve_original_blank_lines(original: &str, formatted: &str) -> String {
     let mut orig_blank_before = Vec::new();
     let mut orig_indents: Vec<usize> = Vec::new();
     for (i, line) in orig_lines.iter().enumerate() {
-        if line.trim().is_empty() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("/*") {
             continue;
         }
-        let blank_before = i > 0 && orig_lines[i - 1].trim().is_empty();
+        // Scan backwards past comment-only lines to find the actual previous
+        // content line; blank_before is true only if that line is blank.
+        let blank_before = if i == 0 {
+            false
+        } else {
+            let mut j = i - 1;
+            while j > 0 {
+                let t = orig_lines[j].trim();
+                if t.starts_with("//") || t.starts_with("/*") {
+                    j -= 1;
+                } else {
+                    break;
+                }
+            }
+            orig_lines[j].trim().is_empty()
+        };
         orig_blank_before.push(blank_before);
         orig_indents.push(line.len() - line.trim_start().len());
     }
