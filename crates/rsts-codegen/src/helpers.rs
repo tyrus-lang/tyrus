@@ -109,6 +109,17 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                 }
                 Stmt::Return(None) => {}
                 Stmt::Break | Stmt::Continue => {}
+                Stmt::ArrayDestructure {
+                    bindings, value, ..
+                }
+                | Stmt::ObjectDestructure {
+                    bindings, value, ..
+                } => {
+                    for binding in bindings {
+                        names.insert(binding.name.clone());
+                    }
+                    expression(value, names);
+                }
             }
         }
     }
@@ -118,8 +129,16 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
         names.remove(&parameter.name);
     }
     for statement in body {
-        if let Stmt::VarDecl { name, .. } = statement {
-            names.remove(name);
+        match statement {
+            Stmt::VarDecl { name, .. } => {
+                names.remove(name);
+            }
+            Stmt::ArrayDestructure { bindings, .. } | Stmt::ObjectDestructure { bindings, .. } => {
+                for binding in bindings {
+                    names.remove(&binding.name);
+                }
+            }
+            _ => {}
         }
     }
     names

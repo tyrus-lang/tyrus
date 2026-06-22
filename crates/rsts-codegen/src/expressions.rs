@@ -409,17 +409,67 @@ impl<'ctx> Codegen<'ctx> {
                                 })
                             })
                     });
-                let mut compiled_args = Vec::with_capacity(args.len());
-                for (index, arg) in args.iter().enumerate() {
-                    let value = if let Some(expected) = expected_params
-                        .as_ref()
-                        .and_then(|params| params.get(index))
-                    {
-                        self.emit_expr_as(arg, expected)?
-                    } else {
-                        self.emit_expr(arg)?
-                    };
-                    compiled_args.push(value.into());
+                let has_param_meta = self.fn_param_metadata.contains_key(callee);
+                let param_meta_clone = self.fn_param_metadata.get(callee).cloned();
+                let has_rest = param_meta_clone
+                    .as_ref()
+                    .and_then(|m| m.last())
+                    .is_some_and(|p| p.rest);
+                let mut compiled_args =
+                    Vec::with_capacity(expected_params.as_ref().map_or(args.len(), |p| p.len()));
+                if let Some(expected) = &expected_params {
+                    for (index, param_type) in expected.iter().enumerate() {
+                        let value = if let Some(arg) = args.get(index) {
+                            self.emit_expr_as(arg, param_type)?
+                        } else if has_param_meta {
+                            if let Some(meta) = param_meta_clone.as_ref() {
+                                if let Some(param) = meta.get(index) {
+                                    if let Some(default) = &param.default_value {
+                                        self.emit_expr_as(default, param_type)?
+                                    } else if param.optional || param.rest {
+                                        // Optional param without default: pass null
+                                        let ptr_ty =
+                                            self.context.ptr_type(inkwell::AddressSpace::default());
+                                        ptr_ty.const_null().into()
+                                    } else {
+                                        return Err(format!(
+                                            "error: missing required argument for `{callee}` param `{}`",
+                                            param.name
+                                        ));
+                                    }
+                                } else {
+                                    // No metadata for this param — unexpected
+                                    self.emit_expr_as(
+                                        &Expr::Null,
+                                        &Type::Optional(Box::new(param_type.clone())),
+                                    )?
+                                }
+                            } else {
+                                self.emit_expr_as(
+                                    &Expr::Null,
+                                    &Type::Optional(Box::new(param_type.clone())),
+                                )?
+                            }
+                        } else {
+                            self.emit_expr_as(
+                                &Expr::Null,
+                                &Type::Optional(Box::new(param_type.clone())),
+                            )?
+                        };
+                        compiled_args.push(value.into());
+                    }
+                    // Handle rest params: emit any extra args directly
+                    if has_rest {
+                        for arg in args.iter().skip(expected.len()) {
+                            let value = self.emit_expr(arg)?;
+                            compiled_args.push(value.into());
+                        }
+                    }
+                } else {
+                    for arg in args.iter() {
+                        let value = self.emit_expr(arg)?;
+                        compiled_args.push(value.into());
+                    }
                 }
 
                 let call = if let Some((fn_val, _, _)) = generic_call {
@@ -441,11 +491,17 @@ impl<'ctx> Codegen<'ctx> {
                     else {
                         return Err(format!("error: `{callee}` is not callable"));
                     };
-                    if params.len() != args.len() {
+                    let is_varargs = params.last().is_some_and(|_| {
+                        self.fn_param_metadata
+                            .get(callee)
+                            .and_then(|m| m.last())
+                            .is_some_and(|p| p.rest)
+                    });
+                    if !is_varargs && compiled_args.len() != params.len() {
                         return Err(format!(
                             "error: `{callee}` expects {} argument(s), found {}",
                             params.len(),
-                            args.len()
+                            compiled_args.len()
                         ));
                     }
                     let closure = self
@@ -810,7 +866,16 @@ impl<'ctx> Codegen<'ctx> {
         let symbol = format!("__rsts_arrow_{}", self.arrow_fn_count);
         self.arrow_fn_count += 1;
 
-        let param_types: Vec<_> = params.iter().map(|param| param.ty.clone()).collect();
+        let param_types: Vec<_> = params
+            .iter()
+            .map(|param| {
+                if param.optional && param.default_value.is_none() && !param.rest {
+                    Type::Optional(Box::new(param.ty.clone()))
+                } else {
+                    param.ty.clone()
+                }
+            })
+            .collect();
         let capture_names = closure_captures(params, body);
         let captures = capture_names
             .into_iter()
@@ -879,11 +944,17 @@ impl<'ctx> Codegen<'ctx> {
                 self.store_var(name, slot, ty.clone());
             }
             for (index, param) in params.iter().enumerate() {
-                let llvm_ty = self.llvm_type(&param.ty);
+                let storage_type = if param.optional && param.default_value.is_none() && !param.rest
+                {
+                    Type::Optional(Box::new(param.ty.clone()))
+                } else {
+                    param.ty.clone()
+                };
+                let llvm_ty = self.llvm_type(&storage_type);
                 let alloca = self.builder.build_alloca(llvm_ty, &param.name).unwrap();
                 let value = fn_val.get_nth_param(index as u32 + 1).unwrap();
                 self.builder.build_store(alloca, value).unwrap();
-                self.store_var(&param.name, alloca, param.ty.clone());
+                self.store_var(&param.name, alloca, storage_type);
             }
 
             for stmt in body {

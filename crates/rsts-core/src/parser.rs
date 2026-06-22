@@ -250,9 +250,20 @@ impl Parser {
         }
         // const name = (params): RetType => { body };   ← function declaration
         // const name: Type = expr;                      ← variable declaration
+        // const [a, b] = expr;                          ← array destructure
+        // const { x, y } = expr;                        ← object destructure
         if matches!(self.peek(), Some(Token::Const) | Some(Token::Let)) {
             let mutable = matches!(self.peek(), Some(Token::Let));
             self.advance();
+
+            // Array destructure: const [a, b] = expr;
+            if matches!(self.peek(), Some(Token::LBracket)) {
+                return self.parse_array_destructure(mutable);
+            }
+            // Object destructure: const { x, y } = expr;
+            if matches!(self.peek(), Some(Token::LBrace)) {
+                return self.parse_object_destructure(mutable);
+            }
 
             let name = match self.advance() {
                 Some(Token::Ident(s)) => s.clone(),
@@ -378,6 +389,15 @@ impl Parser {
             Some(Token::Const) | Some(Token::Let) => {
                 let mutable = matches!(self.peek(), Some(Token::Let));
                 self.advance();
+
+                // Array destructure: const [a, b] = expr;
+                if matches!(self.peek(), Some(Token::LBracket)) {
+                    return self.parse_array_destructure_stmt(mutable);
+                }
+                // Object destructure: const { x, y } = expr;
+                if matches!(self.peek(), Some(Token::LBrace)) {
+                    return self.parse_object_destructure_stmt(mutable);
+                }
 
                 let name = match self.advance() {
                     Some(Token::Ident(s)) => s.clone(),
@@ -914,6 +934,9 @@ impl Parser {
                             name,
                             ty: Type::Infer,
                             mutable: false,
+                            optional: false,
+                            default_value: None,
+                            rest: false,
                         }],
                         ret_type: Type::Infer,
                         body,
@@ -1138,6 +1161,102 @@ impl Parser {
         Ok(args)
     }
 
+    // ── Destructuring ─────────────────────────────────────────────────────────
+
+    fn parse_array_destructure(&mut self, mutable: bool) -> Result<Item, String> {
+        let bindings = self.parse_array_destructure_bindings(mutable)?;
+        self.expect(&Token::Eq)?;
+        let value = self.parse_expr()?;
+        self.skip_semicolon();
+        Ok(Item::Stmt(Stmt::ArrayDestructure {
+            mutable,
+            bindings,
+            value,
+        }))
+    }
+
+    fn parse_object_destructure(&mut self, mutable: bool) -> Result<Item, String> {
+        let bindings = self.parse_object_destructure_bindings(mutable)?;
+        self.expect(&Token::Eq)?;
+        let value = self.parse_expr()?;
+        self.skip_semicolon();
+        Ok(Item::Stmt(Stmt::ObjectDestructure {
+            mutable,
+            bindings,
+            value,
+        }))
+    }
+
+    fn parse_array_destructure_stmt(&mut self, mutable: bool) -> Result<Stmt, String> {
+        let bindings = self.parse_array_destructure_bindings(mutable)?;
+        self.expect(&Token::Eq)?;
+        let value = self.parse_expr()?;
+        self.skip_semicolon();
+        Ok(Stmt::ArrayDestructure {
+            mutable,
+            bindings,
+            value,
+        })
+    }
+
+    fn parse_object_destructure_stmt(&mut self, mutable: bool) -> Result<Stmt, String> {
+        let bindings = self.parse_object_destructure_bindings(mutable)?;
+        self.expect(&Token::Eq)?;
+        let value = self.parse_expr()?;
+        self.skip_semicolon();
+        Ok(Stmt::ObjectDestructure {
+            mutable,
+            bindings,
+            value,
+        })
+    }
+
+    fn parse_array_destructure_bindings(
+        &mut self,
+        mutable: bool,
+    ) -> Result<Vec<DestructureBinding>, String> {
+        self.advance(); // consume [
+        let mut bindings = Vec::new();
+        while !matches!(self.peek(), Some(Token::RBracket) | None) {
+            let name = match self.advance() {
+                Some(Token::Ident(s)) => s.clone(),
+                other => return Err(format!("Expected binding name, found {other:?}")),
+            };
+            let ty = Type::Infer;
+            bindings.push(DestructureBinding { name, mutable, ty });
+            if matches!(self.peek(), Some(Token::Comma)) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        self.expect(&Token::RBracket)?;
+        Ok(bindings)
+    }
+
+    fn parse_object_destructure_bindings(
+        &mut self,
+        mutable: bool,
+    ) -> Result<Vec<DestructureBinding>, String> {
+        self.advance(); // consume {
+        let mut bindings = Vec::new();
+        while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            let name = match self.advance() {
+                Some(Token::Ident(s)) => s.clone(),
+                other => return Err(format!("Expected binding name, found {other:?}")),
+            };
+            let ty = Type::Infer;
+            bindings.push(DestructureBinding { name, mutable, ty });
+            if matches!(self.peek(), Some(Token::Comma)) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        self.expect(&Token::RBrace)?;
+        Ok(bindings)
+    }
+
     // ── Arrow function ────────────────────────────────────────────────────────
 
     fn parse_arrow_fn_parts(
@@ -1214,8 +1333,16 @@ impl Parser {
         let mut params = vec![];
 
         while !matches!(self.peek(), Some(Token::RParen) | None) {
+            // ...name (rest parameter)
+            let rest = if matches!(self.peek(), Some(Token::Ellipsis)) {
+                self.advance();
+                true
+            } else {
+                false
+            };
+
             // mut name: Type  or  name: Type
-            let mutable = if matches!(self.peek(), Some(Token::Ident(s)) if s == "mut") {
+            let mutable = if !rest && matches!(self.peek(), Some(Token::Ident(s)) if s == "mut") {
                 self.advance();
                 true
             } else {
@@ -1225,6 +1352,14 @@ impl Parser {
             let name = match self.advance() {
                 Some(Token::Ident(s)) => s.clone(),
                 other => return Err(format!("Expected parameter name, found {other:?}")),
+            };
+
+            // name?: Type  (optional parameter)
+            let optional = if matches!(self.peek(), Some(Token::Question)) {
+                self.advance();
+                true
+            } else {
+                false
             };
 
             let ty = if matches!(self.peek(), Some(Token::Colon)) {
@@ -1238,10 +1373,41 @@ impl Parser {
                 Type::Infer
             };
 
-            params.push(Param { name, ty, mutable });
+            // name: Type = expr  (default value)
+            let default_value = if matches!(self.peek(), Some(Token::Eq)) {
+                self.advance();
+                Some(Box::new(self.parse_expr()?))
+            } else {
+                None
+            };
+
+            params.push(Param {
+                name,
+                ty,
+                mutable,
+                optional,
+                default_value,
+                rest,
+            });
 
             if matches!(self.peek(), Some(Token::Comma)) {
                 self.advance();
+            }
+        }
+
+        // Validate: rest must be last, no duplicate rest
+        let mut found_rest = false;
+        for param in &params {
+            if param.rest {
+                if found_rest {
+                    return Err("Only one rest parameter is allowed".to_string());
+                }
+                found_rest = true;
+            }
+        }
+        if let Some(last) = params.last() {
+            if params.iter().any(|p| p.rest) && !last.rest {
+                return Err("Rest parameter must be last".to_string());
             }
         }
 

@@ -491,6 +491,24 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::Continue));
             }
 
+            Stmt::ArrayDestructure {
+                bindings, value, ..
+            } => {
+                self.seek(|token| matches!(token, Token::LBracket));
+                for binding in bindings {
+                    self.seek(|token| matches!(token, Token::Ident(n) if n == &binding.name));
+                }
+                self.expression(value);
+            }
+            Stmt::ObjectDestructure {
+                bindings, value, ..
+            } => {
+                self.seek(|token| matches!(token, Token::LBrace));
+                for binding in bindings {
+                    self.seek(|token| matches!(token, Token::Ident(n) if n == &binding.name));
+                }
+                self.expression(value);
+            }
             Stmt::While { cond, body } => {
                 self.seek(|token| matches!(token, Token::While));
                 self.expression(cond);
@@ -777,6 +795,20 @@ impl<'a> NodeSpanCollector<'a> {
             }
             Stmt::Return(None) => {}
             Stmt::Break | Stmt::Continue => {}
+            Stmt::ArrayDestructure {
+                bindings, value, ..
+            }
+            | Stmt::ObjectDestructure {
+                bindings, value, ..
+            } => {
+                for binding in bindings {
+                    self.record(
+                        AstNodeKind::Parameter,
+                        range.start..range.start + binding.name.len(),
+                    );
+                }
+                self.synthetic_expression(value, range);
+            }
             Stmt::While { cond, body } => {
                 self.synthetic_expression(cond, range);
                 for statement in body {
@@ -1073,6 +1105,22 @@ fn collect_statement(
         }
         Stmt::Return(None) => {}
         Stmt::Break | Stmt::Continue => {}
+        Stmt::ArrayDestructure {
+            bindings, value, ..
+        }
+        | Stmt::ObjectDestructure {
+            bindings, value, ..
+        } => {
+            for binding in bindings {
+                push_prototype(
+                    prototypes,
+                    &binding.name,
+                    binding.ty.clone(),
+                    SymbolKind::Variable,
+                );
+            }
+            collect_expr(value, prototypes);
+        }
         Stmt::While { cond, body } => {
             collect_expr(cond, prototypes);
             collect_statements(body, prototypes);

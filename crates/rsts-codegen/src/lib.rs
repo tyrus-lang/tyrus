@@ -43,6 +43,7 @@ pub struct Codegen<'ctx> {
     /// Declared functions.
     fns: HashMap<String, FunctionValue<'ctx>>,
     fn_signatures: HashMap<String, (Vec<Type>, Type)>,
+    fn_param_metadata: HashMap<String, Vec<Param>>,
     generic_fns: HashMap<String, GenericFunctionDefinition>,
     generic_specializations: HashMap<String, FunctionValue<'ctx>>,
     type_substitutions: Vec<HashMap<String, Type>>,

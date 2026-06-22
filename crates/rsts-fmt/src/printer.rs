@@ -305,11 +305,21 @@ impl Printer {
                 self.push(", ");
             }
             first = false;
+            if param.rest {
+                self.push("...");
+            }
             if param.mutable {
                 self.push("mut ");
             }
             self.push(&param.name);
+            if param.optional {
+                self.push("?");
+            }
             self.print_type_annotation(&param.ty);
+            if let Some(default) = &param.default_value {
+                self.push(" = ");
+                self.print_expr(default);
+            }
         }
     }
 
@@ -392,6 +402,52 @@ impl Printer {
                 self.print_body(body);
                 self.newline();
                 self.push("}");
+            }
+            Stmt::ArrayDestructure {
+                mutable,
+                bindings,
+                value,
+            } => {
+                if *mutable {
+                    self.push("let ");
+                } else {
+                    self.push("const ");
+                }
+                self.push("[");
+                for (i, binding) in bindings.iter().enumerate() {
+                    if i > 0 {
+                        self.push(", ");
+                    }
+                    self.push(&binding.name);
+                }
+                self.push("] = ");
+                self.print_expr(value);
+                if top_level {
+                    self.push(";");
+                }
+            }
+            Stmt::ObjectDestructure {
+                mutable,
+                bindings,
+                value,
+            } => {
+                if *mutable {
+                    self.push("let ");
+                } else {
+                    self.push("const ");
+                }
+                self.push("{");
+                for (i, binding) in bindings.iter().enumerate() {
+                    if i > 0 {
+                        self.push(", ");
+                    }
+                    self.push(&binding.name);
+                }
+                self.push("} = ");
+                self.print_expr(value);
+                if top_level {
+                    self.push(";");
+                }
             }
             Stmt::Expr(expr) => {
                 let is_if = matches!(expr, Expr::If { .. });

@@ -150,6 +150,93 @@ impl<'ctx> Codegen<'ctx> {
                 body,
             } => self.emit_for(init, cond, update, body, fn_val),
 
+            Stmt::ArrayDestructure {
+                mutable: _,
+                bindings,
+                value,
+            } => {
+                let array_type = self
+                    .expr_type_hint(value)
+                    .ok_or_else(|| "error: cannot infer array type for destructure".to_string())?;
+                let Type::Array(element) = transparent_codegen_type(&array_type) else {
+                    return Err(format!(
+                        "error: cannot destructure non-array type `{array_type}`"
+                    ));
+                };
+                let resolved_element = self.resolve_type(element);
+                let element_llvm = self.llvm_type(&resolved_element);
+                let array = self.emit_expr(value)?.into_struct_value();
+                let data = self
+                    .builder
+                    .build_extract_value(array, 0, "destr_data")
+                    .unwrap()
+                    .into_pointer_value();
+                let length = self
+                    .builder
+                    .build_extract_value(array, 1, "destr_length")
+                    .unwrap()
+                    .into_int_value();
+                let i64_type = self.context.i64_type();
+                for (i, binding) in bindings.iter().enumerate() {
+                    let idx = i64_type.const_int(i as u64, false);
+                    self.emit_array_bounds_check(idx, length)?;
+                    let slot = unsafe {
+                        self.builder
+                            .build_gep(element_llvm, data, &[idx], &binding.name)
+                            .unwrap()
+                    };
+                    let val = self
+                        .builder
+                        .build_load(element_llvm, slot, &binding.name)
+                        .map_err(|e| e.to_string())?;
+                    let alloca = self
+                        .builder
+                        .build_alloca(element_llvm, &binding.name)
+                        .unwrap();
+                    self.builder.build_store(alloca, val).unwrap();
+                    self.store_var(&binding.name, alloca, resolved_element.clone());
+                }
+                Ok(())
+            }
+            Stmt::ObjectDestructure {
+                mutable: _,
+                bindings,
+                value,
+            } => {
+                let object_type = self
+                    .expr_type_hint(value)
+                    .ok_or_else(|| "error: cannot infer object type for destructure".to_string())?;
+                let Type::Named(name) = transparent_codegen_type(&object_type) else {
+                    return Err(format!(
+                        "error: cannot destructure non-object type `{object_type}`"
+                    ));
+                };
+                let val = self.emit_expr(value)?;
+                let interface = self
+                    .interfaces
+                    .get(name.as_str())
+                    .cloned()
+                    .unwrap_or_default();
+                for binding in bindings {
+                    let index = interface
+                        .iter()
+                        .position(|candidate| candidate.name == binding.name)
+                        .ok_or_else(|| {
+                            format!("error: type `{name}` has no field `{}`", binding.name)
+                        })?;
+                    let field_val = self
+                        .builder
+                        .build_extract_value(val.into_struct_value(), index as u32, &binding.name)
+                        .map_err(|e| e.to_string())?;
+                    let field_ty = interface[index].ty.clone();
+                    let resolved_ty = self.resolve_type(&field_ty);
+                    let llvm_ty = self.llvm_type(&resolved_ty);
+                    let alloca = self.builder.build_alloca(llvm_ty, &binding.name).unwrap();
+                    self.builder.build_store(alloca, field_val).unwrap();
+                    self.store_var(&binding.name, alloca, resolved_ty);
+                }
+                Ok(())
+            }
             Stmt::Expr(expr) => {
                 self.emit_expr_for_side_effects(expr, fn_val)?;
                 Ok(())

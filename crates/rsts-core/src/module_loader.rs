@@ -385,6 +385,17 @@ impl Renamer {
             Stmt::Return(Some(expr)) | Stmt::Expr(expr) => self.rename_expr(expr),
             Stmt::Return(None) => {}
             Stmt::Break | Stmt::Continue => {}
+            Stmt::ArrayDestructure {
+                bindings, value, ..
+            }
+            | Stmt::ObjectDestructure {
+                bindings, value, ..
+            } => {
+                self.rename_expr(value);
+                for binding in bindings {
+                    self.declare_local(&binding.name);
+                }
+            }
             Stmt::While { cond, body } => {
                 self.rename_expr(cond);
                 self.push_scope();

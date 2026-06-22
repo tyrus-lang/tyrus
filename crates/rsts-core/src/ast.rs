@@ -94,12 +94,19 @@ impl Type {
     }
 }
 
-/// A function parameter: `name: Type`
+/// A function parameter: `name: Type`, with optional support for `?`, `= expr`,
+/// and `...name` (rest).
 #[derive(Debug, Clone)]
 pub struct Param {
     pub name: String,
     pub ty: Type,
     pub mutable: bool,
+    /// Whether the parameter is optional (`name?: Type`)
+    pub optional: bool,
+    /// Default value expression (`name: Type = expr`)
+    pub default_value: Option<Box<Expr>>,
+    /// Whether this is a rest parameter (`...name: Type[]`)
+    pub rest: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -232,6 +239,14 @@ pub enum TemplatePart {
     Expr(Expr),
 }
 
+/// A single binding extracted from a destructuring pattern.
+#[derive(Debug, Clone)]
+pub struct DestructureBinding {
+    pub name: String,
+    pub mutable: bool,
+    pub ty: Type,
+}
+
 /// Statements — constructs that do not produce a value.
 #[derive(Debug, Clone)]
 pub enum Stmt {
@@ -241,6 +256,20 @@ pub enum Stmt {
         mutable: bool,
         name: String,
         ty: Type,
+        value: Expr,
+    },
+
+    /// const [a, b] = expr;
+    ArrayDestructure {
+        mutable: bool,
+        bindings: Vec<DestructureBinding>,
+        value: Expr,
+    },
+
+    /// const { x, y } = expr;
+    ObjectDestructure {
+        mutable: bool,
+        bindings: Vec<DestructureBinding>,
         value: Expr,
     },
 

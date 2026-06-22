@@ -218,6 +218,9 @@ pub enum Token {
     Ampersand,
 
     // ── Punctuation ──────────────────────────────────────────────────────────
+    #[token("...")]
+    Ellipsis,
+
     #[token(".")]
     Dot,
 

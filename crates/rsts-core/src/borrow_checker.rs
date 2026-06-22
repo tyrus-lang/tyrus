@@ -324,6 +324,26 @@ impl BorrowChecker {
                 self.pop_scope();
             }
 
+            Stmt::ArrayDestructure {
+                mutable,
+                bindings,
+                value,
+            } => {
+                self.check_expr_read(value);
+                for binding in bindings {
+                    self.declare(&binding.name, *mutable, binding.ty.clone());
+                }
+            }
+            Stmt::ObjectDestructure {
+                mutable,
+                bindings,
+                value,
+            } => {
+                self.check_expr_read(value);
+                for binding in bindings {
+                    self.declare(&binding.name, *mutable, binding.ty.clone());
+                }
+            }
             Stmt::Expr(expr) => {
                 self.check_expr_read(expr);
             }

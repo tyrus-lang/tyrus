@@ -96,6 +96,7 @@ pub struct TypeChecker {
     expressions: Vec<InferredExpression>,
     contextual_parameters: Vec<InferredParameter>,
     interfaces: HashMap<String, Vec<crate::ast::Field>>,
+    fn_param_metadata: HashMap<String, Vec<Param>>,
     loop_depth: usize,
 }
 
@@ -115,6 +116,7 @@ impl TypeChecker {
             expressions: Vec::new(),
             contextual_parameters: Vec::new(),
             interfaces: HashMap::new(),
+            fn_param_metadata: HashMap::new(),
             loop_depth: 0,
         }
     }
@@ -239,6 +241,7 @@ impl TypeChecker {
                     ret_type,
                     ..
                 } => {
+                    self.fn_param_metadata.insert(name.clone(), params.clone());
                     let parameter_types = params.iter().map(|param| param.ty.clone()).collect();
                     let ty = if type_params.is_empty() {
                         Type::Function {
@@ -292,11 +295,31 @@ impl TypeChecker {
         match item {
             Item::InterfaceDecl { .. } => {}
             Item::FnDecl {
+                name,
                 params,
                 ret_type,
                 body,
                 ..
-            } => self.check_function(params, ret_type, body),
+            } => {
+                if matches!(ret_type, Type::Infer) {
+                    self.inferred_returns.push(Vec::new());
+                    self.check_function(params, ret_type, body);
+                    let inferred = self.inferred_returns.pop().unwrap_or_default();
+                    let inferred_ret = infer_callback_return(&inferred).unwrap_or(Type::Void);
+                    // Update the hoisted symbol with the inferred return type.
+                    let fn_type = Type::Function {
+                        params: params.iter().map(|p| p.ty.clone()).collect(),
+                        ret: Box::new(inferred_ret),
+                    };
+                    if let Some(scope) = self.scopes.last_mut() {
+                        if let Some(symbol) = scope.get_mut(name) {
+                            symbol.ty = ValueType::Known(fn_type);
+                        }
+                    }
+                } else {
+                    self.check_function(params, ret_type, body);
+                }
+            }
             Item::Stmt(Stmt::VarDecl {
                 name, ty, value, ..
             }) => {
@@ -311,15 +334,25 @@ impl TypeChecker {
         let previous_return = self.expected_return.replace(ret_type.clone());
         self.push_scope();
         for param in params {
+            let param_type = if param.optional && param.default_value.is_none() && !param.rest {
+                Type::Optional(Box::new(param.ty.clone()))
+            } else {
+                param.ty.clone()
+            };
             self.declare(
                 &param.name,
                 Symbol {
-                    ty: ValueType::known(&param.ty),
+                    ty: ValueType::known(&param_type),
                     mutable: param.mutable,
                     kind: SymbolKind::Parameter,
                     used: false,
                 },
             );
+            // Type-check default value if present
+            if let Some(default) = &param.default_value {
+                let actual = self.check_expr_as(default, &param.ty);
+                self.require_assignable(&param.ty, &actual, &param.name, "E0308");
+            }
         }
         for statement in body {
             self.check_stmt(statement);
@@ -354,6 +387,187 @@ impl TypeChecker {
                         used: false,
                     },
                 );
+            }
+            Stmt::ArrayDestructure {
+                mutable,
+                bindings,
+                value,
+            } => {
+                let actual = self.check_expr(value);
+                let element_ty = match &actual {
+                    ValueType::Known(Type::Array(element)) => Some(element.as_ref().clone()),
+                    ValueType::Array(values) => infer_array_element_type(values),
+                    _ => None,
+                };
+                match element_ty {
+                    Some(element_ty) => {
+                        for binding in bindings.iter() {
+                            let binding_type = binding.ty.clone();
+                            let resolved = if matches!(binding_type, Type::Infer) {
+                                element_ty.clone()
+                            } else {
+                                self.require_assignable(
+                                    &binding_type,
+                                    &ValueType::known(&element_ty),
+                                    &binding.name,
+                                    "E0308",
+                                );
+                                binding_type
+                            };
+                            self.declare(
+                                &binding.name,
+                                Symbol {
+                                    ty: ValueType::known(&resolved),
+                                    mutable: *mutable,
+                                    kind: SymbolKind::Variable,
+                                    used: false,
+                                },
+                            );
+                        }
+                    }
+                    None => match &actual {
+                        ValueType::Error | ValueType::Unknown => {
+                            for binding in bindings {
+                                self.declare(
+                                    &binding.name,
+                                    Symbol {
+                                        ty: ValueType::Unknown,
+                                        mutable: *mutable,
+                                        kind: SymbolKind::Variable,
+                                        used: false,
+                                    },
+                                );
+                            }
+                        }
+                        other => {
+                            self.error(
+                                "E0308",
+                                format!("cannot destructure array from type `{}`", other.display()),
+                                expression_subject(value),
+                            );
+                        }
+                    },
+                }
+            }
+            Stmt::ObjectDestructure {
+                mutable,
+                bindings,
+                value,
+            } => {
+                let actual = self.check_expr(value);
+                match &actual {
+                    ValueType::Object(fields) => {
+                        for binding in bindings {
+                            let field_type = fields
+                                .iter()
+                                .find(|(name, _)| name == &binding.name)
+                                .map(|(_, ty)| ty.clone())
+                                .unwrap_or(ValueType::Unknown);
+                            let binding_type = binding.ty.clone();
+                            let resolved = if matches!(binding_type, Type::Infer) {
+                                match &field_type {
+                                    ValueType::Known(ty) => ty.clone(),
+                                    _ => {
+                                        self.error(
+                                            "E0425",
+                                            format!(
+                                                "cannot destructure field `{}` from object literal",
+                                                binding.name
+                                            ),
+                                            Some(&binding.name),
+                                        );
+                                        Type::Void
+                                    }
+                                }
+                            } else {
+                                self.require_assignable(
+                                    &binding_type,
+                                    &field_type,
+                                    &binding.name,
+                                    "E0308",
+                                );
+                                binding_type
+                            };
+                            self.declare(
+                                &binding.name,
+                                Symbol {
+                                    ty: ValueType::known(&resolved),
+                                    mutable: *mutable,
+                                    kind: SymbolKind::Variable,
+                                    used: false,
+                                },
+                            );
+                        }
+                    }
+                    ValueType::Known(Type::Named(name)) => {
+                        let name_str = name.clone();
+                        let field_map = {
+                            let iface = self.interfaces.get(name);
+                            iface
+                                .map(|f| {
+                                    f.iter()
+                                        .map(|f| (f.name.clone(), f.ty.clone()))
+                                        .collect::<std::collections::HashMap<String, Type>>()
+                                })
+                                .unwrap_or_default()
+                        };
+                        for binding in bindings {
+                            let field_type =
+                                field_map.get(&binding.name).cloned().unwrap_or(Type::Void);
+                            if matches!(field_type, Type::Void) {
+                                self.error(
+                                    "E0425",
+                                    format!(
+                                        "cannot destructure field `{}` from type `{name_str}`",
+                                        binding.name
+                                    ),
+                                    Some(&binding.name),
+                                );
+                            }
+                            let binding_type = binding.ty.clone();
+                            let resolved = if matches!(binding_type, Type::Infer) {
+                                field_type
+                            } else {
+                                self.require_assignable(
+                                    &binding_type,
+                                    &ValueType::known(&field_type),
+                                    &binding.name,
+                                    "E0308",
+                                );
+                                binding_type
+                            };
+                            self.declare(
+                                &binding.name,
+                                Symbol {
+                                    ty: ValueType::known(&resolved),
+                                    mutable: *mutable,
+                                    kind: SymbolKind::Variable,
+                                    used: false,
+                                },
+                            );
+                        }
+                    }
+                    ValueType::Error | ValueType::Unknown => {
+                        for binding in bindings {
+                            self.declare(
+                                &binding.name,
+                                Symbol {
+                                    ty: ValueType::Unknown,
+                                    mutable: *mutable,
+                                    kind: SymbolKind::Variable,
+                                    used: false,
+                                },
+                            );
+                        }
+                    }
+                    other => {
+                        self.error(
+                            "E0308",
+                            format!("cannot destructure object from type `{}`", other.display()),
+                            expression_subject(value),
+                        );
+                    }
+                }
             }
             Stmt::Assign { name, op, value } => {
                 let target = self.lookup(name).cloned();
@@ -982,7 +1196,12 @@ impl TypeChecker {
             }
             return ValueType::Known(substitute_generics(&ret, &substitutions));
         }
-        let ValueType::Known(Type::Function { params, ret }) = callee_ty else {
+
+        let ValueType::Known(Type::Function {
+            params: sig_params,
+            ret,
+        }) = callee_ty
+        else {
             for arg in args {
                 self.check_expr(arg);
             }
@@ -996,19 +1215,47 @@ impl TypeChecker {
             };
         };
 
-        if args.len() != params.len() {
+        let has_rest = self
+            .fn_param_metadata
+            .get(callee)
+            .and_then(|p| p.last())
+            .is_some_and(|p| p.rest);
+        let mandatory_count = self
+            .fn_param_metadata
+            .get(callee)
+            .map(|meta| {
+                meta.iter()
+                    .filter(|p| !p.optional && p.default_value.is_none() && !p.rest)
+                    .count()
+            })
+            .unwrap_or(sig_params.len());
+
+        let max_args = if has_rest {
+            usize::MAX
+        } else {
+            sig_params.len()
+        };
+        if args.len() < mandatory_count {
             self.error(
                 "E0061",
                 format!(
-                    "function `{callee}` expects {} argument(s), but {} were provided",
-                    params.len(),
+                    "function `{callee}` expects at least {mandatory_count} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(callee),
+            );
+        } else if args.len() > max_args {
+            self.error(
+                "E0061",
+                format!(
+                    "function `{callee}` expects at most {max_args} argument(s), but {} were provided",
                     args.len()
                 ),
                 Some(callee),
             );
         }
         for (index, arg) in args.iter().enumerate() {
-            let expected = params.get(index);
+            let expected = sig_params.get(index);
             let actual = expected
                 .map(|expected| self.check_expr_as(arg, expected))
                 .unwrap_or_else(|| self.check_expr(arg));
@@ -1019,6 +1266,33 @@ impl TypeChecker {
                         "E0308",
                         format!(
                             "type mismatch for `{label}`: expected `{expected}`, found `{}`",
+                            actual.display()
+                        ),
+                        expression_subject(arg).or(Some(callee)),
+                    );
+                }
+            }
+        }
+        // If the function has extra args beyond sig_params (rest), validate
+        // against the rest param's element type.
+        let rest_element_type = self
+            .fn_param_metadata
+            .get(callee)
+            .and_then(|p| p.last())
+            .filter(|p| p.rest)
+            .and_then(|p| match &p.ty {
+                Type::Array(element) => Some(element.as_ref().clone()),
+                _ => None,
+            });
+        if let Some(rest_element) = &rest_element_type {
+            for (index, arg) in args.iter().enumerate().skip(sig_params.len()) {
+                let actual = self.check_expr(arg);
+                if !self.is_assignable(rest_element, &actual) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "type mismatch for argument {} of `{callee}`: expected `{rest_element}`, found `{}`",
+                            index + 1,
                             actual.display()
                         ),
                         expression_subject(arg).or(Some(callee)),
