@@ -139,19 +139,19 @@ fn cmd_new(name: &str) {
 
     // rsts-fmt.json
     let fmt_config = serde_json::json!({
-        "indent_width": 4,
-        "indent_style": "spaces",
-        "line_width": 80,
-        "trailing_comma": "es5",
-        "quote_style": "double",
         "arrow_parens": "always",
-        "brace_style": "same-line",
-        "semicolons": "always",
-        "bracket_spacing": true,
         "array_expand": "simple",
-        "object_expand": "simple",
         "blank_lines": "off",
-        "final_newline": true
+        "brace_style": "same-line",
+        "bracket_spacing": true,
+        "final_newline": true,
+        "indent_style": "spaces",
+        "indent_width": 4,
+        "line_width": 80,
+        "object_expand": "simple",
+        "quote_style": "double",
+        "semicolons": "always",
+        "trailing_comma": "es5"
     });
 
     fs::write(

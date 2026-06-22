@@ -80,3 +80,8 @@
   exemplo em `src/main.rs`.
 - Toda nova propriedade do `rsts-fmt` deve ter hover e completion via JSON
   Schema em `editors/vscode/schemas/rsts-fmt.schema.json`.
+- Propriedades do `rsts-fmt` devem ser mantidas em **ordem alfabética** nos
+  seguintes locais:
+  - `RSTS-FMT.md` (seções)
+  - `src/main.rs` (boilerplate do `rsts new`)
+  - `../hello-rsts/rsts-fmt.json`
