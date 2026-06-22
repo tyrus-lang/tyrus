@@ -22,7 +22,7 @@ pub fn extract_comments(source: &str) -> Vec<Comment> {
                 i += 1;
             }
             let text = source[start..i].to_string();
-            let line = source[..start].lines().count().saturating_sub(1);
+            let line = source[..start].chars().filter(|&c| c == '\n').count();
             comments.push(Comment {
                 text,
                 range: start..i,
@@ -43,7 +43,7 @@ pub fn extract_comments(source: &str) -> Vec<Comment> {
                 i += 2; // skip */
             }
             let text = source[start..i].to_string();
-            let line = source[..start].lines().count().saturating_sub(1);
+            let line = source[..start].chars().filter(|&c| c == '\n').count();
             comments.push(Comment {
                 text,
                 range: start..i,

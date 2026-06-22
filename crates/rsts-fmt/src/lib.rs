@@ -11,8 +11,8 @@ use logos::Logos;
 use printer::Printer;
 use rsts_core::{lexer::Token, parser::Parser};
 
-/// A comment together with a flag indicating whether it trailed code on the
-/// same source line.
+/// Anchored comments keyed by original source line number.
+/// Value entries: `(is_trailing, comment_text)`.
 type Anchored = BTreeMap<usize, Vec<(bool, String)>>;
 
 pub fn format_source(source: &str, config: &Config) -> String {
@@ -21,44 +21,37 @@ pub fn format_source(source: &str, config: &Config) -> String {
     }
 
     let comments = comments::extract_comments(source);
-
-    // Compute an anchor for each comment: the 0-based index of the next code
-    // line (non-comment, non-blank) in the original source.  Anchors are
-    // sequence positions, not raw line numbers.
     let src_lines: Vec<&str> = source.lines().collect();
-    let mut code_line_of: Vec<Option<usize>> = vec![None; src_lines.len()];
-    let mut seq = 0usize;
-    for (i, line) in src_lines.iter().enumerate() {
-        let t = line.trim();
-        if !t.is_empty() && !t.starts_with("//") && !t.starts_with("/*") {
-            code_line_of[i] = Some(seq);
-            seq += 1;
-        }
-    }
 
+    // Anchor each comment to the original line number of the code line it
+    // belongs to (its own line for trailing comments, the next code line for
+    // leading comments).
     let mut anchored: Anchored = BTreeMap::new();
     for comment in &comments {
         let line = comment.line;
-        // Find the next code line after this comment and get its sequence
-        // position.
-        let anchor_seq = src_lines[line..]
-            .iter()
-            .enumerate()
-            .find_map(|(offset, l)| {
-                let t = l.trim();
-                if !t.is_empty() && !t.starts_with("//") && !t.starts_with("/*") {
-                    code_line_of[line + offset]
-                } else {
-                    None
-                }
-            })
-            .unwrap_or(seq);
-        // A comment is trailing when its source line contains code before the
-        // comment marker.
         let trimmed_src = src_lines[line].trim();
         let is_trailing = !trimmed_src.starts_with("//") && !trimmed_src.starts_with("/*");
+
+        let anchor_line = if is_trailing {
+            line
+        } else {
+            // Leading comment – find the next code line.
+            src_lines[line..]
+                .iter()
+                .enumerate()
+                .find_map(|(offset, l)| {
+                    let t = l.trim();
+                    if !t.is_empty() && !t.starts_with("//") && !t.starts_with("/*") {
+                        Some(line + offset)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(line)
+        };
+
         anchored
-            .entry(anchor_seq)
+            .entry(anchor_line)
             .or_default()
             .push((is_trailing, comment.text.trim_end().to_string()));
     }
@@ -75,81 +68,304 @@ pub fn format_source(source: &str, config: &Config) -> String {
 
     let mut p = Printer::new(config.clone());
     p.print_program(&program);
-    let mut formatted = p.into_string();
+    let formatted = p.into_string();
 
-    if matches!(config.blank_lines, config::BlankLines::Collapse) {
-        formatted = preserve_original_blank_lines(source, &formatted);
-    }
+    // Build a content-based line map from original code lines to formatted
+    // code lines.  This survives AST expansion (e.g. arrow expression body →
+    // block body) because it matches by normalized content.
+    let line_map = build_line_map(source, &formatted);
 
     if !comments.is_empty() {
-        formatted = reinsert_comments(&formatted, &anchored);
+        reinsert_comments(
+            &formatted,
+            &src_lines,
+            &anchored,
+            &line_map,
+            matches!(config.blank_lines, config::BlankLines::Collapse),
+        )
+    } else if matches!(config.blank_lines, config::BlankLines::Collapse) {
+        preserve_blank_lines_only(&formatted, &src_lines, &line_map)
+    } else {
+        formatted
     }
-
-    formatted
 }
 
-fn reinsert_comments(formatted: &str, anchored: &Anchored) -> String {
+/// Build a mapping from original code line index to formatted code line index
+/// by comparing normalized content (whitespace-collapsed text).
+///
+/// Entries for comment-only or blank original lines are `None`.
+fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
+    let orig_lines: Vec<&str> = original.lines().collect();
     let fmt_lines: Vec<&str> = formatted.lines().collect();
-    let mut result: Vec<String> = Vec::new();
 
-    let mut ordered: Vec<usize> = anchored.keys().copied().collect();
-    ordered.sort();
-    let mut ai = 0usize;
-    let mut seq = 0usize;
+    // Normalize by collapsing runs of whitespace to a single space.
+    fn normalize(s: &str) -> String {
+        s.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
 
-    for fmt_line in &fmt_lines {
-        let trimmed = fmt_line.trim();
-        let is_code =
-            !trimmed.is_empty() && !trimmed.starts_with("//") && !trimmed.starts_with("/*");
-
-        // Draining already-processed anchors that are *behind* the current
-        // position (they belonged to code lines the formatter eliminated).
-        while ai < ordered.len() && ordered[ai] < seq {
-            for (_trailing, text) in &anchored[&ordered[ai]] {
-                result.push(text.clone());
+    // Collect original code lines (non-blank, non-comment-only) with their
+    // normalized content.
+    let orig_code: Vec<(usize, String)> = orig_lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, line)| {
+            let t = line.trim();
+            if t.is_empty() || t.starts_with("//") || t.starts_with("/*") {
+                return None;
             }
-            ai += 1;
-        }
+            // Strip trailing comments before normalizing.
+            let code = if let Some(pos) = t.find("//") {
+                t[..pos].trim_end()
+            } else {
+                t.trim_end()
+            };
+            Some((i, normalize(code)))
+        })
+        .collect();
 
-        if is_code {
-            // Insert all leading comments anchored to this code line.
-            let indent = " ".repeat(fmt_line.len() - fmt_line.trim_start().len());
-            if ai < ordered.len() && ordered[ai] == seq {
-                for (trailing, text) in &anchored[&seq] {
-                    if !trailing {
-                        result.push(format!("{indent}{text}"));
+    // Collect formatted code lines.
+    let fmt_code: Vec<(usize, String)> = fmt_lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, line)| {
+            let t = line.trim();
+            if t.is_empty() {
+                return None;
+            }
+            Some((i, normalize(t)))
+        })
+        .collect();
+
+    let mut orig_to_fmt = vec![None; orig_lines.len()];
+    let mut used_fmt: Vec<bool> = vec![false; fmt_lines.len()];
+
+    // Pass 1: exact normalized-content matching.
+    for (orig_idx, orig_norm) in &orig_code {
+        for (fmt_idx, fmt_norm) in &fmt_code {
+            if !used_fmt[*fmt_idx] && orig_norm == fmt_norm {
+                orig_to_fmt[*orig_idx] = Some(*fmt_idx);
+                used_fmt[*fmt_idx] = true;
+                break;
+            }
+        }
+    }
+
+    // Pass 2: prefix matching (first 2 whitespace tokens) for code lines
+    // whose content changed structurally (e.g. arrow header rewritten from
+    // `=> expr;` to `=> {`).  This fixes comment anchors on lines whose
+    // normalized text no longer matches anything in the formatted output.
+    for (orig_idx, orig_norm) in &orig_code {
+        if orig_to_fmt[*orig_idx].is_some() {
+            continue;
+        }
+        let orig_prefix: Vec<&str> = orig_norm.split_whitespace().take(2).collect();
+        if orig_prefix.is_empty() {
+            continue;
+        }
+        for (fmt_idx, fmt_norm) in &fmt_code {
+            if used_fmt[*fmt_idx] {
+                continue;
+            }
+            let fmt_prefix: Vec<&str> = fmt_norm.split_whitespace().take(2).collect();
+            if orig_prefix == fmt_prefix {
+                orig_to_fmt[*orig_idx] = Some(*fmt_idx);
+                used_fmt[*fmt_idx] = true;
+                break;
+            }
+        }
+    }
+
+    orig_to_fmt
+}
+
+/// Reinsert comments into the formatted output, optionally preserving original
+/// blank lines.  Both use the content-based `orig_to_fmt` line map so they
+/// survive AST-structure changes (expansion / contraction).
+fn reinsert_comments(
+    formatted: &str,
+    orig_lines: &[&str],
+    anchored: &Anchored,
+    orig_to_fmt: &[Option<usize>],
+    preserve_blank_lines: bool,
+) -> String {
+    let fmt_lines: Vec<&str> = formatted.lines().collect();
+
+    // Build blank-line flags indexed by original code-line number.
+    // blank_before_comments[i] = blank line exists above a comment block
+    //   → inserts BEFORE leading comments.
+    // blank_after_comments[i]  = blank line exists between comment block
+    //   and the code → inserts AFTER leading comments (or before code
+    //   when there are no comments at all).
+    let mut orig_blank_before: Vec<bool> = vec![false; orig_lines.len()];
+    let mut blank_before_comments: Vec<bool> = vec![false; orig_lines.len()];
+    let mut blank_after_comments: Vec<bool> = vec![false; orig_lines.len()];
+    if preserve_blank_lines {
+        for (i, _line) in orig_lines.iter().enumerate() {
+            let trimmed = orig_lines[i].trim();
+            if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("/*") {
+                continue;
+            }
+            if i == 0 {
+                continue;
+            }
+            let mut j = i - 1;
+            // Check for blank immediately before this code line.
+            if orig_lines[j].trim().is_empty() {
+                blank_after_comments[i] = true;
+                if j > 0 {
+                    j -= 1;
+                }
+            }
+            // Skip past any comment block.
+            while j > 0 {
+                let t = orig_lines[j].trim();
+                if t.starts_with("//") || t.starts_with("/*") {
+                    j -= 1;
+                } else {
+                    break;
+                }
+            }
+            // Check for blank above the comment block (j > 0 avoids
+            // counting the same blank for both flags at the file start).
+            if j > 0 && orig_lines[j].trim().is_empty() {
+                blank_before_comments[i] = true;
+            }
+            orig_blank_before[i] = blank_before_comments[i] || blank_after_comments[i];
+        }
+    }
+
+    // Build fmt_to_orig reverse map.
+    let fmt_to_orig: Vec<Option<usize>> = {
+        let mut rev = vec![None; fmt_lines.len()];
+        for (orig, fmt) in orig_to_fmt.iter().enumerate() {
+            if let Some(f) = fmt {
+                rev[*f] = Some(orig);
+            }
+        }
+        rev
+    };
+
+    // Collect comment data per formatted line.
+    let mut leading_for_fmt: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut trailing_for_fmt: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut unplaced: Vec<String> = Vec::new();
+
+    for (&anchor_line, comments) in anchored.iter() {
+        // For trailing comments the anchor_line IS a code line → direct
+        // mapping.  For leading comments the anchor_line is the next code
+        // line → also a direct mapping.
+        if let Some(fmt_line) = orig_to_fmt.get(anchor_line).copied().flatten() {
+            for (is_trailing, text) in comments {
+                if *is_trailing {
+                    trailing_for_fmt
+                        .entry(fmt_line)
+                        .or_default()
+                        .push(text.clone());
+                } else {
+                    leading_for_fmt
+                        .entry(fmt_line)
+                        .or_default()
+                        .push(text.clone());
+                }
+            }
+        } else {
+            // Anchor line doesn't appear in the formatted output (very rare
+            // edge case – e.g. comment at end of file).  Try to find the
+            // next code line that does.
+            let next = (anchor_line + 1..orig_to_fmt.len())
+                .find(|&i| orig_to_fmt[i].is_some())
+                .and_then(|i| orig_to_fmt[i]);
+            if let Some(fl) = next {
+                for (is_trailing, text) in comments {
+                    if !is_trailing {
+                        leading_for_fmt.entry(fl).or_default().push(text.clone());
+                    }
+                }
+            } else {
+                // Truly unresolved – collect as unplaced.
+                for (t, text) in comments {
+                    if !t {
+                        unplaced.push(text.clone());
                     }
                 }
             }
-
-            // The code line itself, with trailing comments appended.
-            if ai < ordered.len() && ordered[ai] == seq {
-                let trail: Vec<&str> = anchored[&seq]
-                    .iter()
-                    .filter_map(|(t, txt)| if *t { Some(txt.as_str()) } else { None })
-                    .collect();
-                if trail.is_empty() {
-                    result.push(fmt_line.to_string());
-                } else {
-                    let line = fmt_line.trim_end();
-                    result.push(format!("{}  {}", line, trail.join("  ")));
-                }
-                ai += 1;
-            } else {
-                result.push(fmt_line.to_string());
-            }
-            seq += 1;
-        } else {
-            result.push(fmt_line.to_string());
         }
     }
 
-    // Flush remaining.
-    while ai < ordered.len() {
-        for (_trailing, text) in &anchored[&ordered[ai]] {
-            result.push(text.clone());
+    let mut result: Vec<String> = Vec::new();
+    let mut last_was_blank = false;
+
+    for (fmt_idx, line) in fmt_lines.iter().enumerate() {
+        let trimmed = line.trim();
+
+        // Preserve blank lines already in formatted output (from printer's
+        // built-in blank line between imports and items).
+        if trimmed.is_empty() {
+            if !last_was_blank {
+                result.push(String::new());
+                last_was_blank = true;
+            }
+            continue;
         }
-        ai += 1;
+        last_was_blank = false;
+
+        let indent = " ".repeat(line.len() - line.trim_start().len());
+
+        // ── original blank line preservation (above-comment blanks go before comments) ──
+        if preserve_blank_lines {
+            if let Some(orig_idx) = fmt_to_orig[fmt_idx] {
+                if blank_before_comments[orig_idx]
+                    && result.last().map_or(true, |l| !l.trim().is_empty())
+                {
+                    result.push(String::new());
+                }
+            }
+        }
+
+        // ── leading comments ──
+        if let Some(comments) = leading_for_fmt.remove(&fmt_idx) {
+            for c in &comments {
+                result.push(format!("{indent}{c}"));
+            }
+        }
+
+        // ── original blank line preservation (blanks between comment and code, or simple blanks) ──
+        if preserve_blank_lines {
+            if let Some(orig_idx) = fmt_to_orig[fmt_idx] {
+                if blank_after_comments[orig_idx]
+                    && result.last().map_or(true, |l| !l.trim().is_empty())
+                {
+                    result.push(String::new());
+                }
+            }
+        }
+
+        // ── code / comment line with trailing comments ──
+        let is_code = !trimmed.starts_with("//") && !trimmed.starts_with("/*");
+        if is_code {
+            if let Some(comments) = trailing_for_fmt.remove(&fmt_idx) {
+                result.push(format!("{}  {}", line.trim_end(), comments.join("  ")));
+            } else {
+                result.push(line.to_string());
+            }
+        } else {
+            result.push(line.to_string());
+        }
+    }
+
+    // Flush unplaced comments at the end.
+    for c in &unplaced {
+        result.push(c.clone());
+    }
+    for (_, comments) in leading_for_fmt {
+        for c in &comments {
+            result.push(c.clone());
+        }
+    }
+    for (_, comments) in trailing_for_fmt {
+        for c in &comments {
+            result.push(c.clone());
+        }
     }
 
     let mut out = result.join("\n");
@@ -159,19 +375,21 @@ fn reinsert_comments(formatted: &str, anchored: &Anchored) -> String {
     out
 }
 
-fn preserve_original_blank_lines(original: &str, formatted: &str) -> String {
-    let orig_lines: Vec<&str> = original.lines().collect();
+/// Preserve original blank lines when there are no comments to reinsert.
+fn preserve_blank_lines_only(
+    formatted: &str,
+    orig_lines: &[&str],
+    orig_to_fmt: &[Option<usize>],
+) -> String {
     let fmt_lines: Vec<&str> = formatted.lines().collect();
 
-    let mut orig_blank_before = Vec::new();
-    let mut orig_indents: Vec<usize> = Vec::new();
+    // Build blank_before indexed by original line number.
+    let mut orig_blank_before: Vec<bool> = vec![false; orig_lines.len()];
     for (i, line) in orig_lines.iter().enumerate() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("/*") {
             continue;
         }
-        // Scan backwards past comment-only lines to find the actual previous
-        // content line; blank_before is true only if that line is blank.
         let blank_before = if i == 0 {
             false
         } else {
@@ -186,35 +404,42 @@ fn preserve_original_blank_lines(original: &str, formatted: &str) -> String {
             }
             orig_lines[j].trim().is_empty()
         };
-        orig_blank_before.push(blank_before);
-        orig_indents.push(line.len() - line.trim_start().len());
+        orig_blank_before[i] = blank_before;
     }
 
-    let mut result: Vec<String> = Vec::new();
-    let mut content_idx = 0;
+    // Build fmt_to_orig reverse map.
+    let fmt_to_orig: Vec<Option<usize>> = {
+        let mut rev = vec![None; fmt_lines.len()];
+        for (orig, fmt) in orig_to_fmt.iter().enumerate() {
+            if let Some(f) = fmt {
+                rev[*f] = Some(orig);
+            }
+        }
+        rev
+    };
 
-    for fmt_line in &fmt_lines {
-        if fmt_line.trim().is_empty() {
-            if result.last().map_or(true, |l| !l.trim().is_empty()) {
+    let mut result: Vec<String> = Vec::new();
+    let mut last_was_blank = false;
+
+    for (fmt_idx, line) in fmt_lines.iter().enumerate() {
+        let trimmed = line.trim();
+
+        if trimmed.is_empty() {
+            if !last_was_blank {
                 result.push(String::new());
+                last_was_blank = true;
             }
             continue;
         }
+        last_was_blank = false;
 
-        let fmt_indent = fmt_line.len() - fmt_line.trim_start().len();
-        let is_new_group =
-            content_idx >= orig_indents.len() || fmt_indent <= orig_indents[content_idx];
-
-        if is_new_group && content_idx < orig_blank_before.len() {
-            if orig_blank_before[content_idx] {
-                if result.last().map_or(true, |l| !l.trim().is_empty()) {
-                    result.push(String::new());
-                }
+        if let Some(orig_idx) = fmt_to_orig[fmt_idx] {
+            if orig_blank_before[orig_idx] && result.last().map_or(true, |l| !l.trim().is_empty()) {
+                result.push(String::new());
             }
-            content_idx += 1;
         }
 
-        result.push(fmt_line.to_string());
+        result.push(line.to_string());
     }
 
     if formatted.ends_with('\n') && !result.last().map_or(true, |l| l.is_empty()) {
