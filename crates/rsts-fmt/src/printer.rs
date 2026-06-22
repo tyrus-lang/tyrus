@@ -142,8 +142,8 @@ impl Printer {
                 self.print_type_params(type_params);
                 self.push("(");
                 self.print_params(params);
-                self.push("): ");
-                self.print_type(ret_type);
+                self.push(")");
+                self.print_type_annotation(ret_type);
                 self.push(" =>");
                 self.push_space();
                 if body.is_empty() {
@@ -192,7 +192,7 @@ impl Printer {
 
     fn print_type(&mut self, ty: &Type) {
         match ty {
-            Type::Infer => self.push("/* inferred */"),
+            Type::Infer => {}
             Type::I32 => self.push("i32"),
             Type::I64 => self.push("i64"),
             Type::F32 => self.push("f32"),
@@ -291,6 +291,13 @@ impl Printer {
         self.push(">");
     }
 
+    fn print_type_annotation(&mut self, ty: &Type) {
+        if !matches!(ty, Type::Infer) {
+            self.push(": ");
+            self.print_type(ty);
+        }
+    }
+
     fn print_params(&mut self, params: &[Param]) {
         let mut first = true;
         for param in params {
@@ -302,8 +309,7 @@ impl Printer {
                 self.push("mut ");
             }
             self.push(&param.name);
-            self.push(": ");
-            self.print_type(&param.ty);
+            self.print_type_annotation(&param.ty);
         }
     }
 
@@ -323,8 +329,7 @@ impl Printer {
                     self.push("const ");
                 }
                 self.push(name);
-                self.push(": ");
-                self.print_type(ty);
+                self.print_type_annotation(ty);
                 self.push(" = ");
                 self.print_expr(value);
                 if top_level {
@@ -403,22 +408,11 @@ impl Printer {
             return;
         }
         self.indent += 1;
-        for (i, stmt) in stmts.iter().enumerate() {
-            if i > 0 && (self.is_control_stmt(stmt) || self.is_control_stmt(&stmts[i - 1])) {
-                self.buf.push('\n');
-                self.line_len = 0;
-            }
+        for stmt in stmts {
             self.newline();
             self.print_stmt(stmt, true);
         }
         self.indent -= 1;
-    }
-
-    fn is_control_stmt(&self, stmt: &Stmt) -> bool {
-        matches!(
-            stmt,
-            Stmt::While { .. } | Stmt::For { .. } | Stmt::Expr(Expr::If { .. })
-        )
     }
 
     fn assign_op_str(op: &AssignOp) -> &'static str {
@@ -433,6 +427,28 @@ impl Printer {
             AssignOp::AndAssign => " &&= ",
             AssignOp::OrAssign => " ||= ",
             AssignOp::NullCoalesceAssign => " ??= ",
+        }
+    }
+
+    fn print_ternary_chain(&mut self, then_expr: &Expr, else_expr: &Expr) {
+        self.newline();
+        self.push("? ");
+        self.print_expr(then_expr);
+        match else_expr {
+            Expr::Ternary {
+                cond,
+                then_expr: t,
+                else_expr: e,
+            } => {
+                self.newline();
+                self.push(": ");
+                self.print_expr(cond);
+                self.print_ternary_chain(t, e);
+            }
+            other => {
+                self.push(" : ");
+                self.print_expr(other);
+            }
         }
     }
 
@@ -500,11 +516,24 @@ impl Printer {
                 then_expr,
                 else_expr,
             } => {
-                self.print_expr(cond);
-                self.push(" ? ");
-                self.print_expr(then_expr);
-                self.push(" : ");
-                self.print_expr(else_expr);
+                let inline_size = 3
+                    + expr_inline_len(cond)
+                    + 3
+                    + expr_inline_len(then_expr)
+                    + 3
+                    + expr_inline_len(else_expr);
+                if self.will_exceed_width(inline_size) {
+                    self.print_expr(cond);
+                    self.indent += 1;
+                    self.print_ternary_chain(then_expr, else_expr);
+                    self.indent -= 1;
+                } else {
+                    self.print_expr(cond);
+                    self.push(" ? ");
+                    self.print_expr(then_expr);
+                    self.push(" : ");
+                    self.print_expr(else_expr);
+                }
             }
             Expr::Borrow { mutable, name } => {
                 if *mutable {
@@ -527,8 +556,7 @@ impl Printer {
                 self.push("?.");
                 self.push(method);
                 self.push("(");
-                self.print_expr_list(args);
-                self.push(")");
+                self.print_args_or_list(args);
             }
             Expr::MethodCall {
                 object,
@@ -539,8 +567,7 @@ impl Printer {
                 self.push(".");
                 self.push(method);
                 self.push("(");
-                self.print_expr_list(args);
-                self.push(")");
+                self.print_args_or_list(args);
             }
             Expr::FnCall {
                 callee,
@@ -561,8 +588,7 @@ impl Printer {
                     self.push(">");
                 }
                 self.push("(");
-                self.print_expr_list(args);
-                self.push(")");
+                self.print_args_or_list(args);
             }
             Expr::ArrowFn {
                 type_params,
@@ -573,8 +599,8 @@ impl Printer {
                 self.print_type_params(type_params);
                 self.push("(");
                 self.print_params(params);
-                self.push("): ");
-                self.print_type(ret_type);
+                self.push(")");
+                self.print_type_annotation(ret_type);
                 self.push(" =>");
                 self.push_space();
                 if body.is_empty() {
@@ -637,6 +663,29 @@ impl Printer {
             }
         }
         self.push("`");
+    }
+
+    fn print_args_or_list(&mut self, args: &[Expr]) {
+        if self.should_expand_args(args) {
+            self.newline_indent();
+            let mut first = true;
+            for arg in args {
+                if !first {
+                    self.push(",");
+                    self.newline();
+                }
+                first = false;
+                self.print_expr(arg);
+            }
+            if self.has_trailing_comma() {
+                self.push(",");
+            }
+            self.newline_dedent();
+            self.push(")");
+        } else {
+            self.print_expr_list(args);
+            self.push(")");
+        }
     }
 
     fn print_expr_list(&mut self, args: &[Expr]) {
@@ -761,22 +810,57 @@ impl Printer {
         )
     }
 
+    fn will_exceed_width(&self, extra: usize) -> bool {
+        self.line_len + extra > self.config.line_width as usize
+    }
+
     fn should_expand_array(&self, elements: &[Expr]) -> bool {
-        match self.config.array_expand {
+        let base = match self.config.array_expand {
             crate::config::LiteralExpand::ExpandAll => elements.len() > 1,
             crate::config::LiteralExpand::Simple => {
                 elements.len() > 1 && elements.iter().any(|e| self.is_complex_expr(e))
             }
+        };
+        if base {
+            return true;
         }
+        if elements.len() <= 1 {
+            return false;
+        }
+        let space = if self.config.bracket_spacing { 2 } else { 0 };
+        let inner: usize = elements.iter().map(expr_inline_len).sum();
+        let commas = 2 * (elements.len() - 1);
+        self.will_exceed_width(1 + space + inner + commas + space)
     }
 
     fn should_expand_object(&self, fields: &[(String, Expr)]) -> bool {
-        match self.config.object_expand {
+        let base = match self.config.object_expand {
             crate::config::LiteralExpand::ExpandAll => fields.len() > 1,
             crate::config::LiteralExpand::Simple => {
                 fields.len() > 1 && fields.iter().any(|(_, v)| self.is_complex_expr(v))
             }
+        };
+        if base {
+            return true;
         }
+        if fields.len() <= 1 {
+            return false;
+        }
+        let space = if self.config.bracket_spacing { 2 } else { 0 };
+        let inner: usize = fields
+            .iter()
+            .map(|(k, v)| k.len() + 2 + expr_inline_len(v))
+            .sum();
+        let commas = 2 * (fields.len() - 1);
+        self.will_exceed_width(1 + space + inner + commas + space)
+    }
+
+    fn should_expand_args(&self, args: &[Expr]) -> bool {
+        if args.len() <= 1 {
+            return false;
+        }
+        let args_len = inline_expr_list_len(args);
+        self.will_exceed_width(1 + args_len + 1)
     }
 
     fn is_complex_expr(&self, expr: &Expr) -> bool {
@@ -864,6 +948,149 @@ fn needs_parens_right(expr: &Expr, parent_prec: u8, right_assoc: bool) -> bool {
             }
         }
         None => false,
+    }
+}
+
+fn expr_inline_len(expr: &Expr) -> usize {
+    match expr {
+        Expr::StrLit(s) => s.len() + 2,
+        Expr::TemplateLit(parts) => {
+            let inner: usize = parts
+                .iter()
+                .map(|p| match p {
+                    TemplatePart::Text(t) => t.len(),
+                    TemplatePart::Expr(e) => 2 + expr_inline_len(e),
+                })
+                .sum();
+            inner + 2
+        }
+        Expr::IntLit(n) => {
+            let s = n.to_string();
+            if *n < 0 {
+                s.len()
+            } else {
+                s.len()
+            }
+        }
+        Expr::FloatLit(n) => format(n).len(),
+        Expr::BoolLit(true) => 4,
+        Expr::BoolLit(false) => 5,
+        Expr::Null => 4,
+        Expr::ObjectLit(fields) => {
+            if fields.is_empty() {
+                return 2;
+            }
+            let inner: usize = fields
+                .iter()
+                .map(|(k, v)| k.len() + 2 + expr_inline_len(v))
+                .sum();
+            let commas = 2 * (fields.len().saturating_sub(1));
+            2 + inner + commas + 2
+        }
+        Expr::ArrayLit(elements) => {
+            if elements.is_empty() {
+                return 2;
+            }
+            let inner: usize = elements.iter().map(expr_inline_len).sum();
+            let commas = 2 * (elements.len().saturating_sub(1));
+            2 + inner + commas + 2
+        }
+        Expr::Ident(s) => s.len(),
+        Expr::FieldAccess { object, field } => expr_inline_len(object) + 1 + field.len(),
+        Expr::IndexAccess { object, index } => {
+            expr_inline_len(object) + 1 + expr_inline_len(index) + 1
+        }
+        Expr::BinOp { left, right, op } => {
+            let op_str = binop_str(op);
+            expr_inline_len(left) + 1 + op_str.len() + 1 + expr_inline_len(right)
+        }
+        Expr::Not(inner) => 1 + expr_inline_len(inner),
+        Expr::Neg(inner) => 1 + expr_inline_len(inner),
+        Expr::PrefixIncr(inner) => 2 + expr_inline_len(inner),
+        Expr::PrefixDecr(inner) => 2 + expr_inline_len(inner),
+        Expr::PostfixIncr(inner) => expr_inline_len(inner) + 2,
+        Expr::PostfixDecr(inner) => expr_inline_len(inner) + 2,
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            expr_inline_len(cond) + 3 + expr_inline_len(then_expr) + 3 + expr_inline_len(else_expr)
+        }
+        Expr::Borrow { mutable, name } => {
+            let prefix = if *mutable { 5 } else { 1 };
+            prefix + name.len()
+        }
+        Expr::Unwrap(inner) => expr_inline_len(inner) + 1,
+        Expr::OptionalMethodCall {
+            object,
+            method,
+            args,
+            ..
+        } => expr_inline_len(object) + 2 + method.len() + 1 + inline_expr_list_len(args) + 1,
+        Expr::MethodCall {
+            object,
+            method,
+            args,
+            ..
+        } => expr_inline_len(object) + 1 + method.len() + 1 + inline_expr_list_len(args) + 1,
+        Expr::FnCall {
+            callee,
+            type_args,
+            args,
+            ..
+        } => {
+            let type_args_len = if type_args.is_empty() {
+                0
+            } else {
+                let inner: usize = type_args.iter().map(type_inline_len).sum();
+                let commas = 2 * (type_args.len() - 1);
+                1 + inner + commas + 1
+            };
+            callee.len() + type_args_len + 1 + inline_expr_list_len(args) + 1
+        }
+        Expr::ArrowFn { .. } | Expr::If { .. } => 30,
+    }
+}
+
+fn inline_expr_list_len(args: &[Expr]) -> usize {
+    if args.is_empty() {
+        return 0;
+    }
+    args.iter().map(expr_inline_len).sum::<usize>() + 2 * (args.len() - 1)
+}
+
+fn type_inline_len(ty: &Type) -> usize {
+    match ty {
+        Type::Infer => 10,
+        Type::I32 => 3,
+        Type::I64 => 3,
+        Type::F32 => 3,
+        Type::F64 => 3,
+        Type::Bool => 4,
+        Type::Str => 6,
+        Type::Void => 4,
+        Type::Named(s) | Type::Generic(s) => s.len(),
+        Type::Array(element) => type_inline_len(element) + 2,
+        Type::Ref(t) => 1 + type_inline_len(t),
+        Type::MutRef(t) => 5 + type_inline_len(t),
+        Type::Optional(t) => type_inline_len(t) + 1,
+        Type::Function { params, ret } => {
+            let inner: usize = params.iter().map(type_inline_len).sum();
+            let commas = 2 * (params.len().saturating_sub(1));
+            inner + commas + 4 + type_inline_len(ret)
+        }
+        Type::GenericFunction {
+            type_params,
+            params,
+            ret,
+        } => {
+            let tps: usize = type_params.iter().map(|tp| tp.name.len()).sum();
+            let tp_commas = 2 * (type_params.len().saturating_sub(1));
+            let inner: usize = params.iter().map(type_inline_len).sum();
+            let commas = 2 * (params.len().saturating_sub(1));
+            1 + tps + tp_commas + 1 + inner + commas + 4 + type_inline_len(ret)
+        }
     }
 }
 

@@ -1153,7 +1153,11 @@ impl Parser {
         // : ReturnType
         let ret_type = if matches!(self.peek(), Some(Token::Colon)) {
             self.advance();
-            self.parse_type()?
+            if matches!(self.peek(), Some(Token::Arrow)) {
+                Type::Infer
+            } else {
+                self.parse_type()?
+            }
         } else {
             Type::Infer
         };
@@ -1225,7 +1229,11 @@ impl Parser {
 
             let ty = if matches!(self.peek(), Some(Token::Colon)) {
                 self.advance();
-                self.parse_type()?
+                if matches!(self.peek(), Some(Token::RParen) | Some(Token::Comma)) {
+                    Type::Infer
+                } else {
+                    self.parse_type()?
+                }
             } else {
                 Type::Infer
             };

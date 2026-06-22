@@ -25,8 +25,8 @@ Number of spaces per indentation level (used when `indent_style` is `"spaces"`).
 
 ## `line_width`
 
-Maximum line length in characters. Currently reserved; automatic line wrapping
-is not yet implemented.
+Maximum line length in characters. Arrays, object literals, and function-call
+arguments that exceed this limit are automatically expanded to multi-line.
 
 | Default | Values |
 |---------|--------|

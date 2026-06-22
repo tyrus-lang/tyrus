@@ -41,12 +41,14 @@ fn preserve_original_blank_lines(original: &str, formatted: &str) -> String {
     let fmt_lines: Vec<&str> = formatted.lines().collect();
 
     let mut orig_blank_before = Vec::new();
+    let mut orig_indents: Vec<usize> = Vec::new();
     for (i, line) in orig_lines.iter().enumerate() {
         if line.trim().is_empty() {
             continue;
         }
         let blank_before = i > 0 && orig_lines[i - 1].trim().is_empty();
         orig_blank_before.push(blank_before);
+        orig_indents.push(line.len() - line.trim_start().len());
     }
 
     let mut result: Vec<String> = Vec::new();
@@ -60,14 +62,20 @@ fn preserve_original_blank_lines(original: &str, formatted: &str) -> String {
             continue;
         }
 
-        if content_idx < orig_blank_before.len() && orig_blank_before[content_idx] {
-            if result.last().map_or(true, |l| !l.trim().is_empty()) {
-                result.push(String::new());
+        let fmt_indent = fmt_line.len() - fmt_line.trim_start().len();
+        let is_new_group = content_idx >= orig_indents.len()
+            || fmt_indent <= orig_indents[content_idx];
+
+        if is_new_group && content_idx < orig_blank_before.len() {
+            if orig_blank_before[content_idx] {
+                if result.last().map_or(true, |l| !l.trim().is_empty()) {
+                    result.push(String::new());
+                }
             }
+            content_idx += 1;
         }
 
         result.push(fmt_line.to_string());
-        content_idx += 1;
     }
 
     if formatted.ends_with('\n') && !result.last().map_or(true, |l| l.is_empty()) {
