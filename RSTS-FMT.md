@@ -137,3 +137,31 @@ Controls when an object literal is expanded to multi-line.
 - `"simple"` — expand only when at least one value is a complex expression.
   Example: `{ x: 1, y: 2 }` stays inline; `{ x: foo(1) }` expands.
 - `"expand-all"` — always expand if there are multiple fields.
+
+---
+
+## `blank_lines`
+
+Controls blank lines between top-level items (imports, declarations, statements).
+
+| Default   | Values                   |
+|-----------|--------------------------|
+| `"off"`   | `"off"`, `"collapse"`    |
+
+- `"off"` — blank line handling is disabled. Original blank lines between
+  top-level items are preserved as-is.
+- `"collapse"` — collapses blank lines between items, but inserts a blank
+  line between the imports section and the items section.
+
+---
+
+## `final_newline`
+
+Controls whether a trailing newline is added at the end of the file.
+
+| Default | Values          |
+|---------|-----------------|
+| `true`  | `true`, `false` |
+
+- `true` — ensure the file ends with a newline character.
+- `false` — omit the trailing newline.

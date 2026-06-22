@@ -11,6 +11,10 @@ use printer::Printer;
 use rsts_core::{lexer::Token, parser::Parser};
 
 pub fn format_source(source: &str, config: &Config) -> String {
+    if matches!(config.blank_lines, config::BlankLines::Off) {
+        return source.to_string();
+    }
+
     let tokens: Vec<Token> = Token::lexer(source)
         .filter_map(|result| result.ok())
         .collect();

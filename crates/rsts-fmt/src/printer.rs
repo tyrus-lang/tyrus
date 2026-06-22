@@ -70,8 +70,12 @@ impl Printer {
             self.print_import(import);
         }
         if !program.imports.is_empty() && !program.items.is_empty() {
-            self.newline();
-            self.newline();
+            if matches!(self.config.blank_lines, crate::config::BlankLines::Collapse) {
+                self.newline();
+                self.newline();
+            } else {
+                self.newline();
+            }
             first = true;
         }
         for item in &program.items {
@@ -86,6 +90,8 @@ impl Printer {
                 _ => false,
             });
             self.print_item(item, exported);
+        }
+        if !first && self.config.final_newline {
             self.newline();
         }
     }
@@ -681,6 +687,7 @@ impl Printer {
             self.newline_dedent();
             self.push("]");
         } else {
+            self.push_space();
             let mut first = true;
             for elem in elements {
                 if !first {
@@ -689,6 +696,7 @@ impl Printer {
                 first = false;
                 self.print_expr(elem);
             }
+            self.push_space();
             self.push("]");
         }
     }
@@ -718,6 +726,7 @@ impl Printer {
             self.newline_dedent();
             self.push("}");
         } else {
+            self.push_space();
             let mut first = true;
             for (key, val) in fields {
                 if !first {
@@ -728,7 +737,8 @@ impl Printer {
                 self.push(": ");
                 self.print_expr(val);
             }
-            self.push(" }");
+            self.push_space();
+            self.push("}");
         }
     }
 
@@ -901,7 +911,7 @@ mod tests {
         let result = fmt("import{x}from\"mod\";const main=():void=>{};");
         assert_eq!(
             result,
-            "import { x } from \"mod\";\n\nconst main = (): void => {};\n"
+            "import { x } from \"mod\";\nconst main = (): void => {};\n"
         );
         let result2 = fmt("const main=():void=>{return 1;};");
         assert_eq!(result2, "const main = (): void => {\n    return 1;\n};\n");
@@ -924,5 +934,86 @@ mod tests {
     fn formats_while_loop() {
         let result = fmt("let i:i32=0;while(i<10){i+=1;}");
         assert!(result.contains("while ("));
+    }
+
+    fn fmt_with_config(source: &str, config: Config) -> String {
+        let tokens: Vec<_> = Token::lexer(source).filter_map(|r| r.ok()).collect();
+        let mut parser = rsts_core::parser::Parser::new(tokens);
+        let program = parser.parse_program().unwrap();
+        let mut p = Printer::new(config);
+        p.print_program(&program);
+        p.into_string()
+    }
+
+    #[test]
+    fn default_none_blank_lines() {
+        let config = Config::default();
+        let result = fmt_with_config(
+            "const a: i32 = 1;\nconst b: i32 = 2;\nconst c: i32 = 3;",
+            config,
+        );
+        assert_eq!(
+            result,
+            "const a: i32 = 1;\nconst b: i32 = 2;\nconst c: i32 = 3;\n"
+        );
+    }
+
+    #[test]
+    fn off_blank_lines_with_imports() {
+        let mut config = Config::default();
+        config.blank_lines = crate::config::BlankLines::Off;
+        let result = fmt_with_config(
+            "import { x } from \"mod1\";\nimport { y } from \"mod2\";\nconst a: i32 = 1;",
+            config,
+        );
+        assert_eq!(
+            result,
+            "import { x } from \"mod1\";\nimport { y } from \"mod2\";\nconst a: i32 = 1;\n"
+        );
+    }
+
+    #[test]
+    fn collapse_blank_lines() {
+        let mut config = Config::default();
+        config.blank_lines = crate::config::BlankLines::Collapse;
+        let result = fmt_with_config(
+            "import { x } from \"mod1\";\nimport { y } from \"mod2\";\nconst a: i32 = 1;",
+            config,
+        );
+        assert_eq!(
+            result,
+            "import { x } from \"mod1\";\nimport { y } from \"mod2\";\n\nconst a: i32 = 1;\n"
+        );
+    }
+
+    #[test]
+    fn no_final_newline() {
+        let mut config = Config::default();
+        config.final_newline = false;
+        let result = fmt_with_config("const x: i32 = 42;", config);
+        assert_eq!(result, "const x: i32 = 42;");
+    }
+
+    #[test]
+    fn no_final_newline_multiple_items() {
+        let mut config = Config::default();
+        config.final_newline = false;
+        let result = fmt_with_config("const a: i32 = 1;\nconst b: i32 = 2;", config);
+        assert_eq!(result, "const a: i32 = 1;\nconst b: i32 = 2;");
+    }
+
+    #[test]
+    fn collapse_and_no_final() {
+        let mut config = Config::default();
+        config.blank_lines = crate::config::BlankLines::Collapse;
+        config.final_newline = false;
+        let result = fmt_with_config(
+            "import { x } from \"mod\";\nconst a: i32 = 1;\nconst b: i32 = 2;",
+            config,
+        );
+        assert_eq!(
+            result,
+            "import { x } from \"mod\";\n\nconst a: i32 = 1;\nconst b: i32 = 2;"
+        );
     }
 }

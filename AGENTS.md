@@ -78,3 +78,5 @@
   `#[serde(rename_all = "kebab-case")]` e implementar `Default`.
 - Novas variantes de enum devem ser adicionadas ao `RSTS-FMT.md` e ao JSON de
   exemplo em `src/main.rs`.
+- Toda nova propriedade do `rsts-fmt` deve ter hover e completion via JSON
+  Schema em `editors/vscode/schemas/rsts-fmt.schema.json`.

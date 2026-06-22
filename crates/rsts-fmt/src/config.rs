@@ -95,6 +95,19 @@ impl Default for LiteralExpand {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BlankLines {
+    Off,
+    Collapse,
+}
+
+impl Default for BlankLines {
+    fn default() -> Self {
+        Self::Off
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct Config {
     #[serde(default = "default_indent_width")]
     pub indent_width: u8,
@@ -118,6 +131,10 @@ pub struct Config {
     pub array_expand: LiteralExpand,
     #[serde(default)]
     pub object_expand: LiteralExpand,
+    #[serde(default)]
+    pub blank_lines: BlankLines,
+    #[serde(default = "default_true")]
+    pub final_newline: bool,
 }
 
 fn default_indent_width() -> u8 {
@@ -146,6 +163,8 @@ impl Default for Config {
             bracket_spacing: true,
             array_expand: LiteralExpand::Simple,
             object_expand: LiteralExpand::Simple,
+            blank_lines: BlankLines::Off,
+            final_newline: true,
         }
     }
 }

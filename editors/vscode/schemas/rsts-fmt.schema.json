@@ -68,6 +68,17 @@
       "default": "simple",
       "enum": ["simple", "expand-all"],
       "description": "When to expand object literals to multi-line."
+    },
+    "blank_lines": {
+      "type": "string",
+      "default": "off",
+      "enum": ["off", "collapse"],
+      "description": "Blank lines between top-level items (imports, declarations)."
+    },
+    "final_newline": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether to end the file with a newline."
     }
   }
 }
