@@ -3,6 +3,20 @@
 The formatter reads `rsts-fmt.json` from the project root. All keys are optional;
 defaults are used when a key is absent.
 
+- [`array_expand`](#array_expand)
+- [`arrow_parens`](#arrow_parens)
+- [`blank_lines`](#blank_lines)
+- [`brace_spacing`](#brace_spacing)
+- [`brace_style`](#brace_style)
+- [`final_newline`](#final_newline)
+- [`indent_style`](#indent_style)
+- [`indent_width`](#indent_width)
+- [`line_width`](#line_width)
+- [`object_expand`](#object_expand)
+- [`quote_style`](#quote_style)
+- [`semicolons`](#semicolons)
+- [`trailing_comma`](#trailing_comma)
+
 ---
 
 ## `array_expand`
