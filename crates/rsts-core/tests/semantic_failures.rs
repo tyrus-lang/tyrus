@@ -117,6 +117,15 @@ fn rejects_semantically_invalid_programs() {
         ("const name: string = \"rsts\"; name.charAt(0, 1);", "E0061"),
         ("const name: string = \"rsts\"; name.indexOf();", "E0061"),
         ("const name: string = \"rsts\"; const neg: string = -name;", "E0308"),
+        ("const value: bool = true; const r: i32 = value & 1;", "E0369"),
+        ("const value: bool = true; const r: i32 = value | 1;", "E0369"),
+        ("const value: bool = true; const r: i32 = value ^ 1;", "E0369"),
+        ("const value: bool = true; const r: i32 = value << 1;", "E0369"),
+        ("const value: bool = true; const r: i32 = value >> 1;", "E0369"),
+        ("const value: bool = true; const r: i32 = value >>> 1;", "E0369"),
+        ("const value: bool = true; const r: i32 = ~value;", "E0308"),
+        ("let x: string = \"a\"; x &= 1;", "E0368"),
+        ("let x: i32 = 5; x &= true;", "E0308"),
     ];
 
     for (source, expected) in cases {

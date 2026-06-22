@@ -60,6 +60,24 @@ impl<'ctx> Codegen<'ctx> {
                     AssignOp::PowAssign => {
                         self.emit_binop(&BinOp::Pow, &Expr::Ident(name.clone()), value)?
                     }
+                    AssignOp::BitAndAssign => {
+                        self.emit_binop(&BinOp::BitAnd, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::BitOrAssign => {
+                        self.emit_binop(&BinOp::BitOr, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::BitXorAssign => {
+                        self.emit_binop(&BinOp::BitXor, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::ShlAssign => {
+                        self.emit_binop(&BinOp::Shl, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::ShrAssign => {
+                        self.emit_binop(&BinOp::Shr, &Expr::Ident(name.clone()), value)?
+                    }
+                    AssignOp::UShrAssign => {
+                        self.emit_binop(&BinOp::UShr, &Expr::Ident(name.clone()), value)?
+                    }
                     AssignOp::AndAssign | AssignOp::OrAssign | AssignOp::NullCoalesceAssign => {
                         unreachable!()
                     }

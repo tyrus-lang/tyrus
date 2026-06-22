@@ -451,7 +451,9 @@ impl Renamer {
                 self.rename_expr(left);
                 self.rename_expr(right);
             }
-            Expr::Not(inner) | Expr::Neg(inner) | Expr::Unwrap(inner) => self.rename_expr(inner),
+            Expr::Not(inner) | Expr::Neg(inner) | Expr::BitNot(inner) | Expr::Unwrap(inner) => {
+                self.rename_expr(inner)
+            }
             Expr::PrefixIncr(inner)
             | Expr::PrefixDecr(inner)
             | Expr::PostfixIncr(inner)

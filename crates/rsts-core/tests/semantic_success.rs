@@ -32,6 +32,32 @@ fn accepts_well_typed_language_constructs() {
 }
 
 #[test]
+fn accepts_bitwise_operators() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const a: i32 = 5 & 3;
+                const b: i32 = a | 2;
+                const c: i32 = b ^ 1;
+                const d: i32 = c << 2;
+                const e: i32 = d >> 1;
+                const f: i32 = e >>> 1;
+                const g: i32 = ~f;
+                let h: i32 = 5;
+                h &= 3;
+                h |= 2;
+                h ^= 1;
+                h <<= 1;
+                h >>= 1;
+                h >>>= 1;
+                console.log(g);
+                console.log(h);
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_recursion_and_exhaustive_returns() {
     assert_well_typed(
         r#"

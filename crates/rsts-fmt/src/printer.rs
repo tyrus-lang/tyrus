@@ -505,6 +505,12 @@ impl Printer {
             AssignOp::AndAssign => " &&= ",
             AssignOp::OrAssign => " ||= ",
             AssignOp::NullCoalesceAssign => " ??= ",
+            AssignOp::BitAndAssign => " &= ",
+            AssignOp::BitOrAssign => " |= ",
+            AssignOp::BitXorAssign => " ^= ",
+            AssignOp::ShlAssign => " <<= ",
+            AssignOp::ShrAssign => " >>= ",
+            AssignOp::UShrAssign => " >>>= ",
         }
     }
 
@@ -571,6 +577,10 @@ impl Printer {
             }
             Expr::Neg(inner) => {
                 self.push("-");
+                self.print_expr(inner);
+            }
+            Expr::BitNot(inner) => {
+                self.push("~");
                 self.print_expr(inner);
             }
             Expr::PrefixIncr(inner) => {
@@ -979,6 +989,12 @@ fn binop_str(op: &BinOp) -> &str {
         BinOp::And => "&&",
         BinOp::Or => "||",
         BinOp::NullCoalesce => "??",
+        BinOp::BitAnd => "&",
+        BinOp::BitOr => "|",
+        BinOp::BitXor => "^",
+        BinOp::Shl => "<<",
+        BinOp::Shr => ">>",
+        BinOp::UShr => ">>>",
     }
 }
 
@@ -987,11 +1003,15 @@ fn binop_precedence(op: &BinOp) -> u8 {
         BinOp::NullCoalesce => 1,
         BinOp::Or => 2,
         BinOp::And => 3,
-        BinOp::Eq | BinOp::Neq => 4,
-        BinOp::Gt | BinOp::Lt | BinOp::Gte | BinOp::Lte => 5,
-        BinOp::Add | BinOp::Sub => 6,
-        BinOp::Mul | BinOp::Div | BinOp::Mod => 7,
-        BinOp::Pow => 8,
+        BinOp::BitOr => 4,
+        BinOp::BitXor => 5,
+        BinOp::BitAnd => 6,
+        BinOp::Eq | BinOp::Neq => 7,
+        BinOp::Gt | BinOp::Lt | BinOp::Gte | BinOp::Lte => 8,
+        BinOp::Shl | BinOp::Shr | BinOp::UShr => 9,
+        BinOp::Add | BinOp::Sub => 10,
+        BinOp::Mul | BinOp::Div | BinOp::Mod => 11,
+        BinOp::Pow => 12,
     }
 }
 
@@ -1081,6 +1101,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         }
         Expr::Not(inner) => 1 + expr_inline_len(inner),
         Expr::Neg(inner) => 1 + expr_inline_len(inner),
+        Expr::BitNot(inner) => 1 + expr_inline_len(inner),
         Expr::PrefixIncr(inner) => 2 + expr_inline_len(inner),
         Expr::PrefixDecr(inner) => 2 + expr_inline_len(inner),
         Expr::PostfixIncr(inner) => expr_inline_len(inner) + 2,

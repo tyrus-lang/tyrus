@@ -122,7 +122,7 @@ source.rsts
 
 **Lexer** (`crates/rsts-core/src/lexer.rs`) — powered by [logos](https://github.com/maciejhirsz/logos). Tokenizes the source into typed tokens. Keywords (`const`, `let`, `if`, `return`, etc.) are matched before the generic `Ident` rule. Whitespace and comments are skipped.
 
-**Parser** (`crates/rsts-core/src/parser.rs`) — recursive descent parser. Produces a typed AST defined in `crates/rsts-core/src/ast.rs`. Operator precedence (lowest to highest): `??` → `||` → `&&` → `===`/`!==` → `>`/`<`/`>=`/`<=` → `+`/`-` → `*`/`/`/`%` → `**` → unary → postfix.
+**Parser** (`crates/rsts-core/src/parser.rs`) — recursive descent parser. Produces a typed AST defined in `crates/rsts-core/src/ast.rs`. Operator precedence (lowest to highest): `??` → `||` → `&&` → `|` → `^` → `&` → `===`/`!==` → `>`/`<`/`>=`/`<=` → `<<`/`>>`/`>>>` → `+`/`-` → `*`/`/`/`%` → `**` → unary → postfix.
 
 **Semantic Analyzer** (`crates/rsts-core/src/type_checker.rs`) — resolves lexical scopes and symbols, infers every expression type, validates assignments, operators, function arguments, return values and exhaustive return paths. Diagnostics carry stable error codes and source ranges. Imported signatures are checked across module boundaries before LLVM generation.
 
@@ -495,11 +495,12 @@ const increment = (mut n: i32): i32 => {
 | Category | Operators |
 |----------|-----------|
 | Arithmetic | `+` `-` `*` `/` `%` `**` |
-| Unary | `-` `+` `++` `--` `!` |
+| Unary | `-` `+` `++` `--` `!` `~` |
+| Bitwise | `&` `\|` `^` `~` `<<` `>>` `>>>` |
 | Comparison | `>` `<` `>=` `<=` `===` `!==` |
 | Logical | `&&` `\|\|` |
 | Ternary | `? :` |
-| Assignment | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&&=` `\|\|=` `??=` |
+| Assignment | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `\|=` `^=` `<<=` `>>=` `>>>=` `&&=` `\|\|=` `??=` |
 | Null safety | `??` `?.` `!` (postfix unwrap) |
 | Borrow | `&` `&mut` |
 
@@ -815,6 +816,38 @@ const post: i32 = counter++; // post: 1, counter: 2
 ```
 
 `++` and `--` require a mutable numeric target and work with both integers and floats.
+
+### Bitwise operators
+
+Bitwise operators require integer operands (`i32` or `i64`) and produce an integer result of the same type:
+
+```typescript
+const a: i32 = 5;   // 0101
+const b: i32 = 3;   // 0011
+
+const and: i32 = a & b;   // 0001 → 1
+const or: i32  = a | b;   // 0111 → 7
+const xor: i32 = a ^ b;   // 0110 → 6
+const not: i32 = ~a;      // ...11111010 → -6
+
+const shl: i32 = a << 1;  // 1010 → 10
+const shr: i32 = (-16) >> 2;   // -4 (sign-extending)
+const ushr: i32 = (-16) >>> 2; // 1073741820 (zero-fill)
+```
+
+Compound assignment forms are supported for mutable variables:
+
+```typescript
+let value: i32 = 5;
+value &= 3;    // value = value & 3
+value |= 2;    // value = value | 2
+value ^= 1;    // value = value ^ 1
+value <<= 1;   // value = value << 1
+value >>= 2;   // value = value >> 2
+value >>>= 2;  // value = value >>> 2
+```
+
+`&` is also used for borrow expressions (`&T`, `&mut T`). The parser disambiguates by position: prefix `&` is a borrow, infix `&` is bitwise AND.
 
 ### Ternary operator
 

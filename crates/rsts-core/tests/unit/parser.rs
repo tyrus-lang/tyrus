@@ -241,6 +241,50 @@ fn parses_named_imports_aliases_and_exports() {
 }
 
 #[test]
+fn parses_bitwise_operators() {
+    let program = parse(
+        "const main = (): void => { const a: i32 = 5 & 3 | 2 ^ 1 << 4 >> 2 >>> 1; };",
+    );
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    let Stmt::VarDecl { value, .. } = &body[0] else {
+        panic!("expected variable declaration");
+    };
+    let Expr::BinOp { op: _op, left: _left, right: _right } = value else {
+        panic!("expected binary operation");
+    };
+}
+
+#[test]
+fn parses_bitwise_not() {
+    let program = parse("const main = (): void => { const a: i32 = ~1; };");
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    let Stmt::VarDecl { value, .. } = &body[0] else {
+        panic!("expected variable declaration");
+    };
+    assert!(matches!(value, Expr::BitNot(_)));
+}
+
+#[test]
+fn parses_bitwise_compound_assignments() {
+    let program = parse(
+        "const main = (): void => { let x: i32 = 5; x &= 3; x |= 2; x ^= 1; x <<= 1; x >>= 1; x >>>= 1; };",
+    );
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    assert!(matches!(&body[1], Stmt::Assign { op: AssignOp::BitAndAssign, .. }));
+    assert!(matches!(&body[2], Stmt::Assign { op: AssignOp::BitOrAssign, .. }));
+    assert!(matches!(&body[3], Stmt::Assign { op: AssignOp::BitXorAssign, .. }));
+    assert!(matches!(&body[4], Stmt::Assign { op: AssignOp::ShlAssign, .. }));
+    assert!(matches!(&body[5], Stmt::Assign { op: AssignOp::ShrAssign, .. }));
+    assert!(matches!(&body[6], Stmt::Assign { op: AssignOp::UShrAssign, .. }));
+}
+
+#[test]
 fn parses_interfaces_object_literals_and_field_access() {
     let program = parse(
         r#"

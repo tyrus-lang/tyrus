@@ -60,7 +60,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 - [x] Operadores unários numéricos `-value` e `+value`
 - [x] Incremento e decremento prefixo e postfixo: `++value`, `value++`, `--value`, `value--`
-- [ ] Operadores bitwise `&`, `|`, `^`, `~`, `<<`, `>>` e `>>>`, incluindo atribuições compostas
+- [x] Operadores bitwise `&`, `|`, `^`, `~`, `<<`, `>>` e `>>>`, incluindo atribuições compostas
 - [x] Operador condicional ternário `condition ? whenTrue : whenFalse`
 - [ ] Operador `as` para type assertions (`value as Type`)
 - [ ] Operadores de narrowing `typeof` e `in`, compartilhados pelo compilador e LSP

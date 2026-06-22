@@ -322,6 +322,22 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
 
+            Expr::BitNot(inner) => {
+                let val = self.emit_expr(inner)?;
+                if val.is_int_value() {
+                    let int_val = val.into_int_value();
+                    let ty = int_val.get_type();
+                    let all_ones = ty.const_int(!0, false);
+                    Ok(self
+                        .builder
+                        .build_xor(int_val, all_ones, "bitnot")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("unary `~` requires an integer value".to_string())
+                }
+            }
+
             Expr::Borrow { name, .. } => {
                 // A borrow compiles to a pointer load — same as an Ident load
                 // The distinction matters only to the borrow checker.
@@ -1542,6 +1558,72 @@ impl<'ctx> Codegen<'ctx> {
                 inkwell::FloatPredicate::OLE,
                 "lte",
             ),
+            BinOp::BitAnd => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_and(lv.into_int_value(), rv.into_int_value(), "bitand")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `&` requires integer operands".to_string())
+                }
+            }
+            BinOp::BitOr => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_or(lv.into_int_value(), rv.into_int_value(), "bitor")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `|` requires integer operands".to_string())
+                }
+            }
+            BinOp::BitXor => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_xor(lv.into_int_value(), rv.into_int_value(), "bitxor")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `^` requires integer operands".to_string())
+                }
+            }
+            BinOp::Shl => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_left_shift(lv.into_int_value(), rv.into_int_value(), "shl")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `<<` requires integer operands".to_string())
+                }
+            }
+            BinOp::Shr => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_right_shift(lv.into_int_value(), rv.into_int_value(), true, "shr")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `>>` requires integer operands".to_string())
+                }
+            }
+            BinOp::UShr => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_right_shift(lv.into_int_value(), rv.into_int_value(), false, "ushr")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `>>>` requires integer operands".to_string())
+                }
+            }
             BinOp::And | BinOp::Or | BinOp::NullCoalesce => {
                 unreachable!("lazy operators are emitted before eager operands")
             }
@@ -1870,7 +1952,7 @@ impl<'ctx> Codegen<'ctx> {
             | Expr::Null
             | Expr::ArrowFn { .. }
             | Expr::If { .. } => None,
-            Expr::Neg(inner) => self.expr_type_hint(inner),
+            Expr::Neg(inner) | Expr::BitNot(inner) => self.expr_type_hint(inner),
             Expr::PrefixIncr(inner)
             | Expr::PostfixIncr(inner)
             | Expr::PrefixDecr(inner)

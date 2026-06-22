@@ -516,6 +516,30 @@ impl Parser {
                         self.advance();
                         Some(AssignOp::OrAssign)
                     }
+                    Some(Token::AmpersandEq) => {
+                        self.advance();
+                        Some(AssignOp::BitAndAssign)
+                    }
+                    Some(Token::PipeEq) => {
+                        self.advance();
+                        Some(AssignOp::BitOrAssign)
+                    }
+                    Some(Token::CaretEq) => {
+                        self.advance();
+                        Some(AssignOp::BitXorAssign)
+                    }
+                    Some(Token::ShlEq) => {
+                        self.advance();
+                        Some(AssignOp::ShlAssign)
+                    }
+                    Some(Token::ShrEq) => {
+                        self.advance();
+                        Some(AssignOp::ShrAssign)
+                    }
+                    Some(Token::UShrEq) => {
+                        self.advance();
+                        Some(AssignOp::UShrAssign)
+                    }
                     Some(Token::NullCoalesceEq) => {
                         self.advance();
                         Some(AssignOp::NullCoalesceAssign)
@@ -599,13 +623,83 @@ impl Parser {
     }
 
     fn parse_and(&mut self) -> Result<Expr, String> {
-        let mut left = self.parse_equality()?;
+        let mut left = self.parse_bitwise_or()?;
 
         while matches!(self.peek(), Some(Token::And)) {
             self.advance();
-            let right = self.parse_equality()?;
+            let right = self.parse_bitwise_or()?;
             left = Expr::BinOp {
                 op: BinOp::And,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_bitwise_or(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_bitwise_xor()?;
+
+        while matches!(self.peek(), Some(Token::Pipe)) {
+            self.advance();
+            let right = self.parse_bitwise_xor()?;
+            left = Expr::BinOp {
+                op: BinOp::BitOr,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_bitwise_xor(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_bitwise_and()?;
+
+        while matches!(self.peek(), Some(Token::Caret)) {
+            self.advance();
+            let right = self.parse_bitwise_and()?;
+            left = Expr::BinOp {
+                op: BinOp::BitXor,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_bitwise_and(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_shift()?;
+
+        while matches!(self.peek(), Some(Token::Ampersand)) {
+            self.advance();
+            let right = self.parse_shift()?;
+            left = Expr::BinOp {
+                op: BinOp::BitAnd,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_shift(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_equality()?;
+
+        loop {
+            let op = match self.peek() {
+                Some(Token::Shl) => BinOp::Shl,
+                Some(Token::Shr) => BinOp::Shr,
+                Some(Token::UShr) => BinOp::UShr,
+                _ => break,
+            };
+            self.advance();
+            let right = self.parse_equality()?;
+            left = Expr::BinOp {
+                op,
                 left: Box::new(left),
                 right: Box::new(right),
             };
@@ -745,6 +839,12 @@ impl Parser {
         if matches!(self.peek(), Some(Token::Plus)) {
             self.advance();
             return self.parse_unary();
+        }
+
+        if matches!(self.peek(), Some(Token::Tilde)) {
+            self.advance();
+            let expr = self.parse_unary()?;
+            return Ok(Expr::BitNot(Box::new(expr)));
         }
 
         // &mut name  or  &name

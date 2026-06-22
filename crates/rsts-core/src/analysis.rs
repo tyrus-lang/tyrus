@@ -621,7 +621,7 @@ impl<'a> NodeSpanCollector<'a> {
                 start = self.expression(left).start;
                 self.expression(right);
             }
-            Expr::Not(inner) | Expr::Neg(inner) | Expr::Unwrap(inner) => {
+            Expr::Not(inner) | Expr::Neg(inner) | Expr::BitNot(inner) | Expr::Unwrap(inner) => {
                 self.expression(inner);
             }
             Expr::PrefixIncr(inner)
@@ -727,7 +727,7 @@ impl<'a> NodeSpanCollector<'a> {
                 self.synthetic_expression(left, range);
                 self.synthetic_expression(right, range);
             }
-            Expr::Not(inner) | Expr::Neg(inner) | Expr::Unwrap(inner) => {
+            Expr::Not(inner) | Expr::Neg(inner) | Expr::BitNot(inner) | Expr::Unwrap(inner) => {
                 self.synthetic_expression(inner, range)
             }
             Expr::PrefixIncr(inner)
@@ -1178,7 +1178,7 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
             collect_expr(left, prototypes);
             collect_expr(right, prototypes);
         }
-        Expr::Not(inner) | Expr::Neg(inner) | Expr::Unwrap(inner) => {
+        Expr::Not(inner) | Expr::Neg(inner) | Expr::BitNot(inner) | Expr::Unwrap(inner) => {
             collect_expr(inner, prototypes)
         }
         Expr::PrefixIncr(inner)

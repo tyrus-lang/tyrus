@@ -168,6 +168,24 @@ pub enum Token {
     #[token("??=")]
     NullCoalesceEq,
 
+    #[token("&=")]
+    AmpersandEq,
+
+    #[token("|=")]
+    PipeEq,
+
+    #[token("^=")]
+    CaretEq,
+
+    #[token("<<=")]
+    ShlEq,
+
+    #[token(">>=")]
+    ShrEq,
+
+    #[token(">>>=")]
+    UShrEq,
+
     #[token("**")]
     Power,
 
@@ -216,6 +234,25 @@ pub enum Token {
     // ── Borrow / reference ───────────────────────────────────────────────────
     #[token("&")]
     Ampersand,
+
+    // ── Bitwise ───────────────────────────────────────────────────────────────
+    #[token("|")]
+    Pipe,
+
+    #[token("^")]
+    Caret,
+
+    #[token("~")]
+    Tilde,
+
+    #[token("<<")]
+    Shl,
+
+    #[token(">>")]
+    Shr,
+
+    #[token(">>>")]
+    UShr,
 
     // ── Punctuation ──────────────────────────────────────────────────────────
     #[token("...")]

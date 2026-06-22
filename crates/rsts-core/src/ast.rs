@@ -160,6 +160,12 @@ pub enum BinOp {
     And,
     Or,
     NullCoalesce, // ??
+    BitAnd,       // &
+    BitOr,        // |
+    BitXor,       // ^
+    Shl,          // <<
+    Shr,          // >>
+    UShr,         // >>>
 }
 
 /// Expressions — every value-producing construct.
@@ -198,6 +204,9 @@ pub enum Expr {
 
     // Unary: -expr
     Neg(Box<Expr>),
+
+    // Unary: ~expr
+    BitNot(Box<Expr>),
 
     // ++expr / --expr
     PrefixIncr(Box<Expr>),
@@ -349,6 +358,12 @@ pub enum AssignOp {
     AndAssign,
     OrAssign,
     NullCoalesceAssign,
+    BitAndAssign,
+    BitOrAssign,
+    BitXorAssign,
+    ShlAssign,
+    ShrAssign,
+    UShrAssign,
 }
 
 /// Top-level items in a .rsts file.

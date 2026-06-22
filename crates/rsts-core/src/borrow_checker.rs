@@ -447,7 +447,9 @@ impl BorrowChecker {
                 self.check_expr_read(right);
             }
 
-            Expr::Not(inner) | Expr::Neg(inner) => self.check_expr_read(inner),
+            Expr::Not(inner) | Expr::Neg(inner) | Expr::BitNot(inner) => {
+                self.check_expr_read(inner)
+            }
 
             Expr::PrefixIncr(inner)
             | Expr::PrefixDecr(inner)

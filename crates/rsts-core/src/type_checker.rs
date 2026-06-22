@@ -1094,6 +1094,20 @@ impl TypeChecker {
                 }
                 actual
             }
+            Expr::BitNot(inner) => {
+                let actual = self.check_expr(inner);
+                if !is_integer_value(&actual) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "operand of unary `~` must be an integer, found `{}`",
+                            actual.display()
+                        ),
+                        expression_subject(inner),
+                    );
+                }
+                actual
+            }
             Expr::BinOp { op, left, right } => self.check_binary(op, left, right),
             Expr::FnCall {
                 callee,
@@ -1202,6 +1216,17 @@ impl TypeChecker {
                 self.require_bool(&left_ty, "left logical operand");
                 self.require_bool(&right_ty, "right logical operand");
                 ValueType::Known(Type::Bool)
+            }
+            BinOp::BitAnd
+            | BinOp::BitOr
+            | BinOp::BitXor
+            | BinOp::Shl
+            | BinOp::Shr
+            | BinOp::UShr => {
+                if !is_integer_value(&left_ty) || !is_integer_value(&right_ty) {
+                    self.binary_mismatch(binop_display_name(op), &left_ty, &right_ty, left, right);
+                }
+                self.numeric_result(binop_display_name(op), &left_ty, &right_ty, left, right)
             }
             BinOp::NullCoalesce => match &left_ty {
                 ValueType::Known(Type::Optional(inner)) => {
@@ -1818,6 +1843,26 @@ impl TypeChecker {
             self.require_assignable(target, value, name, "E0308");
             return;
         }
+        if matches!(
+            op,
+            crate::ast::AssignOp::BitAndAssign
+                | crate::ast::AssignOp::BitOrAssign
+                | crate::ast::AssignOp::BitXorAssign
+                | crate::ast::AssignOp::ShlAssign
+                | crate::ast::AssignOp::ShrAssign
+                | crate::ast::AssignOp::UShrAssign
+        ) {
+            if !is_integer_type(target) {
+                self.error(
+                    "E0368",
+                    format!("bitwise assignment is not supported for `{name}`"),
+                    Some(name),
+                );
+                return;
+            }
+            self.require_assignable(target, value, name, "E0308");
+            return;
+        }
         if matches!(op, crate::ast::AssignOp::AddAssign)
             && is_string(&ValueType::known(target))
             && is_string(value)
@@ -2190,6 +2235,38 @@ fn is_numeric(ty: &ValueType) -> bool {
     matches!(ty, ValueType::IntegerLiteral | ValueType::FloatLiteral)
         || matches!(ty, ValueType::Known(known) if is_numeric_type(transparent_type(known)))
         || matches!(ty, ValueType::Unknown | ValueType::Error)
+}
+
+fn is_integer_value(ty: &ValueType) -> bool {
+    matches!(ty, ValueType::IntegerLiteral)
+        || matches!(ty, ValueType::Known(known) if is_integer_type(transparent_type(known)))
+        || matches!(ty, ValueType::Unknown | ValueType::Error)
+}
+
+fn binop_display_name(op: &BinOp) -> &'static str {
+    match op {
+        BinOp::Add => "+",
+        BinOp::Sub => "-",
+        BinOp::Mul => "*",
+        BinOp::Div => "/",
+        BinOp::Mod => "%",
+        BinOp::Pow => "**",
+        BinOp::Eq => "===",
+        BinOp::Neq => "!==",
+        BinOp::Gt => ">",
+        BinOp::Lt => "<",
+        BinOp::Gte => ">=",
+        BinOp::Lte => "<=",
+        BinOp::And => "&&",
+        BinOp::Or => "||",
+        BinOp::NullCoalesce => "??",
+        BinOp::BitAnd => "&",
+        BinOp::BitOr => "|",
+        BinOp::BitXor => "^",
+        BinOp::Shl => "<<",
+        BinOp::Shr => ">>",
+        BinOp::UShr => ">>>",
+    }
 }
 
 fn is_numeric_type(ty: &Type) -> bool {
