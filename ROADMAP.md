@@ -5,6 +5,12 @@ Rust, preservando uma sintaxe familiar para quem desenvolve em TypeScript. O
 foco inicial é software de backend e ferramentas de linha de comando, não o
 JavaScript executado em navegadores.
 
+## Prioridade imediata: completude básica da linguagem
+
+Antes de ampliar HTTP, banco de dados, concorrência ou outras plataformas,
+fechar as construções cotidianas abaixo. Esses itens devem permanecer à frente
+de funcionalidades grandes enquanto ainda houver lacunas básicas.
+
 ## Implementado
 
 - [x] Projetos com manifesto `rsts.json` e ponto de entrada configurável
@@ -41,12 +47,6 @@ JavaScript executado em navegadores.
 - [x] Interfaces estruturais, object literals e acesso tipado a propriedades
 - [x] Comentários de linha `//` e de bloco `/* ... */`, incluindo syntax highlighting no VS Code
 - [x] Métodos funcionais de arrays com callbacks síncronos tipados e inferência contextual
-
-## Prioridade imediata: completude básica da linguagem
-
-Antes de ampliar HTTP, banco de dados, concorrência ou outras plataformas,
-fechar as construções cotidianas abaixo. Esses itens devem permanecer à frente
-de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 ### Correções semânticas prioritárias
 
@@ -96,15 +96,6 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] `as const` para literais profundamente imutáveis com tipo widening controlado
 - [ ] Comentários de documentação `/** ... */` integrados a hover, completion e futura geração automática de documentação
 
-### Ordem recomendada para os próximos ciclos
-
-1. Corrigir short-circuit, optional chaining, unwrap, divisão por zero e ordem de avaliação.
-2. ~~Operadores unários, incremento/decremento, `break`, `continue`, `else if`, ternário e literais numéricos completos.~~ ✅ concluído
-3. ~~API nativa de `string`~~ ✅ concluída
-4. Parâmetros opcionais/default/rest, inferência de retorno e desestruturação.
-5. Bitwise, `do ... while`, `switch`, spread/rest e refinamento da análise de fluxo.
-6. Type aliases, unions, tipos literais, `readonly`, `unknown` e `never`.
-
 ## Próximos fundamentos da linguagem
 
 - [ ] Análise de fluxo para ownership, moves e nullability em todos os caminhos
@@ -130,6 +121,8 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] Compatibilidade progressiva com a superfície moderna do TypeScript 7, com matriz explícita de recursos suportados, divergentes e pendentes
 - [ ] Imports default e por namespace, reexports e resolução de pacotes externos
 - [ ] Visibilidade pública e privada
+- [ ] Macros e metaprogramação (macros higiênicas ou equivalente)
+- [ ] Sistema de atributos/decorators (`@test`, `@deprecated`, serialization hints etc.)
 - [ ] Tratamento de erros com tipos equivalentes a `Result<T, E>` e `?`
 - [ ] Operações `unsafe` isoladas e auditáveis para FFI e baixo nível
 
@@ -177,13 +170,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] Política de compatibilidade e versionamento da linguagem
 - [ ] Especificação formal da sintaxe e da semântica
 - [ ] Rename, referências, signature help, formatação e tokens semânticos via LSP
-
-## Critério de segurança
-
-Os itens atuais de ownership e borrowing são uma base, não equivalem ainda às
-garantias completas do Rust. A linguagem só deverá se declarar segura para uso
-em produção depois de validar lifetimes, destruição, concorrência, FFI, análise
-de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativos.
+- [ ] Debug symbols (DWARF), stepping e integração com depuradores (LLDB, GDB, VS Code Debug Adapter)
 
 ### Gerenciamento de Memória, Escopo e Ciclo de Vida (Lifetimes)
 - [ ] Implementação de Non-Lexical Lifetimes (NLL) para reduzir falsos positivos no borrow checker
@@ -202,61 +189,6 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 - [ ] Sistema de documentação executável (testes integrados em blocos de comentários JSDoc `/** */`)
 - [ ] Diagnósticos ricos no terminal com renderização de código afetado (span highlighting) e sugestões de correção (`help:`)
 
-1. Ferramentas do ecossistema — muito ausentes
-O roadmap foca quase tudo na linguagem em si, mas faltam:
-
- rsts new --lib para criar bibliotecas (não só executáveis)
- rsts check — valida sem compilar (igual cargo check, muito mais rápido no dia a dia)
- rsts clean — limpa o diretório target/
- rsts build --target wasm32 — compilação para WebAssembly (LLVM já suporta)
- Cache de compilação incremental — recompilar só o que mudou
-
- 2. Diagnósticos e experiência do desenvolvedor
-Tem LSP listado mas falta detalhar:
-
- Mensagens de erro com sugestões de correção, igual ao Rust (help:, note:)
- Span highlighting no terminal — mostrar o trecho exato do código que falhou com ^~~~
- Stack traces legíveis em panic (unwrap de null, divisão por zero)
- --emit ir para inspecionar o LLVM IR gerado (essencial para debug de codegen)
-
- 3. Interoperabilidade que faz sentido para o público-alvo
-Quem vem do TS/Node vai querer:
-
- Geração de .d.ts — para expor APIs rsts para projetos TypeScript consumirem
- Leitura de tsconfig.json para compatibilidade de tipos em projetos híbridos
- Chamada de funções C via FFI tem item, mas falta o inverso — expor funções rsts para C (extern "C")
-
- 4. Segurança de memória — lacunas específicas
-O critério de segurança no final menciona isso, mas vale explicitar no roadmap:
-
- Non-lexical lifetimes (NLL) — o borrow checker atual é léxico, o que gera falsos positivos desnecessários
- Análise de fluxo para moves dentro de if/else — cada caminho invalida ownership independentemente
- Detecção de use-after-free em ponteiros raw (quando FFI existir)
-
- 5. Strings — incompleto para uso real
-Tem a API de métodos listada, mas falta:
-
- Template literals com interpolação `hello, ${name}!` — está na sintaxe TS mas não no roadmap
- Strings multilinhas
- string vs &string bem definido — o roadmap não deixa claro quando uma string é owned vs borrowed
-
- 6. Testes — mencionado mas vago
-
- rsts test como comando nativo
- Sintaxe de testes integrada à linguagem (sem framework externo)
- Testes de documentação (igual Rust — exemplos no /** */ que são compilados)
-
- 7. Uma coisa que está faltando completamente
-Plano de compatibilidade com o TypeScript. O público-alvo são devs TS. Faz sentido ter uma seção explícita dizendo:
-
-"Esses recursos do TypeScript são intencionalmente diferentes em rsts e por quê"
-
-Por exemplo: sem any, sem undefined, === obrigatório, tipos opcionais com T? em vez de T | null | undefined. Isso evita confusão e é um diferencial da linguagem.
-
-1. Manifesto de compatibilidade com TypeScript
-
-Criar uma seção explícita:
-
 ## Compatibilidade e divergências com TypeScript
 
 - [ ] Matriz oficial: suportado, parcialmente suportado, divergente e não planejado
@@ -268,99 +200,55 @@ Criar uma seção explícita:
 - [ ] Explicar regras de coerção: sem coerções implícitas perigosas
 - [ ] Explicar igualdade: `===` e `!==` como padrão obrigatório
 
-Isso é muito importante porque o público-alvo vem do TS, mas a linguagem não deve prometer “TypeScript nativo”. Melhor vender como:
-
-Sintaxe familiar ao TypeScript, sem herdar suas partes inseguras.
-
-2. Toolchain estilo Cargo
-
-Essa parte está faltando bastante:
-
 ## Ferramentas do ecossistema
 
-- [ ] `rsts new` para criar projetos executáveis
 - [ ] `rsts new --lib` para criar bibliotecas
 - [ ] `rsts init` para inicializar projeto em pasta existente
-- [ ] `rsts check` para typecheck, borrow check e análise sem codegen
-- [ ] `rsts build`
-- [ ] `rsts run`
-- [ ] `rsts clean`
-- [ ] `rsts test`
-- [ ] `rsts doc`
+- [ ] `rsts clean` — limpa o diretório target/
+- [ ] `rsts build --target wasm32` — compilação para WebAssembly
+- [ ] `rsts doc` — geração de documentação
 - [ ] `rsts add` para adicionar dependências
 - [ ] `rsts update` para atualizar lockfile
-- [ ] Cache incremental de compilação
+- [ ] Cache incremental de compilação — recompilar só o que mudou
 - [ ] Diretório `target/` padronizado
 - [ ] Lockfile `rsts.lock`
-
-rsts check eu colocaria como prioridade alta. Ele muda completamente a experiência diária.
-
-3. Diagnósticos de alto nível
-
-Você já citou diagnósticos estruturados, mas eu detalharia:
 
 ## Diagnósticos e experiência de erro
 
 - [ ] Mensagens com `error:`, `help:` e `note:`
-- [ ] Span highlighting no terminal com `^~~~`
 - [ ] Sugestões automáticas de correção
 - [ ] Diagnósticos específicos para ownership, borrow e nullability
 - [ ] Stack traces legíveis em panics controlados
 - [ ] `RSTS_BACKTRACE=1` para depuração
 - [ ] `--explain E0001` para explicar códigos de erro
+- [ ] Sistema de error codes com categorias, estabilidade semântica e versionamento
 - [ ] `--emit llvm-ir`
 - [ ] `--emit ast`
 - [ ] `--emit hir`
 - [ ] `--emit mir` ou IR semântico próprio
 
-Esse --explain E0001 seria excelente para parecer linguagem séria.
-
-4. Strings e texto
-
-Eu colocaria como prioridade básica:
-
 ## Strings e texto
 
-- [ ] Template literals: `` `Olá, ${name}` ``
 - [ ] Strings multilinhas
 - [ ] Escapes Unicode
-- [ ] Diferença formal entre `string`, `&string` e slices
-- [ ] Conversão explícita para string
 - [ ] Encoding UTF-8 documentado
 - [ ] Iteração por bytes, chars e grapheme clusters
 
-Importante: string.length em JS conta UTF-16 code units. Em Rust, string é UTF-8. rsts precisa decidir isso cedo.
-
-5. Sistema de testes nativo
 ## Testes
 
-- [ ] `rsts test`
-- [ ] Funções de teste com atributo/decorator, exemplo: `@test`
+- [ ] Funções de teste com decorator/atributo, exemplo: `@test`
 - [ ] Asserções nativas: `assert`, `assertEqual`, `assertThrows`
-- [ ] Testes que devem falhar em compilação
-- [ ] Testes de documentação em blocos `/** */`
 - [ ] Snapshot tests opcionais
 - [ ] Cobertura de código
 
-Testes que devem falhar em compilação são essenciais para borrow checker e type checker.
-
-6. Interoperabilidade
-
-Eu adicionaria:
-
 ## Interoperabilidade
 
-- [ ] FFI C: chamar funções C
-- [ ] FFI C: expor funções rsts para C com ABI estável
+- [ ] FFI C: expor funções rsts para C com ABI estável (`extern "C"`)
 - [ ] Geração de headers `.h`
 - [ ] Geração de bindings TypeScript `.d.ts`
 - [ ] Exportar bibliotecas como `.so`, `.dll` e `.dylib`
-- [ ] WebAssembly `wasm32`
 - [ ] Geração de bindings JS para WASM
 
-Eu não priorizaria tsconfig.json no começo. Talvez colocar como futuro, porque rsts não compila TS de verdade. Mas .d.ts e WASM fazem bastante sentido.
-
-7. Pacotes e módulos
 ## Sistema de pacotes
 
 - [ ] Registro de pacotes
@@ -368,16 +256,12 @@ Eu não priorizaria tsconfig.json no começo. Talvez colocar como futuro, porque
 - [ ] Dependências por Git
 - [ ] Dependências versionadas
 - [ ] SemVer oficial
-- [ ] Lockfile determinístico
 - [ ] Namespaces de pacotes
 - [ ] Publicação com `rsts publish`
 
-Sem isso, a linguagem fica difícil de crescer.
-
-8. Especificação formal
 ## Especificação da linguagem
 
-- [ ] Gramática oficial
+- [ ] Gramática oficial (formal)
 - [ ] Especificação de tipos
 - [ ] Especificação de ownership e borrowing
 - [ ] Especificação de nullability
@@ -386,36 +270,26 @@ Sem isso, a linguagem fica difícil de crescer.
 - [ ] Especificação de ABI
 - [ ] Política de estabilidade
 
-Isso é importante principalmente porque você está misturando sintaxe TS com semântica Rust.
-
-9. Segurança e unsafe
 ## Modelo de segurança
 
-- [ ] Blocos `unsafe`
+- [ ] Blocos `unsafe` isolados e auditáveis para FFI e baixo nível
 - [ ] Regras do que é permitido em `unsafe`
 - [ ] Lints para APIs unsafe
 - [ ] Detecção de vazamento de referências
 - [ ] Validação de ponteiros raw em debug
-- [ ] Sanitizers em builds especiais
-- [ ] Fuzzing do parser, checker e codegen
-10. Itens que eu moveria para prioridade alta
 
-Eu subiria estes:
+### Ordem recomendada para os próximos ciclos
 
-- [ ] `rsts check`
-- [ ] Template literals
-- [ ] Type aliases
-- [ ] Unions
-- [ ] Tipos literais
-- [ ] Narrowing
-- [ ] `Result<T, E>` e operador `?`
-- [ ] Pattern matching
-- [ ] `switch` ou `match`
-- [ ] Documentar divergências com TypeScript
-- [ ] Diagnósticos com `help:` e `note:`
+1. Corrigir short-circuit, optional chaining, unwrap, divisão por zero e ordem de avaliação.
+2. ~~Operadores unários, incremento/decremento, `break`, `continue`, `else if`, ternário e literais numéricos completos.~~ ✅ concluído
+3. ~~API nativa de `string`~~ ✅ concluída
+4. Parâmetros opcionais/default/rest, inferência de retorno e desestruturação.
+5. Bitwise, `do ... while`, `switch`, spread/rest e refinamento da análise de fluxo.
+6. Type aliases, unions, tipos literais, `readonly`, `unknown` e `never`.
 
-Na minha visão, o núcleo mais importante agora é:
+## Critério de segurança
 
-type aliases + unions + narrowing + Result + match/pattern matching + rsts check + manifesto TS.
-
-Isso daria identidade real para a linguagem: familiar como TypeScript, mas com segurança e ergonomia de sistemas.
+Os itens atuais de ownership e borrowing são uma base, não equivalem ainda às
+garantias completas do Rust. A linguagem só deverá se declarar segura para uso
+em produção depois de validar lifetimes, destruição, concorrência, FFI, análise
+de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativos.
