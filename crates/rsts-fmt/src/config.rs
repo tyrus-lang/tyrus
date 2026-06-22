@@ -126,7 +126,7 @@ pub struct Config {
     #[serde(default)]
     pub semicolons: Semicolons,
     #[serde(default = "default_true")]
-    pub bracket_spacing: bool,
+    pub brace_spacing: bool,
     #[serde(default)]
     pub array_expand: LiteralExpand,
     #[serde(default)]
@@ -160,7 +160,7 @@ impl Default for Config {
             arrow_parens: ArrowParens::Always,
             brace_style: BraceStyle::SameLine,
             semicolons: Semicolons::Always,
-            bracket_spacing: true,
+            brace_spacing: true,
             array_expand: LiteralExpand::Simple,
             object_expand: LiteralExpand::Simple,
             blank_lines: BlankLines::Collapse,

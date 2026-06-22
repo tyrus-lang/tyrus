@@ -4,35 +4,11 @@
   "description": "Configuration schema for the rsts formatter.",
   "type": "object",
   "properties": {
-    "indent_width": {
-      "type": "integer",
-      "default": 4,
-      "minimum": 0,
-      "description": "Number of spaces per indentation level."
-    },
-    "indent_style": {
+    "array_expand": {
       "type": "string",
-      "default": "spaces",
-      "enum": ["spaces", "tab"],
-      "description": "Indentation character."
-    },
-    "line_width": {
-      "type": "integer",
-      "default": 80,
-      "minimum": 0,
-      "description": "Maximum line length in characters."
-    },
-    "trailing_comma": {
-      "type": "string",
-      "default": "es5",
-      "enum": ["es5", "all", "none"],
-      "description": "Controls trailing comma in multi-line literals."
-    },
-    "quote_style": {
-      "type": "string",
-      "default": "double",
-      "enum": ["double", "single"],
-      "description": "Preferred quotation mark for string literals."
+      "default": "simple",
+      "enum": ["simple", "expand-all"],
+      "description": "When to expand array literals to multi-line."
     },
     "arrow_parens": {
       "type": "string",
@@ -40,28 +16,45 @@
       "enum": ["always", "as-needed"],
       "description": "Parentheses around single arrow-function parameter."
     },
+    "blank_lines": {
+      "type": "string",
+      "default": "collapse",
+      "enum": ["collapse", "off"],
+      "description": "Blank lines between imports/items sections and around control flow blocks."
+    },
+    "brace_spacing": {
+      "type": "boolean",
+      "default": true,
+      "description": "Space between curly braces and their content."
+    },
     "brace_style": {
       "type": "string",
       "default": "same-line",
       "enum": ["same-line", "next-line"],
       "description": "Placement of opening braces."
     },
-    "semicolons": {
-      "type": "string",
-      "default": "always",
-      "enum": ["always", "none"],
-      "description": "Semicolon usage."
-    },
-    "bracket_spacing": {
+    "final_newline": {
       "type": "boolean",
       "default": true,
-      "description": "Space between brackets and content."
+      "description": "Whether to end the file with a newline."
     },
-    "array_expand": {
+    "indent_style": {
       "type": "string",
-      "default": "simple",
-      "enum": ["simple", "expand-all"],
-      "description": "When to expand array literals to multi-line."
+      "default": "spaces",
+      "enum": ["spaces", "tab"],
+      "description": "Indentation character."
+    },
+    "indent_width": {
+      "type": "integer",
+      "default": 4,
+      "minimum": 0,
+      "description": "Number of spaces per indentation level."
+    },
+    "line_width": {
+      "type": "integer",
+      "default": 80,
+      "minimum": 0,
+      "description": "Maximum line length in characters."
     },
     "object_expand": {
       "type": "string",
@@ -69,16 +62,23 @@
       "enum": ["simple", "expand-all"],
       "description": "When to expand object literals to multi-line."
     },
-    "blank_lines": {
+    "quote_style": {
       "type": "string",
-      "default": "collapse",
-      "enum": ["collapse", "off"],
-      "description": "Blank lines between imports/items sections and around control flow blocks."
+      "default": "double",
+      "enum": ["double", "single"],
+      "description": "Preferred quotation mark for string literals."
     },
-    "final_newline": {
-      "type": "boolean",
-      "default": true,
-      "description": "Whether to end the file with a newline."
+    "semicolons": {
+      "type": "string",
+      "default": "always",
+      "enum": ["always", "none"],
+      "description": "Semicolon usage."
+    },
+    "trailing_comma": {
+      "type": "string",
+      "default": "es5",
+      "enum": ["es5", "all", "none"],
+      "description": "Controls trailing comma in multi-line literals."
     }
   }
 }

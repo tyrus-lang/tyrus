@@ -53,7 +53,7 @@ impl Printer {
     }
 
     fn push_space(&mut self) {
-        if self.config.bracket_spacing {
+        if self.config.brace_spacing {
             self.push(" ");
         }
     }
@@ -748,7 +748,6 @@ impl Printer {
             self.newline_dedent();
             self.push("]");
         } else {
-            self.push_space();
             let mut first = true;
             for elem in elements {
                 if !first {
@@ -757,7 +756,6 @@ impl Printer {
                 first = false;
                 self.print_expr(elem);
             }
-            self.push_space();
             self.push("]");
         }
     }
@@ -827,10 +825,9 @@ impl Printer {
         if elements.len() <= 1 {
             return false;
         }
-        let space = if self.config.bracket_spacing { 2 } else { 0 };
         let inner: usize = elements.iter().map(expr_inline_len).sum();
         let commas = 2 * (elements.len() - 1);
-        self.will_exceed_width(1 + space + inner + commas + space)
+        self.will_exceed_width(1 + inner + commas)
     }
 
     fn should_expand_object(&self, fields: &[(String, Expr)]) -> bool {
@@ -846,7 +843,7 @@ impl Printer {
         if fields.len() <= 1 {
             return false;
         }
-        let space = if self.config.bracket_spacing { 2 } else { 0 };
+        let space = if self.config.brace_spacing { 2 } else { 0 };
         let inner: usize = fields
             .iter()
             .map(|(k, v)| k.len() + 2 + expr_inline_len(v))

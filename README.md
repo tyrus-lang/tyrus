@@ -203,33 +203,37 @@ in the project root (falls back to defaults if absent):
 
 ```json
 {
-    "indent_width": 4,
-    "indent_style": "spaces",
-    "line_width": 80,
-    "trailing_comma": "es5",
-    "quote_style": "double",
-    "arrow_parens": "always",
-    "brace_style": "same-line",
-    "semicolons": "always",
-    "bracket_spacing": true,
     "array_expand": "simple",
-    "object_expand": "simple"
+    "arrow_parens": "always",
+    "blank_lines": "collapse",
+    "brace_spacing": true,
+    "brace_style": "same-line",
+    "final_newline": true,
+    "indent_style": "spaces",
+    "indent_width": 4,
+    "line_width": 80,
+    "object_expand": "simple",
+    "quote_style": "double",
+    "semicolons": "always",
+    "trailing_comma": "es5"
 }
 ```
 
 | Option | Values | Default |
 |--------|--------|---------|
+| `array_expand` | `"simple"` / `"expand-all"` | `"simple"` |
+| `arrow_parens` | `"always"` / `"as-needed"` | `"always"` |
+| `blank_lines` | `"collapse"` / `"off"` | `"collapse"` |
+| `brace_spacing` | `true` / `false` | `true` |
+| `brace_style` | `"same-line"` / `"next-line"` | `"same-line"` |
+| `final_newline` | `true` / `false` | `true` |
 | `indent_style` | `"spaces"` / `"tab"` | `"spaces"` |
 | `indent_width` | integer | `4` |
 | `line_width` | integer | `80` |
-| `trailing_comma` | `"es5"` / `"all"` / `"none"` | `"es5"` |
-| `quote_style` | `"double"` / `"single"` | `"double"` |
-| `arrow_parens` | `"always"` / `"as-needed"` | `"always"` |
-| `brace_style` | `"same-line"` / `"next-line"` | `"same-line"` |
-| `semicolons` | `"always"` / `"none"` | `"always"` |
-| `bracket_spacing` | `true` / `false` | `true` |
-| `array_expand` | `"simple"` / `"expand-all"` | `"simple"` |
 | `object_expand` | `"simple"` / `"expand-all"` | `"simple"` |
+| `quote_style` | `"double"` / `"single"` | `"double"` |
+| `semicolons` | `"always"` / `"none"` | `"always"` |
+| `trailing_comma` | `"es5"` / `"all"` / `"none"` | `"es5"` |
 
 See [`RSTS-FMT.md`](RSTS-FMT.md) for the full configuration reference.
 

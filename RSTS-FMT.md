@@ -5,19 +5,6 @@ defaults are used when a key is absent.
 
 ---
 
-## `arrow_parens`
-
-Controls whether parentheses wrap a single arrow-function parameter.
-
-| Default     | Values                     |
-|-------------|----------------------------|
-| `"always"`  | `"always"`, `"as-needed"` |
-
-- `"always"` — always include parentheses: `(x) => x`
-- `"as-needed"` — omit parentheses around a single parameter: `x => x`
-
----
-
 ## `array_expand`
 
 Controls when an array literal is expanded to multi-line.
@@ -30,6 +17,19 @@ Controls when an array literal is expanded to multi-line.
   (function call, method call, nested literal, operator, etc.)
   Example: `["a", "b", "c"]` stays inline; `[foo(1), bar(2)]` expands.
 - `"expand-all"` — always expand if there are multiple elements.
+
+---
+
+## `arrow_parens`
+
+Controls whether parentheses wrap a single arrow-function parameter.
+
+| Default     | Values                     |
+|-------------|----------------------------|
+| `"always"`  | `"always"`, `"as-needed"` |
+
+- `"always"` — always include parentheses: `(x) => x`
+- `"as-needed"` — omit parentheses around a single parameter: `x => x`
 
 ---
 
@@ -49,6 +49,19 @@ Controls blank lines between top-level items (imports, declarations, statements)
 
 ---
 
+## `brace_spacing`
+
+Whether to print a space between curly braces and their content.
+
+| Default | Values          |
+|---------|-----------------|
+| `true`  | `true`, `false` |
+
+- `true` — `{ x: 1 }`
+- `false` — `{x: 1}`
+
+---
+
 ## `brace_style`
 
 Controls placement of opening braces.
@@ -59,19 +72,6 @@ Controls placement of opening braces.
 
 - `"same-line"` — `if (cond) {`
 - `"next-line"` — `if (cond)\n{`
-
----
-
-## `bracket_spacing`
-
-Whether to print a space between brackets and their content.
-
-| Default | Values          |
-|---------|-----------------|
-| `true`  | `true`, `false` |
-
-- `true` — `{ x: 1 }`, `[ 1, 2 ]`
-- `false` — `{x: 1}`, `[1, 2]`
 
 ---
 
