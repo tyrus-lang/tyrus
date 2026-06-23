@@ -730,6 +730,7 @@ dependencies = [
 name = "rsts-lsp"
 version = "0.1.0"
 dependencies = [
+ "logos",
  "rsts-core",
  "tokio",
  "tower-lsp",

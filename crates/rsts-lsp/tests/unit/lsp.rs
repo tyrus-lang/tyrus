@@ -19,6 +19,10 @@ fn completes_http_router_methods() {
         member_completion_receiver("app.", "app.".len()).as_deref(),
         Some("app")
     );
+    assert_eq!(
+        member_completion_receiver("app?.", "app?.".len()).as_deref(),
+        Some("app")
+    );
     let items = http_router_completion_items();
     assert_eq!(items.len(), 13);
     let get = items.iter().find(|item| item.label == "get").unwrap();
@@ -47,6 +51,55 @@ fn completes_array_methods() {
             .kind,
         Some(CompletionItemKind::FIELD)
     );
+}
+
+#[test]
+fn completes_string_members() {
+    let items = string_completion_items();
+    let length = items.iter().find(|item| item.label == "length").unwrap();
+    assert_eq!(length.kind, Some(CompletionItemKind::FIELD));
+    assert_eq!(length.detail.as_deref(), Some("i64"));
+
+    let replace = items.iter().find(|item| item.label == "replace").unwrap();
+    assert_eq!(replace.kind, Some(CompletionItemKind::METHOD));
+    assert_eq!(
+        replace.insert_text.as_deref(),
+        Some("replace(${1:search}, ${2:replacement})")
+    );
+    let trim = items.iter().find(|item| item.label == "trim").unwrap();
+    assert_eq!(trim.insert_text.as_deref(), Some("trim()"));
+}
+
+#[test]
+fn completes_keywords_literals_and_types() {
+    let keywords = keyword_completion_items();
+    for expected in ["type", "match", "when", "readonly", "null", "true"] {
+        assert!(
+            keywords.iter().any(|item| item.label == expected),
+            "missing keyword completion `{expected}`"
+        );
+    }
+
+    let source = r#"
+        interface User { name: string; }
+        type Result = { ok: true } | { ok: false };
+    "#;
+    let types = type_completion_items(source);
+    for expected in [
+        "i32",
+        "string",
+        "unknown",
+        "never",
+        "Array",
+        "HttpRouter",
+        "User",
+        "Result",
+    ] {
+        assert!(
+            types.iter().any(|item| item.label == expected),
+            "missing type completion `{expected}`"
+        );
+    }
 }
 
 #[test]

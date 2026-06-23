@@ -197,6 +197,14 @@ impl LanguageServer for Backend {
             if matches!(receiver_type, Some(Type::Array(_))) {
                 return Ok(Some(CompletionResponse::Array(array_completion_items())));
             }
+            let is_string_receiver = match receiver_type {
+                Some(Type::Str) => true,
+                Some(Type::Lit(expr)) => matches!(expr.as_ref(), rsts_core::ast::Expr::StrLit(_)),
+                _ => false,
+            };
+            if is_string_receiver {
+                return Ok(Some(CompletionResponse::Array(string_completion_items())));
+            }
         }
         let mut items = Vec::new();
         for symbol in &analysis.symbols {
@@ -213,24 +221,8 @@ impl LanguageServer for Backend {
             items.push(item);
         }
 
-        for (keyword, detail) in [
-            ("const", "immutable declaration"),
-            ("let", "mutable declaration"),
-            ("if", "conditional"),
-            ("else", "conditional branch"),
-            ("while", "loop"),
-            ("for", "loop"),
-            ("return", "return from function"),
-            ("interface", "structural object type"),
-            ("console.log", "write to stdout"),
-        ] {
-            items.push(CompletionItem {
-                label: keyword.to_string(),
-                kind: Some(CompletionItemKind::KEYWORD),
-                detail: Some(detail.to_string()),
-                ..CompletionItem::default()
-            });
-        }
+        items.extend(keyword_completion_items());
+        items.extend(type_completion_items(&source));
 
         let current_path = uri.to_file_path().ok();
         let declared = analysis

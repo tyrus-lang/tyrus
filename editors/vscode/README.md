@@ -18,7 +18,9 @@ The extension currently provides:
 - go to definition within the current file and across imported local modules;
 - completion for local symbols, imported symbols, native exports, and function
   call snippets;
-- member completion for arrays and `HttpRouter`;
+- member completion for arrays, strings, and `HttpRouter`;
+- keyword, literal, primitive type, native type, interface, and type alias
+  completions;
 - parameter name inlay hints at call sites;
 - automatic imports for project exports and native exports;
 - Quick Fix code actions for identifiers that can be imported;
@@ -38,9 +40,6 @@ The extension intentionally delegates language diagnostics and semantic editor
 features to the native Language Server. Some client-side/editor features are
 still behind the current language surface:
 
-- string member completions are not exposed yet;
-- keyword completions are incomplete;
-- optional chaining member completions are incomplete;
 - function highlighting does not yet cover generic arrow functions,
   destructured parameters, rest parameters, default parameters, optional
   parameters, and inline object types.
@@ -65,7 +64,7 @@ or validation before moving to the next one.
      operators, and compound bitwise/shift assignments.
    - Keep existing TypeScript-like syntax scopes stable where possible.
 
-3. **String member completions**
+3. **String member completions** - implemented
    - Add LSP completion items for supported string fields and methods:
      `length`, `charAt`, `charCodeAt`, `includes`, `startsWith`, `endsWith`,
      `indexOf`, `lastIndexOf`, `slice`, `substring`, `trim`, `trimStart`,
@@ -74,7 +73,7 @@ or validation before moving to the next one.
    - Include function snippets with parameter names matching the type checker.
    - Add LSP unit tests for `string` receiver completions.
 
-4. **Keyword and literal completions**
+4. **Keyword, type, and literal completions** - implemented
    - Complete the keyword list with current language constructs and built-in
      literal tokens.
    - Include `type`, `import`, `export`, `from`, `as`, `extends`, `unknown`,
@@ -82,7 +81,7 @@ or validation before moving to the next one.
      `default`, `match`, `when`, `null`, `true`, and `false`.
    - Add tests that verify the completion labels exist.
 
-5. **Optional chaining member completions**
+5. **Optional chaining member completions** - implemented
    - Update receiver detection so `value?.` provides the same member completion
      surface as `value.` where applicable.
    - Cover arrays, strings, and `HttpRouter`.
