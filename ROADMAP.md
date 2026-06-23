@@ -73,7 +73,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] `break` e `continue` com validação de contexto
 - [x] Encadeamento `else if`
 - [x] Laço `do ... while`
-- [ ] Laço `for...of` para iteração sobre arrays
+- [x] Laço `for...of` para iteração sobre arrays
 - [x] `switch` com `case`, `default` e análise de fluxo (fallthrough explícito pendente)
 - [ ] Código inalcançável e validação consistente de todos os caminhos de retorno
 
@@ -316,7 +316,7 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 5. ~~Bitwise, `do ... while`, `switch`, spread/rest, pattern matching e refinamento da análise de fluxo.~~ ✅
 6. ~~Type aliases, unions, tipos literais, `readonly`, `unknown` e `never`.~~ ✅
 7. ~~**Desestruturação em parâmetros** — estender `ParamPattern` para arrays e objetos em parâmetros de função.~~ ✅
-8. **`for...of`** — iteração sobre arrays com sintaxe `for (const elem of array)`.
+8. ~~**`for...of`** — iteração sobre arrays com sintaxe `for (const elem of array)`.~~ ✅
 9. **Objetos: opcionais, excesso de props, atualização imutável** — campos `?` em object types, checagem de props extras, `{ ...obj, key: val }`.
 10. **Type assertions (`as`)** — `value as Type` para narrowing explícito, com validação em debug.
 11. **Operador `typeof`** — narrowing em runtime (`typeof x === "string"`) e type query (`type T = typeof expr`).

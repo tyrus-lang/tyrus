@@ -382,6 +382,20 @@ impl BorrowChecker {
                 self.check_stmt(update);
                 self.pop_scope();
             }
+            Stmt::ForOf {
+                mutable,
+                name,
+                iterable,
+                body,
+            } => {
+                self.check_expr_read(iterable);
+                self.push_scope();
+                self.declare(name, *mutable, Type::Infer);
+                for stmt in body {
+                    self.check_stmt(stmt);
+                }
+                self.pop_scope();
+            }
 
             Stmt::ArrayDestructure {
                 mutable,

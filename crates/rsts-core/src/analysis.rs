@@ -553,6 +553,20 @@ impl<'a> NodeSpanCollector<'a> {
                     self.statement(statement);
                 }
             }
+            Stmt::ForOf {
+                name,
+                iterable,
+                body,
+                ..
+            } => {
+                self.seek(|token| matches!(token, Token::For));
+                self.seek(|token| matches!(token, Token::Ident(value) if value == name));
+                self.record(AstNodeKind::Parameter, self.last_start()..self.last_end());
+                self.expression(iterable);
+                for statement in body {
+                    self.statement(statement);
+                }
+            }
             Stmt::Expr(expr) => {
                 self.expression(expr);
             }
@@ -896,6 +910,21 @@ impl<'a> NodeSpanCollector<'a> {
             } => {
                 self.synthetic_statement(init, range);
                 self.synthetic_expression(cond, range);
+                for statement in body {
+                    self.synthetic_statement(statement, range);
+                }
+            }
+            Stmt::ForOf {
+                name,
+                iterable,
+                body,
+                ..
+            } => {
+                self.record(
+                    AstNodeKind::Parameter,
+                    range.start..range.start + name.len(),
+                );
+                self.synthetic_expression(iterable, range);
                 for statement in body {
                     self.synthetic_statement(statement, range);
                 }
@@ -1257,6 +1286,16 @@ fn collect_statement(
             collect_statement(init, prototypes);
             collect_expr(cond, prototypes);
             collect_statement(update, prototypes);
+            collect_statements(body, prototypes);
+        }
+        Stmt::ForOf {
+            name,
+            iterable,
+            body,
+            ..
+        } => {
+            push_prototype(prototypes, name, Type::Infer, SymbolKind::Parameter);
+            collect_expr(iterable, prototypes);
             collect_statements(body, prototypes);
         }
         Stmt::Switch {

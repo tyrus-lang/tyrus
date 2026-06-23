@@ -52,6 +52,9 @@ pub enum Token {
     #[token("for")]
     For,
 
+    #[token("of")]
+    Of,
+
     #[token("break")]
     Break,
 

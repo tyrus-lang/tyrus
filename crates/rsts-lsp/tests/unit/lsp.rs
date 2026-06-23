@@ -90,7 +90,7 @@ fn member_completion_does_not_fall_back_to_globals_for_dangling_dot() {
 #[test]
 fn completes_keywords_literals_and_types() {
     let keywords = keyword_completion_items();
-    for expected in ["type", "match", "when", "readonly", "null", "true"] {
+    for expected in ["type", "match", "when", "readonly", "of", "null", "true"] {
         assert!(
             keywords.iter().any(|item| item.label == expected),
             "missing keyword completion `{expected}`"

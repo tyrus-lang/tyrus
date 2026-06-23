@@ -27,6 +27,28 @@ fn parses_typescript_style_for_loop() {
 }
 
 #[test]
+fn parses_for_of_loop() {
+    let program = parse(
+        "const main = (): void => { const values: i32[] = [1, 2]; for (const value of values) { console.log(value); } };",
+    );
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    let Stmt::ForOf {
+        mutable,
+        name,
+        iterable,
+        ..
+    } = &body[1]
+    else {
+        panic!("expected for...of loop");
+    };
+    assert!(!mutable);
+    assert_eq!(name, "value");
+    assert!(matches!(iterable, Expr::Ident(name) if name == "values"));
+}
+
+#[test]
 fn parses_arrow_function_as_a_typed_value() {
     let program = parse(
         "const main = (): void => { const double: (i32) => i32 = (value: i32): i32 => value * 2; };",

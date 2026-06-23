@@ -548,6 +548,28 @@ impl Printer {
                 self.newline();
                 self.push("}");
             }
+            Stmt::ForOf {
+                mutable,
+                name,
+                iterable,
+                body,
+            } => {
+                self.push("for (");
+                if *mutable {
+                    self.push("let ");
+                } else {
+                    self.push("const ");
+                }
+                self.push(name);
+                self.push(" of ");
+                self.print_expr(iterable);
+                self.push(")");
+                self.push_space();
+                self.push("{");
+                self.print_body(body);
+                self.newline();
+                self.push("}");
+            }
             Stmt::ArrayDestructure {
                 mutable,
                 bindings,
@@ -1562,6 +1584,13 @@ mod tests {
     fn formats_while_loop() {
         let result = fmt("let i:i32=0;while(i<10){i+=1;}");
         assert!(result.contains("while ("));
+    }
+
+    #[test]
+    fn formats_for_of_loop() {
+        let result =
+            fmt("const values:i32[]=[1,2];for(const value of values){console.log(value);}");
+        assert!(result.contains("for (const value of values) {"));
     }
 
     fn fmt_with_config(source: &str, config: Config) -> String {

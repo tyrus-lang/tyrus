@@ -69,3 +69,31 @@ fn rejects_duplicate_declaration_in_scope() {
         "E0428",
     );
 }
+
+#[test]
+fn accepts_for_of_over_array() {
+    let source = r#"
+        const main = (): void => {
+            const values: i32[] = [1, 2, 3];
+            let total: i32 = 0;
+            for (const value of values) {
+                total += value;
+            }
+            console.log(total);
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_for_of_over_non_array() {
+    let source = r#"
+        const main = (): void => {
+            const value: i32 = 1;
+            for (const item of value) {
+                console.log(item);
+            }
+        };
+    "#;
+    assert_error(source, "E0308");
+}

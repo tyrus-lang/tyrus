@@ -843,6 +843,47 @@ impl TypeChecker {
                 self.loop_depth -= 1;
                 self.pop_scope();
             }
+            Stmt::ForOf {
+                mutable,
+                name,
+                iterable,
+                body,
+            } => {
+                let iterable_ty = self.check_expr(iterable);
+                let element_ty = match &iterable_ty {
+                    ValueType::Known(Type::Array(element)) => Some(element.as_ref().clone()),
+                    ValueType::Array(values) => infer_array_element_type(values),
+                    ValueType::Error | ValueType::Unknown => Some(Type::Unknown),
+                    _ => None,
+                };
+
+                let Some(element_ty) = element_ty else {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "for...of requires an array, found `{}`",
+                            iterable_ty.display()
+                        ),
+                        expression_subject(iterable),
+                    );
+                    return;
+                };
+
+                self.push_scope();
+                self.declare(
+                    name,
+                    Symbol {
+                        ty: ValueType::known(&element_ty),
+                        mutable: *mutable,
+                        kind: SymbolKind::Variable,
+                        used: false,
+                    },
+                );
+                self.loop_depth += 1;
+                self.check_block(body);
+                self.loop_depth -= 1;
+                self.pop_scope();
+            }
             Stmt::Expr(expr) => {
                 self.check_expr(expr);
             }

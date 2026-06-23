@@ -178,6 +178,13 @@ impl<'ctx> Codegen<'ctx> {
                 body,
             } => self.emit_for(init, cond, update, body, fn_val),
 
+            Stmt::ForOf {
+                name,
+                iterable,
+                body,
+                ..
+            } => self.emit_for_of(name, iterable, body, fn_val),
+
             Stmt::ArrayDestructure {
                 mutable: _,
                 bindings,
@@ -599,6 +606,110 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(end_bb);
         self.pop_scope();
+        Ok(())
+    }
+
+    pub(super) fn emit_for_of(
+        &mut self,
+        name: &str,
+        iterable: &Expr,
+        body: &[Stmt],
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let array_type = self
+            .expr_type_hint(iterable)
+            .ok_or_else(|| "error: cannot infer array type for for...of".to_string())?;
+        let Type::Array(element) = transparent_codegen_type(&array_type) else {
+            return Err(format!(
+                "error: cannot iterate non-array type `{array_type}`"
+            ));
+        };
+        let element_type = self.resolve_type(element);
+        let element_llvm = self.llvm_type(&element_type);
+        let array = self.emit_expr(iterable)?.into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(array, 0, "forof_data")
+            .unwrap()
+            .into_pointer_value();
+        let length = self
+            .builder
+            .build_extract_value(array, 1, "forof_length")
+            .unwrap()
+            .into_int_value();
+        let i64_type = self.context.i64_type();
+        let index_slot = self.builder.build_alloca(i64_type, "forof_index").unwrap();
+        self.builder
+            .build_store(index_slot, i64_type.const_zero())
+            .unwrap();
+
+        let cond_bb = self.context.append_basic_block(fn_val, "forof.cond");
+        let body_bb = self.context.append_basic_block(fn_val, "forof.body");
+        let update_bb = self.context.append_basic_block(fn_val, "forof.update");
+        let end_bb = self.context.append_basic_block(fn_val, "forof.end");
+
+        self.builder.build_unconditional_branch(cond_bb).unwrap();
+
+        self.builder.position_at_end(cond_bb);
+        let index = self
+            .builder
+            .build_load(i64_type, index_slot, "forof_index_value")
+            .unwrap()
+            .into_int_value();
+        let has_next = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, index, length, "forof_has_next")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(has_next, body_bb, end_bb)
+            .unwrap();
+
+        self.builder.position_at_end(body_bb);
+        self.push_scope();
+        let current_index = self
+            .builder
+            .build_load(i64_type, index_slot, "forof_current_index")
+            .unwrap()
+            .into_int_value();
+        let element_slot = unsafe {
+            self.builder
+                .build_gep(element_llvm, data, &[current_index], "forof_element_ptr")
+                .unwrap()
+        };
+        let element_value = self
+            .builder
+            .build_load(element_llvm, element_slot, name)
+            .map_err(|error| error.to_string())?;
+        let local = self.builder.build_alloca(element_llvm, name).unwrap();
+        self.builder.build_store(local, element_value).unwrap();
+        self.store_var(name, local, element_type);
+        self.loop_stack.push((update_bb, end_bb));
+        for stmt in body {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(stmt, fn_val)?;
+        }
+        self.loop_stack.pop();
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(update_bb).unwrap();
+        }
+
+        self.builder.position_at_end(update_bb);
+        let index = self
+            .builder
+            .build_load(i64_type, index_slot, "forof_update_index")
+            .unwrap()
+            .into_int_value();
+        let next = self
+            .builder
+            .build_int_add(index, i64_type.const_int(1, false), "forof_next_index")
+            .unwrap();
+        self.builder.build_store(index_slot, next).unwrap();
+        self.builder.build_unconditional_branch(cond_bb).unwrap();
+
+        self.builder.position_at_end(end_bb);
         Ok(())
     }
 

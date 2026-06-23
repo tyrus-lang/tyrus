@@ -465,6 +465,27 @@ impl Parser {
             Some(Token::For) => {
                 self.advance();
                 self.expect(&Token::LParen)?;
+                if matches!(self.peek(), Some(Token::Const) | Some(Token::Let)) {
+                    let checkpoint = self.pos;
+                    let mutable = matches!(self.peek(), Some(Token::Let));
+                    self.advance();
+                    if let Some(Token::Ident(name)) = self.peek().cloned() {
+                        self.advance();
+                        if matches!(self.peek(), Some(Token::Of)) {
+                            self.advance();
+                            let iterable = self.parse_expr()?;
+                            self.expect(&Token::RParen)?;
+                            let body = self.parse_block()?;
+                            return Ok(Stmt::ForOf {
+                                mutable,
+                                name,
+                                iterable,
+                                body,
+                            });
+                        }
+                    }
+                    self.pos = checkpoint;
+                }
                 let init = Box::new(self.parse_stmt()?);
                 let cond = self.parse_expr()?;
                 self.expect(&Token::Semicolon)?;

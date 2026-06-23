@@ -114,6 +114,10 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                     statements(std::slice::from_ref(update), names);
                     statements(body, names);
                 }
+                Stmt::ForOf { iterable, body, .. } => {
+                    expression(iterable, names);
+                    statements(body, names);
+                }
                 Stmt::Return(None) => {}
                 Stmt::Break | Stmt::Continue => {}
                 Stmt::ArrayDestructure {

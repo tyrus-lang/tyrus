@@ -404,6 +404,14 @@ pub enum Stmt {
         body: Vec<Stmt>,
     },
 
+    /// for (const item of array) { body }
+    ForOf {
+        mutable: bool,
+        name: String,
+        iterable: Expr,
+        body: Vec<Stmt>,
+    },
+
     /// switch (expr) { case value: body; ... default: body; }
     Switch {
         expr: Expr,

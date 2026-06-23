@@ -764,3 +764,25 @@ fn emits_destructured_object_parameter() {
     assert!(ir.contains("getX"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn emits_for_of_loop_over_array() {
+    let source = r#"
+        const main = (): void => {
+            const values: i32[] = [1, 2, 3];
+            let total: i32 = 0;
+            for (const value of values) {
+                total += value;
+            }
+            console.log(total);
+        };
+    "#;
+    let tokens: Vec<Token> = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-for-of-{}", std::process::id()));
+    compile(&program, "for_of", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(ir.contains("forof.cond"));
+    assert!(ir.contains("forof.body"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}

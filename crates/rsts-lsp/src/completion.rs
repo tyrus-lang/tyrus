@@ -125,6 +125,7 @@ pub(super) fn keyword_completion_items() -> Vec<CompletionItem> {
         ("else", "conditional branch"),
         ("while", "loop"),
         ("for", "loop"),
+        ("of", "for...of iterator keyword"),
         ("do", "post-condition loop"),
         ("break", "exit the current loop"),
         ("continue", "continue the current loop"),

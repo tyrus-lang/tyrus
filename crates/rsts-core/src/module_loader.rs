@@ -429,6 +429,18 @@ impl Renamer {
                 self.pop_scope();
                 self.pop_scope();
             }
+            Stmt::ForOf {
+                name,
+                iterable,
+                body,
+                ..
+            } => {
+                self.rename_expr(iterable);
+                self.push_scope();
+                self.declare_local(name);
+                self.rename_stmts(body);
+                self.pop_scope();
+            }
             Stmt::Switch {
                 expr,
                 cases,
