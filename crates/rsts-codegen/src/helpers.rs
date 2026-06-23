@@ -304,6 +304,18 @@ pub(super) fn mangle_type(ty: &Type) -> String {
                 .collect::<Vec<_>>()
                 .join("_or_")
         ),
+        Type::Unknown => "unknown".to_string(),
+        Type::Never => "never".to_string(),
+        Type::Lit(expr) => {
+            let ut = match expr.as_ref() {
+                Expr::StrLit(_) => Type::Str,
+                Expr::IntLit(_) => Type::I32,
+                Expr::FloatLit(_) => Type::F64,
+                Expr::BoolLit(_) => Type::Bool,
+                _ => Type::Never,
+            };
+            format!("lit_{}", mangle_type(&ut))
+        }
     }
 }
 

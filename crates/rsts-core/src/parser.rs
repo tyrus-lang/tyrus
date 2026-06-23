@@ -142,6 +142,10 @@ impl Parser {
         self.expect(&Token::LBrace)?;
         let mut fields = Vec::new();
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            let readonly = matches!(self.peek(), Some(Token::Readonly));
+            if readonly {
+                self.advance();
+            }
             let field_name = match self.advance() {
                 Some(Token::Ident(name)) => name.clone(),
                 other => return Err(format!("Expected field name, found {other:?}")),
@@ -155,6 +159,7 @@ impl Parser {
             fields.push(Field {
                 name: field_name,
                 ty,
+                readonly,
             });
         }
         self.expect(&Token::RBrace)?;
@@ -170,6 +175,14 @@ impl Parser {
             Some(Token::TyBool) => Ok(Type::Bool),
             Some(Token::TyString) => Ok(Type::Str),
             Some(Token::TyVoid) => Ok(Type::Void),
+            Some(Token::TyUnknown) => Ok(Type::Unknown),
+            Some(Token::TyNever) => Ok(Type::Never),
+            Some(Token::StringLit(s)) => Ok(Type::Lit(Box::new(Expr::StrLit(s.clone())))),
+            Some(Token::IntLit(n)) => Ok(Type::Lit(Box::new(Expr::IntLit(*n)))),
+            Some(Token::FloatLit(n)) => Ok(Type::Lit(Box::new(Expr::FloatLit(*n)))),
+            Some(Token::True) => Ok(Type::Lit(Box::new(Expr::BoolLit(true)))),
+            Some(Token::False) => Ok(Type::Lit(Box::new(Expr::BoolLit(false)))),
+            Some(Token::Null) => Ok(Type::Lit(Box::new(Expr::Null))),
             Some(Token::Ident(name)) => {
                 let name = name.clone();
                 if self
@@ -325,6 +338,10 @@ impl Parser {
             self.expect(&Token::LBrace)?;
             let mut fields = Vec::new();
             while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                let readonly = matches!(self.peek(), Some(Token::Readonly));
+                if readonly {
+                    self.advance();
+                }
                 let field_name = match self.advance() {
                     Some(Token::Ident(name)) => name.clone(),
                     other => return Err(format!("Expected field name, found {other:?}")),
@@ -338,6 +355,7 @@ impl Parser {
                 fields.push(Field {
                     name: field_name,
                     ty,
+                    readonly,
                 });
             }
             self.expect(&Token::RBrace)?;

@@ -338,7 +338,25 @@ directly to `rsts lsp` without duplicating language semantics.
 | `f64` | 64-bit float | ✅ |
 | `bool` | boolean (`true` / `false`) | ✅ |
 | `string` | UTF-8 string | ❌ (moved) |
+| `unknown` | top type — accepts all values, requires narrowing to use | — |
+| `never` | bottom type — no value can inhabit this type | ✅ |
 | `void` | no value (function return) | — |
+
+### Literal types
+
+Any literal value can be used as a type annotation. A variable declared with a
+literal type accepts only the exact value of that literal:
+
+```typescript
+const status: "active" = "active";       // only the string "active"
+const port: 8080 = 8080;                 // only the integer 8080
+const enabled: true = true;              // only true
+const disabled: false = false;           // only false
+```
+
+Literal types are widened to their underlying primitive type for operations
+(e.g., `42` behaves as `i32` in arithmetic). They are most useful in
+discriminated unions and flow-based narrowing.
 
 ### Variables
 
@@ -605,11 +623,13 @@ field access with native LLVM struct layouts:
 
 ```typescript
 interface User {
+    readonly id: i32;  // compile-time read-only field
     name: string;
     active: bool;
 }
 
 const user: User = {
+    id: 1,
     name: 'Ada',
     active: true
 };
@@ -617,6 +637,7 @@ const user: User = {
 console.log(user.name);
 ```
 
+Fields can be marked `readonly` to prevent reassignment after initialization.
 Object literals are checked for missing, extra, and incorrectly typed fields.
 
 ### Arrays

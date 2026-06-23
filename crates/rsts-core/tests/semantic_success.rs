@@ -331,3 +331,53 @@ fn accepts_string_length_on_literal() {
         "#,
     );
 }
+
+#[test]
+fn accepts_unknown_type() {
+    assert_well_typed(
+        r#"
+            const a: unknown = 42;
+            const b: unknown = "hello";
+            const c: unknown = true;
+            const d: unknown = null;
+            const e: unknown = 3.14;
+        "#,
+    );
+}
+
+#[test]
+fn accepts_literal_types() {
+    assert_well_typed(
+        r#"
+            const a: "hello" = "hello";
+            const b: 42 = 42;
+            const c: true = true;
+            const d: false = false;
+        "#,
+    );
+}
+
+#[test]
+fn accepts_readonly_field() {
+    assert_well_typed(
+        r#"
+            interface Config {
+                readonly name: string;
+                value: i32;
+            }
+            const cfg: Config = {
+                name: "fixed",
+                value: 42
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_nested_unknown_in_object() {
+    assert_well_typed(
+        r#"
+            const cfg: unknown = { name: "test", value: 42 };
+        "#,
+    );
+}

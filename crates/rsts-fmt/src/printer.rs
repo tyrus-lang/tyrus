@@ -333,6 +333,9 @@ impl Printer {
                 self.push(") => ");
                 self.print_type(ret);
             }
+            Type::Unknown => self.push("unknown"),
+            Type::Never => self.push("never"),
+            Type::Lit(expr) => self.push(&lit_display(expr)),
         }
     }
 
@@ -1474,6 +1477,9 @@ fn type_inline_len(ty: &Type) -> usize {
             variants.iter().map(type_inline_len).sum::<usize>()
                 + 3 * (variants.len().saturating_sub(1))
         }
+        Type::Unknown => 7,
+        Type::Never => 5,
+        Type::Lit(expr) => lit_display(expr).len(),
     }
 }
 

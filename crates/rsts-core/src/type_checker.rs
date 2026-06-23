@@ -156,14 +156,17 @@ impl TypeChecker {
                 crate::ast::Field {
                     name: "method".to_string(),
                     ty: Type::Str,
+                    readonly: false,
                 },
                 crate::ast::Field {
                     name: "path".to_string(),
                     ty: Type::Str,
+                    readonly: false,
                 },
                 crate::ast::Field {
                     name: "body".to_string(),
                     ty: Type::Str,
+                    readonly: false,
                 },
             ],
         );
@@ -173,10 +176,12 @@ impl TypeChecker {
                 crate::ast::Field {
                     name: "status".to_string(),
                     ty: Type::I32,
+                    readonly: false,
                 },
                 crate::ast::Field {
                     name: "body".to_string(),
                     ty: Type::Str,
+                    readonly: false,
                 },
             ],
         );
@@ -186,26 +191,32 @@ impl TypeChecker {
                 crate::ast::Field {
                     name: "origin".to_string(),
                     ty: Type::Array(Box::new(Type::Str)),
+                    readonly: false,
                 },
                 crate::ast::Field {
                     name: "methods".to_string(),
                     ty: Type::Array(Box::new(Type::Str)),
+                    readonly: false,
                 },
                 crate::ast::Field {
                     name: "allowedHeaders".to_string(),
                     ty: Type::Array(Box::new(Type::Str)),
+                    readonly: false,
                 },
                 crate::ast::Field {
                     name: "exposedHeaders".to_string(),
                     ty: Type::Array(Box::new(Type::Str)),
+                    readonly: false,
                 },
                 crate::ast::Field {
                     name: "credentials".to_string(),
                     ty: Type::Bool,
+                    readonly: false,
                 },
                 crate::ast::Field {
                     name: "maxAge".to_string(),
                     ty: Type::I32,
+                    readonly: false,
                 },
             ],
         );
@@ -2365,25 +2376,90 @@ fn transparent_type(ty: &Type) -> &Type {
     }
 }
 
+fn lit_accepts_underlying(lit_expr: &Expr, actual: &Type) -> bool {
+    match lit_expr {
+        Expr::StrLit(_) => matches!(transparent_type(actual), Type::Str),
+        Expr::IntLit(_) => is_integer_type(transparent_type(actual)),
+        Expr::FloatLit(_) => is_float_type(transparent_type(actual)),
+        Expr::BoolLit(_) => matches!(transparent_type(actual), Type::Bool),
+        Expr::Null => matches!(transparent_type(actual), Type::Never),
+        _ => false,
+    }
+}
+
+fn is_lit_assignable_to(ty: &Type, expected: &Type) -> bool {
+    match ty {
+        Type::Lit(expr) => match expr.as_ref() {
+            Expr::StrLit(_) => matches!(transparent_type(expected), Type::Str),
+            Expr::IntLit(_) => is_integer_type(transparent_type(expected)),
+            Expr::FloatLit(_) => is_float_type(transparent_type(expected)),
+            Expr::BoolLit(_) => matches!(transparent_type(expected), Type::Bool),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
-    if matches!(expected, Type::Infer) {
+    if matches!(expected, Type::Infer | Type::Unknown) {
         return true;
     }
     match actual {
         ValueType::Error | ValueType::Unknown => true,
-        ValueType::IntegerLiteral => is_integer_type(transparent_type(expected)),
-        ValueType::FloatLiteral => is_float_type(transparent_type(expected)),
-        ValueType::Null => matches!(expected, Type::Optional(_)),
-        ValueType::Known(actual) => match expected {
-            Type::Optional(inner) => match actual {
-                Type::Optional(actual_inner) => {
-                    transparent_type(inner) == transparent_type(actual_inner)
+        ValueType::IntegerLiteral => {
+            is_integer_type(transparent_type(expected))
+                || matches!(expected, Type::Lit(expr) if matches!(expr.as_ref(), Expr::IntLit(_)))
+        }
+        ValueType::FloatLiteral => {
+            is_float_type(transparent_type(expected))
+                || matches!(expected, Type::Lit(expr) if matches!(expr.as_ref(), Expr::FloatLit(_)))
+        }
+        ValueType::Null => {
+            matches!(expected, Type::Optional(_))
+                || matches!(expected, Type::Lit(expr) if matches!(expr.as_ref(), Expr::Null))
+        }
+        ValueType::Known(actual) => {
+            if matches!(actual, Type::Never) {
+                return true;
+            }
+            match expected {
+                Type::Optional(inner) => match actual {
+                    Type::Optional(actual_inner) => {
+                        transparent_type(inner) == transparent_type(actual_inner)
+                            || is_lit_assignable_to(actual_inner, inner)
+                    }
+                    _ => {
+                        transparent_type(inner) == transparent_type(actual)
+                            || is_lit_assignable_to(actual, inner)
+                    }
+                },
+                Type::Never => false,
+                Type::Lit(expected_lit) => {
+                    if let Type::Lit(actual_lit) = actual {
+                        expected_lit == actual_lit
+                    } else {
+                        lit_accepts_underlying(expected_lit, actual)
+                    }
                 }
-                _ => transparent_type(inner) == transparent_type(actual),
-            },
-            _ => transparent_type(expected) == transparent_type(actual),
+                _ => {
+                    transparent_type(expected) == transparent_type(actual)
+                        || is_lit_assignable_to(actual, expected)
+                }
+            }
+        }
+        ValueType::Object(fields) => match expected {
+            Type::Object(expected_fields) => expected_fields.iter().all(|expected_field| {
+                fields.iter().any(|(actual_name, actual_ty)| {
+                    actual_name == &expected_field.name
+                        && is_assignable(&expected_field.ty, actual_ty)
+                })
+            }),
+            _ => false,
         },
-        ValueType::Object(_) | ValueType::Array(_) => false,
+        ValueType::Array(elements) => match expected {
+            Type::Array(element) => elements.iter().all(|elem| is_assignable(element, elem)),
+            _ => false,
+        },
         ValueType::Union(variants) => variants
             .iter()
             .all(|variant| is_assignable(expected, variant)),
@@ -2403,7 +2479,15 @@ fn types_overlap(left: &ValueType, right: &ValueType) -> bool {
         }
         (ValueType::FloatLiteral, other) | (other, ValueType::FloatLiteral) => is_numeric(other),
         (ValueType::Known(left), ValueType::Known(right)) => {
-            transparent_type(left) == transparent_type(right)
+            if matches!(left, Type::Unknown) || matches!(right, Type::Unknown) {
+                true
+            } else if matches!(left, Type::Never) || matches!(right, Type::Never) {
+                false
+            } else {
+                transparent_type(left) == transparent_type(right)
+                    || is_lit_assignable_to(left, right)
+                    || is_lit_assignable_to(right, left)
+            }
         }
         (ValueType::Array(left), ValueType::Array(right)) => {
             left.len() == right.len()
@@ -2578,6 +2662,11 @@ fn is_console_value(ty: &ValueType) -> bool {
         || is_numeric(ty)
         || is_string(ty)
         || matches!(ty, ValueType::Known(known) if matches!(transparent_type(known), Type::Bool))
+        || matches!(
+            ty,
+            ValueType::Known(known)
+                if matches!(transparent_type(known), Type::Unknown | Type::Lit(_))
+        )
 }
 
 fn is_template_value(ty: &ValueType) -> bool {

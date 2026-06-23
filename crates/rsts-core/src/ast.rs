@@ -34,6 +34,12 @@ pub enum Type {
     Object(Vec<Field>),
     /// Union type: A | B | C
     Union(Vec<Type>),
+    /// Top type — compatible with everything, nothing assignable without narrowing.
+    Unknown,
+    /// Bottom type — assignable to everything, nothing is assignable to it.
+    Never,
+    /// Literal type — exact value as type (e.g. `"active"`, `42`, `true`).
+    Lit(Box<Expr>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -100,7 +106,30 @@ impl std::fmt::Display for Type {
                     .join(" | ");
                 write!(f, "{variants}")
             }
+            Type::Unknown => write!(f, "unknown"),
+            Type::Never => write!(f, "never"),
+            Type::Lit(expr) => write!(f, "{}", lit_display(expr)),
         }
+    }
+}
+
+/// Format an expression as a type literal string.
+pub fn lit_display(expr: &Expr) -> String {
+    match expr {
+        Expr::StrLit(s) => format!("\"{s}\""),
+        Expr::IntLit(n) => n.to_string(),
+        Expr::FloatLit(n) => {
+            let s = format!("{n}");
+            if !s.contains('.') {
+                format!("{s}.0")
+            } else {
+                s
+            }
+        }
+        Expr::BoolLit(true) => "true".to_string(),
+        Expr::BoolLit(false) => "false".to_string(),
+        Expr::Null => "null".to_string(),
+        _ => "<literal>".to_string(),
     }
 }
 
@@ -109,7 +138,13 @@ impl Type {
     pub fn is_copy(&self) -> bool {
         matches!(
             self,
-            Type::I32 | Type::I64 | Type::F32 | Type::F64 | Type::Bool | Type::Function { .. }
+            Type::I32
+                | Type::I64
+                | Type::F32
+                | Type::F64
+                | Type::Bool
+                | Type::Function { .. }
+                | Type::Never
         )
     }
 }
@@ -119,7 +154,7 @@ impl Type {
 pub type BindingName = String;
 
 /// What a parameter looks like before the `: Type` annotation.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ParamPattern {
     /// Simple named parameter: `name`
     Name(String),
@@ -143,7 +178,7 @@ impl ParamPattern {
 
 /// A function parameter: `name: Type` or `{x, y}: Type`, with optional support
 /// for `?`, `= expr`, and `...name` (rest).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Param {
     pub pattern: ParamPattern,
     pub ty: Type,
@@ -160,10 +195,11 @@ pub struct Param {
 pub struct Field {
     pub name: String,
     pub ty: Type,
+    pub readonly: bool,
 }
 
 /// Binary operators
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum BinOp {
     Add,
     Sub,
@@ -189,7 +225,7 @@ pub enum BinOp {
 }
 
 /// Expressions — every value-producing construct.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     // Literals
     StrLit(String),
@@ -292,14 +328,14 @@ pub enum Expr {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum TemplatePart {
     Text(String),
     Expr(Expr),
 }
 
 /// A single binding extracted from a destructuring pattern.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DestructureBinding {
     pub name: String,
     pub mutable: bool,
@@ -307,7 +343,7 @@ pub struct DestructureBinding {
 }
 
 /// Statements — constructs that do not produce a value.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
     /// const x: T = expr;
     /// let x: T = expr;
@@ -387,14 +423,14 @@ pub enum Stmt {
 }
 
 /// A single case clause in a switch statement.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SwitchCase {
     pub value: Expr,
     pub body: Vec<Stmt>,
 }
 
 /// A single arm in a match expression.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MatchArm {
     pub pattern: MatchPattern,
     pub guard: Option<Expr>,
@@ -402,7 +438,7 @@ pub struct MatchArm {
 }
 
 /// A field in an object match pattern.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ObjectMatchField {
     pub key: String,
     /// Binding to capture the field value (None when matching against a literal).
@@ -412,7 +448,7 @@ pub struct ObjectMatchField {
 }
 
 /// Patterns for match expressions.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum MatchPattern {
     /// Literal: 42, "hello", true
     Lit(Expr),
@@ -429,13 +465,13 @@ pub enum MatchPattern {
 }
 
 /// Element in an array match pattern.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MatchArrayElement {
     pub pattern: MatchPattern,
     pub rest: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AssignOp {
     Assign,
     AddAssign,

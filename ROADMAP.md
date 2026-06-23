@@ -305,7 +305,7 @@ Cores de Fundo: bgBlack, bgRed, bgGreen, bgYellow, bgBlue, bgMagenta, bgCyan, bg
 3. ~~API nativa de `string`~~ ✅ concluída
 4. ~~Parâmetros opcionais/default/rest, inferência de retorno e desestruturação.~~ ✅ concluído
 5. ~~Bitwise, `do ... while`, `switch`, spread/rest, pattern matching e refinamento da análise de fluxo.~~ ✅
-6. Type aliases, unions, tipos literais, `readonly`, `unknown` e `never`.
+6. ~~Type aliases, unions, tipos literais, `readonly`, `unknown` e `never`.~~ ✅
 
 ## Critério de segurança
 

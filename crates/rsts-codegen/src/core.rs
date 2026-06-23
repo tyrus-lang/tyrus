@@ -14,14 +14,17 @@ impl<'ctx> Codegen<'ctx> {
                     Field {
                         name: "method".to_string(),
                         ty: Type::Str,
+                        readonly: false,
                     },
                     Field {
                         name: "path".to_string(),
                         ty: Type::Str,
+                        readonly: false,
                     },
                     Field {
                         name: "body".to_string(),
                         ty: Type::Str,
+                        readonly: false,
                     },
                 ],
             ),
@@ -31,10 +34,12 @@ impl<'ctx> Codegen<'ctx> {
                     Field {
                         name: "status".to_string(),
                         ty: Type::I32,
+                        readonly: false,
                     },
                     Field {
                         name: "body".to_string(),
                         ty: Type::Str,
+                        readonly: false,
                     },
                 ],
             ),
@@ -44,26 +49,32 @@ impl<'ctx> Codegen<'ctx> {
                     Field {
                         name: "origin".to_string(),
                         ty: Type::Array(Box::new(Type::Str)),
+                        readonly: false,
                     },
                     Field {
                         name: "methods".to_string(),
                         ty: Type::Array(Box::new(Type::Str)),
+                        readonly: false,
                     },
                     Field {
                         name: "allowedHeaders".to_string(),
                         ty: Type::Array(Box::new(Type::Str)),
+                        readonly: false,
                     },
                     Field {
                         name: "exposedHeaders".to_string(),
                         ty: Type::Array(Box::new(Type::Str)),
+                        readonly: false,
                     },
                     Field {
                         name: "credentials".to_string(),
                         ty: Type::Bool,
+                        readonly: false,
                     },
                     Field {
                         name: "maxAge".to_string(),
                         ty: Type::I32,
+                        readonly: false,
                     },
                 ],
             ),
@@ -109,6 +120,17 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         None
+    }
+
+    fn lit_underlying_type(&self, expr: &Box<Expr>) -> Type {
+        match expr.as_ref() {
+            Expr::StrLit(_) => Type::Str,
+            Expr::IntLit(_) => Type::I32,
+            Expr::FloatLit(_) => Type::F64,
+            Expr::BoolLit(_) => Type::Bool,
+            Expr::Null => Type::Never,
+            _ => Type::Never,
+        }
     }
 
     // ── LLVM type helpers ─────────────────────────────────────────────────────
@@ -192,6 +214,12 @@ impl<'ctx> Codegen<'ctx> {
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
+            Type::Unknown => self
+                .context
+                .ptr_type(inkwell::AddressSpace::default())
+                .into(),
+            Type::Never => unreachable!("never has no runtime value representation"),
+            Type::Lit(expr) => self.llvm_type(&self.lit_underlying_type(expr)),
             Type::Void => unreachable!("void has no value representation"),
         }
     }

@@ -122,6 +122,15 @@ pub enum Token {
     #[token("void")]
     TyVoid,
 
+    #[token("unknown")]
+    TyUnknown,
+
+    #[token("never")]
+    TyNever,
+
+    #[token("readonly")]
+    Readonly,
+
     // ── Literals ─────────────────────────────────────────────────────────────
     #[regex(r#""([^"\\]|\\.)*""#, |lex| decode_quoted_string(lex.slice()))]
     #[regex(r"'([^'\\]|\\.)*'", |lex| decode_quoted_string(lex.slice()))]

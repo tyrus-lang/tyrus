@@ -126,6 +126,8 @@ fn rejects_semantically_invalid_programs() {
         ("const value: bool = true; const r: i32 = ~value;", "E0308"),
         ("let x: string = \"a\"; x &= 1;", "E0368"),
         ("let x: i32 = 5; x &= true;", "E0308"),
+        ("const x: never = 42;", "E0308"),
+        ("const x: never = \"hello\";", "E0308"),
     ];
 
     for (source, expected) in cases {

@@ -1,6 +1,7 @@
 //! Native module signatures, parameter names, and usage examples.
 
 use super::*;
+use rsts_core::ast::lit_display;
 
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
     match (module, name) {
@@ -105,6 +106,9 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 Type::Array(_) => "[]".to_string(),
                 Type::Object(_) => "{{\"key\": value}}".to_string(),
                 Type::Union(_) => param_name,
+                Type::Unknown => param_name,
+                Type::Never => param_name,
+                Type::Lit(e) => lit_display(e),
                 Type::Void => "value".to_string(),
             }
         })
