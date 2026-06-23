@@ -436,6 +436,11 @@ impl<'a> NodeSpanCollector<'a> {
                     self.statement(statement);
                 }
             }
+            Item::TypeAlias {
+                name: _,
+                ty: _,
+                merged_fields: _,
+            } => {}
             Item::Stmt(statement) => {
                 self.statement(statement);
             }
@@ -526,6 +531,14 @@ impl<'a> NodeSpanCollector<'a> {
                     self.statement(statement);
                 }
             }
+            Stmt::DoWhile { body, cond } => {
+                self.seek(|token| matches!(token, Token::Do));
+                for statement in body {
+                    self.statement(statement);
+                }
+                self.seek(|token| matches!(token, Token::While));
+                self.expression(cond);
+            }
             Stmt::For {
                 init,
                 cond,
@@ -542,6 +555,44 @@ impl<'a> NodeSpanCollector<'a> {
             }
             Stmt::Expr(expr) => {
                 self.expression(expr);
+            }
+            Stmt::Switch {
+                expr,
+                cases,
+                default,
+            } => {
+                self.expression(expr);
+                for case in cases {
+                    self.expression(&case.value);
+                    for stmt in &case.body {
+                        self.statement(stmt);
+                    }
+                }
+                if let Some(default_body) = default {
+                    for stmt in default_body {
+                        self.statement(stmt);
+                    }
+                }
+            }
+            Stmt::Match {
+                expr,
+                arms,
+                default,
+            } => {
+                self.expression(expr);
+                for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        self.expression(guard);
+                    }
+                    for stmt in &arm.body {
+                        self.statement(stmt);
+                    }
+                }
+                if let Some(default_body) = default {
+                    for stmt in default_body {
+                        self.statement(stmt);
+                    }
+                }
             }
         }
         let range = start..self.last_end();
@@ -621,7 +672,11 @@ impl<'a> NodeSpanCollector<'a> {
                 start = self.expression(left).start;
                 self.expression(right);
             }
-            Expr::Not(inner) | Expr::Neg(inner) | Expr::BitNot(inner) | Expr::Unwrap(inner) => {
+            Expr::Not(inner)
+            | Expr::Neg(inner)
+            | Expr::BitNot(inner)
+            | Expr::Unwrap(inner)
+            | Expr::Spread(inner) => {
                 self.expression(inner);
             }
             Expr::PrefixIncr(inner)
@@ -727,9 +782,11 @@ impl<'a> NodeSpanCollector<'a> {
                 self.synthetic_expression(left, range);
                 self.synthetic_expression(right, range);
             }
-            Expr::Not(inner) | Expr::Neg(inner) | Expr::BitNot(inner) | Expr::Unwrap(inner) => {
-                self.synthetic_expression(inner, range)
-            }
+            Expr::Not(inner)
+            | Expr::Neg(inner)
+            | Expr::BitNot(inner)
+            | Expr::Unwrap(inner)
+            | Expr::Spread(inner) => self.synthetic_expression(inner, range),
             Expr::PrefixIncr(inner)
             | Expr::PrefixDecr(inner)
             | Expr::PostfixIncr(inner)
@@ -825,17 +882,59 @@ impl<'a> NodeSpanCollector<'a> {
                     self.synthetic_statement(statement, range);
                 }
             }
+            Stmt::DoWhile { body, cond } => {
+                for statement in body {
+                    self.synthetic_statement(statement, range);
+                }
+                self.synthetic_expression(cond, range);
+            }
             Stmt::For {
                 init,
                 cond,
-                update,
+                update: _,
                 body,
             } => {
                 self.synthetic_statement(init, range);
                 self.synthetic_expression(cond, range);
-                self.synthetic_statement(update, range);
                 for statement in body {
                     self.synthetic_statement(statement, range);
+                }
+            }
+            Stmt::Switch {
+                expr,
+                cases,
+                default,
+            } => {
+                self.synthetic_expression(expr, range);
+                for case in cases {
+                    for stmt in &case.body {
+                        self.synthetic_statement(stmt, range);
+                    }
+                }
+                if let Some(default_body) = default {
+                    for stmt in default_body {
+                        self.synthetic_statement(stmt, range);
+                    }
+                }
+            }
+            Stmt::Match {
+                expr,
+                arms,
+                default,
+            } => {
+                self.synthetic_expression(expr, range);
+                for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        self.synthetic_expression(guard, range);
+                    }
+                    for stmt in &arm.body {
+                        self.synthetic_statement(stmt, range);
+                    }
+                }
+                if let Some(default_body) = default {
+                    for stmt in default_body {
+                        self.synthetic_statement(stmt, range);
+                    }
                 }
             }
         }
@@ -933,7 +1032,12 @@ fn fallback_diagnostic_range(message: &str, tokens: &[SpannedToken]) -> Range<us
     } else if message.contains("condition") {
         tokens
             .iter()
-            .find(|token| matches!(token.token, Token::If | Token::While | Token::For))
+            .find(|token| {
+                matches!(
+                    token.token,
+                    Token::If | Token::While | Token::For | Token::Do
+                )
+            })
             .map(|token| token.token.clone())
     } else {
         None
@@ -1039,6 +1143,7 @@ fn collect_program_prototypes(
     for item in &program.items {
         match item {
             Item::InterfaceDecl { .. } => {}
+            Item::TypeAlias { .. } => {}
             Item::FnDecl {
                 name,
                 params,
@@ -1139,6 +1244,10 @@ fn collect_statement(
             collect_expr(cond, prototypes);
             collect_statements(body, prototypes);
         }
+        Stmt::DoWhile { body, cond } => {
+            collect_statements(body, prototypes);
+            collect_expr(cond, prototypes);
+        }
         Stmt::For {
             init,
             cond,
@@ -1149,6 +1258,35 @@ fn collect_statement(
             collect_expr(cond, prototypes);
             collect_statement(update, prototypes);
             collect_statements(body, prototypes);
+        }
+        Stmt::Switch {
+            expr,
+            cases,
+            default,
+        } => {
+            collect_expr(expr, prototypes);
+            for case in cases {
+                collect_statements(&case.body, prototypes);
+            }
+            if let Some(default_body) = default {
+                collect_statements(default_body, prototypes);
+            }
+        }
+        Stmt::Match {
+            expr,
+            arms,
+            default,
+        } => {
+            collect_expr(expr, prototypes);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    collect_expr(guard, prototypes);
+                }
+                collect_statements(&arm.body, prototypes);
+            }
+            if let Some(default_body) = default {
+                collect_statements(default_body, prototypes);
+            }
         }
     }
 }
@@ -1178,9 +1316,11 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
             collect_expr(left, prototypes);
             collect_expr(right, prototypes);
         }
-        Expr::Not(inner) | Expr::Neg(inner) | Expr::BitNot(inner) | Expr::Unwrap(inner) => {
-            collect_expr(inner, prototypes)
-        }
+        Expr::Not(inner)
+        | Expr::Neg(inner)
+        | Expr::BitNot(inner)
+        | Expr::Unwrap(inner)
+        | Expr::Spread(inner) => collect_expr(inner, prototypes),
         Expr::PrefixIncr(inner)
         | Expr::PrefixDecr(inner)
         | Expr::PostfixIncr(inner)

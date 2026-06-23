@@ -18,11 +18,15 @@ impl<'ctx> Codegen<'ctx> {
             .into_struct_type();
         let mut result = struct_type.get_undef();
         for (index, field) in fields.iter().enumerate() {
-            let (_, expression) = values
+            let value = if let Some((_, expression)) = values
                 .iter()
                 .find(|(candidate, _)| candidate == &field.name)
-                .ok_or_else(|| format!("error: missing field `{}` for `{name}`", field.name))?;
-            let value = self.emit_expr_as(expression, &field.ty)?;
+            {
+                self.emit_expr_as(expression, &field.ty)?
+            } else {
+                // Missing fields are filled with zero value (flat union representation)
+                self.emit_zero(&field.ty)?
+            };
             result = self
                 .builder
                 .build_insert_value(result, value, index as u32, &field.name)

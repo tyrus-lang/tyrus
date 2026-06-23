@@ -872,6 +872,117 @@ Variables are scoped to their enclosing block `{ }`. Accessing a variable outsid
 console.log(x);  // ERROR: x is out of scope
 ```
 
+### `do...while` loop
+
+Executes the body once before checking the condition:
+
+```typescript
+let i: i32 = 0;
+do {
+    console.log(i);  // prints 0, 1, 2
+    i = i + 1;
+} while (i < 3);
+```
+
+### `switch` statement
+
+Matches an expression against literal cases. Each case body must be wrapped in `{ }` (or be a single statement):
+
+```typescript
+const x: i32 = 2;
+switch (x) {
+    case 1: { console.log("one"); }
+    case 2: { console.log("two"); }        // prints "two"
+    default: { console.log("other"); }
+}
+
+const name: string = "bob";
+switch (name) {
+    case "alice": { console.log("alice"); }
+    case "bob":   { console.log("bob"); }  // prints "bob"
+    default:      { console.log("unknown"); }
+}
+```
+
+### Spread operator `...`
+
+Spreads an array into another array literal:
+
+```typescript
+const a: i32[] = [1, 2, 3];
+const b: i32[] = [...a, 4, 5];  // [1, 2, 3, 4, 5]
+```
+
+### Union types
+
+`rsts` supports **union types** via `type` aliases with `|` syntax. Each variant
+is an inline object. All variants are merged into a flat LLVM struct at compile
+time; fields not present in a given variant default to zero values:
+
+```typescript
+type ID =
+    | { kind: string; value: i32 }
+    | { kind: string; label: string };
+
+const userID: ID = { kind: "numeric", value: 42 };
+const productID: ID = { kind: "sku", label: "RSTS-001" };
+```
+
+Union types are checked at compile time: assignment succeeds if the provided
+fields are a subset of the merged variant fields. Unused fields are filled with
+zero values (null for strings, 0 for numbers, false for booleans).
+
+### Pattern Match (`match`)
+
+> ⚠️ **TypeScript divergence**: `match` and `when` are reserved keywords in
+> rsts. TypeScript has no native pattern matching syntax.
+
+Pattern matching destructures and matches values using `when`/`=>` arms.
+Combined with union types, it mirrors the expressiveness of Rust enums:
+
+```typescript
+// Discriminated union (equivalent to a Rust enum)
+type Result =
+    | { tag: string; data: string }
+    | { tag: string; code: i32; message: string };
+
+const createExample = (): Result => {
+    return { tag: "error", code: 404, message: "Not Found" };
+};
+
+const res: Result = createExample();
+
+match (res) {
+    // Match variant by discriminant + capture data
+    when ({ tag: "success", data }) => {
+        console.log(`Data: ${data}`);
+    }
+    // Guard on a captured binding
+    when ({ tag: "error", code, message }) if (code === 404) => {
+        console.log(`Error specific 404: ${message}`);
+    }
+    // Match same discriminant without the guard
+    when ({ tag: "error", message }) => {
+        console.log(`Other error: ${message}`);
+    }
+    // Wildcard (default)
+    _ => {
+        console.log("Unknown result");
+    }
+}
+```
+
+Supported patterns:
+- `when <literal> =>` — matches a specific literal value (integers, floats, strings, booleans, null)
+- `_ =>` — wildcard, matches any value (acts as default)
+- `when <name> =>` — captures the value in a new binding
+- `when <pattern> if (<cond>) =>` — guarded arm (both pattern and guard must match)
+- `when ({ key: "literal", key2 }) =>` — object destructure with literal field matching and bindings
+- `when [a, b, ...rest] =>` — array destructure with rest
+
+The compiler narrows the matched variant and exposes only the fields present in
+that variant as typed bindings in the arm body and guard.
+
 ---
 
 ## What is NOT in v1 (planned for v2+)
@@ -879,13 +990,23 @@ console.log(x);  // ERROR: x is out of scope
 | Feature | Target version |
 |---------|---------------|
 | Borrowed slices | v2 |
-| `type` aliases | v2 |
 | Structs | v2 |
 | Explicit lifetimes (`'a`) | v2 |
-| Pattern matching | v2 |
+| Exhaustive pattern checking | v2 |
 | Generic function values and trait-style bounds | v3 |
 | Traits | v3 |
 | Non-`Copy` and borrowed closure captures | v3 |
+
+---
+
+## Known Divergences from TypeScript
+
+These are intentional differences where rsts chose a different path from TypeScript:
+
+| Feature | TypeScript | rsts | Reason |
+|---------|-----------|------|--------|
+| Pattern match | ❌ (no native syntax) | `match (expr) { when pattern => body }` | Exhaustive checking and destructuring without `if`/`switch` boilerplate |
+| `match` / `when` as keywords | free identifiers | reserved keywords | Enables pattern match syntax |
 
 ---
 

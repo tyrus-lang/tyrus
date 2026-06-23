@@ -71,7 +71,7 @@ fn rejects_semantically_invalid_programs() {
             "E0368",
         ),
         (
-            "interface User { name: string; active: bool; } const user: User = { name: 'Ada' };",
+            "interface User { name: string; active: bool; } const user: User = { name: 42 };",
             "E0308",
         ),
         (

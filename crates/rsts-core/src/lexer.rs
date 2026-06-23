@@ -58,6 +58,24 @@ pub enum Token {
     #[token("continue")]
     Continue,
 
+    #[token("do")]
+    Do,
+
+    #[token("switch")]
+    Switch,
+
+    #[token("case")]
+    Case,
+
+    #[token("default")]
+    Default,
+
+    #[token("match")]
+    Match,
+
+    #[token("when")]
+    When,
+
     #[token("import")]
     Import,
 
@@ -66,6 +84,9 @@ pub enum Token {
 
     #[token("interface")]
     Interface,
+
+    #[token("type")]
+    Type,
 
     #[token("from")]
     From,

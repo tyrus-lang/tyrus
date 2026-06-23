@@ -62,6 +62,22 @@ impl BorrowChecker {
         self.scopes.pop();
     }
 
+    fn declare_match_bindings(&mut self, pattern: &MatchPattern) {
+        match pattern {
+            MatchPattern::Binding(name) => {
+                self.declare(name, false, Type::Infer);
+            }
+            MatchPattern::Object(fields) => {
+                for field in fields {
+                    if let Some(binding) = &field.binding {
+                        self.declare(binding, false, Type::Infer);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn declare(&mut self, name: &str, mutable: bool, ty: Type) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(
@@ -180,6 +196,7 @@ impl BorrowChecker {
     fn check_item(&mut self, item: &Item) {
         match item {
             Item::InterfaceDecl { .. } => {}
+            Item::TypeAlias { .. } => {}
             Item::FnDecl {
                 name: _,
                 params,
@@ -312,6 +329,15 @@ impl BorrowChecker {
                 self.pop_scope();
             }
 
+            Stmt::DoWhile { body, cond } => {
+                self.push_scope();
+                for stmt in body {
+                    self.check_stmt(stmt);
+                }
+                self.pop_scope();
+                self.check_expr_read(cond);
+            }
+
             Stmt::For {
                 init,
                 cond,
@@ -352,6 +378,47 @@ impl BorrowChecker {
             }
             Stmt::Expr(expr) => {
                 self.check_expr_read(expr);
+            }
+            Stmt::Switch {
+                expr,
+                cases,
+                default,
+            } => {
+                self.check_expr_read(expr);
+                for case in cases {
+                    self.check_expr_read(&case.value);
+                    for stmt in &case.body {
+                        self.check_stmt(stmt);
+                    }
+                }
+                if let Some(default_body) = default {
+                    for stmt in default_body {
+                        self.check_stmt(stmt);
+                    }
+                }
+            }
+            Stmt::Match {
+                expr,
+                arms,
+                default,
+            } => {
+                self.check_expr_read(expr);
+                for arm in arms {
+                    self.push_scope();
+                    self.declare_match_bindings(&arm.pattern);
+                    if let Some(guard) = &arm.guard {
+                        self.check_expr_read(guard);
+                    }
+                    for stmt in &arm.body {
+                        self.check_stmt(stmt);
+                    }
+                    self.pop_scope();
+                }
+                if let Some(default_body) = default {
+                    for stmt in default_body {
+                        self.check_stmt(stmt);
+                    }
+                }
             }
         }
     }
@@ -447,7 +514,7 @@ impl BorrowChecker {
                 self.check_expr_read(right);
             }
 
-            Expr::Not(inner) | Expr::Neg(inner) | Expr::BitNot(inner) => {
+            Expr::Not(inner) | Expr::Neg(inner) | Expr::BitNot(inner) | Expr::Spread(inner) => {
                 self.check_expr_read(inner)
             }
 

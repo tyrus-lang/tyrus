@@ -72,9 +72,9 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 - [x] `break` e `continue` com validação de contexto
 - [x] Encadeamento `else if`
-- [ ] Laço `do ... while`
+- [x] Laço `do ... while`
 - [ ] Laço `for...of` para iteração sobre arrays
-- [ ] `switch` com `case`, `default`, fallthrough explícito e análise de fluxo
+- [x] `switch` com `case`, `default` e análise de fluxo (fallthrough explícito pendente)
 - [ ] Código inalcançável e validação consistente de todos os caminhos de retorno
 
 ### Funções e declarações
@@ -83,7 +83,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Inferência de retorno para funções nomeadas sem anotação explícita
 - [x] Desestruturação de arrays e objetos em declarações
 - [ ] Desestruturação de arrays e objetos em parâmetros
-- [ ] Operadores spread e rest para arrays e objetos
+- [x] Operadores spread e rest para arrays e objetos (parsing, AST, type-checking, codegen com `Expr::Spread`)
 - [ ] Type aliases, tipos literais, unions e narrowing correspondente
 - [ ] Modificadores `readonly` para referências, propriedades e arrays
 
@@ -109,7 +109,8 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] Variantes de enum unitárias, com payload posicional e com campos nomeados
 - [ ] Representação LLVM discriminada (`tag` + payload), com layout estável somente quando declarado explicitamente para FFI ou persistência
 - [ ] Proibir enums heterogêneos e conversões implícitas de inteiros ou strings; parsing, serialização e acesso ao nome da variante devem ser explícitos
-- [ ] Pattern matching com checagem de exaustividade e detecção de braços inalcançáveis
+- [x] Pattern matching com sintaxe TypeScript (`match`, `case`, `default`, wildcard `_`, bindings, object/array destructure, guards `when`) — codegen retorna erro temporário
+- [ ] Checagem de exaustividade e detecção de braços inalcançáveis
 - [ ] Generics, traits e bounds completos
 - [x] Funções genéricas nomeadas com sintaxe `<T>`, argumentos explícitos, inferência por argumentos, constraints `extends` e substituição recursiva de tipos
 - [x] Monomorfização LLVM sob demanda, com uma especialização reutilizável por combinação concreta de tipos
@@ -279,13 +280,31 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] Detecção de vazamento de referências
 - [ ] Validação de ponteiros raw em debug
 
+### Cores no terminal
+
+import { styleText } from 'node:util';
+
+// Exemplo básico de uso
+const mensagemErro = styleText('red', 'Deu ruim no servidor!');
+console.log(mensagemErro);
+
+// Aplicando múltiplos estilos (passando um array)
+const sucessoNegrito = styleText(['green', 'bold'], 'Sucesso absoluto!');
+console.log(sucessoNegrito);
+Os estilos mais comuns suportados nativamente:
+Modificadores: bold, italic, underline, strikethrough
+
+Cores de Texto: black, red, green, yellow, blue, magenta, cyan, white, gray
+
+Cores de Fundo: bgBlack, bgRed, bgGreen, bgYellow, bgBlue, bgMagenta, bgCyan, bgWhite
+
 ### Ordem recomendada para os próximos ciclos
 
 1. ~~Corrigir short-circuit, optional chaining, unwrap, divisão por zero e ordem de avaliação.~~ ✅ concluído
 2. ~~Operadores unários, incremento/decremento, `break`, `continue`, `else if`, ternário e literais numéricos completos.~~ ✅ concluído
 3. ~~API nativa de `string`~~ ✅ concluída
 4. ~~Parâmetros opcionais/default/rest, inferência de retorno e desestruturação.~~ ✅ concluído
-5. Bitwise, `do ... while`, `switch`, spread/rest e refinamento da análise de fluxo.
+5. Bitwise, `do ... while`, `switch`, spread/rest, pattern matching e refinamento da análise de fluxo.
 6. Type aliases, unions, tipos literais, `readonly`, `unknown` e `never`.
 
 ## Critério de segurança

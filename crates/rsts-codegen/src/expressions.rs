@@ -594,6 +594,7 @@ impl<'ctx> Codegen<'ctx> {
                 body,
                 ..
             } => self.emit_arrow_fn(params, ret_type, body),
+            Expr::Spread(inner) => self.emit_expr(inner),
         }
     }
 
@@ -1958,6 +1959,7 @@ impl<'ctx> Codegen<'ctx> {
             | Expr::PrefixDecr(inner)
             | Expr::PostfixDecr(inner) => self.expr_type_hint(inner),
             Expr::Ternary { then_expr, .. } => self.expr_type_hint(then_expr),
+            Expr::Spread(inner) => self.expr_type_hint(inner),
         }
     }
 

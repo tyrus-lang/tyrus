@@ -91,7 +91,9 @@ impl Parser {
             return Ok(Type::Ref(Box::new(inner)));
         }
 
-        let mut base = if matches!(self.peek(), Some(Token::Ident(name)) if name == "Array") {
+        let mut base = if matches!(self.peek(), Some(Token::LBrace)) {
+            self.parse_inline_object_type()?
+        } else if matches!(self.peek(), Some(Token::Ident(name)) if name == "Array") {
             self.advance();
             self.expect(&Token::Lt)?;
             let element = self.parse_type()?;
@@ -112,7 +114,51 @@ impl Parser {
             self.advance();
             base = Type::Optional(Box::new(base));
         }
+
+        // Union: A | B | C (without leading pipe)
+        if matches!(self.peek(), Some(Token::Pipe)) {
+            let mut variants = vec![base];
+            while matches!(self.peek(), Some(Token::Pipe)) {
+                self.advance();
+                if !matches!(self.peek(), Some(Token::Pipe) | None)
+                    && !matches!(self.peek(), Some(Token::RBrace) | Some(Token::Semicolon))
+                {
+                    let next = self.parse_type()?;
+                    // Flatten nested unions (from recursive parse_type calls)
+                    if let Type::Union(inner) = next {
+                        variants.extend(inner);
+                    } else {
+                        variants.push(next);
+                    }
+                }
+            }
+            base = Type::Union(variants);
+        }
+
         Ok(base)
+    }
+
+    fn parse_inline_object_type(&mut self) -> Result<Type, String> {
+        self.expect(&Token::LBrace)?;
+        let mut fields = Vec::new();
+        while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            let field_name = match self.advance() {
+                Some(Token::Ident(name)) => name.clone(),
+                other => return Err(format!("Expected field name, found {other:?}")),
+            };
+            self.expect(&Token::Colon)?;
+            let ty = self.parse_type()?;
+            self.skip_semicolon();
+            if matches!(self.peek(), Some(Token::Comma)) {
+                self.advance();
+            }
+            fields.push(Field {
+                name: field_name,
+                ty,
+            });
+        }
+        self.expect(&Token::RBrace)?;
+        Ok(Type::Object(fields))
     }
 
     fn parse_base_type(&mut self) -> Result<Type, String> {
@@ -220,6 +266,56 @@ impl Parser {
     }
 
     fn parse_item(&mut self) -> Result<Item, String> {
+        // type Name = A | B | C;
+        if matches!(self.peek(), Some(Token::Type)) {
+            self.advance();
+            let name = match self.advance() {
+                Some(Token::Ident(name)) => name.clone(),
+                other => return Err(format!("Expected type alias name, found {other:?}")),
+            };
+            self.expect(&Token::Eq)?;
+            // Skip leading | for union types: type X = | A | B | C;
+            if matches!(self.peek(), Some(Token::Pipe)) {
+                self.advance();
+            }
+            let ty = self.parse_type()?;
+            self.skip_semicolon();
+            // Convert inline object types to interface declarations
+            match ty {
+                Type::Union(variants) => {
+                    // For union types, create an interface that merges all fields
+                    // from all variants (flat struct representation).
+                    let mut all_fields = Vec::new();
+                    for variant in &variants {
+                        match variant {
+                            Type::Object(fields) => {
+                                for field in fields {
+                                    if !all_fields.iter().any(|f: &Field| f.name == field.name) {
+                                        all_fields.push(field.clone());
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    return Ok(Item::TypeAlias {
+                        name,
+                        ty: Type::Union(variants),
+                        merged_fields: all_fields,
+                    });
+                }
+                Type::Object(fields) => {
+                    return Ok(Item::InterfaceDecl { name, fields });
+                }
+                other => {
+                    return Ok(Item::TypeAlias {
+                        name,
+                        ty: other,
+                        merged_fields: vec![],
+                    });
+                }
+            }
+        }
         if matches!(self.peek(), Some(Token::Interface)) {
             self.advance();
             let name = match self.advance() {
@@ -349,6 +445,17 @@ impl Parser {
                 Ok(Stmt::While { cond, body })
             }
 
+            Some(Token::Do) => {
+                self.advance();
+                let body = self.parse_block()?;
+                self.expect(&Token::While)?;
+                self.expect(&Token::LParen)?;
+                let cond = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                self.skip_semicolon();
+                Ok(Stmt::DoWhile { body, cond })
+            }
+
             Some(Token::For) => {
                 self.advance();
                 self.expect(&Token::LParen)?;
@@ -384,6 +491,14 @@ impl Parser {
                     update,
                     body,
                 })
+            }
+
+            Some(Token::Switch) => {
+                return self.parse_switch_stmt();
+            }
+
+            Some(Token::Match) => {
+                return self.parse_match_stmt();
             }
 
             Some(Token::Const) | Some(Token::Let) => {
@@ -1009,7 +1124,13 @@ impl Parser {
                 self.advance();
                 let mut values = Vec::new();
                 while !matches!(self.peek(), Some(Token::RBracket) | None) {
-                    values.push(self.parse_expr()?);
+                    if matches!(self.peek(), Some(Token::Ellipsis)) {
+                        self.advance();
+                        let spread_expr = self.parse_expr()?;
+                        values.push(Expr::Spread(Box::new(spread_expr)));
+                    } else {
+                        values.push(self.parse_expr()?);
+                    }
                     if matches!(self.peek(), Some(Token::Comma)) {
                         self.advance();
                     } else {
@@ -1271,7 +1392,13 @@ impl Parser {
         let mut args = vec![];
 
         while !matches!(self.peek(), Some(Token::RParen) | None) {
-            args.push(self.parse_expr()?);
+            if matches!(self.peek(), Some(Token::Ellipsis)) {
+                self.advance();
+                let spread_expr = self.parse_expr()?;
+                args.push(Expr::Spread(Box::new(spread_expr)));
+            } else {
+                args.push(self.parse_expr()?);
+            }
             if matches!(self.peek(), Some(Token::Comma)) {
                 self.advance();
             }
@@ -1591,6 +1718,252 @@ impl Parser {
         }
 
         Ok(params)
+    }
+
+    fn parse_switch_stmt(&mut self) -> Result<Stmt, String> {
+        self.advance();
+        self.expect(&Token::LParen)?;
+        let expr = self.parse_expr()?;
+        self.expect(&Token::RParen)?;
+        self.expect(&Token::LBrace)?;
+
+        let mut cases = vec![];
+        let mut default = None;
+
+        while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            match self.peek() {
+                Some(Token::Case) => {
+                    self.advance();
+                    let value = self.parse_expr()?;
+                    self.expect(&Token::Colon)?;
+                    let body = if matches!(self.peek(), Some(Token::LBrace)) {
+                        self.parse_block()?
+                    } else {
+                        vec![self.parse_stmt()?]
+                    };
+                    cases.push(SwitchCase { value, body });
+                }
+                Some(Token::Default) => {
+                    self.advance();
+                    self.expect(&Token::Colon)?;
+                    let body = if matches!(self.peek(), Some(Token::LBrace)) {
+                        self.parse_block()?
+                    } else {
+                        vec![self.parse_stmt()?]
+                    };
+                    default = Some(body);
+                }
+                _ => break,
+            }
+        }
+
+        self.expect(&Token::RBrace)?;
+        Ok(Stmt::Switch {
+            expr,
+            cases,
+            default,
+        })
+    }
+
+    fn parse_match_stmt(&mut self) -> Result<Stmt, String> {
+        self.advance();
+        self.expect(&Token::LParen)?;
+        let expr = self.parse_expr()?;
+        self.expect(&Token::RParen)?;
+        self.expect(&Token::LBrace)?;
+
+        let mut arms = vec![];
+        let default = None;
+
+        while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            if matches!(self.peek(), Some(Token::When)) {
+                self.advance();
+                let pattern = self.parse_match_pattern()?;
+                let guard = if matches!(self.peek(), Some(Token::If)) {
+                    self.advance();
+                    self.expect(&Token::LParen)?;
+                    let guard_expr = self.parse_expr()?;
+                    self.expect(&Token::RParen)?;
+                    Some(guard_expr)
+                } else {
+                    None
+                };
+                self.expect(&Token::Arrow)?;
+                let body = if matches!(self.peek(), Some(Token::LBrace)) {
+                    self.parse_block()?
+                } else {
+                    vec![self.parse_stmt()?]
+                };
+                arms.push(MatchArm {
+                    pattern,
+                    guard,
+                    body,
+                });
+            } else if matches!(self.peek(), Some(Token::Ident(s)) if s == "_") {
+                self.advance();
+                self.expect(&Token::Arrow)?;
+                let body = if matches!(self.peek(), Some(Token::LBrace)) {
+                    self.parse_block()?
+                } else {
+                    vec![self.parse_stmt()?]
+                };
+                arms.push(MatchArm {
+                    pattern: MatchPattern::Wildcard,
+                    guard: None,
+                    body,
+                });
+            } else {
+                break;
+            }
+        }
+
+        self.expect(&Token::RBrace)?;
+        Ok(Stmt::Match {
+            expr,
+            arms,
+            default,
+        })
+    }
+
+    fn parse_literal_expr(&mut self) -> Result<Expr, String> {
+        match self.advance() {
+            Some(Token::StringLit(s)) => Ok(Expr::StrLit(s.clone())),
+            Some(Token::IntLit(n)) => Ok(Expr::IntLit(*n)),
+            Some(Token::FloatLit(f)) => Ok(Expr::FloatLit(*f)),
+            Some(Token::True) => Ok(Expr::BoolLit(true)),
+            Some(Token::False) => Ok(Expr::BoolLit(false)),
+            Some(Token::Null) => Ok(Expr::Null),
+            other => Err(format!("Expected literal, found {other:?}")),
+        }
+    }
+
+    fn parse_match_pattern(&mut self) -> Result<MatchPattern, String> {
+        // Allow optional parentheses around patterns: when (pattern) =>
+        let parenthesized = matches!(self.peek(), Some(Token::LParen));
+        if parenthesized {
+            self.advance();
+        }
+        let result = self.parse_match_pattern_inner();
+        if parenthesized {
+            self.expect(&Token::RParen)?;
+        }
+        result
+    }
+
+    fn parse_match_pattern_inner(&mut self) -> Result<MatchPattern, String> {
+        match self.peek() {
+            Some(Token::Ident(s)) if s == "_" => {
+                self.advance();
+                Ok(MatchPattern::Wildcard)
+            }
+            Some(Token::Ident(s)) if s == "mut" => {
+                self.advance();
+                match self.advance() {
+                    Some(Token::Ident(name)) => Ok(MatchPattern::Binding(name.clone())),
+                    other => Err(format!("Expected identifier after mut, found {other:?}")),
+                }
+            }
+            Some(Token::Ident(s)) => {
+                let name = s.clone();
+                self.advance();
+                Ok(MatchPattern::Binding(name))
+            }
+            Some(Token::LBrace) => {
+                self.advance();
+                let mut fields = vec![];
+                while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                    let key = match self.advance() {
+                        Some(Token::Ident(s)) => s.clone(),
+                        other => {
+                            return Err(format!(
+                                "Expected identifier in object pattern, found {other:?}"
+                            ))
+                        }
+                    };
+                    if matches!(self.peek(), Some(Token::Colon)) {
+                        self.advance();
+                        match self.peek() {
+                            Some(Token::StringLit(_))
+                            | Some(Token::IntLit(_))
+                            | Some(Token::FloatLit(_))
+                            | Some(Token::True)
+                            | Some(Token::False)
+                            | Some(Token::Null) => {
+                                let value = self.parse_literal_expr()?;
+                                fields.push(ObjectMatchField {
+                                    key,
+                                    binding: None,
+                                    literal: Some(value),
+                                });
+                            }
+                            Some(Token::Ident(name)) => {
+                                let name = name.clone();
+                                self.advance();
+                                fields.push(ObjectMatchField {
+                                    key,
+                                    binding: Some(name),
+                                    literal: None,
+                                });
+                            }
+                            Some(other) => {
+                                return Err(format!(
+                                    "Expected literal or identifier after `:` in object pattern, found {other:?}"
+                                ))
+                            }
+                            None => {
+                                return Err(
+                                    "Expected literal or identifier after `:` in object pattern"
+                                        .to_string(),
+                                )
+                            }
+                        }
+                    } else {
+                        fields.push(ObjectMatchField {
+                            key: key.clone(),
+                            binding: Some(key),
+                            literal: None,
+                        });
+                    }
+                    if matches!(self.peek(), Some(Token::Comma)) {
+                        self.advance();
+                    }
+                }
+                self.expect(&Token::RBrace)?;
+                Ok(MatchPattern::Object(fields))
+            }
+            Some(Token::LBracket) => {
+                self.advance();
+                let mut elements = vec![];
+                while !matches!(self.peek(), Some(Token::RBracket) | None) {
+                    let rest = matches!(self.peek(), Some(Token::Ellipsis));
+                    if rest {
+                        self.advance();
+                    }
+                    let pattern = self.parse_match_pattern()?;
+                    elements.push(MatchArrayElement { pattern, rest });
+                    if matches!(self.peek(), Some(Token::Comma)) {
+                        self.advance();
+                    }
+                }
+                self.expect(&Token::RBracket)?;
+                Ok(MatchPattern::Array(elements))
+            }
+            // Literal expressions
+            _ => {
+                let expr = self.parse_expr()?;
+                match &expr {
+                    Expr::IntLit(_)
+                    | Expr::FloatLit(_)
+                    | Expr::StrLit(_)
+                    | Expr::BoolLit(_)
+                    | Expr::Null => Ok(MatchPattern::Lit(expr)),
+                    _ => Err(
+                        "Expected pattern (wildcard _, binding, destructure, or literal)"
+                            .to_string(),
+                    ),
+                }
+            }
+        }
     }
 }
 

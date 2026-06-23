@@ -169,6 +169,7 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             Stmt::While { cond, body } => self.emit_while(cond, body, fn_val),
+            Stmt::DoWhile { body, cond } => self.emit_do_while(cond, body, fn_val),
 
             Stmt::For {
                 init,
@@ -268,6 +269,161 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_expr_for_side_effects(expr, fn_val)?;
                 Ok(())
             }
+            Stmt::Switch {
+                expr,
+                cases,
+                default,
+            } => {
+                let subject_type = self
+                    .expr_type_hint(expr)
+                    .ok_or_else(|| "error: cannot infer type for switch expression".to_string())?;
+
+                if subject_type == Type::Str {
+                    return self.emit_string_switch(expr, cases, default, fn_val);
+                }
+
+                let subject = self.emit_expr(expr)?;
+                let subject_int = subject.into_int_value();
+
+                let end_block = self.context.append_basic_block(fn_val, "switch.end");
+                let parent = self.builder.get_insert_block().unwrap();
+                let mut current_cont = parent;
+
+                for (i, case) in cases.iter().enumerate() {
+                    let then_block = self
+                        .context
+                        .append_basic_block(fn_val, &format!("switch.case.{}", i));
+                    let else_block = if i < cases.len() - 1 || default.is_some() {
+                        self.context
+                            .append_basic_block(fn_val, &format!("switch.next.{}", i))
+                    } else {
+                        end_block
+                    };
+
+                    self.builder.position_at_end(current_cont);
+                    let case_val = self.emit_expr(&case.value)?;
+                    let eq = self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            subject_int,
+                            case_val.into_int_value(),
+                            &format!("switch.cmp.{}", i),
+                        )
+                        .unwrap();
+                    self.builder
+                        .build_conditional_branch(eq, then_block, else_block)
+                        .unwrap();
+
+                    self.builder.position_at_end(then_block);
+                    self.push_scope();
+                    for stmt in &case.body {
+                        if self.current_block_terminated() {
+                            break;
+                        }
+                        self.emit_stmt(stmt, fn_val)?;
+                    }
+                    self.pop_scope();
+                    if !self.current_block_terminated() {
+                        self.builder.build_unconditional_branch(end_block).unwrap();
+                    }
+
+                    current_cont = else_block;
+                }
+
+                if let Some(default_body) = default {
+                    self.builder.position_at_end(current_cont);
+                    self.push_scope();
+                    for stmt in default_body {
+                        if self.current_block_terminated() {
+                            break;
+                        }
+                        self.emit_stmt(stmt, fn_val)?;
+                    }
+                    self.pop_scope();
+                    if !self.current_block_terminated() {
+                        self.builder.build_unconditional_branch(end_block).unwrap();
+                    }
+                }
+
+                self.builder.position_at_end(end_block);
+                Ok(())
+            }
+            Stmt::Match {
+                expr,
+                arms,
+                default,
+            } => {
+                let subject_type = self
+                    .expr_type_hint(expr)
+                    .ok_or_else(|| "error: cannot infer type for match expression".to_string())?;
+                let is_string_match = subject_type == Type::Str;
+
+                let subject = self.emit_expr(expr)?;
+
+                let end_block = self.context.append_basic_block(fn_val, "match.end");
+                let parent = self.builder.get_insert_block().unwrap();
+                let mut current_cont = parent;
+
+                for (i, arm) in arms.iter().enumerate() {
+                    let body_block = self
+                        .context
+                        .append_basic_block(fn_val, &format!("match.arm.{}", i));
+                    let next_block = if i < arms.len() - 1 || default.is_some() {
+                        self.context
+                            .append_basic_block(fn_val, &format!("match.next.{}", i))
+                    } else {
+                        end_block
+                    };
+
+                    self.builder.position_at_end(current_cont);
+
+                    let condition = self.emit_match_condition(
+                        &arm.pattern,
+                        &arm.guard,
+                        expr,
+                        subject,
+                        is_string_match,
+                        i,
+                    )?;
+                    self.builder
+                        .build_conditional_branch(condition, body_block, next_block)
+                        .unwrap();
+
+                    self.builder.position_at_end(body_block);
+                    self.push_scope();
+                    for stmt in &arm.body {
+                        if self.current_block_terminated() {
+                            break;
+                        }
+                        self.emit_stmt(stmt, fn_val)?;
+                    }
+                    self.pop_scope();
+                    if !self.current_block_terminated() {
+                        self.builder.build_unconditional_branch(end_block).unwrap();
+                    }
+
+                    current_cont = next_block;
+                }
+
+                if let Some(default_body) = default {
+                    self.builder.position_at_end(current_cont);
+                    self.push_scope();
+                    for stmt in default_body {
+                        if self.current_block_terminated() {
+                            break;
+                        }
+                        self.emit_stmt(stmt, fn_val)?;
+                    }
+                    self.pop_scope();
+                    if !self.current_block_terminated() {
+                        self.builder.build_unconditional_branch(end_block).unwrap();
+                    }
+                }
+
+                self.builder.position_at_end(end_block);
+                Ok(())
+            }
         }
     }
 
@@ -355,6 +511,43 @@ impl<'ctx> Codegen<'ctx> {
         if !self.current_block_terminated() {
             self.builder.build_unconditional_branch(cond_bb).unwrap();
         }
+
+        self.builder.position_at_end(end_bb);
+        Ok(())
+    }
+
+    pub(super) fn emit_do_while(
+        &mut self,
+        cond: &Expr,
+        body: &[Stmt],
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let body_bb = self.context.append_basic_block(fn_val, "dowhile.body");
+        let cond_bb = self.context.append_basic_block(fn_val, "dowhile.cond");
+        let end_bb = self.context.append_basic_block(fn_val, "dowhile.end");
+
+        self.builder.build_unconditional_branch(body_bb).unwrap();
+
+        self.builder.position_at_end(body_bb);
+        self.push_scope();
+        self.loop_stack.push((cond_bb, end_bb));
+        for stmt in body {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(stmt, fn_val)?;
+        }
+        self.loop_stack.pop();
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(cond_bb).unwrap();
+        }
+
+        self.builder.position_at_end(cond_bb);
+        let cond_val = self.emit_expr(cond)?.into_int_value();
+        self.builder
+            .build_conditional_branch(cond_val, body_bb, end_bb)
+            .unwrap();
 
         self.builder.position_at_end(end_bb);
         Ok(())
@@ -479,5 +672,257 @@ impl<'ctx> Codegen<'ctx> {
 
         self.emit_if_stmt(cond, then_block, else_block, current_fn)?;
         Ok(self.context.i32_type().const_int(0, false).into())
+    }
+
+    fn emit_string_switch(
+        &mut self,
+        expr: &Expr,
+        cases: &[SwitchCase],
+        default: &Option<Vec<Stmt>>,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let subject = self.emit_expr(expr)?;
+        let subject_ptr = subject.into_pointer_value();
+
+        let end_block = self.context.append_basic_block(fn_val, "switch.end");
+        let parent = self.builder.get_insert_block().unwrap();
+        let mut current_cont = parent;
+
+        for (i, case) in cases.iter().enumerate() {
+            let then_block = self
+                .context
+                .append_basic_block(fn_val, &format!("switch.case.{}", i));
+            let else_block = if i < cases.len() - 1 || default.is_some() {
+                self.context
+                    .append_basic_block(fn_val, &format!("switch.next.{}", i))
+            } else {
+                end_block
+            };
+
+            self.builder.position_at_end(current_cont);
+            let case_val = self.emit_expr(&case.value)?;
+            let eq = self.emit_string_equality(subject_ptr, case_val.into_pointer_value(), true)?;
+            self.builder
+                .build_conditional_branch(eq.into_int_value(), then_block, else_block)
+                .unwrap();
+
+            self.builder.position_at_end(then_block);
+            self.push_scope();
+            for stmt in &case.body {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(stmt, fn_val)?;
+            }
+            self.pop_scope();
+            if !self.current_block_terminated() {
+                self.builder.build_unconditional_branch(end_block).unwrap();
+            }
+
+            current_cont = else_block;
+        }
+
+        if let Some(default_body) = default {
+            self.builder.position_at_end(current_cont);
+            self.push_scope();
+            for stmt in default_body {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(stmt, fn_val)?;
+            }
+            self.pop_scope();
+            if !self.current_block_terminated() {
+                self.builder.build_unconditional_branch(end_block).unwrap();
+            }
+        }
+
+        self.builder.position_at_end(end_block);
+        Ok(())
+    }
+
+    fn emit_match_condition(
+        &mut self,
+        pattern: &MatchPattern,
+        guard: &Option<Expr>,
+        subject_expr: &Expr,
+        subject: BasicValueEnum<'ctx>,
+        is_string_match: bool,
+        index: usize,
+    ) -> Result<IntValue<'ctx>, String> {
+        match pattern {
+            MatchPattern::Lit(lit) => {
+                let case_val = self.emit_expr(lit)?;
+                let eq = if is_string_match {
+                    self.emit_string_equality(
+                        subject.into_pointer_value(),
+                        case_val.into_pointer_value(),
+                        true,
+                    )?
+                    .into_int_value()
+                } else {
+                    self.builder
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            subject.into_int_value(),
+                            case_val.into_int_value(),
+                            &format!("match.cmp.{}", index),
+                        )
+                        .unwrap()
+                };
+                if let Some(guard_expr) = guard {
+                    let guard_val = self.emit_expr(guard_expr)?.into_int_value();
+                    Ok(self
+                        .builder
+                        .build_and(eq, guard_val, &format!("match.guard.{}", index))
+                        .unwrap())
+                } else {
+                    Ok(eq)
+                }
+            }
+            MatchPattern::Wildcard => {
+                if let Some(guard_expr) = guard {
+                    let guard_val = self.emit_expr(guard_expr)?.into_int_value();
+                    Ok(guard_val)
+                } else {
+                    Ok(self.context.bool_type().const_all_ones())
+                }
+            }
+            MatchPattern::Binding(name) => {
+                let subject_type = self.expr_type_hint(subject_expr).ok_or_else(|| {
+                    format!("error: cannot infer type for match binding `{name}`")
+                })?;
+                let resolved_ty = self.resolve_type(&subject_type);
+                let llvm_ty = self.llvm_type(&resolved_ty);
+                let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
+                self.builder.build_store(alloca, subject).unwrap();
+                self.store_var(name, alloca, resolved_ty);
+
+                if let Some(guard_expr) = guard {
+                    let guard_val = self.emit_expr(guard_expr)?.into_int_value();
+                    Ok(guard_val)
+                } else {
+                    Ok(self.context.bool_type().const_all_ones())
+                }
+            }
+            MatchPattern::Array(_) => {
+                Err("error: match array pattern not yet supported in codegen".to_string())
+            }
+            MatchPattern::Or(_) => {
+                Err("error: match OR pattern not yet supported in codegen".to_string())
+            }
+            MatchPattern::Object(fields) => {
+                let subject_type = self.expr_type_hint(subject_expr).ok_or_else(|| {
+                    "error: cannot infer type for match object pattern".to_string()
+                })?;
+
+                // Resolve the struct fields (either from a named interface or inline Object)
+                let struct_fields: Vec<(String, Type)> = match &subject_type {
+                    Type::Named(name) => {
+                        let fields = self.interfaces.get(name).ok_or_else(|| {
+                            format!("error: unknown interface `{name}` for match pattern")
+                        })?;
+                        fields
+                            .iter()
+                            .map(|f| (f.name.clone(), f.ty.clone()))
+                            .collect()
+                    }
+                    Type::Object(fs) => fs.iter().map(|f| (f.name.clone(), f.ty.clone())).collect(),
+                    _ => {
+                        return Err(
+                            "error: match object pattern requires an object or interface type"
+                                .to_string(),
+                        )
+                    }
+                };
+
+                let subject_struct = subject.into_struct_value();
+
+                // Check all literal fields against the subject struct
+                let mut condition: Option<IntValue<'ctx>> = None;
+                for field in fields {
+                    if let Some(lit) = &field.literal {
+                        let field_index = struct_fields
+                            .iter()
+                            .position(|(name, _)| name == &field.key)
+                            .ok_or_else(|| {
+                                format!(
+                                    "error: field `{}` not found in match subject type",
+                                    field.key
+                                )
+                            })?;
+                        let field_ty = &struct_fields[field_index].1;
+                        let field_val = self
+                            .builder
+                            .build_extract_value(subject_struct, field_index as u32, &field.key)
+                            .unwrap();
+                        let lit_val = self.emit_expr(lit)?;
+                        let is_string_field = *field_ty == Type::Str;
+                        let eq = if is_string_field {
+                            self.emit_string_equality(
+                                field_val.into_pointer_value(),
+                                lit_val.into_pointer_value(),
+                                true,
+                            )?
+                            .into_int_value()
+                        } else {
+                            self.builder
+                                .build_int_compare(
+                                    IntPredicate::EQ,
+                                    field_val.into_int_value(),
+                                    lit_val.into_int_value(),
+                                    &format!("match.field.cmp.{}", field.key),
+                                )
+                                .unwrap()
+                        };
+                        condition = Some(match condition {
+                            Some(prev) => self
+                                .builder
+                                .build_and(prev, eq, &format!("match.field.and.{}", field.key))
+                                .unwrap(),
+                            None => eq,
+                        });
+                    }
+                }
+
+                // Store bindings from the subject struct
+                for field in fields {
+                    if let Some(binding) = &field.binding {
+                        let field_index = struct_fields
+                            .iter()
+                            .position(|(name, _)| name == &field.key)
+                            .ok_or_else(|| {
+                                format!(
+                                    "error: field `{}` not found in match subject type",
+                                    field.key
+                                )
+                            })?;
+                        let field_ty = &struct_fields[field_index].1;
+                        let field_val = self
+                            .builder
+                            .build_extract_value(subject_struct, field_index as u32, &field.key)
+                            .unwrap();
+                        let llvm_ty = self.llvm_type(field_ty);
+                        let alloca = self.builder.build_alloca(llvm_ty, binding).unwrap();
+                        self.builder.build_store(alloca, field_val).unwrap();
+                        self.store_var(binding, alloca, field_ty.clone());
+                    }
+                }
+
+                // AND with guard if present
+                if let Some(guard_expr) = guard {
+                    let guard_val = self.emit_expr(guard_expr)?.into_int_value();
+                    Ok(match condition {
+                        Some(cond) => self
+                            .builder
+                            .build_and(cond, guard_val, &format!("match.guard.{}", index))
+                            .unwrap(),
+                        None => guard_val,
+                    })
+                } else {
+                    Ok(condition.unwrap_or_else(|| self.context.bool_type().const_all_ones()))
+                }
+            }
+        }
     }
 }

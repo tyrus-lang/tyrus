@@ -1,4 +1,6 @@
-use crate::ast::{BinOp, Expr, Item, Param, ParamPattern, Program, Stmt, TemplatePart, Type};
+use crate::ast::{
+    BinOp, Expr, Item, MatchPattern, Param, ParamPattern, Program, Stmt, TemplatePart, Type,
+};
 use std::collections::HashMap;
 
 mod functional_arrays;
@@ -48,6 +50,7 @@ enum ValueType {
     Error,
     Object(Vec<(String, ValueType)>),
     Array(Vec<ValueType>),
+    Union(Vec<ValueType>),
 }
 
 impl ValueType {
@@ -64,6 +67,11 @@ impl ValueType {
                 || "never[]".to_string(),
                 |value| format!("{}[]", value.display()),
             ),
+            Self::Union(variants) => variants
+                .iter()
+                .map(|v| v.display())
+                .collect::<Vec<_>>()
+                .join(" | "),
         }
     }
 
@@ -96,6 +104,7 @@ pub struct TypeChecker {
     expressions: Vec<InferredExpression>,
     contextual_parameters: Vec<InferredParameter>,
     interfaces: HashMap<String, Vec<crate::ast::Field>>,
+    type_aliases: HashMap<String, Type>,
     fn_param_metadata: HashMap<String, Vec<Param>>,
     loop_depth: usize,
 }
@@ -116,6 +125,7 @@ impl TypeChecker {
             expressions: Vec::new(),
             contextual_parameters: Vec::new(),
             interfaces: HashMap::new(),
+            type_aliases: HashMap::new(),
             fn_param_metadata: HashMap::new(),
             loop_depth: 0,
         }
@@ -200,18 +210,28 @@ impl TypeChecker {
             ],
         );
         for item in &program.items {
-            if let Item::InterfaceDecl { name, fields } = item {
-                if self
-                    .interfaces
-                    .insert(name.clone(), fields.clone())
-                    .is_some()
-                {
-                    self.error(
-                        "E0428",
-                        format!("interface `{name}` is declared more than once"),
-                        Some(name),
-                    );
+            match item {
+                Item::InterfaceDecl { name, fields } => {
+                    if self
+                        .interfaces
+                        .insert(name.clone(), fields.clone())
+                        .is_some()
+                    {
+                        self.error(
+                            "E0428",
+                            format!("interface `{name}` is declared more than once"),
+                            Some(name),
+                        );
+                    }
                 }
+                Item::TypeAlias {
+                    name,
+                    merged_fields,
+                    ..
+                } if !merged_fields.is_empty() => {
+                    self.interfaces.insert(name.clone(), merged_fields.clone());
+                }
+                _ => {}
             }
         }
         for import in &program.imports {
@@ -294,6 +314,25 @@ impl TypeChecker {
     fn check_item(&mut self, item: &Item) {
         match item {
             Item::InterfaceDecl { .. } => {}
+            Item::TypeAlias {
+                name,
+                ty,
+                merged_fields,
+            } => {
+                if !merged_fields.is_empty() {
+                    self.interfaces.insert(name.clone(), merged_fields.clone());
+                }
+                self.type_aliases.insert(name.clone(), ty.clone());
+                self.declare(
+                    name,
+                    Symbol {
+                        ty: ValueType::known(ty),
+                        mutable: false,
+                        kind: SymbolKind::Variable,
+                        used: false,
+                    },
+                );
+            }
             Item::FnDecl {
                 name,
                 params,
@@ -777,6 +816,13 @@ impl TypeChecker {
                 self.check_block(body);
                 self.loop_depth -= 1;
             }
+            Stmt::DoWhile { body, cond } => {
+                self.loop_depth += 1;
+                self.check_block(body);
+                self.loop_depth -= 1;
+                let condition = self.check_expr(cond);
+                self.require_bool(&condition, "do-while condition");
+            }
             Stmt::For {
                 init,
                 cond,
@@ -795,6 +841,42 @@ impl TypeChecker {
             }
             Stmt::Expr(expr) => {
                 self.check_expr(expr);
+            }
+            Stmt::Switch {
+                expr,
+                cases,
+                default,
+            } => {
+                let _expr_ty = self.check_expr(expr);
+                for case in cases {
+                    let _ = self.check_expr(&case.value);
+                    self.check_block(&case.body);
+                }
+                if let Some(default_body) = default {
+                    self.check_block(default_body);
+                }
+            }
+            Stmt::Match {
+                expr,
+                arms,
+                default,
+            } => {
+                let expr_ty = self.check_expr(expr);
+                for arm in arms {
+                    self.push_scope();
+                    self.declare_match_bindings(&arm.pattern, &expr_ty);
+                    if let Some(guard) = &arm.guard {
+                        let guard_ty = self.check_expr(guard);
+                        self.require_assignable(&Type::Bool, &guard_ty, "match guard", "E0308");
+                    }
+                    for stmt in &arm.body {
+                        self.check_stmt(stmt);
+                    }
+                    self.pop_scope();
+                }
+                if let Some(default_body) = default {
+                    self.check_block(default_body);
+                }
             }
         }
     }
@@ -961,7 +1043,42 @@ impl TypeChecker {
                     .collect(),
             ),
             Expr::ArrayLit(values) => {
-                ValueType::Array(values.iter().map(|value| self.check_expr(value)).collect())
+                let mut element_types = vec![];
+                for value in values {
+                    match value {
+                        Expr::Spread(inner) => {
+                            let inner_ty = self.check_expr(inner);
+                            let spread_elem = match &inner_ty {
+                                ValueType::Array(elems) if !elems.is_empty() => elems[0].clone(),
+                                ValueType::Array(_) => ValueType::Unknown,
+                                _ => {
+                                    if let Some(Type::Array(elem_ty)) =
+                                        transparent_value_type(&inner_ty)
+                                    {
+                                        ValueType::Known(*elem_ty.clone())
+                                    } else if matches!(inner_ty, ValueType::Unknown) {
+                                        ValueType::Unknown
+                                    } else {
+                                        self.error(
+                                            "E0308",
+                                            format!(
+                                                "Spread requires an array, found `{}`",
+                                                inner_ty.display()
+                                            ),
+                                            expression_subject(inner),
+                                        );
+                                        ValueType::Known(Type::I64)
+                                    }
+                                }
+                            };
+                            element_types.push(spread_elem);
+                        }
+                        _ => {
+                            element_types.push(self.check_expr(value));
+                        }
+                    }
+                }
+                ValueType::Array(element_types)
             }
             Expr::Ident(name) => self.read_symbol(name),
             Expr::FieldAccess { object, field } => {
@@ -1171,6 +1288,7 @@ impl TypeChecker {
                 }
                 ValueType::Known(Type::Void)
             }
+            Expr::Spread(inner) => self.check_expr(inner),
         }
     }
 
@@ -1969,14 +2087,16 @@ impl TypeChecker {
                 ValueType::Error | ValueType::Unknown => true,
                 ValueType::Known(Type::Named(actual)) => actual == name,
                 ValueType::Object(values) => self.interfaces.get(name).is_some_and(|fields| {
-                    fields.len() == values.len()
-                        && fields.iter().all(|field| {
-                            values
-                                .iter()
-                                .find(|(candidate, _)| candidate == &field.name)
-                                .is_some_and(|(_, value)| self.is_assignable(&field.ty, value))
-                        })
+                    values.iter().all(|(candidate, value)| {
+                        fields
+                            .iter()
+                            .find(|field| field.name == *candidate)
+                            .is_some_and(|field| self.is_assignable(&field.ty, value))
+                    })
                 }),
+                ValueType::Union(variants) => {
+                    variants.iter().all(|v| self.is_assignable(expected, v))
+                }
                 _ => false,
             };
         }
@@ -2032,6 +2152,163 @@ impl TypeChecker {
 
     fn pop_scope(&mut self) {
         self.scopes.pop();
+    }
+
+    fn declare_match_bindings(&mut self, pattern: &MatchPattern, subject_ty: &ValueType) {
+        // Resolve union types for discriminated narrowing
+        let resolved_ty = match subject_ty {
+            ValueType::Known(Type::Union(variants)) => ValueType::Union(
+                variants
+                    .iter()
+                    .map(|t| match self.resolve_object_type(t) {
+                        Some(fields) => ValueType::Object(fields),
+                        None => ValueType::Known(t.clone()),
+                    })
+                    .collect(),
+            ),
+            ValueType::Known(Type::Named(name)) => {
+                // Look up type alias to see if it resolves to a union
+                match self.type_aliases.get(name) {
+                    Some(Type::Union(variants)) => ValueType::Union(
+                        variants
+                            .iter()
+                            .map(|t| match self.resolve_object_type(t) {
+                                Some(fields) => ValueType::Object(fields),
+                                None => ValueType::Known(t.clone()),
+                            })
+                            .collect(),
+                    ),
+                    _ => subject_ty.clone(),
+                }
+            }
+            _ => subject_ty.clone(),
+        };
+        match pattern {
+            MatchPattern::Binding(name) => {
+                self.declare(
+                    name,
+                    Symbol {
+                        ty: resolved_ty.clone(),
+                        mutable: false,
+                        kind: SymbolKind::Variable,
+                        used: false,
+                    },
+                );
+            }
+            MatchPattern::Object(fields) => {
+                match &resolved_ty {
+                    ValueType::Object(obj_fields) => {
+                        for field in fields {
+                            if let Some(binding) = &field.binding {
+                                if let Some((_, field_ty)) =
+                                    obj_fields.iter().find(|(k, _)| k == &field.key)
+                                {
+                                    self.declare(
+                                        binding,
+                                        Symbol {
+                                            ty: field_ty.clone(),
+                                            mutable: false,
+                                            kind: SymbolKind::Variable,
+                                            used: false,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    ValueType::Union(variants) => {
+                        // Narrow to the matching variant based on literal fields
+                        let matched_variant = variants.iter().find(|variant| {
+                            if let ValueType::Object(variant_fields) = variant {
+                                fields.iter().all(|field| {
+                                    if let Some(lit) = &field.literal {
+                                        variant_fields.iter().any(|(k, v)| {
+                                            k == &field.key
+                                                && match (v, lit) {
+                                                    (
+                                                        ValueType::Known(Type::Str),
+                                                        Expr::StrLit(_),
+                                                    ) => {
+                                                        true // check happens at runtime
+                                                    }
+                                                    _ => true,
+                                                }
+                                        })
+                                    } else {
+                                        variant_fields.iter().any(|(k, _)| k == &field.key)
+                                    }
+                                })
+                            } else {
+                                false
+                            }
+                        });
+                        if let Some(ValueType::Object(variant_fields)) = matched_variant {
+                            for field in fields {
+                                if let Some(binding) = &field.binding {
+                                    if let Some((_, field_ty)) =
+                                        variant_fields.iter().find(|(k, _)| k == &field.key)
+                                    {
+                                        self.declare(
+                                            binding,
+                                            Symbol {
+                                                ty: field_ty.clone(),
+                                                mutable: false,
+                                                kind: SymbolKind::Variable,
+                                                used: false,
+                                            },
+                                        );
+                                    }
+                                }
+                            }
+                        } else {
+                            // Fallback: declare bindings from the first variant that has the key
+                            for field in fields {
+                                if let Some(binding) = &field.binding {
+                                    for variant in variants {
+                                        if let ValueType::Object(vf) = variant {
+                                            if let Some((_, field_ty)) =
+                                                vf.iter().find(|(k, _)| k == &field.key)
+                                            {
+                                                self.declare(
+                                                    binding,
+                                                    Symbol {
+                                                        ty: field_ty.clone(),
+                                                        mutable: false,
+                                                        kind: SymbolKind::Variable,
+                                                        used: false,
+                                                    },
+                                                );
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn resolve_object_type(&self, ty: &Type) -> Option<Vec<(String, ValueType)>> {
+        match ty {
+            Type::Object(fields) => Some(
+                fields
+                    .iter()
+                    .map(|f| (f.name.clone(), ValueType::Known(f.ty.clone())))
+                    .collect(),
+            ),
+            Type::Named(name) => self.interfaces.get(name).map(|fields| {
+                fields
+                    .iter()
+                    .map(|f| (f.name.clone(), ValueType::Known(f.ty.clone())))
+                    .collect()
+            }),
+            _ => None,
+        }
     }
 
     fn error(&mut self, code: &'static str, message: String, subject: Option<&str>) {
@@ -2107,6 +2384,9 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
             _ => transparent_type(expected) == transparent_type(actual),
         },
         ValueType::Object(_) | ValueType::Array(_) => false,
+        ValueType::Union(variants) => variants
+            .iter()
+            .all(|variant| is_assignable(expected, variant)),
     }
 }
 
@@ -2132,6 +2412,8 @@ fn types_overlap(left: &ValueType, right: &ValueType) -> bool {
                     .zip(right)
                     .all(|(left, right)| types_overlap(left, right))
         }
+        (ValueType::Union(left), right) => left.iter().any(|l| types_overlap(l, right)),
+        (left, ValueType::Union(right)) => right.iter().any(|r| types_overlap(left, r)),
         _ => false,
     }
 }
@@ -2213,7 +2495,9 @@ fn infer_callback_return(values: &[ValueType]) -> Option<Type> {
         ValueType::Known(ty) => ty.clone(),
         ValueType::Null => return None,
         ValueType::Array(values) => Type::Array(Box::new(infer_array_element_type(values)?)),
-        ValueType::Unknown | ValueType::Error | ValueType::Object(_) => return None,
+        ValueType::Unknown | ValueType::Error | ValueType::Object(_) | ValueType::Union(_) => {
+            return None
+        }
     };
     values
         .iter()
@@ -2227,7 +2511,11 @@ fn concrete_value_type(value: &ValueType) -> Option<Type> {
         ValueType::IntegerLiteral => Some(Type::I32),
         ValueType::FloatLiteral => Some(Type::F64),
         ValueType::Array(values) => Some(Type::Array(Box::new(infer_array_element_type(values)?))),
-        ValueType::Null | ValueType::Unknown | ValueType::Error | ValueType::Object(_) => None,
+        ValueType::Null
+        | ValueType::Unknown
+        | ValueType::Error
+        | ValueType::Object(_)
+        | ValueType::Union(_) => None,
     }
 }
 

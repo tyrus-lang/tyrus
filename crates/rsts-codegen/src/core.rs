@@ -178,8 +178,42 @@ impl<'ctx> Codegen<'ctx> {
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
+            Type::Object(fields) => self
+                .context
+                .struct_type(
+                    &fields
+                        .iter()
+                        .map(|field| self.llvm_type(&field.ty))
+                        .collect::<Vec<_>>(),
+                    false,
+                )
+                .into(),
+            Type::Union(_) => self
+                .context
+                .ptr_type(inkwell::AddressSpace::default())
+                .into(),
             Type::Void => unreachable!("void has no value representation"),
         }
+    }
+
+    pub(super) fn emit_zero(&self, ty: &Type) -> Result<BasicValueEnum<'ctx>, String> {
+        Ok(match ty {
+            Type::I32 | Type::I64 | Type::Bool => {
+                let int_ty = self.llvm_type(ty).into_int_type();
+                int_ty.const_int(0, false).into()
+            }
+            Type::F32 => self.context.f32_type().const_float(0.0).into(),
+            Type::F64 => self.context.f64_type().const_float(0.0).into(),
+            Type::Str | Type::Union(_) | Type::Ref(_) | Type::MutRef(_) => self
+                .context
+                .ptr_type(inkwell::AddressSpace::default())
+                .const_null()
+                .into(),
+            _ => {
+                let bt: BasicTypeEnum<'ctx> = self.llvm_type(ty);
+                bt.const_zero()
+            }
+        })
     }
 
     pub(super) fn resolve_type(&self, ty: &Type) -> Type {
@@ -285,6 +319,16 @@ impl<'ctx> Codegen<'ctx> {
             if let Item::InterfaceDecl { name, fields } = item {
                 self.interfaces.insert(name.clone(), fields.clone());
             }
+            if let Item::TypeAlias {
+                name,
+                merged_fields,
+                ..
+            } = item
+            {
+                if !merged_fields.is_empty() {
+                    self.interfaces.insert(name.clone(), merged_fields.clone());
+                }
+            }
         }
         // Forward-declare functions and module-level storage so references do
         // not depend on declaration order.
@@ -319,6 +363,7 @@ impl<'ctx> Codegen<'ctx> {
                     global.set_initializer(&llvm_type.const_zero());
                     self.store_var(name, global.as_pointer_value(), ty.clone());
                 }
+                Item::TypeAlias { .. } => {}
                 _ => {}
             }
         }
@@ -606,6 +651,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_item(&mut self, item: &Item) -> Result<(), String> {
         match item {
             Item::InterfaceDecl { .. } => Ok(()),
+            Item::TypeAlias { .. } => Ok(()),
             Item::FnDecl {
                 name,
                 type_params,

@@ -86,6 +86,7 @@ impl Printer {
             let exported = program.exports.iter().any(|e| match item {
                 Item::FnDecl { name, .. }
                 | Item::InterfaceDecl { name, .. }
+                | Item::TypeAlias { name, .. }
                 | Item::Stmt(Stmt::VarDecl { name, .. }) => e == name,
                 _ => false,
             });
@@ -154,6 +155,13 @@ impl Printer {
                     self.newline();
                     self.push("}");
                 }
+                self.push(";");
+            }
+            Item::TypeAlias { name, ty, .. } => {
+                self.push("type ");
+                self.push(name);
+                self.push(" = ");
+                self.print_type(ty);
                 self.push(";");
             }
             Item::Stmt(stmt) => {
@@ -229,6 +237,30 @@ impl Printer {
                 }
                 self.push(") => ");
                 self.print_type(ret);
+            }
+            Type::Object(fields) => {
+                self.push("{ ");
+                let mut first = true;
+                for field in fields {
+                    if !first {
+                        self.push("; ");
+                    }
+                    first = false;
+                    self.push(&field.name);
+                    self.push(": ");
+                    self.print_type(&field.ty);
+                }
+                self.push(" }");
+            }
+            Type::Union(variants) => {
+                let mut first = true;
+                for variant in variants {
+                    if !first {
+                        self.push(" | ");
+                    }
+                    first = false;
+                    self.print_type(variant);
+                }
             }
             Type::GenericFunction {
                 type_params,
@@ -406,6 +438,16 @@ impl Printer {
                 self.newline();
                 self.push("}");
             }
+            Stmt::DoWhile { body, cond } => {
+                self.push("do");
+                self.push_space();
+                self.push("{");
+                self.print_body(body);
+                self.newline();
+                self.push("} while (");
+                self.print_expr(cond);
+                self.push(");");
+            }
             Stmt::For {
                 init,
                 cond,
@@ -470,6 +512,64 @@ impl Printer {
                 if top_level {
                     self.push(";");
                 }
+            }
+            Stmt::Switch {
+                expr,
+                cases,
+                default,
+            } => {
+                self.push("switch (");
+                self.print_expr(expr);
+                self.push(")");
+                self.push_space();
+                self.push("{");
+                self.indent += 1;
+                for case in cases {
+                    self.newline();
+                    self.push("case ");
+                    self.print_expr(&case.value);
+                    self.push(":");
+                    self.print_body(&case.body);
+                }
+                if let Some(default_body) = default {
+                    self.newline();
+                    self.push("default:");
+                    self.print_body(default_body);
+                }
+                self.indent -= 1;
+                self.newline();
+                self.push("}");
+            }
+            Stmt::Match {
+                expr,
+                arms,
+                default: _,
+            } => {
+                self.push("match (");
+                self.print_expr(expr);
+                self.push(")");
+                self.push_space();
+                self.push("{");
+                self.indent += 1;
+                for arm in arms {
+                    self.newline();
+                    if matches!(arm.pattern, MatchPattern::Wildcard) {
+                        self.push("_");
+                    } else {
+                        self.push("when ");
+                        self.print_match_pattern(&arm.pattern);
+                    }
+                    if let Some(guard) = &arm.guard {
+                        self.push(" if (");
+                        self.print_expr(guard);
+                        self.push(")");
+                    }
+                    self.push(" =>");
+                    self.print_body(&arm.body);
+                }
+                self.indent -= 1;
+                self.newline();
+                self.push("}");
             }
             Stmt::Expr(expr) => {
                 let is_if = matches!(expr, Expr::If { .. });
@@ -700,6 +800,10 @@ impl Printer {
                     self.push("}");
                 }
             }
+            Expr::Spread(inner) => {
+                self.push("...");
+                self.print_expr(inner);
+            }
             Expr::If {
                 cond,
                 then_block,
@@ -725,6 +829,60 @@ impl Printer {
                     self.print_body(else_body);
                     self.newline();
                     self.push("}");
+                }
+            }
+        }
+    }
+
+    fn print_match_pattern(&mut self, pattern: &MatchPattern) {
+        match pattern {
+            MatchPattern::Lit(expr) => self.print_expr(expr),
+            MatchPattern::Wildcard => self.push("_"),
+            MatchPattern::Binding(name) => self.push(name),
+            MatchPattern::Object(fields) => {
+                self.push("{");
+                let mut first = true;
+                for field in fields {
+                    if !first {
+                        self.push(", ");
+                    }
+                    first = false;
+                    self.push(&field.key);
+                    if let Some(lit) = &field.literal {
+                        self.push(": ");
+                        self.print_expr(lit);
+                    } else if let Some(binding) = &field.binding {
+                        if binding != &field.key {
+                            self.push(": ");
+                            self.push(binding);
+                        }
+                    }
+                }
+                self.push("}");
+            }
+            MatchPattern::Array(elements) => {
+                self.push("[");
+                let mut first = true;
+                for elem in elements {
+                    if !first {
+                        self.push(", ");
+                    }
+                    first = false;
+                    if elem.rest {
+                        self.push("...");
+                    }
+                    self.print_match_pattern(&elem.pattern);
+                }
+                self.push("]");
+            }
+            MatchPattern::Or(patterns) => {
+                let mut first = true;
+                for p in patterns {
+                    if !first {
+                        self.push(" | ");
+                    }
+                    first = false;
+                    self.print_match_pattern(p);
                 }
             }
         }
@@ -968,6 +1126,7 @@ impl Printer {
                 | Expr::Not(..)
                 | Expr::Neg(..)
                 | Expr::Ternary { .. }
+                | Expr::Spread(..)
         )
     }
 }
@@ -1145,6 +1304,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
             };
             callee.len() + type_args_len + 1 + inline_expr_list_len(args) + 1
         }
+        Expr::Spread(inner) => 3 + expr_inline_len(inner),
         Expr::ArrowFn { .. } | Expr::If { .. } => 30,
     }
 }
@@ -1186,6 +1346,17 @@ fn type_inline_len(ty: &Type) -> usize {
             let inner: usize = params.iter().map(type_inline_len).sum();
             let commas = 2 * (params.len().saturating_sub(1));
             1 + tps + tp_commas + 1 + inner + commas + 4 + type_inline_len(ret)
+        }
+        Type::Object(fields) => {
+            fields
+                .iter()
+                .map(|f| f.name.len() + 2 + type_inline_len(&f.ty))
+                .sum::<usize>()
+                + 4
+        }
+        Type::Union(variants) => {
+            variants.iter().map(type_inline_len).sum::<usize>()
+                + 3 * (variants.len().saturating_sub(1))
         }
     }
 }

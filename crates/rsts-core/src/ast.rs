@@ -30,6 +30,10 @@ pub enum Type {
         params: Vec<Type>,
         ret: Box<Type>,
     },
+    /// Inline object type: { field: Type; ... }
+    Object(Vec<Field>),
+    /// Union type: A | B | C
+    Union(Vec<Type>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +83,22 @@ impl std::fmt::Display for Type {
                     .collect::<Vec<_>>()
                     .join(", ");
                 write!(f, "<{type_params}>({params}) => {ret}")
+            }
+            Type::Object(fields) => {
+                let fields = fields
+                    .iter()
+                    .map(|f| format!("{}: {}", f.name, f.ty))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                write!(f, "{{ {fields} }}")
+            }
+            Type::Union(variants) => {
+                let variants = variants
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                write!(f, "{variants}")
             }
         }
     }
@@ -232,6 +252,9 @@ pub enum Expr {
     // Unwrap nullable: expr!
     Unwrap(Box<Expr>),
 
+    // Spread: ...expr (in arrays, calls, or destructure)
+    Spread(Box<Expr>),
+
     // Optional chaining: expr?.method(args)
     OptionalMethodCall {
         object: Box<Expr>,
@@ -334,6 +357,9 @@ pub enum Stmt {
     /// while (condition) { body }
     While { cond: Expr, body: Vec<Stmt> },
 
+    /// do { body } while (condition);
+    DoWhile { body: Vec<Stmt>, cond: Expr },
+
     /// for (initializer; condition; update) { body }
     For {
         init: Box<Stmt>,
@@ -342,8 +368,71 @@ pub enum Stmt {
         body: Vec<Stmt>,
     },
 
+    /// switch (expr) { case value: body; ... default: body; }
+    Switch {
+        expr: Expr,
+        cases: Vec<SwitchCase>,
+        default: Option<Vec<Stmt>>,
+    },
+
+    /// match (expr) { case pattern: body; ... default: body; }
+    Match {
+        expr: Expr,
+        arms: Vec<MatchArm>,
+        default: Option<Vec<Stmt>>,
+    },
+
     /// Any expression used as a statement (function calls, etc.)
     Expr(Expr),
+}
+
+/// A single case clause in a switch statement.
+#[derive(Debug, Clone)]
+pub struct SwitchCase {
+    pub value: Expr,
+    pub body: Vec<Stmt>,
+}
+
+/// A single arm in a match expression.
+#[derive(Debug, Clone)]
+pub struct MatchArm {
+    pub pattern: MatchPattern,
+    pub guard: Option<Expr>,
+    pub body: Vec<Stmt>,
+}
+
+/// A field in an object match pattern.
+#[derive(Debug, Clone)]
+pub struct ObjectMatchField {
+    pub key: String,
+    /// Binding to capture the field value (None when matching against a literal).
+    pub binding: Option<String>,
+    /// Literal value to match against (None when capturing as binding).
+    pub literal: Option<Expr>,
+}
+
+/// Patterns for match expressions.
+#[derive(Debug, Clone)]
+pub enum MatchPattern {
+    /// Literal: 42, "hello", true
+    Lit(Expr),
+    /// Wildcard: _
+    Wildcard,
+    /// Binding: x (captures value)
+    Binding(String),
+    /// Object destructure: { key, key2 } or { key: "literal", key2 }
+    Object(Vec<ObjectMatchField>),
+    /// Array destructure: [a, b, ...rest]
+    Array(Vec<MatchArrayElement>),
+    /// OR pattern: pattern1 | pattern2
+    Or(Vec<MatchPattern>),
+}
+
+/// Element in an array match pattern.
+#[derive(Debug, Clone)]
+pub struct MatchArrayElement {
+    pub pattern: MatchPattern,
+    pub rest: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -372,6 +461,13 @@ pub enum Item {
     InterfaceDecl {
         name: String,
         fields: Vec<Field>,
+    },
+    /// type Name = TypeExpr;
+    TypeAlias {
+        name: String,
+        ty: Type,
+        /// Merged fields for union types (flat struct representation).
+        merged_fields: Vec<Field>,
     },
     /// const name = (params): RetType => { body };
     FnDecl {

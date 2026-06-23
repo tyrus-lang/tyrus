@@ -284,7 +284,9 @@ fn resolve_local_path(importer: &Path, source: &str) -> Result<PathBuf, String> 
 
 fn item_name(item: &Item) -> Option<&str> {
     match item {
-        Item::FnDecl { name, .. } | Item::Stmt(Stmt::VarDecl { name, .. }) => Some(name),
+        Item::FnDecl { name, .. }
+        | Item::Stmt(Stmt::VarDecl { name, .. })
+        | Item::TypeAlias { name, .. } => Some(name),
         _ => None,
     }
 }
@@ -298,6 +300,7 @@ fn item_type(item: &Item) -> Option<Type> {
             ret: Box::new(ret_type.clone()),
         }),
         Item::Stmt(Stmt::VarDecl { ty, .. }) => Some(ty.clone()),
+        Item::TypeAlias { ty, .. } => Some(ty.clone()),
         _ => None,
     }
 }
@@ -318,6 +321,7 @@ impl Renamer {
     fn rename_item(&mut self, item: Item) -> Item {
         match item {
             item @ Item::InterfaceDecl { .. } => item,
+            item @ Item::TypeAlias { .. } => item,
             Item::FnDecl {
                 name,
                 type_params,
@@ -404,6 +408,12 @@ impl Renamer {
                 self.rename_stmts(body);
                 self.pop_scope();
             }
+            Stmt::DoWhile { body, cond } => {
+                self.push_scope();
+                self.rename_stmts(body);
+                self.pop_scope();
+                self.rename_expr(cond);
+            }
             Stmt::For {
                 init,
                 cond,
@@ -418,6 +428,37 @@ impl Renamer {
                 self.rename_stmts(body);
                 self.pop_scope();
                 self.pop_scope();
+            }
+            Stmt::Switch {
+                expr,
+                cases,
+                default,
+            } => {
+                self.rename_expr(expr);
+                for case in cases {
+                    for stmt in &mut case.body {
+                        self.rename_stmt(stmt);
+                    }
+                }
+                if let Some(default_body) = default {
+                    self.rename_stmts(default_body);
+                }
+            }
+            Stmt::Match {
+                expr,
+                arms,
+                default,
+            } => {
+                self.rename_expr(expr);
+                for arm in arms {
+                    if let Some(guard) = &mut arm.guard {
+                        self.rename_expr(guard);
+                    }
+                    self.rename_stmts(&mut arm.body);
+                }
+                if let Some(default_body) = default {
+                    self.rename_stmts(default_body);
+                }
             }
         }
     }
@@ -451,9 +492,11 @@ impl Renamer {
                 self.rename_expr(left);
                 self.rename_expr(right);
             }
-            Expr::Not(inner) | Expr::Neg(inner) | Expr::BitNot(inner) | Expr::Unwrap(inner) => {
-                self.rename_expr(inner)
-            }
+            Expr::Not(inner)
+            | Expr::Neg(inner)
+            | Expr::BitNot(inner)
+            | Expr::Unwrap(inner)
+            | Expr::Spread(inner) => self.rename_expr(inner),
             Expr::PrefixIncr(inner)
             | Expr::PrefixDecr(inner)
             | Expr::PostfixIncr(inner)

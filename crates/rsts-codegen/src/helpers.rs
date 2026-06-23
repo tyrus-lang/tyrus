@@ -80,6 +80,7 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
             | Expr::FloatLit(_)
             | Expr::BoolLit(_)
             | Expr::Null => {}
+            Expr::Spread(inner) => expression(inner, names),
         }
     }
     fn statements(body: &[Stmt], names: &mut HashSet<String>) {
@@ -97,6 +98,10 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                 Stmt::While { cond, body } => {
                     expression(cond, names);
                     statements(body, names);
+                }
+                Stmt::DoWhile { body, cond } => {
+                    statements(body, names);
+                    expression(cond, names);
                 }
                 Stmt::For {
                     init,
@@ -121,6 +126,36 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                         names.insert(binding.name.clone());
                     }
                     expression(value, names);
+                }
+                Stmt::Switch {
+                    expr,
+                    cases,
+                    default,
+                } => {
+                    expression(expr, names);
+                    for case in cases {
+                        expression(&case.value, names);
+                        statements(&case.body, names);
+                    }
+                    if let Some(body) = default {
+                        statements(body, names);
+                    }
+                }
+                Stmt::Match {
+                    expr,
+                    arms,
+                    default,
+                } => {
+                    expression(expr, names);
+                    for arm in arms {
+                        statements(&arm.body, names);
+                        if let Some(guard) = &arm.guard {
+                            expression(guard, names);
+                        }
+                    }
+                    if let Some(body) = default {
+                        statements(body, names);
+                    }
                 }
             }
         }
@@ -259,6 +294,15 @@ pub(super) fn mangle_type(ty: &Type) -> String {
             "fn_{}_to_{}",
             params.iter().map(mangle_type).collect::<Vec<_>>().join("_"),
             mangle_type(ret)
+        ),
+        Type::Object(_) => "object".to_string(),
+        Type::Union(variants) => format!(
+            "union_{}",
+            variants
+                .iter()
+                .map(mangle_type)
+                .collect::<Vec<_>>()
+                .join("_or_")
         ),
     }
 }

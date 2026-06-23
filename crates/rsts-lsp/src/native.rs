@@ -103,6 +103,8 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 Type::Generic(name) => name.to_ascii_lowercase(),
                 Type::GenericFunction { .. } => "callback".to_string(),
                 Type::Array(_) => "[]".to_string(),
+                Type::Object(_) => "{{\"key\": value}}".to_string(),
+                Type::Union(_) => param_name,
                 Type::Void => "value".to_string(),
             }
         })
