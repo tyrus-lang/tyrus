@@ -235,13 +235,7 @@ impl TypeChecker {
                         );
                     }
                 }
-                Item::TypeAlias {
-                    name,
-                    merged_fields,
-                    ..
-                } if !merged_fields.is_empty() => {
-                    self.interfaces.insert(name.clone(), merged_fields.clone());
-                }
+                Item::TypeAlias { .. } => {}
                 _ => {}
             }
         }
@@ -328,11 +322,8 @@ impl TypeChecker {
             Item::TypeAlias {
                 name,
                 ty,
-                merged_fields,
+                merged_fields: _,
             } => {
-                if !merged_fields.is_empty() {
-                    self.interfaces.insert(name.clone(), merged_fields.clone());
-                }
                 self.type_aliases.insert(name.clone(), ty.clone());
                 self.declare(
                     name,
@@ -907,6 +898,11 @@ impl TypeChecker {
     }
 
     fn check_expr_as(&mut self, expr: &Expr, expected: &Type) -> ValueType {
+        if let Type::Lit(expected_lit) = expected {
+            if literal_expr_matches(expected_lit, expr) {
+                return ValueType::Known(expected.clone());
+            }
+        }
         self.check_expr_with_expected(expr, Some(expected))
     }
 
@@ -1052,7 +1048,7 @@ impl TypeChecker {
             Expr::ObjectLit(fields) => ValueType::Object(
                 fields
                     .iter()
-                    .map(|(name, value)| (name.clone(), self.check_expr(value)))
+                    .map(|(name, value)| (name.clone(), self.check_object_field_expr(value)))
                     .collect(),
             ),
             Expr::ArrayLit(values) => {
@@ -1117,6 +1113,21 @@ impl TypeChecker {
                     _ => None,
                 };
                 if let Some(name) = named {
+                    if let Some(alias) = self.type_aliases.get(&name).cloned() {
+                        if let Type::Union(variants) = alias {
+                            if let Some(field_ty) = common_union_field_type(&variants, field) {
+                                return ValueType::Known(field_ty);
+                            }
+                            self.error(
+                                "E0609",
+                                format!(
+                                    "no common field `{field}` on every variant of union `{name}`"
+                                ),
+                                Some(field),
+                            );
+                            return ValueType::Error;
+                        }
+                    }
                     if let Some(field_ty) = self
                         .interfaces
                         .get(&name)
@@ -1274,7 +1285,39 @@ impl TypeChecker {
                 self.require_bool(&condition, "ternary condition");
                 let then_ty = self.check_expr(then_expr);
                 let else_ty = self.check_expr(else_expr);
-                if !is_same_value_type(&then_ty, &else_ty) {
+                if is_same_value_type(&then_ty, &else_ty) {
+                    then_ty
+                } else if let Some(else_concrete) = concrete_value_type(&else_ty) {
+                    if self.is_assignable(&else_concrete, &then_ty) {
+                        ValueType::Known(else_concrete)
+                    } else {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "ternary types do not match: `{}` and `{}`",
+                                then_ty.display(),
+                                else_ty.display()
+                            ),
+                            expression_subject(cond),
+                        );
+                        ValueType::Error
+                    }
+                } else if let Some(then_concrete) = concrete_value_type(&then_ty) {
+                    if self.is_assignable(&then_concrete, &else_ty) {
+                        ValueType::Known(then_concrete)
+                    } else {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "ternary types do not match: `{}` and `{}`",
+                                then_ty.display(),
+                                else_ty.display()
+                            ),
+                            expression_subject(cond),
+                        );
+                        ValueType::Error
+                    }
+                } else {
                     self.error(
                         "E0308",
                         format!(
@@ -1284,8 +1327,8 @@ impl TypeChecker {
                         ),
                         expression_subject(cond),
                     );
+                    ValueType::Error
                 }
-                then_ty
             }
             Expr::If {
                 cond,
@@ -1377,6 +1420,17 @@ impl TypeChecker {
                     ValueType::Error
                 }
             },
+        }
+    }
+
+    fn check_object_field_expr(&mut self, expr: &Expr) -> ValueType {
+        match expr {
+            Expr::StrLit(_)
+            | Expr::IntLit(_)
+            | Expr::FloatLit(_)
+            | Expr::BoolLit(_)
+            | Expr::Null => ValueType::Known(Type::Lit(Box::new(expr.clone()))),
+            _ => self.check_expr(expr),
         }
     }
 
@@ -2096,15 +2150,21 @@ impl TypeChecker {
 
     fn is_assignable(&self, expected: &Type, actual: &ValueType) -> bool {
         if let Type::Named(name) = transparent_type(expected) {
+            if matches!(actual, ValueType::Known(Type::Named(actual)) if actual == name) {
+                return true;
+            }
+            if let Some(alias) = self.type_aliases.get(name) {
+                return self.is_assignable(alias, actual);
+            }
             return match actual {
                 ValueType::Error | ValueType::Unknown => true,
                 ValueType::Known(Type::Named(actual)) => actual == name,
                 ValueType::Object(values) => self.interfaces.get(name).is_some_and(|fields| {
-                    values.iter().all(|(candidate, value)| {
-                        fields
+                    fields.iter().all(|field| {
+                        values
                             .iter()
-                            .find(|field| field.name == *candidate)
-                            .is_some_and(|field| self.is_assignable(&field.ty, value))
+                            .find(|(candidate, _)| candidate == &field.name)
+                            .is_some_and(|(_, value)| self.is_assignable(&field.ty, value))
                     })
                 }),
                 ValueType::Union(variants) => {
@@ -2112,6 +2172,11 @@ impl TypeChecker {
                 }
                 _ => false,
             };
+        }
+        if let Type::Union(variants) = transparent_type(expected) {
+            return variants
+                .iter()
+                .any(|variant| self.is_assignable(variant, actual));
         }
         if let Type::Array(element) = transparent_type(expected) {
             return match actual {
@@ -2378,14 +2443,25 @@ fn transparent_type(ty: &Type) -> &Type {
     }
 }
 
-fn lit_accepts_underlying(lit_expr: &Expr, actual: &Type) -> bool {
-    match lit_expr {
-        Expr::StrLit(_) => matches!(transparent_type(actual), Type::Str),
-        Expr::IntLit(_) => is_integer_type(transparent_type(actual)),
-        Expr::FloatLit(_) => is_float_type(transparent_type(actual)),
-        Expr::BoolLit(_) => matches!(transparent_type(actual), Type::Bool),
-        Expr::Null => matches!(transparent_type(actual), Type::Never),
+fn literal_expr_matches(expected: &Expr, actual: &Expr) -> bool {
+    match (expected, actual) {
+        (Expr::StrLit(expected), Expr::StrLit(actual)) => expected == actual,
+        (Expr::IntLit(expected), Expr::IntLit(actual)) => expected == actual,
+        (Expr::FloatLit(expected), Expr::FloatLit(actual)) => expected == actual,
+        (Expr::BoolLit(expected), Expr::BoolLit(actual)) => expected == actual,
+        (Expr::Null, Expr::Null) => true,
         _ => false,
+    }
+}
+
+fn literal_underlying_type(lit_expr: &Expr) -> Option<Type> {
+    match lit_expr {
+        Expr::StrLit(_) => Some(Type::Str),
+        Expr::IntLit(_) => Some(Type::I32),
+        Expr::FloatLit(_) => Some(Type::F64),
+        Expr::BoolLit(_) => Some(Type::Bool),
+        Expr::Null => Some(Type::Never),
+        _ => None,
     }
 }
 
@@ -2409,16 +2485,15 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
     match actual {
         ValueType::Error | ValueType::Unknown => true,
         ValueType::IntegerLiteral => {
-            is_integer_type(transparent_type(expected))
-                || matches!(expected, Type::Lit(expr) if matches!(expr.as_ref(), Expr::IntLit(_)))
+            !matches!(transparent_type(expected), Type::Lit(_))
+                && is_integer_type(transparent_type(expected))
         }
         ValueType::FloatLiteral => {
-            is_float_type(transparent_type(expected))
-                || matches!(expected, Type::Lit(expr) if matches!(expr.as_ref(), Expr::FloatLit(_)))
+            !matches!(transparent_type(expected), Type::Lit(_))
+                && is_float_type(transparent_type(expected))
         }
         ValueType::Null => {
             matches!(expected, Type::Optional(_))
-                || matches!(expected, Type::Lit(expr) if matches!(expr.as_ref(), Expr::Null))
         }
         ValueType::Known(actual) => {
             if matches!(actual, Type::Never) {
@@ -2440,7 +2515,7 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                     if let Type::Lit(actual_lit) = actual {
                         expected_lit == actual_lit
                     } else {
-                        lit_accepts_underlying(expected_lit, actual)
+                        false
                     }
                 }
                 _ => {
@@ -2465,6 +2540,44 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
         ValueType::Union(variants) => variants
             .iter()
             .all(|variant| is_assignable(expected, variant)),
+    }
+}
+
+fn common_union_field_type(variants: &[Type], field: &str) -> Option<Type> {
+    let mut common = None;
+    for variant in variants {
+        let Type::Object(fields) = variant else {
+            return None;
+        };
+        let field_ty = fields
+            .iter()
+            .find(|candidate| candidate.name == field)
+            .map(|candidate| candidate.ty.clone())?;
+        common = match common {
+            None => Some(field_ty),
+            Some(existing) => common_field_type(existing, field_ty),
+        };
+    }
+    common
+}
+
+fn common_field_type(left: Type, right: Type) -> Option<Type> {
+    if left == right {
+        return Some(left);
+    }
+    let left_underlying = match &left {
+        Type::Lit(expr) => literal_underlying_type(expr),
+        other => Some(other.clone()),
+    };
+    let right_underlying = match &right {
+        Type::Lit(expr) => literal_underlying_type(expr),
+        other => Some(other.clone()),
+    };
+    match (left_underlying, right_underlying) {
+        (Some(left), Some(right)) if transparent_type(&left) == transparent_type(&right) => {
+            Some(left)
+        }
+        _ => None,
     }
 }
 

@@ -75,6 +75,10 @@ fn rejects_semantically_invalid_programs() {
             "E0308",
         ),
         (
+            "interface User { id: i32; name: string; } const user: User = { id: 1 };",
+            "E0308",
+        ),
+        (
             "interface User { name: string; } const user: User = { name: 'Ada' }; console.log(user.missing);",
             "E0609",
         ),
@@ -128,6 +132,12 @@ fn rejects_semantically_invalid_programs() {
         ("let x: i32 = 5; x &= true;", "E0308"),
         ("const x: never = 42;", "E0308"),
         ("const x: never = \"hello\";", "E0308"),
+        ("const x: \"hello\" = \"goodbye\";", "E0308"),
+        ("const x: 42 = 43;", "E0308"),
+        (
+            "type Shape = | { kind: \"circle\"; radius: f64 } | { kind: \"square\"; size: f64 }; const shape: Shape = { kind: \"circle\", radius: 2.0 }; console.log(shape.size);",
+            "E0609",
+        ),
         ("const f = ([a, b]: i32): void => {};", "E0308"),
         (
             "const f = ({x, y}: i32): void => {};",

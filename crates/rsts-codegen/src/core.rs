@@ -349,12 +349,17 @@ impl<'ctx> Codegen<'ctx> {
             }
             if let Item::TypeAlias {
                 name,
+                ty,
                 merged_fields,
-                ..
             } = item
             {
                 if !merged_fields.is_empty() {
                     self.interfaces.insert(name.clone(), merged_fields.clone());
+                } else if let Type::Union(variants) = ty {
+                    let fields = merged_union_fields(variants);
+                    if !fields.is_empty() {
+                        self.interfaces.insert(name.clone(), fields);
+                    }
                 }
             }
         }
@@ -1037,4 +1042,22 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
         }
     }
+}
+
+fn merged_union_fields(variants: &[Type]) -> Vec<Field> {
+    let mut fields = Vec::new();
+    for variant in variants {
+        let Type::Object(variant_fields) = variant else {
+            continue;
+        };
+        for field in variant_fields {
+            if !fields
+                .iter()
+                .any(|candidate: &Field| candidate.name == field.name)
+            {
+                fields.push(field.clone());
+            }
+        }
+    }
+    fields
 }

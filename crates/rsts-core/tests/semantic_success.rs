@@ -122,6 +122,17 @@ fn accepts_logical_assignments() {
 }
 
 #[test]
+fn accepts_ternary_with_nullish_else_branch() {
+    assert_well_typed(
+        r#"
+            const fallback: i32? = null;
+            const value: i32 = true ? 1 : fallback ?? 2;
+            console.log(value);
+        "#,
+    );
+}
+
+#[test]
 fn accepts_structurally_typed_objects() {
     assert_well_typed(
         r#"
@@ -353,6 +364,20 @@ fn accepts_literal_types() {
             const b: 42 = 42;
             const c: true = true;
             const d: false = false;
+        "#,
+    );
+}
+
+#[test]
+fn accepts_common_union_fields() {
+    assert_well_typed(
+        r#"
+            type Shape =
+                | { kind: "circle"; radius: f64 }
+                | { kind: "square"; size: f64 };
+
+            const shape: Shape = { kind: "circle", radius: 2.0 };
+            console.log(shape.kind);
         "#,
     );
 }

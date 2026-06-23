@@ -296,25 +296,13 @@ impl Parser {
             // Convert inline object types to interface declarations
             match ty {
                 Type::Union(variants) => {
-                    // For union types, create an interface that merges all fields
-                    // from all variants (flat struct representation).
-                    let mut all_fields = Vec::new();
-                    for variant in &variants {
-                        match variant {
-                            Type::Object(fields) => {
-                                for field in fields {
-                                    if !all_fields.iter().any(|f: &Field| f.name == field.name) {
-                                        all_fields.push(field.clone());
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
+                    // Keep union aliases as semantic unions. Codegen may choose a
+                    // flat representation later, but type checking must not expose
+                    // variant-only fields as if they existed on every value.
                     return Ok(Item::TypeAlias {
                         name,
                         ty: Type::Union(variants),
-                        merged_fields: all_fields,
+                        merged_fields: vec![],
                     });
                 }
                 Type::Object(fields) => {
@@ -704,15 +692,15 @@ impl Parser {
     // ── Expressions ──────────────────────────────────────────────────────────
 
     fn parse_expr(&mut self) -> Result<Expr, String> {
-        self.parse_null_coalesce()
+        self.parse_ternary()
     }
 
     fn parse_null_coalesce(&mut self) -> Result<Expr, String> {
-        let mut left = self.parse_ternary()?;
+        let mut left = self.parse_or()?;
 
         while matches!(self.peek(), Some(Token::NullCoalesce)) {
             self.advance();
-            let right = self.parse_ternary()?;
+            let right = self.parse_or()?;
             left = Expr::BinOp {
                 op: BinOp::NullCoalesce,
                 left: Box::new(left),
@@ -724,7 +712,7 @@ impl Parser {
     }
 
     fn parse_ternary(&mut self) -> Result<Expr, String> {
-        let expr = self.parse_or()?;
+        let expr = self.parse_null_coalesce()?;
         if matches!(self.peek(), Some(Token::Question)) {
             self.advance();
             let then_expr = self.parse_expr()?;

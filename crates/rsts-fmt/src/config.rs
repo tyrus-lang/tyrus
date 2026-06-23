@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 pub enum IndentStyle {
     Tab,
     Spaces,
@@ -30,7 +30,7 @@ impl Default for TrailingComma {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 pub enum QuoteStyle {
     Single,
     Double,
@@ -69,7 +69,7 @@ impl Default for BraceStyle {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 pub enum Semicolons {
     Always,
     None,
