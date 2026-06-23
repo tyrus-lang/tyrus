@@ -59,6 +59,10 @@
   Organize o exemplo em uma pasta temática dentro de `src`, mantenha todo o seu
   conteúdo em inglês e exponha uma função que possa ser importada pelo
   `src/main.rsts`. Exemplos não substituem testes automatizados.
+- Para cada nova funcionalidade, atualize o `README.md` principal quando ela
+  alterar a superfície da linguagem, CLI, runtime, biblioteca padrão ou fluxo de
+  uso. Verifique também se a extensão do VS Code precisa de atualização em
+  gramática, snippets, completion, hover, schema, documentação ou empacotamento.
 - Execute `cargo fmt --all -- --check`, `cargo test --workspace` e
   `cargo check --workspace --all-targets` após mudanças em Rust.
 - Execute `npm run check` e `npm run build` em `editors/vscode` após mudanças na
