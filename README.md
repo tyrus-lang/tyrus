@@ -76,75 +76,258 @@ RSTS_INSTALL_DIR=/path/to/bin ./scripts/rsts
 
 ---
 
-## Compiler Architecture
+## Compiler Pipeline
 
-The repository is a Cargo workspace with editor integrations kept separately:
+The rsts compiler is organized as a pipeline of stages. Each stage transforms or
+analyzes the program before passing it to the next. The repository is a Cargo
+workspace where each major stage lives in its own crate:
 
 ```text
 rsts/
 ├── crates/
-│   ├── rsts-core/       # lexer, parser and semantic analysis
-│   ├── rsts-codegen/    # LLVM code generation
+│   ├── rsts-core/       # lexer, parser, type checker, borrow checker, analysis
+│   ├── rsts-codegen/    # LLVM IR code generation
+│   ├── rsts-fmt/        # pretty-printer / formatter
 │   ├── rsts-lsp/        # editor-independent Language Server
 │   └── rsts-runtime/    # native runtime backed by the Rust ecosystem
 ├── editors/
 │   └── vscode/          # TypeScript LSP client and TextMate grammar
-├── src/main.rs          # rsts CLI
+├── src/main.rs          # rsts CLI (build, run, fmt, lsp, new, info)
 └── Cargo.toml
 ```
 
-```
+```text
 source.rsts
     │
     ▼
- Lexer (logos)
-    │  tokens: Ident, Const, Let, Arrow, StringLit, IntLit …
+ Lexer ──────────────────── tokens: Vec<Token>
+    │
     ▼
- Parser
-    │  AST: Program { items: [Item::FnDecl, Item::Stmt, …] }
+ Parser ─────────────────── AST: Program { items, imports }
+    │
     ▼
- Semantic Analyzer / Type Checker
-    │  resolves scopes, infers expression types, validates calls and returns
+ Type Checker ───────────── typed AST + diagnostics (error codes E0308, E0425, …)
+    │
     ▼
- Borrow Checker
-    │  validates: ownership, moves, borrows, mutability, null safety
+ Borrow Checker ─────────── errors or pass
+    │
     ▼
- Code Generator (inkwell / LLVM)
-    │  emits: LLVM IR (.ll)
+ Codegen ────────────────── LLVM IR (.ll)
+    │
     ▼
- clang-17
-    │  produces: native binary
-    ▼
- ./target/<name>
+ clang-17 ───────────────── native binary (./target/<name>)
 ```
 
-### Phases
+---
 
-**Lexer** (`crates/rsts-core/src/lexer.rs`) — powered by [logos](https://github.com/maciejhirsz/logos). Tokenizes the source into typed tokens. Keywords (`const`, `let`, `if`, `return`, etc.) are matched before the generic `Ident` rule. Whitespace and comments are skipped.
+### Stage-by-stage breakdown
 
-**Parser** (`crates/rsts-core/src/parser.rs`) — recursive descent parser. Produces a typed AST defined in `crates/rsts-core/src/ast.rs`. Operator precedence (lowest to highest): `??` → `||` → `&&` → `|` → `^` → `&` → `===`/`!==` → `>`/`<`/`>=`/`<=` → `<<`/`>>`/`>>>` → `+`/`-` → `*`/`/`/`%` → `**` → unary → postfix.
+#### 1. Lexer (Lexical Analyzer)
 
-**Semantic Analyzer** (`crates/rsts-core/src/type_checker.rs`) — resolves lexical scopes and symbols, infers every expression type, validates assignments, operators, function arguments, return values and exhaustive return paths. Diagnostics carry stable error codes and source ranges. Imported signatures are checked across module boundaries before LLVM generation.
+**File:** `crates/rsts-core/src/lexer.rs`
 
-**Source Analysis** (`crates/rsts-core/src/analysis.rs`) — maintains byte-accurate spans and node IDs for programs, imports, items, parameters, statements and expressions. It is shared by CLI diagnostics and the Language Server.
+**Acronym:** *Lexical Analyzer* — breaks source text into **tokens**, the smallest meaningful units (keywords, identifiers, literals, operators).
 
-**Borrow Checker** (`crates/rsts-core/src/borrow_checker.rs`) — walks the AST and enforces:
-- Each value has exactly one owner
-- Moved values cannot be used again
+Powered by the [logos](https://github.com/maciejhirsz/logos) crate, the lexer
+scans the source string character by character and emits a flat list of typed
+tokens. Every keyword (`const`, `let`, `if`, `return`, `interface`, `readonly`,
+`unknown`, `never`, …), literal (`42`, `"hello"`, `3.14`, `` `template` ``),
+operator (`+`, `===`, `??`, `&`, `|`, …), and symbol (`{`, `(`, `;`, …) is
+converted to a token. Whitespace and comments are discarded.
+
+**Output:** `Vec<Token>` — e.g. `[Const, Ident("x"), Colon, TyI32, Eq, IntLit(42), Semicolon]`
+
+---
+
+#### 2. Parser (Syntactic Analyzer)
+
+**File:** `crates/rsts-core/src/parser.rs`
+
+**Acronym:** *Parser* — consumes tokens and builds an **AST** (Abstract Syntax Tree).
+
+A hand-written recursive-descent parser that follows the grammar of the
+language. It recognizes TypeScript-compatible syntax for interfaces, functions,
+variables, control flow (`if`, `while`, `for`, `do...while`, `switch`, `match`),
+operators with correct precedence, destructuring, spread, and generics.
+
+**Output:** `Program` (the root AST node), containing items such as
+`Item::FnDecl`, `Item::InterfaceDecl`, `Item::TypeAlias`, `Item::Stmt`,
+and `Item::Import`.
+
+---
+
+#### 3. AST (Abstract Syntax Tree)
+
+**File:** `crates/rsts-core/src/ast.rs`
+
+**Acronym:** *Abstract Syntax Tree* — a tree data structure that represents the
+program's syntactic structure, omitting superficial details like parentheses,
+semicolons, and whitespace.
+
+The AST is the central data structure of the compiler. Every downstream stage
+(type checker, borrow checker, codegen, formatter, LSP) walks or transforms it.
+Key nodes include `Expr` (expressions), `Stmt` (statements), `Item` (top-level
+declarations), `Type` (type annotations), and `Program` (root).
+
+**Output:** The AST is consumed by the type checker and borrow checker; it is
+also the input for the formatter and the LSP analysis.
+
+---
+
+#### 4. Type Checker (Semantic Analyzer)
+
+**File:** `crates/rsts-core/src/type_checker.rs`
+
+The type checker walks the AST and performs semantic analysis:
+
+- **Scope resolution** — maps every identifier to its declaration, handles
+  lexical shadowing and module imports
+- **Type inference** — infers the type of every expression (literals, operators,
+  function calls, field access, array indexing)
+- **Type validation** — checks assignability, operator compatibility, function
+  argument types, return types, and exhaustive return paths
+- **Generic monomorphization** — substitutes concrete types for generic
+  parameters and validates `extends` constraints
+- **Structural typing** — checks object literals against interface declarations
+  field by field
+
+All diagnostics carry stable error codes (e.g. `E0308` for type mismatch,
+`E0425` for unknown identifier) and precise source ranges. Imported signatures
+are resolved across module boundaries before code generation.
+
+**Output:** A fully typed AST — every expression node is annotated with its
+inferred type. Diagnostics are collected in a `Vec<CheckDiagnostic>`.
+
+---
+
+#### 5. Borrow Checker
+
+**File:** `crates/rsts-core/src/borrow_checker.rs`
+
+Walks the AST and enforces Rust-style ownership and borrowing rules at compile
+time:
+
+- Each value has exactly **one owner** at any point in the program
+- **Moved values** cannot be used again (the compiler tracks liveness)
 - `const` variables cannot be reassigned or mutably borrowed
-- You may have N immutable borrows (`&T`) **or** one mutable borrow (`&mut T`), never both
-- Variables of type `T?` must be checked for `null` before use (narrowing)
+- You may have **N immutable borrows** (`&T`) **OR** **one mutable borrow**
+  (`&mut T`) — never both simultaneously
+- Variables of type `T?` must be checked for `null` before use
+  (control-flow-based narrowing)
+- The borrow checker validates function arguments, assignments, return values,
+  and closure captures
 
-**Code Generator** (`crates/rsts-codegen/src/lib.rs`) — powered by [inkwell](https://github.com/TheDan64/inkwell) (safe LLVM bindings). Emits LLVM IR, then delegates to `clang` for the final compilation step.
+**Output:** Either the AST passes (program is safe to compile) or the borrow
+checker emits diagnostics with stable error codes.
 
-**Project loader** (`crates/rsts-core/src/project.rs`) — reads `rsts.json` using `serde_json`.
+---
 
-**Language Server** (`crates/rsts-lsp/src/lib.rs`) — exposes semantic analysis through LSP over stdio without depending on LLVM.
+#### 6. Code Generator (Codegen)
 
-**Native Runtime** (`crates/rsts-runtime/src/lib.rs`) — provides stable C ABI
-entry points for services implemented with Rust libraries. HTTP routing uses
-Axum, Hyper, and Tokio and is linked into generated executables as a static
-library.
+**File:** `crates/rsts-codegen/src/lib.rs`
+
+**Acronym:** *Code Generator* — translates the typed AST into **LLVM IR**
+(Low Level Virtual Machine Intermediate Representation).
+
+Powered by [inkwell](https://github.com/TheDan64/inkwell), the safe Rust
+bindings for LLVM. The codegen:
+
+- Emits LLVM functions, structs, globals, and basic blocks
+- Generates native arithmetic, bitwise, comparison, and logical operations
+- Manages memory allocation (`alloca`), loads and stores for variables
+- Implements ownership/move semantics via LLVM `memcpy`/`memmove`
+- Generates runtime checks (bounds checks for arrays, null checks for `T?`
+  unwraps, overflow checks in debug mode, division-by-zero guards)
+- Monomorphizes generic functions — one LLVM function per concrete type
+  combination
+- Calls the native runtime (`rsts-runtime`) for console I/O, HTTP, and file
+  operations
+
+The LLVM IR is serialized to a `.ll` file and handed to `clang-17` for
+optimization and machine-code generation.
+
+**Output:** `target/<name>.ll` (LLVM IR text) → linked by clang into a native
+binary.
+
+---
+
+#### 7. Formatter (rsts-fmt)
+
+**File:** `crates/rsts-fmt/src/lib.rs`
+
+**Acronym:** *Formatter* — pretty-prints the AST back to formatted source code.
+
+The formatter parses the source into an AST and then prints every node back with
+consistent indentation, spacing, line breaks, and semicolons. It is rule-based
+(not an ML model) and controlled by `rsts-fmt.json`:
+
+- Indentation style and width
+- Line width (wraps long lines)
+- Brace style (same-line or next-line)
+- Quote style (single or double)
+- Semicolons (always or none)
+- Trailing commas
+- Array and object expansion thresholds
+- Blank line collapse
+
+**Output:** Formatted `.rsts` source text (overwrites the file or prints to
+stdout in check mode).
+
+---
+
+#### 8. Project Loader
+
+**File:** `crates/rsts-core/src/project.rs`
+
+Reads the `rsts.json` manifest file from the project root using `serde_json`.
+Provides the project name, entry point path, build flags, and dependencies to
+the CLI and the compiler pipeline.
+
+---
+
+#### 9. LSP (Language Server Protocol)
+
+**File:** `crates/rsts-lsp/src/lib.rs`
+
+**Acronym:** *Language Server Protocol* — a standard protocol (JSON-RPC over
+stdio) that enables editor features like diagnostics, hover, completion, go-to
+definition, and inlay hints.
+
+The rsts LSP runs `rsts lsp` as a subprocess and communicates with the editor
+(VS Code, Neovim, Emacs, etc.) via stdin/stdout. It reuses the same semantic
+analysis from `rsts-core`, re-parsing and re-analyzing the source on each edit.
+There is no separate LSP-specific type checker — the compiler analysis is the
+single source of truth.
+
+**Features:** syntax errors, type errors, borrow-check errors, hover with
+symbol types, go-to-definition (within a file and across modules), completion
+with function-call snippets and parameter placeholders, inlay hints for
+callback parameter names, automatic import edits and Quick Fix actions.
+
+---
+
+#### 10. Native Runtime (rsts-runtime)
+
+**File:** `crates/rsts-runtime/src/lib.rs`
+
+A static library written in Rust that provides the runtime services the
+generated code calls into:
+
+- **Console I/O** — `console.log`, `console.error`, `console.warn` backed by
+  Rust's `print!`/`eprintln!`
+- **HTTP routing** — Axum, Hyper, and Tokio for `rsts:http` module
+  (`createRouter`, `app.get`, `app.listen`, etc.)
+- **File system** — `rsts:fs` module (`readFileSync`, `writeFileSync`) backed by
+  `std::fs`
+- **String operations** — native string methods (`length`, `slice`, `includes`,
+  `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
+- **Array operations** — native TypeScript-style array methods
+  (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.)
+  backed by Rust `Vec`
+
+The runtime exposes a stable C ABI that the generated LLVM code links against
+at compile time. The entire runtime is statically linked into the final binary —
+no dynamic libraries, no interpreter, no garbage collector.
 
 ---
 
