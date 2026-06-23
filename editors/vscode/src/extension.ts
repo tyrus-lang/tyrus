@@ -1,6 +1,8 @@
 import * as vscode from "vscode";
 import * as path from "path";
 import * as cp from "child_process";
+import * as fs from "fs/promises";
+import * as os from "os";
 import {
   LanguageClient,
   LanguageClientOptions,
@@ -54,10 +56,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         ): Promise<vscode.TextEdit[]> {
           const rstsPath = configuration.get<string>("server.path", "rsts");
           const text = document.getText();
-          const filePath = document.uri.fsPath;
 
           try {
-            const formatted = await runFormatter(rstsPath, filePath);
+            const formatted = await runFormatter(rstsPath, document);
             if (formatted === text) {
               return [];
             }
@@ -82,11 +83,39 @@ export async function deactivate(): Promise<void> {
   client = undefined;
 }
 
-function runFormatter(rstsPath: string, filePath: string): Promise<string> {
+async function runFormatter(
+  rstsPath: string,
+  document: vscode.TextDocument,
+): Promise<string> {
+  const cwd = formatterWorkingDirectory(document);
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "rsts-fmt-"));
+  const tempFile = path.join(tempDir, path.basename(document.uri.fsPath) || "buffer.rsts");
+
+  try {
+    await fs.writeFile(tempFile, document.getText(), "utf8");
+    return await runFormatterProcess(rstsPath, cwd, tempFile);
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+function formatterWorkingDirectory(document: vscode.TextDocument): string {
+  const workspaceFolder = vscode.workspace.getWorkspaceFolder(document.uri);
+  if (workspaceFolder) {
+    return workspaceFolder.uri.fsPath;
+  }
+  if (document.uri.scheme === "file") {
+    return path.dirname(document.uri.fsPath);
+  }
+  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? os.tmpdir();
+}
+
+function runFormatterProcess(
+  rstsPath: string,
+  cwd: string,
+  filePath: string,
+): Promise<string> {
   return new Promise((resolve, reject) => {
-    const cwd =
-      vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ??
-      path.dirname(filePath);
     const proc = cp.spawn(rstsPath, ["fmt", "--stdout", filePath], {
       cwd,
       stdio: ["ignore", "pipe", "pipe"],
