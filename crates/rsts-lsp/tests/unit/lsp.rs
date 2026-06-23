@@ -71,6 +71,22 @@ fn completes_string_members() {
 }
 
 #[test]
+fn member_completion_does_not_fall_back_to_globals_for_dangling_dot() {
+    let source = r#"
+        const message: string = "Hello";
+
+        console.log(message.
+    "#;
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+
+    assert!(items.iter().any(|item| item.label == "charAt"));
+    assert!(items.iter().any(|item| item.label == "length"));
+    assert!(!items.iter().any(|item| item.label == "import"));
+    assert!(!items.iter().any(|item| item.label == "i32"));
+}
+
+#[test]
 fn completes_keywords_literals_and_types() {
     let keywords = keyword_completion_items();
     for expected in ["type", "match", "when", "readonly", "null", "true"] {

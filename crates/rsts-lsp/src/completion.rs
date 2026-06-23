@@ -28,6 +28,95 @@ pub(super) fn member_completion_receiver(source: &str, offset: usize) -> Option<
     (!receiver.is_empty()).then(|| receiver.to_string())
 }
 
+pub(super) fn member_completion_items(
+    source: &str,
+    offset: usize,
+    analysis: &DocumentAnalysis,
+) -> Option<Vec<CompletionItem>> {
+    let receiver = member_completion_receiver(source, offset)?;
+    let receiver_type = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == receiver)
+        .and_then(|symbol| symbol.semantic_type.clone())
+        .or_else(|| declared_receiver_type(source, offset, &receiver));
+    Some(
+        receiver_type
+            .as_ref()
+            .and_then(member_completion_items_for_type)
+            .unwrap_or_default(),
+    )
+}
+
+fn member_completion_items_for_type(ty: &Type) -> Option<Vec<CompletionItem>> {
+    match ty {
+        Type::Named(name) if name == "HttpRouter" => Some(http_router_completion_items()),
+        Type::Array(_) => Some(array_completion_items()),
+        Type::Str => Some(string_completion_items()),
+        Type::Lit(expr) if matches!(expr.as_ref(), rsts_core::ast::Expr::StrLit(_)) => {
+            Some(string_completion_items())
+        }
+        _ => None,
+    }
+}
+
+fn declared_receiver_type(source: &str, offset: usize, receiver: &str) -> Option<Type> {
+    let prefix = source.get(..offset)?;
+    for line in prefix.lines().rev() {
+        let trimmed = line.trim_start();
+        let Some(rest) = trimmed
+            .strip_prefix("const ")
+            .or_else(|| trimmed.strip_prefix("let "))
+        else {
+            continue;
+        };
+        let name_end = rest
+            .char_indices()
+            .find(|(_, character)| !character.is_ascii_alphanumeric() && *character != '_')
+            .map(|(index, _)| index)?;
+        if &rest[..name_end] != receiver {
+            continue;
+        }
+        let after_name = rest[name_end..].trim_start();
+        let declared = after_name.strip_prefix(':')?.trim_start();
+        let type_end = declared
+            .char_indices()
+            .find(|(_, character)| matches!(character, '=' | ';' | ',' | ')'))
+            .map_or(declared.len(), |(index, _)| index);
+        return parse_completion_type(declared[..type_end].trim());
+    }
+    None
+}
+
+fn parse_completion_type(source: &str) -> Option<Type> {
+    let source = source.trim();
+    if let Some(inner) = source.strip_suffix("[]") {
+        return parse_completion_type(inner).map(|ty| Type::Array(Box::new(ty)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("Array<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        return parse_completion_type(inner).map(|ty| Type::Array(Box::new(ty)));
+    }
+    if let Some(inner) = source.strip_suffix('?') {
+        return parse_completion_type(inner).map(|ty| Type::Optional(Box::new(ty)));
+    }
+    Some(match source {
+        "i32" => Type::I32,
+        "i64" => Type::I64,
+        "f32" => Type::F32,
+        "f64" => Type::F64,
+        "bool" => Type::Bool,
+        "string" => Type::Str,
+        "void" => Type::Void,
+        "unknown" => Type::Unknown,
+        "never" => Type::Never,
+        name if !name.is_empty() => Type::Named(name.to_string()),
+        _ => return None,
+    })
+}
+
 pub(super) fn keyword_completion_items() -> Vec<CompletionItem> {
     [
         ("const", "immutable declaration"),

@@ -181,30 +181,8 @@ impl LanguageServer for Backend {
         };
         let analysis = analyze(&source);
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
-        if let Some(receiver) = member_completion_receiver(&source, offset) {
-            let receiver_type = analysis
-                .symbols
-                .iter()
-                .find(|symbol| symbol.name == receiver)
-                .and_then(|symbol| symbol.semantic_type.as_ref());
-            let is_http_router =
-                matches!(receiver_type, Some(Type::Named(name)) if name == "HttpRouter");
-            if is_http_router {
-                return Ok(Some(CompletionResponse::Array(
-                    http_router_completion_items(),
-                )));
-            }
-            if matches!(receiver_type, Some(Type::Array(_))) {
-                return Ok(Some(CompletionResponse::Array(array_completion_items())));
-            }
-            let is_string_receiver = match receiver_type {
-                Some(Type::Str) => true,
-                Some(Type::Lit(expr)) => matches!(expr.as_ref(), rsts_core::ast::Expr::StrLit(_)),
-                _ => false,
-            };
-            if is_string_receiver {
-                return Ok(Some(CompletionResponse::Array(string_completion_items())));
-            }
+        if let Some(items) = member_completion_items(&source, offset, &analysis) {
+            return Ok(Some(CompletionResponse::Array(items)));
         }
         let mut items = Vec::new();
         for symbol in &analysis.symbols {
