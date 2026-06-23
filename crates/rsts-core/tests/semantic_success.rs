@@ -381,3 +381,95 @@ fn accepts_nested_unknown_in_object() {
         "#,
     );
 }
+
+#[test]
+fn accepts_array_destructure_param() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const f = ([a, b]: i32[]): i32 => a + b;
+                const r: i32 = f([1, 2]);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_object_destructure_param_with_named_interface() {
+    assert_well_typed(
+        r#"
+            interface Point { x: i32; y: i32 }
+            const main = (): void => {
+                const f = ({x, y}: Point): i32 => x + y;
+                const r: i32 = f({x: 1, y: 2});
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_object_destructure_param_with_inline_type() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const f = ({x, y}: {x: i32, y: i32}): i32 => x + y;
+                const r: i32 = f({x: 1, y: 2});
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_named_fn_with_array_destructure_params() {
+    assert_well_typed(
+        r#"
+            const sumPair = ([a, b]: i32[]): i32 => a + b;
+            const main = (): void => {
+                const r: i32 = sumPair([10, 20]);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_named_fn_with_object_destructure_params() {
+    assert_well_typed(
+        r#"
+            interface Config { name: string; limit: i32 }
+            const greet = ({name, limit}: Config): void => {
+                console.log(name);
+            };
+            const main = (): void => {
+                greet({name: "test", limit: 5});
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_named_fn_with_inline_object_destructure_params() {
+    assert_well_typed(
+        r#"
+            const greet = ({name, limit}: {name: string, limit: i32}): void => {
+                console.log(name);
+            };
+            const main = (): void => {
+                greet({name: "test", limit: 5});
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_destructure_param_with_mut() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                let f = (mut [a, b]: i32[]): void => {
+                    a = a + 1;
+                };
+                f([1, 2]);
+            };
+        "#,
+    );
+}

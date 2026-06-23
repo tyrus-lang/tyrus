@@ -806,25 +806,28 @@ impl<'ctx> Codegen<'ctx> {
                                 .map_err(|e| e.to_string())?
                                 .into_struct_value();
 
-                            let Type::Named(name) = &storage_type else {
-                                return Err(
-                                    "error: object destructure param must have a named type"
-                                        .to_string(),
-                                );
+                            let (interface, type_name) = match &storage_type {
+                                Type::Named(name) => (
+                                    self.interfaces
+                                        .get(name.as_str())
+                                        .cloned()
+                                        .unwrap_or_default(),
+                                    name.clone(),
+                                ),
+                                Type::Object(fields) => (fields.clone(), "{ ... }".to_string()),
+                                _ => {
+                                    return Err(
+                                        "error: object destructure param must have a named or inline object type"
+                                            .to_string(),
+                                    );
+                                }
                             };
-                            let interface = self
-                                .interfaces
-                                .get(name.as_str())
-                                .cloned()
-                                .unwrap_or_default();
                             for binding_name in names {
                                 let index = interface
                                     .iter()
                                     .position(|c| c.name == *binding_name)
                                     .ok_or_else(|| {
-                                        format!(
-                                            "error: type `{name}` has no field `{binding_name}`"
-                                        )
+                                        format!("error: type `{type_name}` has no field `{binding_name}`")
                                     })?;
                                 let field_val = self
                                     .builder

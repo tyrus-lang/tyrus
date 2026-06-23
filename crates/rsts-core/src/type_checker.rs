@@ -433,6 +433,7 @@ impl TypeChecker {
                 ParamPattern::Object(names) => {
                     let fields = match &param_type {
                         Type::Named(name) => self.interfaces.get(name).cloned().unwrap_or_default(),
+                        Type::Object(fields) => fields.clone(),
                         other => {
                             self.error(
                                 "E0308",
@@ -445,6 +446,7 @@ impl TypeChecker {
                             vec![]
                         }
                     };
+
                     for name in names {
                         let field_ty = fields
                             .iter()

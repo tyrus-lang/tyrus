@@ -128,6 +128,11 @@ fn rejects_semantically_invalid_programs() {
         ("let x: i32 = 5; x &= true;", "E0308"),
         ("const x: never = 42;", "E0308"),
         ("const x: never = \"hello\";", "E0308"),
+        ("const f = ([a, b]: i32): void => {};", "E0308"),
+        (
+            "const f = ({x, y}: i32): void => {};",
+            "E0308",
+        ),
     ];
 
     for (source, expected) in cases {

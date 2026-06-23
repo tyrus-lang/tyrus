@@ -206,8 +206,35 @@ impl BorrowChecker {
             } => {
                 self.push_scope();
                 for p in params {
-                    for binding in p.pattern.binding_names() {
-                        self.declare(&binding, p.mutable, p.ty.clone());
+                    match &p.pattern {
+                        ParamPattern::Name(name) => {
+                            self.declare(name, p.mutable, p.ty.clone());
+                        }
+                        ParamPattern::Array(names) => {
+                            let element_ty = if let Type::Array(element) = &p.ty {
+                                element.as_ref().clone()
+                            } else {
+                                p.ty.clone()
+                            };
+                            for name in names {
+                                self.declare(name, p.mutable, element_ty.clone());
+                            }
+                        }
+                        ParamPattern::Object(names) => {
+                            let fields = if let Type::Object(fields) = &p.ty {
+                                fields.clone()
+                            } else {
+                                vec![]
+                            };
+                            for name in names {
+                                let field_ty = fields
+                                    .iter()
+                                    .find(|f| f.name == *name)
+                                    .map(|f| f.ty.clone())
+                                    .unwrap_or_else(|| p.ty.clone());
+                                self.declare(name, p.mutable, field_ty);
+                            }
+                        }
                     }
                 }
                 for stmt in body {
@@ -613,8 +640,35 @@ impl BorrowChecker {
             Expr::ArrowFn { params, body, .. } => {
                 self.push_scope();
                 for p in params {
-                    for binding in p.pattern.binding_names() {
-                        self.declare(&binding, p.mutable, p.ty.clone());
+                    match &p.pattern {
+                        ParamPattern::Name(name) => {
+                            self.declare(name, p.mutable, p.ty.clone());
+                        }
+                        ParamPattern::Array(names) => {
+                            let element_ty = if let Type::Array(element) = &p.ty {
+                                element.as_ref().clone()
+                            } else {
+                                p.ty.clone()
+                            };
+                            for name in names {
+                                self.declare(name, p.mutable, element_ty.clone());
+                            }
+                        }
+                        ParamPattern::Object(names) => {
+                            let fields = if let Type::Object(fields) = &p.ty {
+                                fields.clone()
+                            } else {
+                                vec![]
+                            };
+                            for name in names {
+                                let field_ty = fields
+                                    .iter()
+                                    .find(|f| f.name == *name)
+                                    .map(|f| f.ty.clone())
+                                    .unwrap_or_else(|| p.ty.clone());
+                                self.declare(name, p.mutable, field_ty);
+                            }
+                        }
                     }
                 }
                 for stmt in body {

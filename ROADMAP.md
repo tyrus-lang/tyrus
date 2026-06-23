@@ -298,18 +298,34 @@ Cores de Texto: black, red, green, yellow, blue, magenta, cyan, white, gray
 
 Cores de Fundo: bgBlack, bgRed, bgGreen, bgYellow, bgBlue, bgMagenta, bgCyan, bgWhite
 
-### Ordem recomendada para os próximos ciclos
-
-1. ~~Corrigir short-circuit, optional chaining, unwrap, divisão por zero e ordem de avaliação.~~ ✅ concluído
-2. ~~Operadores unários, incremento/decremento, `break`, `continue`, `else if`, ternário e literais numéricos completos.~~ ✅ concluído
-3. ~~API nativa de `string`~~ ✅ concluída
-4. ~~Parâmetros opcionais/default/rest, inferência de retorno e desestruturação.~~ ✅ concluído
-5. ~~Bitwise, `do ... while`, `switch`, spread/rest, pattern matching e refinamento da análise de fluxo.~~ ✅
-6. ~~Type aliases, unions, tipos literais, `readonly`, `unknown` e `never`.~~ ✅
-
 ## Critério de segurança
 
 Os itens atuais de ownership e borrowing são uma base, não equivalem ainda às
 garantias completas do Rust. A linguagem só deverá se declarar segura para uso
 em produção depois de validar lifetimes, destruição, concorrência, FFI, análise
 de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativos.
+
+---
+
+### Ordem recomendada para os próximos ciclos
+
+1. ~~Corrigir short-circuit, optional chaining, unwrap, divisão por zero e ordem de avaliação.~~ ✅
+2. ~~Operadores unários, incremento/decremento, `break`, `continue`, `else if`, ternário e literais numéricos completos.~~ ✅
+3. ~~API nativa de `string`~~ ✅
+4. ~~Parâmetros opcionais/default/rest, inferência de retorno e desestruturação.~~ ✅
+5. ~~Bitwise, `do ... while`, `switch`, spread/rest, pattern matching e refinamento da análise de fluxo.~~ ✅
+6. ~~Type aliases, unions, tipos literais, `readonly`, `unknown` e `never`.~~ ✅
+7. ~~**Desestruturação em parâmetros** — estender `ParamPattern` para arrays e objetos em parâmetros de função.~~ ✅
+8. **`for...of`** — iteração sobre arrays com sintaxe `for (const elem of array)`.
+9. **Objetos: opcionais, excesso de props, atualização imutável** — campos `?` em object types, checagem de props extras, `{ ...obj, key: val }`.
+10. **Type assertions (`as`)** — `value as Type` para narrowing explícito, com validação em debug.
+11. **Operador `typeof`** — narrowing em runtime (`typeof x === "string"`) e type query (`type T = typeof expr`).
+12. **`as const`** — literais profundamente imutáveis com tipo widening controlado.
+13. **Comentários de documentação `/** ... */`** — integrados a hover, completion e futura geração de docs.
+14. **Conversões e literais numéricos** — hex `0xFF`, bin `0b101`, oct `0o77`, notação científica, separadores `_`, regras de truncamento e overflow.
+15. **Análise de fluxo para ownership** — NLL (Non-Lexical Lifetimes), invalidação por ramificação, precisão em cadeias de if/else.
+16. **Lifetimes e validação de referências** — impedir que referências escapem do escopo do dado emprestado.
+17. **Tuplas e structs** — tipos produto nominais com sintaxe `struct` e desestruturação.
+18. **Pattern matching exaustivo** — detector de braços inalcançáveis e cobertura total de variantes de enum/união.
+19. **Closures completas** — captura de recursos não-`Copy`, escolha entre move/borrow, closures que escapam.
+20. **Error handling (`Result<T, E>` e `?`)** — equivalente nativo a `Result` do Rust com operador `?` para propagação.
