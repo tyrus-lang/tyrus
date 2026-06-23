@@ -100,24 +100,62 @@ impl Printer {
     // ── Import ─────────────────────────────────────────────────────────────────
 
     fn print_import(&mut self, import: &ImportDecl) {
-        self.push("import { ");
-        let mut first = true;
-        for spec in &import.specifiers {
-            if !first {
-                self.push(", ");
+        let inline_len = self.import_inline_len(import);
+        if self.will_exceed_width(inline_len) {
+            self.push("import {");
+            self.indent += 1;
+            for spec in &import.specifiers {
+                self.newline();
+                if spec.imported == spec.local {
+                    self.push(&spec.imported);
+                } else {
+                    self.push(&spec.imported);
+                    self.push(" as ");
+                    self.push(&spec.local);
+                }
+                self.push(",");
             }
-            first = false;
-            if spec.imported == spec.local {
-                self.push(&spec.imported);
-            } else {
-                self.push(&spec.imported);
-                self.push(" as ");
-                self.push(&spec.local);
+            self.indent -= 1;
+            self.newline();
+            self.push("} from \"");
+            self.push(&import.source);
+            self.push("\";");
+        } else {
+            self.push("import { ");
+            let mut first = true;
+            for spec in &import.specifiers {
+                if !first {
+                    self.push(", ");
+                }
+                first = false;
+                if spec.imported == spec.local {
+                    self.push(&spec.imported);
+                } else {
+                    self.push(&spec.imported);
+                    self.push(" as ");
+                    self.push(&spec.local);
+                }
             }
+            self.push(" } from \"");
+            self.push(&import.source);
+            self.push("\";");
         }
-        self.push(" } from \"");
-        self.push(&import.source);
-        self.push("\";");
+    }
+
+    fn import_inline_len(&self, import: &ImportDecl) -> usize {
+        let specs_len: usize = import
+            .specifiers
+            .iter()
+            .map(|s| {
+                if s.imported == s.local {
+                    s.imported.len()
+                } else {
+                    s.imported.len() + 4 + s.local.len()
+                }
+            })
+            .sum();
+        let commas = 2 * import.specifiers.len().saturating_sub(1);
+        21 + import.source.len() + specs_len + commas
     }
 
     // ── Items ─────────────────────────────────────────────────────────────────
@@ -160,7 +198,22 @@ impl Printer {
             Item::TypeAlias { name, ty, .. } => {
                 self.push("type ");
                 self.push(name);
-                self.push(" = ");
+                self.push(" =");
+                if let Type::Union(variants) = ty {
+                    let inline_len = type_inline_len(ty);
+                    if self.will_exceed_width(inline_len) {
+                        self.indent += 1;
+                        for variant in variants {
+                            self.newline();
+                            self.push("| ");
+                            self.print_type(variant);
+                        }
+                        self.indent -= 1;
+                        self.push(";");
+                        return;
+                    }
+                }
+                self.push(" ");
                 self.print_type(ty);
                 self.push(";");
             }
@@ -394,16 +447,33 @@ impl Printer {
                 }
                 self.push(name);
                 self.print_type_annotation(ty);
-                self.push(" = ");
-                self.print_expr(value);
+                self.push(" =");
+                if self.will_exceed_width(1 + expr_inline_len(value) + 1) {
+                    self.indent += 1;
+                    self.newline();
+                    self.print_expr(value);
+                    self.indent -= 1;
+                } else {
+                    self.push(" ");
+                    self.print_expr(value);
+                }
                 if top_level {
                     self.push(";");
                 }
             }
             Stmt::Assign { name, op, value } => {
                 self.push(name);
-                self.push(Self::assign_op_str(op));
-                self.print_expr(value);
+                let op_str = Self::assign_op_str(op);
+                self.push(op_str.trim_end());
+                if self.will_exceed_width(1 + expr_inline_len(value) + 1) {
+                    self.indent += 1;
+                    self.newline();
+                    self.print_expr(value);
+                    self.indent -= 1;
+                } else {
+                    self.push(" ");
+                    self.print_expr(value);
+                }
                 if top_level {
                     self.push(";");
                 }
@@ -421,8 +491,16 @@ impl Printer {
             Stmt::Return(expr) => {
                 self.push("return");
                 if let Some(e) = expr {
-                    self.push(" ");
-                    self.print_expr(e);
+                    let extra = 1 + expr_inline_len(e) + 1;
+                    if self.will_exceed_width(extra) {
+                        self.indent += 1;
+                        self.newline();
+                        self.print_expr(e);
+                        self.indent -= 1;
+                    } else {
+                        self.push(" ");
+                        self.print_expr(e);
+                    }
                 }
                 self.push(";");
             }
@@ -565,7 +643,10 @@ impl Printer {
                         self.push(")");
                     }
                     self.push(" =>");
+                    self.push(" {");
                     self.print_body(&arm.body);
+                    self.newline();
+                    self.push("}");
                 }
                 self.indent -= 1;
                 self.newline();
@@ -840,7 +921,7 @@ impl Printer {
             MatchPattern::Wildcard => self.push("_"),
             MatchPattern::Binding(name) => self.push(name),
             MatchPattern::Object(fields) => {
-                self.push("{");
+                self.push("({ ");
                 let mut first = true;
                 for field in fields {
                     if !first {
@@ -858,7 +939,7 @@ impl Printer {
                         }
                     }
                 }
-                self.push("}");
+                self.push(" })");
             }
             MatchPattern::Array(elements) => {
                 self.push("[");
@@ -950,24 +1031,59 @@ impl Printer {
         let left_paren = needs_parens_left(left, prec);
         let right_paren = needs_parens_right(right, prec, is_right_assoc(op));
 
-        if left_paren {
-            self.push("(");
-        }
-        self.print_expr(left);
-        if left_paren {
-            self.push(")");
-        }
+        let op_str = binop_str(op);
+        let right_extra = if right_paren {
+            1 + expr_inline_len(right) + 1
+        } else {
+            expr_inline_len(right)
+        };
+        let left_extra = if left_paren {
+            1 + expr_inline_len(left) + 1
+        } else {
+            expr_inline_len(left)
+        };
+        let total_extra = left_extra + 1 + op_str.len() + 1 + right_extra;
 
-        self.push(" ");
-        self.push(binop_str(op));
-        self.push(" ");
+        if total_extra > 30 && self.will_exceed_width(total_extra) {
+            if left_paren {
+                self.push("(");
+            }
+            self.print_expr(left);
+            if left_paren {
+                self.push(")");
+            }
+            self.push(" ");
+            self.push(op_str);
+            self.indent += 1;
+            self.newline();
+            if right_paren {
+                self.push("(");
+            }
+            self.print_expr(right);
+            if right_paren {
+                self.push(")");
+            }
+            self.indent -= 1;
+        } else {
+            if left_paren {
+                self.push("(");
+            }
+            self.print_expr(left);
+            if left_paren {
+                self.push(")");
+            }
 
-        if right_paren {
-            self.push("(");
-        }
-        self.print_expr(right);
-        if right_paren {
-            self.push(")");
+            self.push(" ");
+            self.push(op_str);
+            self.push(" ");
+
+            if right_paren {
+                self.push("(");
+            }
+            self.print_expr(right);
+            if right_paren {
+                self.push(")");
+            }
         }
     }
 
@@ -1099,10 +1215,10 @@ impl Printer {
     }
 
     fn should_expand_args(&self, args: &[Expr]) -> bool {
-        if args.len() <= 1 {
-            return false;
-        }
         let args_len = inline_expr_list_len(args);
+        if args.len() <= 1 {
+            return self.will_exceed_width(1 + args_len + 1);
+        }
         self.will_exceed_width(1 + args_len + 1)
     }
 

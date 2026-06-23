@@ -175,6 +175,27 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
         }
     }
 
+    // Pass 3: prefix-of-normalized matching for expansion (single-line →
+    // multi-line).  When a line like `foo("long...")` expands to
+    // `foo(\n    "long..."\n)`, the formatted first line `foo(` will be a
+    // prefix of the original normalized text.  This ensures blank-line
+    // preservation and comment anchoring work for expanded expressions.
+    for (orig_idx, orig_norm) in &orig_code {
+        if orig_to_fmt[*orig_idx].is_some() {
+            continue;
+        }
+        for (fmt_idx, fmt_norm) in &fmt_code {
+            if used_fmt[*fmt_idx] {
+                continue;
+            }
+            if fmt_norm.len() >= 5 && orig_norm.starts_with(fmt_norm.as_str()) {
+                orig_to_fmt[*orig_idx] = Some(*fmt_idx);
+                used_fmt[*fmt_idx] = true;
+                break;
+            }
+        }
+    }
+
     orig_to_fmt
 }
 
