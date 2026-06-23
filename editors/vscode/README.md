@@ -83,7 +83,7 @@ or validation before moving to the next one.
    - Highlight inline object parameter types and function type annotations.
    - Validate the grammar JSON and manually inspect representative examples.
 
-7. **Formatter and schema documentation sync**
+7. **Formatter and schema documentation sync** - implemented
    - Keep `rsts-fmt.json` schema options aligned with `RSTS-FMT.md`,
      `src/main.rs`, and `crates/rsts-fmt/src/config.rs`.
    - Add schema validation checks to the extension validation flow if practical.

@@ -109,32 +109,32 @@ impl Default for BlankLines {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
-    #[serde(default = "default_indent_width")]
-    pub indent_width: u8,
-    #[serde(default)]
-    pub indent_style: IndentStyle,
-    #[serde(default = "default_line_width")]
-    pub line_width: u16,
-    #[serde(default)]
-    pub trailing_comma: TrailingComma,
-    #[serde(default)]
-    pub quote_style: QuoteStyle,
-    #[serde(default)]
-    pub arrow_parens: ArrowParens,
-    #[serde(default)]
-    pub brace_style: BraceStyle,
-    #[serde(default)]
-    pub semicolons: Semicolons,
-    #[serde(default = "default_true")]
-    pub brace_spacing: bool,
     #[serde(default)]
     pub array_expand: LiteralExpand,
     #[serde(default)]
-    pub object_expand: LiteralExpand,
+    pub arrow_parens: ArrowParens,
     #[serde(default)]
     pub blank_lines: BlankLines,
     #[serde(default = "default_true")]
+    pub brace_spacing: bool,
+    #[serde(default)]
+    pub brace_style: BraceStyle,
+    #[serde(default = "default_true")]
     pub final_newline: bool,
+    #[serde(default)]
+    pub indent_style: IndentStyle,
+    #[serde(default = "default_indent_width")]
+    pub indent_width: u8,
+    #[serde(default = "default_line_width")]
+    pub line_width: u16,
+    #[serde(default)]
+    pub object_expand: LiteralExpand,
+    #[serde(default)]
+    pub quote_style: QuoteStyle,
+    #[serde(default)]
+    pub semicolons: Semicolons,
+    #[serde(default)]
+    pub trailing_comma: TrailingComma,
 }
 
 fn default_indent_width() -> u8 {
@@ -152,19 +152,19 @@ fn default_true() -> bool {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            indent_width: 4,
-            indent_style: IndentStyle::Spaces,
-            line_width: 80,
-            trailing_comma: TrailingComma::Es5,
-            quote_style: QuoteStyle::Double,
-            arrow_parens: ArrowParens::Always,
-            brace_style: BraceStyle::SameLine,
-            semicolons: Semicolons::Always,
-            brace_spacing: true,
             array_expand: LiteralExpand::Simple,
-            object_expand: LiteralExpand::Simple,
+            arrow_parens: ArrowParens::Always,
             blank_lines: BlankLines::Collapse,
+            brace_spacing: true,
+            brace_style: BraceStyle::SameLine,
             final_newline: true,
+            indent_style: IndentStyle::Spaces,
+            indent_width: 4,
+            line_width: 80,
+            object_expand: LiteralExpand::Simple,
+            quote_style: QuoteStyle::Double,
+            semicolons: Semicolons::Always,
+            trailing_comma: TrailingComma::Es5,
         }
     }
 }

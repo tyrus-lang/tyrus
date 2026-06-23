@@ -141,7 +141,7 @@ fn cmd_new(name: &str) {
     let fmt_config = serde_json::json!({
         "array_expand": "simple",
         "arrow_parens": "always",
-        "blank_lines": "off",
+        "blank_lines": "collapse",
         "brace_spacing": true,
         "brace_style": "same-line",
         "final_newline": true,

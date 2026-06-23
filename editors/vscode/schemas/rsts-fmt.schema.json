@@ -3,6 +3,7 @@
   "title": "rsts-fmt Configuration",
   "description": "Configuration schema for the rsts formatter.",
   "type": "object",
+  "additionalProperties": false,
   "properties": {
     "array_expand": {
       "type": "string",
