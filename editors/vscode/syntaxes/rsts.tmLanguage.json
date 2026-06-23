@@ -92,18 +92,21 @@
     },
     "types": {
       "patterns": [
-        { "name": "storage.type.rsts", "match": "\\b(?:i32|i64|f32|f64|bool|string|void)\\b" }
+        { "name": "storage.type.rsts", "match": "\\b(?:i32|i64|f32|f64|bool|string|void|unknown|never)\\b" }
       ]
     },
     "keywords": {
       "patterns": [
         { "name": "storage.type.rsts", "match": "\\b(?:const|let)\\b" },
         { "name": "keyword.control.conditional.rsts", "match": "\\b(?:if|else)\\b" },
-        { "name": "keyword.control.loop.rsts", "match": "\\b(?:while|for)\\b" },
-        { "name": "keyword.control.flow.rsts", "match": "\\breturn\\b" },
+        { "name": "keyword.control.loop.rsts", "match": "\\b(?:while|for|do)\\b" },
+        { "name": "keyword.control.switch.rsts", "match": "\\b(?:switch|case|default)\\b" },
+        { "name": "keyword.control.match.rsts", "match": "\\b(?:match|when)\\b" },
+        { "name": "keyword.control.flow.rsts", "match": "\\b(?:return|break|continue)\\b" },
         { "name": "keyword.control.import.rsts", "match": "\\b(?:import|from|as)\\b" },
         { "name": "keyword.control.export.rsts", "match": "\\bexport\\b" },
-        { "name": "storage.type.interface.rsts", "match": "\\binterface\\b" },
+        { "name": "storage.type.interface.rsts", "match": "\\b(?:interface|type)\\b" },
+        { "name": "storage.modifier.rsts", "match": "\\b(?:extends|readonly)\\b" },
         { "name": "storage.modifier.borrow.rsts", "match": "(?<=&)\\bmut\\b" }
       ]
     },
@@ -116,7 +119,14 @@
     "operators": {
       "patterns": [
         { "name": "storage.type.function.arrow.rsts", "match": "=>" },
-        { "name": "keyword.operator.rsts", "match": "===|!==|&&=|\\|\\|=|\\?\\?=|\\?\\.|\\?\\?|\\*\\*=|\\*\\*|\\+=|-=|\\*=|/=|%=|>=|<=|&&|\\|\\||[=+%*/!&<>?-]" }
+        { "name": "keyword.operator.spread.rsts", "match": "\\.\\.\\." },
+        { "name": "keyword.operator.increment.rsts", "match": "\\+\\+|--" },
+        { "name": "keyword.operator.assignment.compound.rsts", "match": ">>>=|<<=|>>=|&&=|\\|\\|=|\\?\\?=|\\*\\*=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=" },
+        { "name": "keyword.operator.comparison.rsts", "match": "===|!==|>=|<=" },
+        { "name": "keyword.operator.logical.rsts", "match": "&&|\\|\\||\\?\\?|\\?\\." },
+        { "name": "keyword.operator.bitwise.rsts", "match": ">>>|<<|>>|[&|^~]" },
+        { "name": "keyword.operator.arithmetic.rsts", "match": "\\*\\*|[+\\-*/%]" },
+        { "name": "keyword.operator.rsts", "match": "[=!<>?:]" }
       ]
     }
   }

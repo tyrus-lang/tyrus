@@ -38,8 +38,6 @@ The extension intentionally delegates language diagnostics and semantic editor
 features to the native Language Server. Some client-side/editor features are
 still behind the current language surface:
 
-- the TextMate grammar does not yet highlight every current lexer token and
-  language construct;
 - string member completions are not exposed yet;
 - keyword completions are incomplete;
 - optional chaining member completions are incomplete;
@@ -59,7 +57,7 @@ or validation before moving to the next one.
    - Keep `rsts.format.enable` behavior unchanged.
    - Validate formatting with unsaved changes.
 
-2. **TextMate grammar token sync**
+2. **TextMate grammar token sync** - implemented
    - Add highlighting for `type`, `unknown`, `never`, `readonly`, `extends`,
      `break`, `continue`, `do`, `switch`, `case`, `default`, `match`, and
      `when`.
