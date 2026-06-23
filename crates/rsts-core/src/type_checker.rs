@@ -19,6 +19,7 @@ pub struct CheckDiagnostic {
     pub severity: CheckSeverity,
     pub message: String,
     pub subject: Option<String>,
+    pub prefer_declaration: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,16 +158,19 @@ impl TypeChecker {
                     name: "method".to_string(),
                     ty: Type::Str,
                     readonly: false,
+                    optional: false,
                 },
                 crate::ast::Field {
                     name: "path".to_string(),
                     ty: Type::Str,
                     readonly: false,
+                    optional: false,
                 },
                 crate::ast::Field {
                     name: "body".to_string(),
                     ty: Type::Str,
                     readonly: false,
+                    optional: false,
                 },
             ],
         );
@@ -177,11 +181,13 @@ impl TypeChecker {
                     name: "status".to_string(),
                     ty: Type::I32,
                     readonly: false,
+                    optional: false,
                 },
                 crate::ast::Field {
                     name: "body".to_string(),
                     ty: Type::Str,
                     readonly: false,
+                    optional: false,
                 },
             ],
         );
@@ -192,31 +198,37 @@ impl TypeChecker {
                     name: "origin".to_string(),
                     ty: Type::Array(Box::new(Type::Str)),
                     readonly: false,
+                    optional: false,
                 },
                 crate::ast::Field {
                     name: "methods".to_string(),
                     ty: Type::Array(Box::new(Type::Str)),
                     readonly: false,
+                    optional: false,
                 },
                 crate::ast::Field {
                     name: "allowedHeaders".to_string(),
                     ty: Type::Array(Box::new(Type::Str)),
                     readonly: false,
+                    optional: false,
                 },
                 crate::ast::Field {
                     name: "exposedHeaders".to_string(),
                     ty: Type::Array(Box::new(Type::Str)),
                     readonly: false,
+                    optional: false,
                 },
                 crate::ast::Field {
                     name: "credentials".to_string(),
                     ty: Type::Bool,
                     readonly: false,
+                    optional: false,
                 },
                 crate::ast::Field {
                     name: "maxAge".to_string(),
                     ty: Type::I32,
                     readonly: false,
+                    optional: false,
                 },
             ],
         );
@@ -442,7 +454,7 @@ impl TypeChecker {
                         let field_ty = fields
                             .iter()
                             .find(|f| f.name == *name)
-                            .map(|f| f.ty.clone())
+                            .map(field_value_type)
                             .unwrap_or_else(|| {
                                 self.error(
                                     "E0425",
@@ -625,7 +637,7 @@ impl TypeChecker {
                             iface
                                 .map(|f| {
                                     f.iter()
-                                        .map(|f| (f.name.clone(), f.ty.clone()))
+                                        .map(|f| (f.name.clone(), field_value_type(f)))
                                         .collect::<std::collections::HashMap<String, Type>>()
                                 })
                                 .unwrap_or_default()
@@ -1092,6 +1104,49 @@ impl TypeChecker {
                     .map(|(name, value)| (name.clone(), self.check_object_field_expr(value)))
                     .collect(),
             ),
+            Expr::ObjectUpdate { base, fields } => {
+                let base_ty = self.check_expr(base);
+                let Some(mut object_fields) = self.resolve_value_object_fields(&base_ty) else {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "object update requires an object, found `{}`",
+                            base_ty.display()
+                        ),
+                        expression_subject(base),
+                    );
+                    for (_, value) in fields {
+                        self.check_expr(value);
+                    }
+                    return ValueType::Error;
+                };
+
+                for (name, value) in fields {
+                    let Some(index) = object_fields
+                        .iter()
+                        .position(|(candidate, _)| candidate == name)
+                    else {
+                        self.error(
+                            "E0609",
+                            format!("no field `{name}` in object update"),
+                            Some(name),
+                        );
+                        self.check_expr(value);
+                        continue;
+                    };
+                    let actual = self.check_expr(value);
+                    let expected = value_type_to_type(&object_fields[index].1);
+                    if let Some(expected) = expected {
+                        self.require_assignable(&expected, &actual, name, "E0308");
+                    }
+                    object_fields[index].1 = actual;
+                }
+
+                match base_ty {
+                    ValueType::Known(_) => base_ty,
+                    _ => ValueType::Object(object_fields),
+                }
+            }
             Expr::ArrayLit(values) => {
                 let mut element_types = vec![];
                 for value in values {
@@ -1173,7 +1228,7 @@ impl TypeChecker {
                         .interfaces
                         .get(&name)
                         .and_then(|fields| fields.iter().find(|candidate| candidate.name == *field))
-                        .map(|field| field.ty.clone())
+                        .map(field_value_type)
                     {
                         ValueType::Known(field_ty)
                     } else {
@@ -2113,6 +2168,35 @@ impl TypeChecker {
         subject: &str,
         code: &'static str,
     ) {
+        if let Some(extra) = self.excess_object_field(expected, actual) {
+            self.error(
+                "E2353",
+                format!("object literal specifies unknown property `{extra}`"),
+                Some(&extra),
+            );
+            return;
+        }
+        if let Some((field, expected_ty, actual_ty)) =
+            self.object_field_type_mismatch(expected, actual)
+        {
+            self.error(
+                code,
+                format!(
+                    "type mismatch for `{field}`: expected `{expected_ty}`, found `{}`",
+                    actual_ty.display()
+                ),
+                Some(&field),
+            );
+            return;
+        }
+        if let Some((target, missing)) = self.missing_object_field(expected, actual) {
+            self.error_on_declaration(
+                "E2741",
+                format!("property `{missing}` is missing in object literal for type `{target}`"),
+                Some(subject),
+            );
+            return;
+        }
         if !self.is_assignable(expected, actual) {
             self.error(
                 code,
@@ -2200,14 +2284,10 @@ impl TypeChecker {
             return match actual {
                 ValueType::Error | ValueType::Unknown => true,
                 ValueType::Known(Type::Named(actual)) => actual == name,
-                ValueType::Object(values) => self.interfaces.get(name).is_some_and(|fields| {
-                    fields.iter().all(|field| {
-                        values
-                            .iter()
-                            .find(|(candidate, _)| candidate == &field.name)
-                            .is_some_and(|(_, value)| self.is_assignable(&field.ty, value))
-                    })
-                }),
+                ValueType::Object(values) => self
+                    .interfaces
+                    .get(name)
+                    .is_some_and(|fields| self.object_fields_assignable(fields, values)),
                 ValueType::Union(variants) => {
                     variants.iter().all(|v| self.is_assignable(expected, v))
                 }
@@ -2232,6 +2312,92 @@ impl TypeChecker {
             };
         }
         is_assignable(expected, actual)
+    }
+
+    fn object_fields_assignable(
+        &self,
+        expected_fields: &[crate::ast::Field],
+        actual_fields: &[(String, ValueType)],
+    ) -> bool {
+        expected_fields.iter().all(|field| {
+            actual_fields
+                .iter()
+                .find(|(candidate, _)| candidate == &field.name)
+                .map(|(_, value)| self.is_assignable(&field_value_type(field), value))
+                .unwrap_or(field.optional)
+        }) && actual_fields.iter().all(|(actual_name, _)| {
+            expected_fields
+                .iter()
+                .any(|field| field.name == *actual_name)
+        })
+    }
+
+    fn excess_object_field(&self, expected: &Type, actual: &ValueType) -> Option<String> {
+        let ValueType::Object(actual_fields) = actual else {
+            return None;
+        };
+        let expected_fields = match transparent_type(expected) {
+            Type::Named(name) => self.interfaces.get(name)?,
+            Type::Object(fields) => fields,
+            _ => return None,
+        };
+        actual_fields
+            .iter()
+            .find(|(actual_name, _)| {
+                !expected_fields
+                    .iter()
+                    .any(|field| field.name == *actual_name)
+            })
+            .map(|(name, _)| name.clone())
+    }
+
+    fn object_field_type_mismatch(
+        &self,
+        expected: &Type,
+        actual: &ValueType,
+    ) -> Option<(String, Type, ValueType)> {
+        let ValueType::Object(actual_fields) = actual else {
+            return None;
+        };
+        let expected_fields = match transparent_type(expected) {
+            Type::Named(name) => self.interfaces.get(name)?,
+            Type::Object(fields) => fields,
+            _ => return None,
+        };
+        expected_fields.iter().find_map(|field| {
+            let actual_ty = actual_fields
+                .iter()
+                .find(|(actual_name, _)| actual_name == &field.name)?
+                .1
+                .clone();
+            let expected_ty = field_value_type(field);
+            (!self.is_assignable(&expected_ty, &actual_ty))
+                .then(|| (field.name.clone(), expected_ty, actual_ty))
+        })
+    }
+
+    fn missing_object_field(
+        &self,
+        expected: &Type,
+        actual: &ValueType,
+    ) -> Option<(String, String)> {
+        let ValueType::Object(actual_fields) = actual else {
+            return None;
+        };
+        let (target, expected_fields) = match transparent_type(expected) {
+            Type::Named(name) => (name.clone(), self.interfaces.get(name)?),
+            Type::Object(fields) => ("object".to_string(), fields),
+            _ => return None,
+        };
+        expected_fields
+            .iter()
+            .find(|field| {
+                !field.optional
+                    && !actual_fields
+                        .iter()
+                        .any(|(actual_name, _)| actual_name == &field.name)
+            })
+            .map(|field| (target, field.name.clone()))
     }
 
     fn declare(&mut self, name: &str, symbol: Symbol) {
@@ -2417,15 +2583,23 @@ impl TypeChecker {
             Type::Object(fields) => Some(
                 fields
                     .iter()
-                    .map(|f| (f.name.clone(), ValueType::Known(f.ty.clone())))
+                    .map(|f| (f.name.clone(), ValueType::Known(field_value_type(f))))
                     .collect(),
             ),
             Type::Named(name) => self.interfaces.get(name).map(|fields| {
                 fields
                     .iter()
-                    .map(|f| (f.name.clone(), ValueType::Known(f.ty.clone())))
+                    .map(|f| (f.name.clone(), ValueType::Known(field_value_type(f))))
                     .collect()
             }),
+            _ => None,
+        }
+    }
+
+    fn resolve_value_object_fields(&self, value: &ValueType) -> Option<Vec<(String, ValueType)>> {
+        match value {
+            ValueType::Object(fields) => Some(fields.clone()),
+            ValueType::Known(ty) => self.resolve_object_type(ty),
             _ => None,
         }
     }
@@ -2436,6 +2610,17 @@ impl TypeChecker {
             severity: CheckSeverity::Error,
             message,
             subject: subject.map(str::to_string),
+            prefer_declaration: false,
+        });
+    }
+
+    fn error_on_declaration(&mut self, code: &'static str, message: String, subject: Option<&str>) {
+        self.diagnostics.push(CheckDiagnostic {
+            code,
+            severity: CheckSeverity::Error,
+            message,
+            subject: subject.map(str::to_string),
+            prefer_declaration: true,
         });
     }
 
@@ -2445,6 +2630,7 @@ impl TypeChecker {
             severity: CheckSeverity::Warning,
             message,
             subject: subject.map(str::to_string),
+            prefer_declaration: false,
         });
     }
 }
@@ -2481,6 +2667,40 @@ fn transparent_type(ty: &Type) -> &Type {
     match ty {
         Type::Ref(inner) | Type::MutRef(inner) => transparent_type(inner),
         _ => ty,
+    }
+}
+
+fn field_value_type(field: &crate::ast::Field) -> Type {
+    if field.optional && !matches!(field.ty, Type::Optional(_)) {
+        Type::Optional(Box::new(field.ty.clone()))
+    } else {
+        field.ty.clone()
+    }
+}
+
+fn value_type_to_type(value: &ValueType) -> Option<Type> {
+    match value {
+        ValueType::Known(ty) => Some(ty.clone()),
+        ValueType::IntegerLiteral => Some(Type::I32),
+        ValueType::FloatLiteral => Some(Type::F64),
+        ValueType::Null => Some(Type::Optional(Box::new(Type::Never))),
+        ValueType::Object(fields) => Some(Type::Object(
+            fields
+                .iter()
+                .filter_map(|(name, value)| {
+                    value_type_to_type(value).map(|ty| crate::ast::Field {
+                        name: name.clone(),
+                        ty,
+                        readonly: false,
+                        optional: false,
+                    })
+                })
+                .collect(),
+        )),
+        ValueType::Array(values) => {
+            infer_array_element_type(values).map(|ty| Type::Array(Box::new(ty)))
+        }
+        ValueType::Union(_) | ValueType::Unknown | ValueType::Error => None,
     }
 }
 
@@ -2566,12 +2786,21 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
             }
         }
         ValueType::Object(fields) => match expected {
-            Type::Object(expected_fields) => expected_fields.iter().all(|expected_field| {
-                fields.iter().any(|(actual_name, actual_ty)| {
-                    actual_name == &expected_field.name
-                        && is_assignable(&expected_field.ty, actual_ty)
+            Type::Object(expected_fields) => {
+                expected_fields.iter().all(|expected_field| {
+                    fields
+                        .iter()
+                        .find(|(actual_name, _)| actual_name == &expected_field.name)
+                        .map(|(_, actual_ty)| {
+                            is_assignable(&field_value_type(expected_field), actual_ty)
+                        })
+                        .unwrap_or(expected_field.optional)
+                }) && fields.iter().all(|(actual_name, _)| {
+                    expected_fields
+                        .iter()
+                        .any(|expected_field| expected_field.name == *actual_name)
                 })
-            }),
+            }
             _ => false,
         },
         ValueType::Array(elements) => match expected {

@@ -18,14 +18,14 @@ impl<'ctx> Codegen<'ctx> {
             .into_struct_type();
         let mut result = struct_type.get_undef();
         for (index, field) in fields.iter().enumerate() {
+            let storage_type = field_storage_type(field);
             let value = if let Some((_, expression)) = values
                 .iter()
                 .find(|(candidate, _)| candidate == &field.name)
             {
-                self.emit_expr_as(expression, &field.ty)?
+                self.emit_expr_as(expression, &storage_type)?
             } else {
-                // Missing fields are filled with zero value (flat union representation)
-                self.emit_zero(&field.ty)?
+                self.emit_zero(&storage_type)?
             };
             result = self
                 .builder

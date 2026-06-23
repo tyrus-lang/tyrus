@@ -263,7 +263,7 @@ impl<'ctx> Codegen<'ctx> {
                         .builder
                         .build_extract_value(val.into_struct_value(), index as u32, &binding.name)
                         .map_err(|e| e.to_string())?;
-                    let field_ty = interface[index].ty.clone();
+                    let field_ty = field_storage_type(&interface[index]);
                     let resolved_ty = self.resolve_type(&field_ty);
                     let llvm_ty = self.llvm_type(&resolved_ty);
                     let alloca = self.builder.build_alloca(llvm_ty, &binding.name).unwrap();
@@ -935,10 +935,13 @@ impl<'ctx> Codegen<'ctx> {
                         })?;
                         fields
                             .iter()
-                            .map(|f| (f.name.clone(), f.ty.clone()))
+                            .map(|f| (f.name.clone(), field_storage_type(f)))
                             .collect()
                     }
-                    Type::Object(fs) => fs.iter().map(|f| (f.name.clone(), f.ty.clone())).collect(),
+                    Type::Object(fs) => fs
+                        .iter()
+                        .map(|f| (f.name.clone(), field_storage_type(f)))
+                        .collect(),
                     _ => {
                         return Err(
                             "error: match object pattern requires an object or interface type"

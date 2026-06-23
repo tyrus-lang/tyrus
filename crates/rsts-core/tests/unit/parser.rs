@@ -49,6 +49,35 @@ fn parses_for_of_loop() {
 }
 
 #[test]
+fn parses_optional_object_fields_and_object_update() {
+    let program = parse(
+        r#"
+            interface User {
+                name: string;
+                nickname?: string;
+            }
+            const user: User = { name: "Ada" };
+            const renamed: User = { ...user, name: "Grace" };
+        "#,
+    );
+    let Item::InterfaceDecl { fields, .. } = &program.items[0] else {
+        panic!("expected interface declaration");
+    };
+    assert!(!fields[0].optional);
+    assert!(fields[1].optional);
+
+    let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[2] else {
+        panic!("expected updated object declaration");
+    };
+    let Expr::ObjectUpdate { base, fields } = value else {
+        panic!("expected object update");
+    };
+    assert!(matches!(base.as_ref(), Expr::Ident(name) if name == "user"));
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].0, "name");
+}
+
+#[test]
 fn parses_arrow_function_as_a_typed_value() {
     let program = parse(
         "const main = (): void => { const double: (i32) => i32 = (value: i32): i32 => value * 2; };",

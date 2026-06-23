@@ -44,7 +44,9 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Resolução de nomes, tabela de símbolos e spans para todos os nós semânticos
 - [x] Verificação de tipos em expressões, operadores, atribuições, chamadas e retornos
 - [x] Verificação de assinaturas importadas entre módulos
-- [x] Interfaces estruturais, object literals e acesso tipado a propriedades
+- [x] Interfaces estruturais, object literals, propriedades opcionais, checagem
+      de excesso de propriedades, atualização imutável e acesso tipado a
+      propriedades
 - [x] Comentários de linha `//` e de bloco `/* ... */`, incluindo syntax highlighting no VS Code
 - [x] Métodos funcionais de arrays com callbacks síncronos tipados e inferência contextual
 
@@ -317,7 +319,7 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 6. ~~Type aliases, unions, tipos literais, `readonly`, `unknown` e `never`.~~ ✅
 7. ~~**Desestruturação em parâmetros** — estender `ParamPattern` para arrays e objetos em parâmetros de função.~~ ✅
 8. ~~**`for...of`** — iteração sobre arrays com sintaxe `for (const elem of array)`.~~ ✅
-9. **Objetos: opcionais, excesso de props, atualização imutável** — campos `?` em object types, checagem de props extras, `{ ...obj, key: val }`.
+9. ~~**Objetos: opcionais, excesso de props, atualização imutável** — campos `?` em object types, checagem de props extras, `{ ...obj, key: val }`.~~ ✅
 10. **Type assertions (`as`)** — `value as Type` para narrowing explícito, com validação em debug.
 11. **Operador `typeof`** — narrowing em runtime (`typeof x === "string"`) e type query (`type T = typeof expr`).
 12. **`as const`** — literais profundamente imutáveis com tipo widening controlado.

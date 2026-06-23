@@ -102,6 +102,30 @@ fn positions_type_errors_at_the_declaration() {
 }
 
 #[test]
+fn positions_missing_object_property_errors_at_the_declaration() {
+    let source = r#"
+        interface User {
+            name: string;
+            age: i32;
+        }
+
+        const user: User = { name: "Ada" };
+        const renamed: User = {
+            ...user,
+            name: "Grace",
+        };
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E2741")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(&source[diagnostic.range.clone()], "user");
+    assert!(diagnostic.range.start < source.find("renamed").unwrap());
+}
+
+#[test]
 fn positions_mutating_array_method_errors_at_the_receiver() {
     let source = r#"const words: string[] = ["rsts"]; words.push("test");"#;
     let analysis = analyze(source);

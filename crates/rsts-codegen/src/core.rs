@@ -15,16 +15,19 @@ impl<'ctx> Codegen<'ctx> {
                         name: "method".to_string(),
                         ty: Type::Str,
                         readonly: false,
+                        optional: false,
                     },
                     Field {
                         name: "path".to_string(),
                         ty: Type::Str,
                         readonly: false,
+                        optional: false,
                     },
                     Field {
                         name: "body".to_string(),
                         ty: Type::Str,
                         readonly: false,
+                        optional: false,
                     },
                 ],
             ),
@@ -35,11 +38,13 @@ impl<'ctx> Codegen<'ctx> {
                         name: "status".to_string(),
                         ty: Type::I32,
                         readonly: false,
+                        optional: false,
                     },
                     Field {
                         name: "body".to_string(),
                         ty: Type::Str,
                         readonly: false,
+                        optional: false,
                     },
                 ],
             ),
@@ -50,31 +55,37 @@ impl<'ctx> Codegen<'ctx> {
                         name: "origin".to_string(),
                         ty: Type::Array(Box::new(Type::Str)),
                         readonly: false,
+                        optional: false,
                     },
                     Field {
                         name: "methods".to_string(),
                         ty: Type::Array(Box::new(Type::Str)),
                         readonly: false,
+                        optional: false,
                     },
                     Field {
                         name: "allowedHeaders".to_string(),
                         ty: Type::Array(Box::new(Type::Str)),
                         readonly: false,
+                        optional: false,
                     },
                     Field {
                         name: "exposedHeaders".to_string(),
                         ty: Type::Array(Box::new(Type::Str)),
                         readonly: false,
+                        optional: false,
                     },
                     Field {
                         name: "credentials".to_string(),
                         ty: Type::Bool,
                         readonly: false,
+                        optional: false,
                     },
                     Field {
                         name: "maxAge".to_string(),
                         ty: Type::I32,
                         readonly: false,
+                        optional: false,
                     },
                 ],
             ),
@@ -175,7 +186,7 @@ impl<'ctx> Codegen<'ctx> {
                     .struct_type(
                         &fields
                             .iter()
-                            .map(|field| self.llvm_type(&field.ty))
+                            .map(|field| self.llvm_type(&field_storage_type(field)))
                             .collect::<Vec<_>>(),
                         false,
                     )
@@ -205,7 +216,7 @@ impl<'ctx> Codegen<'ctx> {
                 .struct_type(
                     &fields
                         .iter()
-                        .map(|field| self.llvm_type(&field.ty))
+                        .map(|field| self.llvm_type(&field_storage_type(field)))
                         .collect::<Vec<_>>(),
                     false,
                 )
@@ -634,7 +645,7 @@ impl<'ctx> Codegen<'ctx> {
                                 .builder
                                 .build_extract_value(struct_val, index as u32, binding_name)
                                 .map_err(|e| e.to_string())?;
-                            let field_ty = interface[index].ty.clone();
+                            let field_ty = field_storage_type(&interface[index]);
                             let resolved_ty = self.resolve_type(&field_ty);
                             let llvm_field = self.llvm_type(&resolved_ty);
                             let binding_alloca =
@@ -838,7 +849,7 @@ impl<'ctx> Codegen<'ctx> {
                                     .builder
                                     .build_extract_value(struct_val, index as u32, binding_name)
                                     .map_err(|e| e.to_string())?;
-                                let field_ty = interface[index].ty.clone();
+                                let field_ty = field_storage_type(&interface[index]);
                                 let resolved_ty = self.resolve_type(&field_ty);
                                 let llvm_field = self.llvm_type(&resolved_ty);
                                 let binding_alloca =

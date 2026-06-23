@@ -97,3 +97,67 @@ fn rejects_for_of_over_non_array() {
     "#;
     assert_error(source, "E0308");
 }
+
+#[test]
+fn accepts_optional_object_properties_and_immutable_updates() {
+    let source = r#"
+        interface User {
+            name: string;
+            age: i32;
+            nickname?: string;
+        }
+
+        const user: User = { name: "Ada", age: 36 };
+        const renamed: User = { ...user, name: "Grace" };
+        const withNickname: User = { ...renamed, nickname: "Amazing Grace" };
+        const nickname: string? = withNickname.nickname;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_excess_object_properties() {
+    let source = r#"
+        interface User {
+            name: string;
+        }
+
+        const user: User = { name: "Ada", age: 36 };
+    "#;
+    assert_error(source, "E2353");
+}
+
+#[test]
+fn rejects_missing_required_object_property_with_specific_diagnostic() {
+    let source = r#"
+        interface User {
+            name: string;
+            age: i32;
+        }
+
+        const user: User = { name: "Ada" };
+    "#;
+    let diagnostics = diagnostics(source);
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2741"
+                && diagnostic.message
+                    == "property `age` is missing in object literal for type `User`"
+                && diagnostic.subject.as_deref() == Some("user")
+        }),
+        "expected missing-property diagnostic on `user`, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn rejects_unknown_object_update_property() {
+    let source = r#"
+        interface User {
+            name: string;
+        }
+
+        const user: User = { name: "Ada" };
+        const renamed: User = { ...user, nickname: "Ada" };
+    "#;
+    assert_error(source, "E0609");
+}

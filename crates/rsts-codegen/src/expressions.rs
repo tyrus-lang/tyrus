@@ -213,6 +213,7 @@ impl<'ctx> Codegen<'ctx> {
             Expr::ObjectLit(_) => {
                 Err("error: object literal requires an expected interface type".to_string())
             }
+            Expr::ObjectUpdate { base, fields } => self.emit_object_update(base, fields),
             Expr::ArrayLit(values) => {
                 let element = self.infer_array_literal_type(values).ok_or_else(|| {
                     "error: empty array requires an explicit element type".to_string()
@@ -598,6 +599,38 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    fn emit_object_update(
+        &mut self,
+        base: &Expr,
+        values: &[(String, Expr)],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let object_type = self
+            .expr_type_hint(base)
+            .ok_or_else(|| "error: cannot infer object type for object update".to_string())?;
+        let Type::Named(name) = transparent_codegen_type(&object_type) else {
+            return Err("error: object update requires an interface value".to_string());
+        };
+        let fields = self
+            .interfaces
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
+        let mut result = self.emit_expr(base)?.into_struct_value();
+        for (field_name, expression) in values {
+            let index = fields
+                .iter()
+                .position(|candidate| candidate.name == *field_name)
+                .ok_or_else(|| format!("error: interface `{name}` has no field `{field_name}`"))?;
+            let value = self.emit_expr_as(expression, &field_storage_type(&fields[index]))?;
+            result = self
+                .builder
+                .build_insert_value(result, value, index as u32, field_name)
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+        }
+        Ok(result.into())
+    }
+
     pub(super) fn emit_expr_as(
         &mut self,
         expr: &Expr,
@@ -637,6 +670,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_functional_array_method(object, method, args, Some(expected))
             }
             (Expr::ObjectLit(values), Type::Named(name)) => self.emit_object_literal(name, values),
+            (Expr::ObjectUpdate { .. }, Type::Named(_)) => self.emit_expr(expr),
             (Expr::ArrayLit(values), Type::Array(element)) => {
                 self.emit_array_literal(values, element)
             }
@@ -1083,7 +1117,7 @@ impl<'ctx> Codegen<'ctx> {
                                 .builder
                                 .build_extract_value(struct_val, index as u32, binding_name)
                                 .map_err(|e| e.to_string())?;
-                            let field_ty = interface[index].ty.clone();
+                            let field_ty = field_storage_type(&interface[index]);
                             let resolved_ty = self.resolve_type(&field_ty);
                             let llvm_field = self.llvm_type(&resolved_ty);
                             let binding_alloca =
@@ -1813,6 +1847,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn expr_type_hint(&self, expr: &Expr) -> Option<Type> {
         match expr {
             Expr::ObjectLit(_) => None,
+            Expr::ObjectUpdate { base, .. } => self.expr_type_hint(base),
             Expr::ArrayLit(values) => self
                 .infer_array_literal_type(values)
                 .map(|element| Type::Array(Box::new(element))),
@@ -1834,7 +1869,7 @@ impl<'ctx> Codegen<'ctx> {
                     .get(name)?
                     .iter()
                     .find(|candidate| candidate.name == *field)
-                    .map(|field| field.ty.clone())
+                    .map(field_storage_type)
             }
             Expr::IndexAccess { object, .. } => {
                 let object_type = self.expr_type_hint(object)?;

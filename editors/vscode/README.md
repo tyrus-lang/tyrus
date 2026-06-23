@@ -21,6 +21,8 @@ The extension currently provides:
 - member completion for arrays, strings, and `HttpRouter`;
 - keyword, literal, primitive type, native type, interface, and type alias
   completions;
+- syntax highlighting and LSP diagnostics for optional object properties,
+  excess object properties, and immutable object updates;
 - parameter name inlay hints at call sites;
 - automatic imports for project exports and native exports;
 - Quick Fix code actions for identifiers that can be imported;

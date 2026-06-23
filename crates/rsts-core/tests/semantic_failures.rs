@@ -76,7 +76,7 @@ fn rejects_semantically_invalid_programs() {
         ),
         (
             "interface User { id: i32; name: string; } const user: User = { id: 1 };",
-            "E0308",
+            "E2741",
         ),
         (
             "interface User { name: string; } const user: User = { name: 'Ada' }; console.log(user.missing);",

@@ -93,7 +93,13 @@ impl std::fmt::Display for Type {
             Type::Object(fields) => {
                 let fields = fields
                     .iter()
-                    .map(|f| format!("{}: {}", f.name, f.ty))
+                    .map(|f| {
+                        if f.optional {
+                            format!("{}?: {}", f.name, f.ty)
+                        } else {
+                            format!("{}: {}", f.name, f.ty)
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join("; ");
                 write!(f, "{{ {fields} }}")
@@ -196,6 +202,7 @@ pub struct Field {
     pub name: String,
     pub ty: Type,
     pub readonly: bool,
+    pub optional: bool,
 }
 
 /// Binary operators
@@ -235,6 +242,10 @@ pub enum Expr {
     BoolLit(bool),
     Null,
     ObjectLit(Vec<(String, Expr)>),
+    ObjectUpdate {
+        base: Box<Expr>,
+        fields: Vec<(String, Expr)>,
+    },
     ArrayLit(Vec<Expr>),
 
     // Variable reference

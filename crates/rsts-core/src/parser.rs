@@ -150,6 +150,12 @@ impl Parser {
                 Some(Token::Ident(name)) => name.clone(),
                 other => return Err(format!("Expected field name, found {other:?}")),
             };
+            let optional = if matches!(self.peek(), Some(Token::Question)) {
+                self.advance();
+                true
+            } else {
+                false
+            };
             self.expect(&Token::Colon)?;
             let ty = self.parse_type()?;
             self.skip_semicolon();
@@ -160,6 +166,7 @@ impl Parser {
                 name: field_name,
                 ty,
                 readonly,
+                optional,
             });
         }
         self.expect(&Token::RBrace)?;
@@ -334,6 +341,12 @@ impl Parser {
                     Some(Token::Ident(name)) => name.clone(),
                     other => return Err(format!("Expected field name, found {other:?}")),
                 };
+                let optional = if matches!(self.peek(), Some(Token::Question)) {
+                    self.advance();
+                    true
+                } else {
+                    false
+                };
                 self.expect(&Token::Colon)?;
                 let ty = self.parse_type()?;
                 self.skip_semicolon();
@@ -344,6 +357,7 @@ impl Parser {
                     name: field_name,
                     ty,
                     readonly,
+                    optional,
                 });
             }
             self.expect(&Token::RBrace)?;
@@ -1128,6 +1142,33 @@ impl Parser {
 
             Some(Token::LBrace) => {
                 self.advance();
+                if matches!(self.peek(), Some(Token::Ellipsis)) {
+                    self.advance();
+                    let base = self.parse_expr()?;
+                    let mut fields = Vec::new();
+                    if matches!(self.peek(), Some(Token::Comma)) {
+                        self.advance();
+                    }
+                    while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                        let name = match self.advance() {
+                            Some(Token::Ident(name)) => name.clone(),
+                            other => return Err(format!("Expected object field, found {other:?}")),
+                        };
+                        self.expect(&Token::Colon)?;
+                        let value = self.parse_expr()?;
+                        fields.push((name, value));
+                        if matches!(self.peek(), Some(Token::Comma)) {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(&Token::RBrace)?;
+                    return Ok(Expr::ObjectUpdate {
+                        base: Box::new(base),
+                        fields,
+                    });
+                }
                 let mut fields = Vec::new();
                 while !matches!(self.peek(), Some(Token::RBrace) | None) {
                     let name = match self.advance() {

@@ -30,8 +30,8 @@ mod statements;
 mod strings;
 
 use helpers::{
-    closure_captures, infer_codegen_generics, is_functional_array_method, mangle_type,
-    substitute_type, transparent_codegen_type,
+    closure_captures, field_storage_type, infer_codegen_generics, is_functional_array_method,
+    mangle_type, substitute_type, transparent_codegen_type,
 };
 
 pub struct Codegen<'ctx> {

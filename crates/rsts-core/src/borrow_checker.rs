@@ -230,7 +230,7 @@ impl BorrowChecker {
                                 let field_ty = fields
                                     .iter()
                                     .find(|f| f.name == *name)
-                                    .map(|f| f.ty.clone())
+                                    .map(field_borrow_type)
                                     .unwrap_or_else(|| p.ty.clone());
                                 self.declare(name, p.mutable, field_ty);
                             }
@@ -471,6 +471,12 @@ impl BorrowChecker {
                     self.check_expr_read(value);
                 }
             }
+            Expr::ObjectUpdate { base, fields } => {
+                self.check_expr_read(base);
+                for (_, value) in fields {
+                    self.check_expr_read(value);
+                }
+            }
             Expr::ArrayLit(values) => {
                 for value in values {
                     self.check_expr_read(value);
@@ -678,7 +684,7 @@ impl BorrowChecker {
                                 let field_ty = fields
                                     .iter()
                                     .find(|f| f.name == *name)
-                                    .map(|f| f.ty.clone())
+                                    .map(field_borrow_type)
                                     .unwrap_or_else(|| p.ty.clone());
                                 self.declare(name, p.mutable, field_ty);
                             }
@@ -709,5 +715,13 @@ impl BorrowChecker {
                 }
             }
         }
+    }
+}
+
+fn field_borrow_type(field: &crate::ast::Field) -> Type {
+    if field.optional && !matches!(field.ty, Type::Optional(_)) {
+        Type::Optional(Box::new(field.ty.clone()))
+    } else {
+        field.ty.clone()
     }
 }

@@ -67,6 +67,36 @@ fn emits_runtime_string_concatenation() {
 }
 
 #[test]
+fn emits_optional_object_fields_and_object_updates() {
+    let source = r#"
+        interface User {
+            name: string;
+            age: i32;
+            nickname?: string;
+        }
+
+        const main = (): void => {
+            const user: User = { name: "Ada", age: 36 };
+            const renamed: User = { ...user, name: "Grace" };
+            const withNickname: User = { ...renamed, nickname: "Amazing Grace" };
+            console.log(withNickname.name);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-object-test-{}", std::process::id()));
+    compile(&program, "object_test", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("insertvalue"));
+    assert!(ir.contains("Amazing Grace"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_runtime_string_for_template_literal() {
     let source = r#"
         const greet = (name: &string): void => {

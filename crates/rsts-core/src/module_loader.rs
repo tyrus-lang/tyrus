@@ -482,6 +482,12 @@ impl Renamer {
                     self.rename_expr(value);
                 }
             }
+            Expr::ObjectUpdate { base, fields } => {
+                self.rename_expr(base);
+                for (_, value) in fields {
+                    self.rename_expr(value);
+                }
+            }
             Expr::ArrayLit(values) => {
                 for value in values {
                     self.rename_expr(value);

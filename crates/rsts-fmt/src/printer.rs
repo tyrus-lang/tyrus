@@ -241,6 +241,9 @@ impl Printer {
             }
             first = false;
             self.push(&field.name);
+            if field.optional {
+                self.push("?");
+            }
             self.push(": ");
             self.print_type(&field.ty);
         }
@@ -300,6 +303,9 @@ impl Printer {
                     }
                     first = false;
                     self.push(&field.name);
+                    if field.optional {
+                        self.push("?");
+                    }
                     self.push(": ");
                     self.print_type(&field.ty);
                 }
@@ -759,6 +765,9 @@ impl Printer {
             Expr::ObjectLit(fields) => {
                 self.print_object_lit(fields);
             }
+            Expr::ObjectUpdate { base, fields } => {
+                self.print_object_update(base, fields);
+            }
             Expr::ArrayLit(elements) => {
                 self.print_array_lit(elements);
             }
@@ -1188,6 +1197,18 @@ impl Printer {
         }
     }
 
+    fn print_object_update(&mut self, base: &Expr, fields: &[(String, Expr)]) {
+        self.push("{ ...");
+        self.print_expr(base);
+        for (key, value) in fields {
+            self.push(", ");
+            self.push(key);
+            self.push(": ");
+            self.print_expr(value);
+        }
+        self.push(" }");
+    }
+
     fn has_trailing_comma(&self) -> bool {
         matches!(
             self.config.trailing_comma,
@@ -1381,6 +1402,13 @@ fn expr_inline_len(expr: &Expr) -> usize {
                 .sum();
             let commas = 2 * (fields.len().saturating_sub(1));
             2 + inner + commas + 2
+        }
+        Expr::ObjectUpdate { base, fields } => {
+            let fields_len: usize = fields
+                .iter()
+                .map(|(key, value)| key.len() + 2 + expr_inline_len(value))
+                .sum();
+            6 + expr_inline_len(base) + fields_len + 2 * fields.len() + 2
         }
         Expr::ArrayLit(elements) => {
             if elements.is_empty() {
@@ -1591,6 +1619,15 @@ mod tests {
         let result =
             fmt("const values:i32[]=[1,2];for(const value of values){console.log(value);}");
         assert!(result.contains("for (const value of values) {"));
+    }
+
+    #[test]
+    fn formats_optional_object_fields_and_object_update() {
+        let result = fmt(
+            r#"interface User{name:string;nickname?:string;}const updated:User={...user,name:"Grace"};"#,
+        );
+        assert!(result.contains("nickname?: string;"));
+        assert!(result.contains(r#"const updated: User = { ...user, name: "Grace" };"#));
     }
 
     fn fmt_with_config(source: &str, config: Config) -> String {

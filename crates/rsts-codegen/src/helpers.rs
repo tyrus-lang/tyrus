@@ -19,6 +19,12 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                     expression(value, names);
                 }
             }
+            Expr::ObjectUpdate { base, fields } => {
+                expression(base, names);
+                for (_, value) in fields {
+                    expression(value, names);
+                }
+            }
             Expr::ArrayLit(values) => {
                 for value in values {
                     expression(value, names);
@@ -320,6 +326,14 @@ pub(super) fn mangle_type(ty: &Type) -> String {
             };
             format!("lit_{}", mangle_type(&ut))
         }
+    }
+}
+
+pub(super) fn field_storage_type(field: &Field) -> Type {
+    if field.optional && !matches!(field.ty, Type::Optional(_)) {
+        Type::Optional(Box::new(field.ty.clone()))
+    } else {
+        field.ty.clone()
     }
 }
 

@@ -28,7 +28,9 @@
         {
           "name": "string.quoted.double.rsts",
           "begin": "\"",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.rsts" } },
           "end": "\"",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.rsts" } },
           "patterns": [
             { "name": "constant.character.escape.rsts", "match": "\\\\(?:[\\\\\"nrt0]|u\\{[0-9A-Fa-f]+\\})" }
           ]
@@ -36,7 +38,9 @@
         {
           "name": "string.quoted.single.rsts",
           "begin": "'",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.rsts" } },
           "end": "'",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.rsts" } },
           "patterns": [
             { "name": "constant.character.escape.rsts", "match": "\\\\(?:[\\\\'nrt0]|u\\{[0-9A-Fa-f]+\\})" }
           ]
@@ -111,7 +115,7 @@
       "patterns": [
         {
           "name": "meta.type.annotation.rsts",
-          "begin": ":",
+          "begin": ":(?=\\s*(?:&\\s*(?:mut\\s+)?|\\{|\\(|[A-Za-z_][A-Za-z0-9_]*)(?:\\s*(?:<|\\[\\]|\\?|=>|[,)=;={]))?)",
           "beginCaptures": { "0": { "name": "punctuation.separator.type.annotation.rsts" } },
           "end": "(?=\\s*(?:[,)=;]|=>|=))",
           "patterns": [

@@ -189,7 +189,8 @@ The type checker walks the AST and performs semantic analysis:
 - **Generic monomorphization** — substitutes concrete types for generic
   parameters and validates `extends` constraints
 - **Structural typing** — checks object literals against interface declarations
-  field by field
+  field by field, including optional properties, excess-property checks, and
+  immutable object updates
 
 All diagnostics carry stable error codes (e.g. `E0308` for type mismatch,
 `E0425` for unknown identifier) and precise source ranges. Imported signatures
@@ -808,6 +809,7 @@ field access with native LLVM struct layouts:
 interface User {
     readonly id: i32;  // compile-time read-only field
     name: string;
+    nickname?: string;
     active: bool;
 }
 
@@ -818,10 +820,19 @@ const user: User = {
 };
 
 console.log(user.name);
+
+const renamed: User = {
+    ...user,
+    name: "Grace",
+};
 ```
 
-Fields can be marked `readonly` to prevent reassignment after initialization.
-Object literals are checked for missing, extra, and incorrectly typed fields.
+Fields can be marked `readonly` to prevent reassignment after initialization or
+with `?` to make them optional. Reading an optional field produces `T?`, so the
+value must be handled with the same null-safety rules as any other optional
+value. Object literals are checked for missing, extra, and incorrectly typed
+fields, and `{ ...object, key: value }` creates an immutable update with the
+same interface layout as the source object.
 
 ### Arrays
 

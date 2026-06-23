@@ -317,7 +317,14 @@ pub fn analyze_with_imports(
         let range = diagnostic
             .subject
             .as_deref()
-            .and_then(|subject| find_subject_range(subject, &symbols, &references))
+            .and_then(|subject| {
+                find_subject_range(
+                    subject,
+                    &symbols,
+                    &references,
+                    diagnostic.prefer_declaration,
+                )
+            })
             .unwrap_or_else(|| fallback_diagnostic_range(&diagnostic.message, &tokens));
         diagnostics.push(AnalysisDiagnostic {
             code: diagnostic.code.to_string(),
@@ -658,6 +665,16 @@ impl<'a> NodeSpanCollector<'a> {
                 }
                 self.seek(|token| matches!(token, Token::RBrace));
             }
+            Expr::ObjectUpdate { base, fields } => {
+                self.seek(|token| matches!(token, Token::LBrace));
+                start = self.last_start();
+                self.expression(base);
+                for (name, value) in fields {
+                    self.seek(|token| matches!(token, Token::Ident(field) if field == name));
+                    self.expression(value);
+                }
+                self.seek(|token| matches!(token, Token::RBrace));
+            }
             Expr::ArrayLit(values) => {
                 self.seek(|token| matches!(token, Token::LBracket));
                 start = self.last_start();
@@ -778,6 +795,12 @@ impl<'a> NodeSpanCollector<'a> {
     fn synthetic_expression(&mut self, expr: &Expr, range: &Range<usize>) {
         match expr {
             Expr::ObjectLit(fields) => {
+                for (_, value) in fields {
+                    self.synthetic_expression(value, range);
+                }
+            }
+            Expr::ObjectUpdate { base, fields } => {
+                self.synthetic_expression(base, range);
                 for (_, value) in fields {
                     self.synthetic_expression(value, range);
                 }
@@ -1042,17 +1065,25 @@ fn find_subject_range(
     subject: &str,
     symbols: &[Symbol],
     references: &[Reference],
+    prefer_declaration: bool,
 ) -> Option<Range<usize>> {
-    references
-        .iter()
-        .find(|reference| reference.name == subject)
-        .map(|reference| reference.range.clone())
-        .or_else(|| {
-            symbols
-                .iter()
-                .find(|symbol| symbol.name == subject)
-                .map(|symbol| symbol.declaration.clone())
-        })
+    let declaration = || {
+        symbols
+            .iter()
+            .find(|symbol| symbol.name == subject)
+            .map(|symbol| symbol.declaration.clone())
+    };
+    let reference = || {
+        references
+            .iter()
+            .find(|reference| reference.name == subject)
+            .map(|reference| reference.range.clone())
+    };
+    if prefer_declaration {
+        declaration().or_else(reference)
+    } else {
+        reference().or_else(declaration)
+    }
 }
 
 fn fallback_diagnostic_range(message: &str, tokens: &[SpannedToken]) -> Range<usize> {
@@ -1333,6 +1364,12 @@ fn collect_statement(
 fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPrototype>>) {
     match expr {
         Expr::ObjectLit(fields) => {
+            for (_, value) in fields {
+                collect_expr(value, prototypes);
+            }
+        }
+        Expr::ObjectUpdate { base, fields } => {
+            collect_expr(base, prototypes);
             for (_, value) in fields {
                 collect_expr(value, prototypes);
             }
