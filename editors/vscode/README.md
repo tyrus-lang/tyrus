@@ -88,11 +88,14 @@ or validation before moving to the next one.
      `src/main.rs`, and `crates/rsts-fmt/src/config.rs`.
    - Add schema validation checks to the extension validation flow if practical.
 
-8. **Packaging verification**
+8. **Packaging verification** - implemented
    - Run `npm run check`, `npm run build`, and `npm run package`.
    - Install the generated VSIX and verify diagnostics, formatting,
      completions, hover, go to definition, inlay hints, auto-imports, and
      Quick Fix actions in a real workspace.
+   - Automated coverage is provided by the LSP, formatter, schema, packaging,
+     and `hello-rsts` smoke checks; reload VS Code after installing the VSIX to
+     exercise the UI providers in an editor window.
 
 ## Development
 
