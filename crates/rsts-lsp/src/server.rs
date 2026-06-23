@@ -253,7 +253,7 @@ impl LanguageServer for Backend {
                 continue;
             };
             for (argument, parameter) in call.arguments.iter().zip(parameters) {
-                if argument.start < visible_start || argument.start > visible_end {
+                if !is_valid_inlay_argument_range(&source, argument, visible_start, visible_end) {
                     continue;
                 }
                 hints.push(InlayHint {
@@ -313,4 +313,20 @@ impl LanguageServer for Backend {
         }
         Ok(Some(actions))
     }
+}
+
+pub(crate) fn is_valid_inlay_argument_range(
+    source: &str,
+    argument: &std::ops::Range<usize>,
+    visible_start: usize,
+    visible_end: usize,
+) -> bool {
+    argument.start < argument.end
+        && argument.end <= source.len()
+        && argument.start >= visible_start
+        && argument.start <= visible_end
+        && source
+            .get(argument.clone())
+            .and_then(|text| text.trim_start().chars().next())
+            .is_some_and(|ch| !matches!(ch, ')' | ']' | '}' | ',' | ';'))
 }

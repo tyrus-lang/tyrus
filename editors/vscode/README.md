@@ -34,16 +34,6 @@ The extension currently provides:
 - `rsts.format.enable`: enables the `.rsts` document formatter. Defaults to
   `true`.
 
-## Known Gaps
-
-The extension intentionally delegates language diagnostics and semantic editor
-features to the native Language Server. Some client-side/editor features are
-still behind the current language surface:
-
-- function highlighting does not yet cover generic arrow functions,
-  destructured parameters, rest parameters, default parameters, optional
-  parameters, and inline object types.
-
 ## Implementation Queue
 
 Implement the following items in order. Each item should include focused tests
@@ -87,7 +77,7 @@ or validation before moving to the next one.
    - Cover arrays, strings, and `HttpRouter`.
    - Add LSP tests for optional chaining completions.
 
-6. **Function and parameter grammar improvements**
+6. **Function and parameter grammar improvements** - implemented
    - Highlight generic arrow functions such as `const id = <T>(value: T): T =>`.
    - Highlight destructured, rest, optional, and default parameters.
    - Highlight inline object parameter types and function type annotations.

@@ -8,8 +8,10 @@
     { "include": "#numbers" },
     { "include": "#builtins" },
     { "include": "#keywords" },
+    { "include": "#generic-parameters" },
     { "include": "#types" },
     { "include": "#parameters" },
+    { "include": "#type-annotations" },
     { "include": "#functions" },
     { "include": "#constants" },
     { "include": "#operators" }
@@ -71,7 +73,7 @@
       "patterns": [
         {
           "name": "meta.definition.variable.rsts entity.name.function.rsts",
-          "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b(?=\\s*=\\s*\\([^)]*\\)\\s*(?::\\s*(?:&\\s*(?:mut\\s+)?)?[A-Za-z_][A-Za-z0-9_?]*)?\\s*=>)"
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b(?=\\s*(?::\\s*(?:\\([^)]*\\)|[^=;])*)?=\\s*(?:<[^>]+>\\s*)?\\([^)]*\\)\\s*(?::\\s*[^=;]+)?\\s*=>)"
         },
         { "name": "entity.name.function.rsts", "match": "\\b([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()" }
       ]
@@ -79,8 +81,75 @@
     "parameters": {
       "patterns": [
         {
-          "match": "(?:\\(|,)\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s*:)",
+          "match": "(?:\\(|,)\\s*(?:\\.\\.\\.\\s*)?([A-Za-z_][A-Za-z0-9_]*)(?:\\?)?(?=\\s*(?::|=|,|\\)))",
           "captures": { "1": { "name": "variable.parameter.rsts" } }
+        },
+        {
+          "match": "(?:\\(|,)\\s*(?:\\.\\.\\.\\s*)?(\\{[^}]*\\}|\\[[^\\]]*\\])(?:\\?)?(?=\\s*(?::|=|,|\\)))",
+          "captures": { "1": { "name": "variable.parameter.destructured.rsts" } }
+        }
+      ]
+    },
+    "generic-parameters": {
+      "patterns": [
+        {
+          "name": "meta.type.parameters.rsts",
+          "begin": "<(?=\\s*(?:[A-Z][A-Za-z0-9_]*|i32|i64|f32|f64|bool|string|unknown|never)(?:\\s+extends\\b|\\s*[,>]))",
+          "beginCaptures": { "0": { "name": "punctuation.definition.typeparameters.begin.rsts" } },
+          "end": ">",
+          "endCaptures": { "0": { "name": "punctuation.definition.typeparameters.end.rsts" } },
+          "patterns": [
+            { "include": "#types" },
+            { "name": "storage.modifier.rsts", "match": "\\bextends\\b" },
+            { "name": "entity.name.type.generic.rsts", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },
+            { "name": "punctuation.separator.type.parameter.rsts", "match": "," }
+          ]
+        }
+      ]
+    },
+    "type-annotations": {
+      "patterns": [
+        {
+          "name": "meta.type.annotation.rsts",
+          "begin": ":",
+          "beginCaptures": { "0": { "name": "punctuation.separator.type.annotation.rsts" } },
+          "end": "(?=\\s*(?:[,)=;]|=>|=))",
+          "patterns": [
+            { "include": "#types" },
+            {
+              "name": "meta.type.object.rsts",
+              "begin": "\\{",
+              "beginCaptures": { "0": { "name": "punctuation.definition.type.object.begin.rsts" } },
+              "end": "\\}",
+              "endCaptures": { "0": { "name": "punctuation.definition.type.object.end.rsts" } },
+              "patterns": [
+                { "include": "#types" },
+                { "name": "variable.other.property.rsts", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b(?=\\s*\\??\\s*:)" },
+                { "name": "keyword.operator.optional.rsts", "match": "\\?" },
+                { "name": "punctuation.separator.type.annotation.rsts", "match": ":" },
+                { "name": "punctuation.separator.type.member.rsts", "match": "[,;]" }
+              ]
+            },
+            {
+              "name": "meta.type.function.rsts",
+              "match": "\\([^)]*\\)\\s*=>\\s*(?:&\\s*(?:mut\\s+)?)?[A-Za-z_][A-Za-z0-9_]*(?:<[^>]+>)?(?:\\[\\])?\\??"
+            },
+            { "name": "storage.modifier.rsts", "match": "\\b(?:readonly|extends)\\b" },
+            { "name": "storage.modifier.borrow.rsts", "match": "(?<=&)\\bmut\\b" },
+            {
+              "name": "entity.name.type.generic.rsts",
+              "match": "(<|,)\\s*([A-Z][A-Za-z0-9_]*)(?=\\s*(?:extends|,|>))",
+              "captures": { "2": { "name": "entity.name.type.generic.rsts" } }
+            },
+            { "name": "entity.name.type.rsts", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b(?:<[^>]+>)?(?:\\[\\])?\\??" },
+            { "name": "keyword.operator.type.rsts", "match": "[|&]" },
+            { "name": "keyword.operator.optional.rsts", "match": "\\?" }
+          ]
+        },
+        {
+          "name": "entity.name.type.generic.rsts",
+          "match": "(<|,)\\s*([A-Z][A-Za-z0-9_]*)(?=\\s*(?:extends|,|>))",
+          "captures": { "2": { "name": "entity.name.type.generic.rsts" } }
         }
       ]
     },

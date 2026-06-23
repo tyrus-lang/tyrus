@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::is_valid_inlay_argument_range;
 
 #[test]
 fn handles_utf16_positions() {
@@ -116,6 +117,40 @@ fn completes_keywords_literals_and_types() {
             "missing type completion `{expected}`"
         );
     }
+}
+
+#[test]
+fn rejects_empty_or_synthetic_inlay_argument_ranges() {
+    let source = "const main = (): void => {\n    formatMessage(message);\n};";
+    let valid = source.find("message").unwrap()..source.find("message").unwrap() + "message".len();
+    let synthetic = source.len()..source.len();
+
+    assert!(is_valid_inlay_argument_range(
+        source,
+        &valid,
+        0,
+        source.len()
+    ));
+    assert!(!is_valid_inlay_argument_range(
+        source,
+        &synthetic,
+        0,
+        source.len()
+    ));
+    assert!(!is_valid_inlay_argument_range(
+        source,
+        &(10..10),
+        0,
+        source.len()
+    ));
+
+    let closing_brace = source.find("};").unwrap()..source.find("};").unwrap() + 1;
+    assert!(!is_valid_inlay_argument_range(
+        source,
+        &closing_brace,
+        0,
+        source.len()
+    ));
 }
 
 #[test]
