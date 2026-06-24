@@ -891,7 +891,7 @@ fn emits_typeof_as_string_constant() {
     let output = std::env::temp_dir().join(format!("rsts-typeof-{}", std::process::id()));
     compile(&program, "typeof_example", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
-    assert!(ir.contains("number"));
+    assert!(ir.contains("i32"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
@@ -908,7 +908,7 @@ fn emits_tagged_union_struct_type() {
     let output = std::env::temp_dir().join(format!("rsts-union-struct-{}", std::process::id()));
     compile(&program, "union_example", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
-    assert!(ir.contains("{ i8, [8 x i8] }"));
+    assert!(ir.contains("{ i8, i128 }"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
@@ -927,8 +927,8 @@ fn emits_runtime_typeof_on_union_var() {
     compile(&program, "union_typeof", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
     // Since typeof val has a known concrete type (i32), it should
-    // resolve at compile time to the global constant "number".
-    assert!(ir.contains(r#"c"number\00""#));
+    // resolve at compile time to the global constant "i32".
+    assert!(ir.contains(r#"c"i32\00""#));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
@@ -939,7 +939,7 @@ fn emits_runtime_narrowing_with_typeof() {
             const val: string | i32 = "hello";
             if (typeof val === "string") {
                 console.log("str", val);
-            } else if (typeof val === "number") {
+            } else if (typeof val === "i32") {
                 console.log("num", val);
             }
         };
@@ -952,5 +952,25 @@ fn emits_runtime_narrowing_with_typeof() {
     assert!(ir.contains("call i32 @strcmp"));
     assert!(ir.contains("then:"));
     assert!(ir.contains("merge:"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_wide_numeric_union_payload_without_truncating_storage() {
+    let source = r#"
+        const main = (): void => {
+            const val: string | u128 = u128.MAX;
+            if (typeof val === "u128") {
+                console.log(val);
+            }
+        };
+    "#;
+    let tokens: Vec<Token> = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-union-u128-{}", std::process::id()));
+    compile(&program, "union_u128", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(ir.contains("{ i8, i128 }"));
+    assert!(ir.contains(r#"c"u128\00""#));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }

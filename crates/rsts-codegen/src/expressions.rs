@@ -236,27 +236,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 let hint = self.expr_type_hint(inner);
                 let type_str = if let Some(ty) = hint {
-                    match transparent_codegen_type(&ty) {
-                        Type::Str => "string",
-                        Type::Bool => "boolean",
-                        Type::I32
-                        | Type::I64
-                        | Type::I128
-                        | Type::U32
-                        | Type::U64
-                        | Type::U128
-                        | Type::F32
-                        | Type::F64
-                        | Type::F128 => "number",
-                        Type::Void => "void",
-                        Type::Unknown => "unknown",
-                        Type::Never => "never",
-                        Type::Optional(_) => "object",
-                        Type::Array(_) => "object",
-                        Type::Object(_) => "object",
-                        Type::Function { .. } | Type::GenericFunction { .. } => "function",
-                        _ => "unknown",
-                    }
+                    Self::type_string_for_variant(&ty)
                 } else {
                     self.emit_expr(inner)?;
                     "unknown"

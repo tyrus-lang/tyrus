@@ -25,9 +25,7 @@ impl<'ctx> Codegen<'ctx> {
                 if let Type::Union(variants) = transparent_codegen_type(&ty).clone() {
                     let union_ty = self.union_llvm_type();
                     let alloca = self.builder.build_alloca(union_ty, name).unwrap();
-                    let concrete = self
-                        .expr_type_hint(value)
-                        .unwrap_or_else(|| variants[0].clone());
+                    let concrete = self.union_variant_for_expr(value, &variants);
                     let tag = Self::union_variant_index(&variants, &concrete);
                     let val = self.emit_expr_as(value, &concrete)?;
                     self.store_union_variant(alloca, tag, val)?;
@@ -61,9 +59,7 @@ impl<'ctx> Codegen<'ctx> {
                                 .to_string(),
                         );
                     }
-                    let concrete = self
-                        .expr_type_hint(value)
-                        .unwrap_or_else(|| variants[0].clone());
+                    let concrete = self.union_variant_for_expr(value, variants);
                     let tag = Self::union_variant_index(variants, &concrete);
                     let val = self.emit_expr_as(value, &concrete)?;
                     self.store_union_variant(ptr, tag, val)?;
@@ -756,10 +752,7 @@ impl<'ctx> Codegen<'ctx> {
         let else_bb = self.context.append_basic_block(fn_val, "else");
         let merge_bb = self.context.append_basic_block(fn_val, "merge");
 
-        // Detect `typeof x === "type"` narrowing
-        let typeof_narrow_name: Option<(String, Type)> = Self::detect_typeof_narrowing(cond);
-        let narrow_var = typeof_narrow_name.as_ref().map(|(n, _)| n.clone());
-        let narrow_type = typeof_narrow_name.as_ref().map(|(_, t)| t.clone());
+        let typeof_narrowing = Self::detect_typeof_narrowing(cond);
 
         self.builder
             .build_conditional_branch(cond_val, then_bb, else_bb)
@@ -768,11 +761,9 @@ impl<'ctx> Codegen<'ctx> {
         // then
         self.builder.position_at_end(then_bb);
         self.push_scope();
-        if let Some(ref nv) = narrow_var {
-            if let Some(ref nt) = narrow_type {
-                if self.load_var(nv).is_some() {
-                    self.store_concrete_type(nv, nt.clone());
-                }
+        if let Some((name, type_name, type_in_then)) = &typeof_narrowing {
+            if let Some(concrete) = self.typeof_branch_type(name, type_name, *type_in_then) {
+                self.store_concrete_type(name, concrete);
             }
         }
         for stmt in then_block {
@@ -792,24 +783,9 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(else_bb);
         if let Some(else_stmts) = else_block {
             self.push_scope();
-            // For binary unions, narrow to the OTHER variant in the else branch
-            if let Some(ref nv) = narrow_var {
-                if let Some(ref nt) = narrow_type {
-                    if let Some((_, declared_ty)) = self.load_var(nv) {
-                        if let Type::Union(variants) =
-                            transparent_codegen_type(&declared_ty).clone()
-                        {
-                            if variants.len() == 2 {
-                                // Find the other variant
-                                let other = if variants[0] == *nt {
-                                    variants[1].clone()
-                                } else {
-                                    variants[0].clone()
-                                };
-                                self.store_concrete_type(nv, other);
-                            }
-                        }
-                    }
+            if let Some((name, type_name, type_in_then)) = &typeof_narrowing {
+                if let Some(concrete) = self.typeof_branch_type(name, type_name, !*type_in_then) {
+                    self.store_concrete_type(name, concrete);
                 }
             }
             for stmt in else_stmts {
@@ -830,8 +806,9 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Detect `typeof var === "typename"` and return `(var_name, narrowed_type)`.
-    fn detect_typeof_narrowing(cond: &Expr) -> Option<(String, Type)> {
+    /// Detect `typeof var === "typename"` / `typeof var !== "typename"` and
+    /// return `(var_name, type_name, type_is_in_then_branch)`.
+    fn detect_typeof_narrowing(cond: &Expr) -> Option<(String, String, bool)> {
         let Expr::BinOp {
             op, left, right, ..
         } = cond
@@ -848,24 +825,56 @@ impl<'ctx> Codegen<'ctx> {
             _ => return None,
         };
         match op {
-            BinOp::Eq => {
-                let narrowed = match type_name.as_str() {
-                    "string" => Type::Str,
-                    "number" => Type::F64,
-                    "boolean" | "bool" => Type::Bool,
-                    "i32" => Type::I32,
-                    "i64" => Type::I64,
-                    "f32" => Type::F32,
-                    "f64" => Type::F64,
-                    "void" => Type::Void,
-                    "unknown" => Type::Unknown,
-                    "never" => Type::Never,
-                    _ => return None,
-                };
-                Some((var_name, narrowed))
+            BinOp::Eq => Some((var_name, type_name, true)),
+            BinOp::Neq => Some((var_name, type_name, false)),
+            _ => None,
+        }
+    }
+
+    fn typeof_branch_type(
+        &self,
+        name: &str,
+        type_name: &str,
+        type_in_branch: bool,
+    ) -> Option<Type> {
+        let (_, declared_ty) = self.load_var(name)?;
+        match transparent_codegen_type(&declared_ty) {
+            Type::Union(variants) => {
+                let matching = variants
+                    .iter()
+                    .position(|variant| Self::type_string_for_variant(variant) == type_name)?;
+                if type_in_branch {
+                    Some(variants[matching].clone())
+                } else if variants.len() == 2 {
+                    Some(variants[1 - matching].clone())
+                } else {
+                    None
+                }
+            }
+            ty if type_in_branch && Self::type_string_for_variant(ty) == type_name => {
+                Some(ty.clone())
             }
             _ => None,
         }
+    }
+
+    fn union_variant_for_expr(&self, expr: &Expr, variants: &[Type]) -> Type {
+        let Some(hint) = self.expr_type_hint(expr) else {
+            return variants[0].clone();
+        };
+        if let Some(exact) = variants
+            .iter()
+            .find(|variant| transparent_codegen_type(variant) == transparent_codegen_type(&hint))
+        {
+            return exact.clone();
+        }
+        if let Some(assignable) = variants
+            .iter()
+            .find(|variant| can_codegen_assign_to_variant(expr, &hint, variant))
+        {
+            return assignable.clone();
+        }
+        variants[0].clone()
     }
 
     pub(super) fn emit_if_expr(
@@ -1137,6 +1146,22 @@ impl<'ctx> Codegen<'ctx> {
                     Ok(condition.unwrap_or_else(|| self.context.bool_type().const_all_ones()))
                 }
             }
+        }
+    }
+}
+
+fn can_codegen_assign_to_variant(expr: &Expr, source: &Type, variant: &Type) -> bool {
+    let source = transparent_codegen_type(source);
+    let variant = transparent_codegen_type(variant);
+    if source == variant {
+        return true;
+    }
+    match expr {
+        Expr::IntLit(_) => is_integer_type(variant) || is_float_type(variant),
+        Expr::FloatLit(_) => is_float_type(variant) || is_integer_type(variant),
+        _ => {
+            (is_integer_type(source) && (is_integer_type(variant) || is_float_type(variant)))
+                || (is_float_type(source) && (is_float_type(variant) || is_integer_type(variant)))
         }
     }
 }

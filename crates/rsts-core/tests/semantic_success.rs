@@ -510,6 +510,9 @@ fn accepts_typeof_narrowing() {
                 const value: string | i32 = 42;
                 if (typeof value === "string") {
                     console.log(value);
+                } else if (typeof value === "i32") {
+                    const numeric: i32 = value;
+                    console.log(numeric);
                 }
             };
         "#,

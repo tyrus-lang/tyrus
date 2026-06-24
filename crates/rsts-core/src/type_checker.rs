@@ -2144,16 +2144,19 @@ impl TypeChecker {
             }
         }
         if let Some((name, type_name, is_type_in_then)) = typeof_narrowing {
-            if *is_type_in_then == then_branch {
-                if let Some(symbol) = self.lookup(name).cloned() {
-                    let narrowed_ty = type_name_to_type(type_name);
-                    self.declare(
-                        name,
-                        Symbol {
-                            ty: ValueType::Known(narrowed_ty),
-                            ..symbol
-                        },
-                    );
+            if let Some(symbol) = self.lookup(name).cloned() {
+                if let ValueType::Known(current_ty) = &symbol.ty {
+                    if let Some(narrowed_ty) =
+                        narrowed_typeof_type(current_ty, type_name, *is_type_in_then == then_branch)
+                    {
+                        self.declare(
+                            name,
+                            Symbol {
+                                ty: ValueType::Known(narrowed_ty),
+                                ..symbol
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -3421,26 +3424,46 @@ fn typeof_narrowing(condition: &Expr) -> Option<(String, String, bool)> {
     }
 }
 
-/// Converts a type name string (e.g., "string", "number", "boolean")
-/// to the corresponding rsts Type.
-fn type_name_to_type(type_name: &str) -> Type {
-    match type_name {
-        "string" => Type::Str,
-        "number" => Type::F64,
-        "boolean" | "bool" => Type::Bool,
-        "i32" => Type::I32,
-        "i64" => Type::I64,
-        "i128" => Type::I128,
-        "u32" => Type::U32,
-        "u64" => Type::U64,
-        "u128" => Type::U128,
-        "f32" => Type::F32,
-        "f64" => Type::F64,
-        "f128" => Type::F128,
-        "void" => Type::Void,
-        "unknown" => Type::Unknown,
-        "never" => Type::Never,
-        _ => Type::Named(type_name.to_string()),
+fn narrowed_typeof_type(current: &Type, type_name: &str, type_in_branch: bool) -> Option<Type> {
+    match transparent_type(current) {
+        Type::Union(variants) => {
+            let matching = variants
+                .iter()
+                .position(|variant| type_matches_typeof_name(variant, type_name))?;
+            if type_in_branch {
+                Some(variants[matching].clone())
+            } else if variants.len() == 2 {
+                Some(variants[1 - matching].clone())
+            } else {
+                None
+            }
+        }
+        ty if type_in_branch && type_matches_typeof_name(ty, type_name) => Some(ty.clone()),
+        _ => None,
+    }
+}
+
+fn type_matches_typeof_name(ty: &Type, type_name: &str) -> bool {
+    match transparent_type(ty) {
+        Type::Str => type_name == "string",
+        Type::Bool => type_name == "bool",
+        Type::I32 => type_name == "i32",
+        Type::I64 => type_name == "i64",
+        Type::I128 => type_name == "i128",
+        Type::U32 => type_name == "u32",
+        Type::U64 => type_name == "u64",
+        Type::U128 => type_name == "u128",
+        Type::F32 => type_name == "f32",
+        Type::F64 => type_name == "f64",
+        Type::F128 => type_name == "f128",
+        Type::Void => type_name == "void",
+        Type::Unknown => type_name == "unknown",
+        Type::Never => type_name == "never",
+        Type::Optional(_) | Type::Array(_) | Type::Object(_) => type_name == "object",
+        Type::Function { .. } | Type::GenericFunction { .. } => type_name == "function",
+        Type::Lit(expr) => literal_underlying_type(expr)
+            .is_some_and(|underlying| type_matches_typeof_name(&underlying, type_name)),
+        _ => false,
     }
 }
 

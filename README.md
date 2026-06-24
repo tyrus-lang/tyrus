@@ -1303,7 +1303,7 @@ conversion rules:
 
 ```typescript
 const big: i64 = i32.MAX as i64;      // extension: preserves value
-const small: i32 = i64 big as i32;     // truncation: wraps if overflow
+const small: i32 = big as i32;         // truncation: wraps if overflow
 const float: f64 = 42 as f64;          // conversion
 const back: i32 = float as i32;        // truncates toward zero
 const wrapped: u32 = u64.MAX as u32;   // wrapping: high bits discarded
@@ -1317,15 +1317,14 @@ equivalent to TypeScript's `value as Type` syntax.
 
 ### `typeof` Operator
 
-The `typeof` operator returns a compile-time-resolved string describing the
-static type of a value. It returns one of `"string"`, `"number"`, `"boolean"`,
-`"object"`, or `"unknown"` (for union types, optionals, and types not
-determinable at compile time):
+The `typeof` operator returns a string describing the rsts type of a value.
+Primitive numeric types keep their native names, so `i32`, `u64`, and `f128`
+are distinct results instead of collapsing to JavaScript's `"number"`:
 
 ```typescript
-const t1: string = typeof 42;       // "number"
+const t1: string = typeof 42;       // "i32"
 const t2: string = typeof "hello";  // "string"
-const t3: string = typeof true;     // "boolean"
+const t3: string = typeof true;     // "bool"
 const t4: string = typeof null;     // "unknown"  (nullable)
 ```
 
@@ -1341,13 +1340,13 @@ of the variable:
 
 ```typescript
 const value: string | i32 = 42;
-if (typeof value === "number") {
-    console.log(typeof value);  // typeof narrows to "number" here
+if (typeof value === "i32") {
+    console.log(typeof value);  // typeof narrows to "i32" here
 }
 ```
 
-> Note: Narrowing is applied at the type-checker level. At the codegen level,
-> `typeof value` still emits runtime code that checks the actual value.
+At runtime, `typeof` on a union reads the union tag and returns the native type
+name of the active variant.
 
 ---
 

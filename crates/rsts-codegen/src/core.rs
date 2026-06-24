@@ -173,18 +173,16 @@ impl<'ctx> Codegen<'ctx> {
 
     // ── Tagged union helpers ──────────────────────────────────────────────────
 
-    /// Maximum byte size for any union variant payload.
-    const UNION_PAYLOAD_SIZE: u32 = 8;
-
-    /// Create the LLVM struct type for a tagged union: `{ i8 (tag), [N x i8] (payload) }`.
+    /// Create the LLVM struct type for a tagged union.
+    ///
+    /// The i128 payload slot is wide and aligned enough for every primitive
+    /// value currently storable in a union, including pointers, i128/u128, and
+    /// f128.
     pub(super) fn union_llvm_type(&self) -> StructType<'ctx> {
         self.context.struct_type(
             &[
                 self.context.i8_type().into(),
-                self.context
-                    .i8_type()
-                    .array_type(Self::UNION_PAYLOAD_SIZE)
-                    .into(),
+                self.context.i128_type().into(),
             ],
             false,
         )
@@ -283,9 +281,16 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn type_string_for_variant(variant: &Type) -> &'static str {
         match transparent_codegen_type(variant) {
             Type::Str => "string",
-            Type::Bool => "boolean",
-            Type::I32 | Type::I64 | Type::I128 | Type::U32 | Type::U64 | Type::U128 => "number",
-            Type::F32 | Type::F64 | Type::F128 => "number",
+            Type::Bool => "bool",
+            Type::I32 => "i32",
+            Type::I64 => "i64",
+            Type::I128 => "i128",
+            Type::U32 => "u32",
+            Type::U64 => "u64",
+            Type::U128 => "u128",
+            Type::F32 => "f32",
+            Type::F64 => "f64",
+            Type::F128 => "f128",
             Type::Void => "void",
             Type::Unknown => "unknown",
             Type::Never => "never",
