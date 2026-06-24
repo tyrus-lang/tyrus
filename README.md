@@ -548,6 +548,34 @@ release builds emit the native LLVM arithmetic directly.
 use fixed decimal output, while very large values such as `f128.MIN` and
 `f128.MAX` use scientific notation without narrowing through `f64`.
 
+### Numeric literals
+
+rsts supports JavaScript/TypeScript-style numeric literals with optional
+underscores as visual separators:
+
+```typescript
+// Hexadecimal: 0x or 0X prefix
+const hex: i32 = 0xFF;         // 255
+const hex2: i32 = 0xABCD;      // 43981
+const hexSep: i32 = 0xFF_FF;   // 65535
+
+// Binary: 0b or 0B prefix
+const binary: i32 = 0b1010;    // 10
+const binary2: i32 = 0B1111;   // 15
+
+// Octal: 0o or 0O prefix
+const octal: i32 = 0o77;       // 63
+const octal2: i32 = 0O755;     // 493
+
+// Decimal with underscore separators
+const big: i32 = 1_000_000;    // 1000000
+
+// Scientific notation (decimal float only)
+const sci: f64 = 1.5e10;       // 15000000000
+const sci2: f64 = 2.5E-3;      // 0.0025
+const sci3: f64 = 1e5;         // 100000
+```
+
 ### Literal types
 
 Any literal value can be used as a type annotation. A variable declared with a
@@ -1263,8 +1291,29 @@ const promoted: i128 = truncated as i128;
 
 Numeric conversions between `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`,
 `f64`, and `f128` follow LLVM truncation, extension, signedness, and float/int
-conversion rules. Non-primitive assertions (object types, arrays) pass through
-as identity. This is equivalent to TypeScript's `value as Type` syntax.
+conversion rules:
+
+- **Signed to signed**: Extension preserves sign; truncation discards high bits
+  (wrapping semantics for unsigned types)
+- **Integer to float**: Converts to nearest representable float, with truncation
+  if the float type cannot represent the integer exactly
+- **Float to integer**: Truncates toward zero (fractional part is discarded)
+- **Unsigned wrapping**: Converting a large `u64`/`u128` to a smaller `u32` uses
+  modular arithmetic (high bits wrap around)
+
+```typescript
+const big: i64 = i32.MAX as i64;      // extension: preserves value
+const small: i32 = i64 big as i32;     // truncation: wraps if overflow
+const float: f64 = 42 as f64;          // conversion
+const back: i32 = float as i32;        // truncates toward zero
+const wrapped: u32 = u64.MAX as u32;   // wrapping: high bits discarded
+```
+
+Debug builds may validate conversions that would overflow or lose precision;
+release builds use LLVM's native conversion semantics without checks.
+
+Non-primitive assertions (object types, arrays) pass through as identity. This is
+equivalent to TypeScript's `value as Type` syntax.
 
 ### `typeof` Operator
 

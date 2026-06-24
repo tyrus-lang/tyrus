@@ -79,8 +79,12 @@
     },
     "numbers": {
       "patterns": [
-        { "name": "constant.numeric.float.rsts", "match": "\\b[0-9]+\\.[0-9]+\\b" },
-        { "name": "constant.numeric.integer.rsts", "match": "\\b[0-9]+\\b" }
+        { "name": "constant.numeric.float.rsts", "match": "\\b[0-9]+\\.[0-9]+(?:[eE][+-]?[0-9]+)?\\b" },
+        { "name": "constant.numeric.float.rsts", "match": "\\b[0-9]+[eE][+-]?[0-9]+\\b" },
+        { "name": "constant.numeric.hex.rsts", "match": "\\b0[xX][0-9a-fA-F_]+\\b" },
+        { "name": "constant.numeric.binary.rsts", "match": "\\b0[bB][0-1_]+\\b" },
+        { "name": "constant.numeric.octal.rsts", "match": "\\b0[oO][0-7_]+\\b" },
+        { "name": "constant.numeric.integer.rsts", "match": "\\b[0-9][0-9_]*\\b" }
       ]
     },
     "functions": {

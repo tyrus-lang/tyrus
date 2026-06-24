@@ -26,6 +26,38 @@ fn decode_quoted_string(source: &str) -> String {
     decoded
 }
 
+fn decode_float(s: &str) -> f64 {
+    s.parse::<f64>().unwrap_or(0.0)
+}
+
+fn decode_hex(s: &str) -> i64 {
+    let s = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap();
+    i64::from_str_radix(s.replace("_", "").as_str(), 16).unwrap_or(0)
+}
+
+fn decode_binary(s: &str) -> i64 {
+    let s = s
+        .strip_prefix("0b")
+        .or_else(|| s.strip_prefix("0B"))
+        .unwrap();
+    i64::from_str_radix(s.replace("_", "").as_str(), 2).unwrap_or(0)
+}
+
+fn decode_octal(s: &str) -> i64 {
+    let s = s
+        .strip_prefix("0o")
+        .or_else(|| s.strip_prefix("0O"))
+        .unwrap();
+    i64::from_str_radix(s.replace("_", "").as_str(), 8).unwrap_or(0)
+}
+
+fn decode_decimal(s: &str) -> i64 {
+    s.replace("_", "").parse::<i64>().unwrap_or(0)
+}
+
 /// All tokens recognized by the rsts lexer.
 /// Keywords are matched before the generic Ident rule.
 #[derive(Logos, Debug, PartialEq, Clone)]
@@ -153,21 +185,25 @@ pub enum Token {
     Readonly,
 
     // ── Literals ─────────────────────────────────────────────────────────────
+    #[regex(r"[0-9]+\.[0-9]+(?:[eE][+-]?[0-9]+)?", |lex| decode_float(lex.slice()))]
+    #[regex(r"[0-9]+[eE][+-]?[0-9]+", |lex| decode_float(lex.slice()))]
+    FloatLit(f64),
+
+    #[regex(r"0[xX][0-9a-fA-F_]+", |lex| decode_hex(lex.slice()))]
+    #[regex(r"0[bB][0-1_]+", |lex| decode_binary(lex.slice()))]
+    #[regex(r"0[oO][0-7_]+", |lex| decode_octal(lex.slice()))]
+    #[regex(r"[0-9][0-9_]*", |lex| decode_decimal(lex.slice()))]
+    IntLit(i64),
+
     #[regex(r#""([^"\\]|\\.)*""#, |lex| decode_quoted_string(lex.slice()))]
     #[regex(r"'([^'\\]|\\.)*'", |lex| decode_quoted_string(lex.slice()))]
     StringLit(String),
 
     #[regex(r"`([^`\\]|\\.)*`", |lex| {
         let s = lex.slice();
-        s[1..s.len()-1].to_string()
+        s[1..s.len() - 1].to_string()
     })]
     TemplateLit(String),
-
-    #[regex(r"[0-9]+\.[0-9]+", |lex| lex.slice().parse::<f64>().unwrap_or(0.0))]
-    FloatLit(f64),
-
-    #[regex(r"[0-9]+", |lex| lex.slice().parse::<i64>().unwrap_or(0))]
-    IntLit(i64),
 
     #[token("true")]
     True,

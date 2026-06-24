@@ -75,3 +75,72 @@ fn decodes_escaped_delimiters_and_control_characters() {
         ]
     );
 }
+
+#[test]
+fn tokenizes_hexadecimal_numbers() {
+    let tokens = Token::lexer("0xFF 0x1A 0xff 0xFFF_123")
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Token::IntLit(255),
+            Token::IntLit(26),
+            Token::IntLit(255),
+            Token::IntLit(0xFFF123),
+        ]
+    );
+}
+
+#[test]
+fn tokenizes_binary_numbers() {
+    let tokens = Token::lexer("0b1010 0B1111 0b10_10")
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        tokens,
+        vec![Token::IntLit(10), Token::IntLit(15), Token::IntLit(10),]
+    );
+}
+
+#[test]
+fn tokenizes_octal_numbers() {
+    let tokens = Token::lexer("0o77 0O755 0o1_2_3")
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        tokens,
+        vec![Token::IntLit(63), Token::IntLit(493), Token::IntLit(83),]
+    );
+}
+
+#[test]
+fn tokenizes_scientific_notation() {
+    let tokens = Token::lexer("1.5e10 2.5E-3 1e5 3E+2")
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Token::FloatLit(1.5e10),
+            Token::FloatLit(2.5e-3),
+            Token::FloatLit(1e5),
+            Token::FloatLit(300.0),
+        ]
+    );
+}
+
+#[test]
+fn tokenizes_decimal_with_underscores() {
+    let tokens = Token::lexer("1_000 10_00 1_000_000")
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Token::IntLit(1000),
+            Token::IntLit(1000),
+            Token::IntLit(1000000),
+        ]
+    );
+}
