@@ -2341,6 +2341,16 @@ impl TypeChecker {
     }
 
     fn is_assignable(&self, expected: &Type, actual: &ValueType) -> bool {
+        // Resolve type aliases on the actual side so that, e.g., a value whose
+        // type is `Result` (an alias for `A | B`) can be assigned to a variable
+        // annotated with the same expanded union type.
+        if let ValueType::Known(Type::Named(actual_name)) = actual {
+            if let Some(alias) = self.type_aliases.get(actual_name) {
+                if transparent_type(expected) == transparent_type(alias) {
+                    return true;
+                }
+            }
+        }
         if let Type::Named(name) = transparent_type(expected) {
             if matches!(actual, ValueType::Known(Type::Named(actual)) if actual == name) {
                 return true;
