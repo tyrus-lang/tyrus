@@ -38,6 +38,7 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
             const signedNarrow: i64 = signed as i64;
             console.log(signed);
             console.log(unsigned);
+            console.log(wideFloat);
             console.log(narrowed);
             console.log(signedNarrow);
         };
@@ -57,6 +58,7 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
     assert!(ir.contains("add i64"));
     assert!(ir.contains("__rsts_print_i128"));
     assert!(ir.contains("__rsts_print_u128"));
+    assert!(ir.contains("__rsts_print_f128"));
     std::fs::remove_file(ir_path).unwrap();
 }
 

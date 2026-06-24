@@ -544,6 +544,10 @@ Integer operations on unsigned types use LLVM wrapping semantics. Signed debug
 builds keep the existing runtime overflow checks for checked operations, while
 release builds emit the native LLVM arithmetic directly.
 
+`console.log` prints `f128` values through a native formatter. Ordinary values
+use fixed decimal output, while very large values such as `f128.MIN` and
+`f128.MAX` use scientific notation without narrowing through `f64`.
+
 ### Literal types
 
 Any literal value can be used as a type annotation. A variable declared with a
