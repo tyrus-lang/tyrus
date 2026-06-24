@@ -211,13 +211,43 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(ptr_ty.const_null().into())
             }
             Expr::Typeof(inner) => {
+                // Check if the argument is a union variable with a concrete (narrowed) type
+                if let Expr::Ident(name) = inner.as_ref() {
+                    if let Some((ptr, declared_ty)) = self.load_var(name) {
+                        if let Type::Union(ref variants) =
+                            transparent_codegen_type(&declared_ty).clone()
+                        {
+                            if let Some(concrete) = self.load_concrete_type(name) {
+                                // Compile-time known concrete type — return string directly
+                                let s = Codegen::type_string_for_variant(&concrete);
+                                let global =
+                                    self.builder.build_global_string_ptr(s, "typeof").unwrap();
+                                return Ok(global.as_pointer_value().into());
+                            }
+                            // Runtime — emit tag dispatch
+                            let fn_val = self
+                                .builder
+                                .get_insert_block()
+                                .and_then(|b| b.get_parent())
+                                .ok_or("internal: typeof outside function")?;
+                            return self.emit_union_typeof(ptr, variants, fn_val);
+                        }
+                    }
+                }
                 let hint = self.expr_type_hint(inner);
                 let type_str = if let Some(ty) = hint {
                     match transparent_codegen_type(&ty) {
                         Type::Str => "string",
                         Type::Bool => "boolean",
-                        Type::I32 | Type::I64 => "number",
-                        Type::F32 | Type::F64 => "number",
+                        Type::I32
+                        | Type::I64
+                        | Type::I128
+                        | Type::U32
+                        | Type::U64
+                        | Type::U128
+                        | Type::F32
+                        | Type::F64
+                        | Type::F128 => "number",
                         Type::Void => "void",
                         Type::Unknown => "unknown",
                         Type::Never => "never",
@@ -248,6 +278,11 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_array_literal(values, &element)
             }
             Expr::FieldAccess { object, field } => {
+                if let Expr::Ident(type_name) = object.as_ref() {
+                    if let Some(value) = self.emit_numeric_constant(type_name, field) {
+                        return Ok(value);
+                    }
+                }
                 let object_type = self.expr_type_hint(object).ok_or_else(|| {
                     format!("error: cannot infer object type for field `{field}`")
                 })?;
@@ -311,6 +346,13 @@ impl<'ctx> Codegen<'ctx> {
                 let (ptr, ty) = self
                     .load_var(name)
                     .ok_or_else(|| format!("internal: `{name}` not in codegen scope"))?;
+                let resolved_ty = transparent_codegen_type(&ty);
+                if matches!(resolved_ty, Type::Union(_)) {
+                    if let Some(concrete) = self.load_concrete_type(name) {
+                        // Narrowed to a concrete variant — extract payload
+                        return self.load_union_payload(ptr, &concrete, name);
+                    }
+                }
                 let llvm_ty = self.llvm_type(&ty);
                 let val = self.builder.build_load(llvm_ty, ptr, name).unwrap();
                 Ok(val)
@@ -372,6 +414,12 @@ impl<'ctx> Codegen<'ctx> {
                 let (ptr, ty) = self
                     .load_var(name)
                     .ok_or_else(|| format!("internal: `{name}` not in codegen scope"))?;
+                let resolved_ty = transparent_codegen_type(&ty);
+                if matches!(resolved_ty, Type::Union(_)) {
+                    if let Some(concrete) = self.load_concrete_type(name) {
+                        return self.load_union_payload(ptr, &concrete, name);
+                    }
+                }
                 let llvm_ty = self.llvm_type(&ty);
                 let val = self.builder.build_load(llvm_ty, ptr, name).unwrap();
                 Ok(val)
@@ -623,8 +671,9 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } => self.emit_arrow_fn(params, ret_type, body),
             Expr::TypeAssert { value, ty } => {
+                let source = self.expr_type_hint(value);
                 let val = self.emit_expr(value)?;
-                self.coerce_value(val, ty)
+                self.coerce_value_with_source(value, val, source.as_ref(), ty)
             }
             Expr::Spread(inner) => self.emit_expr(inner),
         }
@@ -660,6 +709,74 @@ impl<'ctx> Codegen<'ctx> {
                 .into_struct_value();
         }
         Ok(result.into())
+    }
+
+    fn emit_numeric_constant(&self, type_name: &str, field: &str) -> Option<BasicValueEnum<'ctx>> {
+        match (type_name, field) {
+            ("i32", "MIN") => Some(
+                self.context
+                    .i32_type()
+                    .const_int(i32::MIN as u64, true)
+                    .into(),
+            ),
+            ("i32", "MAX") => Some(
+                self.context
+                    .i32_type()
+                    .const_int(i32::MAX as u64, true)
+                    .into(),
+            ),
+            ("i64", "MIN") => Some(
+                self.context
+                    .i64_type()
+                    .const_int(i64::MIN as u64, true)
+                    .into(),
+            ),
+            ("i64", "MAX") => Some(
+                self.context
+                    .i64_type()
+                    .const_int(i64::MAX as u64, true)
+                    .into(),
+            ),
+            ("i128", "MIN") => Some(
+                self.context
+                    .i128_type()
+                    .const_int_arbitrary_precision(&[0, 0x8000_0000_0000_0000])
+                    .into(),
+            ),
+            ("i128", "MAX") => Some(
+                self.context
+                    .i128_type()
+                    .const_int_arbitrary_precision(&[u64::MAX, 0x7fff_ffff_ffff_ffff])
+                    .into(),
+            ),
+            ("u32", "MIN") => Some(self.context.i32_type().const_zero().into()),
+            ("u32", "MAX") => Some(self.context.i32_type().const_all_ones().into()),
+            ("u64", "MIN") => Some(self.context.i64_type().const_zero().into()),
+            ("u64", "MAX") => Some(self.context.i64_type().const_all_ones().into()),
+            ("u128", "MIN") => Some(self.context.i128_type().const_zero().into()),
+            ("u128", "MAX") => Some(self.context.i128_type().const_all_ones().into()),
+            ("f32", "MIN") => Some(self.context.f32_type().const_float(f32::MIN as f64).into()),
+            ("f32", "MAX") => Some(self.context.f32_type().const_float(f32::MAX as f64).into()),
+            ("f64", "MIN") => Some(self.context.f64_type().const_float(f64::MIN).into()),
+            ("f64", "MAX") => Some(self.context.f64_type().const_float(f64::MAX).into()),
+            ("f128", "MIN") => Some(
+                unsafe {
+                    self.context
+                        .f128_type()
+                        .const_float_from_string("-1.18973149535723176508575932662800702e4932")
+                }
+                .into(),
+            ),
+            ("f128", "MAX") => Some(
+                unsafe {
+                    self.context
+                        .f128_type()
+                        .const_float_from_string("1.18973149535723176508575932662800702e4932")
+                }
+                .into(),
+            ),
+            _ => None,
+        }
     }
 
     pub(super) fn emit_expr_as(
@@ -715,11 +832,34 @@ impl<'ctx> Codegen<'ctx> {
                 .i64_type()
                 .const_int(*value as u64, true)
                 .into()),
+            (Expr::IntLit(value), Type::I128) => Ok(self
+                .context
+                .i128_type()
+                .const_int(*value as u64, true)
+                .into()),
+            (Expr::IntLit(value), Type::U32) => Ok(self
+                .context
+                .i32_type()
+                .const_int(*value as u64, false)
+                .into()),
+            (Expr::IntLit(value), Type::U64) => Ok(self
+                .context
+                .i64_type()
+                .const_int(*value as u64, false)
+                .into()),
+            (Expr::IntLit(value), Type::U128) => Ok(self
+                .context
+                .i128_type()
+                .const_int(*value as u64, false)
+                .into()),
             (Expr::FloatLit(value), Type::F32) => {
                 Ok(self.context.f32_type().const_float(*value).into())
             }
             (Expr::FloatLit(value), Type::F64) => {
                 Ok(self.context.f64_type().const_float(*value).into())
+            }
+            (Expr::FloatLit(value), Type::F128) => {
+                Ok(self.context.f128_type().const_float(*value).into())
             }
             (_, Type::Ref(inner) | Type::MutRef(inner)) => self.emit_expr_as(expr, inner),
             (_, Type::Optional(_))
@@ -765,24 +905,42 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         expected: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        self.coerce_value_with_source(&Expr::Null, value, None, expected)
+    }
+
+    pub(super) fn coerce_value_with_source(
+        &self,
+        _expr: &Expr,
+        value: BasicValueEnum<'ctx>,
+        source: Option<&Type>,
+        expected: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let source_unsigned = source.is_some_and(is_unsigned_int_type);
+        let target_unsigned = is_unsigned_int_type(expected);
         match expected {
-            Type::I32 | Type::I64 if value.is_int_value() => {
+            ty if is_integer_type(ty) && value.is_int_value() => {
                 let value = value.into_int_value();
-                let target = match expected {
-                    Type::I32 => self.context.i32_type(),
-                    Type::I64 => self.context.i64_type(),
-                    _ => unreachable!(),
-                };
+                let target = self.llvm_type(ty).into_int_type();
                 let source_bits = value.get_type().get_bit_width();
                 let target_bits = target.get_bit_width();
                 if source_bits < target_bits {
-                    Ok(self
-                        .builder
-                        .build_int_s_extend(value, target, "int_extend")
-                        .unwrap()
-                        .into())
+                    if source_unsigned {
+                        Ok(self
+                            .builder
+                            .build_int_z_extend(value, target, "int_zextend")
+                            .unwrap()
+                            .into())
+                    } else {
+                        Ok(self
+                            .builder
+                            .build_int_s_extend(value, target, "int_sextend")
+                            .unwrap()
+                            .into())
+                    }
                 } else if source_bits > target_bits {
-                    self.emit_narrowing_range_check(value, source_bits, target_bits);
+                    if source_bits <= 64 {
+                        self.emit_narrowing_range_check(value, source_bits, target_bits);
+                    }
                     Ok(self
                         .builder
                         .build_int_truncate(value, target, "int_truncate")
@@ -792,16 +950,12 @@ impl<'ctx> Codegen<'ctx> {
                     Ok(value.into())
                 }
             }
-            Type::F32 | Type::F64 if value.is_float_value() => {
+            ty if is_float_type(ty) && value.is_float_value() => {
                 let value = value.into_float_value();
-                let target = match expected {
-                    Type::F32 => self.context.f32_type(),
-                    Type::F64 => self.context.f64_type(),
-                    _ => unreachable!(),
-                };
+                let target = self.llvm_type(ty).into_float_type();
                 if value.get_type() == target {
                     Ok(value.into())
-                } else if target == self.context.f64_type() {
+                } else if target.get_bit_width() > value.get_type().get_bit_width() {
                     Ok(self
                         .builder
                         .build_float_ext(value, target, "float_extend")
@@ -815,31 +969,39 @@ impl<'ctx> Codegen<'ctx> {
                         .into())
                 }
             }
-            Type::F32 | Type::F64 if value.is_int_value() => {
+            ty if is_float_type(ty) && value.is_int_value() => {
                 let int_val = value.into_int_value();
-                let target = match expected {
-                    Type::F32 => self.context.f32_type(),
-                    Type::F64 => self.context.f64_type(),
-                    _ => unreachable!(),
-                };
-                Ok(self
-                    .builder
-                    .build_signed_int_to_float(int_val, target, "int_to_float")
-                    .unwrap()
-                    .into())
+                let target = self.llvm_type(ty).into_float_type();
+                if source_unsigned {
+                    Ok(self
+                        .builder
+                        .build_unsigned_int_to_float(int_val, target, "uint_to_float")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_signed_int_to_float(int_val, target, "int_to_float")
+                        .unwrap()
+                        .into())
+                }
             }
-            Type::I32 | Type::I64 if value.is_float_value() => {
+            ty if is_integer_type(ty) && value.is_float_value() => {
                 let float_val = value.into_float_value();
-                let target = match expected {
-                    Type::I32 => self.context.i32_type(),
-                    Type::I64 => self.context.i64_type(),
-                    _ => unreachable!(),
-                };
-                Ok(self
-                    .builder
-                    .build_float_to_signed_int(float_val, target, "float_to_int")
-                    .unwrap()
-                    .into())
+                let target = self.llvm_type(ty).into_int_type();
+                if target_unsigned {
+                    Ok(self
+                        .builder
+                        .build_float_to_unsigned_int(float_val, target, "float_to_uint")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_to_signed_int(float_val, target, "float_to_int")
+                        .unwrap()
+                        .into())
+                }
             }
             Type::Optional(inner) | Type::Ref(inner) | Type::MutRef(inner) => {
                 self.coerce_value(value, inner)
@@ -869,6 +1031,12 @@ impl<'ctx> Codegen<'ctx> {
                             value = self
                                 .builder
                                 .build_float_ext(float, self.context.f64_type(), "template_float")
+                                .unwrap()
+                                .into();
+                        } else if float.get_type() != self.context.f64_type() {
+                            value = self
+                                .builder
+                                .build_float_trunc(float, self.context.f64_type(), "template_float")
                                 .unwrap()
                                 .into();
                         }
@@ -1379,6 +1547,12 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_expr(right)?
         };
 
+        // Determine if unsigned for integer operations
+        let is_unsigned = hint
+            .as_ref()
+            .map(|t| is_unsigned_int_type(t))
+            .unwrap_or(false);
+
         match op {
             BinOp::Add => {
                 if lv.is_pointer_value() && rv.is_pointer_value() {
@@ -1389,7 +1563,9 @@ impl<'ctx> Codegen<'ctx> {
                     let a = lv.into_int_value();
                     let b = rv.into_int_value();
                     let r = self.builder.build_int_add(a, b, "add").unwrap();
-                    self.emit_signed_overflow_check(a, b, r, true, "+");
+                    if !is_unsigned {
+                        self.emit_signed_overflow_check(a, b, r, true, "+");
+                    }
                     Ok(r.into())
                 } else if lv.is_float_value() && rv.is_float_value() {
                     Ok(self
@@ -1406,7 +1582,9 @@ impl<'ctx> Codegen<'ctx> {
                     let a = lv.into_int_value();
                     let b = rv.into_int_value();
                     let r = self.builder.build_int_sub(a, b, "sub").unwrap();
-                    self.emit_signed_overflow_check(a, b, r, false, "-");
+                    if !is_unsigned {
+                        self.emit_signed_overflow_check(a, b, r, false, "-");
+                    }
                     Ok(r.into())
                 } else {
                     Ok(self
@@ -1436,11 +1614,19 @@ impl<'ctx> Codegen<'ctx> {
                     let divisor = rv.into_int_value();
                     let message = format!("rsts runtime error: integer division by zero");
                     self.emit_zero_check(divisor, &message);
-                    Ok(self
-                        .builder
-                        .build_int_signed_div(lv.into_int_value(), divisor, "div")
-                        .unwrap()
-                        .into())
+                    if is_unsigned {
+                        Ok(self
+                            .builder
+                            .build_int_unsigned_div(lv.into_int_value(), divisor, "udiv")
+                            .unwrap()
+                            .into())
+                    } else {
+                        Ok(self
+                            .builder
+                            .build_int_signed_div(lv.into_int_value(), divisor, "div")
+                            .unwrap()
+                            .into())
+                    }
                 } else {
                     Ok(self
                         .builder
@@ -1459,11 +1645,19 @@ impl<'ctx> Codegen<'ctx> {
                     let divisor = rv.into_int_value();
                     let message = format!("rsts runtime error: integer remainder by zero");
                     self.emit_zero_check(divisor, &message);
-                    Ok(self
-                        .builder
-                        .build_int_signed_rem(lv.into_int_value(), divisor, "remainder")
-                        .unwrap()
-                        .into())
+                    if is_unsigned {
+                        Ok(self
+                            .builder
+                            .build_int_unsigned_rem(lv.into_int_value(), divisor, "uremainder")
+                            .unwrap()
+                            .into())
+                    } else {
+                        Ok(self
+                            .builder
+                            .build_int_signed_rem(lv.into_int_value(), divisor, "remainder")
+                            .unwrap()
+                            .into())
+                    }
                 } else if lv.is_float_value() && rv.is_float_value() {
                     if lv.into_float_value().get_type() != rv.into_float_value().get_type() {
                         return Err(
@@ -1629,34 +1823,38 @@ impl<'ctx> Codegen<'ctx> {
                         .into())
                 }
             }
-            BinOp::Gt => self.emit_comparison(
-                lv,
-                rv,
-                IntPredicate::SGT,
-                inkwell::FloatPredicate::OGT,
-                "gt",
-            ),
-            BinOp::Lt => self.emit_comparison(
-                lv,
-                rv,
-                IntPredicate::SLT,
-                inkwell::FloatPredicate::OLT,
-                "lt",
-            ),
-            BinOp::Gte => self.emit_comparison(
-                lv,
-                rv,
-                IntPredicate::SGE,
-                inkwell::FloatPredicate::OGE,
-                "gte",
-            ),
-            BinOp::Lte => self.emit_comparison(
-                lv,
-                rv,
-                IntPredicate::SLE,
-                inkwell::FloatPredicate::OLE,
-                "lte",
-            ),
+            BinOp::Gt => {
+                let (int_pred, float_pred) = if is_unsigned {
+                    (IntPredicate::UGT, inkwell::FloatPredicate::OGT)
+                } else {
+                    (IntPredicate::SGT, inkwell::FloatPredicate::OGT)
+                };
+                self.emit_comparison(lv, rv, int_pred, float_pred, "gt")
+            }
+            BinOp::Lt => {
+                let (int_pred, float_pred) = if is_unsigned {
+                    (IntPredicate::ULT, inkwell::FloatPredicate::OLT)
+                } else {
+                    (IntPredicate::SLT, inkwell::FloatPredicate::OLT)
+                };
+                self.emit_comparison(lv, rv, int_pred, float_pred, "lt")
+            }
+            BinOp::Gte => {
+                let (int_pred, float_pred) = if is_unsigned {
+                    (IntPredicate::UGE, inkwell::FloatPredicate::OGE)
+                } else {
+                    (IntPredicate::SGE, inkwell::FloatPredicate::OGE)
+                };
+                self.emit_comparison(lv, rv, int_pred, float_pred, "gte")
+            }
+            BinOp::Lte => {
+                let (int_pred, float_pred) = if is_unsigned {
+                    (IntPredicate::ULE, inkwell::FloatPredicate::OLE)
+                } else {
+                    (IntPredicate::SLE, inkwell::FloatPredicate::OLE)
+                };
+                self.emit_comparison(lv, rv, int_pred, float_pred, "lte")
+            }
             BinOp::BitAnd => {
                 if lv.is_int_value() && rv.is_int_value() {
                     Ok(self
@@ -1703,9 +1901,16 @@ impl<'ctx> Codegen<'ctx> {
             }
             BinOp::Shr => {
                 if lv.is_int_value() && rv.is_int_value() {
+                    // Signed → arithmetic shift, unsigned → logical shift
+                    let arithmetic = !is_unsigned;
                     Ok(self
                         .builder
-                        .build_right_shift(lv.into_int_value(), rv.into_int_value(), true, "shr")
+                        .build_right_shift(
+                            lv.into_int_value(),
+                            rv.into_int_value(),
+                            arithmetic,
+                            "shr",
+                        )
                         .unwrap()
                         .into())
                 } else {
@@ -1909,6 +2114,11 @@ impl<'ctx> Codegen<'ctx> {
                 .infer_array_literal_type(values)
                 .map(|element| Type::Array(Box::new(element))),
             Expr::FieldAccess { object, field } => {
+                if let Expr::Ident(type_name) = object.as_ref() {
+                    if let Some(ty) = numeric_constant_type(type_name, field) {
+                        return Some(ty);
+                    }
+                }
                 let object_type = self.expr_type_hint(object)?;
                 if matches!(transparent_codegen_type(&object_type), Type::Array(_))
                     && matches!(field.as_str(), "length" | "capacity")

@@ -177,8 +177,13 @@ impl Parser {
         match self.advance() {
             Some(Token::TyI32) => Ok(Type::I32),
             Some(Token::TyI64) => Ok(Type::I64),
+            Some(Token::TyI128) => Ok(Type::I128),
+            Some(Token::TyU32) => Ok(Type::U32),
+            Some(Token::TyU64) => Ok(Type::U64),
+            Some(Token::TyU128) => Ok(Type::U128),
             Some(Token::TyF32) => Ok(Type::F32),
             Some(Token::TyF64) => Ok(Type::F64),
+            Some(Token::TyF128) => Ok(Type::F128),
             Some(Token::TyBool) => Ok(Type::Bool),
             Some(Token::TyString) => Ok(Type::Str),
             Some(Token::TyVoid) => Ok(Type::Void),
@@ -1271,6 +1276,31 @@ impl Parser {
                     });
                 }
                 self.parse_expr_from_ident(name)
+            }
+            Some(
+                Token::TyI32
+                | Token::TyI64
+                | Token::TyI128
+                | Token::TyU32
+                | Token::TyU64
+                | Token::TyU128
+                | Token::TyF32
+                | Token::TyF64
+                | Token::TyF128,
+            ) => {
+                let name = match self.advance() {
+                    Some(Token::TyI32) => "i32",
+                    Some(Token::TyI64) => "i64",
+                    Some(Token::TyI128) => "i128",
+                    Some(Token::TyU32) => "u32",
+                    Some(Token::TyU64) => "u64",
+                    Some(Token::TyU128) => "u128",
+                    Some(Token::TyF32) => "f32",
+                    Some(Token::TyF64) => "f64",
+                    Some(Token::TyF128) => "f128",
+                    _ => unreachable!(),
+                };
+                self.parse_expr_from_ident(name.to_string())
             }
 
             Some(Token::If) => {

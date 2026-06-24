@@ -22,16 +22,24 @@ impl<'ctx> Codegen<'ctx> {
                     _ => ty.clone(),
                 };
                 let ty = self.resolve_type(&effective_ty);
-                let llvm_ty = self.llvm_type(&ty);
-                let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
-                let val = self.emit_expr_as(value, &ty)?;
-                self.builder.build_store(alloca, val).unwrap();
-                if matches!(transparent_codegen_type(&ty), Type::Union(_)) {
-                    if let Some(concrete) = self.expr_type_hint(value) {
-                        self.store_concrete_type(name, concrete);
-                    }
+                if let Type::Union(variants) = transparent_codegen_type(&ty).clone() {
+                    let union_ty = self.union_llvm_type();
+                    let alloca = self.builder.build_alloca(union_ty, name).unwrap();
+                    let concrete = self
+                        .expr_type_hint(value)
+                        .unwrap_or_else(|| variants[0].clone());
+                    let tag = Self::union_variant_index(&variants, &concrete);
+                    let val = self.emit_expr_as(value, &concrete)?;
+                    self.store_union_variant(alloca, tag, val)?;
+                    self.store_concrete_type(name, concrete);
+                    self.store_var(name, alloca, ty);
+                } else {
+                    let llvm_ty = self.llvm_type(&ty);
+                    let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
+                    let val = self.emit_expr_as(value, &ty)?;
+                    self.builder.build_store(alloca, val).unwrap();
+                    self.store_var(name, alloca, ty);
                 }
-                self.store_var(name, alloca, ty);
                 Ok(())
             }
 
@@ -45,6 +53,23 @@ impl<'ctx> Codegen<'ctx> {
                 let (ptr, target_ty) = self
                     .load_var(name)
                     .ok_or_else(|| format!("internal: variable `{name}` not found in codegen"))?;
+                let resolved_target = transparent_codegen_type(&target_ty).clone();
+                if let Type::Union(variants) = &resolved_target {
+                    if !matches!(op, AssignOp::Assign) {
+                        return Err(
+                            "error: compound assignment is not supported for union types"
+                                .to_string(),
+                        );
+                    }
+                    let concrete = self
+                        .expr_type_hint(value)
+                        .unwrap_or_else(|| variants[0].clone());
+                    let tag = Self::union_variant_index(variants, &concrete);
+                    let val = self.emit_expr_as(value, &concrete)?;
+                    self.store_union_variant(ptr, tag, val)?;
+                    self.store_concrete_type(name, concrete);
+                    return Ok(());
+                }
                 let val = match op {
                     AssignOp::Assign => self.emit_expr_as(value, &target_ty)?,
                     AssignOp::AddAssign => {
@@ -731,6 +756,11 @@ impl<'ctx> Codegen<'ctx> {
         let else_bb = self.context.append_basic_block(fn_val, "else");
         let merge_bb = self.context.append_basic_block(fn_val, "merge");
 
+        // Detect `typeof x === "type"` narrowing
+        let typeof_narrow_name: Option<(String, Type)> = Self::detect_typeof_narrowing(cond);
+        let narrow_var = typeof_narrow_name.as_ref().map(|(n, _)| n.clone());
+        let narrow_type = typeof_narrow_name.as_ref().map(|(_, t)| t.clone());
+
         self.builder
             .build_conditional_branch(cond_val, then_bb, else_bb)
             .unwrap();
@@ -738,6 +768,13 @@ impl<'ctx> Codegen<'ctx> {
         // then
         self.builder.position_at_end(then_bb);
         self.push_scope();
+        if let Some(ref nv) = narrow_var {
+            if let Some(ref nt) = narrow_type {
+                if self.load_var(nv).is_some() {
+                    self.store_concrete_type(nv, nt.clone());
+                }
+            }
+        }
         for stmt in then_block {
             self.emit_stmt(stmt, fn_val)?;
         }
@@ -755,6 +792,26 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(else_bb);
         if let Some(else_stmts) = else_block {
             self.push_scope();
+            // For binary unions, narrow to the OTHER variant in the else branch
+            if let Some(ref nv) = narrow_var {
+                if let Some(ref nt) = narrow_type {
+                    if let Some((_, declared_ty)) = self.load_var(nv) {
+                        if let Type::Union(variants) =
+                            transparent_codegen_type(&declared_ty).clone()
+                        {
+                            if variants.len() == 2 {
+                                // Find the other variant
+                                let other = if variants[0] == *nt {
+                                    variants[1].clone()
+                                } else {
+                                    variants[0].clone()
+                                };
+                                self.store_concrete_type(nv, other);
+                            }
+                        }
+                    }
+                }
+            }
             for stmt in else_stmts {
                 self.emit_stmt(stmt, fn_val)?;
             }
@@ -771,6 +828,44 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(merge_bb);
         Ok(())
+    }
+
+    /// Detect `typeof var === "typename"` and return `(var_name, narrowed_type)`.
+    fn detect_typeof_narrowing(cond: &Expr) -> Option<(String, Type)> {
+        let Expr::BinOp {
+            op, left, right, ..
+        } = cond
+        else {
+            return None;
+        };
+        let (typeof_expr, type_name) = match (left.as_ref(), right.as_ref()) {
+            (Expr::Typeof(inner), Expr::StrLit(name)) => (inner, name.clone()),
+            (Expr::StrLit(name), Expr::Typeof(inner)) => (inner, name.clone()),
+            _ => return None,
+        };
+        let var_name = match typeof_expr.as_ref() {
+            Expr::Ident(name) => name.clone(),
+            _ => return None,
+        };
+        match op {
+            BinOp::Eq => {
+                let narrowed = match type_name.as_str() {
+                    "string" => Type::Str,
+                    "number" => Type::F64,
+                    "boolean" | "bool" => Type::Bool,
+                    "i32" => Type::I32,
+                    "i64" => Type::I64,
+                    "f32" => Type::F32,
+                    "f64" => Type::F64,
+                    "void" => Type::Void,
+                    "unknown" => Type::Unknown,
+                    "never" => Type::Never,
+                    _ => return None,
+                };
+                Some((var_name, narrowed))
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn emit_if_expr(

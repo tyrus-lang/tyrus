@@ -26,6 +26,41 @@ fn emits_context_typed_numeric_literals() {
 }
 
 #[test]
+fn emits_full_numeric_type_set_constants_and_conversions() {
+    let source = r#"
+        const main = (): void => {
+            const signed: i128 = i128.MAX;
+            const unsigned: u128 = u128.MAX;
+            const smallUnsigned: u32 = 42;
+            const unsignedSum: u64 = (smallUnsigned as u64) + 1;
+            const wideFloat: f128 = unsignedSum as f128;
+            const narrowed: u32 = wideFloat as u32;
+            const signedNarrow: i64 = signed as i64;
+            console.log(signed);
+            console.log(unsigned);
+            console.log(narrowed);
+            console.log(signedNarrow);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-full-numeric-{}", std::process::id()));
+    compile(&program, "full_numeric", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("i128"));
+    assert!(ir.contains("uitofp"));
+    assert!(ir.contains("fptoui"));
+    assert!(ir.contains("add i64"));
+    assert!(ir.contains("__rsts_print_i128"));
+    assert!(ir.contains("__rsts_print_u128"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_transparent_primitive_borrows() {
     let source = r#"
         const increment = (value: &i32): i32 => value + 1;
@@ -831,5 +866,65 @@ fn emits_typeof_as_string_constant() {
     compile(&program, "typeof_example", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
     assert!(ir.contains("number"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_tagged_union_struct_type() {
+    let source = r#"
+        const main = (): void => {
+            const val: string | i32 = 42;
+            console.log(val);
+        };
+    "#;
+    let tokens: Vec<Token> = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-union-struct-{}", std::process::id()));
+    compile(&program, "union_example", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(ir.contains("{ i8, [8 x i8] }"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_runtime_typeof_on_union_var() {
+    let source = r#"
+        const main = (): void => {
+            const val: string | i32 = 42;
+            const t: string = typeof val;
+            console.log(t);
+        };
+    "#;
+    let tokens: Vec<Token> = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-union-typeof-{}", std::process::id()));
+    compile(&program, "union_typeof", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    // Since typeof val has a known concrete type (i32), it should
+    // resolve at compile time to the global constant "number".
+    assert!(ir.contains(r#"c"number\00""#));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_runtime_narrowing_with_typeof() {
+    let source = r#"
+        const main = (): void => {
+            const val: string | i32 = "hello";
+            if (typeof val === "string") {
+                console.log("str", val);
+            } else if (typeof val === "number") {
+                console.log("num", val);
+            }
+        };
+    "#;
+    let tokens: Vec<Token> = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-union-narrow-{}", std::process::id()));
+    compile(&program, "union_narrow", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(ir.contains("call i32 @strcmp"));
+    assert!(ir.contains("then:"));
+    assert!(ir.contains("merge:"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }

@@ -113,11 +113,26 @@ pub enum Token {
     #[token("i64")]
     TyI64,
 
+    #[token("i128")]
+    TyI128,
+
+    #[token("u32")]
+    TyU32,
+
+    #[token("u64")]
+    TyU64,
+
+    #[token("u128")]
+    TyU128,
+
     #[token("f32")]
     TyF32,
 
     #[token("f64")]
     TyF64,
+
+    #[token("f128")]
+    TyF128,
 
     #[token("bool")]
     TyBool,

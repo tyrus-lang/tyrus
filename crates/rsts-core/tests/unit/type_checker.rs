@@ -99,6 +99,20 @@ fn rejects_for_of_over_non_array() {
 }
 
 #[test]
+fn accepts_full_numeric_type_set_constants_and_explicit_conversions() {
+    let source = r#"
+        const signed: i128 = i128.MAX;
+        const unsigned: u128 = u128.MAX;
+        const unsignedMin: u64 = u64.MIN;
+        const floatMax: f128 = f128.MAX;
+        const promoted: f128 = unsigned as f128;
+        const narrowed: u32 = promoted as u32;
+        const signedAgain: i64 = narrowed as i64;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn accepts_optional_object_properties_and_immutable_updates() {
     let source = r#"
         interface User {

@@ -5,8 +5,13 @@ pub enum Type {
     Infer,
     I32,
     I64,
+    I128,
+    U32,
+    U64,
+    U128,
     F32,
     F64,
+    F128,
     Bool,
     Str,
     Void,
@@ -56,8 +61,13 @@ impl std::fmt::Display for Type {
             Type::Infer => write!(f, "<inferred>"),
             Type::I32 => write!(f, "i32"),
             Type::I64 => write!(f, "i64"),
+            Type::I128 => write!(f, "i128"),
+            Type::U32 => write!(f, "u32"),
+            Type::U64 => write!(f, "u64"),
+            Type::U128 => write!(f, "u128"),
             Type::F32 => write!(f, "f32"),
             Type::F64 => write!(f, "f64"),
+            Type::F128 => write!(f, "f128"),
             Type::Bool => write!(f, "bool"),
             Type::Str => write!(f, "string"),
             Type::Void => write!(f, "void"),
@@ -164,8 +174,13 @@ impl Type {
             self,
             Type::I32
                 | Type::I64
+                | Type::I128
+                | Type::U32
+                | Type::U64
+                | Type::U128
                 | Type::F32
                 | Type::F64
+                | Type::F128
                 | Type::Bool
                 | Type::Function { .. }
                 | Type::Never

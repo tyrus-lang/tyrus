@@ -518,13 +518,31 @@ directly to `rsts lsp` without duplicating language semantics.
 |------|-------------|-------|
 | `i32` | 32-bit signed integer | ✅ |
 | `i64` | 64-bit signed integer | ✅ |
+| `i128` | 128-bit signed integer | ✅ |
+| `u32` | 32-bit unsigned integer | ✅ |
+| `u64` | 64-bit unsigned integer | ✅ |
+| `u128` | 128-bit unsigned integer | ✅ |
 | `f32` | 32-bit float | ✅ |
 | `f64` | 64-bit float | ✅ |
+| `f128` | 128-bit float | ✅ |
 | `bool` | boolean (`true` / `false`) | ✅ |
 | `string` | UTF-8 string | ❌ (moved) |
 | `unknown` | top type — accepts all values, requires narrowing to use | — |
 | `never` | bottom type — no value can inhabit this type | ✅ |
 | `void` | no value (function return) | — |
+
+Numeric types expose `MIN` and `MAX` constants through type-name property
+syntax:
+
+```typescript
+const lower: i64 = i64.MIN;
+const upper: u128 = u128.MAX;
+const largestFloat: f128 = f128.MAX;
+```
+
+Integer operations on unsigned types use LLVM wrapping semantics. Signed debug
+builds keep the existing runtime overflow checks for checked operations, while
+release builds emit the native LLVM arithmetic directly.
 
 ### Literal types
 
@@ -1209,13 +1227,14 @@ builds may validate the conversion.
 const value: i32 = 42;
 const converted: f64 = value as f64;
 
-const truncated: i8 = 256 as i8;
-const promoted: i64 = truncated as i64;
+const truncated: u32 = 256 as u32;
+const promoted: i128 = truncated as i128;
 ```
 
-Numeric conversions follow LLVM truncation and extension rules. Non-primitive
-assertions (object types, arrays) pass through as identity. This is equivalent
-to TypeScript's `value as Type` syntax.
+Numeric conversions between `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`,
+`f64`, and `f128` follow LLVM truncation, extension, signedness, and float/int
+conversion rules. Non-primitive assertions (object types, arrays) pass through
+as identity. This is equivalent to TypeScript's `value as Type` syntax.
 
 ### `typeof` Operator
 

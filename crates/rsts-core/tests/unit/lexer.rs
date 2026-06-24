@@ -43,6 +43,27 @@ fn tokenizes_array_delimiters() {
 }
 
 #[test]
+fn tokenizes_full_numeric_type_set() {
+    let tokens = Token::lexer("i32 i64 i128 u32 u64 u128 f32 f64 f128")
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Token::TyI32,
+            Token::TyI64,
+            Token::TyI128,
+            Token::TyU32,
+            Token::TyU64,
+            Token::TyU128,
+            Token::TyF32,
+            Token::TyF64,
+            Token::TyF128,
+        ]
+    );
+}
+
+#[test]
 fn decodes_escaped_delimiters_and_control_characters() {
     let source = r#""She said \"hello\"\n" 'It\'s rsts\t!'"#;
     let tokens = Token::lexer(source).collect::<Result<Vec<_>, _>>().unwrap();

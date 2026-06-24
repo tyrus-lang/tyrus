@@ -96,7 +96,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] `Array.isArray` e métodos essenciais ainda ausentes, com matriz de compatibilidade documentada
 - [ ] Objetos com propriedades opcionais, readonly, atualização imutável e verificação de excesso de propriedades
 - [ ] Definir os equivalentes seguros de `unknown`, `never` e `undefined`, sem introduzir `any` implicitamente
-- [ ] Conjunto completo de tipos numéricos: `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, `f128`, com suporte a constantes mín/máx, wrapping semântico e conversões explícitas entre todos os pares
+- [x] Conjunto completo de tipos numéricos: `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, `f128`, com suporte a constantes mín/máx, wrapping semântico e conversões explícitas entre todos os pares
 - [ ] Comentários de documentação `/** ... */` integrados a hover, completion e futura geração automática de documentação
 
 ## Próximos fundamentos da linguagem
@@ -323,7 +323,7 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 10. ~~**Type assertions (`as`)** — `value as Type` para narrowing explícito, com validação em debug.~~ ✅
 11. ~~**Operador `typeof`** — narrowing em runtime (`typeof x === "string"`) e type query (`type T = typeof expr`).~~ ✅  
     - *Limitação conhecida:* o narrowing vale apenas no type checker; o codegen ainda não aplica narrowing de tipos em escopos de `if`/`else`, portanto `console.log(x)` dentro de um branch narrowed ainda vê o tipo união original.
-12. **Conjunto completo de tipos numéricos** — `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, `f128`, constantes mín/máx, wrapping semântico e conversões explícitas entre todos os pares.
+12. ~~**Conjunto completo de tipos numéricos** — `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, `f128`, constantes mín/máx, wrapping semântico e conversões explícitas entre todos os pares.~~ ✅
 13. **`as const`** — literais profundamente imutáveis com tipo widening controlado.
 14. **Comentários de documentação `/** ... */`** — integrados a hover, completion e futura geração de docs.
 15. **Conversões e literais numéricos** — hex `0xFF`, bin `0b101`, oct `0o77`, notação científica, separadores `_`, regras de truncamento e overflow.

@@ -1064,7 +1064,7 @@ impl<'ctx> Codegen<'ctx> {
         right: BasicValueEnum<'ctx>,
     ) -> Result<IntValue<'ctx>, String> {
         let greater = match element_type {
-            Type::I32 | Type::I64 | Type::Bool => self
+            Type::I32 | Type::I64 | Type::I128 | Type::Bool => self
                 .builder
                 .build_int_compare(
                     IntPredicate::SGT,
@@ -1073,7 +1073,16 @@ impl<'ctx> Codegen<'ctx> {
                     "sort_greater",
                 )
                 .unwrap(),
-            Type::F32 | Type::F64 => self
+            Type::U32 | Type::U64 | Type::U128 => self
+                .builder
+                .build_int_compare(
+                    IntPredicate::UGT,
+                    left.into_int_value(),
+                    right.into_int_value(),
+                    "sort_greater",
+                )
+                .unwrap(),
+            Type::F32 | Type::F64 | Type::F128 => self
                 .builder
                 .build_float_compare(
                     inkwell::FloatPredicate::OGT,

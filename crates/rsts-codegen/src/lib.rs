@@ -9,7 +9,9 @@ use inkwell::context::Context;
 use inkwell::intrinsics::Intrinsic;
 use inkwell::module::Module;
 use inkwell::targets::TargetMachine;
-use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType};
+use inkwell::types::{
+    BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType, PointerType, StructType,
+};
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue,
 };
@@ -30,8 +32,9 @@ mod statements;
 mod strings;
 
 use helpers::{
-    closure_captures, field_storage_type, infer_codegen_generics, is_functional_array_method,
-    mangle_type, substitute_type, transparent_codegen_type,
+    closure_captures, field_storage_type, infer_codegen_generics, is_float_type,
+    is_functional_array_method, is_integer_type, is_unsigned_int_type, mangle_type,
+    numeric_constant_type, substitute_type, transparent_codegen_type,
 };
 
 pub struct Codegen<'ctx> {

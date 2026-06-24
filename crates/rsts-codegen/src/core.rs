@@ -171,6 +171,208 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    // ── Tagged union helpers ──────────────────────────────────────────────────
+
+    /// Maximum byte size for any union variant payload.
+    const UNION_PAYLOAD_SIZE: u32 = 8;
+
+    /// Create the LLVM struct type for a tagged union: `{ i8 (tag), [N x i8] (payload) }`.
+    pub(super) fn union_llvm_type(&self) -> StructType<'ctx> {
+        self.context.struct_type(
+            &[
+                self.context.i8_type().into(),
+                self.context
+                    .i8_type()
+                    .array_type(Self::UNION_PAYLOAD_SIZE)
+                    .into(),
+            ],
+            false,
+        )
+    }
+
+    /// Compute the variant tag index for a concrete type inside a union.
+    pub(super) fn union_variant_index(variants: &[Type], variant: &Type) -> u8 {
+        variants.iter().position(|v| v == variant).unwrap_or(0) as u8
+    }
+
+    /// Store a variant value into a tagged union at the given pointer.
+    pub(super) fn store_union_variant(
+        &self,
+        union_ptr: PointerValue<'ctx>,
+        variant_index: u8,
+        value: BasicValueEnum<'ctx>,
+    ) -> Result<(), String> {
+        let union_ty = self.union_llvm_type();
+
+        // Store tag byte
+        let tag_ptr = self
+            .builder
+            .build_struct_gep(union_ty, union_ptr, 0, "union.tag")
+            .map_err(|e| format!("union tag gep: {e}"))?;
+        self.builder
+            .build_store(
+                tag_ptr,
+                self.context
+                    .i8_type()
+                    .const_int(variant_index as u64, false),
+            )
+            .map_err(|e| format!("union tag store: {e}"))?;
+
+        // Store payload: GEP to byte array, pointer-cast to variant type, then store
+        let payload_ptr = self
+            .builder
+            .build_struct_gep(union_ty, union_ptr, 1, "union.payload")
+            .map_err(|e| format!("union payload gep: {e}"))?;
+
+        let value_llvm_ty = value.get_type();
+        let value_ptr_ty = basic_type_to_ptr_type(value_llvm_ty);
+        let cast_payload = self
+            .builder
+            .build_pointer_cast(payload_ptr, value_ptr_ty, "union.payload.cast")
+            .map_err(|e| format!("union payload cast: {e}"))?;
+        self.builder
+            .build_store(cast_payload, value)
+            .map_err(|e| format!("union payload store: {e}"))?;
+
+        Ok(())
+    }
+
+    /// Extract the payload of a tagged union as the given variant type.
+    pub(super) fn load_union_payload(
+        &self,
+        union_ptr: PointerValue<'ctx>,
+        variant_ty: &Type,
+        name: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let union_ty = self.union_llvm_type();
+        let variant_llvm_ty = self.llvm_type(variant_ty);
+
+        let payload_ptr = self
+            .builder
+            .build_struct_gep(union_ty, union_ptr, 1, "union.payload")
+            .map_err(|e| format!("union payload gep: {e}"))?;
+
+        let value_ptr_ty = basic_type_to_ptr_type(variant_llvm_ty);
+        let cast_payload = self
+            .builder
+            .build_pointer_cast(payload_ptr, value_ptr_ty, "union.payload.cast")
+            .map_err(|e| format!("union payload cast: {e}"))?;
+
+        self.builder
+            .build_load(variant_llvm_ty, cast_payload, name)
+            .map_err(|e| format!("union payload load: {e}"))
+    }
+
+    /// Load only the tag byte from a tagged union.
+    pub(super) fn load_union_tag(
+        &self,
+        union_ptr: PointerValue<'ctx>,
+    ) -> Result<IntValue<'ctx>, String> {
+        let union_ty = self.union_llvm_type();
+        let tag_ptr = self
+            .builder
+            .build_struct_gep(union_ty, union_ptr, 0, "union.tag")
+            .map_err(|e| format!("union tag gep: {e}"))?;
+        self.builder
+            .build_load(self.context.i8_type(), tag_ptr, "union.tag.value")
+            .map(|v| v.into_int_value())
+            .map_err(|e| format!("union tag load: {e}"))
+    }
+
+    /// Map a variant index to its type string for `typeof`.
+    pub(super) fn type_string_for_variant(variant: &Type) -> &'static str {
+        match transparent_codegen_type(variant) {
+            Type::Str => "string",
+            Type::Bool => "boolean",
+            Type::I32 | Type::I64 | Type::I128 | Type::U32 | Type::U64 | Type::U128 => "number",
+            Type::F32 | Type::F64 | Type::F128 => "number",
+            Type::Void => "void",
+            Type::Unknown => "unknown",
+            Type::Never => "never",
+            Type::Optional(_) => "object",
+            Type::Array(_) => "object",
+            Type::Object(_) => "object",
+            Type::Function { .. } | Type::GenericFunction { .. } => "function",
+            _ => "unknown",
+        }
+    }
+
+    /// Emit a runtime switch on the union tag to return the type string.
+    pub(super) fn emit_union_typeof(
+        &self,
+        union_ptr: PointerValue<'ctx>,
+        variants: &[Type],
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let tag = self.load_union_tag(union_ptr)?;
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i8_ty = self.context.i8_type();
+
+        // Alloca to hold the result string pointer
+        let result_alloca = self.builder.build_alloca(ptr_ty, "typeof.result").unwrap();
+        let unknown_str = self
+            .builder
+            .build_global_string_ptr("unknown", "typeof.default")
+            .unwrap();
+        self.builder
+            .build_store(result_alloca, unknown_str.as_pointer_value())
+            .unwrap();
+
+        let merge_bb = self.context.append_basic_block(fn_val, "typeof.merge");
+        let mut cmp_prev = self.context.append_basic_block(fn_val, "typeof.cmp.0");
+        self.builder.build_unconditional_branch(cmp_prev).unwrap();
+
+        for i in 0..variants.len() {
+            let store_bb = self
+                .context
+                .append_basic_block(fn_val, &format!("typeof.set.{}", i));
+
+            let cmp_next = if i < variants.len() - 1 {
+                self.context
+                    .append_basic_block(fn_val, &format!("typeof.cmp.{}", i + 1))
+            } else {
+                merge_bb // last: miss → merge (uses default "unknown")
+            };
+
+            // Comparison block: tag == i?
+            self.builder.position_at_end(cmp_prev);
+            let cmp_val = self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    i8_ty.const_int(i as u64, false),
+                    &format!("typeof.eq.{}", i),
+                )
+                .unwrap();
+            self.builder
+                .build_conditional_branch(cmp_val, store_bb, cmp_next)
+                .unwrap();
+
+            // Store block: put type string into alloca, go to merge
+            self.builder.position_at_end(store_bb);
+            let str_val = self
+                .builder
+                .build_global_string_ptr(
+                    Self::type_string_for_variant(&variants[i]),
+                    &format!("typeof.str.{}", i),
+                )
+                .unwrap();
+            self.builder
+                .build_store(result_alloca, str_val.as_pointer_value())
+                .unwrap();
+            self.builder.build_unconditional_branch(merge_bb).unwrap();
+
+            cmp_prev = cmp_next;
+        }
+
+        self.builder.position_at_end(merge_bb);
+        self.builder
+            .build_load(ptr_ty, result_alloca, "typeof.result.load")
+            .map(|v| v.into())
+            .map_err(|e| format!("typeof result load: {e}"))
+    }
+
     // ── LLVM type helpers ─────────────────────────────────────────────────────
 
     pub(super) fn llvm_type(&self, ty: &Type) -> BasicTypeEnum<'ctx> {
@@ -182,8 +384,13 @@ impl<'ctx> Codegen<'ctx> {
             Type::Infer => unreachable!("contextual type reached LLVM code generation"),
             Type::I32 => self.context.i32_type().into(),
             Type::I64 => self.context.i64_type().into(),
+            Type::I128 => self.context.i128_type().into(),
+            Type::U32 => self.context.i32_type().into(),
+            Type::U64 => self.context.i64_type().into(),
+            Type::U128 => self.context.i128_type().into(),
             Type::F32 => self.context.f32_type().into(),
             Type::F64 => self.context.f64_type().into(),
+            Type::F128 => self.context.f128_type().into(),
             Type::Bool => self.context.bool_type().into(),
             Type::Array(_) => self
                 .context
@@ -248,10 +455,7 @@ impl<'ctx> Codegen<'ctx> {
                     false,
                 )
                 .into(),
-            Type::Union(_) => self
-                .context
-                .ptr_type(inkwell::AddressSpace::default())
-                .into(),
+            Type::Union(_) => self.union_llvm_type().into(),
             Type::Unknown => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
@@ -265,17 +469,28 @@ impl<'ctx> Codegen<'ctx> {
 
     pub(super) fn emit_zero(&self, ty: &Type) -> Result<BasicValueEnum<'ctx>, String> {
         Ok(match ty {
-            Type::I32 | Type::I64 | Type::Bool => {
+            Type::I32
+            | Type::I64
+            | Type::I128
+            | Type::U32
+            | Type::U64
+            | Type::U128
+            | Type::Bool => {
                 let int_ty = self.llvm_type(ty).into_int_type();
                 int_ty.const_int(0, false).into()
             }
             Type::F32 => self.context.f32_type().const_float(0.0).into(),
             Type::F64 => self.context.f64_type().const_float(0.0).into(),
-            Type::Str | Type::Union(_) | Type::Ref(_) | Type::MutRef(_) => self
+            Type::F128 => self.context.f128_type().const_float(0.0).into(),
+            Type::Str | Type::Ref(_) | Type::MutRef(_) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .const_null()
                 .into(),
+            Type::Union(_) => {
+                let struct_ty = self.union_llvm_type();
+                struct_ty.const_zero().into()
+            }
             _ => {
                 let bt: BasicTypeEnum<'ctx> = self.llvm_type(ty);
                 bt.const_zero()
@@ -1080,6 +1295,24 @@ impl<'ctx> Codegen<'ctx> {
                 .build_return(Some(&self.context.i32_type().const_zero()))
                 .unwrap();
         }
+    }
+}
+
+/// With opaque pointers (LLVM 15+), all address-space-0 pointer types are
+/// interchangeable.  Return a suitable pointer type for a `build_pointer_cast`.
+#[allow(deprecated)]
+fn basic_type_to_ptr_type<'ctx>(ty: BasicTypeEnum<'ctx>) -> PointerType<'ctx> {
+    use inkwell::AddressSpace;
+    // LLVM 15 deprecated the per-type ptr_type() methods, but there is no
+    // equivalent on BasicTypeEnum yet, so we match each variant individually.
+    match ty {
+        BasicTypeEnum::PointerType(t) => t,
+        BasicTypeEnum::IntType(t) => t.ptr_type(AddressSpace::default()),
+        BasicTypeEnum::FloatType(t) => t.ptr_type(AddressSpace::default()),
+        BasicTypeEnum::StructType(t) => t.ptr_type(AddressSpace::default()),
+        BasicTypeEnum::ArrayType(t) => t.ptr_type(AddressSpace::default()),
+        BasicTypeEnum::VectorType(t) => t.ptr_type(AddressSpace::default()),
+        BasicTypeEnum::ScalableVectorType(t) => t.ptr_type(AddressSpace::default()),
     }
 }
 

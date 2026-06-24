@@ -520,7 +520,19 @@ impl BorrowChecker {
                     self.check_expr_read(value);
                 }
             }
-            Expr::FieldAccess { object, .. } => self.check_expr_read(object),
+            Expr::FieldAccess { object, field } => {
+                if matches!(
+                    object.as_ref(),
+                    Expr::Ident(name)
+                        if matches!(
+                            name.as_str(),
+                            "i32" | "i64" | "i128" | "u32" | "u64" | "u128" | "f32" | "f64" | "f128"
+                        ) && matches!(field.as_str(), "MIN" | "MAX")
+                ) {
+                    return;
+                }
+                self.check_expr_read(object);
+            }
             Expr::IndexAccess { object, index } => {
                 self.check_expr_read(object);
                 self.check_expr_read(index);

@@ -284,8 +284,13 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::Infer => "inferred".to_string(),
         Type::I32 => "i32".to_string(),
         Type::I64 => "i64".to_string(),
+        Type::I128 => "i128".to_string(),
+        Type::U32 => "u32".to_string(),
+        Type::U64 => "u64".to_string(),
+        Type::U128 => "u128".to_string(),
         Type::F32 => "f32".to_string(),
         Type::F64 => "f64".to_string(),
+        Type::F128 => "f128".to_string(),
         Type::Bool => "bool".to_string(),
         Type::Str => "string".to_string(),
         Type::Void => "void".to_string(),
@@ -338,6 +343,45 @@ pub(super) fn field_storage_type(field: &Field) -> Type {
         Type::Optional(Box::new(field.ty.clone()))
     } else {
         field.ty.clone()
+    }
+}
+
+pub(super) fn is_integer_type(ty: &Type) -> bool {
+    matches!(
+        transparent_codegen_type(ty),
+        Type::I32 | Type::I64 | Type::I128 | Type::U32 | Type::U64 | Type::U128
+    )
+}
+
+pub(super) fn is_unsigned_int_type(ty: &Type) -> bool {
+    matches!(
+        transparent_codegen_type(ty),
+        Type::U32 | Type::U64 | Type::U128
+    )
+}
+
+pub(super) fn is_float_type(ty: &Type) -> bool {
+    matches!(
+        transparent_codegen_type(ty),
+        Type::F32 | Type::F64 | Type::F128
+    )
+}
+
+pub(super) fn numeric_constant_type(type_name: &str, field: &str) -> Option<Type> {
+    if !matches!(field, "MIN" | "MAX") {
+        return None;
+    }
+    match type_name {
+        "i32" => Some(Type::I32),
+        "i64" => Some(Type::I64),
+        "i128" => Some(Type::I128),
+        "u32" => Some(Type::U32),
+        "u64" => Some(Type::U64),
+        "u128" => Some(Type::U128),
+        "f32" => Some(Type::F32),
+        "f64" => Some(Type::F64),
+        "f128" => Some(Type::F128),
+        _ => None,
     }
 }
 

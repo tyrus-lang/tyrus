@@ -104,6 +104,11 @@ fn completes_keywords_literals_and_types() {
     let types = type_completion_items(source);
     for expected in [
         "i32",
+        "i128",
+        "u32",
+        "u64",
+        "u128",
+        "f128",
         "string",
         "unknown",
         "never",

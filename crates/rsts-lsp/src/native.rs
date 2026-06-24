@@ -92,8 +92,10 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 .to_string();
             match &parameter.ty {
                 Type::Infer => param_name,
-                Type::I32 | Type::I64 => "0".to_string(),
-                Type::F32 | Type::F64 => "0.0".to_string(),
+                Type::I32 | Type::I64 | Type::I128 | Type::U32 | Type::U64 | Type::U128 => {
+                    "0".to_string()
+                }
+                Type::F32 | Type::F64 | Type::F128 => "0.0".to_string(),
                 Type::Bool => "false".to_string(),
                 Type::Str => "\"text\"".to_string(),
                 Type::Optional(_) => "null".to_string(),

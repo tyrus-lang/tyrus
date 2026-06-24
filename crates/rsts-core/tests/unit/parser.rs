@@ -73,6 +73,40 @@ fn parses_typeof_type_query() {
 }
 
 #[test]
+fn parses_full_numeric_types_and_numeric_constants() {
+    let program = parse(
+        "const main = (): void => { const a: i128 = i128.MAX; const b: u64 = u64.MIN; const c: f128 = f128.MAX; };",
+    );
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    assert!(matches!(
+        &body[0],
+        Stmt::VarDecl {
+            ty: Type::I128,
+            value: Expr::FieldAccess { field, .. },
+            ..
+        } if field == "MAX"
+    ));
+    assert!(matches!(
+        &body[1],
+        Stmt::VarDecl {
+            ty: Type::U64,
+            value: Expr::FieldAccess { field, .. },
+            ..
+        } if field == "MIN"
+    ));
+    assert!(matches!(
+        &body[2],
+        Stmt::VarDecl {
+            ty: Type::F128,
+            value: Expr::FieldAccess { field, .. },
+            ..
+        } if field == "MAX"
+    ));
+}
+
+#[test]
 fn parses_optional_object_fields_and_object_update() {
     let program = parse(
         r#"

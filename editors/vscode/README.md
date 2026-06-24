@@ -21,6 +21,8 @@ The extension currently provides:
 - member completion for arrays, strings, and `HttpRouter`;
 - keyword, literal, primitive type, native type, interface, and type alias
   completions;
+- syntax highlighting and completions for the full numeric type set:
+  `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, and `f128`;
 - syntax highlighting and LSP diagnostics for optional object properties,
   excess object properties, and immutable object updates;
 - parameter name inlay hints at call sites;

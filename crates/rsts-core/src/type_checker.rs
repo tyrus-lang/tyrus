@@ -1220,6 +1220,11 @@ impl TypeChecker {
             }
             Expr::Ident(name) => self.read_symbol(name),
             Expr::FieldAccess { object, field } => {
+                if let Expr::Ident(type_name) = object.as_ref() {
+                    if let Some(ty) = numeric_constant_type(type_name, field) {
+                        return ValueType::Known(ty);
+                    }
+                }
                 let object_ty = self.check_expr(object);
                 if matches!(transparent_value_type(&object_ty), Some(Type::Array(_)))
                     && matches!(field.as_str(), "length" | "capacity")
@@ -3108,11 +3113,32 @@ fn is_numeric_type(ty: &Type) -> bool {
 }
 
 fn is_integer_type(ty: &Type) -> bool {
-    matches!(ty, Type::I32 | Type::I64)
+    matches!(
+        ty,
+        Type::I32 | Type::I64 | Type::I128 | Type::U32 | Type::U64 | Type::U128
+    )
 }
 
 fn is_float_type(ty: &Type) -> bool {
-    matches!(ty, Type::F32 | Type::F64)
+    matches!(ty, Type::F32 | Type::F64 | Type::F128)
+}
+
+fn numeric_constant_type(type_name: &str, field: &str) -> Option<Type> {
+    if !matches!(field, "MIN" | "MAX") {
+        return None;
+    }
+    match type_name {
+        "i32" => Some(Type::I32),
+        "i64" => Some(Type::I64),
+        "i128" => Some(Type::I128),
+        "u32" => Some(Type::U32),
+        "u64" => Some(Type::U64),
+        "u128" => Some(Type::U128),
+        "f32" => Some(Type::F32),
+        "f64" => Some(Type::F64),
+        "f128" => Some(Type::F128),
+        _ => None,
+    }
 }
 
 fn is_string(ty: &ValueType) -> bool {
@@ -3222,8 +3248,13 @@ fn type_name_to_type(type_name: &str) -> Type {
         "boolean" | "bool" => Type::Bool,
         "i32" => Type::I32,
         "i64" => Type::I64,
+        "i128" => Type::I128,
+        "u32" => Type::U32,
+        "u64" => Type::U64,
+        "u128" => Type::U128,
         "f32" => Type::F32,
         "f64" => Type::F64,
+        "f128" => Type::F128,
         "void" => Type::Void,
         "unknown" => Type::Unknown,
         "never" => Type::Never,
