@@ -6,6 +6,7 @@ defaults are used when a key is absent.
 - [`array_expand`](#array_expand)
 - [`arrow_parens`](#arrow_parens)
 - [`blank_lines`](#blank_lines)
+- [`blank_lines_around_blocks`](#blank_lines_around_blocks)
 - [`brace_spacing`](#brace_spacing)
 - [`brace_style`](#brace_style)
 - [`final_newline`](#final_newline)
@@ -60,6 +61,19 @@ Controls blank lines between top-level items (imports, declarations, statements)
   Original blank lines between other statements are preserved.
 - `"off"` — blank line handling is disabled. The formatter returns the
   source unchanged.
+
+---
+
+## `blank_lines_around_blocks`
+
+When enabled, adds a blank line before and after block statements (if, for, for...of, while, do...while, match, switch) and function declarations.
+
+| Default | Values          |
+|---------|-----------------|
+| `true`  | `true`, `false` |
+
+- `true` — insert blank lines around block statements and functions.
+- `false` — no extra blank lines; blocks are adjacent to surrounding statements.
 
 ---
 

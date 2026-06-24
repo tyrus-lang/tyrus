@@ -78,9 +78,15 @@ impl Printer {
             }
             first = true;
         }
-        for item in &program.items {
+        for (i, item) in program.items.iter().enumerate() {
             if !first {
+                let extra = self.config.blank_lines_around_blocks
+                    && (Self::is_block_item(item)
+                        || (i > 0 && Self::is_block_item(&program.items[i - 1])));
                 self.newline();
+                if extra {
+                    self.newline();
+                }
             }
             first = false;
             let exported = program.exports.iter().any(|e| match item {
@@ -697,13 +703,42 @@ impl Printer {
         }
     }
 
+    fn is_block_stmt(stmt: &Stmt) -> bool {
+        match stmt {
+            Stmt::While { .. }
+            | Stmt::DoWhile { .. }
+            | Stmt::For { .. }
+            | Stmt::ForOf { .. }
+            | Stmt::Switch { .. }
+            | Stmt::Match { .. } => true,
+            Stmt::Expr(Expr::If { .. }) => true,
+            _ => false,
+        }
+    }
+
+    fn is_block_item(item: &Item) -> bool {
+        matches!(item, Item::FnDecl { .. })
+            || matches!(item, Item::Stmt(stmt) if Self::is_block_stmt(stmt))
+    }
+
+    // ── Body printer with blank_lines_around_blocks support ──
+
     fn print_body(&mut self, stmts: &[Stmt]) {
         if stmts.is_empty() {
             return;
         }
         self.indent += 1;
-        for stmt in stmts {
+        for (i, stmt) in stmts.iter().enumerate() {
             self.newline();
+
+            if self.config.blank_lines_around_blocks && i > 0 {
+                let prev_is_block = Self::is_block_stmt(&stmts[i - 1]);
+                let curr_is_block = Self::is_block_stmt(stmt);
+                if prev_is_block || curr_is_block {
+                    self.newline();
+                }
+            }
+
             self.print_stmt(stmt, true);
         }
         self.indent -= 1;

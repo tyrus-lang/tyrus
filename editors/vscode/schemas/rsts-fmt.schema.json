@@ -23,6 +23,11 @@
       "enum": ["collapse", "off"],
       "description": "Blank lines between imports/items sections and around control flow blocks."
     },
+    "blank_lines_around_blocks": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether to add a blank line before and after block statements (if, for, while, do...while, match, switch) and function declarations."
+    },
     "brace_spacing": {
       "type": "boolean",
       "default": true,

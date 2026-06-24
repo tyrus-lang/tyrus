@@ -116,6 +116,8 @@ pub struct Config {
     #[serde(default)]
     pub blank_lines: BlankLines,
     #[serde(default = "default_true")]
+    pub blank_lines_around_blocks: bool,
+    #[serde(default = "default_true")]
     pub brace_spacing: bool,
     #[serde(default)]
     pub brace_style: BraceStyle,
@@ -155,6 +157,7 @@ impl Default for Config {
             array_expand: LiteralExpand::Simple,
             arrow_parens: ArrowParens::Always,
             blank_lines: BlankLines::Collapse,
+            blank_lines_around_blocks: true,
             brace_spacing: true,
             brace_style: BraceStyle::SameLine,
             final_newline: true,

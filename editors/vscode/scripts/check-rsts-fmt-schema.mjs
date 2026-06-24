@@ -16,6 +16,10 @@ const expected = {
     default: "collapse",
     enum: ["collapse", "off"],
   },
+  blank_lines_around_blocks: {
+    type: "boolean",
+    default: true,
+  },
   brace_spacing: {
     type: "boolean",
     default: true,

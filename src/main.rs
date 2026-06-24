@@ -142,6 +142,7 @@ fn cmd_new(name: &str) {
         "array_expand": "simple",
         "arrow_parens": "always",
         "blank_lines": "collapse",
+        "blank_lines_around_blocks": true,
         "brace_spacing": true,
         "brace_style": "same-line",
         "final_newline": true,
