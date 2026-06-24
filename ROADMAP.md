@@ -16,7 +16,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Projetos com manifesto `rsts.json` e ponto de entrada configurável
 - [x] Lexer e parser para arquivos `.rsts`
 - [x] `rsts fmt` — formatador de código nativo com configuração `rsts-fmt.json`
-- [x] Tipos `i32`, `i64`, `f32`, `f64`, `bool`, `string` e `void`
+- [x] Tipos primitivos básicos: `i32`, `i64`, `f32`, `f64`, `bool`, `string` e `void`
 - [x] Variáveis imutáveis com `const` e mutáveis com `let`
 - [x] Anotações de tipo obrigatórias em declarações, com contextual typing para callbacks
 - [x] Operadores aritméticos `+`, `-`, `*`, `/`, `%`, `**`
@@ -96,7 +96,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] `Array.isArray` e métodos essenciais ainda ausentes, com matriz de compatibilidade documentada
 - [ ] Objetos com propriedades opcionais, readonly, atualização imutável e verificação de excesso de propriedades
 - [ ] Definir os equivalentes seguros de `unknown`, `never` e `undefined`, sem introduzir `any` implicitamente
-- [ ] `as const` para literais profundamente imutáveis com tipo widening controlado
+- [ ] Conjunto completo de tipos numéricos: `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, `f128`, com suporte a constantes mín/máx, wrapping semântico e conversões explícitas entre todos os pares
 - [ ] Comentários de documentação `/** ... */` integrados a hover, completion e futura geração automática de documentação
 
 ## Próximos fundamentos da linguagem
@@ -321,13 +321,16 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 8. ~~**`for...of`** — iteração sobre arrays com sintaxe `for (const elem of array)`.~~ ✅
 9. ~~**Objetos: opcionais, excesso de props, atualização imutável** — campos `?` em object types, checagem de props extras, `{ ...obj, key: val }`.~~ ✅
 10. ~~**Type assertions (`as`)** — `value as Type` para narrowing explícito, com validação em debug.~~ ✅
-11. ~~**Operador `typeof`** — narrowing em runtime (`typeof x === "string"`) e type query (`type T = typeof expr`).~~ ✅
-12. **`as const`** — literais profundamente imutáveis com tipo widening controlado.
-13. **Comentários de documentação `/** ... */`** — integrados a hover, completion e futura geração de docs.
-14. **Conversões e literais numéricos** — hex `0xFF`, bin `0b101`, oct `0o77`, notação científica, separadores `_`, regras de truncamento e overflow.
-15. **Análise de fluxo para ownership** — NLL (Non-Lexical Lifetimes), invalidação por ramificação, precisão em cadeias de if/else.
-16. **Lifetimes e validação de referências** — impedir que referências escapem do escopo do dado emprestado.
-17. **Tuplas e structs** — tipos produto nominais com sintaxe `struct` e desestruturação.
-18. **Pattern matching exaustivo** — detector de braços inalcançáveis e cobertura total de variantes de enum/união.
-19. **Closures completas** — captura de recursos não-`Copy`, escolha entre move/borrow, closures que escapam.
-20. **Error handling (`Result<T, E>` e `?`)** — equivalente nativo a `Result` do Rust com operador `?` para propagação.
+11. ~~**Operador `typeof`** — narrowing em runtime (`typeof x === "string"`) e type query (`type T = typeof expr`).~~ ✅  
+    - *Limitação conhecida:* o narrowing vale apenas no type checker; o codegen ainda não aplica narrowing de tipos em escopos de `if`/`else`, portanto `console.log(x)` dentro de um branch narrowed ainda vê o tipo união original.
+12. **Conjunto completo de tipos numéricos** — `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, `f128`, constantes mín/máx, wrapping semântico e conversões explícitas entre todos os pares.
+13. **`as const`** — literais profundamente imutáveis com tipo widening controlado.
+14. **Comentários de documentação `/** ... */`** — integrados a hover, completion e futura geração de docs.
+15. **Conversões e literais numéricos** — hex `0xFF`, bin `0b101`, oct `0o77`, notação científica, separadores `_`, regras de truncamento e overflow.
+16. **Análise de fluxo para ownership** — NLL (Non-Lexical Lifetimes), invalidação por ramificação, precisão em cadeias de if/else.
+17. **Codegen de narrowing com uniões taggeadas** — representar uniões como structs LLVM com discriminante + payload para que `typeof` em runtime e o acesso a `val` dentro de branches narrowed reflitam o tipo real do valor. Desbloqueia `console.log(val)` dentro de `if (typeof val === "number")`.
+18. **Lifetimes e validação de referências** — impedir que referências escapem do escopo do dado emprestado.
+19. **Tuplas e structs** — tipos produto nominais com sintaxe `struct` e desestruturação.
+20. **Pattern matching exaustivo** — detector de braços inalcançáveis e cobertura total de variantes de enum/união.
+21. **Closures completas** — captura de recursos não-`Copy`, escolha entre move/borrow, closures que escapam.
+22. **Error handling (`Result<T, E>` e `?`)** — equivalente nativo a `Result` do Rust com operador `?` para propagação.
