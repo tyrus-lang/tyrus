@@ -1440,6 +1440,10 @@ impl TypeChecker {
                 }
                 ValueType::Known(Type::Void)
             }
+            Expr::TypeAssert { value, ty } => {
+                self.check_expr(value);
+                ValueType::Known(ty.clone())
+            }
             Expr::Spread(inner) => self.check_expr(inner),
         }
     }

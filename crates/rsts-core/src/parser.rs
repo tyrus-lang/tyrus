@@ -1082,6 +1082,15 @@ impl Parser {
                     self.advance();
                     expr = Expr::Unwrap(Box::new(expr));
                 }
+                // value as Type  (type assertion)
+                Some(Token::As) => {
+                    self.advance();
+                    let ty = self.parse_type()?;
+                    expr = Expr::TypeAssert {
+                        value: Box::new(expr),
+                        ty,
+                    };
+                }
                 _ => break,
             }
         }

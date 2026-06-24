@@ -1198,6 +1198,25 @@ Supported patterns:
 The compiler narrows the matched variant and exposes only the fields present in
 that variant as typed bindings in the arm body and guard.
 
+### Type Assertions (`as`)
+
+Type assertions use the `as` keyword to explicitly tell the compiler that a
+value should be treated as a different type. This is a compile-time-only
+construct — no runtime check is performed in release builds, though debug
+builds may validate the conversion.
+
+```typescript
+const value: i32 = 42;
+const converted: f64 = value as f64;
+
+const truncated: i8 = 256 as i8;
+const promoted: i64 = truncated as i64;
+```
+
+Numeric conversions follow LLVM truncation and extension rules. Non-primitive
+assertions (object types, arrays) pass through as identity. This is equivalent
+to TypeScript's `value as Type` syntax.
+
 ---
 
 ## What is NOT in v1 (planned for v2+)

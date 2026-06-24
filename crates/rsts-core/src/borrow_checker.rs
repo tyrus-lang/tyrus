@@ -696,6 +696,9 @@ impl BorrowChecker {
                 }
                 self.pop_scope();
             }
+            Expr::TypeAssert { value, .. } => {
+                self.check_expr_read(value);
+            }
 
             // Literals and null are always fine
             Expr::StrLit(_)

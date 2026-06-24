@@ -486,6 +486,23 @@ fn accepts_named_fn_with_inline_object_destructure_params() {
 }
 
 #[test]
+fn accepts_type_assertions() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const x: i32 = 42;
+                const y: f64 = x as f64;
+                const z: i32 = 3.14 as i32;
+                const a: i32 = (x as f64) as i32;
+                console.log(y);
+                console.log(z);
+                console.log(a);
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_destructure_param_with_mut() {
     assert_well_typed(
         r#"

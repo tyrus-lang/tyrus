@@ -595,6 +595,10 @@ impl<'ctx> Codegen<'ctx> {
                 body,
                 ..
             } => self.emit_arrow_fn(params, ret_type, body),
+            Expr::TypeAssert { value, ty } => {
+                let val = self.emit_expr(value)?;
+                self.coerce_value(val, ty)
+            }
             Expr::Spread(inner) => self.emit_expr(inner),
         }
     }
@@ -783,6 +787,32 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .into())
                 }
+            }
+            Type::F32 | Type::F64 if value.is_int_value() => {
+                let int_val = value.into_int_value();
+                let target = match expected {
+                    Type::F32 => self.context.f32_type(),
+                    Type::F64 => self.context.f64_type(),
+                    _ => unreachable!(),
+                };
+                Ok(self
+                    .builder
+                    .build_signed_int_to_float(int_val, target, "int_to_float")
+                    .unwrap()
+                    .into())
+            }
+            Type::I32 | Type::I64 if value.is_float_value() => {
+                let float_val = value.into_float_value();
+                let target = match expected {
+                    Type::I32 => self.context.i32_type(),
+                    Type::I64 => self.context.i64_type(),
+                    _ => unreachable!(),
+                };
+                Ok(self
+                    .builder
+                    .build_float_to_signed_int(float_val, target, "float_to_int")
+                    .unwrap()
+                    .into())
             }
             Type::Optional(inner) | Type::Ref(inner) | Type::MutRef(inner) => {
                 self.coerce_value(value, inner)
@@ -2001,6 +2031,7 @@ impl<'ctx> Codegen<'ctx> {
             | Expr::PrefixDecr(inner)
             | Expr::PostfixDecr(inner) => self.expr_type_hint(inner),
             Expr::Ternary { then_expr, .. } => self.expr_type_hint(then_expr),
+            Expr::TypeAssert { ty, .. } => Some(ty.clone()),
             Expr::Spread(inner) => self.expr_type_hint(inner),
         }
     }

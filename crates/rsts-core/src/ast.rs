@@ -302,6 +302,12 @@ pub enum Expr {
     // Spread: ...expr (in arrays, calls, or destructure)
     Spread(Box<Expr>),
 
+    // Type assertion: value as Type
+    TypeAssert {
+        value: Box<Expr>,
+        ty: Type,
+    },
+
     // Optional chaining: expr?.method(args)
     OptionalMethodCall {
         object: Box<Expr>,

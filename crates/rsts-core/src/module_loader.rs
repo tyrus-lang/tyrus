@@ -515,6 +515,7 @@ impl Renamer {
             | Expr::BitNot(inner)
             | Expr::Unwrap(inner)
             | Expr::Spread(inner) => self.rename_expr(inner),
+            Expr::TypeAssert { value, .. } => self.rename_expr(value),
             Expr::PrefixIncr(inner)
             | Expr::PrefixDecr(inner)
             | Expr::PostfixIncr(inner)

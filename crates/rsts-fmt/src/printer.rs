@@ -919,6 +919,11 @@ impl Printer {
                 self.push("...");
                 self.print_expr(inner);
             }
+            Expr::TypeAssert { value, ty } => {
+                self.print_expr(value);
+                self.push(" as ");
+                self.print_type(ty);
+            }
             Expr::If {
                 cond,
                 then_block,
@@ -1474,6 +1479,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
             callee.len() + type_args_len + 1 + inline_expr_list_len(args) + 1
         }
         Expr::Spread(inner) => 3 + expr_inline_len(inner),
+        Expr::TypeAssert { value, ty } => 4 + expr_inline_len(value) + type_inline_len(ty),
         Expr::ArrowFn { .. } | Expr::If { .. } => 30,
     }
 }
