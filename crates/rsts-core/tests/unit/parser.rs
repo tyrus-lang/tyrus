@@ -451,3 +451,25 @@ fn parses_interfaces_object_literals_and_field_access() {
     };
     assert!(matches!(value, Expr::ObjectLit(fields) if fields.len() == 2));
 }
+
+#[test]
+fn parses_const_assertions() {
+    let program = parse(
+        r#"
+            const status: "ready" = "ready" as const;
+            const config: { readonly mode: "dev"; readonly ports: readonly i32[] } = { mode: "dev", ports: [3000, 3001] } as const;
+        "#,
+    );
+    let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[0] else {
+        panic!("expected variable declaration");
+    };
+    assert!(
+        matches!(value, Expr::ConstAssert(inner) if matches!(inner.as_ref(), Expr::StrLit(value) if value == "ready"))
+    );
+    let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[1] else {
+        panic!("expected variable declaration");
+    };
+    assert!(
+        matches!(value, Expr::ConstAssert(inner) if matches!(inner.as_ref(), Expr::ObjectLit(fields) if fields.len() == 2))
+    );
+}

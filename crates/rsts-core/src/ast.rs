@@ -19,6 +19,8 @@ pub enum Type {
     Generic(String),
     /// T[] / Array<T>
     Array(Box<Type>),
+    /// Readonly view of a type, produced by `as const`.
+    Readonly(Box<Type>),
     /// &T  (immutable borrow)
     Ref(Box<Type>),
     /// &mut T  (mutable borrow)
@@ -74,6 +76,10 @@ impl std::fmt::Display for Type {
             Type::Named(name) => write!(f, "{name}"),
             Type::Generic(name) => write!(f, "{name}"),
             Type::Array(element) => write!(f, "{element}[]"),
+            Type::Readonly(inner) => match inner.as_ref() {
+                Type::Array(element) => write!(f, "readonly {element}[]"),
+                other => write!(f, "readonly {other}"),
+            },
             Type::Ref(t) => write!(f, "&{t}"),
             Type::MutRef(t) => write!(f, "&mut {t}"),
             Type::Optional(t) => write!(f, "{t}?"),
@@ -343,6 +349,9 @@ pub enum Expr {
         value: Box<Expr>,
         ty: Type,
     },
+
+    // Const assertion: value as const
+    ConstAssert(Box<Expr>),
 
     // Optional chaining: expr?.method(args)
     OptionalMethodCall {

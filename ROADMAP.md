@@ -324,7 +324,7 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 11. ~~**Operador `typeof`** — narrowing em runtime (`typeof x === "string"`) e type query (`type T = typeof expr`).~~ ✅  
     - *Limitação conhecida:* o narrowing vale apenas no type checker; o codegen ainda não aplica narrowing de tipos em escopos de `if`/`else`, portanto `console.log(x)` dentro de um branch narrowed ainda vê o tipo união original.
 12. ~~**Conjunto completo de tipos numéricos** — `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, `f128`, constantes mín/máx, wrapping semântico e conversões explícitas entre todos os pares.~~ ✅
-13. **`as const`** — literais profundamente imutáveis com tipo widening controlado.
+13. ~~**`as const`** — literais profundamente imutáveis com tipo widening controlado.~~ ✅
 14. **Comentários de documentação `/** ... */`** — integrados a hover, completion e futura geração de docs.
 15. **Conversões e literais numéricos** — hex `0xFF`, bin `0b101`, oct `0o77`, notação científica, separadores `_`, regras de truncamento e overflow.
 16. **Análise de fluxo para ownership** — NLL (Non-Lexical Lifetimes), invalidação por ramificação, precisão em cadeias de if/else.

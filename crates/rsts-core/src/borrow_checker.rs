@@ -754,6 +754,9 @@ impl BorrowChecker {
             Expr::TypeAssert { value, .. } => {
                 self.check_expr_read(value);
             }
+            Expr::ConstAssert(inner) => {
+                self.check_expr_read(inner);
+            }
 
             // Literals and null are always fine
             Expr::StrLit(_)

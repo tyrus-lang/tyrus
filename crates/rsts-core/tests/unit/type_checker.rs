@@ -130,6 +130,40 @@ fn accepts_optional_object_properties_and_immutable_updates() {
 }
 
 #[test]
+fn accepts_const_assertions_with_literal_and_readonly_types() {
+    let source = r#"
+        interface Config {
+            readonly mode: "dev";
+            readonly ports: readonly i32[];
+        }
+
+        const status: "ready" = "ready" as const;
+        const config: Config = { mode: "dev", ports: [3000, 3001] } as const;
+        const mode: "dev" = config.mode;
+        const first: i32 = config.ports[0];
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_mutation_of_const_asserted_array() {
+    let source = r#"
+        let ports: readonly i32[] = [3000, 3001] as const;
+        ports.push(3002);
+    "#;
+    assert_error(source, "E2540");
+}
+
+#[test]
+fn rejects_const_assertion_on_non_literal_expression() {
+    let source = r#"
+        const value: i32 = 42;
+        const frozen: i32 = value as const;
+    "#;
+    assert_error(source, "E1355");
+}
+
+#[test]
 fn rejects_excess_object_properties() {
     let source = r#"
         interface User {

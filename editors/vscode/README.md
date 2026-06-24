@@ -23,6 +23,8 @@ The extension currently provides:
   completions;
 - syntax highlighting and completions for the full numeric type set:
   `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, and `f128`;
+- syntax highlighting and language server support for `as const` const
+  assertions and `readonly` type annotations;
 - syntax highlighting and LSP diagnostics for optional object properties,
   excess object properties, and immutable object updates;
 - parameter name inlay hints at call sites;

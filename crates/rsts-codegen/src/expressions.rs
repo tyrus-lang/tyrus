@@ -675,6 +675,7 @@ impl<'ctx> Codegen<'ctx> {
                 let val = self.emit_expr(value)?;
                 self.coerce_value_with_source(value, val, source.as_ref(), ty)
             }
+            Expr::ConstAssert(inner) => self.emit_expr(inner),
             Expr::Spread(inner) => self.emit_expr(inner),
         }
     }
@@ -789,6 +790,7 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_expr_as(expr, &resolved_expected);
         }
         match (expr, expected) {
+            (Expr::ConstAssert(inner), expected) => self.emit_expr_as(inner, expected),
             (
                 Expr::ArrowFn {
                     params,
@@ -820,6 +822,12 @@ impl<'ctx> Codegen<'ctx> {
             (Expr::ObjectLit(values), Type::Named(name)) => self.emit_object_literal(name, values),
             (Expr::ObjectUpdate { .. }, Type::Named(_)) => self.emit_expr(expr),
             (Expr::ArrayLit(values), Type::Array(element)) => {
+                self.emit_array_literal(values, element)
+            }
+            (Expr::ArrayLit(values), Type::Readonly(inner)) => {
+                let Type::Array(element) = inner.as_ref() else {
+                    return self.emit_expr_as(expr, inner);
+                };
                 self.emit_array_literal(values, element)
             }
             (Expr::IntLit(value), Type::I32) => Ok(self
@@ -861,7 +869,9 @@ impl<'ctx> Codegen<'ctx> {
             (Expr::FloatLit(value), Type::F128) => {
                 Ok(self.context.f128_type().const_float(*value).into())
             }
-            (_, Type::Ref(inner) | Type::MutRef(inner)) => self.emit_expr_as(expr, inner),
+            (_, Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner)) => {
+                self.emit_expr_as(expr, inner)
+            }
             (_, Type::Optional(_))
                 if self
                     .expr_type_hint(expr)
@@ -2274,6 +2284,7 @@ impl<'ctx> Codegen<'ctx> {
             | Expr::PostfixDecr(inner) => self.expr_type_hint(inner),
             Expr::Ternary { then_expr, .. } => self.expr_type_hint(then_expr),
             Expr::TypeAssert { ty, .. } => Some(ty.clone()),
+            Expr::ConstAssert(inner) => self.expr_type_hint(inner),
             Expr::Spread(inner) => self.expr_type_hint(inner),
         }
     }

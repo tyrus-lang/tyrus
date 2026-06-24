@@ -106,6 +106,10 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 Type::Generic(name) => name.to_ascii_lowercase(),
                 Type::GenericFunction { .. } => "callback".to_string(),
                 Type::Array(_) => "[]".to_string(),
+                Type::Readonly(inner) if matches!(inner.as_ref(), Type::Array(_)) => {
+                    "[]".to_string()
+                }
+                Type::Readonly(_) => param_name,
                 Type::Object(_) => "{{\"key\": value}}".to_string(),
                 Type::Union(_) => param_name,
                 Type::Unknown => param_name,

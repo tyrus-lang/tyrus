@@ -63,6 +63,30 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
 }
 
 #[test]
+fn emits_const_assertions_as_zero_cost_values() {
+    let source = r#"
+        const main = (): void => {
+            const status: "ready" = "ready" as const;
+            const values: readonly i32[] = [1, 2, 3] as const;
+            console.log(status);
+            console.log(values[0]);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-const-assert-{}", std::process::id()));
+    compile(&program, "const_assert", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("ready"));
+    assert!(!ir.contains("__rsts_print_const"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_transparent_primitive_borrows() {
     let source = r#"
         const increment = (value: &i32): i32 => value + 1;

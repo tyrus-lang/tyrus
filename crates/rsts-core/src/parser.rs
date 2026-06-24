@@ -58,6 +58,12 @@ impl Parser {
     // ── Type parsing ─────────────────────────────────────────────────────────
 
     fn parse_type(&mut self) -> Result<Type, String> {
+        if matches!(self.peek(), Some(Token::Readonly)) {
+            self.advance();
+            let inner = self.parse_type()?;
+            return Ok(Type::Readonly(Box::new(inner)));
+        }
+
         // (T1, T2) => Ret
         if matches!(self.peek(), Some(Token::LParen)) {
             self.advance();
@@ -1094,11 +1100,16 @@ impl Parser {
                 // value as Type  (type assertion)
                 Some(Token::As) => {
                     self.advance();
-                    let ty = self.parse_type()?;
-                    expr = Expr::TypeAssert {
-                        value: Box::new(expr),
-                        ty,
-                    };
+                    if matches!(self.peek(), Some(Token::Const)) {
+                        self.advance();
+                        expr = Expr::ConstAssert(Box::new(expr));
+                    } else {
+                        let ty = self.parse_type()?;
+                        expr = Expr::TypeAssert {
+                            value: Box::new(expr),
+                            ty,
+                        };
+                    }
                 }
                 _ => break,
             }

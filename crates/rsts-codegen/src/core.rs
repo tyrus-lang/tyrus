@@ -426,7 +426,7 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .into()
             }
-            Type::Ref(inner) | Type::MutRef(inner) => self.llvm_type(inner),
+            Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner) => self.llvm_type(inner),
             Type::Function { .. } | Type::GenericFunction { .. } => self
                 .context
                 .struct_type(

@@ -45,6 +45,7 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
             | Expr::Typeof(value)
             | Expr::Unwrap(value) => expression(value, names),
             Expr::TypeAssert { value, .. } => expression(value, names),
+            Expr::ConstAssert(inner) => expression(inner, names),
             Expr::PrefixIncr(value)
             | Expr::PrefixDecr(value)
             | Expr::PostfixIncr(value)
@@ -199,7 +200,9 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
 pub(super) fn transparent_codegen_type(ty: &Type) -> &Type {
     match ty {
         Type::Infer => ty,
-        Type::Ref(inner) | Type::MutRef(inner) => transparent_codegen_type(inner),
+        Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner) => {
+            transparent_codegen_type(inner)
+        }
         _ => ty,
     }
 }
@@ -305,6 +308,7 @@ pub(super) fn mangle_type(ty: &Type) -> String {
             })
             .collect(),
         Type::Array(inner) => format!("array_{}", mangle_type(inner)),
+        Type::Readonly(inner) => format!("readonly_{}", mangle_type(inner)),
         Type::Ref(inner) => format!("ref_{}", mangle_type(inner)),
         Type::MutRef(inner) => format!("mut_ref_{}", mangle_type(inner)),
         Type::Optional(inner) => format!("optional_{}", mangle_type(inner)),

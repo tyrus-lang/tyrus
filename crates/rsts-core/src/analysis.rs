@@ -714,6 +714,9 @@ impl<'a> NodeSpanCollector<'a> {
             Expr::TypeAssert { value, .. } => {
                 self.expression(value);
             }
+            Expr::ConstAssert(inner) => {
+                self.expression(inner);
+            }
             Expr::PrefixIncr(inner)
             | Expr::PrefixDecr(inner)
             | Expr::PostfixIncr(inner)
@@ -830,6 +833,7 @@ impl<'a> NodeSpanCollector<'a> {
             | Expr::Unwrap(inner)
             | Expr::Spread(inner) => self.synthetic_expression(inner, range),
             Expr::TypeAssert { value, .. } => self.synthetic_expression(value, range),
+            Expr::ConstAssert(inner) => self.synthetic_expression(inner, range),
             Expr::PrefixIncr(inner)
             | Expr::PrefixDecr(inner)
             | Expr::PostfixIncr(inner)
@@ -1405,6 +1409,7 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
         | Expr::Unwrap(inner)
         | Expr::Spread(inner) => collect_expr(inner, prototypes),
         Expr::TypeAssert { value, .. } => collect_expr(value, prototypes),
+        Expr::ConstAssert(inner) => collect_expr(inner, prototypes),
         Expr::PrefixIncr(inner)
         | Expr::PrefixDecr(inner)
         | Expr::PostfixIncr(inner)

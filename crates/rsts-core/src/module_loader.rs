@@ -517,6 +517,7 @@ impl Renamer {
             | Expr::Unwrap(inner)
             | Expr::Spread(inner) => self.rename_expr(inner),
             Expr::TypeAssert { value, .. } => self.rename_expr(value),
+            Expr::ConstAssert(inner) => self.rename_expr(inner),
             Expr::PrefixIncr(inner)
             | Expr::PrefixDecr(inner)
             | Expr::PostfixIncr(inner)

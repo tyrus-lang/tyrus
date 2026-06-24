@@ -390,6 +390,7 @@ impl TypeChecker {
                 let value_ty = self.check_expr(expr);
                 value_type_to_type(&value_ty).unwrap_or(Type::Unknown)
             }
+            Type::Readonly(inner) => Type::Readonly(Box::new(self.resolve_type_query(inner))),
             Type::Array(inner) => Type::Array(Box::new(self.resolve_type_query(inner))),
             Type::Ref(inner) => Type::Ref(Box::new(self.resolve_type_query(inner))),
             Type::MutRef(inner) => Type::MutRef(Box::new(self.resolve_type_query(inner))),
@@ -797,6 +798,15 @@ impl TypeChecker {
                 match target.ty {
                     ValueType::Known(Type::Array(element)) => {
                         self.require_assignable(&element, &actual, name, "E0308");
+                    }
+                    ValueType::Known(Type::Readonly(inner))
+                        if matches!(inner.as_ref(), Type::Array(_)) =>
+                    {
+                        self.error(
+                            "E2540",
+                            format!("cannot assign through readonly array `{name}`"),
+                            Some(name),
+                        );
                     }
                     other => self.error(
                         "E0608",
@@ -1236,6 +1246,21 @@ impl TypeChecker {
                 {
                     return ValueType::Known(Type::I64);
                 }
+                if let ValueType::Known(Type::Object(fields)) = &object_ty {
+                    if let Some(field_ty) = fields
+                        .iter()
+                        .find(|candidate| candidate.name == *field)
+                        .map(field_value_type)
+                    {
+                        return ValueType::Known(field_ty);
+                    }
+                    self.error(
+                        "E0609",
+                        format!("no field `{field}` on object type"),
+                        Some(field),
+                    );
+                    return ValueType::Error;
+                }
                 let named = match &object_ty {
                     ValueType::Known(Type::Named(name)) => Some(name.clone()),
                     ValueType::Known(Type::Ref(inner)) | ValueType::Known(Type::MutRef(inner)) => {
@@ -1307,6 +1332,17 @@ impl TypeChecker {
                 }
                 match object_ty {
                     ValueType::Known(Type::Array(element)) => ValueType::Known(*element),
+                    ValueType::Known(Type::Readonly(inner)) => match *inner {
+                        Type::Array(element) => ValueType::Known(*element),
+                        other => {
+                            self.error(
+                                "E0608",
+                                format!("cannot index into type `{other}`"),
+                                expression_subject(object),
+                            );
+                            ValueType::Error
+                        }
+                    },
                     ValueType::Known(Type::Ref(inner)) | ValueType::Known(Type::MutRef(inner)) => {
                         match *inner {
                             Type::Array(element) => ValueType::Known(*element),
@@ -1496,6 +1532,18 @@ impl TypeChecker {
             Expr::TypeAssert { value, ty } => {
                 self.check_expr(value);
                 ValueType::Known(ty.clone())
+            }
+            Expr::ConstAssert(value) => {
+                if !is_const_assertion_value(value) {
+                    self.error(
+                        "E1355",
+                        "`as const` can only be applied to literals, arrays, and object literals"
+                            .to_string(),
+                        expression_subject(value),
+                    );
+                }
+                self.check_expr(value);
+                ValueType::Known(const_assertion_type(value))
             }
             Expr::Spread(inner) => self.check_expr(inner),
         }
@@ -1803,7 +1851,10 @@ impl TypeChecker {
         } else {
             (object_ty, false)
         };
-        if let ValueType::Known(Type::Array(element)) = &object_ty {
+        if let Some((element, readonly_receiver)) = match &object_ty {
+            ValueType::Known(array_ty) => readonly_array_element(array_ty),
+            _ => None,
+        } {
             let element = element.as_ref();
             if is_functional_array_method(method) {
                 let result = self.check_functional_array_method(object, element, method, args);
@@ -1852,6 +1903,13 @@ impl TypeChecker {
                 );
             }
             if mutates {
+                if readonly_receiver {
+                    self.error(
+                        "E2540",
+                        format!("cannot call mutating method `{method}` on readonly array"),
+                        expression_subject(object),
+                    );
+                }
                 if let Expr::Ident(name) = object {
                     if self.lookup(name).is_some_and(|symbol| !symbol.mutable) {
                         self.error(
@@ -2366,6 +2424,10 @@ impl TypeChecker {
             return match actual {
                 ValueType::Error | ValueType::Unknown => true,
                 ValueType::Known(Type::Named(actual)) => actual == name,
+                ValueType::Known(Type::Object(fields)) => self
+                    .interfaces
+                    .get(name)
+                    .is_some_and(|expected| object_type_fields_assignable(expected, fields)),
                 ValueType::Object(values) => self
                     .interfaces
                     .get(name)
@@ -2389,6 +2451,9 @@ impl TypeChecker {
                     .all(|value| self.is_assignable(element, value)),
                 ValueType::Known(Type::Array(actual)) => {
                     transparent_type(element) == transparent_type(actual)
+                }
+                ValueType::Known(Type::Readonly(actual)) => {
+                    matches!(transparent_type(actual), Type::Array(actual_element) if transparent_type(element) == transparent_type(actual_element))
                 }
                 _ => false,
             };
@@ -2747,8 +2812,119 @@ fn native_function_type(name: &str) -> Option<Type> {
 
 fn transparent_type(ty: &Type) -> &Type {
     match ty {
-        Type::Ref(inner) | Type::MutRef(inner) => transparent_type(inner),
+        Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner) => transparent_type(inner),
         _ => ty,
+    }
+}
+
+fn readonly_array_element(ty: &Type) -> Option<(&Box<Type>, bool)> {
+    match ty {
+        Type::Array(element) => Some((element, false)),
+        Type::Readonly(inner) => match inner.as_ref() {
+            Type::Array(element) => Some((element, true)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn object_type_fields_assignable(
+    expected_fields: &[crate::ast::Field],
+    actual_fields: &[crate::ast::Field],
+) -> bool {
+    expected_fields.iter().all(|field| {
+        actual_fields
+            .iter()
+            .find(|candidate| candidate.name == field.name)
+            .map(|actual| {
+                is_assignable(
+                    &field_value_type(field),
+                    &ValueType::Known(actual.ty.clone()),
+                )
+            })
+            .unwrap_or(field.optional)
+    }) && actual_fields.iter().all(|actual| {
+        expected_fields
+            .iter()
+            .any(|field| field.name == actual.name)
+    })
+}
+
+fn is_const_assertion_value(expr: &Expr) -> bool {
+    match expr {
+        Expr::StrLit(_) | Expr::IntLit(_) | Expr::FloatLit(_) | Expr::BoolLit(_) | Expr::Null => {
+            true
+        }
+        Expr::ArrayLit(values) => values.iter().all(|value| match value {
+            Expr::Spread(inner) => is_const_assertion_value(inner),
+            other => is_const_assertion_value(other),
+        }),
+        Expr::ObjectLit(fields) => fields
+            .iter()
+            .all(|(_, value)| is_const_assertion_value(value)),
+        _ => false,
+    }
+}
+
+fn const_assertion_type(expr: &Expr) -> Type {
+    match expr {
+        Expr::StrLit(_) | Expr::IntLit(_) | Expr::FloatLit(_) | Expr::BoolLit(_) | Expr::Null => {
+            Type::Lit(Box::new(expr.clone()))
+        }
+        Expr::ArrayLit(values) => {
+            let element = values
+                .iter()
+                .map(|value| match value {
+                    Expr::Spread(inner) => const_assertion_type(inner),
+                    other => const_assertion_type(other),
+                })
+                .reduce(common_const_array_element_type)
+                .unwrap_or(Type::Never);
+            Type::Readonly(Box::new(Type::Array(Box::new(element))))
+        }
+        Expr::ObjectLit(fields) => Type::Object(
+            fields
+                .iter()
+                .map(|(name, value)| crate::ast::Field {
+                    name: name.clone(),
+                    ty: const_assertion_type(value),
+                    readonly: true,
+                    optional: false,
+                })
+                .collect(),
+        ),
+        _ => value_type_to_type(&literal_value_type(expr)).unwrap_or(Type::Unknown),
+    }
+}
+
+fn literal_value_type(expr: &Expr) -> ValueType {
+    match expr {
+        Expr::StrLit(_) => ValueType::Known(Type::Str),
+        Expr::IntLit(_) => ValueType::IntegerLiteral,
+        Expr::FloatLit(_) => ValueType::FloatLiteral,
+        Expr::BoolLit(_) => ValueType::Known(Type::Bool),
+        Expr::Null => ValueType::Null,
+        _ => ValueType::Unknown,
+    }
+}
+
+fn common_const_array_element_type(left: Type, right: Type) -> Type {
+    if left == right {
+        return left;
+    }
+    let left_underlying = literal_type_underlying(&left).unwrap_or(left);
+    let right_underlying = literal_type_underlying(&right).unwrap_or(right);
+    if transparent_type(&left_underlying) == transparent_type(&right_underlying) {
+        left_underlying
+    } else {
+        Type::Union(vec![left_underlying, right_underlying])
+    }
+}
+
+fn literal_type_underlying(ty: &Type) -> Option<Type> {
+    match ty {
+        Type::Lit(expr) => literal_underlying_type(expr),
+        _ => None,
     }
 }
 
@@ -2842,7 +3018,11 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
             if matches!(actual, Type::Never) {
                 return true;
             }
+            if let Type::Readonly(inner) = actual {
+                return is_assignable(expected, &ValueType::Known(*inner.clone()));
+            }
             match expected {
+                Type::Readonly(inner) => is_assignable(inner, &ValueType::Known(actual.clone())),
                 Type::Optional(inner) => match actual {
                     Type::Optional(actual_inner) => {
                         transparent_type(inner) == transparent_type(actual_inner)
@@ -2883,10 +3063,12 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                         .any(|expected_field| expected_field.name == *actual_name)
                 })
             }
+            Type::Readonly(inner) => is_assignable(inner, actual),
             _ => false,
         },
         ValueType::Array(elements) => match expected {
             Type::Array(element) => elements.iter().all(|elem| is_assignable(element, elem)),
+            Type::Readonly(inner) => is_assignable(inner, actual),
             _ => false,
         },
         ValueType::Union(variants) => variants

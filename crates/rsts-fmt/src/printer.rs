@@ -280,6 +280,10 @@ impl Printer {
                 self.print_type(element);
                 self.push("[]");
             }
+            Type::Readonly(inner) => {
+                self.push("readonly ");
+                self.print_type(inner);
+            }
             Type::Ref(t) => {
                 self.push("&");
                 self.print_type(t);
@@ -972,6 +976,10 @@ impl Printer {
                 self.push(" as ");
                 self.print_type(ty);
             }
+            Expr::ConstAssert(inner) => {
+                self.print_expr(inner);
+                self.push(" as const");
+            }
             Expr::If {
                 cond,
                 then_block,
@@ -1530,6 +1538,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         }
         Expr::Spread(inner) => 3 + expr_inline_len(inner),
         Expr::TypeAssert { value, ty } => 4 + expr_inline_len(value) + type_inline_len(ty),
+        Expr::ConstAssert(inner) => expr_inline_len(inner) + 9,
         Expr::ArrowFn { .. } | Expr::If { .. } => 30,
     }
 }
@@ -1558,6 +1567,7 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::Void => 4,
         Type::Named(s) | Type::Generic(s) => s.len(),
         Type::Array(element) => type_inline_len(element) + 2,
+        Type::Readonly(inner) => 9 + type_inline_len(inner),
         Type::Ref(t) => 1 + type_inline_len(t),
         Type::MutRef(t) => 5 + type_inline_len(t),
         Type::Optional(t) => type_inline_len(t) + 1,
@@ -1740,6 +1750,12 @@ mod tests {
             result,
             "import { x } from \"mod1\";\nimport { y } from \"mod2\";\n\nconst a: i32 = 1;\n"
         );
+    }
+
+    #[test]
+    fn formats_const_assertions_and_readonly_types() {
+        let result = fmt("const values: readonly i32[] = [1,2] as const;");
+        assert_eq!(result, "const values: readonly i32[] = [1, 2] as const;\n");
     }
 
     #[test]

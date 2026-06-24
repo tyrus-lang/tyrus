@@ -564,6 +564,31 @@ Literal types are widened to their underlying primitive type for operations
 (e.g., `42` behaves as `i32` in arithmetic). They are most useful in
 discriminated unions and flow-based narrowing.
 
+### Const assertions
+
+Use `as const` on literal expressions to preserve literal types and make nested
+object fields and arrays readonly:
+
+```typescript
+interface ConstConfig {
+    readonly mode: "dev";
+    readonly ports: readonly i32[];
+}
+
+const config: ConstConfig = {
+    mode: "dev",
+    ports: [3000, 3001],
+} as const;
+
+const mode: "dev" = config.mode;
+const firstPort: i32 = config.ports[0];
+```
+
+Const assertions are compile-time-only. They can be applied to primitive
+literals, array literals, and object literals. Array literals become
+`readonly T[]`; mutating methods such as `push`, `reverse`, and `fill` are
+rejected on readonly arrays.
+
 ### Variables
 
 ```typescript
