@@ -1,5 +1,6 @@
 use crate::ast::{Expr, Item, Param, ParamPattern, Program, Stmt, TemplatePart, Type};
 use crate::borrow_checker::BorrowChecker;
+use crate::doc_comments::{doc_comment_before_decl, extract_doc_comments, DocComment};
 use crate::lexer::Token;
 use crate::parser::Parser;
 use crate::type_checker::{CheckSeverity, TypeChecker};
@@ -28,6 +29,8 @@ pub enum SymbolKind {
     Variable,
     Parameter,
     Import,
+    Interface,
+    TypeAlias,
 }
 
 #[derive(Debug, Clone)]
@@ -42,6 +45,7 @@ pub struct Symbol {
     pub exported: bool,
     pub import_source: Option<String>,
     pub imported_name: Option<String>,
+    pub documentation: Option<DocComment>,
 }
 
 #[derive(Debug, Clone)]
@@ -189,6 +193,7 @@ pub fn analyze_with_imports(
     let (node_spans, call_sites) = NodeSpanCollector::new(&tokens, source.len()).collect(&program);
     collect_program_prototypes(&program, &mut prototypes);
     let exported = program.exports.iter().cloned().collect::<HashSet<_>>();
+    let doc_comments = extract_doc_comments(source);
     let mut symbols = Vec::new();
     let mut declaration_tokens = HashSet::new();
     let mut import_tokens = HashSet::new();
@@ -199,6 +204,15 @@ pub fn analyze_with_imports(
         &mut symbols,
         &mut declaration_tokens,
         &mut import_tokens,
+    );
+    collect_type_declaration_symbols(
+        &program,
+        &tokens,
+        source,
+        &doc_comments,
+        &exported,
+        &mut symbols,
+        &mut declaration_tokens,
     );
     for symbol in &mut symbols {
         if let Some(ty) = import_types.get(&symbol.name) {
@@ -255,8 +269,11 @@ pub fn analyze_with_imports(
             exported: exported.contains(name),
             import_source: None,
             imported_name: None,
+            documentation: None,
         });
     }
+
+    attach_documentation(source, &doc_comments, &mut symbols);
 
     let mut references = Vec::new();
     for (index, token) in tokens.iter().enumerate() {
@@ -1163,10 +1180,100 @@ fn collect_import_symbols(
                 exported: false,
                 import_source: Some(import.source.clone()),
                 imported_name: Some(specifier.imported.clone()),
+                documentation: None,
             });
         }
         token_index = token_index.saturating_add(1);
     }
+}
+
+fn attach_documentation(source: &str, docs: &[DocComment], symbols: &mut [Symbol]) {
+    for symbol in symbols {
+        symbol.documentation =
+            doc_comment_before_decl(source, symbol.declaration.start, docs).cloned();
+    }
+}
+
+fn collect_type_declaration_symbols(
+    program: &Program,
+    tokens: &[SpannedToken],
+    source: &str,
+    _docs: &[DocComment],
+    exported: &HashSet<String>,
+    symbols: &mut Vec<Symbol>,
+    declarations: &mut HashSet<usize>,
+) {
+    let mut cursor = 0;
+    for item in &program.items {
+        match item {
+            Item::InterfaceDecl { name, fields } => {
+                cursor = advance_token(tokens, cursor, |token| matches!(token, Token::Interface));
+                cursor = advance_token(
+                    tokens,
+                    cursor,
+                    |token| matches!(token, Token::Ident(value) if value == name),
+                );
+                let index = cursor.saturating_sub(1);
+                if index < tokens.len() && declarations.insert(index) {
+                    let range = tokens[index].range.clone();
+                    symbols.push(Symbol {
+                        name: name.clone(),
+                        ty: format!("interface {name}"),
+                        semantic_type: Some(Type::Object(fields.clone())),
+                        parameters: Vec::new(),
+                        kind: SymbolKind::Interface,
+                        declaration: range,
+                        scope: 0..source.len(),
+                        exported: exported.contains(name),
+                        import_source: None,
+                        imported_name: None,
+                        documentation: None,
+                    });
+                }
+            }
+            Item::TypeAlias { name, ty, .. } => {
+                cursor = advance_token(tokens, cursor, |token| matches!(token, Token::Type));
+                cursor = advance_token(
+                    tokens,
+                    cursor,
+                    |token| matches!(token, Token::Ident(value) if value == name),
+                );
+                let index = cursor.saturating_sub(1);
+                if index < tokens.len() && declarations.insert(index) {
+                    let range = tokens[index].range.clone();
+                    symbols.push(Symbol {
+                        name: name.clone(),
+                        ty: format!("type {name} = {ty}"),
+                        semantic_type: Some(ty.clone()),
+                        parameters: Vec::new(),
+                        kind: SymbolKind::TypeAlias,
+                        declaration: range,
+                        scope: 0..source.len(),
+                        exported: exported.contains(name),
+                        import_source: None,
+                        imported_name: None,
+                        documentation: None,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn advance_token(
+    tokens: &[SpannedToken],
+    from: usize,
+    predicate: impl Fn(&Token) -> bool,
+) -> usize {
+    let mut index = from;
+    while index < tokens.len() {
+        if predicate(&tokens[index].token) {
+            return index + 1;
+        }
+        index += 1;
+    }
+    index
 }
 
 fn assign_symbol_scopes(symbols: &mut [Symbol], tokens: &[SpannedToken], source_len: usize) {
@@ -1187,7 +1294,10 @@ fn assign_symbol_scopes(symbols: &mut [Symbol], tokens: &[SpannedToken], source_
 
     for symbol in symbols {
         symbol.scope = match symbol.kind {
-            SymbolKind::Import | SymbolKind::Function => 0..source_len,
+            SymbolKind::Import
+            | SymbolKind::Function
+            | SymbolKind::Interface
+            | SymbolKind::TypeAlias => 0..source_len,
             SymbolKind::Parameter => scopes
                 .iter()
                 .filter(|scope| scope.start > symbol.declaration.end)

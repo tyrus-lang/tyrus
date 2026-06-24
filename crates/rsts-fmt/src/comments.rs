@@ -6,6 +6,7 @@ pub struct Comment {
     pub range: Range<usize>,
     pub line: usize,
     pub is_block: bool,
+    pub is_doc: bool,
 }
 
 pub fn extract_comments(source: &str) -> Vec<Comment> {
@@ -28,13 +29,15 @@ pub fn extract_comments(source: &str) -> Vec<Comment> {
                 range: start..i,
                 line,
                 is_block: false,
+                is_doc: false,
             });
             continue;
         }
 
-        // Block comment: /* ... */
+        // Block comment: /* ... */ or /** ... */
         if i + 1 < source.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
             let start = i;
+            let is_doc = i + 2 < source.len() && bytes[i + 2] == b'*';
             i += 2;
             while i + 1 < source.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
                 i += 1;
@@ -49,6 +52,7 @@ pub fn extract_comments(source: &str) -> Vec<Comment> {
                 range: start..i,
                 line,
                 is_block: true,
+                is_doc,
             });
             continue;
         }

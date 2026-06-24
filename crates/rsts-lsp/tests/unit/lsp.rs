@@ -1,5 +1,40 @@
 use super::*;
 use crate::server::is_valid_inlay_argument_range;
+use rsts_core::doc_comments::DocComment;
+
+#[test]
+fn hover_markdown_includes_documentation() {
+    let doc = DocComment {
+        range: 0..1,
+        summary: "Greets the caller.".to_string(),
+        description: "Greets the caller.".to_string(),
+        ..Default::default()
+    };
+    let markdown = hover_markdown("greet", "(name: string) => void", None, Some(&doc));
+    assert!(markdown.starts_with("Greets the caller."));
+    assert!(markdown.contains("```rsts\ngreet: (name: string) => void\n```"));
+}
+
+#[test]
+fn completion_includes_documentation_for_symbols() {
+    let source = r#"/**
+ * Returns a constant.
+ *
+ * @param value The input value
+ * @returns The same value plus one
+ */
+const answer = (value: i32): i32 => value + 1;"#;
+    let analysis = analyze(source);
+    let symbol = analysis.symbol_named("answer").unwrap();
+    let item = symbol_completion_item(symbol);
+    let docs = match item.documentation {
+        Some(Documentation::MarkupContent(content)) => content.value,
+        _ => panic!("expected markup documentation"),
+    };
+    assert!(docs.contains("Returns a constant."));
+    assert!(docs.contains("@param value — The input value"));
+    assert!(docs.contains("@returns The same value plus one"));
+}
 
 #[test]
 fn handles_utf16_positions() {

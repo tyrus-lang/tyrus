@@ -624,9 +624,10 @@ const marker: string = "/* not a comment */";
 ```
 
 The VS Code extension provides syntax highlighting and editor commands for
-both `//` and `/* ... */`. Documentation comments such as `/** ... */` are
-currently accepted as ordinary block comments; structured documentation
-extraction is planned but not yet implemented.
+`//`, `/* ... */`, and documentation comments `/** ... */`. Documentation
+comments are parsed by the Language Server and shown in hover and completion.
+Supported tags include `@param`, `@returns`, `@deprecated`, and `@example`.
+Structured doc generation is planned for a future release.
 
 ### Ownership and move semantics
 

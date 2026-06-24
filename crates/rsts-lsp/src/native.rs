@@ -2,6 +2,7 @@
 
 use super::*;
 use rsts_core::ast::{expr_display, lit_display};
+use rsts_core::doc_comments::DocComment;
 
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
     match (module, name) {
@@ -124,12 +125,25 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
     Some(format!("{name}({arguments});"))
 }
 
-pub(super) fn hover_markdown(name: &str, detail: &str, example: Option<&str>) -> String {
-    let signature = format!("```rsts\n{name}: {detail}\n```");
-    match example {
-        Some(example) => format!("{signature}\n\nExample:\n\n```rsts\n{example}\n```"),
-        None => signature,
+pub(super) fn hover_markdown(
+    name: &str,
+    detail: &str,
+    example: Option<&str>,
+    documentation: Option<&DocComment>,
+) -> String {
+    let mut sections = Vec::new();
+    if let Some(doc) = documentation {
+        let markdown = doc.to_markdown();
+        if !markdown.is_empty() {
+            sections.push(markdown);
+        }
     }
+    let signature = format!("```rsts\n{name}: {detail}\n```");
+    sections.push(signature);
+    if let Some(example) = example {
+        sections.push(format!("Example:\n\n```rsts\n{example}\n```"));
+    }
+    sections.join("\n\n")
 }
 
 pub(super) fn native_exports() -> Vec<IndexedExport> {

@@ -2,6 +2,9 @@
 
 use super::*;
 use logos::Logos;
+use rsts_core::doc_comments::{
+    declaration_doc_anchor, doc_comment_before_decl, extract_doc_comments,
+};
 use rsts_core::{ast::Item, lexer::Token, parser::Parser};
 
 pub(super) fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
@@ -10,6 +13,8 @@ pub(super) fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
         SymbolKind::Variable => CompletionItemKind::VARIABLE,
         SymbolKind::Parameter => CompletionItemKind::VALUE,
         SymbolKind::Import => CompletionItemKind::REFERENCE,
+        SymbolKind::Interface => CompletionItemKind::INTERFACE,
+        SymbolKind::TypeAlias => CompletionItemKind::STRUCT,
     }
 }
 
@@ -200,6 +205,7 @@ pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
 }
 
 fn declared_type_completion_items(source: &str) -> Vec<CompletionItem> {
+    let docs = extract_doc_comments(source);
     let tokens = match Token::lexer(source).collect::<std::result::Result<Vec<_>, _>>() {
         Ok(tokens) => tokens,
         Err(_) => return Vec::new(),
@@ -218,12 +224,30 @@ fn declared_type_completion_items(source: &str) -> Vec<CompletionItem> {
             Item::TypeAlias { name, .. } => Some((name, "type alias", CompletionItemKind::STRUCT)),
             _ => None,
         })
-        .map(|(name, detail, kind)| CompletionItem {
-            label: name.clone(),
-            kind: Some(kind),
-            detail: Some(detail.to_string()),
-            sort_text: Some(format!("0_type_{name}")),
-            ..CompletionItem::default()
+        .map(|(name, detail, kind)| {
+            let decl_start = source
+                .match_indices(name)
+                .map(|(index, _)| index)
+                .find(|index| {
+                    source[..*index].trim_end().ends_with("interface ")
+                        || source[..*index].trim_end().ends_with("type ")
+                })
+                .unwrap_or(0);
+            let anchor = declaration_doc_anchor(source, decl_start);
+            let mut item = CompletionItem {
+                label: name.clone(),
+                kind: Some(kind),
+                detail: Some(detail.to_string()),
+                sort_text: Some(format!("0_type_{name}")),
+                ..CompletionItem::default()
+            };
+            if let Some(doc) = doc_comment_before_decl(source, anchor, &docs) {
+                item.documentation = Some(Documentation::MarkupContent(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: doc.to_markdown(),
+                }));
+            }
+            item
         })
         .collect()
 }
@@ -478,6 +502,12 @@ pub(super) fn symbol_completion_item(symbol: &Symbol) -> CompletionItem {
         detail: Some(symbol.ty.clone()),
         ..CompletionItem::default()
     };
+    if let Some(doc) = &symbol.documentation {
+        item.documentation = Some(Documentation::MarkupContent(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: doc.to_markdown(),
+        }));
+    }
     let parameters = symbol
         .parameters
         .iter()

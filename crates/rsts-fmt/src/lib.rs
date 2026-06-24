@@ -30,7 +30,9 @@ pub fn format_source(source: &str, config: &Config) -> String {
     for comment in &comments {
         let line = comment.line;
         let trimmed_src = src_lines[line].trim();
-        let is_trailing = !trimmed_src.starts_with("//") && !trimmed_src.starts_with("/*");
+        let is_trailing = !trimmed_src.starts_with("//")
+            && !trimmed_src.starts_with("/*")
+            && !trimmed_src.starts_with("/**");
 
         let anchor_line = if is_trailing {
             line

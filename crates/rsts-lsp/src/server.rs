@@ -107,6 +107,7 @@ impl LanguageServer for Backend {
         };
         let mut detail = symbol.ty.clone();
         let mut example = function_usage_example(&symbol.name, symbol);
+        let mut documentation = symbol.documentation.clone();
         if symbol.kind == SymbolKind::Import {
             let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
             if let Some(ty) = symbol
@@ -136,6 +137,7 @@ impl LanguageServer for Backend {
                     {
                         detail = target.ty.clone();
                         example = function_usage_example(&symbol.name, target);
+                        documentation = target.documentation.clone();
                     }
                 }
             }
@@ -143,7 +145,12 @@ impl LanguageServer for Backend {
         Ok(Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
-                value: hover_markdown(&symbol.name, &detail, example.as_deref()),
+                value: hover_markdown(
+                    &symbol.name,
+                    &detail,
+                    example.as_deref(),
+                    documentation.as_ref(),
+                ),
             }),
             range: Some(byte_range_to_lsp(&source, symbol.declaration.clone())),
         }))

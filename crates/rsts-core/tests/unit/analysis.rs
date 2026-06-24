@@ -39,6 +39,54 @@ fn exposes_contextually_inferred_callback_parameter_types() {
 }
 
 #[test]
+fn attaches_documentation_to_declarations() {
+    let source = r#"/**
+ * Adds two integers.
+ *
+ * @param left First operand
+ * @param right Second operand
+ * @returns Sum of the operands
+ */
+const add = (left: i32, right: i32): i32 => left + right;"#;
+    let analysis = analyze(source);
+    let symbol = analysis.symbol_named("add").unwrap();
+    let doc = symbol
+        .documentation
+        .as_ref()
+        .expect("expected documentation");
+    assert_eq!(doc.summary, "Adds two integers.");
+    assert_eq!(
+        doc.params.get("left").map(String::as_str),
+        Some("First operand")
+    );
+    assert_eq!(
+        doc.params.get("right").map(String::as_str),
+        Some("Second operand")
+    );
+    assert_eq!(doc.returns.as_deref(), Some("Sum of the operands"));
+}
+
+#[test]
+fn exposes_interface_documentation_symbols() {
+    let source = r#"/**
+ * User profile.
+ */
+interface User {
+    name: string;
+}"#;
+    let analysis = analyze(source);
+    let symbol = analysis.symbol_named("User").unwrap();
+    assert_eq!(symbol.kind, SymbolKind::Interface);
+    assert_eq!(
+        symbol
+            .documentation
+            .as_ref()
+            .map(|doc| doc.summary.as_str()),
+        Some("User profile.")
+    );
+}
+
+#[test]
 fn preserves_function_parameter_names_in_symbol_details() {
     let analysis = analyze("export const sum = (left: i32, right: i32): i32 => left + right;");
     let symbol = analysis.symbol_named("sum").unwrap();

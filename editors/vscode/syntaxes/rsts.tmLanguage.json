@@ -20,6 +20,16 @@
     "comments": {
       "patterns": [
         { "name": "comment.line.double-slash.rsts", "match": "//.*$" },
+        {
+          "name": "comment.block.documentation.rsts",
+          "begin": "/\\*\\*(?!/)",
+          "beginCaptures": { "0": { "name": "punctuation.definition.comment.rsts" } },
+          "end": "\\*/",
+          "endCaptures": { "0": { "name": "punctuation.definition.comment.rsts" } },
+          "patterns": [
+            { "name": "keyword.other.documentation.rsts", "match": "(?<=^|\\s)@[a-zA-Z_][a-zA-Z0-9_]*" }
+          ]
+        },
         { "name": "comment.block.rsts", "begin": "/\\*", "end": "\\*/" }
       ]
     },
