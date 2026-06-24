@@ -95,6 +95,7 @@ impl<'ctx> Codegen<'ctx> {
             module,
             builder: context.create_builder(),
             vars: vec![HashMap::new()],
+            var_concrete_types: vec![HashMap::new()],
             fns: HashMap::new(),
             fn_signatures: HashMap::new(),
             fn_param_metadata: HashMap::new(),
@@ -113,9 +114,11 @@ impl<'ctx> Codegen<'ctx> {
 
     pub(super) fn push_scope(&mut self) {
         self.vars.push(HashMap::new());
+        self.var_concrete_types.push(HashMap::new());
     }
     pub(super) fn pop_scope(&mut self) {
         self.vars.pop();
+        self.var_concrete_types.pop();
     }
 
     pub(super) fn store_var(&mut self, name: &str, ptr: PointerValue<'ctx>, ty: Type) {
@@ -133,6 +136,21 @@ impl<'ctx> Codegen<'ctx> {
         None
     }
 
+    pub(super) fn store_concrete_type(&mut self, name: &str, concrete: Type) {
+        if let Some(scope) = self.var_concrete_types.last_mut() {
+            scope.insert(name.to_string(), concrete);
+        }
+    }
+
+    pub(super) fn load_concrete_type(&self, name: &str) -> Option<Type> {
+        for scope in self.var_concrete_types.iter().rev() {
+            if let Some(ty) = scope.get(name) {
+                return Some(ty.clone());
+            }
+        }
+        None
+    }
+
     fn lit_underlying_type(&self, expr: &Box<Expr>) -> Type {
         match expr.as_ref() {
             Expr::StrLit(_) => Type::Str,
@@ -141,6 +159,15 @@ impl<'ctx> Codegen<'ctx> {
             Expr::BoolLit(_) => Type::Bool,
             Expr::Null => Type::Never,
             _ => Type::Never,
+        }
+    }
+
+    fn type_query_underlying_type(&self, expr: &Box<Expr>) -> Type {
+        // typeof expr at the type level (type T = typeof someVar) resolves
+        // to the static type of the expression. Fallback to Str for runtime typeof.
+        match expr.as_ref() {
+            Expr::Ident(name) => self.load_var(name).map(|(_, ty)| ty).unwrap_or(Type::Str),
+            _ => Type::Str,
         }
     }
 
@@ -231,6 +258,7 @@ impl<'ctx> Codegen<'ctx> {
                 .into(),
             Type::Never => unreachable!("never has no runtime value representation"),
             Type::Lit(expr) => self.llvm_type(&self.lit_underlying_type(expr)),
+            Type::TypeQuery(expr) => self.llvm_type(&self.type_query_underlying_type(expr)),
             Type::Void => unreachable!("void has no value representation"),
         }
     }

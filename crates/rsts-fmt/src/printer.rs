@@ -342,6 +342,10 @@ impl Printer {
             Type::Unknown => self.push("unknown"),
             Type::Never => self.push("never"),
             Type::Lit(expr) => self.push(&lit_display(expr)),
+            Type::TypeQuery(expr) => {
+                self.push("typeof ");
+                self.print_expr(expr);
+            }
         }
     }
 
@@ -796,6 +800,10 @@ impl Printer {
             }
             Expr::BitNot(inner) => {
                 self.push("~");
+                self.print_expr(inner);
+            }
+            Expr::Typeof(inner) => {
+                self.push("typeof ");
                 self.print_expr(inner);
             }
             Expr::PrefixIncr(inner) => {
@@ -1292,6 +1300,7 @@ impl Printer {
                 | Expr::PostfixDecr(..)
                 | Expr::Not(..)
                 | Expr::Neg(..)
+                | Expr::Typeof(..)
                 | Expr::Ternary { .. }
                 | Expr::Spread(..)
         )
@@ -1435,6 +1444,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         Expr::Not(inner) => 1 + expr_inline_len(inner),
         Expr::Neg(inner) => 1 + expr_inline_len(inner),
         Expr::BitNot(inner) => 1 + expr_inline_len(inner),
+        Expr::Typeof(inner) => 7 + expr_inline_len(inner),
         Expr::PrefixIncr(inner) => 2 + expr_inline_len(inner),
         Expr::PrefixDecr(inner) => 2 + expr_inline_len(inner),
         Expr::PostfixIncr(inner) => expr_inline_len(inner) + 2,
@@ -1536,6 +1546,7 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::Unknown => 7,
         Type::Never => 5,
         Type::Lit(expr) => lit_display(expr).len(),
+        Type::TypeQuery(expr) => 7 + expr_inline_len(expr),
     }
 }
 

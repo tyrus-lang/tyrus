@@ -513,6 +513,7 @@ impl Renamer {
             Expr::Not(inner)
             | Expr::Neg(inner)
             | Expr::BitNot(inner)
+            | Expr::Typeof(inner)
             | Expr::Unwrap(inner)
             | Expr::Spread(inner) => self.rename_expr(inner),
             Expr::TypeAssert { value, .. } => self.rename_expr(value),

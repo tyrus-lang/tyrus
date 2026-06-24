@@ -190,6 +190,10 @@ impl Parser {
             Some(Token::True) => Ok(Type::Lit(Box::new(Expr::BoolLit(true)))),
             Some(Token::False) => Ok(Type::Lit(Box::new(Expr::BoolLit(false)))),
             Some(Token::Null) => Ok(Type::Lit(Box::new(Expr::Null))),
+            Some(Token::Typeof) => {
+                let expr = self.parse_expr()?;
+                Ok(Type::TypeQuery(Box::new(expr)))
+            }
             Some(Token::Ident(name)) => {
                 let name = name.clone();
                 if self
@@ -1147,6 +1151,12 @@ impl Parser {
             Some(Token::Null) => {
                 self.advance();
                 Ok(Expr::Null)
+            }
+
+            Some(Token::Typeof) => {
+                self.advance();
+                let expr = self.parse_unary()?;
+                Ok(Expr::Typeof(Box::new(expr)))
             }
 
             Some(Token::LBrace) => {

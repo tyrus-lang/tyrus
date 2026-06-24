@@ -503,6 +503,45 @@ fn accepts_type_assertions() {
 }
 
 #[test]
+fn accepts_typeof_narrowing() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const value: string | i32 = 42;
+                if (typeof value === "string") {
+                    console.log(value);
+                }
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_typeof_type_query() {
+    assert_well_typed(
+        r#"
+            type MyType = typeof 42;
+            const main = (): void => {
+                const x: MyType = 42;
+                console.log(x);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_typeof_returning_string() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const t: string = typeof 42;
+                console.log(t);
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_destructure_param_with_mut() {
     assert_well_typed(
         r#"

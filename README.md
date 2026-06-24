@@ -1217,6 +1217,40 @@ Numeric conversions follow LLVM truncation and extension rules. Non-primitive
 assertions (object types, arrays) pass through as identity. This is equivalent
 to TypeScript's `value as Type` syntax.
 
+### `typeof` Operator
+
+The `typeof` operator returns a compile-time-resolved string describing the
+static type of a value. It returns one of `"string"`, `"number"`, `"boolean"`,
+`"object"`, or `"unknown"` (for union types, optionals, and types not
+determinable at compile time):
+
+```typescript
+const t1: string = typeof 42;       // "number"
+const t2: string = typeof "hello";  // "string"
+const t3: string = typeof true;     // "boolean"
+const t4: string = typeof null;     // "unknown"  (nullable)
+```
+
+**Type query** — captures the compile-time type of an expression in a type alias:
+
+```typescript
+type T = typeof 42;
+const x: T = 100;   // T is i32
+```
+
+**Narrowing** — `typeof` comparisons in `if` conditions narrow the flow type
+of the variable:
+
+```typescript
+const value: string | i32 = 42;
+if (typeof value === "number") {
+    console.log(typeof value);  // typeof narrows to "number" here
+}
+```
+
+> Note: Narrowing is applied at the type-checker level. At the codegen level,
+> `typeof value` still emits runtime code that checks the actual value.
+
 ---
 
 ## What is NOT in v1 (planned for v2+)

@@ -40,6 +40,8 @@ pub enum Type {
     Never,
     /// Literal type — exact value as type (e.g. `"active"`, `42`, `true`).
     Lit(Box<Expr>),
+    /// Type query — `typeof expr` as a type.
+    TypeQuery(Box<Expr>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -115,7 +117,23 @@ impl std::fmt::Display for Type {
             Type::Unknown => write!(f, "unknown"),
             Type::Never => write!(f, "never"),
             Type::Lit(expr) => write!(f, "{}", lit_display(expr)),
+            Type::TypeQuery(expr) => write!(f, "typeof {}", expr_display(expr)),
         }
+    }
+}
+
+/// Format an expression for display.
+pub fn expr_display(expr: &Expr) -> String {
+    match expr {
+        Expr::Typeof(inner) => format!("typeof {}", expr_display(inner)),
+        Expr::StrLit(s) => format!("\"{}\"", s),
+        Expr::IntLit(n) => n.to_string(),
+        Expr::FloatLit(n) => format!("{n}"),
+        Expr::BoolLit(true) => "true".to_string(),
+        Expr::BoolLit(false) => "false".to_string(),
+        Expr::Null => "null".to_string(),
+        Expr::Ident(name) => name.clone(),
+        _ => "<expr>".to_string(),
     }
 }
 
@@ -298,6 +316,9 @@ pub enum Expr {
 
     // Unwrap nullable: expr!
     Unwrap(Box<Expr>),
+
+    // Typeof: typeof expr
+    Typeof(Box<Expr>),
 
     // Spread: ...expr (in arrays, calls, or destructure)
     Spread(Box<Expr>),

@@ -816,3 +816,20 @@ fn emits_for_of_loop_over_array() {
     assert!(ir.contains("forof.body"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn emits_typeof_as_string_constant() {
+    let source = r#"
+        const main = (): void => {
+            const t: string = typeof 42;
+            console.log(t);
+        };
+    "#;
+    let tokens: Vec<Token> = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-typeof-{}", std::process::id()));
+    compile(&program, "typeof_example", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(ir.contains("number"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}

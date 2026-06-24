@@ -152,6 +152,44 @@ impl BorrowChecker {
         }
     }
 
+    /// Returns `(variable, type_name, narrow_to_type_when_true)` for
+    /// `typeof x === "typename"` / `typeof x !== "typename"`.
+    fn typeof_narrowing(expr: &Expr) -> Option<(String, String, bool)> {
+        let Expr::BinOp { op, left, right } = expr else {
+            return None;
+        };
+        let (typeof_expr, type_name) = match (left.as_ref(), right.as_ref()) {
+            (Expr::Typeof(inner), Expr::StrLit(name)) => (inner, name.clone()),
+            (Expr::StrLit(name), Expr::Typeof(inner)) => (inner, name.clone()),
+            _ => return None,
+        };
+        let var_name = match typeof_expr.as_ref() {
+            Expr::Ident(name) => name.clone(),
+            _ => return None,
+        };
+        match op {
+            BinOp::Eq => Some((var_name, type_name, true)),
+            BinOp::Neq => Some((var_name, type_name, false)),
+            _ => None,
+        }
+    }
+
+    fn apply_typeof_narrowing(
+        &mut self,
+        narrowing: Option<&(String, String, bool)>,
+        branch_true: bool,
+    ) {
+        if let Some((name, _type_name, is_type_in_then)) = narrowing {
+            if *is_type_in_then == branch_true {
+                if let Some(var) = self.lookup_mut(name) {
+                    // Mark the variable as known-non-null when narrowed to a concrete type
+                    // (typeof narrowing implies the value is not null/undefined)
+                    var.known_non_null = true;
+                }
+            }
+        }
+    }
+
     // ── Public API ────────────────────────────────────────────────────────────
 
     pub fn check_program(&mut self, program: &Program) -> Vec<String> {
@@ -561,9 +599,11 @@ impl BorrowChecker {
                 self.check_expr_read(right);
             }
 
-            Expr::Not(inner) | Expr::Neg(inner) | Expr::BitNot(inner) | Expr::Spread(inner) => {
-                self.check_expr_read(inner)
-            }
+            Expr::Not(inner)
+            | Expr::Neg(inner)
+            | Expr::BitNot(inner)
+            | Expr::Typeof(inner)
+            | Expr::Spread(inner) => self.check_expr_read(inner),
 
             Expr::PrefixIncr(inner)
             | Expr::PrefixDecr(inner)
@@ -635,10 +675,12 @@ impl BorrowChecker {
             } => {
                 self.check_expr_read(cond);
                 let scopes_before_branches = self.scopes.clone();
-                let narrowing = Self::null_narrowing(cond);
+                let null_narrow = Self::null_narrowing(cond);
+                let typeof_narrow = Self::typeof_narrowing(cond);
 
                 self.push_scope();
-                self.apply_null_narrowing(narrowing, true);
+                self.apply_null_narrowing(null_narrow, true);
+                self.apply_typeof_narrowing(typeof_narrow.as_ref(), true);
                 for stmt in then_block {
                     self.check_stmt(stmt);
                 }
@@ -647,7 +689,8 @@ impl BorrowChecker {
                 if let Some(else_stmts) = else_block {
                     self.scopes = scopes_before_branches.clone();
                     self.push_scope();
-                    self.apply_null_narrowing(narrowing, false);
+                    self.apply_null_narrowing(null_narrow, false);
+                    self.apply_typeof_narrowing(typeof_narrow.as_ref(), false);
                     for stmt in else_stmts {
                         self.check_stmt(stmt);
                     }

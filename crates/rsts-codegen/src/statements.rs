@@ -26,6 +26,11 @@ impl<'ctx> Codegen<'ctx> {
                 let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
                 let val = self.emit_expr_as(value, &ty)?;
                 self.builder.build_store(alloca, val).unwrap();
+                if matches!(transparent_codegen_type(&ty), Type::Union(_)) {
+                    if let Some(concrete) = self.expr_type_hint(value) {
+                        self.store_concrete_type(name, concrete);
+                    }
+                }
                 self.store_var(name, alloca, ty);
                 Ok(())
             }

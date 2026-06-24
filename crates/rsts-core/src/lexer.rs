@@ -67,6 +67,9 @@ pub enum Token {
     #[token("switch")]
     Switch,
 
+    #[token("typeof")]
+    Typeof,
+
     #[token("case")]
     Case,
 

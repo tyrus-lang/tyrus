@@ -49,6 +49,30 @@ fn parses_for_of_loop() {
 }
 
 #[test]
+fn parses_typeof_expression() {
+    let program = parse("const main = (): void => { const t: string = typeof 42; };");
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    assert!(matches!(
+        &body[0],
+        Stmt::VarDecl {
+            value: Expr::Typeof(..),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn parses_typeof_type_query() {
+    let program = parse("type T = typeof 42; const main = (): void => { const x: T = 42; };");
+    let Item::TypeAlias { ty, .. } = &program.items[0] else {
+        panic!("expected type alias");
+    };
+    assert!(matches!(ty, Type::TypeQuery(..)));
+}
+
+#[test]
 fn parses_optional_object_fields_and_object_update() {
     let program = parse(
         r#"

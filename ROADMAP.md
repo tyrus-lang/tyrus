@@ -321,7 +321,7 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 8. ~~**`for...of`** — iteração sobre arrays com sintaxe `for (const elem of array)`.~~ ✅
 9. ~~**Objetos: opcionais, excesso de props, atualização imutável** — campos `?` em object types, checagem de props extras, `{ ...obj, key: val }`.~~ ✅
 10. ~~**Type assertions (`as`)** — `value as Type` para narrowing explícito, com validação em debug.~~ ✅
-11. **Operador `typeof`** — narrowing em runtime (`typeof x === "string"`) e type query (`type T = typeof expr`).
+11. ~~**Operador `typeof`** — narrowing em runtime (`typeof x === "string"`) e type query (`type T = typeof expr`).~~ ✅
 12. **`as const`** — literais profundamente imutáveis com tipo widening controlado.
 13. **Comentários de documentação `/** ... */`** — integrados a hover, completion e futura geração de docs.
 14. **Conversões e literais numéricos** — hex `0xFF`, bin `0b101`, oct `0o77`, notação científica, separadores `_`, regras de truncamento e overflow.

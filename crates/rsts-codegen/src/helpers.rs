@@ -39,9 +39,11 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                 expression(left, names);
                 expression(right, names);
             }
-            Expr::Not(value) | Expr::Neg(value) | Expr::BitNot(value) | Expr::Unwrap(value) => {
-                expression(value, names)
-            }
+            Expr::Not(value)
+            | Expr::Neg(value)
+            | Expr::BitNot(value)
+            | Expr::Typeof(value)
+            | Expr::Unwrap(value) => expression(value, names),
             Expr::TypeAssert { value, .. } => expression(value, names),
             Expr::PrefixIncr(value)
             | Expr::PrefixDecr(value)
@@ -327,6 +329,7 @@ pub(super) fn mangle_type(ty: &Type) -> String {
             };
             format!("lit_{}", mangle_type(&ut))
         }
+        Type::TypeQuery(expr) => format!("typeof_{}", expr_display(expr)),
     }
 }
 

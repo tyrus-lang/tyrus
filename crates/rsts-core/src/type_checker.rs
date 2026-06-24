@@ -336,11 +336,12 @@ impl TypeChecker {
                 ty,
                 merged_fields: _,
             } => {
-                self.type_aliases.insert(name.clone(), ty.clone());
+                let resolved_ty = self.resolve_type_query(ty);
+                self.type_aliases.insert(name.clone(), resolved_ty.clone());
                 self.declare(
                     name,
                     Symbol {
-                        ty: ValueType::known(ty),
+                        ty: ValueType::known(&resolved_ty),
                         mutable: false,
                         kind: SymbolKind::Variable,
                         used: false,
@@ -380,6 +381,33 @@ impl TypeChecker {
                 self.require_assignable(ty, &actual, name, "E0308");
             }
             Item::Stmt(statement) => self.check_stmt(statement),
+        }
+    }
+
+    fn resolve_type_query(&mut self, ty: &Type) -> Type {
+        match ty {
+            Type::TypeQuery(expr) => {
+                let value_ty = self.check_expr(expr);
+                value_type_to_type(&value_ty).unwrap_or(Type::Unknown)
+            }
+            Type::Array(inner) => Type::Array(Box::new(self.resolve_type_query(inner))),
+            Type::Ref(inner) => Type::Ref(Box::new(self.resolve_type_query(inner))),
+            Type::MutRef(inner) => Type::MutRef(Box::new(self.resolve_type_query(inner))),
+            Type::Optional(inner) => Type::Optional(Box::new(self.resolve_type_query(inner))),
+            Type::Function { params, ret } => Type::Function {
+                params: params.iter().map(|p| self.resolve_type_query(p)).collect(),
+                ret: Box::new(self.resolve_type_query(ret)),
+            },
+            Type::GenericFunction {
+                type_params,
+                params,
+                ret,
+            } => Type::GenericFunction {
+                type_params: type_params.clone(),
+                params: params.iter().map(|p| self.resolve_type_query(p)).collect(),
+                ret: Box::new(self.resolve_type_query(ret)),
+            },
+            _ => ty.clone(),
         }
     }
 
@@ -501,7 +529,12 @@ impl TypeChecker {
                 let actual = self.check_expr_as(value, ty);
                 let resolved_ty = match &actual {
                     ValueType::Known(actual_ty) if matches!(ty, Type::Infer) => actual_ty.clone(),
-                    _ => ty.clone(),
+                    _ => match ty {
+                        Type::Named(name) => {
+                            self.type_aliases.get(name).cloned().unwrap_or(ty.clone())
+                        }
+                        _ => ty.clone(),
+                    },
                 };
                 self.require_assignable(&resolved_ty, &actual, name, "E0308");
                 let kind = if matches!(actual, ValueType::Known(Type::Function { .. })) {
@@ -1345,6 +1378,10 @@ impl TypeChecker {
                 }
                 actual
             }
+            Expr::Typeof(inner) => {
+                self.check_expr(inner);
+                ValueType::Known(Type::Str)
+            }
             Expr::BinOp { op, left, right } => self.check_binary(op, left, right),
             Expr::FnCall {
                 callee,
@@ -1433,10 +1470,21 @@ impl TypeChecker {
             } => {
                 let condition = self.check_expr(cond);
                 self.require_bool(&condition, "if condition");
-                let narrowing = null_narrowing(cond);
-                self.check_narrowed_block(then_block, narrowing.as_ref(), true);
+                let null_narrow = null_narrowing(cond);
+                let typeof_narrow = typeof_narrowing(cond);
+                self.check_narrowed_block(
+                    then_block,
+                    null_narrow.as_ref(),
+                    typeof_narrow.as_ref(),
+                    true,
+                );
                 if let Some(block) = else_block {
-                    self.check_narrowed_block(block, narrowing.as_ref(), false);
+                    self.check_narrowed_block(
+                        block,
+                        null_narrow.as_ref(),
+                        typeof_narrow.as_ref(),
+                        false,
+                    );
                 }
                 ValueType::Known(Type::Void)
             }
@@ -2012,11 +2060,12 @@ impl TypeChecker {
     fn check_narrowed_block(
         &mut self,
         statements: &[Stmt],
-        narrowing: Option<&(String, bool)>,
+        null_narrowing: Option<&(String, bool)>,
+        typeof_narrowing: Option<&(String, String, bool)>,
         then_branch: bool,
     ) {
         self.push_scope();
-        if let Some((name, non_null_in_then)) = narrowing {
+        if let Some((name, non_null_in_then)) = null_narrowing {
             if *non_null_in_then == then_branch {
                 if let Some(symbol) = self.lookup(name).cloned() {
                     if let ValueType::Known(Type::Optional(inner)) = symbol.ty.clone() {
@@ -2028,6 +2077,20 @@ impl TypeChecker {
                             },
                         );
                     }
+                }
+            }
+        }
+        if let Some((name, type_name, is_type_in_then)) = typeof_narrowing {
+            if *is_type_in_then == then_branch {
+                if let Some(symbol) = self.lookup(name).cloned() {
+                    let narrowed_ty = type_name_to_type(type_name);
+                    self.declare(
+                        name,
+                        Symbol {
+                            ty: ValueType::Known(narrowed_ty),
+                            ..symbol
+                        },
+                    );
                 }
             }
         }
@@ -3056,6 +3119,9 @@ fn is_console_value(ty: &ValueType) -> bool {
             ValueType::Known(known)
                 if matches!(transparent_type(known), Type::Unknown | Type::Lit(_))
         )
+        || matches!(ty, ValueType::Known(Type::Union(variants)) if variants.iter().all(|v| {
+            is_console_value(&ValueType::Known(v.clone()))
+        }))
 }
 
 fn is_template_value(ty: &ValueType) -> bool {
@@ -3108,6 +3174,50 @@ fn null_narrowing(condition: &Expr) -> Option<(String, bool)> {
         BinOp::Neq => Some((name, true)),
         BinOp::Eq => Some((name, false)),
         _ => None,
+    }
+}
+
+/// Detects `typeof x === "typename"` / `typeof x !== "typename"` patterns
+/// and returns `(variable_name, type_name, narrow_to_type_when_true)`.
+fn typeof_narrowing(condition: &Expr) -> Option<(String, String, bool)> {
+    let Expr::BinOp {
+        op, left, right, ..
+    } = condition
+    else {
+        return None;
+    };
+    // typeof expr === "string"
+    let (typeof_expr, type_name) = match (left.as_ref(), right.as_ref()) {
+        (Expr::Typeof(inner), Expr::StrLit(name)) => (inner, name),
+        (Expr::StrLit(name), Expr::Typeof(inner)) => (inner, name),
+        _ => return None,
+    };
+    let var_name = match typeof_expr.as_ref() {
+        Expr::Ident(name) => name.clone(),
+        _ => return None,
+    };
+    match op {
+        BinOp::Eq => Some((var_name, type_name.clone(), true)),
+        BinOp::Neq => Some((var_name, type_name.clone(), false)),
+        _ => None,
+    }
+}
+
+/// Converts a type name string (e.g., "string", "number", "boolean")
+/// to the corresponding rsts Type.
+fn type_name_to_type(type_name: &str) -> Type {
+    match type_name {
+        "string" => Type::Str,
+        "number" => Type::F64,
+        "boolean" | "bool" => Type::Bool,
+        "i32" => Type::I32,
+        "i64" => Type::I64,
+        "f32" => Type::F32,
+        "f64" => Type::F64,
+        "void" => Type::Void,
+        "unknown" => Type::Unknown,
+        "never" => Type::Never,
+        _ => Type::Named(type_name.to_string()),
     }
 }
 

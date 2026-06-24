@@ -180,7 +180,8 @@
         { "name": "keyword.control.export.rsts", "match": "\\bexport\\b" },
         { "name": "storage.type.interface.rsts", "match": "\\b(?:interface|type)\\b" },
         { "name": "storage.modifier.rsts", "match": "\\b(?:extends|readonly)\\b" },
-        { "name": "storage.modifier.borrow.rsts", "match": "(?<=&)\\bmut\\b" }
+        { "name": "storage.modifier.borrow.rsts", "match": "(?<=&)\\bmut\\b" },
+        { "name": "keyword.operator.expression.rsts", "match": "\\btypeof\\b" }
       ]
     },
     "constants": {

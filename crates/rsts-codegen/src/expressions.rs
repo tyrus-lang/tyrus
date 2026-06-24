@@ -210,6 +210,33 @@ impl<'ctx> Codegen<'ctx> {
                 let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
                 Ok(ptr_ty.const_null().into())
             }
+            Expr::Typeof(inner) => {
+                let hint = self.expr_type_hint(inner);
+                let type_str = if let Some(ty) = hint {
+                    match transparent_codegen_type(&ty) {
+                        Type::Str => "string",
+                        Type::Bool => "boolean",
+                        Type::I32 | Type::I64 => "number",
+                        Type::F32 | Type::F64 => "number",
+                        Type::Void => "void",
+                        Type::Unknown => "unknown",
+                        Type::Never => "never",
+                        Type::Optional(_) => "object",
+                        Type::Array(_) => "object",
+                        Type::Object(_) => "object",
+                        Type::Function { .. } | Type::GenericFunction { .. } => "function",
+                        _ => "unknown",
+                    }
+                } else {
+                    self.emit_expr(inner)?;
+                    "unknown"
+                };
+                let global = self
+                    .builder
+                    .build_global_string_ptr(type_str, "typeof")
+                    .unwrap();
+                Ok(global.as_pointer_value().into())
+            }
             Expr::ObjectLit(_) => {
                 Err("error: object literal requires an expected interface type".to_string())
             }
@@ -1908,9 +1935,18 @@ impl<'ctx> Codegen<'ctx> {
                     _ => None,
                 }
             }
-            Expr::Ident(name) | Expr::Borrow { name, .. } => self.load_var(name).map(|(_, ty)| ty),
+            Expr::Ident(name) | Expr::Borrow { name, .. } => self.load_var(name).map(|(_, ty)| {
+                if matches!(transparent_codegen_type(&ty), Type::Union(_)) {
+                    self.load_concrete_type(name).unwrap_or(ty)
+                } else {
+                    ty
+                }
+            }),
+            Expr::IntLit(_) => Some(Type::I32),
+            Expr::FloatLit(_) => Some(Type::F64),
             Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
             Expr::BoolLit(_) | Expr::Not(_) => Some(Type::Bool),
+            Expr::Typeof(_) => Some(Type::Str),
             Expr::FnCall { callee, .. } => self
                 .fn_signatures
                 .get(callee)
@@ -2020,11 +2056,7 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 })
             }
-            Expr::IntLit(_)
-            | Expr::FloatLit(_)
-            | Expr::Null
-            | Expr::ArrowFn { .. }
-            | Expr::If { .. } => None,
+            Expr::Null | Expr::ArrowFn { .. } | Expr::If { .. } => None,
             Expr::Neg(inner) | Expr::BitNot(inner) => self.expr_type_hint(inner),
             Expr::PrefixIncr(inner)
             | Expr::PostfixIncr(inner)

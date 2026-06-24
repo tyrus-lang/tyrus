@@ -1,7 +1,7 @@
 //! Native module signatures, parameter names, and usage examples.
 
 use super::*;
-use rsts_core::ast::lit_display;
+use rsts_core::ast::{expr_display, lit_display};
 
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
     match (module, name) {
@@ -110,6 +110,7 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 Type::Never => param_name,
                 Type::Lit(e) => lit_display(e),
                 Type::Void => "value".to_string(),
+                Type::TypeQuery(expr) => format!("typeof {}", expr_display(expr)),
             }
         })
         .collect::<Vec<_>>()

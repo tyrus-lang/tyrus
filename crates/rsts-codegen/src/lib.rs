@@ -40,6 +40,9 @@ pub struct Codegen<'ctx> {
     builder: Builder<'ctx>,
     /// Variable name to stack slot.
     vars: Vec<HashMap<String, (PointerValue<'ctx>, Type)>>,
+    /// Track concrete value type for variables with union declared types.
+    /// Parallel to `vars` — same scope stack, same variable names.
+    var_concrete_types: Vec<HashMap<String, Type>>,
     /// Declared functions.
     fns: HashMap<String, FunctionValue<'ctx>>,
     fn_signatures: HashMap<String, (Vec<Type>, Type)>,
