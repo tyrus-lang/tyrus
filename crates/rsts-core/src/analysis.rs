@@ -1524,7 +1524,7 @@ fn format_compact_help(help: &str) -> String {
     let Some(example) = example.strip_suffix('`') else {
         return format!("help: {help}");
     };
-    format!("help: for example:\n```typescript\n{example}\n```")
+    format!("help: for example:\n\n```rsts\n{example}\n```")
 }
 
 fn render_compact_diagnostic_label(

@@ -47,27 +47,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     );
   }
 
-  context.subscriptions.push(
-    vscode.languages.registerHoverProvider("rsts", {
-      provideHover(document, position) {
-        const diagnostic = vscode.languages
-          .getDiagnostics(document.uri)
-          .find(
-            (candidate) =>
-              candidate.source === "rsts" && candidate.range.contains(position),
-          );
-        if (!diagnostic) {
-          return undefined;
-        }
-
-        const markdown = new vscode.MarkdownString(diagnostic.message);
-        markdown.supportThemeIcons = true;
-        markdown.isTrusted = false;
-        return new vscode.Hover(markdown, diagnostic.range);
-      },
-    }),
-  );
-
   // Register the formatter provider
   if (configuration.get<boolean>("format.enable", true)) {
     context.subscriptions.push(

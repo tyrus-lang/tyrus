@@ -67,14 +67,10 @@ fn diagnostics_include_related_information() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.rsts").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
-    assert!(lsp.message.contains("use of moved value: `name`"));
-    assert!(lsp.message.contains("line "));
-    assert!(lsp.message.contains("console.log(name);"));
-    assert!(lsp.message.contains("^^^^"));
-    assert!(lsp.message.contains("value moved here"));
-    assert!(lsp.message.contains("help: borrow `name`"));
-    assert!(lsp.message.contains("help: for example:\n```typescript"));
-    assert!(lsp.message.contains("const moved: &string = &name;"));
+    assert_eq!(lsp.message, "use of moved value: `name`");
+    assert!(!lsp.message.contains("line "));
+    assert!(!lsp.message.contains("console.log(name);"));
+    assert!(!lsp.message.contains("^^^^"));
     assert!(!lsp.message.contains(" --> "));
     assert!(!lsp.message.contains(" | "));
     let related = lsp.related_information.unwrap();
@@ -84,7 +80,7 @@ fn diagnostics_include_related_information() {
 }
 
 #[test]
-fn diagnostic_hover_uses_markdown_with_typescript_fix_example() {
+fn diagnostic_hover_uses_markdown_with_rsts_fix_example() {
     let source = r#"
         const main = (): void => {
             const name: string = "Ada";
@@ -105,7 +101,8 @@ fn diagnostic_hover_uses_markdown_with_typescript_fix_example() {
     assert!(markdown.contains("```\n            console.log(name);"));
     assert!(markdown.contains("^^^^"));
     assert!(markdown.contains("value moved here"));
-    assert!(markdown.contains("```typescript\nconst moved: &string = &name;\n```"));
+    assert!(markdown.contains("help: borrow `name` at the move site"));
+    assert!(markdown.contains("```rsts\nconst moved: &string = &name;\n```"));
 }
 
 #[test]
@@ -124,13 +121,16 @@ fn reference_type_mismatch_diagnostics_include_related_information() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.rsts").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
-    assert!(lsp.message.contains("change the annotation to `&string`"));
-    assert!(lsp.message.contains("line "));
-    assert!(lsp
+    assert_eq!(
+        lsp.message,
+        "mismatched types for `copyBorrowedNewName`: expected `string`, found `&string`"
+    );
+    assert!(!lsp.message.contains("change the annotation to `&string`"));
+    assert!(!lsp.message.contains("line "));
+    assert!(!lsp
         .message
         .contains("const copyBorrowedNewName: string = &copyNewName;"));
-    assert!(lsp.message.contains("^^^^"));
-    assert!(lsp.message.contains("this expression creates a borrow"));
+    assert!(!lsp.message.contains("^^^^"));
     assert!(!lsp.message.contains(" --> "));
     assert!(!lsp.message.contains(" | "));
     let related = lsp.related_information.unwrap();

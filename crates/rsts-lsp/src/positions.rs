@@ -26,7 +26,7 @@ pub(super) fn diagnostic_to_lsp(
         }),
         source: Some("rsts".to_string()),
         code: Some(NumberOrString::String(diagnostic.code.clone())),
-        message: render_diagnostic_message(source, diagnostic),
+        message: diagnostic.message.clone(),
         related_information: (!related_information.is_empty()).then_some(related_information),
         ..Diagnostic::default()
     }
@@ -90,7 +90,7 @@ fn format_hover_help(help: &str) -> String {
     let Some(example) = example.strip_suffix('`') else {
         return format!("help: {help}");
     };
-    format!("help: for example:\n\n```typescript\n{example}\n```")
+    format!("help: for example:\n\n```rsts\n{example}\n```")
 }
 
 pub(super) fn byte_range_to_lsp(source: &str, range: std::ops::Range<usize>) -> Range {
