@@ -367,7 +367,9 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(concrete) = self.load_concrete_type(name) {
                         if !matches!(transparent_codegen_type(&concrete), Type::Union(_)) {
                             // Narrowed to a concrete variant — extract payload.
-                            return self.load_union_payload(ptr, &concrete, name);
+                            if let Type::Union(variants) = resolved_ty {
+                                return self.load_union_payload(variants, ptr, &concrete, name);
+                            }
                         }
                     }
                 }
@@ -436,7 +438,9 @@ impl<'ctx> Codegen<'ctx> {
                 if matches!(resolved_ty, Type::Union(_)) {
                     if let Some(concrete) = self.load_concrete_type(name) {
                         if !matches!(transparent_codegen_type(&concrete), Type::Union(_)) {
-                            return self.load_union_payload(ptr, &concrete, name);
+                            if let Type::Union(variants) = resolved_ty {
+                                return self.load_union_payload(variants, ptr, &concrete, name);
+                            }
                         }
                     }
                 }

@@ -31,12 +31,12 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let ty = self.resolve_type(&effective_ty);
                 if let Type::Union(variants) = transparent_codegen_type(&ty).clone() {
-                    let union_ty = self.union_llvm_type();
+                    let union_ty = self.union_llvm_type(&variants);
                     let alloca = self.builder.build_alloca(union_ty, name).unwrap();
                     let concrete = self.union_variant_for_expr(value, &variants);
                     let tag = Self::union_variant_index(&variants, &concrete);
                     let val = self.emit_expr_as(value, &concrete)?;
-                    self.store_union_variant(alloca, tag, val)?;
+                    self.store_union_variant(&variants, alloca, tag, val)?;
                     self.store_concrete_type(name, concrete);
                     self.store_var(name, alloca, ty);
                 } else {
@@ -70,7 +70,7 @@ impl<'ctx> Codegen<'ctx> {
                     let concrete = self.union_variant_for_expr(value, variants);
                     let tag = Self::union_variant_index(variants, &concrete);
                     let val = self.emit_expr_as(value, &concrete)?;
-                    self.store_union_variant(ptr, tag, val)?;
+                    self.store_union_variant(variants, ptr, tag, val)?;
                     self.store_concrete_type(name, concrete);
                     return Ok(());
                 }
@@ -974,7 +974,7 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(bool_ty.const_zero());
         }
 
-        let union_ty = self.union_llvm_type();
+        let union_ty = self.union_llvm_type(declared_variants);
         let tag_ptr = self
             .builder
             .build_struct_gep(union_ty, ptr, 0, "union.tag")

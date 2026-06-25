@@ -187,7 +187,7 @@ impl<'ctx> Codegen<'ctx> {
         union_ptr: PointerValue<'ctx>,
         variants: &[Type],
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let tag = self.load_union_tag(union_ptr)?;
+        let tag = self.load_union_tag(variants, union_ptr)?;
         let i8_ty = self.context.i8_type();
 
         let fn_val = self
@@ -233,7 +233,12 @@ impl<'ctx> Codegen<'ctx> {
             // Print this variant
             self.builder.position_at_end(print_bb);
             self.emit_print_value(
-                self.load_union_payload(union_ptr, &variants[i], &format!("log.val.{}", i))?,
+                self.load_union_payload(
+                    variants,
+                    union_ptr,
+                    &variants[i],
+                    &format!("log.val.{}", i),
+                )?,
                 &variants[i],
             );
             self.builder.build_unconditional_branch(merge_bb).unwrap();

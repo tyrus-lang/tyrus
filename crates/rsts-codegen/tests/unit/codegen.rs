@@ -130,6 +130,7 @@ fn emits_tagged_union_discriminant_narrowing() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("union.tag.matches"));
     assert!(ir.contains("union.payload"));
+    assert!(ir.contains("{ i8, { ptr, double, double } }"));
     std::fs::remove_file(ir_path).unwrap();
 }
 
@@ -1025,7 +1026,7 @@ fn emits_tagged_union_struct_type() {
     let output = std::env::temp_dir().join(format!("rsts-union-struct-{}", std::process::id()));
     compile(&program, "union_example", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
-    assert!(ir.contains("{ i8, i128 }"));
+    assert!(ir.contains("{ i8, ptr }"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 

@@ -176,17 +176,25 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Create the LLVM struct type for a tagged union.
     ///
-    /// The i128 payload slot is wide and aligned enough for every primitive
-    /// value currently storable in a union, including pointers, i128/u128, and
-    /// f128.
-    pub(super) fn union_llvm_type(&self) -> StructType<'ctx> {
+    /// LLVM spells the tag byte as `i8`; it is used as an unsigned internal
+    /// tag.  The payload field uses the largest variant type so LLVM inserts
+    /// the right padding/alignment for every variant stored in this union.
+    pub(super) fn union_llvm_type(&self, variants: &[Type]) -> StructType<'ctx> {
         self.context.struct_type(
             &[
                 self.context.i8_type().into(),
-                self.context.i128_type().into(),
+                self.union_payload_type(variants).into(),
             ],
             false,
         )
+    }
+
+    fn union_payload_type(&self, variants: &[Type]) -> BasicTypeEnum<'ctx> {
+        let largest = variants
+            .iter()
+            .max_by_key(|variant| self.type_layout(variant).0)
+            .unwrap_or(&Type::I128);
+        self.llvm_type(largest)
     }
 
     /// Compute the variant tag index for a concrete type inside a union.
@@ -197,11 +205,12 @@ impl<'ctx> Codegen<'ctx> {
     /// Store a variant value into a tagged union at the given pointer.
     pub(super) fn store_union_variant(
         &self,
+        variants: &[Type],
         union_ptr: PointerValue<'ctx>,
         variant_index: u8,
         value: BasicValueEnum<'ctx>,
     ) -> Result<(), String> {
-        let union_ty = self.union_llvm_type();
+        let union_ty = self.union_llvm_type(variants);
 
         // Store tag byte
         let tag_ptr = self
@@ -239,11 +248,12 @@ impl<'ctx> Codegen<'ctx> {
     /// Extract the payload of a tagged union as the given variant type.
     pub(super) fn load_union_payload(
         &self,
+        variants: &[Type],
         union_ptr: PointerValue<'ctx>,
         variant_ty: &Type,
         name: &str,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let union_ty = self.union_llvm_type();
+        let union_ty = self.union_llvm_type(variants);
         let variant_llvm_ty = self.llvm_type(variant_ty);
 
         let payload_ptr = self
@@ -265,9 +275,10 @@ impl<'ctx> Codegen<'ctx> {
     /// Load only the tag byte from a tagged union.
     pub(super) fn load_union_tag(
         &self,
+        variants: &[Type],
         union_ptr: PointerValue<'ctx>,
     ) -> Result<IntValue<'ctx>, String> {
-        let union_ty = self.union_llvm_type();
+        let union_ty = self.union_llvm_type(variants);
         let tag_ptr = self
             .builder
             .build_struct_gep(union_ty, union_ptr, 0, "union.tag")
@@ -310,7 +321,7 @@ impl<'ctx> Codegen<'ctx> {
         variants: &[Type],
         fn_val: FunctionValue<'ctx>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let tag = self.load_union_tag(union_ptr)?;
+        let tag = self.load_union_tag(variants, union_ptr)?;
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let i8_ty = self.context.i8_type();
 
@@ -471,7 +482,7 @@ impl<'ctx> Codegen<'ctx> {
                     false,
                 )
                 .into(),
-            Type::Union(_) => self.union_llvm_type().into(),
+            Type::Union(variants) => self.union_llvm_type(variants).into(),
             Type::Unknown => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
@@ -503,8 +514,8 @@ impl<'ctx> Codegen<'ctx> {
                 .ptr_type(inkwell::AddressSpace::default())
                 .const_null()
                 .into(),
-            Type::Union(_) => {
-                let struct_ty = self.union_llvm_type();
+            Type::Union(variants) => {
+                let struct_ty = self.union_llvm_type(variants);
                 struct_ty.const_zero().into()
             }
             _ => {
@@ -512,6 +523,69 @@ impl<'ctx> Codegen<'ctx> {
                 bt.const_zero()
             }
         })
+    }
+
+    fn type_layout(&self, ty: &Type) -> (usize, usize) {
+        match transparent_codegen_type(&self.resolve_type(ty)) {
+            Type::Bool => (1, 1),
+            Type::I32 | Type::U32 | Type::F32 => (4, 4),
+            Type::I64 | Type::U64 | Type::Str | Type::Optional(_) | Type::Generic(_) => (8, 8),
+            Type::I128 | Type::U128 | Type::F128 => (16, 16),
+            Type::F64 => (8, 8),
+            Type::Array(_) | Type::Function { .. } | Type::GenericFunction { .. } => (24, 8),
+            Type::Ref(_) | Type::MutRef(_) => (8, 8),
+            Type::Readonly(inner) => self.type_layout(inner),
+            Type::Tuple(elements) => self.aggregate_layout(elements.iter()),
+            Type::Object(fields) => self.aggregate_layout(
+                fields
+                    .iter()
+                    .map(field_storage_type)
+                    .collect::<Vec<_>>()
+                    .iter(),
+            ),
+            Type::Named(name) => {
+                if name == "HttpRouter" {
+                    return (8, 8);
+                }
+                let Some(fields) = self.interfaces.get(name) else {
+                    return (8, 8);
+                };
+                self.aggregate_layout(
+                    fields
+                        .iter()
+                        .map(field_storage_type)
+                        .collect::<Vec<_>>()
+                        .iter(),
+                )
+            }
+            Type::Union(variants) => {
+                let payload = variants
+                    .iter()
+                    .map(|variant| self.type_layout(variant))
+                    .max_by_key(|(size, _)| *size)
+                    .unwrap_or((16, 16));
+                let offset = align_to(1, payload.1);
+                let size = align_to(offset + payload.0, payload.1);
+                (size, payload.1)
+            }
+            Type::Lit(expr) => self.type_layout(&self.lit_underlying_type(expr)),
+            Type::TypeQuery(expr) => self.type_layout(&self.type_query_underlying_type(expr)),
+            Type::Infer | Type::Void | Type::Unknown | Type::Never => (0, 1),
+        }
+    }
+
+    fn aggregate_layout<'a, I>(&self, fields: I) -> (usize, usize)
+    where
+        I: IntoIterator<Item = &'a Type>,
+    {
+        let mut size = 0;
+        let mut aggregate_align = 1;
+        for field in fields {
+            let (field_size, field_align) = self.type_layout(field);
+            aggregate_align = aggregate_align.max(field_align);
+            size = align_to(size, field_align) + field_size;
+        }
+        (align_to(size, aggregate_align), aggregate_align)
     }
 
     pub(super) fn resolve_type(&self, ty: &Type) -> Type {
@@ -1338,6 +1412,14 @@ fn basic_type_to_ptr_type<'ctx>(ty: BasicTypeEnum<'ctx>) -> PointerType<'ctx> {
         BasicTypeEnum::ArrayType(t) => t.ptr_type(AddressSpace::default()),
         BasicTypeEnum::VectorType(t) => t.ptr_type(AddressSpace::default()),
         BasicTypeEnum::ScalableVectorType(t) => t.ptr_type(AddressSpace::default()),
+    }
+}
+
+fn align_to(value: usize, alignment: usize) -> usize {
+    if alignment <= 1 {
+        value
+    } else {
+        value.div_ceil(alignment) * alignment
     }
 }
 

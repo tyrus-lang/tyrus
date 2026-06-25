@@ -390,6 +390,7 @@ in the project root (falls back to defaults if absent):
     "array_expand": "simple",
     "arrow_parens": "always",
     "blank_lines": "collapse",
+    "blank_lines_around_blocks": true,
     "brace_spacing": true,
     "brace_style": "same-line",
     "final_newline": true,
@@ -398,6 +399,7 @@ in the project root (falls back to defaults if absent):
     "line_width": 80,
     "object_expand": "simple",
     "quote_style": "double",
+    "remove_unused_imports": true,
     "semicolons": "always",
     "trailing_comma": "es5"
 }
@@ -408,6 +410,7 @@ in the project root (falls back to defaults if absent):
 | `array_expand` | `"simple"` / `"expand-all"` | `"simple"` |
 | `arrow_parens` | `"always"` / `"as-needed"` | `"always"` |
 | `blank_lines` | `"collapse"` / `"off"` | `"collapse"` |
+| `blank_lines_around_blocks` | `true` / `false` | `true` |
 | `brace_spacing` | `true` / `false` | `true` |
 | `brace_style` | `"same-line"` / `"next-line"` | `"same-line"` |
 | `final_newline` | `true` / `false` | `true` |
@@ -416,6 +419,7 @@ in the project root (falls back to defaults if absent):
 | `line_width` | integer | `80` |
 | `object_expand` | `"simple"` / `"expand-all"` | `"simple"` |
 | `quote_style` | `"double"` / `"single"` | `"double"` |
+| `remove_unused_imports` | `true` / `false` | `true` |
 | `semicolons` | `"always"` / `"none"` | `"always"` |
 | `trailing_comma` | `"es5"` / `"all"` / `"none"` | `"es5"` |
 
