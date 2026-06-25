@@ -72,3 +72,102 @@ fn accepts_contextually_typed_arrow_function_value() {
     );
     assert!(errors.is_empty(), "unexpected errors: {errors:?}");
 }
+
+#[test]
+fn releases_temporary_borrows_after_statement() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                let name: string = "Ada";
+                console.log(&name);
+                name = "Grace";
+            };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn keeps_stored_borrows_until_binding_leaves_scope() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                let name: string = "Ada";
+                const borrowed: &string = &name;
+                name = "Grace";
+                console.log(borrowed);
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("while it is borrowed")),
+        "expected stored borrow error, got {errors:?}"
+    );
+}
+
+#[test]
+fn releases_stored_borrows_after_branch_scope() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                let name: string = "Ada";
+                if (true) {
+                    const borrowed: &string = &name;
+                    console.log(borrowed);
+                }
+                name = "Grace";
+            };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn rejects_use_after_conditional_move() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                const name: string = "Ada";
+                if (true) {
+                    const moved: string = name;
+                    console.log(moved);
+                }
+                console.log(name);
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("use of moved value `name`")),
+        "expected conditional move error, got {errors:?}"
+    );
+}
+
+#[test]
+fn rejects_move_after_switch_branch_move() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                const name: string = "Ada";
+                switch (1) {
+                    case 1: {
+                        const moved: string = name;
+                        console.log(moved);
+                    }
+                    default:
+                        console.log("default");
+                }
+                console.log(name);
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("use of moved value `name`")),
+        "expected switch branch move error, got {errors:?}"
+    );
+}

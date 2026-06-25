@@ -694,6 +694,25 @@ const m: &mut i32 = &mut counter;
 // console.log(counter); // ERROR: cannot use while mutably borrowed
 ```
 
+Temporary borrows end at the end of the statement, while borrows stored in a
+binding remain active until that binding leaves scope:
+
+```typescript
+let name: string = "Ada";
+console.log(&name);   // temporary borrow ends here
+name = "Grace";       // OK
+
+if (true) {
+    const borrowed: &string = &name;
+    console.log(borrowed);
+}                     // stored borrow ends here
+name = "Linus";       // OK
+```
+
+Ownership flow is merged across branches. If a non-Copy value may be moved by
+any branch of an `if`, `switch`, or `match`, using the original binding after
+the branch is rejected.
+
 Rules enforced at compile time:
 
 ```

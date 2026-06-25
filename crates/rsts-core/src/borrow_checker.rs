@@ -9,6 +9,8 @@ struct VarState {
     /// False when ownership has been moved away.
     owns: bool,
     borrow: BorrowState,
+    /// Source variable borrowed by this binding while it remains in scope.
+    active_borrow: Option<ActiveBorrow>,
     /// True when control-flow analysis proved an optional value is not null.
     known_non_null: bool,
 }
@@ -25,6 +27,12 @@ enum BorrowState {
     Immutable(usize),
     /// Borrowed mutably once.
     Mutable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ActiveBorrow {
+    source: String,
+    mutable: bool,
 }
 
 /// A scope is a stack of variable maps.
@@ -60,6 +68,7 @@ impl BorrowChecker {
 
     fn pop_scope(&mut self) {
         self.scopes.pop();
+        self.refresh_persistent_borrows();
     }
 
     fn declare_match_bindings(&mut self, pattern: &MatchPattern) {
@@ -79,6 +88,16 @@ impl BorrowChecker {
     }
 
     fn declare(&mut self, name: &str, mutable: bool, ty: Type) {
+        self.declare_with_active_borrow(name, mutable, ty, None);
+    }
+
+    fn declare_with_active_borrow(
+        &mut self,
+        name: &str,
+        mutable: bool,
+        ty: Type,
+        active_borrow: Option<ActiveBorrow>,
+    ) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(
                 name.to_string(),
@@ -87,9 +106,46 @@ impl BorrowChecker {
                     ty,
                     owns: true,
                     borrow: BorrowState::None,
+                    active_borrow,
                     known_non_null: false,
                 },
             );
+        }
+    }
+
+    fn refresh_persistent_borrows(&mut self) {
+        let mut persistent = HashMap::<String, BorrowState>::new();
+        for scope in &self.scopes {
+            for var in scope.values() {
+                let Some(active) = &var.active_borrow else {
+                    continue;
+                };
+                let entry = persistent
+                    .entry(active.source.clone())
+                    .or_insert(BorrowState::None);
+                if active.mutable {
+                    *entry = BorrowState::Mutable;
+                } else if !matches!(entry, BorrowState::Mutable) {
+                    let count = match entry {
+                        BorrowState::Immutable(count) => *count + 1,
+                        BorrowState::None => 1,
+                        BorrowState::Mutable => unreachable!(),
+                    };
+                    *entry = BorrowState::Immutable(count);
+                }
+            }
+        }
+
+        for scope in &mut self.scopes {
+            for var in scope.values_mut() {
+                var.borrow = BorrowState::None;
+            }
+        }
+
+        for (name, borrow) in persistent {
+            if let Some(var) = self.lookup_mut(&name) {
+                var.borrow = borrow;
+            }
         }
     }
 
@@ -190,6 +246,27 @@ impl BorrowChecker {
         }
     }
 
+    fn merge_branch_scopes(base: &[Scope], branches: &[Vec<Scope>]) -> Vec<Scope> {
+        let mut merged = base.to_vec();
+        for (scope_index, scope) in merged.iter_mut().enumerate() {
+            for (name, var) in scope {
+                var.owns = branches.iter().all(|branch| {
+                    branch
+                        .get(scope_index)
+                        .and_then(|scope| scope.get(name))
+                        .is_some_and(|branch_var| branch_var.owns)
+                });
+                var.known_non_null = branches.iter().all(|branch| {
+                    branch
+                        .get(scope_index)
+                        .and_then(|scope| scope.get(name))
+                        .is_some_and(|branch_var| branch_var.known_non_null)
+                });
+            }
+        }
+        merged
+    }
+
     // ── Public API ────────────────────────────────────────────────────────────
 
     pub fn check_program(&mut self, program: &Program) -> Vec<String> {
@@ -285,6 +362,11 @@ impl BorrowChecker {
     }
 
     fn check_stmt(&mut self, stmt: &Stmt) {
+        self.check_stmt_inner(stmt);
+        self.refresh_persistent_borrows();
+    }
+
+    fn check_stmt_inner(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::VarDecl {
                 mutable,
@@ -293,6 +375,13 @@ impl BorrowChecker {
                 value,
             } => {
                 self.check_expr_read(value);
+                let active_borrow = match value {
+                    Expr::Borrow { mutable, name } => Some(ActiveBorrow {
+                        source: name.clone(),
+                        mutable: *mutable,
+                    }),
+                    _ => None,
+                };
                 let inferred_type = if let Expr::ArrowFn {
                     params, ret_type, ..
                 } = value
@@ -341,7 +430,7 @@ impl BorrowChecker {
                     self.maybe_move(src, ty);
                 }
                 let declare_ty = inferred_type.as_ref().unwrap_or(ty);
-                self.declare(name, *mutable, declare_ty.clone());
+                self.declare_with_active_borrow(name, *mutable, declare_ty.clone(), active_borrow);
             }
 
             Stmt::Assign { name, op: _, value } => {
@@ -357,6 +446,13 @@ impl BorrowChecker {
                     _ => {}
                 }
                 self.check_expr_read(value);
+                if let Expr::Ident(src) = value {
+                    let target_ty = self
+                        .lookup(name)
+                        .map(|var| var.ty.clone())
+                        .unwrap_or(Type::Infer);
+                    self.maybe_move(src, &target_ty);
+                }
                 if let Some(var) = self.lookup_mut(name) {
                     var.known_non_null = false;
                 }
@@ -464,17 +560,30 @@ impl BorrowChecker {
                 default,
             } => {
                 self.check_expr_read(expr);
+                let scopes_before_branches = self.scopes.clone();
+                let mut branch_scopes = Vec::new();
                 for case in cases {
+                    self.scopes = scopes_before_branches.clone();
                     self.check_expr_read(&case.value);
+                    self.push_scope();
                     for stmt in &case.body {
                         self.check_stmt(stmt);
                     }
+                    self.pop_scope();
+                    branch_scopes.push(self.scopes.clone());
                 }
                 if let Some(default_body) = default {
+                    self.scopes = scopes_before_branches.clone();
+                    self.push_scope();
                     for stmt in default_body {
                         self.check_stmt(stmt);
                     }
+                    self.pop_scope();
+                    branch_scopes.push(self.scopes.clone());
+                } else {
+                    branch_scopes.push(scopes_before_branches.clone());
                 }
+                self.scopes = Self::merge_branch_scopes(&scopes_before_branches, &branch_scopes);
             }
             Stmt::Match {
                 expr,
@@ -482,7 +591,10 @@ impl BorrowChecker {
                 default,
             } => {
                 self.check_expr_read(expr);
+                let scopes_before_branches = self.scopes.clone();
+                let mut branch_scopes = Vec::new();
                 for arm in arms {
+                    self.scopes = scopes_before_branches.clone();
                     self.push_scope();
                     self.declare_match_bindings(&arm.pattern);
                     if let Some(guard) = &arm.guard {
@@ -492,12 +604,20 @@ impl BorrowChecker {
                         self.check_stmt(stmt);
                     }
                     self.pop_scope();
+                    branch_scopes.push(self.scopes.clone());
                 }
                 if let Some(default_body) = default {
+                    self.scopes = scopes_before_branches.clone();
+                    self.push_scope();
                     for stmt in default_body {
                         self.check_stmt(stmt);
                     }
+                    self.pop_scope();
+                    branch_scopes.push(self.scopes.clone());
+                } else {
+                    branch_scopes.push(scopes_before_branches.clone());
                 }
+                self.scopes = Self::merge_branch_scopes(&scopes_before_branches, &branch_scopes);
             }
         }
     }
@@ -542,6 +662,9 @@ impl BorrowChecker {
                     self.error(format!("error: use of undeclared variable `{name}`"))
                 }
                 Some(v) if !v.owns => self.error(format!("error: use of moved value `{name}`")),
+                Some(v) if v.borrow == BorrowState::Mutable => self.error(format!(
+                    "error: cannot use `{name}` while it is mutably borrowed"
+                )),
                 _ => {}
             },
 
@@ -690,6 +813,7 @@ impl BorrowChecker {
                 let null_narrow = Self::null_narrowing(cond);
                 let typeof_narrow = Self::typeof_narrowing(cond);
 
+                self.scopes = scopes_before_branches.clone();
                 self.push_scope();
                 self.apply_null_narrowing(null_narrow, true);
                 self.apply_typeof_narrowing(typeof_narrow.as_ref(), true);
@@ -697,8 +821,9 @@ impl BorrowChecker {
                     self.check_stmt(stmt);
                 }
                 self.pop_scope();
+                let then_scopes = self.scopes.clone();
 
-                if let Some(else_stmts) = else_block {
+                let else_scopes = if let Some(else_stmts) = else_block {
                     self.scopes = scopes_before_branches.clone();
                     self.push_scope();
                     self.apply_null_narrowing(null_narrow, false);
@@ -707,9 +832,14 @@ impl BorrowChecker {
                         self.check_stmt(stmt);
                     }
                     self.pop_scope();
-                }
+                    self.scopes.clone()
+                } else {
+                    scopes_before_branches.clone()
+                };
 
-                self.scopes = scopes_before_branches;
+                self.scopes =
+                    Self::merge_branch_scopes(&scopes_before_branches, &[then_scopes, else_scopes]);
+                self.refresh_persistent_borrows();
             }
 
             Expr::ArrowFn { params, body, .. } => {
@@ -770,6 +900,10 @@ impl BorrowChecker {
     /// Invalidates ownership of `src` if the type is non-Copy.
     fn maybe_move(&mut self, src: &str, _target_ty: &Type) {
         if let Some(v) = self.lookup(src) {
+            if v.borrow != BorrowState::None {
+                self.error(format!("error: cannot move `{src}` while it is borrowed"));
+                return;
+            }
             if !v.ty.is_copy() {
                 if let Some(v) = self.lookup_mut(src) {
                     v.owns = false;

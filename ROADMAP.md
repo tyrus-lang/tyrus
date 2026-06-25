@@ -327,7 +327,7 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 13. ~~**`as const`** — literais profundamente imutáveis com tipo widening controlado.~~ ✅
 14. ~~**Comentários de documentação `/** ... */`** — integrados a hover, completion e futura geração de docs.~~ ✅
 15. ~~**Conversões e literais numéricos** — hex `0xFF`, bin `0b101`, oct `0o77`, notação científica, separadores `_`, regras de truncamento e overflow.~~ ✅
-16. **Análise de fluxo para ownership** — NLL (Non-Lexical Lifetimes), invalidação por ramificação, precisão em cadeias de if/else.
+16. ~~**Análise de fluxo para ownership** — NLL (Non-Lexical Lifetimes), invalidação por ramificação, precisão em cadeias de if/else.~~ ✅
 17. **Análise de fluxo avançada para uniões taggeadas** — exclusão precisa de variantes em unions com mais de dois membros e integração futura com operadores como `in`.
 18. **Lifetimes e validação de referências** — impedir que referências escapem do escopo do dado emprestado.
 19. **Tuplas e structs** — tipos produto nominais com sintaxe `struct` e desestruturação.
