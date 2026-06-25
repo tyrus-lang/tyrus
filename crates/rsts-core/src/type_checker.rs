@@ -1370,7 +1370,8 @@ impl TypeChecker {
                     }
                 }
             }
-            Expr::Borrow { name, .. } => match self.read_symbol(name) {
+            Expr::Borrow { mutable, name } => match self.read_symbol(name) {
+                ValueType::Known(ty) if *mutable => ValueType::Known(Type::MutRef(Box::new(ty))),
                 ValueType::Known(ty) => ValueType::Known(Type::Ref(Box::new(ty))),
                 other => other,
             },
@@ -3020,6 +3021,18 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
         ValueType::Known(actual) => {
             if matches!(actual, Type::Never) {
                 return true;
+            }
+            match (expected, actual) {
+                (Type::Ref(expected), Type::Ref(actual))
+                | (Type::Ref(expected), Type::MutRef(actual))
+                | (Type::MutRef(expected), Type::MutRef(actual)) => {
+                    return transparent_type(expected) == transparent_type(actual)
+                        || is_lit_assignable_to(actual, expected);
+                }
+                (Type::MutRef(_), Type::Ref(_)) => return false,
+                (Type::Ref(_) | Type::MutRef(_), _) => return false,
+                (_, Type::Ref(_) | Type::MutRef(_)) => return false,
+                _ => {}
             }
             if let Type::Readonly(inner) = actual {
                 return is_assignable(expected, &ValueType::Known(*inner.clone()));

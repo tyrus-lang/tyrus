@@ -661,7 +661,7 @@ impl BorrowChecker {
                 None if !self.external_names.contains(name) => {
                     self.error(format!("error: use of undeclared variable `{name}`"))
                 }
-                Some(v) if !v.owns => self.error(format!("error: use of moved value `{name}`")),
+                Some(v) if !v.owns => self.error(format!("error: use of moved value: `{name}`")),
                 Some(v) if v.borrow == BorrowState::Mutable => self.error(format!(
                     "error: cannot use `{name}` while it is mutably borrowed"
                 )),

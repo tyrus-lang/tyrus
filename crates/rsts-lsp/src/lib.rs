@@ -1,8 +1,8 @@
 //! Editor-independent Language Server for rsts.
 
 use rsts_core::analysis::{
-    analyze, analyze_with_imports, resolve_import_path, AnalysisDiagnostic, DiagnosticSeverity,
-    DocumentAnalysis, Symbol, SymbolKind,
+    analyze, analyze_with_imports, render_diagnostic_message, resolve_import_path,
+    AnalysisDiagnostic, DiagnosticSeverity, DocumentAnalysis, Symbol, SymbolKind,
 };
 use rsts_core::ast::Type;
 use std::collections::HashMap;

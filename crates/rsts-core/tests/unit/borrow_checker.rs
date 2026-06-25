@@ -141,7 +141,7 @@ fn rejects_use_after_conditional_move() {
     assert!(
         errors
             .iter()
-            .any(|error| error.contains("use of moved value `name`")),
+            .any(|error| error.contains("use of moved value: `name`")),
         "expected conditional move error, got {errors:?}"
     );
 }
@@ -167,7 +167,7 @@ fn rejects_move_after_switch_branch_move() {
     assert!(
         errors
             .iter()
-            .any(|error| error.contains("use of moved value `name`")),
+            .any(|error| error.contains("use of moved value: `name`")),
         "expected switch branch move error, got {errors:?}"
     );
 }

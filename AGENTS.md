@@ -69,6 +69,11 @@
   extensão.
 - Diagnósticos devem possuir código estável, mensagem em inglês e intervalo de
   origem preciso.
+- Diagnósticos devem seguir o padrão de experiência do `rustc`: code frame com
+  `^^^^` no terminal e no LSP/VS Code, labels relacionados para origem/causa do
+  erro e `help:` com sugestão concreta sempre que houver uma correção objetiva.
+  Toda nova funcionalidade que introduzir erro ou warning novo deve adicionar ou
+  atualizar testes cobrindo range primário, related information e help.
 - Hover e completion de funções devem exibir nomes e tipos dos parâmetros quando
   disponíveis.
 - Preserve alterações existentes do usuário e não modifique arquivos fora do

@@ -1,4 +1,4 @@
-use crate::analysis::{analyze_with_imports, DiagnosticSeverity};
+use crate::analysis::{analyze_with_imports, render_diagnostic, DiagnosticSeverity};
 use crate::ast::*;
 use crate::lexer::Token;
 use crate::parser::Parser;
@@ -230,35 +230,6 @@ impl ModuleLoader {
         self.cache.insert(path.to_path_buf(), exports.clone());
         Ok(exports)
     }
-}
-
-fn render_diagnostic(
-    path: &Path,
-    source: &str,
-    diagnostic: &crate::analysis::AnalysisDiagnostic,
-) -> String {
-    let offset = diagnostic.range.start.min(source.len());
-    let prefix = &source[..offset];
-    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
-    let line_start = prefix.rfind('\n').map_or(0, |index| index + 1);
-    let column = source[line_start..offset].chars().count() + 1;
-    let line_text = source[offset..]
-        .find('\n')
-        .map(|length| &source[line_start..offset + length])
-        .unwrap_or(&source[line_start..]);
-    let underline_width = diagnostic
-        .range
-        .end
-        .saturating_sub(diagnostic.range.start)
-        .max(1);
-    format!(
-        "error[{}]: {}\n --> {}:{line}:{column}\n  |\n{line:>3} | {line_text}\n  | {}{}",
-        diagnostic.code,
-        diagnostic.message,
-        path.display(),
-        " ".repeat(column.saturating_sub(1)),
-        "^".repeat(underline_width),
-    )
 }
 
 fn resolve_local_path(importer: &Path, source: &str) -> Result<PathBuf, String> {

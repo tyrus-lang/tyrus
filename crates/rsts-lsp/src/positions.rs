@@ -2,7 +2,22 @@
 
 use super::*;
 
-pub(super) fn diagnostic_to_lsp(source: &str, diagnostic: &AnalysisDiagnostic) -> Diagnostic {
+pub(super) fn diagnostic_to_lsp(
+    uri: &Url,
+    source: &str,
+    diagnostic: &AnalysisDiagnostic,
+) -> Diagnostic {
+    let related_information = diagnostic
+        .related
+        .iter()
+        .map(|related| DiagnosticRelatedInformation {
+            location: Location {
+                uri: uri.clone(),
+                range: byte_range_to_lsp(source, related.range.clone()),
+            },
+            message: related.message.clone(),
+        })
+        .collect::<Vec<_>>();
     Diagnostic {
         range: byte_range_to_lsp(source, diagnostic.range.clone()),
         severity: Some(match diagnostic.severity {
@@ -11,9 +26,71 @@ pub(super) fn diagnostic_to_lsp(source: &str, diagnostic: &AnalysisDiagnostic) -
         }),
         source: Some("rsts".to_string()),
         code: Some(NumberOrString::String(diagnostic.code.clone())),
-        message: diagnostic.message.clone(),
+        message: render_diagnostic_message(source, diagnostic),
+        related_information: (!related_information.is_empty()).then_some(related_information),
         ..Diagnostic::default()
     }
+}
+
+pub(super) fn diagnostic_hover_markdown(source: &str, diagnostic: &AnalysisDiagnostic) -> String {
+    let mut markdown = format!("**{}**\n`{}`", diagnostic.message, diagnostic.code);
+    markdown.push_str("\n\n");
+    markdown.push_str(&diagnostic_markdown_block(source, &diagnostic.range, None));
+    for related in &diagnostic.related {
+        markdown.push_str("\n\n");
+        markdown.push_str(&diagnostic_markdown_block(
+            source,
+            &related.range,
+            Some(&related.message),
+        ));
+    }
+    if !diagnostic.help.is_empty() {
+        markdown.push_str("\n\n---");
+        for help in &diagnostic.help {
+            markdown.push_str("\n\n");
+            markdown.push_str(&format_hover_help(help));
+        }
+    }
+    markdown
+}
+
+fn diagnostic_markdown_block(
+    source: &str,
+    range: &std::ops::Range<usize>,
+    label: Option<&str>,
+) -> String {
+    let (line, column, line_text) = diagnostic_line(source, range);
+    let underline_width = range.end.saturating_sub(range.start).max(1);
+    let underline = format!(
+        "{}{}{}",
+        " ".repeat(column.saturating_sub(1)),
+        "^".repeat(underline_width),
+        label.map_or(String::new(), |message| format!(" {message}"))
+    );
+    format!("**line {line}:{column}**\n```\n{line_text}\n{underline}\n```")
+}
+
+fn diagnostic_line<'a>(source: &'a str, range: &std::ops::Range<usize>) -> (usize, usize, &'a str) {
+    let offset = range.start.min(source.len());
+    let prefix = &source[..offset];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let line_start = prefix.rfind('\n').map_or(0, |index| index + 1);
+    let column = source[line_start..offset].chars().count() + 1;
+    let line_text = source[offset..]
+        .find('\n')
+        .map(|length| &source[line_start..offset + length])
+        .unwrap_or(&source[line_start..]);
+    (line, column, line_text)
+}
+
+fn format_hover_help(help: &str) -> String {
+    let Some(example) = help.strip_prefix("for example: `") else {
+        return format!("help: {help}");
+    };
+    let Some(example) = example.strip_suffix('`') else {
+        return format!("help: {help}");
+    };
+    format!("help: for example:\n\n```typescript\n{example}\n```")
 }
 
 pub(super) fn byte_range_to_lsp(source: &str, range: std::ops::Range<usize>) -> Range {

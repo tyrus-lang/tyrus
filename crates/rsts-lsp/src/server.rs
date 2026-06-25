@@ -96,6 +96,21 @@ impl LanguageServer for Backend {
         };
         let offset = position_to_byte_offset(&source, text_document.position);
         let analysis = analyze(&source);
+        if let Some(diagnostic) = analysis.diagnostics.iter().find(|diagnostic| {
+            diagnostic.range.contains(&offset)
+                || diagnostic
+                    .related
+                    .iter()
+                    .any(|related| related.range.contains(&offset))
+        }) {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: diagnostic_hover_markdown(&source, diagnostic),
+                }),
+                range: Some(byte_range_to_lsp(&source, diagnostic.range.clone())),
+            }));
+        }
         let Some(symbol) = analysis.symbol_at(offset) else {
             return Ok(analysis.type_at(offset).map(|expression| Hover {
                 contents: HoverContents::Markup(MarkupContent {

@@ -150,6 +150,31 @@ fn positions_type_errors_at_the_declaration() {
 }
 
 #[test]
+fn positions_reference_type_mismatches_at_the_owned_annotation() {
+    let source = r#"
+        const copyNewName: string = "TitenQ";
+        const copyBorrowedNewName: string = &copyNewName;
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0308" && diagnostic.message.contains("copyBorrowedNewName")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(&source[diagnostic.range.clone()], "string");
+    assert!(diagnostic.message.contains("mismatched types"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("change the annotation to `&string`")));
+    let related = diagnostic.related.first().unwrap();
+    assert_eq!(&source[related.range.clone()], "&copyNewName");
+    assert!(related.message.contains("creates a borrow"));
+}
+
+#[test]
 fn positions_missing_object_property_errors_at_the_declaration() {
     let source = r#"
         interface User {
@@ -184,6 +209,55 @@ fn positions_mutating_array_method_errors_at_the_receiver() {
         .unwrap();
     assert_eq!(&source[diagnostic.range.clone()], "words");
     assert!(diagnostic.range.start > source.find(';').unwrap());
+}
+
+#[test]
+fn positions_moved_value_errors_at_the_invalid_use() {
+    let source = r#"
+        const main = (): void => {
+            const newName: string = "TitenQ";
+            const copyNewName: string = newName;
+            console.log(copyNewName);
+            console.log(newName);
+        };
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.message.contains("use of moved value: `newName`"))
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let last_use = source.rfind("newName").unwrap();
+    let move_site = source.find("= newName").unwrap() + 2;
+    assert_eq!(diagnostic.code, "E0382");
+    assert_eq!(&source[diagnostic.range.clone()], "newName");
+    assert_eq!(diagnostic.range.start, last_use);
+    assert_eq!(diagnostic.related.len(), 1);
+    assert_eq!(&source[diagnostic.related[0].range.clone()], "newName");
+    assert_eq!(diagnostic.related[0].range.start, move_site);
+    assert!(diagnostic.related[0].message.contains("value moved here"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("borrow `newName`")));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("const copyNewName: &string = &newName;")));
+    let rendered = render_diagnostic(std::path::Path::new("examples.rsts"), source, diagnostic);
+    let rendered_lines = rendered.lines().collect::<Vec<_>>();
+    let code_line = rendered_lines
+        .iter()
+        .find(|line| line.contains("console.log(newName);"))
+        .unwrap();
+    let underline_line = rendered_lines
+        .iter()
+        .skip_while(|line| *line != code_line)
+        .nth(1)
+        .unwrap();
+    assert_eq!(code_line.find("newName"), underline_line.find('^'));
+    assert!(rendered.contains("at examples.rsts:"));
+    assert!(!rendered.contains(" | "));
 }
 
 #[test]

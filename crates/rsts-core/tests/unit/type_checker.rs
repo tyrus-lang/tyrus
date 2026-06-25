@@ -164,6 +164,25 @@ fn rejects_const_assertion_on_non_literal_expression() {
 }
 
 #[test]
+fn rejects_borrow_expression_assigned_to_owned_type() {
+    let source = r#"
+        const name: string = "TitenQ";
+        const borrowed: string = &name;
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn accepts_explicit_reference_bindings() {
+    let source = r#"
+        let count: i32 = 1;
+        const borrowed: &i32 = &count;
+        const mutableBorrowed: &mut i32 = &mut count;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn rejects_excess_object_properties() {
     let source = r#"
         interface User {

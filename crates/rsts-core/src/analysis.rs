@@ -21,6 +21,14 @@ pub struct AnalysisDiagnostic {
     pub range: Range<usize>,
     pub severity: DiagnosticSeverity,
     pub message: String,
+    pub related: Vec<AnalysisRelatedInformation>,
+    pub help: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AnalysisRelatedInformation {
+    pub range: Range<usize>,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,6 +169,8 @@ pub fn analyze_with_imports(
                     range,
                     severity: DiagnosticSeverity::Error,
                     message: "invalid token".to_string(),
+                    related: Vec::new(),
+                    help: Vec::new(),
                 });
                 None
             }
@@ -181,6 +191,8 @@ pub fn analyze_with_imports(
                 range,
                 severity: DiagnosticSeverity::Error,
                 message,
+                related: Vec::new(),
+                help: Vec::new(),
             });
             return DocumentAnalysis {
                 diagnostics,
@@ -331,7 +343,7 @@ pub fn analyze_with_imports(
         })
         .collect::<Vec<_>>();
     for diagnostic in check_result.diagnostics {
-        let range = diagnostic
+        let mut range = diagnostic
             .subject
             .as_deref()
             .and_then(|subject| {
@@ -343,6 +355,19 @@ pub fn analyze_with_imports(
                 )
             })
             .unwrap_or_else(|| fallback_diagnostic_range(&diagnostic.message, &tokens));
+        let mut message = diagnostic.message;
+        let mut related = Vec::new();
+        let mut help = Vec::new();
+        if diagnostic.code == "E0308" {
+            if let Some(enriched) =
+                enrich_reference_type_mismatch(&message, &tokens, &symbols, &references)
+            {
+                range = enriched.range;
+                message = enriched.message;
+                related = enriched.related;
+                help = enriched.help;
+            }
+        }
         diagnostics.push(AnalysisDiagnostic {
             code: diagnostic.code.to_string(),
             range,
@@ -350,7 +375,9 @@ pub fn analyze_with_imports(
                 CheckSeverity::Error => DiagnosticSeverity::Error,
                 CheckSeverity::Warning => DiagnosticSeverity::Warning,
             },
-            message: diagnostic.message,
+            message,
+            related,
+            help,
         });
     }
 
@@ -1058,19 +1085,29 @@ fn push_checker_diagnostic(
     code: &str,
     message: String,
 ) {
+    let message = normalize_checker_message(message);
+    let code = checker_diagnostic_code(code, &message);
     if diagnostics
         .iter()
         .any(|diagnostic| diagnostic.message == message)
     {
         return;
     }
+    let related = checker_related_information(&message, references);
+    let help = checker_help(&code, &message, &related, symbols);
     let quoted = message
         .split('`')
         .nth(1)
         .and_then(|name| {
-            references
-                .iter()
-                .find(|reference| reference.name == name)
+            let reference = if message.contains("use of moved value") {
+                references
+                    .iter()
+                    .rev()
+                    .find(|reference| reference.name == name)
+            } else {
+                references.iter().find(|reference| reference.name == name)
+            };
+            reference
                 .map(|reference| reference.range.clone())
                 .or_else(|| {
                     symbols
@@ -1081,11 +1118,252 @@ fn push_checker_diagnostic(
         })
         .unwrap_or(0..0);
     diagnostics.push(AnalysisDiagnostic {
-        code: code.to_string(),
+        code,
         range: quoted,
         severity,
         message,
+        related,
+        help,
     });
+}
+
+fn normalize_checker_message(message: String) -> String {
+    message
+        .strip_prefix("error: ")
+        .or_else(|| message.strip_prefix("warning: "))
+        .unwrap_or(&message)
+        .to_string()
+}
+
+fn checker_diagnostic_code(fallback: &str, message: &str) -> String {
+    if message.contains("use of moved value") {
+        "E0382".to_string()
+    } else if message.contains("cannot move") && message.contains("while it is borrowed") {
+        "E0505".to_string()
+    } else if message.contains("cannot assign") && message.contains("while it is borrowed") {
+        "E0506".to_string()
+    } else if message.contains("already mutably borrowed")
+        || message.contains("already borrowed")
+        || message.contains("while it is mutably borrowed")
+    {
+        "E0502".to_string()
+    } else {
+        fallback.to_string()
+    }
+}
+
+fn checker_related_information(
+    message: &str,
+    references: &[Reference],
+) -> Vec<AnalysisRelatedInformation> {
+    if !message.contains("use of moved value") {
+        return Vec::new();
+    }
+    let Some(name) = message.split('`').nth(1) else {
+        return Vec::new();
+    };
+    let matching = references
+        .iter()
+        .filter(|reference| reference.name == name)
+        .collect::<Vec<_>>();
+    let Some(primary) = matching.last() else {
+        return Vec::new();
+    };
+    matching
+        .iter()
+        .rev()
+        .skip(1)
+        .find(|reference| reference.range.start < primary.range.start)
+        .map(|reference| {
+            vec![AnalysisRelatedInformation {
+                range: reference.range.clone(),
+                message: format!(
+                    "value moved here; borrow `{name}` instead if it must remain usable"
+                ),
+            }]
+        })
+        .unwrap_or_default()
+}
+
+fn checker_help(
+    code: &str,
+    message: &str,
+    related: &[AnalysisRelatedInformation],
+    symbols: &[Symbol],
+) -> Vec<String> {
+    if code != "E0382" || !message.contains("use of moved value") {
+        return Vec::new();
+    }
+    let Some(name) = message.split('`').nth(1) else {
+        return Vec::new();
+    };
+    let mut help = vec![format!(
+        "borrow `{name}` at the move site if it must remain usable later"
+    )];
+    if let Some(example) = moved_value_fix_example(name, related, symbols) {
+        help.push(format!("for example: `{example}`"));
+    } else {
+        help.push(format!("for example: `&{name}`"));
+    }
+    help
+}
+
+fn moved_value_fix_example(
+    moved_name: &str,
+    related: &[AnalysisRelatedInformation],
+    symbols: &[Symbol],
+) -> Option<String> {
+    let move_site = related.first()?.range.start;
+    let target = symbols
+        .iter()
+        .filter(|symbol| symbol.kind == SymbolKind::Variable)
+        .filter(|symbol| symbol.declaration.start < move_site)
+        .filter(|symbol| symbol.scope.contains(&move_site))
+        .max_by_key(|symbol| symbol.declaration.start)?;
+    let borrowed_ty = match target.ty.strip_prefix("mut ") {
+        Some(ty) => format!("mut &{ty}"),
+        None => format!("&{}", target.ty),
+    };
+    Some(format!(
+        "const {}: {} = &{};",
+        target.name, borrowed_ty, moved_name
+    ))
+}
+
+struct EnrichedDiagnostic {
+    range: Range<usize>,
+    message: String,
+    related: Vec<AnalysisRelatedInformation>,
+    help: Vec<String>,
+}
+
+fn enrich_reference_type_mismatch(
+    message: &str,
+    tokens: &[SpannedToken],
+    symbols: &[Symbol],
+    references: &[Reference],
+) -> Option<EnrichedDiagnostic> {
+    let mismatch = parse_type_mismatch(message)?;
+    if !mismatch.found.starts_with('&') || mismatch.expected.starts_with('&') {
+        return None;
+    }
+    let declaration = symbols
+        .iter()
+        .find(|symbol| symbol.name == mismatch.subject)?
+        .declaration
+        .clone();
+    let annotation = find_type_annotation_range(tokens, declaration.start, &mismatch.expected)?;
+    let borrowed = find_borrowed_initializer_range(tokens, references, &declaration)?;
+    Some(EnrichedDiagnostic {
+        range: annotation,
+        message: format!(
+            "mismatched types for `{}`: expected `{}`, found `{}`",
+            mismatch.subject, mismatch.expected, mismatch.found
+        ),
+        related: vec![AnalysisRelatedInformation {
+            range: borrowed,
+            message: format!(
+                "this expression creates a borrow of type `{}`",
+                mismatch.found
+            ),
+        }],
+        help: vec![format!(
+            "change the annotation to `{}` if this binding should store a borrow",
+            mismatch.found
+        )],
+    })
+}
+
+struct TypeMismatch<'a> {
+    subject: &'a str,
+    expected: &'a str,
+    found: &'a str,
+}
+
+fn parse_type_mismatch(message: &str) -> Option<TypeMismatch<'_>> {
+    if !message.starts_with("type mismatch for `") {
+        return None;
+    }
+    let mut quoted = message.split('`').skip(1).step_by(2);
+    let subject = quoted.next()?;
+    let expected = quoted.next()?;
+    let found = quoted.next()?;
+    Some(TypeMismatch {
+        subject,
+        expected,
+        found,
+    })
+}
+
+fn find_type_annotation_range(
+    tokens: &[SpannedToken],
+    declaration_start: usize,
+    expected: &str,
+) -> Option<Range<usize>> {
+    let start = tokens
+        .iter()
+        .position(|token| token.range.start == declaration_start)?;
+    let colon = tokens
+        .iter()
+        .enumerate()
+        .skip(start)
+        .find(|(_, token)| token.token == Token::Colon)?
+        .0;
+    let end = tokens
+        .iter()
+        .enumerate()
+        .skip(colon + 1)
+        .find(|(_, token)| matches!(token.token, Token::Eq | Token::Semicolon | Token::Comma))
+        .map(|(index, _)| index)
+        .unwrap_or(tokens.len());
+    tokens[colon + 1..end]
+        .iter()
+        .find(|token| token_text(token, expected))
+        .map(|token| token.range.clone())
+        .or_else(|| {
+            let first = tokens.get(colon + 1)?;
+            let last = tokens.get(end.checked_sub(1)?)?;
+            Some(first.range.start..last.range.end)
+        })
+}
+
+fn find_borrowed_initializer_range(
+    tokens: &[SpannedToken],
+    references: &[Reference],
+    declaration: &Range<usize>,
+) -> Option<Range<usize>> {
+    let declaration_token = tokens
+        .iter()
+        .position(|token| token.range.start == declaration.start)?;
+    let equals = tokens
+        .iter()
+        .enumerate()
+        .skip(declaration_token)
+        .find(|(_, token)| token.token == Token::Eq)?
+        .0;
+    let end = tokens
+        .iter()
+        .enumerate()
+        .skip(equals + 1)
+        .find(|(_, token)| token.token == Token::Semicolon)
+        .map(|(index, _)| index)
+        .unwrap_or(tokens.len());
+    let ampersand = tokens
+        .iter()
+        .enumerate()
+        .take(end)
+        .skip(equals + 1)
+        .find(|(_, token)| token.token == Token::Ampersand)?
+        .0;
+    let reference = references.iter().find(|reference| {
+        reference.range.start >= tokens[ampersand].range.end
+            && reference.range.end <= tokens[end - 1].range.end
+    })?;
+    Some(tokens[ampersand].range.start..reference.range.end)
+}
+
+fn token_text(token: &SpannedToken, text: &str) -> bool {
+    token.range.end.saturating_sub(token.range.start) == text.len()
 }
 
 fn find_subject_range(
@@ -1137,6 +1415,140 @@ fn fallback_diagnostic_range(message: &str, tokens: &[SpannedToken]) -> Range<us
                 .map(|token| token.range.clone())
         })
         .unwrap_or(0..0)
+}
+
+pub fn render_diagnostic(path: &Path, source: &str, diagnostic: &AnalysisDiagnostic) -> String {
+    let mut rendered = render_diagnostic_label(
+        Some(path),
+        source,
+        &diagnostic.range,
+        &format!("error[{}]: {}", diagnostic.code, diagnostic.message),
+        None,
+    );
+    append_related_and_help(&mut rendered, Some(path), source, diagnostic);
+    rendered
+}
+
+pub fn render_diagnostic_message(source: &str, diagnostic: &AnalysisDiagnostic) -> String {
+    let mut rendered = diagnostic.message.clone();
+    rendered.push('\n');
+    rendered.push_str(&render_compact_diagnostic_label(
+        source,
+        &diagnostic.range,
+        None,
+    ));
+    append_compact_related_and_help(&mut rendered, source, diagnostic);
+    rendered
+}
+
+fn append_related_and_help(
+    rendered: &mut String,
+    path: Option<&Path>,
+    source: &str,
+    diagnostic: &AnalysisDiagnostic,
+) {
+    for related in &diagnostic.related {
+        rendered.push('\n');
+        rendered.push_str(&render_diagnostic_label(
+            path,
+            source,
+            &related.range,
+            "",
+            Some(&related.message),
+        ));
+    }
+    for help in &diagnostic.help {
+        rendered.push('\n');
+        rendered.push_str(&format!("help: {help}"));
+    }
+}
+
+fn render_diagnostic_label(
+    path: Option<&Path>,
+    source: &str,
+    range: &Range<usize>,
+    header: &str,
+    label: Option<&str>,
+) -> String {
+    let offset = range.start.min(source.len());
+    let prefix = &source[..offset];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let line_start = prefix.rfind('\n').map_or(0, |index| index + 1);
+    let column = source[line_start..offset].chars().count() + 1;
+    let line_text = source[offset..]
+        .find('\n')
+        .map(|length| &source[line_start..offset + length])
+        .unwrap_or(&source[line_start..]);
+    let underline_width = range.end.saturating_sub(range.start).max(1);
+    let underline = format!(
+        "{}{}{}",
+        " ".repeat(column.saturating_sub(1)),
+        "^".repeat(underline_width),
+        label.map_or(String::new(), |message| format!(" {message}"))
+    );
+    let location = match path {
+        Some(path) => format!("at {}:{line}:{column}", path.display()),
+        None => format!("line {line}:{column}"),
+    };
+    let body = format!("{location}\n{line_text}\n{underline}");
+    if header.is_empty() {
+        body
+    } else {
+        format!("{header}\n{body}")
+    }
+}
+
+fn append_compact_related_and_help(
+    rendered: &mut String,
+    source: &str,
+    diagnostic: &AnalysisDiagnostic,
+) {
+    for related in &diagnostic.related {
+        rendered.push('\n');
+        rendered.push_str(&render_compact_diagnostic_label(
+            source,
+            &related.range,
+            Some(&related.message),
+        ));
+    }
+    for help in &diagnostic.help {
+        rendered.push('\n');
+        rendered.push_str(&format_compact_help(help));
+    }
+}
+
+fn format_compact_help(help: &str) -> String {
+    let Some(example) = help.strip_prefix("for example: `") else {
+        return format!("help: {help}");
+    };
+    let Some(example) = example.strip_suffix('`') else {
+        return format!("help: {help}");
+    };
+    format!("help: for example:\n```typescript\n{example}\n```")
+}
+
+fn render_compact_diagnostic_label(
+    source: &str,
+    range: &Range<usize>,
+    label: Option<&str>,
+) -> String {
+    let offset = range.start.min(source.len());
+    let prefix = &source[..offset];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let line_start = prefix.rfind('\n').map_or(0, |index| index + 1);
+    let column = source[line_start..offset].chars().count() + 1;
+    let line_text = source[offset..]
+        .find('\n')
+        .map(|length| &source[line_start..offset + length])
+        .unwrap_or(&source[line_start..]);
+    let underline_width = range.end.saturating_sub(range.start).max(1);
+    let underline = format!(
+        "{}{}{}",
+        " ".repeat(column.saturating_sub(1)),
+        "^".repeat(underline_width),
+        label.map_or(String::new(), |message| format!(" {message}"))
+    );
+    format!("line {line}:{column}\n{line_text}\n{underline}")
 }
 
 fn collect_import_symbols(

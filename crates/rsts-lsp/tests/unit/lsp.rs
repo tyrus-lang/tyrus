@@ -50,6 +50,96 @@ fn handles_utf16_positions() {
 }
 
 #[test]
+fn diagnostics_include_related_information() {
+    let source = r#"
+        const main = (): void => {
+            const name: string = "Ada";
+            const moved: string = name;
+            console.log(moved);
+            console.log(name);
+        };
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0382")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    assert!(lsp.message.contains("use of moved value: `name`"));
+    assert!(lsp.message.contains("line "));
+    assert!(lsp.message.contains("console.log(name);"));
+    assert!(lsp.message.contains("^^^^"));
+    assert!(lsp.message.contains("value moved here"));
+    assert!(lsp.message.contains("help: borrow `name`"));
+    assert!(lsp.message.contains("help: for example:\n```typescript"));
+    assert!(lsp.message.contains("const moved: &string = &name;"));
+    assert!(!lsp.message.contains(" --> "));
+    assert!(!lsp.message.contains(" | "));
+    let related = lsp.related_information.unwrap();
+    assert_eq!(related.len(), 1);
+    assert_eq!(related[0].location.uri, uri);
+    assert!(related[0].message.contains("value moved here"));
+}
+
+#[test]
+fn diagnostic_hover_uses_markdown_with_typescript_fix_example() {
+    let source = r#"
+        const main = (): void => {
+            const name: string = "Ada";
+            const moved: string = name;
+            console.log(moved);
+            console.log(name);
+        };
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0382")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let markdown = diagnostic_hover_markdown(source, diagnostic);
+    assert!(markdown.contains("**use of moved value: `name`**"));
+    assert!(markdown.contains("`E0382`"));
+    assert!(markdown.contains("```\n            console.log(name);"));
+    assert!(markdown.contains("^^^^"));
+    assert!(markdown.contains("value moved here"));
+    assert!(markdown.contains("```typescript\nconst moved: &string = &name;\n```"));
+}
+
+#[test]
+fn reference_type_mismatch_diagnostics_include_related_information() {
+    let source = r#"
+        const copyNewName: string = "TitenQ";
+        const copyBorrowedNewName: string = &copyNewName;
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0308" && diagnostic.message.contains("copyBorrowedNewName")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    assert!(lsp.message.contains("change the annotation to `&string`"));
+    assert!(lsp.message.contains("line "));
+    assert!(lsp
+        .message
+        .contains("const copyBorrowedNewName: string = &copyNewName;"));
+    assert!(lsp.message.contains("^^^^"));
+    assert!(lsp.message.contains("this expression creates a borrow"));
+    assert!(!lsp.message.contains(" --> "));
+    assert!(!lsp.message.contains(" | "));
+    let related = lsp.related_information.unwrap();
+    assert_eq!(related.len(), 1);
+    assert_eq!(related[0].location.uri, uri);
+    assert!(related[0].message.contains("creates a borrow"));
+}
+
+#[test]
 fn completes_http_router_methods() {
     assert_eq!(
         member_completion_receiver("app.", "app.".len()).as_deref(),

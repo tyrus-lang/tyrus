@@ -34,7 +34,7 @@ impl Backend {
         let diagnostics = analysis
             .diagnostics
             .iter()
-            .map(|diagnostic| diagnostic_to_lsp(source, diagnostic))
+            .map(|diagnostic| diagnostic_to_lsp(&uri, source, diagnostic))
             .collect();
         self.client
             .publish_diagnostics(uri, diagnostics, version)
@@ -68,6 +68,8 @@ impl Backend {
                         range: import.declaration.clone(),
                         severity: DiagnosticSeverity::Error,
                         message: format!("module `{source}` does not export `{imported}`"),
+                        related: Vec::new(),
+                        help: Vec::new(),
                     });
                 }
                 continue;
@@ -78,6 +80,11 @@ impl Backend {
                     range: import.declaration.clone(),
                     severity: DiagnosticSeverity::Error,
                     message: format!("unsupported module `{source}`"),
+                    related: Vec::new(),
+                    help: vec![
+                        "use a relative module path such as `./module` or a supported `rsts:` module"
+                            .to_string(),
+                    ],
                 });
                 continue;
             };
@@ -90,6 +97,8 @@ impl Backend {
                     range: import.declaration.clone(),
                     severity: DiagnosticSeverity::Error,
                     message: format!("cannot resolve module `{source}`"),
+                    related: Vec::new(),
+                    help: Vec::new(),
                 });
                 continue;
             };
@@ -108,6 +117,8 @@ impl Backend {
                     range: import.declaration.clone(),
                     severity: DiagnosticSeverity::Error,
                     message: format!("module `{source}` does not export `{imported}`"),
+                    related: Vec::new(),
+                    help: Vec::new(),
                 });
             }
         }
