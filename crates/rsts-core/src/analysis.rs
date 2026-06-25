@@ -39,6 +39,7 @@ pub enum SymbolKind {
     Import,
     Interface,
     TypeAlias,
+    Property,
 }
 
 #[derive(Debug, Clone)]
@@ -1642,6 +1643,47 @@ fn collect_type_declaration_symbols(
                         documentation: None,
                     });
                 }
+                // Advance past `{` to reach field tokens.
+                cursor = advance_token(tokens, cursor, |token| matches!(token, Token::LBrace));
+                for field in fields {
+                    // Skip `readonly` if the field has it.
+                    if field.readonly {
+                        cursor =
+                            advance_token(tokens, cursor, |token| matches!(token, Token::Readonly));
+                    }
+                    cursor = advance_token(
+                        tokens,
+                        cursor,
+                        |token| matches!(token, Token::Ident(value) if value == &field.name),
+                    );
+                    let field_index = cursor.saturating_sub(1);
+                    if field_index < tokens.len() && declarations.insert(field_index) {
+                        let field_range = tokens[field_index].range.clone();
+                        let type_str = if field.readonly {
+                            format!("readonly {}", field.ty)
+                        } else {
+                            field.ty.to_string()
+                        };
+                        let field_name = if field.optional {
+                            format!("{}?", field.name)
+                        } else {
+                            field.name.clone()
+                        };
+                        symbols.push(Symbol {
+                            name: field_name,
+                            ty: type_str,
+                            semantic_type: Some(field.ty.clone()),
+                            parameters: Vec::new(),
+                            kind: SymbolKind::Property,
+                            declaration: field_range,
+                            scope: 0..source.len(),
+                            exported: exported.contains(name),
+                            import_source: None,
+                            imported_name: None,
+                            documentation: None,
+                        });
+                    }
+                }
             }
             Item::TypeAlias { name, ty, .. } => {
                 cursor = advance_token(tokens, cursor, |token| matches!(token, Token::Type));
@@ -1716,7 +1758,7 @@ fn assign_symbol_scopes(symbols: &mut [Symbol], tokens: &[SpannedToken], source_
                 .min_by_key(|scope| scope.start)
                 .cloned()
                 .unwrap_or(0..source_len),
-            SymbolKind::Variable => scopes
+            SymbolKind::Variable | SymbolKind::Property => scopes
                 .iter()
                 .filter(|scope| {
                     scope.start <= symbol.declaration.start && symbol.declaration.end <= scope.end

@@ -15,6 +15,7 @@ pub(super) fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
         SymbolKind::Import => CompletionItemKind::REFERENCE,
         SymbolKind::Interface => CompletionItemKind::INTERFACE,
         SymbolKind::TypeAlias => CompletionItemKind::STRUCT,
+        SymbolKind::Property => CompletionItemKind::PROPERTY,
     }
 }
 
