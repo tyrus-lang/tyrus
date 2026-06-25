@@ -13,9 +13,16 @@ impl<'ctx> Codegen<'ctx> {
             .get(name)
             .cloned()
             .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
-        let struct_type = self
-            .llvm_type(&Type::Named(name.to_string()))
-            .into_struct_type();
+        self.emit_object_literal_with_fields(&Type::Named(name.to_string()), &fields, values)
+    }
+
+    pub(super) fn emit_object_literal_with_fields(
+        &mut self,
+        ty: &Type,
+        fields: &[Field],
+        values: &[(String, Expr)],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let struct_type = self.llvm_type(ty).into_struct_type();
         let mut result = struct_type.get_undef();
         for (index, field) in fields.iter().enumerate() {
             let storage_type = field_storage_type(field);
@@ -110,6 +117,31 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_struct_value();
         Ok(array.into())
+    }
+
+    pub(super) fn emit_tuple_literal(
+        &mut self,
+        values: &[Expr],
+        elements: &[Type],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if values.len() != elements.len() {
+            return Err(format!(
+                "error: tuple literal has {} elements but tuple type has {}",
+                values.len(),
+                elements.len()
+            ));
+        }
+        let tuple_type = Type::Tuple(elements.to_vec());
+        let mut tuple = self.llvm_type(&tuple_type).into_struct_type().get_undef();
+        for (index, (value, element)) in values.iter().zip(elements).enumerate() {
+            let value = self.emit_expr_as(value, element)?;
+            tuple = self
+                .builder
+                .build_insert_value(tuple, value, index as u32, "tuple_element")
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+        }
+        Ok(tuple.into())
     }
 
     pub(super) fn emit_array_index(

@@ -87,6 +87,53 @@ fn emits_const_assertions_as_zero_cost_values() {
 }
 
 #[test]
+fn emits_tagged_union_discriminant_narrowing() {
+    let source = r#"
+        type Shape =
+            | { kind: "circle"; radius: f64 }
+            | { kind: "square"; size: f64 }
+            | { kind: "rect"; width: f64; height: f64 };
+
+        const printShape = (shape: Shape): void => {
+            if (shape.kind === "circle") {
+                console.log(shape.radius);
+            } else if (shape.kind === "square") {
+                console.log(shape.size);
+            } else {
+                console.log(shape.width);
+                console.log(shape.height);
+            }
+        };
+
+        const main = (): void => {
+            const shape: Shape = { kind: "rect", width: 10.0, height: 5.0 };
+            printShape(shape);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!(
+        "rsts-tagged-union-narrowing-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "tagged_union_narrowing",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("union.tag.matches"));
+    assert!(ir.contains("union.payload"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_transparent_primitive_borrows() {
     let source = r#"
         const increment = (value: &i32): i32 => value + 1;
@@ -108,7 +155,7 @@ fn emits_transparent_primitive_borrows() {
 #[test]
 fn emits_runtime_string_concatenation() {
     let source = r#"
-        export const greetingWithConcatenation = (name: &string): void => {
+        export const greetingWithConcatenation = (name: string): void => {
             console.log("Hello, " + name);
         };
     "#;
@@ -160,7 +207,7 @@ fn emits_optional_object_fields_and_object_updates() {
 #[test]
 fn emits_runtime_string_for_template_literal() {
     let source = r#"
-        const greet = (name: &string): void => {
+        const greet = (name: string): void => {
             console.log(`Hello, ${name}`);
         };
     "#;
@@ -175,6 +222,76 @@ fn emits_runtime_string_for_template_literal() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("@snprintf"));
     assert!(ir.contains("@calloc"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn emits_readonly_non_copy_function_arguments_without_consuming_callers() {
+    let source = r#"
+        interface User {
+            name: string;
+        }
+
+        const greet = (name: string): void => {
+            console.log(name);
+        };
+
+        const showUser = (user: User): void => {
+            console.log(user.name);
+        };
+
+        const main = (): void => {
+            const name: string = "Ada";
+            greet(name);
+            console.log(name);
+
+            const user: User = { name: "Grace" };
+            showUser(user);
+            console.log(user.name);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-readonly-call-{}", std::process::id()));
+    compile(&program, "readonly_call", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("call void @greet"));
+    assert!(ir.contains("call void @showUser"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn emits_typescript_style_tuples() {
+    let source = r#"
+        const lengthSquared = (point: [f64, f64]): f64 => {
+            const x: f64 = point[0];
+            const y: f64 = point[1];
+            return x * x + y * y;
+        };
+
+        const main = (): void => {
+            const point: [f64, f64] = [3.0, 4.0];
+            const [x, y] = point;
+            console.log(x);
+            console.log(y);
+            console.log(lengthSquared(point));
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-tuple-{}", std::process::id()));
+    compile(&program, "tuple_test", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("define double @lengthSquared({ double, double }"));
+    assert!(ir.contains("extractvalue { double, double }"));
     std::fs::remove_file(ir_path).unwrap();
 }
 

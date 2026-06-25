@@ -2,6 +2,14 @@
 
 use super::*;
 
+#[derive(Debug, Clone)]
+struct DiscriminantNarrowing {
+    name: String,
+    field: String,
+    literal: Expr,
+    matches_in_then: bool,
+}
+
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_stmt(
         &mut self,
@@ -219,6 +227,26 @@ impl<'ctx> Codegen<'ctx> {
                 let array_type = self
                     .expr_type_hint(value)
                     .ok_or_else(|| "error: cannot infer array type for destructure".to_string())?;
+                if let Type::Tuple(elements) = transparent_codegen_type(&array_type) {
+                    let tuple = self.emit_expr(value)?.into_struct_value();
+                    for (index, binding) in bindings.iter().enumerate() {
+                        let Some(element_ty) = elements.get(index) else {
+                            return Err("error: tuple destructure index out of bounds".to_string());
+                        };
+                        let resolved_ty = self.resolve_type(element_ty);
+                        let value = self
+                            .builder
+                            .build_extract_value(tuple, index as u32, &binding.name)
+                            .map_err(|error| error.to_string())?;
+                        let slot = self
+                            .builder
+                            .build_alloca(self.llvm_type(&resolved_ty), &binding.name)
+                            .unwrap();
+                        self.builder.build_store(slot, value).unwrap();
+                        self.store_var(&binding.name, slot, resolved_ty);
+                    }
+                    return Ok(());
+                }
                 let Type::Array(element) = transparent_codegen_type(&array_type) else {
                     return Err(format!(
                         "error: cannot destructure non-array type `{array_type}`"
@@ -746,13 +774,17 @@ impl<'ctx> Codegen<'ctx> {
         else_block: Option<&[Stmt]>,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
-        let cond_val = self.emit_expr(cond)?.into_int_value();
+        let typeof_narrowing = Self::detect_typeof_narrowing(cond);
+        let discriminant_narrowing = Self::detect_discriminant_narrowing(cond);
+        let cond_val = if let Some(narrowing) = &discriminant_narrowing {
+            self.emit_discriminant_condition(narrowing)?
+        } else {
+            self.emit_expr(cond)?.into_int_value()
+        };
 
         let then_bb = self.context.append_basic_block(fn_val, "then");
         let else_bb = self.context.append_basic_block(fn_val, "else");
         let merge_bb = self.context.append_basic_block(fn_val, "merge");
-
-        let typeof_narrowing = Self::detect_typeof_narrowing(cond);
 
         self.builder
             .build_conditional_branch(cond_val, then_bb, else_bb)
@@ -764,6 +796,16 @@ impl<'ctx> Codegen<'ctx> {
         if let Some((name, type_name, type_in_then)) = &typeof_narrowing {
             if let Some(concrete) = self.typeof_branch_type(name, type_name, *type_in_then) {
                 self.store_concrete_type(name, concrete);
+            }
+        }
+        if let Some(narrowing) = &discriminant_narrowing {
+            if let Some(concrete) = self.discriminant_branch_type(
+                &narrowing.name,
+                &narrowing.field,
+                &narrowing.literal,
+                narrowing.matches_in_then,
+            ) {
+                self.store_concrete_type(&narrowing.name, concrete);
             }
         }
         for stmt in then_block {
@@ -786,6 +828,16 @@ impl<'ctx> Codegen<'ctx> {
             if let Some((name, type_name, type_in_then)) = &typeof_narrowing {
                 if let Some(concrete) = self.typeof_branch_type(name, type_name, !*type_in_then) {
                     self.store_concrete_type(name, concrete);
+                }
+            }
+            if let Some(narrowing) = &discriminant_narrowing {
+                if let Some(concrete) = self.discriminant_branch_type(
+                    &narrowing.name,
+                    &narrowing.field,
+                    &narrowing.literal,
+                    !narrowing.matches_in_then,
+                ) {
+                    self.store_concrete_type(&narrowing.name, concrete);
                 }
             }
             for stmt in else_stmts {
@@ -831,25 +883,148 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Detect `value.kind === "tag"` / `value.kind !== "tag"` and return the
+    /// variable, discriminant field, literal, and whether matching belongs to
+    /// the then branch.
+    fn detect_discriminant_narrowing(cond: &Expr) -> Option<DiscriminantNarrowing> {
+        let Expr::BinOp {
+            op, left, right, ..
+        } = cond
+        else {
+            return None;
+        };
+        let (object, field, literal) = match (left.as_ref(), right.as_ref()) {
+            (Expr::FieldAccess { object, field }, literal)
+                if Self::is_narrowing_literal(literal) =>
+            {
+                (object, field, literal)
+            }
+            (literal, Expr::FieldAccess { object, field })
+                if Self::is_narrowing_literal(literal) =>
+            {
+                (object, field, literal)
+            }
+            _ => return None,
+        };
+        let name = match object.as_ref() {
+            Expr::Ident(name) => name.clone(),
+            _ => return None,
+        };
+        match op {
+            BinOp::Eq => Some(DiscriminantNarrowing {
+                name,
+                field: field.clone(),
+                literal: literal.clone(),
+                matches_in_then: true,
+            }),
+            BinOp::Neq => Some(DiscriminantNarrowing {
+                name,
+                field: field.clone(),
+                literal: literal.clone(),
+                matches_in_then: false,
+            }),
+            _ => None,
+        }
+    }
+
+    fn is_narrowing_literal(expr: &Expr) -> bool {
+        matches!(
+            expr,
+            Expr::StrLit(_) | Expr::IntLit(_) | Expr::FloatLit(_) | Expr::BoolLit(_) | Expr::Null
+        )
+    }
+
+    fn emit_discriminant_condition(
+        &self,
+        narrowing: &DiscriminantNarrowing,
+    ) -> Result<IntValue<'ctx>, String> {
+        let (ptr, declared_ty) = self
+            .load_var(&narrowing.name)
+            .ok_or_else(|| format!("internal: `{}` not in codegen scope", narrowing.name))?;
+        let Type::Union(declared_variants) = transparent_codegen_type(&declared_ty) else {
+            return Err(format!(
+                "error: discriminant narrowing requires a union value, found `{declared_ty}`"
+            ));
+        };
+        let current_ty = self
+            .current_union_flow_type(&narrowing.name)
+            .unwrap_or_else(|| declared_ty.clone());
+        let current_variants = match transparent_codegen_type(&current_ty) {
+            Type::Union(variants) => variants.clone(),
+            Type::Never => Vec::new(),
+            ty => vec![ty.clone()],
+        };
+        let matching_tags = declared_variants
+            .iter()
+            .enumerate()
+            .filter(|(_, variant)| {
+                current_variants.iter().any(|current| {
+                    transparent_codegen_type(current) == transparent_codegen_type(variant)
+                })
+            })
+            .filter(|(_, variant)| {
+                Self::variant_discriminant_matches(variant, &narrowing.field, &narrowing.literal)
+                    == narrowing.matches_in_then
+            })
+            .map(|(index, _)| index as u64)
+            .collect::<Vec<_>>();
+
+        let bool_ty = self.context.bool_type();
+        if matching_tags.is_empty() {
+            return Ok(bool_ty.const_zero());
+        }
+
+        let union_ty = self.union_llvm_type();
+        let tag_ptr = self
+            .builder
+            .build_struct_gep(union_ty, ptr, 0, "union.tag")
+            .map_err(|error| format!("union tag gep: {error}"))?;
+        let tag = self
+            .builder
+            .build_load(self.context.i8_type(), tag_ptr, "union.tag.load")
+            .map_err(|error| format!("union tag load: {error}"))?
+            .into_int_value();
+
+        let mut comparisons = matching_tags.into_iter().map(|tag_index| {
+            self.builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    self.context.i8_type().const_int(tag_index, false),
+                    "union.tag.matches",
+                )
+                .map_err(|error| format!("union tag compare: {error}"))
+        });
+        let mut condition = comparisons
+            .next()
+            .transpose()?
+            .unwrap_or_else(|| bool_ty.const_zero());
+        for comparison in comparisons {
+            condition = self
+                .builder
+                .build_or(condition, comparison?, "union.tag.any")
+                .map_err(|error| format!("union tag or: {error}"))?;
+        }
+        Ok(condition)
+    }
+
     fn typeof_branch_type(
         &self,
         name: &str,
         type_name: &str,
         type_in_branch: bool,
     ) -> Option<Type> {
-        let (_, declared_ty) = self.load_var(name)?;
-        match transparent_codegen_type(&declared_ty) {
+        let current_ty = self.current_union_flow_type(name)?;
+        match transparent_codegen_type(&current_ty) {
             Type::Union(variants) => {
-                let matching = variants
+                let narrowed = variants
                     .iter()
-                    .position(|variant| Self::type_string_for_variant(variant) == type_name)?;
-                if type_in_branch {
-                    Some(variants[matching].clone())
-                } else if variants.len() == 2 {
-                    Some(variants[1 - matching].clone())
-                } else {
-                    None
-                }
+                    .filter(|variant| {
+                        (Self::type_string_for_variant(variant) == type_name) == type_in_branch
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                Self::type_from_narrowed_variants(narrowed)
             }
             ty if type_in_branch && Self::type_string_for_variant(ty) == type_name => {
                 Some(ty.clone())
@@ -858,7 +1033,76 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    fn discriminant_branch_type(
+        &self,
+        name: &str,
+        field: &str,
+        literal: &Expr,
+        matches_branch: bool,
+    ) -> Option<Type> {
+        let current_ty = self.current_union_flow_type(name)?;
+        let Type::Union(variants) = transparent_codegen_type(&current_ty) else {
+            return None;
+        };
+        let narrowed = variants
+            .iter()
+            .filter(|variant| {
+                Self::variant_discriminant_matches(variant, field, literal) == matches_branch
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        Self::type_from_narrowed_variants(narrowed)
+    }
+
+    fn current_union_flow_type(&self, name: &str) -> Option<Type> {
+        self.load_concrete_type(name)
+            .or_else(|| self.load_var(name).map(|(_, ty)| ty))
+    }
+
+    fn variant_discriminant_matches(variant: &Type, field: &str, literal: &Expr) -> bool {
+        let Type::Object(fields) = transparent_codegen_type(variant) else {
+            return false;
+        };
+        let Some(field_ty) = fields
+            .iter()
+            .find(|candidate| candidate.name == field)
+            .map(field_storage_type)
+        else {
+            return false;
+        };
+        matches!(transparent_codegen_type(&field_ty), Type::Lit(expected) if Self::literal_expr_matches(expected, literal))
+    }
+
+    fn type_from_narrowed_variants(variants: Vec<Type>) -> Option<Type> {
+        match variants.len() {
+            0 => Some(Type::Never),
+            1 => variants.into_iter().next(),
+            _ => Some(Type::Union(variants)),
+        }
+    }
+
+    fn literal_expr_matches(expected: &Expr, actual: &Expr) -> bool {
+        match (expected, actual) {
+            (Expr::StrLit(expected), Expr::StrLit(actual)) => expected == actual,
+            (Expr::IntLit(expected), Expr::IntLit(actual)) => expected == actual,
+            (Expr::FloatLit(expected), Expr::FloatLit(actual)) => expected == actual,
+            (Expr::BoolLit(expected), Expr::BoolLit(actual)) => expected == actual,
+            (Expr::Null, Expr::Null) => true,
+            _ => false,
+        }
+    }
+
     fn union_variant_for_expr(&self, expr: &Expr, variants: &[Type]) -> Type {
+        if let Expr::ObjectLit(fields) = expr {
+            if let Some(discriminated) = variants.iter().find(|variant| {
+                fields.iter().any(|(field, value)| {
+                    Self::is_narrowing_literal(value)
+                        && Self::variant_discriminant_matches(variant, field, value)
+                })
+            }) {
+                return discriminated.clone();
+            }
+        }
         let Some(hint) = self.expr_type_hint(expr) else {
             return variants[0].clone();
         };

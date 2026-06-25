@@ -107,6 +107,14 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 Type::Generic(name) => name.to_ascii_lowercase(),
                 Type::GenericFunction { .. } => "callback".to_string(),
                 Type::Array(_) => "[]".to_string(),
+                Type::Tuple(elements) => format!(
+                    "[{}]",
+                    elements
+                        .iter()
+                        .map(|_| "value")
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
                 Type::Readonly(inner) if matches!(inner.as_ref(), Type::Array(_)) => {
                     "[]".to_string()
                 }

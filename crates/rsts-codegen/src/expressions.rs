@@ -300,20 +300,56 @@ impl<'ctx> Codegen<'ctx> {
                         .into_int_value();
                     return Ok(length.into());
                 }
-                let Type::Named(name) = transparent_codegen_type(&object_type) else {
-                    return Err(format!("error: field access requires an interface value"));
-                };
-                let index = self
-                    .interfaces
-                    .get(name)
-                    .and_then(|fields| fields.iter().position(|candidate| candidate.name == *field))
-                    .ok_or_else(|| format!("error: interface `{name}` has no field `{field}`"))?;
-                let value = self.emit_expr(object)?.into_struct_value();
-                self.builder
-                    .build_extract_value(value, index as u32, field)
-                    .map_err(|error| error.to_string())
+                match transparent_codegen_type(&object_type) {
+                    Type::Named(name) => {
+                        let index = self
+                            .interfaces
+                            .get(name)
+                            .and_then(|fields| {
+                                fields.iter().position(|candidate| candidate.name == *field)
+                            })
+                            .ok_or_else(|| {
+                                format!("error: interface `{name}` has no field `{field}`")
+                            })?;
+                        let value = self.emit_expr(object)?.into_struct_value();
+                        self.builder
+                            .build_extract_value(value, index as u32, field)
+                            .map_err(|error| error.to_string())
+                    }
+                    Type::Object(fields) => {
+                        let index = fields
+                            .iter()
+                            .position(|candidate| candidate.name == *field)
+                            .ok_or_else(|| format!("error: object has no field `{field}`"))?;
+                        let value = self.emit_expr(object)?.into_struct_value();
+                        self.builder
+                            .build_extract_value(value, index as u32, field)
+                            .map_err(|error| error.to_string())
+                    }
+                    _ => Err("error: field access requires an object value".to_string()),
+                }
             }
-            Expr::IndexAccess { object, index } => self.emit_array_index(object, index),
+            Expr::IndexAccess { object, index } => {
+                let object_type = self
+                    .expr_type_hint(object)
+                    .ok_or_else(|| "error: cannot infer indexed value type".to_string())?;
+                if let Type::Tuple(elements) = transparent_codegen_type(&object_type) {
+                    let Expr::IntLit(index) = index.as_ref() else {
+                        return Err("error: tuple index must be an integer literal".to_string());
+                    };
+                    let index = usize::try_from(*index)
+                        .map_err(|_| "error: tuple index out of bounds".to_string())?;
+                    if index >= elements.len() {
+                        return Err("error: tuple index out of bounds".to_string());
+                    }
+                    let value = self.emit_expr(object)?.into_struct_value();
+                    return self
+                        .builder
+                        .build_extract_value(value, index as u32, "tuple_index")
+                        .map_err(|error| error.to_string());
+                }
+                self.emit_array_index(object, index)
+            }
 
             Expr::StrLit(s) => {
                 let global = self.builder.build_global_string_ptr(s, "str").unwrap();
@@ -329,8 +365,10 @@ impl<'ctx> Codegen<'ctx> {
                 let resolved_ty = transparent_codegen_type(&ty);
                 if matches!(resolved_ty, Type::Union(_)) {
                     if let Some(concrete) = self.load_concrete_type(name) {
-                        // Narrowed to a concrete variant — extract payload
-                        return self.load_union_payload(ptr, &concrete, name);
+                        if !matches!(transparent_codegen_type(&concrete), Type::Union(_)) {
+                            // Narrowed to a concrete variant — extract payload.
+                            return self.load_union_payload(ptr, &concrete, name);
+                        }
                     }
                 }
                 let llvm_ty = self.llvm_type(&ty);
@@ -397,7 +435,9 @@ impl<'ctx> Codegen<'ctx> {
                 let resolved_ty = transparent_codegen_type(&ty);
                 if matches!(resolved_ty, Type::Union(_)) {
                     if let Some(concrete) = self.load_concrete_type(name) {
-                        return self.load_union_payload(ptr, &concrete, name);
+                        if !matches!(transparent_codegen_type(&concrete), Type::Union(_)) {
+                            return self.load_union_payload(ptr, &concrete, name);
+                        }
                     }
                 }
                 let llvm_ty = self.llvm_type(&ty);
@@ -769,6 +809,19 @@ impl<'ctx> Codegen<'ctx> {
         if &resolved_expected != expected {
             return self.emit_expr_as(expr, &resolved_expected);
         }
+        if matches!(transparent_codegen_type(expected), Type::Union(_)) {
+            if let Expr::Ident(name) = expr {
+                if let Some((ptr, ty)) = self.load_var(name) {
+                    if matches!(transparent_codegen_type(&ty), Type::Union(_)) {
+                        let llvm_ty = self.llvm_type(&ty);
+                        return self
+                            .builder
+                            .build_load(llvm_ty, ptr, name)
+                            .map_err(|error| error.to_string());
+                    }
+                }
+            }
+        }
         match (expr, expected) {
             (Expr::ConstAssert(inner), expected) => self.emit_expr_as(inner, expected),
             (
@@ -800,16 +853,21 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_functional_array_method(object, method, args, Some(expected))
             }
             (Expr::ObjectLit(values), Type::Named(name)) => self.emit_object_literal(name, values),
+            (Expr::ObjectLit(values), Type::Object(fields)) => {
+                self.emit_object_literal_with_fields(expected, fields, values)
+            }
             (Expr::ObjectUpdate { .. }, Type::Named(_)) => self.emit_expr(expr),
             (Expr::ArrayLit(values), Type::Array(element)) => {
                 self.emit_array_literal(values, element)
             }
-            (Expr::ArrayLit(values), Type::Readonly(inner)) => {
-                let Type::Array(element) = inner.as_ref() else {
-                    return self.emit_expr_as(expr, inner);
-                };
-                self.emit_array_literal(values, element)
+            (Expr::ArrayLit(values), Type::Tuple(elements)) => {
+                self.emit_tuple_literal(values, elements)
             }
+            (Expr::ArrayLit(values), Type::Readonly(inner)) => match inner.as_ref() {
+                Type::Array(element) => self.emit_array_literal(values, element),
+                Type::Tuple(elements) => self.emit_tuple_literal(values, elements),
+                _ => self.emit_expr_as(expr, inner),
+            },
             (Expr::IntLit(value), Type::I32) => Ok(self
                 .context
                 .i32_type()
@@ -2119,19 +2177,33 @@ impl<'ctx> Codegen<'ctx> {
                 {
                     return Some(Type::I64);
                 }
-                let Type::Named(name) = transparent_codegen_type(&object_type) else {
-                    return None;
-                };
-                self.interfaces
-                    .get(name)?
-                    .iter()
-                    .find(|candidate| candidate.name == *field)
-                    .map(field_storage_type)
+                match transparent_codegen_type(&object_type) {
+                    Type::Named(name) => self
+                        .interfaces
+                        .get(name)?
+                        .iter()
+                        .find(|candidate| candidate.name == *field)
+                        .map(field_storage_type),
+                    Type::Object(fields) => fields
+                        .iter()
+                        .find(|candidate| candidate.name == *field)
+                        .map(field_storage_type),
+                    _ => None,
+                }
             }
             Expr::IndexAccess { object, .. } => {
                 let object_type = self.expr_type_hint(object)?;
                 match transparent_codegen_type(&object_type) {
                     Type::Array(element) => Some((**element).clone()),
+                    Type::Tuple(elements) => {
+                        let Expr::IndexAccess { index, .. } = expr else {
+                            return None;
+                        };
+                        let Expr::IntLit(index) = index.as_ref() else {
+                            return None;
+                        };
+                        elements.get(*index as usize).cloned()
+                    }
                     _ => None,
                 }
             }

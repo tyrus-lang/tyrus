@@ -74,6 +74,108 @@ fn accepts_contextually_typed_arrow_function_value() {
 }
 
 #[test]
+fn function_calls_do_not_move_non_copy_arguments() {
+    let errors = errors_for(
+        r#"
+            interface User {
+                name: string;
+            }
+
+            const greet = (name: string): void => {
+                console.log(name);
+            };
+
+            const showUser = (user: User): void => {
+                console.log(user.name);
+            };
+
+            const main = (): void => {
+                const name: string = "Ada";
+                greet(name);
+                console.log(name);
+
+                const user: User = { name: "Grace" };
+                showUser(user);
+                console.log(user.name);
+            };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn rejects_returning_reference_to_local_variable() {
+    let errors = errors_for(
+        r#"
+            const bad = (): &string => {
+                const name: string = "Ada";
+                return &name;
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("cannot return reference to local variable `name`")),
+        "expected local reference return error, got {errors:?}"
+    );
+}
+
+#[test]
+fn rejects_returning_stored_reference_to_local_variable() {
+    let errors = errors_for(
+        r#"
+            const bad = (): &string => {
+                const name: string = "Ada";
+                const borrowed: &string = &name;
+                return borrowed;
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("cannot return reference to local variable `name`")),
+        "expected stored local reference return error, got {errors:?}"
+    );
+}
+
+#[test]
+fn accepts_returning_reference_parameter() {
+    let errors = errors_for(
+        r#"
+            const identity = (name: &string): &string => {
+                return name;
+            };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn rejects_assigning_inner_reference_to_outer_binding() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                const owner: string = "owner";
+                let current: &string = &owner;
+                if (true) {
+                    const local: string = "local";
+                    current = &local;
+                }
+                console.log(current);
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("borrowed value `local` does not live long enough")),
+        "expected escaped inner borrow error, got {errors:?}"
+    );
+}
+
+#[test]
 fn releases_temporary_borrows_after_statement() {
     let errors = errors_for(
         r#"

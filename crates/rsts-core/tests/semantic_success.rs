@@ -520,6 +520,120 @@ fn accepts_typeof_narrowing() {
 }
 
 #[test]
+fn accepts_typeof_narrowing_with_more_than_two_variants() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const value: string | i32 | bool = 42;
+                if (typeof value !== "string") {
+                    if (typeof value === "i32") {
+                        const numeric: i32 = value;
+                        console.log(numeric);
+                    } else {
+                        const flag: bool = value;
+                        console.log(flag);
+                    }
+                } else {
+                    const text: string = value;
+                    console.log(text);
+                }
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_typescript_style_tuples() {
+    assert_well_typed(
+        r#"
+            const lengthSquared = (point: [f64, f64]): f64 => {
+                const x: f64 = point[0];
+                const y: f64 = point[1];
+                return x * x + y * y;
+            };
+
+            const main = (): void => {
+                const point: [f64, f64] = [3.0, 4.0];
+                const [x, y] = point;
+                console.log(x);
+                console.log(y);
+                console.log(lengthSquared(point));
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_tagged_union_discriminant_narrowing() {
+    assert_well_typed(
+        r#"
+            type Shape =
+                | { kind: "circle"; radius: f64 }
+                | { kind: "square"; size: f64 }
+                | { kind: "rect"; width: f64; height: f64 };
+
+            const main = (): void => {
+                const shape: Shape = { kind: "rect", width: 10.0, height: 5.0 };
+                if (shape.kind === "circle") {
+                    console.log(shape.radius);
+                } else if (shape.kind === "square") {
+                    console.log(shape.size);
+                } else {
+                    console.log(shape.width);
+                    console.log(shape.height);
+                }
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_expanded_tagged_union_value_as_alias_argument() {
+    assert_well_typed(
+        r#"
+            type Shape =
+                | { kind: "circle"; radius: f64 }
+                | { kind: "square"; size: f64 }
+                | { kind: "rect"; width: f64; height: f64 };
+
+            const printShape = (shape: Shape): void => {
+                console.log(shape.kind);
+            };
+
+            const main = (): void => {
+                const shape: Shape = { kind: "rect", width: 10.0, height: 5.0 };
+                printShape(shape);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_negative_tagged_union_discriminant_narrowing() {
+    assert_well_typed(
+        r#"
+            type Shape =
+                | { kind: "circle"; radius: f64 }
+                | { kind: "square"; size: f64 }
+                | { kind: "rect"; width: f64; height: f64 };
+
+            const main = (): void => {
+                const shape: Shape = { kind: "rect", width: 10.0, height: 5.0 };
+                if (shape.kind !== "circle") {
+                    if (shape.kind === "square") {
+                        console.log(shape.size);
+                    } else {
+                        console.log(shape.width);
+                    }
+                } else {
+                    console.log(shape.radius);
+                }
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_typeof_type_query() {
     assert_well_typed(
         r#"

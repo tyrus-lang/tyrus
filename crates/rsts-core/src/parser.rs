@@ -99,6 +99,8 @@ impl Parser {
 
         let mut base = if matches!(self.peek(), Some(Token::LBrace)) {
             self.parse_inline_object_type()?
+        } else if matches!(self.peek(), Some(Token::LBracket)) {
+            self.parse_tuple_type()?
         } else if matches!(self.peek(), Some(Token::Ident(name)) if name == "Array") {
             self.advance();
             self.expect(&Token::Lt)?;
@@ -142,6 +144,21 @@ impl Parser {
         }
 
         Ok(base)
+    }
+
+    fn parse_tuple_type(&mut self) -> Result<Type, String> {
+        self.expect(&Token::LBracket)?;
+        let mut elements = Vec::new();
+        while !matches!(self.peek(), Some(Token::RBracket) | None) {
+            elements.push(self.parse_type()?);
+            if matches!(self.peek(), Some(Token::Comma)) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        self.expect(&Token::RBracket)?;
+        Ok(Type::Tuple(elements))
     }
 
     fn parse_inline_object_type(&mut self) -> Result<Type, String> {

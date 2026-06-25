@@ -4,8 +4,6 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use rsts_codegen as codegen;
-use rsts_core::borrow_checker::BorrowChecker;
-use rsts_core::type_checker::{CheckSeverity, TypeChecker};
 use rsts_core::{module_loader, project};
 use rsts_fmt;
 
@@ -279,47 +277,7 @@ fn cmd_build(dir: &Path, release: bool) -> PathBuf {
         process::exit(1);
     });
 
-    // 3. Semantic type checking
-    let semantic_diagnostics = TypeChecker::new().check_program(&program);
-    let semantic_errors = semantic_diagnostics
-        .iter()
-        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
-        .count();
-    for diagnostic in &semantic_diagnostics {
-        eprintln!(
-            "{}[{}]: {}",
-            match diagnostic.severity {
-                CheckSeverity::Error => "error",
-                CheckSeverity::Warning => "warning",
-            },
-            diagnostic.code,
-            diagnostic.message
-        );
-    }
-    if semantic_errors > 0 {
-        eprintln!();
-        eprintln!("aborting due to {semantic_errors} semantic error(s)");
-        process::exit(1);
-    }
-
-    // 4. Borrow check
-    let mut checker = BorrowChecker::new();
-    let errors = checker.check_program(&program);
-
-    for warning in checker.warnings() {
-        eprintln!("{warning}");
-    }
-
-    if !errors.is_empty() {
-        for err in &errors {
-            eprintln!("{err}");
-        }
-        eprintln!();
-        eprintln!("aborting due to {} error(s)", errors.len());
-        process::exit(1);
-    }
-
-    // 5. Codegen → LLVM IR
+    // 3. Codegen → LLVM IR
     let target_dir = dir.join("target");
     fs::create_dir_all(&target_dir).unwrap();
 

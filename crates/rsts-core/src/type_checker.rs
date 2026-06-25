@@ -54,6 +54,14 @@ enum ValueType {
     Union(Vec<ValueType>),
 }
 
+#[derive(Debug, Clone)]
+struct DiscriminantNarrowing {
+    name: String,
+    field: String,
+    literal: Expr,
+    matches_in_then: bool,
+}
+
 impl ValueType {
     fn display(&self) -> String {
         match self {
@@ -559,6 +567,43 @@ impl TypeChecker {
                 value,
             } => {
                 let actual = self.check_expr(value);
+                if let ValueType::Known(Type::Tuple(elements)) = &actual {
+                    for (index, binding) in bindings.iter().enumerate() {
+                        let Some(element_ty) = elements.get(index).cloned() else {
+                            self.error(
+                                "E2493",
+                                format!(
+                                    "tuple type of length {} has no element at index {index}",
+                                    elements.len()
+                                ),
+                                Some(&binding.name),
+                            );
+                            continue;
+                        };
+                        let binding_type = binding.ty.clone();
+                        let resolved = if matches!(binding_type, Type::Infer) {
+                            element_ty.clone()
+                        } else {
+                            self.require_assignable(
+                                &binding_type,
+                                &ValueType::known(&element_ty),
+                                &binding.name,
+                                "E0308",
+                            );
+                            binding_type
+                        };
+                        self.declare(
+                            &binding.name,
+                            Symbol {
+                                ty: ValueType::known(&resolved),
+                                mutable: *mutable || binding.mutable,
+                                kind: SymbolKind::Variable,
+                                used: false,
+                            },
+                        );
+                    }
+                    return;
+                }
                 let element_ty = match &actual {
                     ValueType::Known(Type::Array(element)) => Some(element.as_ref().clone()),
                     ValueType::Array(values) => infer_array_element_type(values),
@@ -1261,6 +1306,17 @@ impl TypeChecker {
                     );
                     return ValueType::Error;
                 }
+                if let ValueType::Known(Type::Union(variants)) = &object_ty {
+                    if let Some(field_ty) = common_union_field_type(variants, field) {
+                        return ValueType::Known(field_ty);
+                    }
+                    self.error(
+                        "E0609",
+                        format!("no common field `{field}` on every variant of union"),
+                        Some(field),
+                    );
+                    return ValueType::Error;
+                }
                 let named = match &object_ty {
                     ValueType::Known(Type::Named(name)) => Some(name.clone()),
                     ValueType::Known(Type::Ref(inner)) | ValueType::Known(Type::MutRef(inner)) => {
@@ -1331,8 +1387,12 @@ impl TypeChecker {
                     );
                 }
                 match object_ty {
+                    ValueType::Known(Type::Tuple(elements)) => {
+                        return tuple_index_type(&elements, index, self);
+                    }
                     ValueType::Known(Type::Array(element)) => ValueType::Known(*element),
                     ValueType::Known(Type::Readonly(inner)) => match *inner {
+                        Type::Tuple(elements) => tuple_index_type(&elements, index, self),
                         Type::Array(element) => ValueType::Known(*element),
                         other => {
                             self.error(
@@ -1514,10 +1574,12 @@ impl TypeChecker {
                 self.require_bool(&condition, "if condition");
                 let null_narrow = null_narrowing(cond);
                 let typeof_narrow = typeof_narrowing(cond);
+                let discriminant_narrow = discriminant_narrowing(cond);
                 self.check_narrowed_block(
                     then_block,
                     null_narrow.as_ref(),
                     typeof_narrow.as_ref(),
+                    discriminant_narrow.as_ref(),
                     true,
                 );
                 if let Some(block) = else_block {
@@ -1525,6 +1587,7 @@ impl TypeChecker {
                         block,
                         null_narrow.as_ref(),
                         typeof_narrow.as_ref(),
+                        discriminant_narrow.as_ref(),
                         false,
                     );
                 }
@@ -2126,6 +2189,7 @@ impl TypeChecker {
         statements: &[Stmt],
         null_narrowing: Option<&(String, bool)>,
         typeof_narrowing: Option<&(String, String, bool)>,
+        discriminant_narrowing: Option<&DiscriminantNarrowing>,
         then_branch: bool,
     ) {
         self.push_scope();
@@ -2161,10 +2225,58 @@ impl TypeChecker {
                 }
             }
         }
+        if let Some(narrowing) = discriminant_narrowing {
+            if let Some(symbol) = self.lookup(&narrowing.name).cloned() {
+                if let ValueType::Known(current_ty) = &symbol.ty {
+                    if let Some(narrowed_ty) = self.narrowed_discriminant_type(
+                        current_ty,
+                        &narrowing.field,
+                        &narrowing.literal,
+                        narrowing.matches_in_then == then_branch,
+                    ) {
+                        self.declare(
+                            &narrowing.name,
+                            Symbol {
+                                ty: ValueType::Known(narrowed_ty),
+                                ..symbol
+                            },
+                        );
+                    }
+                }
+            }
+        }
         for statement in statements {
             self.check_stmt(statement);
         }
         self.pop_scope();
+    }
+
+    fn narrowed_discriminant_type(
+        &self,
+        current: &Type,
+        field: &str,
+        literal: &Expr,
+        matches_branch: bool,
+    ) -> Option<Type> {
+        let variants = self.union_variants(current)?;
+        let narrowed = variants
+            .into_iter()
+            .filter(|variant| {
+                variant_discriminant_matches(variant, field, literal) == matches_branch
+            })
+            .collect::<Vec<_>>();
+        type_from_narrowed_variants(narrowed)
+    }
+
+    fn union_variants(&self, ty: &Type) -> Option<Vec<Type>> {
+        match transparent_type(ty) {
+            Type::Union(variants) => Some(variants.clone()),
+            Type::Named(name) => match self.type_aliases.get(name).map(transparent_type) {
+                Some(Type::Union(variants)) => Some(variants.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     fn numeric_result(
@@ -2443,6 +2555,16 @@ impl TypeChecker {
             };
         }
         if let Type::Union(variants) = transparent_type(expected) {
+            if let ValueType::Known(Type::Union(actual_variants)) = actual {
+                return actual_variants.iter().all(|actual_variant| {
+                    variants.iter().any(|expected_variant| {
+                        self.is_assignable(
+                            expected_variant,
+                            &ValueType::Known(actual_variant.clone()),
+                        )
+                    })
+                });
+            }
             return variants
                 .iter()
                 .any(|variant| self.is_assignable(variant, actual));
@@ -2458,6 +2580,26 @@ impl TypeChecker {
                 }
                 ValueType::Known(Type::Readonly(actual)) => {
                     matches!(transparent_type(actual), Type::Array(actual_element) if transparent_type(element) == transparent_type(actual_element))
+                }
+                _ => false,
+            };
+        }
+        if let Type::Tuple(elements) = transparent_type(expected) {
+            return match actual {
+                ValueType::Error | ValueType::Unknown => true,
+                ValueType::Array(values) if values.len() == elements.len() => elements
+                    .iter()
+                    .zip(values)
+                    .all(|(expected, actual)| self.is_assignable(expected, actual)),
+                ValueType::Known(Type::Tuple(actual_elements))
+                    if actual_elements.len() == elements.len() =>
+                {
+                    elements
+                        .iter()
+                        .zip(actual_elements)
+                        .all(|(expected, actual)| {
+                            self.is_assignable(expected, &ValueType::Known(actual.clone()))
+                        })
                 }
                 _ => false,
             };
@@ -3195,6 +3337,11 @@ fn infer_generic_types(
         | (Type::Optional(expected), Some(Type::Optional(actual))) => {
             infer_generic_types(expected, &ValueType::Known(*actual), substitutions);
         }
+        (Type::Tuple(expected), Some(Type::Tuple(actual))) if expected.len() == actual.len() => {
+            for (expected, actual) in expected.iter().zip(actual) {
+                infer_generic_types(expected, &ValueType::Known(actual.clone()), substitutions);
+            }
+        }
         _ => {}
     }
 }
@@ -3206,6 +3353,12 @@ fn substitute_generics(ty: &Type, substitutions: &HashMap<String, Type>) -> Type
             .cloned()
             .unwrap_or_else(|| ty.clone()),
         Type::Array(inner) => Type::Array(Box::new(substitute_generics(inner, substitutions))),
+        Type::Tuple(elements) => Type::Tuple(
+            elements
+                .iter()
+                .map(|element| substitute_generics(element, substitutions))
+                .collect(),
+        ),
         Type::Ref(inner) => Type::Ref(Box::new(substitute_generics(inner, substitutions))),
         Type::MutRef(inner) => Type::MutRef(Box::new(substitute_generics(inner, substitutions))),
         Type::Optional(inner) => {
@@ -3393,6 +3546,40 @@ fn is_same_value_type(a: &ValueType, b: &ValueType) -> bool {
     }
 }
 
+fn tuple_index_type(elements: &[Type], index_expr: &Expr, checker: &mut TypeChecker) -> ValueType {
+    let Expr::IntLit(index) = index_expr else {
+        checker.error(
+            "E2493",
+            "tuple index must be an integer literal".to_string(),
+            expression_subject(index_expr),
+        );
+        return ValueType::Error;
+    };
+    if *index < 0 {
+        checker.error(
+            "E2493",
+            format!("tuple index `{index}` is out of bounds"),
+            expression_subject(index_expr),
+        );
+        return ValueType::Error;
+    }
+    elements
+        .get(*index as usize)
+        .cloned()
+        .map(ValueType::Known)
+        .unwrap_or_else(|| {
+            checker.error(
+                "E2493",
+                format!(
+                    "tuple type of length {} has no element at index {index}",
+                    elements.len()
+                ),
+                expression_subject(index_expr),
+            );
+            ValueType::Error
+        })
+}
+
 fn null_narrowing(condition: &Expr) -> Option<(String, bool)> {
     let Expr::BinOp {
         op, left, right, ..
@@ -3437,22 +3624,84 @@ fn typeof_narrowing(condition: &Expr) -> Option<(String, String, bool)> {
     }
 }
 
+fn discriminant_narrowing(condition: &Expr) -> Option<DiscriminantNarrowing> {
+    let Expr::BinOp {
+        op, left, right, ..
+    } = condition
+    else {
+        return None;
+    };
+    let (object, field, literal) = match (left.as_ref(), right.as_ref()) {
+        (Expr::FieldAccess { object, field }, literal) if is_narrowing_literal(literal) => {
+            (object, field, literal)
+        }
+        (literal, Expr::FieldAccess { object, field }) if is_narrowing_literal(literal) => {
+            (object, field, literal)
+        }
+        _ => return None,
+    };
+    let name = match object.as_ref() {
+        Expr::Ident(name) => name.clone(),
+        _ => return None,
+    };
+    match op {
+        BinOp::Eq => Some(DiscriminantNarrowing {
+            name,
+            field: field.clone(),
+            literal: literal.clone(),
+            matches_in_then: true,
+        }),
+        BinOp::Neq => Some(DiscriminantNarrowing {
+            name,
+            field: field.clone(),
+            literal: literal.clone(),
+            matches_in_then: false,
+        }),
+        _ => None,
+    }
+}
+
+fn is_narrowing_literal(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::StrLit(_) | Expr::IntLit(_) | Expr::FloatLit(_) | Expr::BoolLit(_) | Expr::Null
+    )
+}
+
 fn narrowed_typeof_type(current: &Type, type_name: &str, type_in_branch: bool) -> Option<Type> {
     match transparent_type(current) {
         Type::Union(variants) => {
-            let matching = variants
+            let narrowed = variants
                 .iter()
-                .position(|variant| type_matches_typeof_name(variant, type_name))?;
-            if type_in_branch {
-                Some(variants[matching].clone())
-            } else if variants.len() == 2 {
-                Some(variants[1 - matching].clone())
-            } else {
-                None
-            }
+                .filter(|variant| type_matches_typeof_name(variant, type_name) == type_in_branch)
+                .cloned()
+                .collect::<Vec<_>>();
+            type_from_narrowed_variants(narrowed)
         }
         ty if type_in_branch && type_matches_typeof_name(ty, type_name) => Some(ty.clone()),
         _ => None,
+    }
+}
+
+fn variant_discriminant_matches(variant: &Type, field: &str, literal: &Expr) -> bool {
+    let Type::Object(fields) = transparent_type(variant) else {
+        return false;
+    };
+    let Some(field_ty) = fields
+        .iter()
+        .find(|candidate| candidate.name == field)
+        .map(field_value_type)
+    else {
+        return false;
+    };
+    matches!(transparent_type(&field_ty), Type::Lit(expected) if literal_expr_matches(expected, literal))
+}
+
+fn type_from_narrowed_variants(variants: Vec<Type>) -> Option<Type> {
+    match variants.len() {
+        0 => Some(Type::Never),
+        1 => variants.into_iter().next(),
+        _ => Some(Type::Union(variants)),
     }
 }
 
@@ -3473,6 +3722,7 @@ fn type_matches_typeof_name(ty: &Type, type_name: &str) -> bool {
         Type::Unknown => type_name == "unknown",
         Type::Never => type_name == "never",
         Type::Optional(_) | Type::Array(_) | Type::Object(_) => type_name == "object",
+        Type::Tuple(_) => type_name == "object",
         Type::Function { .. } | Type::GenericFunction { .. } => type_name == "function",
         Type::Lit(expr) => literal_underlying_type(expr)
             .is_some_and(|underlying| type_matches_typeof_name(&underlying, type_name)),

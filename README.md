@@ -677,6 +677,23 @@ console.log(x);     // OK — x is still valid
 console.log(y);     // OK
 ```
 
+Function calls use read-only argument passing by default. Passing a non-Copy
+value to a parameter typed as `T` does not consume the caller binding, keeping
+ordinary APIs close to TypeScript:
+
+```typescript
+const greet = (name: string): void => {
+    console.log(name);
+};
+
+const name: string = "Ada";
+greet(name);
+console.log(name);  // OK — function calls do not move read-only arguments
+```
+
+Use explicit `&T` only when the API itself needs to expose a borrowed reference,
+for example when returning a reference tied to an input value.
+
 ### Borrowing
 
 Borrow a value without transferring ownership:
@@ -707,6 +724,20 @@ if (true) {
     console.log(borrowed);
 }                     // stored borrow ends here
 name = "Linus";       // OK
+```
+
+Reference lifetimes are inferred. A reference cannot outlive the value it
+points to, and the compiler rejects references that escape a local scope:
+
+```typescript
+const identity = (name: &string): &string => {
+    return name;      // OK — returns a reference received from the caller
+};
+
+const bad = (): &string => {
+    const name: string = "Ada";
+    return &name;     // ERROR: cannot return reference to local variable `name`
+};
 ```
 
 Ownership flow is merged across branches. If a non-Copy value may be moved by
@@ -758,7 +789,7 @@ const add = (a: i32, b: i32): i32 => {
 const double = (n: i32): i32 => n * 2;
 
 // Void function
-const greet = (name: &string): void => {
+const greet = (name: string): void => {
     console.log("hello,");
     console.log(name);
 };
@@ -897,8 +928,9 @@ this runtime together.
 
 ### Interfaces and objects
 
-rsts supports TypeScript-style structural interfaces, object literals, and
-field access with native LLVM struct layouts:
+rsts uses TypeScript-style `interface` declarations as native nominal structs.
+Object literals and field access keep familiar TypeScript syntax, while the
+compiler gives each interface a stable LLVM struct layout:
 
 ```typescript
 interface User {
@@ -922,7 +954,9 @@ const renamed: User = {
 };
 ```
 
-Fields can be marked `readonly` to prevent reassignment after initialization or
+Unlike TypeScript interfaces, rsts interfaces are concrete native product types,
+not erased structural-only contracts. Fields can be marked `readonly` to prevent
+reassignment after initialization or
 with `?` to make them optional. Reading an optional field produces `T?`, so the
 value must be handled with the same null-safety rules as any other optional
 value. Object literals are checked for missing, extra, and incorrectly typed
@@ -996,6 +1030,27 @@ starts with capacity equal to its element count, so `[10, 20, 30]` has length
 and capacity `3`; an empty literal starts with capacity `0`. Mutating operations
 grow capacity automatically when length would exceed it. The growth factor is
 an implementation detail and programs must not depend on its exact value.
+
+### Tuples
+
+Tuples use TypeScript-style `[T, U]` type syntax and fixed-length array literal
+syntax. They compile to native LLVM structs and support constant index access
+and destructuring:
+
+```typescript
+const point: [f64, f64] = [3.0, 4.0];
+const x: f64 = point[0];
+const y: f64 = point[1];
+
+const [left, right] = point;
+
+const lengthSquared = (point: [f64, f64]): f64 => {
+    return point[0] * point[0] + point[1] * point[1];
+};
+```
+
+Tuple indexes must be integer literals so the compiler can prove the access is
+within bounds at compile time.
 
 Unlike JavaScript and TypeScript, `const` provides deep array immutability in
 rsts. It rejects indexed writes and mutating methods such as `push`, `unshift`,
@@ -1241,6 +1296,29 @@ const productID: ID = { kind: "sku", label: "RSTS-001" };
 Union types are checked at compile time: assignment succeeds if the provided
 fields are a subset of the merged variant fields. Unused fields are filled with
 zero values (null for strings, 0 for numbers, false for booleans).
+
+Tagged unions narrow through literal discriminant checks. The compiler tracks
+both positive and negative branches, including unions with more than two
+variants, so each branch exposes the fields that remain valid for the narrowed
+variant set:
+
+```typescript
+type Shape =
+    | { kind: "circle"; radius: f64 }
+    | { kind: "square"; size: f64 }
+    | { kind: "rect"; width: f64; height: f64 };
+
+const printShape = (shape: Shape): void => {
+    if (shape.kind === "circle") {
+        console.log(shape.radius);
+    } else if (shape.kind === "square") {
+        console.log(shape.size);
+    } else {
+        console.log(shape.width);
+        console.log(shape.height);
+    }
+};
+```
 
 ### Pattern Match (`match`)
 

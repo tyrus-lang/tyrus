@@ -280,6 +280,16 @@ impl Printer {
                 self.print_type(element);
                 self.push("[]");
             }
+            Type::Tuple(elements) => {
+                self.push("[");
+                for (index, element) in elements.iter().enumerate() {
+                    if index > 0 {
+                        self.push(", ");
+                    }
+                    self.print_type(element);
+                }
+                self.push("]");
+            }
             Type::Readonly(inner) => {
                 self.push("readonly ");
                 self.print_type(inner);
@@ -1567,6 +1577,11 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::Void => 4,
         Type::Named(s) | Type::Generic(s) => s.len(),
         Type::Array(element) => type_inline_len(element) + 2,
+        Type::Tuple(elements) => {
+            elements.iter().map(type_inline_len).sum::<usize>()
+                + elements.len().saturating_sub(1) * 2
+                + 2
+        }
         Type::Readonly(inner) => 9 + type_inline_len(inner),
         Type::Ref(t) => 1 + type_inline_len(t),
         Type::MutRef(t) => 5 + type_inline_len(t),

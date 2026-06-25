@@ -6,6 +6,8 @@ use std::collections::{HashMap, HashSet};
 struct VarState {
     mutable: bool,
     ty: Type,
+    scope_level: usize,
+    is_parameter: bool,
     /// False when ownership has been moved away.
     owns: bool,
     borrow: BorrowState,
@@ -33,6 +35,14 @@ enum BorrowState {
 struct ActiveBorrow {
     source: String,
     mutable: bool,
+}
+
+#[derive(Debug, Clone)]
+struct ReferenceOrigin {
+    source: String,
+    source_scope_level: usize,
+    source_is_parameter: bool,
+    source_ty: Type,
 }
 
 /// A scope is a stack of variable maps.
@@ -88,7 +98,11 @@ impl BorrowChecker {
     }
 
     fn declare(&mut self, name: &str, mutable: bool, ty: Type) {
-        self.declare_with_active_borrow(name, mutable, ty, None);
+        self.declare_with_active_borrow(name, mutable, ty, None, false);
+    }
+
+    fn declare_parameter(&mut self, name: &str, mutable: bool, ty: Type) {
+        self.declare_with_active_borrow(name, mutable, ty, None, true);
     }
 
     fn declare_with_active_borrow(
@@ -97,13 +111,17 @@ impl BorrowChecker {
         mutable: bool,
         ty: Type,
         active_borrow: Option<ActiveBorrow>,
+        is_parameter: bool,
     ) {
+        let scope_level = self.current_scope_level();
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(
                 name.to_string(),
                 VarState {
                     mutable,
                     ty,
+                    scope_level,
+                    is_parameter,
                     owns: true,
                     borrow: BorrowState::None,
                     active_borrow,
@@ -111,6 +129,10 @@ impl BorrowChecker {
                 },
             );
         }
+    }
+
+    fn current_scope_level(&self) -> usize {
+        self.scopes.len().saturating_sub(1)
     }
 
     fn refresh_persistent_borrows(&mut self) {
@@ -267,6 +289,166 @@ impl BorrowChecker {
         merged
     }
 
+    fn collect_reference_origins(&self, expr: &Expr, origins: &mut Vec<ReferenceOrigin>) {
+        match expr {
+            Expr::Borrow { name, .. } => {
+                if let Some(source) = self.lookup(name) {
+                    origins.push(ReferenceOrigin {
+                        source: name.clone(),
+                        source_scope_level: source.scope_level,
+                        source_is_parameter: source.is_parameter,
+                        source_ty: source.ty.clone(),
+                    });
+                }
+            }
+            Expr::Ident(name) => {
+                if let Some(var) = self.lookup(name) {
+                    if is_reference_type(&var.ty) {
+                        let source_name = var
+                            .active_borrow
+                            .as_ref()
+                            .map(|active| active.source.as_str())
+                            .unwrap_or(name.as_str());
+                        if let Some(source) = self.lookup(source_name) {
+                            origins.push(ReferenceOrigin {
+                                source: source_name.to_string(),
+                                source_scope_level: source.scope_level,
+                                source_is_parameter: source.is_parameter,
+                                source_ty: source.ty.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+            Expr::ObjectLit(fields) => {
+                for (_, value) in fields {
+                    self.collect_reference_origins(value, origins);
+                }
+            }
+            Expr::ArrayLit(values) => {
+                for value in values {
+                    self.collect_reference_origins(value, origins);
+                }
+            }
+            Expr::ObjectUpdate { base, fields } => {
+                self.collect_reference_origins(base, origins);
+                for (_, value) in fields {
+                    self.collect_reference_origins(value, origins);
+                }
+            }
+            Expr::FieldAccess { object, .. } => self.collect_reference_origins(object, origins),
+            Expr::IndexAccess { object, index } => {
+                self.collect_reference_origins(object, origins);
+                self.collect_reference_origins(index, origins);
+            }
+            Expr::Unwrap(inner)
+            | Expr::Not(inner)
+            | Expr::Neg(inner)
+            | Expr::BitNot(inner)
+            | Expr::Typeof(inner)
+            | Expr::Spread(inner)
+            | Expr::TypeAssert { value: inner, .. }
+            | Expr::ConstAssert(inner)
+            | Expr::PrefixIncr(inner)
+            | Expr::PrefixDecr(inner)
+            | Expr::PostfixIncr(inner)
+            | Expr::PostfixDecr(inner) => self.collect_reference_origins(inner, origins),
+            Expr::BinOp { left, right, .. } => {
+                self.collect_reference_origins(left, origins);
+                self.collect_reference_origins(right, origins);
+            }
+            Expr::TemplateLit(parts) => {
+                for part in parts {
+                    if let TemplatePart::Expr(expr) = part {
+                        self.collect_reference_origins(expr, origins);
+                    }
+                }
+            }
+            Expr::FnCall { args, .. } => {
+                for arg in args {
+                    self.collect_reference_origins(arg, origins);
+                }
+            }
+            Expr::MethodCall { object, args, .. }
+            | Expr::OptionalMethodCall { object, args, .. } => {
+                self.collect_reference_origins(object, origins);
+                for arg in args {
+                    self.collect_reference_origins(arg, origins);
+                }
+            }
+            Expr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                self.collect_reference_origins(cond, origins);
+                self.collect_reference_origins(then_expr, origins);
+                self.collect_reference_origins(else_expr, origins);
+            }
+            Expr::If { .. } | Expr::ArrowFn { .. } => {}
+            Expr::IntLit(_)
+            | Expr::FloatLit(_)
+            | Expr::StrLit(_)
+            | Expr::BoolLit(_)
+            | Expr::Null => {}
+        }
+    }
+
+    fn active_borrow_for_expr(&self, expr: &Expr) -> Option<ActiveBorrow> {
+        match expr {
+            Expr::Borrow { mutable, name } => Some(ActiveBorrow {
+                source: name.clone(),
+                mutable: *mutable,
+            }),
+            Expr::Ident(name) => self.lookup(name).and_then(|var| {
+                if is_reference_type(&var.ty) {
+                    Some(ActiveBorrow {
+                        source: var
+                            .active_borrow
+                            .as_ref()
+                            .map(|active| active.source.clone())
+                            .unwrap_or_else(|| name.clone()),
+                        mutable: matches!(transparent_borrow_type(&var.ty), Type::MutRef(_)),
+                    })
+                } else {
+                    None
+                }
+            }),
+            _ => None,
+        }
+    }
+
+    fn validate_reference_assignment(&mut self, target_scope_level: usize, expr: &Expr) {
+        let mut origins = Vec::new();
+        self.collect_reference_origins(expr, &mut origins);
+        for origin in origins {
+            if origin.source_scope_level > target_scope_level {
+                self.error(format!(
+                    "error: borrowed value `{}` does not live long enough",
+                    origin.source
+                ));
+            }
+        }
+    }
+
+    fn validate_return_references(&mut self, expr: &Expr) {
+        let mut origins = Vec::new();
+        self.collect_reference_origins(expr, &mut origins);
+        for origin in origins {
+            if !self.reference_origin_can_escape_function(&origin) {
+                self.error(format!(
+                    "error: cannot return reference to local variable `{}`",
+                    origin.source
+                ));
+            }
+        }
+    }
+
+    fn reference_origin_can_escape_function(&self, origin: &ReferenceOrigin) -> bool {
+        origin.source_scope_level == 0
+            || (origin.source_is_parameter && is_reference_type(&origin.source_ty))
+    }
+
     // ── Public API ────────────────────────────────────────────────────────────
 
     pub fn check_program(&mut self, program: &Program) -> Vec<String> {
@@ -323,7 +505,7 @@ impl BorrowChecker {
                 for p in params {
                     match &p.pattern {
                         ParamPattern::Name(name) => {
-                            self.declare(name, p.mutable, p.ty.clone());
+                            self.declare_parameter(name, p.mutable, p.ty.clone());
                         }
                         ParamPattern::Array(names) => {
                             let element_ty = if let Type::Array(element) = &p.ty {
@@ -332,7 +514,7 @@ impl BorrowChecker {
                                 p.ty.clone()
                             };
                             for name in names {
-                                self.declare(name, p.mutable, element_ty.clone());
+                                self.declare_parameter(name, p.mutable, element_ty.clone());
                             }
                         }
                         ParamPattern::Object(names) => {
@@ -347,7 +529,7 @@ impl BorrowChecker {
                                     .find(|f| f.name == *name)
                                     .map(field_borrow_type)
                                     .unwrap_or_else(|| p.ty.clone());
-                                self.declare(name, p.mutable, field_ty);
+                                self.declare_parameter(name, p.mutable, field_ty);
                             }
                         }
                     }
@@ -375,13 +557,8 @@ impl BorrowChecker {
                 value,
             } => {
                 self.check_expr_read(value);
-                let active_borrow = match value {
-                    Expr::Borrow { mutable, name } => Some(ActiveBorrow {
-                        source: name.clone(),
-                        mutable: *mutable,
-                    }),
-                    _ => None,
-                };
+                self.validate_reference_assignment(self.current_scope_level(), value);
+                let active_borrow = self.active_borrow_for_expr(value);
                 let inferred_type = if let Expr::ArrowFn {
                     params, ret_type, ..
                 } = value
@@ -430,7 +607,13 @@ impl BorrowChecker {
                     self.maybe_move(src, ty);
                 }
                 let declare_ty = inferred_type.as_ref().unwrap_or(ty);
-                self.declare_with_active_borrow(name, *mutable, declare_ty.clone(), active_borrow);
+                self.declare_with_active_borrow(
+                    name,
+                    *mutable,
+                    declare_ty.clone(),
+                    active_borrow,
+                    false,
+                );
             }
 
             Stmt::Assign { name, op: _, value } => {
@@ -446,6 +629,11 @@ impl BorrowChecker {
                     _ => {}
                 }
                 self.check_expr_read(value);
+                let target_scope_level = self
+                    .lookup(name)
+                    .map(|var| var.scope_level)
+                    .unwrap_or_else(|| self.current_scope_level());
+                self.validate_reference_assignment(target_scope_level, value);
                 if let Expr::Ident(src) = value {
                     let target_ty = self
                         .lookup(name)
@@ -453,8 +641,10 @@ impl BorrowChecker {
                         .unwrap_or(Type::Infer);
                     self.maybe_move(src, &target_ty);
                 }
+                let active_borrow = self.active_borrow_for_expr(value);
                 if let Some(var) = self.lookup_mut(name) {
                     var.known_non_null = false;
+                    var.active_borrow = active_borrow;
                 }
             }
 
@@ -476,6 +666,7 @@ impl BorrowChecker {
             Stmt::Return(expr) => {
                 if let Some(e) = expr {
                     self.check_expr_read(e);
+                    self.validate_return_references(e);
                 }
             }
 
@@ -847,7 +1038,7 @@ impl BorrowChecker {
                 for p in params {
                     match &p.pattern {
                         ParamPattern::Name(name) => {
-                            self.declare(name, p.mutable, p.ty.clone());
+                            self.declare_parameter(name, p.mutable, p.ty.clone());
                         }
                         ParamPattern::Array(names) => {
                             let element_ty = if let Type::Array(element) = &p.ty {
@@ -856,7 +1047,7 @@ impl BorrowChecker {
                                 p.ty.clone()
                             };
                             for name in names {
-                                self.declare(name, p.mutable, element_ty.clone());
+                                self.declare_parameter(name, p.mutable, element_ty.clone());
                             }
                         }
                         ParamPattern::Object(names) => {
@@ -871,7 +1062,7 @@ impl BorrowChecker {
                                     .find(|f| f.name == *name)
                                     .map(field_borrow_type)
                                     .unwrap_or_else(|| p.ty.clone());
-                                self.declare(name, p.mutable, field_ty);
+                                self.declare_parameter(name, p.mutable, field_ty);
                             }
                         }
                     }
@@ -918,5 +1109,16 @@ fn field_borrow_type(field: &crate::ast::Field) -> Type {
         Type::Optional(Box::new(field.ty.clone()))
     } else {
         field.ty.clone()
+    }
+}
+
+fn is_reference_type(ty: &Type) -> bool {
+    matches!(transparent_borrow_type(ty), Type::Ref(_) | Type::MutRef(_))
+}
+
+fn transparent_borrow_type(ty: &Type) -> &Type {
+    match ty {
+        Type::Readonly(inner) => transparent_borrow_type(inner),
+        other => other,
     }
 }

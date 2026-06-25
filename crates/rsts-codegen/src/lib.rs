@@ -54,6 +54,7 @@ pub struct Codegen<'ctx> {
     generic_specializations: HashMap<String, FunctionValue<'ctx>>,
     type_substitutions: Vec<HashMap<String, Type>>,
     return_types: Vec<Type>,
+    type_aliases: HashMap<String, Type>,
     interfaces: HashMap<String, Vec<Field>>,
     /// Monotonic suffix for anonymous function symbols.
     arrow_fn_count: usize,

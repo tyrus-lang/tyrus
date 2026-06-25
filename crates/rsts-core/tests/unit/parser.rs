@@ -73,6 +73,22 @@ fn parses_typeof_type_query() {
 }
 
 #[test]
+fn parses_typescript_style_tuple_types() {
+    let program = parse("const main = (): void => { const point: [f64, f64] = [10.0, 20.0]; };");
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    assert!(matches!(
+        &body[0],
+        Stmt::VarDecl {
+            ty: Type::Tuple(elements),
+            value: Expr::ArrayLit(values),
+            ..
+        } if matches!(elements.as_slice(), [Type::F64, Type::F64]) && values.len() == 2
+    ));
+}
+
+#[test]
 fn parses_full_numeric_types_and_numeric_constants() {
     let program = parse(
         "const main = (): void => { const a: i128 = i128.MAX; const b: u64 = u64.MIN; const c: f128 = f128.MAX; };",

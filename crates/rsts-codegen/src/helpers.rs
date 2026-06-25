@@ -215,6 +215,12 @@ pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) 
             .cloned()
             .unwrap_or_else(|| ty.clone()),
         Type::Array(inner) => Type::Array(Box::new(substitute_type(inner, substitutions))),
+        Type::Tuple(elements) => Type::Tuple(
+            elements
+                .iter()
+                .map(|element| substitute_type(element, substitutions))
+                .collect(),
+        ),
         Type::Ref(inner) => Type::Ref(Box::new(substitute_type(inner, substitutions))),
         Type::MutRef(inner) => Type::MutRef(Box::new(substitute_type(inner, substitutions))),
         Type::Optional(inner) => Type::Optional(Box::new(substitute_type(inner, substitutions))),
@@ -263,6 +269,12 @@ pub(super) fn infer_codegen_generics(
         | (Type::Optional(expected), Type::Optional(actual)) => {
             infer_codegen_generics(expected, actual, substitutions)
         }
+        (Type::Tuple(expected), Type::Tuple(actual)) if expected.len() == actual.len() => expected
+            .iter()
+            .zip(actual)
+            .try_for_each(|(expected, actual)| {
+                infer_codegen_generics(expected, actual, substitutions)
+            }),
         (
             Type::Function {
                 params: expected_params,
@@ -308,6 +320,14 @@ pub(super) fn mangle_type(ty: &Type) -> String {
             })
             .collect(),
         Type::Array(inner) => format!("array_{}", mangle_type(inner)),
+        Type::Tuple(elements) => format!(
+            "tuple_{}",
+            elements
+                .iter()
+                .map(mangle_type)
+                .collect::<Vec<_>>()
+                .join("_")
+        ),
         Type::Readonly(inner) => format!("readonly_{}", mangle_type(inner)),
         Type::Ref(inner) => format!("ref_{}", mangle_type(inner)),
         Type::MutRef(inner) => format!("mut_ref_{}", mangle_type(inner)),

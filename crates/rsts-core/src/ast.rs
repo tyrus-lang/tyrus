@@ -19,6 +19,8 @@ pub enum Type {
     Generic(String),
     /// T[] / Array<T>
     Array(Box<Type>),
+    /// Tuple type: [T, U]
+    Tuple(Vec<Type>),
     /// Readonly view of a type, produced by `as const`.
     Readonly(Box<Type>),
     /// &T  (immutable borrow)
@@ -76,6 +78,14 @@ impl std::fmt::Display for Type {
             Type::Named(name) => write!(f, "{name}"),
             Type::Generic(name) => write!(f, "{name}"),
             Type::Array(element) => write!(f, "{element}[]"),
+            Type::Tuple(elements) => {
+                let elements = elements
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(f, "[{elements}]")
+            }
             Type::Readonly(inner) => match inner.as_ref() {
                 Type::Array(element) => write!(f, "readonly {element}[]"),
                 other => write!(f, "readonly {other}"),

@@ -103,6 +103,7 @@ impl<'ctx> Codegen<'ctx> {
             generic_specializations: HashMap::new(),
             type_substitutions: Vec::new(),
             return_types: Vec::new(),
+            type_aliases: HashMap::new(),
             interfaces,
             arrow_fn_count: 0,
             loop_stack: Vec::new(),
@@ -410,6 +411,16 @@ impl<'ctx> Codegen<'ctx> {
                     false,
                 )
                 .into(),
+            Type::Tuple(elements) => self
+                .context
+                .struct_type(
+                    &elements
+                        .iter()
+                        .map(|element| self.llvm_type(element))
+                        .collect::<Vec<_>>(),
+                    false,
+                )
+                .into(),
             Type::Named(name) => {
                 if name == "HttpRouter" {
                     return self
@@ -504,9 +515,13 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn resolve_type(&self, ty: &Type) -> Type {
-        match self.type_substitutions.last() {
+        let substituted = match self.type_substitutions.last() {
             Some(substitutions) => substitute_type(ty, substitutions),
             None => ty.clone(),
+        };
+        match &substituted {
+            Type::Named(name) => self.type_aliases.get(name).cloned().unwrap_or(substituted),
+            _ => substituted,
         }
     }
 
@@ -612,6 +627,7 @@ impl<'ctx> Codegen<'ctx> {
                 merged_fields,
             } = item
             {
+                self.type_aliases.insert(name.clone(), ty.clone());
                 if !merged_fields.is_empty() {
                     self.interfaces.insert(name.clone(), merged_fields.clone());
                 } else if let Type::Union(variants) = ty {
@@ -650,10 +666,11 @@ impl<'ctx> Codegen<'ctx> {
                     ..
                 } => self.forward_declare_fn(name, params, ret_type),
                 Item::Stmt(Stmt::VarDecl { name, ty, .. }) => {
-                    let llvm_type = self.llvm_type(ty);
+                    let ty = self.resolve_type(ty);
+                    let llvm_type = self.llvm_type(&ty);
                     let global = self.module.add_global(llvm_type, None, name);
                     global.set_initializer(&llvm_type.const_zero());
-                    self.store_var(name, global.as_pointer_value(), ty.clone());
+                    self.store_var(name, global.as_pointer_value(), ty);
                 }
                 Item::TypeAlias { .. } => {}
                 _ => {}
@@ -683,14 +700,16 @@ impl<'ctx> Codegen<'ctx> {
         let codegen_types: Vec<_> = params
             .iter()
             .map(|param| {
-                if param.optional && param.default_value.is_none() && !param.rest {
+                let ty = if param.optional && param.default_value.is_none() && !param.rest {
                     // Optional params without default use Optional<T> (pointer) in LLVM
                     Type::Optional(Box::new(param.ty.clone()))
                 } else {
                     param.ty.clone()
-                }
+                };
+                self.resolve_type(&ty)
             })
             .collect();
+        let codegen_ret_type = self.resolve_type(ret_type);
 
         let is_varargs = params.last().is_some_and(|p| p.rest);
         let fn_type = if is_varargs {
@@ -698,24 +717,24 @@ impl<'ctx> Codegen<'ctx> {
                 .iter()
                 .map(|ty| self.llvm_type(ty).into())
                 .collect();
-            match ret_type {
+            match &codegen_ret_type {
                 Type::Void => self.context.void_type().fn_type(&types, true),
                 ty => self.llvm_type(ty).fn_type(&types, true),
             }
-        } else if name == "main" && matches!(ret_type, Type::Void) {
+        } else if name == "main" && matches!(codegen_ret_type, Type::Void) {
             let types: Vec<_> = codegen_types
                 .iter()
                 .map(|ty| self.llvm_type(ty).into())
                 .collect();
             self.context.i32_type().fn_type(&types, false)
         } else {
-            self.llvm_fn_type(&codegen_types, ret_type)
+            self.llvm_fn_type(&codegen_types, &codegen_ret_type)
         };
 
         let fn_val = self.module.add_function(name, fn_type, None);
         self.fns.insert(name.to_string(), fn_val);
         self.fn_signatures
-            .insert(name.to_string(), (codegen_types, ret_type.clone()));
+            .insert(name.to_string(), (codegen_types, codegen_ret_type));
         self.fn_param_metadata
             .insert(name.to_string(), params.to_vec());
     }
@@ -993,6 +1012,7 @@ impl<'ctx> Codegen<'ctx> {
                     } else {
                         param.ty.clone()
                     };
+                    let storage_type = self.resolve_type(&storage_type);
 
                     match &param.pattern {
                         ParamPattern::Name(name) => {

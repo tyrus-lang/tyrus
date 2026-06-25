@@ -102,12 +102,12 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 ## Próximos fundamentos da linguagem
 
-- [ ] Análise de fluxo para ownership, moves e nullability em todos os caminhos
-- [ ] Lifetimes e validação de referências que escapam do escopo
+- [x] Análise de fluxo para ownership, moves e nullability em todos os caminhos
+- [x] Lifetimes e validação de referências que escapam do escopo
 - [ ] Destruição determinística (`Drop`) para valores com recursos
 - [x] Arrays tipados, mutáveis e com indexação verificada em runtime
 - [ ] Slices emprestados com integração ao borrow checker
-- [ ] Tuplas e structs
+- [x] Tuplas TypeScript-like e interfaces como structs nativas
 - [ ] Enums algébricos nativos, fechados e nominais, sem reproduzir o objeto JavaScript emitido pelo TypeScript
 - [ ] Variantes de enum unitárias, com payload posicional e com campos nomeados
 - [ ] Representação LLVM discriminada (`tag` + payload), com layout estável somente quando declarado explicitamente para FFI ou persistência
@@ -328,9 +328,9 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 14. ~~**Comentários de documentação `/** ... */`** — integrados a hover, completion e futura geração de docs.~~ ✅
 15. ~~**Conversões e literais numéricos** — hex `0xFF`, bin `0b101`, oct `0o77`, notação científica, separadores `_`, regras de truncamento e overflow.~~ ✅
 16. ~~**Análise de fluxo para ownership** — NLL (Non-Lexical Lifetimes), invalidação por ramificação, precisão em cadeias de if/else.~~ ✅
-17. **Análise de fluxo avançada para uniões taggeadas** — exclusão precisa de variantes em unions com mais de dois membros e integração futura com operadores como `in`.
-18. **Lifetimes e validação de referências** — impedir que referências escapem do escopo do dado emprestado.
-19. **Tuplas e structs** — tipos produto nominais com sintaxe `struct` e desestruturação.
+17. ~~**Análise de fluxo avançada para uniões taggeadas** — exclusão precisa de variantes em unions com mais de dois membros e integração futura com operadores como `in`.~~ ✅
+18. ~~**Lifetimes e validação de referências** — impedir que referências escapem do escopo do dado emprestado.~~ ✅
+19. ~~**Tuplas e interfaces como structs nativas** — tuplas TypeScript-like com `[T, U]`, e `interface` como tipo produto nominal com layout nativo, desestruturação e geração LLVM estável.~~ ✅
 20. **Pattern matching exaustivo** — detector de braços inalcançáveis e cobertura total de variantes de enum/união.
 21. **Closures completas** — captura de recursos não-`Copy`, escolha entre move/borrow, closures que escapam.
 22. **Error handling (`Result<T, E>` e `?`)** — equivalente nativo a `Result` do Rust com operador `?` para propagação.
