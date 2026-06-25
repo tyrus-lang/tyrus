@@ -135,6 +135,40 @@ fn emits_tagged_union_discriminant_narrowing() {
 }
 
 #[test]
+fn emits_object_literal_return_as_tagged_union() {
+    let source = r#"
+        type Result =
+            | { tag: "success"; data: string }
+            | { tag: "error"; code: i32; message: string };
+
+        const createExample = (): Result => {
+            return { tag: "error", code: 404, message: "Not Found" };
+        };
+
+        const main = (): void => {
+            const result: Result = createExample();
+            console.log(result);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-union-object-return-{}", std::process::id()));
+    compile(
+        &program,
+        "union_object_return",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("union.value"));
+    assert!(ir.contains("union.payload"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_transparent_primitive_borrows() {
     let source = r#"
         const increment = (value: &i32): i32 => value + 1;

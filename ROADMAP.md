@@ -112,8 +112,8 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] Variantes de enum unitárias, com payload posicional e com campos nomeados
 - [ ] Representação LLVM discriminada (`tag` + payload), com layout estável somente quando declarado explicitamente para FFI ou persistência
 - [ ] Proibir enums heterogêneos e conversões implícitas de inteiros ou strings; parsing, serialização e acesso ao nome da variante devem ser explícitos
-- [x] Pattern matching com sintaxe TypeScript (`match`, `case`, `default`, wildcard `_`, bindings, object/array destructure, guards `when`) — codegen retorna erro temporário
-- [ ] Checagem de exaustividade e detecção de braços inalcançáveis
+- [x] Pattern matching com sintaxe TypeScript (`match`, `case`, `default`, wildcard `_`, bindings, object destructure, guards `when`) com codegen para uniões discriminadas
+- [x] Checagem de exaustividade e detecção de braços inalcançáveis para uniões
 - [ ] Generics, traits e bounds completos
 - [x] Funções genéricas nomeadas com sintaxe `<T>`, argumentos explícitos, inferência por argumentos, constraints `extends` e substituição recursiva de tipos
 - [x] Monomorfização LLVM sob demanda, com uma especialização reutilizável por combinação concreta de tipos
@@ -331,6 +331,6 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 17. ~~**Análise de fluxo avançada para uniões taggeadas** — exclusão precisa de variantes em unions com mais de dois membros e integração futura com operadores como `in`.~~ ✅
 18. ~~**Lifetimes e validação de referências** — impedir que referências escapem do escopo do dado emprestado.~~ ✅
 19. ~~**Tuplas e interfaces como structs nativas** — tuplas TypeScript-like com `[T, U]`, e `interface` como tipo produto nominal com layout nativo, desestruturação e geração LLVM estável.~~ ✅
-20. **Pattern matching exaustivo** — detector de braços inalcançáveis e cobertura total de variantes de enum/união.
+20. ~~**Checagem exaustiva de pattern matching** — detector de braços inalcançáveis e cobertura total de variantes de união, reaproveitável para enums quando enums nativos forem implementados.~~ ✅
 21. **Closures completas** — captura de recursos não-`Copy`, escolha entre move/borrow, closures que escapam.
 22. **Error handling (`Result<T, E>` e `?`)** — equivalente nativo a `Result` do Rust com operador `?` para propagação.

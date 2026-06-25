@@ -261,6 +261,34 @@ fn positions_moved_value_errors_at_the_invalid_use() {
 }
 
 #[test]
+fn positions_unreachable_match_arm_warnings_at_the_pattern() {
+    let source = r#"
+        type Status = "ready" | "failed";
+        const status: Status = "ready";
+
+        match (status) {
+            when ("ready") => {
+                console.log("ready");
+            }
+            when ("failed") => {
+                console.log("failed");
+            }
+            _ => {
+                console.log("any");
+            }
+        }
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "W0002")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(diagnostic.message, "unreachable match arm");
+    assert_eq!(&source[diagnostic.range.clone()], "_");
+}
+
+#[test]
 fn resolves_shadowed_names_to_their_lexical_scope() {
     let source = r#"
         const main = (): void => {

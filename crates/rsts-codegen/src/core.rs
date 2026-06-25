@@ -152,7 +152,15 @@ impl<'ctx> Codegen<'ctx> {
         None
     }
 
-    fn lit_underlying_type(&self, expr: &Box<Expr>) -> Type {
+    pub(super) fn clear_concrete_type(&mut self, name: &str) {
+        for scope in self.var_concrete_types.iter_mut().rev() {
+            if scope.remove(name).is_some() {
+                return;
+            }
+        }
+    }
+
+    pub(super) fn lit_underlying_type(&self, expr: &Box<Expr>) -> Type {
         match expr.as_ref() {
             Expr::StrLit(_) => Type::Str,
             Expr::IntLit(_) => Type::I32,
@@ -243,6 +251,25 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|e| format!("union payload store: {e}"))?;
 
         Ok(())
+    }
+
+    pub(super) fn build_union_value(
+        &mut self,
+        variants: &[Type],
+        expr: &Expr,
+        name: &str,
+    ) -> Result<(BasicValueEnum<'ctx>, Type), String> {
+        let union_ty = self.union_llvm_type(variants);
+        let alloca = self.builder.build_alloca(union_ty, name).unwrap();
+        let concrete = self.union_variant_for_expr(expr, variants);
+        let tag = Self::union_variant_index(variants, &concrete);
+        let value = self.emit_expr_as(expr, &concrete)?;
+        self.store_union_variant(variants, alloca, tag, value)?;
+        let union_value = self
+            .builder
+            .build_load(union_ty, alloca, name)
+            .map_err(|error| error.to_string())?;
+        Ok((union_value, concrete))
     }
 
     /// Extract the payload of a tagged union as the given variant type.

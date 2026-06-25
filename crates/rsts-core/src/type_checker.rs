@@ -1007,8 +1007,10 @@ impl TypeChecker {
                 default,
             } => {
                 let expr_ty = self.check_expr(expr);
+                self.check_match_exhaustiveness(&expr_ty, arms, default.is_some());
                 for arm in arms {
                     self.push_scope();
+                    self.check_match_pattern_support(&arm.pattern);
                     self.declare_match_bindings(&arm.pattern, &expr_ty);
                     if let Some(guard) = &arm.guard {
                         let guard_ty = self.check_expr(guard);
@@ -1023,6 +1025,74 @@ impl TypeChecker {
                     self.check_block(default_body);
                 }
             }
+        }
+    }
+
+    fn check_match_exhaustiveness(
+        &mut self,
+        subject_ty: &ValueType,
+        arms: &[crate::ast::MatchArm],
+        has_default: bool,
+    ) {
+        let Some(variants) = self.match_subject_variants(subject_ty) else {
+            return;
+        };
+        if variants.is_empty() {
+            return;
+        }
+
+        let mut covered = vec![false; variants.len()];
+        let mut fully_covered = false;
+
+        for arm in arms {
+            let matched = match_pattern_variant_indices(&arm.pattern, &variants);
+            let contributes = matched.iter().any(|index| !covered[*index]);
+
+            if fully_covered || matched.is_empty() || !contributes {
+                self.warning(
+                    "W0002",
+                    "unreachable match arm".to_string(),
+                    match_pattern_subject(&arm.pattern).as_deref(),
+                );
+            }
+
+            if arm.guard.is_none() {
+                for index in matched {
+                    covered[index] = true;
+                }
+                fully_covered = covered.iter().all(|is_covered| *is_covered);
+            }
+        }
+
+        if has_default {
+            return;
+        }
+
+        let missing = variants
+            .iter()
+            .zip(&covered)
+            .filter_map(|(variant, is_covered)| (!is_covered).then(|| variant.to_string()))
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            self.error(
+                "E0004",
+                format!(
+                    "non-exhaustive match: missing pattern(s) for {}",
+                    missing.join(", ")
+                ),
+                None,
+            );
+        }
+    }
+
+    fn match_subject_variants(&self, subject_ty: &ValueType) -> Option<Vec<Type>> {
+        match subject_ty {
+            ValueType::Known(Type::Union(variants)) => Some(variants.clone()),
+            ValueType::Known(Type::Named(name)) => match self.type_aliases.get(name) {
+                Some(Type::Union(variants)) => Some(variants.clone()),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -2889,6 +2959,35 @@ impl TypeChecker {
         }
     }
 
+    fn check_match_pattern_support(&mut self, pattern: &MatchPattern) {
+        match pattern {
+            MatchPattern::Array(_) => self.error(
+                "E0658",
+                "match array patterns are not supported yet".to_string(),
+                None,
+            ),
+            MatchPattern::Or(_) => self.error(
+                "E0658",
+                "match OR patterns are not supported yet".to_string(),
+                None,
+            ),
+            MatchPattern::Object(fields) => {
+                for field in fields {
+                    if let Some(literal) = &field.literal {
+                        if let Expr::ArrayLit(_) = literal {
+                            self.error(
+                                "E0658",
+                                "match array patterns are not supported yet".to_string(),
+                                None,
+                            );
+                        }
+                    }
+                }
+            }
+            MatchPattern::Lit(_) | MatchPattern::Wildcard | MatchPattern::Binding(_) => {}
+        }
+    }
+
     fn resolve_value_object_fields(&self, value: &ValueType) -> Option<Vec<(String, ValueType)>> {
         match value {
             ValueType::Object(fields) => Some(fields.clone()),
@@ -3695,6 +3794,88 @@ fn variant_discriminant_matches(variant: &Type, field: &str, literal: &Expr) -> 
         return false;
     };
     matches!(transparent_type(&field_ty), Type::Lit(expected) if literal_expr_matches(expected, literal))
+}
+
+fn match_pattern_variant_indices(pattern: &MatchPattern, variants: &[Type]) -> Vec<usize> {
+    match pattern {
+        MatchPattern::Wildcard | MatchPattern::Binding(_) => (0..variants.len()).collect(),
+        MatchPattern::Lit(literal) => variants
+            .iter()
+            .enumerate()
+            .filter_map(|(index, variant)| match_variant_literal(variant, literal).then_some(index))
+            .collect(),
+        MatchPattern::Object(fields) => variants
+            .iter()
+            .enumerate()
+            .filter_map(|(index, variant)| {
+                match_variant_object_fields(variant, fields).then_some(index)
+            })
+            .collect(),
+        MatchPattern::Or(patterns) => {
+            let mut indices = Vec::new();
+            for pattern in patterns {
+                for index in match_pattern_variant_indices(pattern, variants) {
+                    if !indices.contains(&index) {
+                        indices.push(index);
+                    }
+                }
+            }
+            indices
+        }
+        MatchPattern::Array(_) => Vec::new(),
+    }
+}
+
+fn match_variant_literal(variant: &Type, literal: &Expr) -> bool {
+    match transparent_type(variant) {
+        Type::Lit(expected) => literal_expr_matches(expected, literal),
+        Type::Str => matches!(literal, Expr::StrLit(_)),
+        Type::Bool => matches!(literal, Expr::BoolLit(_)),
+        Type::I32 | Type::I64 | Type::I128 | Type::U32 | Type::U64 | Type::U128 => {
+            matches!(literal, Expr::IntLit(_))
+        }
+        Type::F32 | Type::F64 | Type::F128 => matches!(literal, Expr::FloatLit(_)),
+        Type::Never => matches!(literal, Expr::Null),
+        Type::Optional(_) => matches!(literal, Expr::Null),
+        _ => false,
+    }
+}
+
+fn match_variant_object_fields(
+    variant: &Type,
+    pattern_fields: &[crate::ast::ObjectMatchField],
+) -> bool {
+    let Type::Object(fields) = transparent_type(variant) else {
+        return false;
+    };
+    pattern_fields.iter().all(|pattern_field| {
+        let Some(field) = fields
+            .iter()
+            .find(|candidate| candidate.name == pattern_field.key)
+        else {
+            return false;
+        };
+        pattern_field.literal.as_ref().is_none_or(|literal| {
+            matches!(transparent_type(&field_value_type(field)), Type::Lit(expected) if literal_expr_matches(expected, literal))
+        })
+    })
+}
+
+fn match_pattern_subject(pattern: &MatchPattern) -> Option<String> {
+    match pattern {
+        MatchPattern::Binding(name) => Some(name.clone()),
+        MatchPattern::Object(fields) => fields
+            .iter()
+            .find_map(|field| field.binding.clone().or_else(|| Some(field.key.clone()))),
+        MatchPattern::Lit(Expr::StrLit(value)) => Some(value.clone()),
+        MatchPattern::Lit(Expr::IntLit(value)) => Some(value.to_string()),
+        MatchPattern::Lit(Expr::FloatLit(value)) => Some(value.to_string()),
+        MatchPattern::Lit(Expr::BoolLit(value)) => Some(value.to_string()),
+        MatchPattern::Lit(Expr::Null) => Some("null".to_string()),
+        MatchPattern::Wildcard => Some("_".to_string()),
+        MatchPattern::Array(_) | MatchPattern::Or(_) => None,
+        MatchPattern::Lit(_) => None,
+    }
 }
 
 fn type_from_narrowed_variants(variants: Vec<Type>) -> Option<Type> {

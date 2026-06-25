@@ -813,7 +813,19 @@ impl<'ctx> Codegen<'ctx> {
         if &resolved_expected != expected {
             return self.emit_expr_as(expr, &resolved_expected);
         }
-        if matches!(transparent_codegen_type(expected), Type::Union(_)) {
+        if let Type::Union(variants) = transparent_codegen_type(expected) {
+            if self
+                .expr_type_hint(expr)
+                .map(|ty| {
+                    matches!(
+                        transparent_codegen_type(&self.resolve_type(&ty)),
+                        Type::Union(_)
+                    )
+                })
+                .unwrap_or(false)
+            {
+                return self.emit_expr(expr);
+            }
             if let Expr::Ident(name) = expr {
                 if let Some((ptr, ty)) = self.load_var(name) {
                     if matches!(transparent_codegen_type(&ty), Type::Union(_)) {
@@ -825,6 +837,9 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
             }
+            return self
+                .build_union_value(variants, expr, "union.value")
+                .map(|(value, _)| value);
         }
         match (expr, expected) {
             (Expr::ConstAssert(inner), expected) => self.emit_expr_as(inner, expected),

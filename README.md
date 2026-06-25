@@ -1396,10 +1396,12 @@ Supported patterns:
 - `when <name> =>` — captures the value in a new binding
 - `when <pattern> if (<cond>) =>` — guarded arm (both pattern and guard must match)
 - `when ({ key: "literal", key2 }) =>` — object destructure with literal field matching and bindings
-- `when [a, b, ...rest] =>` — array destructure with rest
+- `when [a, b, ...rest] =>` — parsed, but currently rejected with a semantic diagnostic until array-pattern codegen is implemented
 
 The compiler narrows the matched variant and exposes only the fields present in
 that variant as typed bindings in the arm body and guard.
+For union subjects, `match` must cover every variant unless it has a wildcard
+or default arm. Arms that cannot be reached are reported as warnings.
 
 ### Type Assertions (`as`)
 

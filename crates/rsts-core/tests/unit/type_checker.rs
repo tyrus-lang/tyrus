@@ -228,3 +228,91 @@ fn rejects_unknown_object_update_property() {
     "#;
     assert_error(source, "E0609");
 }
+
+#[test]
+fn rejects_match_array_patterns_before_codegen() {
+    let source = r#"
+        const values: i32[] = [1, 2];
+        match (values) {
+            when ([first]) => {
+                console.log(first);
+            }
+        }
+    "#;
+    assert_error(source, "E0658");
+}
+
+#[test]
+fn accepts_exhaustive_match_over_discriminated_union() {
+    let source = r#"
+        type Result =
+            | { tag: "success"; data: string }
+            | { tag: "error"; message: string };
+
+        const result: Result = { tag: "success", data: "ok" };
+        match (result) {
+            when ({ tag: "success", data }) => {
+                console.log(data);
+            }
+            when ({ tag: "error", message }) => {
+                console.log(message);
+            }
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_non_exhaustive_match_over_discriminated_union() {
+    let source = r#"
+        type Result =
+            | { tag: "success"; data: string }
+            | { tag: "error"; message: string };
+
+        const result: Result = { tag: "success", data: "ok" };
+        match (result) {
+            when ({ tag: "success", data }) => {
+                console.log(data);
+            }
+        }
+    "#;
+    assert_error(source, "E0004");
+}
+
+#[test]
+fn warns_on_unreachable_match_arm() {
+    let source = r#"
+        type Status = "ready" | "failed";
+        const status: Status = "ready";
+
+        match (status) {
+            _ => {
+                console.log("any");
+            }
+            when ("ready") => {
+                console.log("ready");
+            }
+        }
+    "#;
+    assert_error(source, "W0002");
+}
+
+#[test]
+fn guarded_match_arm_does_not_make_match_exhaustive() {
+    let source = r#"
+        type Result =
+            | { tag: "success"; data: string }
+            | { tag: "error"; message: string };
+
+        const result: Result = { tag: "success", data: "ok" };
+        match (result) {
+            when ({ tag: "success", data }) if (data === "ok") => {
+                console.log(data);
+            }
+            when ({ tag: "error", message }) => {
+                console.log(message);
+            }
+        }
+    "#;
+    assert_error(source, "E0004");
+}

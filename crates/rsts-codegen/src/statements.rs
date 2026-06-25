@@ -33,11 +33,23 @@ impl<'ctx> Codegen<'ctx> {
                 if let Type::Union(variants) = transparent_codegen_type(&ty).clone() {
                     let union_ty = self.union_llvm_type(&variants);
                     let alloca = self.builder.build_alloca(union_ty, name).unwrap();
-                    let concrete = self.union_variant_for_expr(value, &variants);
-                    let tag = Self::union_variant_index(&variants, &concrete);
-                    let val = self.emit_expr_as(value, &concrete)?;
-                    self.store_union_variant(&variants, alloca, tag, val)?;
-                    self.store_concrete_type(name, concrete);
+                    if self
+                        .expr_type_hint(value)
+                        .map(|hint| {
+                            matches!(
+                                transparent_codegen_type(&self.resolve_type(&hint)),
+                                Type::Union(_)
+                            )
+                        })
+                        .unwrap_or(false)
+                    {
+                        let val = self.emit_expr_as(value, &ty)?;
+                        self.builder.build_store(alloca, val).unwrap();
+                    } else {
+                        let (val, concrete) = self.build_union_value(&variants, value, name)?;
+                        self.builder.build_store(alloca, val).unwrap();
+                        self.store_concrete_type(name, concrete);
+                    }
                     self.store_var(name, alloca, ty);
                 } else {
                     let llvm_ty = self.llvm_type(&ty);
@@ -67,11 +79,24 @@ impl<'ctx> Codegen<'ctx> {
                                 .to_string(),
                         );
                     }
-                    let concrete = self.union_variant_for_expr(value, variants);
-                    let tag = Self::union_variant_index(variants, &concrete);
-                    let val = self.emit_expr_as(value, &concrete)?;
-                    self.store_union_variant(variants, ptr, tag, val)?;
-                    self.store_concrete_type(name, concrete);
+                    if self
+                        .expr_type_hint(value)
+                        .map(|hint| {
+                            matches!(
+                                transparent_codegen_type(&self.resolve_type(&hint)),
+                                Type::Union(_)
+                            )
+                        })
+                        .unwrap_or(false)
+                    {
+                        let val = self.emit_expr_as(value, &target_ty)?;
+                        self.builder.build_store(ptr, val).unwrap();
+                        self.clear_concrete_type(name);
+                    } else {
+                        let (val, concrete) = self.build_union_value(variants, value, name)?;
+                        self.builder.build_store(ptr, val).unwrap();
+                        self.store_concrete_type(name, concrete);
+                    }
                     return Ok(());
                 }
                 let val = match op {
@@ -1092,7 +1117,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn union_variant_for_expr(&self, expr: &Expr, variants: &[Type]) -> Type {
+    pub(super) fn union_variant_for_expr(&self, expr: &Expr, variants: &[Type]) -> Type {
         if let Expr::ObjectLit(fields) = expr {
             if let Some(discriminated) = variants.iter().find(|variant| {
                 fields.iter().any(|(field, value)| {
@@ -1280,33 +1305,97 @@ impl<'ctx> Codegen<'ctx> {
                     "error: cannot infer type for match object pattern".to_string()
                 })?;
 
-                // Resolve the struct fields (either from a named interface or inline Object)
-                let struct_fields: Vec<(String, Type)> = match &subject_type {
-                    Type::Named(name) => {
-                        let fields = self.interfaces.get(name).ok_or_else(|| {
-                            format!("error: unknown interface `{name}` for match pattern")
-                        })?;
-                        fields
-                            .iter()
-                            .map(|f| (f.name.clone(), field_storage_type(f)))
-                            .collect()
-                    }
-                    Type::Object(fs) => fs
-                        .iter()
-                        .map(|f| (f.name.clone(), field_storage_type(f)))
-                        .collect(),
-                    _ => {
-                        return Err(
-                            "error: match object pattern requires an object or interface type"
-                                .to_string(),
-                        )
-                    }
-                };
-
-                let subject_struct = subject.into_struct_value();
+                let resolved_subject_type = self.resolve_type(&subject_type);
+                let mut condition: Option<IntValue<'ctx>> = None;
+                let (subject_struct, struct_fields): (_, Vec<(String, Type)>) =
+                    match transparent_codegen_type(&resolved_subject_type) {
+                        Type::Union(variants) => {
+                            let variant = fields
+                                .iter()
+                                .filter_map(|field| {
+                                    field.literal.as_ref().map(|lit| (&field.key, lit))
+                                })
+                                .find_map(|(field, lit)| {
+                                    variants.iter().find(|variant| {
+                                        Self::variant_discriminant_matches(variant, field, lit)
+                                    })
+                                })
+                                .ok_or_else(|| {
+                                    "error: match object pattern over a union requires a literal discriminant"
+                                        .to_string()
+                                })?;
+                            let union_value = subject.into_struct_value();
+                            let tag = self
+                                .builder
+                                .build_extract_value(union_value, 0, "match.union.tag")
+                                .map_err(|error| error.to_string())?
+                                .into_int_value();
+                            let expected_tag = self.context.i8_type().const_int(
+                                Self::union_variant_index(variants, variant) as u64,
+                                false,
+                            );
+                            condition = Some(
+                                self.builder
+                                    .build_int_compare(
+                                        IntPredicate::EQ,
+                                        tag,
+                                        expected_tag,
+                                        "match.union.tag.cmp",
+                                    )
+                                    .unwrap(),
+                            );
+                            let union_ty = self.union_llvm_type(variants);
+                            let union_slot =
+                                self.builder.build_alloca(union_ty, "match.union").unwrap();
+                            self.builder.build_store(union_slot, subject).unwrap();
+                            let payload = self.load_union_payload(
+                                variants,
+                                union_slot,
+                                variant,
+                                "match.union.payload",
+                            )?;
+                            let Type::Object(variant_fields) = transparent_codegen_type(variant)
+                            else {
+                                return Err(
+                                    "error: match object pattern requires an object union variant"
+                                        .to_string(),
+                                );
+                            };
+                            (
+                                payload.into_struct_value(),
+                                variant_fields
+                                    .iter()
+                                    .map(|field| (field.name.clone(), field_storage_type(field)))
+                                    .collect(),
+                            )
+                        }
+                        Type::Named(name) => {
+                            let fields = self.interfaces.get(name).ok_or_else(|| {
+                                format!("error: unknown interface `{name}` for match pattern")
+                            })?;
+                            (
+                                subject.into_struct_value(),
+                                fields
+                                    .iter()
+                                    .map(|f| (f.name.clone(), field_storage_type(f)))
+                                    .collect(),
+                            )
+                        }
+                        Type::Object(fs) => (
+                            subject.into_struct_value(),
+                            fs.iter()
+                                .map(|f| (f.name.clone(), field_storage_type(f)))
+                                .collect(),
+                        ),
+                        _ => {
+                            return Err(
+                                "error: match object pattern requires an object or interface type"
+                                    .to_string(),
+                            )
+                        }
+                    };
 
                 // Check all literal fields against the subject struct
-                let mut condition: Option<IntValue<'ctx>> = None;
                 for field in fields {
                     if let Some(lit) = &field.literal {
                         let field_index = struct_fields
@@ -1324,7 +1413,11 @@ impl<'ctx> Codegen<'ctx> {
                             .build_extract_value(subject_struct, field_index as u32, &field.key)
                             .unwrap();
                         let lit_val = self.emit_expr(lit)?;
-                        let is_string_field = *field_ty == Type::Str;
+                        let comparison_ty = match field_ty {
+                            Type::Lit(expr) => self.lit_underlying_type(expr),
+                            ty => ty.clone(),
+                        };
+                        let is_string_field = matches!(comparison_ty, Type::Str);
                         let eq = if is_string_field {
                             self.emit_string_equality(
                                 field_val.into_pointer_value(),
