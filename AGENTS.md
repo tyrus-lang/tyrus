@@ -51,6 +51,10 @@
 - `scripts/rsts`: testa, compila e instala o compilador e o Language Server.
 - `scripts/code`: valida, empacota e reinstala somente a extensão do VS Code.
 
+## Toolchain
+
+- A versão de referência do Rust para o projeto é `v1.96.0`.
+
 ## Qualidade
 
 - Adicione ou atualize testes para toda mudança comportamental.
