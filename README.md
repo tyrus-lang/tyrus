@@ -955,8 +955,34 @@ const renamed: User = {
 ```
 
 Unlike TypeScript interfaces, rsts interfaces are concrete native product types,
-not erased structural-only contracts. Fields can be marked `readonly` to prevent
-reassignment after initialization or
+not erased structural-only contracts. TypeScript accepts assignment or function
+arguments structurally when the required fields are present; rsts treats each
+interface name as a distinct native struct type:
+
+```typescript
+interface SummaryUser {
+    id: i32;
+}
+
+interface CompleteUser {
+    id: i32;
+    name: string;
+}
+
+const printId = (user: SummaryUser): void => {
+    console.log(user.id);
+};
+
+const complete: CompleteUser = { id: 99, name: "TitenQ" };
+
+// TypeScript accepts this structurally, but rsts rejects it:
+// printId(complete);
+
+const summary: SummaryUser = { id: complete.id };
+printId(summary);
+```
+
+Fields can be marked `readonly` to prevent reassignment after initialization or
 with `?` to make them optional. Reading an optional field produces `T?`, so the
 value must be handled with the same null-safety rules as any other optional
 value. Object literals are checked for missing, extra, and incorrectly typed
