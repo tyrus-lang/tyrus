@@ -15,6 +15,7 @@ defaults are used when a key is absent.
 - [`line_width`](#line_width)
 - [`object_expand`](#object_expand)
 - [`quote_style`](#quote_style)
+- [`remove_unused_imports`](#remove_unused_imports)
 - [`semicolons`](#semicolons)
 - [`trailing_comma`](#trailing_comma)
 
@@ -167,6 +168,20 @@ Preferred quotation mark for string literals.
 | Default    | Values                   |
 |------------|--------------------------|
 | `"double"` | `"double"`, `"single"`   |
+
+---
+
+## `remove_unused_imports`
+
+Removes unused import specifiers when enabled. If all specifiers in an import
+declaration are unused, the whole import declaration is removed.
+
+| Default | Values          |
+|---------|-----------------|
+| `true`  | `true`, `false` |
+
+- `true` — remove imported names that are not used in values or type positions.
+- `false` — keep imports exactly as parsed, only formatting their layout.
 
 ---
 

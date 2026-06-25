@@ -1768,6 +1768,57 @@ mod tests {
     }
 
     #[test]
+    fn removes_unused_imports_when_enabled() {
+        let mut config = Config::default();
+        config.remove_unused_imports = true;
+        let result = crate::format_source(
+            r#"import { used, unused, Renamed as Local } from "mod";
+import { OnlyUnused } from "other";
+
+const value: used = Local();
+"#,
+            &config,
+        );
+        assert_eq!(
+            result,
+            "import { used, Renamed as Local } from \"mod\";\n\nconst value: used = Local();\n"
+        );
+    }
+
+    #[test]
+    fn removes_unused_imports_without_leading_blank_line() {
+        let mut config = Config::default();
+        config.remove_unused_imports = true;
+        let result = crate::format_source(
+            r#"import { unused } from "mod";
+
+const value: i32 = 1;
+"#,
+            &config,
+        );
+        assert_eq!(result, "const value: i32 = 1;\n");
+    }
+
+    #[test]
+    fn keeps_imports_used_only_in_type_positions() {
+        let mut config = Config::default();
+        config.remove_unused_imports = true;
+        let result = crate::format_source(
+            r#"import { User } from "models";
+
+const printUser = (user: User): void => {
+    console.log(user);
+};
+"#,
+            &config,
+        );
+        assert_eq!(
+            result,
+            "import { User } from \"models\";\n\nconst printUser = (user: User): void => {\n    console.log(user);\n};\n"
+        );
+    }
+
+    #[test]
     fn formats_const_assertions_and_readonly_types() {
         let result = fmt("const values: readonly i32[] = [1,2] as const;");
         assert_eq!(result, "const values: readonly i32[] = [1, 2] as const;\n");

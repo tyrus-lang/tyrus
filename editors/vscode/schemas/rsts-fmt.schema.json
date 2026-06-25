@@ -74,6 +74,11 @@
       "enum": ["double", "single"],
       "description": "Preferred quotation mark for string literals."
     },
+    "remove_unused_imports": {
+      "type": "boolean",
+      "default": true,
+      "description": "Remove unused import specifiers and delete import declarations that become empty."
+    },
     "semicolons": {
       "type": "string",
       "default": "always",

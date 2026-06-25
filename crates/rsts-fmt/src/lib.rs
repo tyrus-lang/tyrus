@@ -2,14 +2,14 @@ pub mod comments;
 pub mod config;
 pub mod printer;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
 use config::Config;
 use logos::Logos;
 use printer::Printer;
-use rsts_core::{lexer::Token, parser::Parser};
+use rsts_core::{ast::*, lexer::Token, parser::Parser};
 
 /// Anchored comments keyed by original source line number.
 /// Value entries: `(is_trailing, comment_text)`.
@@ -63,10 +63,13 @@ pub fn format_source(source: &str, config: &Config) -> String {
         .collect();
 
     let mut parser = Parser::new(tokens);
-    let program = match parser.parse_program() {
+    let mut program = match parser.parse_program() {
         Ok(p) => p,
         Err(_) => return source.to_string(),
     };
+    if config.remove_unused_imports {
+        remove_unused_imports(&mut program);
+    }
 
     let mut p = Printer::new(config.clone());
     p.print_program(&program);
@@ -89,6 +92,339 @@ pub fn format_source(source: &str, config: &Config) -> String {
         preserve_blank_lines_only(&formatted, &src_lines, &line_map)
     } else {
         formatted
+    }
+}
+
+fn remove_unused_imports(program: &mut Program) {
+    let mut used = BTreeSet::new();
+    for item in &program.items {
+        collect_item_names(item, &mut used);
+    }
+    program.imports.iter_mut().for_each(|import| {
+        import
+            .specifiers
+            .retain(|specifier| used.contains(&specifier.local));
+    });
+    program
+        .imports
+        .retain(|import| !import.specifiers.is_empty());
+}
+
+fn collect_item_names(item: &Item, used: &mut BTreeSet<String>) {
+    match item {
+        Item::InterfaceDecl { fields, .. } => {
+            for field in fields {
+                collect_type_names(&field.ty, used);
+            }
+        }
+        Item::TypeAlias {
+            ty, merged_fields, ..
+        } => {
+            collect_type_names(ty, used);
+            for field in merged_fields {
+                collect_type_names(&field.ty, used);
+            }
+        }
+        Item::FnDecl {
+            type_params,
+            params,
+            ret_type,
+            body,
+            ..
+        } => {
+            for type_param in type_params {
+                if let Some(constraint) = &type_param.constraint {
+                    collect_type_names(constraint, used);
+                }
+            }
+            for param in params {
+                collect_param_names(param, used);
+            }
+            collect_type_names(ret_type, used);
+            for statement in body {
+                collect_stmt_names(statement, used);
+            }
+        }
+        Item::Stmt(statement) => collect_stmt_names(statement, used),
+    }
+}
+
+fn collect_param_names(param: &Param, used: &mut BTreeSet<String>) {
+    collect_type_names(&param.ty, used);
+    if let Some(default_value) = &param.default_value {
+        collect_expr_names(default_value, used);
+    }
+}
+
+fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
+    match stmt {
+        Stmt::VarDecl { ty, value, .. } => {
+            collect_type_names(ty, used);
+            collect_expr_names(value, used);
+        }
+        Stmt::ArrayDestructure {
+            bindings, value, ..
+        }
+        | Stmt::ObjectDestructure {
+            bindings, value, ..
+        } => {
+            for binding in bindings {
+                collect_type_names(&binding.ty, used);
+            }
+            collect_expr_names(value, used);
+        }
+        Stmt::Assign { value, .. } => collect_expr_names(value, used),
+        Stmt::IndexAssign { index, value, .. } => {
+            collect_expr_names(index, used);
+            collect_expr_names(value, used);
+        }
+        Stmt::Return(Some(expr)) | Stmt::Expr(expr) => collect_expr_names(expr, used),
+        Stmt::Return(None) | Stmt::Break | Stmt::Continue => {}
+        Stmt::While { cond, body } => {
+            collect_expr_names(cond, used);
+            collect_stmt_list_names(body, used);
+        }
+        Stmt::DoWhile { body, cond } => {
+            collect_stmt_list_names(body, used);
+            collect_expr_names(cond, used);
+        }
+        Stmt::For {
+            init,
+            cond,
+            update,
+            body,
+        } => {
+            collect_stmt_names(init, used);
+            collect_expr_names(cond, used);
+            collect_stmt_names(update, used);
+            collect_stmt_list_names(body, used);
+        }
+        Stmt::ForOf { iterable, body, .. } => {
+            collect_expr_names(iterable, used);
+            collect_stmt_list_names(body, used);
+        }
+        Stmt::Switch {
+            expr,
+            cases,
+            default,
+        } => {
+            collect_expr_names(expr, used);
+            for case in cases {
+                collect_expr_names(&case.value, used);
+                collect_stmt_list_names(&case.body, used);
+            }
+            if let Some(default) = default {
+                collect_stmt_list_names(default, used);
+            }
+        }
+        Stmt::Match {
+            expr,
+            arms,
+            default,
+        } => {
+            collect_expr_names(expr, used);
+            for arm in arms {
+                collect_match_pattern_names(&arm.pattern, used);
+                if let Some(guard) = &arm.guard {
+                    collect_expr_names(guard, used);
+                }
+                collect_stmt_list_names(&arm.body, used);
+            }
+            if let Some(default) = default {
+                collect_stmt_list_names(default, used);
+            }
+        }
+    }
+}
+
+fn collect_stmt_list_names(statements: &[Stmt], used: &mut BTreeSet<String>) {
+    for statement in statements {
+        collect_stmt_names(statement, used);
+    }
+}
+
+fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
+    match expr {
+        Expr::Ident(name) => {
+            used.insert(name.clone());
+        }
+        Expr::Borrow { name, .. } => {
+            used.insert(name.clone());
+        }
+        Expr::ObjectLit(fields) => {
+            for (_, value) in fields {
+                collect_expr_names(value, used);
+            }
+        }
+        Expr::ObjectUpdate { base, fields } => {
+            collect_expr_names(base, used);
+            for (_, value) in fields {
+                collect_expr_names(value, used);
+            }
+        }
+        Expr::ArrayLit(values) => {
+            for value in values {
+                collect_expr_names(value, used);
+            }
+        }
+        Expr::FieldAccess { object, .. } => collect_expr_names(object, used),
+        Expr::IndexAccess { object, index } => {
+            collect_expr_names(object, used);
+            collect_expr_names(index, used);
+        }
+        Expr::BinOp { left, right, .. } => {
+            collect_expr_names(left, used);
+            collect_expr_names(right, used);
+        }
+        Expr::Not(inner)
+        | Expr::Neg(inner)
+        | Expr::BitNot(inner)
+        | Expr::PrefixIncr(inner)
+        | Expr::PrefixDecr(inner)
+        | Expr::PostfixIncr(inner)
+        | Expr::PostfixDecr(inner)
+        | Expr::Unwrap(inner)
+        | Expr::Typeof(inner)
+        | Expr::Spread(inner)
+        | Expr::ConstAssert(inner) => collect_expr_names(inner, used),
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            collect_expr_names(cond, used);
+            collect_expr_names(then_expr, used);
+            collect_expr_names(else_expr, used);
+        }
+        Expr::TypeAssert { value, ty } => {
+            collect_expr_names(value, used);
+            collect_type_names(ty, used);
+        }
+        Expr::OptionalMethodCall { object, args, .. } | Expr::MethodCall { object, args, .. } => {
+            collect_expr_names(object, used);
+            for arg in args {
+                collect_expr_names(arg, used);
+            }
+        }
+        Expr::FnCall {
+            callee,
+            type_args,
+            args,
+        } => {
+            used.insert(callee.clone());
+            for type_arg in type_args {
+                collect_type_names(type_arg, used);
+            }
+            for arg in args {
+                collect_expr_names(arg, used);
+            }
+        }
+        Expr::ArrowFn {
+            type_params,
+            params,
+            ret_type,
+            body,
+        } => {
+            for type_param in type_params {
+                if let Some(constraint) = &type_param.constraint {
+                    collect_type_names(constraint, used);
+                }
+            }
+            for param in params {
+                collect_param_names(param, used);
+            }
+            collect_type_names(ret_type, used);
+            collect_stmt_list_names(body, used);
+        }
+        Expr::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            collect_expr_names(cond, used);
+            collect_stmt_list_names(then_block, used);
+            if let Some(else_block) = else_block {
+                collect_stmt_list_names(else_block, used);
+            }
+        }
+        Expr::TemplateLit(parts) => {
+            for part in parts {
+                if let TemplatePart::Expr(expr) = part {
+                    collect_expr_names(expr, used);
+                }
+            }
+        }
+        Expr::StrLit(_) | Expr::IntLit(_) | Expr::FloatLit(_) | Expr::BoolLit(_) | Expr::Null => {}
+    }
+}
+
+fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
+    match ty {
+        Type::Named(name) => {
+            used.insert(name.clone());
+        }
+        Type::Array(inner)
+        | Type::Readonly(inner)
+        | Type::Ref(inner)
+        | Type::MutRef(inner)
+        | Type::Optional(inner) => collect_type_names(inner, used),
+        Type::Tuple(elements) | Type::Union(elements) => {
+            for element in elements {
+                collect_type_names(element, used);
+            }
+        }
+        Type::Function { params, ret } | Type::GenericFunction { params, ret, .. } => {
+            for param in params {
+                collect_type_names(param, used);
+            }
+            collect_type_names(ret, used);
+        }
+        Type::Object(fields) => {
+            for field in fields {
+                collect_type_names(&field.ty, used);
+            }
+        }
+        Type::Lit(expr) | Type::TypeQuery(expr) => collect_expr_names(expr, used),
+        Type::Generic(_)
+        | Type::Infer
+        | Type::I32
+        | Type::I64
+        | Type::I128
+        | Type::U32
+        | Type::U64
+        | Type::U128
+        | Type::F32
+        | Type::F64
+        | Type::F128
+        | Type::Bool
+        | Type::Str
+        | Type::Void
+        | Type::Unknown
+        | Type::Never => {}
+    }
+}
+
+fn collect_match_pattern_names(pattern: &MatchPattern, used: &mut BTreeSet<String>) {
+    match pattern {
+        MatchPattern::Lit(expr) => collect_expr_names(expr, used),
+        MatchPattern::Object(fields) => {
+            for field in fields {
+                if let Some(literal) = &field.literal {
+                    collect_expr_names(literal, used);
+                }
+            }
+        }
+        MatchPattern::Array(elements) => {
+            for element in elements {
+                collect_match_pattern_names(&element.pattern, used);
+            }
+        }
+        MatchPattern::Or(patterns) => {
+            for pattern in patterns {
+                collect_match_pattern_names(pattern, used);
+            }
+        }
+        MatchPattern::Wildcard | MatchPattern::Binding(_) => {}
     }
 }
 
@@ -338,7 +674,7 @@ fn reinsert_comments(
         if preserve_blank_lines {
             if let Some(orig_idx) = fmt_to_orig[fmt_idx] {
                 if blank_before_comments[orig_idx]
-                    && result.last().map_or(true, |l| !l.trim().is_empty())
+                    && result.last().is_some_and(|l| !l.trim().is_empty())
                 {
                     result.push(String::new());
                 }
@@ -356,7 +692,7 @@ fn reinsert_comments(
         if preserve_blank_lines {
             if let Some(orig_idx) = fmt_to_orig[fmt_idx] {
                 if blank_after_comments[orig_idx]
-                    && result.last().map_or(true, |l| !l.trim().is_empty())
+                    && result.last().is_some_and(|l| !l.trim().is_empty())
                 {
                     result.push(String::new());
                 }
@@ -457,7 +793,7 @@ fn preserve_blank_lines_only(
         last_was_blank = false;
 
         if let Some(orig_idx) = fmt_to_orig[fmt_idx] {
-            if orig_blank_before[orig_idx] && result.last().map_or(true, |l| !l.trim().is_empty()) {
+            if orig_blank_before[orig_idx] && result.last().is_some_and(|l| !l.trim().is_empty()) {
                 result.push(String::new());
             }
         }

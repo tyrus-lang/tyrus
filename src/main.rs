@@ -149,6 +149,7 @@ fn cmd_new(name: &str) {
         "line_width": 80,
         "object_expand": "simple",
         "quote_style": "double",
+        "remove_unused_imports": true,
         "semicolons": "always",
         "trailing_comma": "es5"
     });

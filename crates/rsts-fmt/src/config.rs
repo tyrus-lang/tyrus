@@ -133,6 +133,8 @@ pub struct Config {
     pub object_expand: LiteralExpand,
     #[serde(default)]
     pub quote_style: QuoteStyle,
+    #[serde(default = "default_true")]
+    pub remove_unused_imports: bool,
     #[serde(default)]
     pub semicolons: Semicolons,
     #[serde(default)]
@@ -166,6 +168,7 @@ impl Default for Config {
             line_width: 80,
             object_expand: LiteralExpand::Simple,
             quote_style: QuoteStyle::Double,
+            remove_unused_imports: true,
             semicolons: Semicolons::Always,
             trailing_comma: TrailingComma::Es5,
         }

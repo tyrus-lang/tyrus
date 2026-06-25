@@ -58,6 +58,10 @@ const expected = {
     default: "double",
     enum: ["double", "single"],
   },
+  remove_unused_imports: {
+    type: "boolean",
+    default: true,
+  },
   semicolons: {
     type: "string",
     default: "always",
