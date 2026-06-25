@@ -56,6 +56,11 @@
       "minimum": 0,
       "description": "Number of spaces per indentation level."
     },
+    "imports_sort": {
+      "type": "boolean",
+      "default": true,
+      "description": "Sort imports alphabetically; true enables sorting with language imports (rsts:…) grouped at top."
+    },
     "line_width": {
       "type": "integer",
       "default": 80,

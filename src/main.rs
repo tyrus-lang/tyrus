@@ -146,6 +146,7 @@ fn cmd_new(name: &str) {
         "final_newline": true,
         "indent_style": "spaces",
         "indent_width": 4,
+        "imports_sort": true,
         "line_width": 80,
         "object_expand": "simple",
         "quote_style": "double",

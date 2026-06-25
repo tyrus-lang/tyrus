@@ -43,6 +43,10 @@ const expected = {
     default: 4,
     minimum: 0,
   },
+  imports_sort: {
+    type: "boolean",
+    default: true,
+  },
   line_width: {
     type: "integer",
     default: 80,

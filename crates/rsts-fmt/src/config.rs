@@ -127,6 +127,8 @@ pub struct Config {
     pub indent_style: IndentStyle,
     #[serde(default = "default_indent_width")]
     pub indent_width: u8,
+    #[serde(default = "default_true")]
+    pub imports_sort: bool,
     #[serde(default = "default_line_width")]
     pub line_width: u16,
     #[serde(default)]
@@ -165,6 +167,7 @@ impl Default for Config {
             final_newline: true,
             indent_style: IndentStyle::Spaces,
             indent_width: 4,
+            imports_sort: true,
             line_width: 80,
             object_expand: LiteralExpand::Simple,
             quote_style: QuoteStyle::Double,

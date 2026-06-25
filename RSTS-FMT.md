@@ -12,6 +12,7 @@ defaults are used when a key is absent.
 - [`final_newline`](#final_newline)
 - [`indent_style`](#indent_style)
 - [`indent_width`](#indent_width)
+- [`imports_sort`](#imports_sort)
 - [`line_width`](#line_width)
 - [`object_expand`](#object_expand)
 - [`quote_style`](#quote_style)
@@ -132,6 +133,22 @@ Number of spaces per indentation level (used when `indent_style` is `"spaces"`).
 | Default | Values |
 |---------|--------|
 | `4`     | integer ≥ 0 |
+
+---
+
+## `imports_sort`
+
+Controls whether import declarations are sorted alphabetically and grouped by
+source type.
+
+| Default | Values          |
+|---------|-----------------|
+| `true`  | `true`, `false` |
+
+- `true` — sort imports alphabetically by module path, ignoring
+  `./`, `../`, `../../` prefixes. Language module imports (`rsts:…`) are
+  always placed at the top, followed by a blank line, then code imports.
+- `false` — preserve the original import order from the source file.
 
 ---
 

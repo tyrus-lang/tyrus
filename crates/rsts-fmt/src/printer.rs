@@ -62,11 +62,17 @@ impl Printer {
 
     pub fn print_program(&mut self, program: &Program) {
         let mut first = true;
+        let mut prev_was_lang = false;
         for import in &program.imports {
             if !first {
                 self.newline();
+                if prev_was_lang && !import.source.starts_with("rsts:") && self.config.imports_sort
+                {
+                    self.newline();
+                }
             }
             first = false;
+            prev_was_lang = import.source.starts_with("rsts:");
             self.print_import(import);
         }
         if !program.imports.is_empty() && !program.items.is_empty() {
@@ -1862,6 +1868,16 @@ const printUser = (user: User): void => {
         assert_eq!(
             result,
             "import { x } from \"mod\";\n\nconst a: i32 = 1;\nconst b: i32 = 2;"
+        );
+    }
+
+    #[test]
+    fn sorts_imports_alphabetically_with_language_at_top() {
+        let source = "import { readFileSync } from \"rsts:fs\";\nimport { add } from \"./math\";\nconst result: i32 = add(1, 2);\nconsole.log(readFileSync(\"test\"));\n";
+        let result = crate::format_source(source, &Config::default());
+        assert_eq!(
+            result,
+            "import { readFileSync } from \"rsts:fs\";\n\nimport { add } from \"./math\";\n\nconst result: i32 = add(1, 2);\nconsole.log(readFileSync(\"test\"));\n"
         );
     }
 }

@@ -66,6 +66,9 @@ pub fn format_source(source: &str, config: &Config) -> String {
     if config.remove_unused_imports {
         remove_unused_imports(&mut program);
     }
+    if config.imports_sort {
+        sort_imports(&mut program);
+    }
 
     let mut p = Printer::new(config.clone());
     p.print_program(&program);
@@ -102,6 +105,19 @@ fn remove_unused_imports(program: &mut Program) {
     program
         .imports
         .retain(|import| !import.specifiers.is_empty());
+}
+
+fn sort_imports(program: &mut Program) {
+    program.imports.sort_by(|a, b| {
+        let a_is_lang = a.source.starts_with("rsts:");
+        let b_is_lang = b.source.starts_with("rsts:");
+        if a_is_lang != b_is_lang {
+            return b_is_lang.cmp(&a_is_lang);
+        }
+        let a_key = a.source.trim_start_matches(|c: char| c == '.' || c == '/');
+        let b_key = b.source.trim_start_matches(|c: char| c == '.' || c == '/');
+        a_key.cmp(b_key)
+    });
 }
 
 fn collect_item_names(item: &Item, used: &mut BTreeSet<String>) {
