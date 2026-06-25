@@ -369,6 +369,13 @@ pub fn analyze_with_imports(
                 help = enriched.help;
             }
         }
+        if diagnostic.code == "E0428" {
+            if let Some(subject) = &diagnostic.subject {
+                if let Some(enriched) = enrich_duplicate_declaration(subject, &range, &symbols) {
+                    related = enriched.related;
+                }
+            }
+        }
         diagnostics.push(AnalysisDiagnostic {
             code: diagnostic.code.to_string(),
             range,
@@ -1238,6 +1245,26 @@ struct EnrichedDiagnostic {
     help: Vec<String>,
 }
 
+fn enrich_duplicate_declaration(
+    subject: &str,
+    duplicate_range: &Range<usize>,
+    symbols: &[Symbol],
+) -> Option<EnrichedDiagnostic> {
+    // Find the FIRST (original) declaration of the same name
+    let original = symbols
+        .iter()
+        .find(|s| s.name == subject && s.declaration != *duplicate_range)?;
+    Some(EnrichedDiagnostic {
+        range: duplicate_range.clone(),
+        message: format!("identifier `{subject}` is declared more than once in this scope"),
+        related: vec![AnalysisRelatedInformation {
+            range: original.declaration.clone(),
+            message: format!("previous declaration of `{subject}` is here"),
+        }],
+        help: Vec::new(),
+    })
+}
+
 fn enrich_reference_type_mismatch(
     message: &str,
     tokens: &[SpannedToken],
@@ -1376,13 +1403,13 @@ fn find_subject_range(
     let declaration = || {
         symbols
             .iter()
-            .find(|symbol| symbol.name == subject)
+            .rfind(|symbol| symbol.name == subject)
             .map(|symbol| symbol.declaration.clone())
     };
     let reference = || {
         references
             .iter()
-            .find(|reference| reference.name == subject)
+            .rfind(|reference| reference.name == subject)
             .map(|reference| reference.range.clone())
     };
     if prefer_declaration {

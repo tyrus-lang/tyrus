@@ -150,6 +150,33 @@ fn positions_type_errors_at_the_declaration() {
 }
 
 #[test]
+fn includes_previous_declaration_in_duplicate_declaration_diagnostic() {
+    let source = r#"
+        const words: string = "rsts,hello,world";
+        const words: string = "test";
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0428")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(diagnostic.message.contains("declared more than once"));
+    assert_eq!(&source[diagnostic.range.clone()], "words");
+    // Second occurrence should be the primary range
+    let first = source.find("const words").unwrap();
+    let second = source.rfind("const words").unwrap();
+    assert_eq!(diagnostic.range.start, second + 6); // offset past "const "
+    assert_eq!(diagnostic.related.len(), 1);
+    // First occurrence should be the related information
+    assert_eq!(&source[diagnostic.related[0].range.clone()], "words");
+    assert_eq!(diagnostic.related[0].range.start, first + 6);
+    assert!(diagnostic.related[0]
+        .message
+        .contains("previous declaration"));
+}
+
+#[test]
 fn positions_reference_type_mismatches_at_the_owned_annotation() {
     let source = r#"
         const copyNewName: string = "TitenQ";

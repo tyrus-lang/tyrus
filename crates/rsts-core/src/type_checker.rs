@@ -2766,7 +2766,7 @@ impl TypeChecker {
     fn declare(&mut self, name: &str, symbol: Symbol) {
         let scope = self.scopes.last_mut().unwrap();
         if scope.contains_key(name) {
-            self.error(
+            self.error_on_declaration(
                 "E0428",
                 format!("identifier `{name}` is declared more than once in this scope"),
                 Some(name),
