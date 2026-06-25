@@ -60,8 +60,8 @@ Controls blank lines between top-level items (imports, declarations, statements)
 - `"collapse"` — add blank lines between imports and items sections and
   around control flow blocks (if, while, for) inside function bodies.
   Original blank lines between other statements are preserved.
-- `"off"` — blank line handling is disabled. The formatter returns the
-  source unchanged, including any AST-based cleanup rules.
+- `"off"` — blank line handling is disabled. The formatter still runs all
+  formatting rules, but does not add or preserve blank lines.
 
 ---
 
@@ -182,10 +182,6 @@ declaration are unused, the whole import declaration is removed.
 
 - `true` — remove imported names that are not used in values or type positions.
 - `false` — keep imports exactly as parsed, only formatting their layout.
-
-This rule runs when the formatter parses and prints the file. If
-`blank_lines` is set to `"off"`, `rsts-fmt` returns the source unchanged and
-does not remove imports.
 
 ---
 

@@ -1754,12 +1754,13 @@ mod tests {
     }
 
     #[test]
-    fn blank_lines_off_leaves_source_unchanged_even_with_unused_imports_enabled() {
+    fn blank_lines_off_still_removes_unused_imports() {
         let mut config = Config::default();
         config.blank_lines = crate::config::BlankLines::Off;
         config.remove_unused_imports = true;
         let source = "import { unused } from \"mod\";\n\nconst value:i32=1;\n";
-        assert_eq!(crate::format_source(source, &config), source);
+        let result = crate::format_source(source, &config);
+        assert_eq!(result, "const value: i32 = 1;\n");
     }
 
     #[test]

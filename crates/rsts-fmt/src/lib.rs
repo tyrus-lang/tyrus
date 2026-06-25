@@ -16,10 +16,6 @@ use rsts_core::{ast::*, lexer::Token, parser::Parser};
 type Anchored = BTreeMap<usize, Vec<(bool, String)>>;
 
 pub fn format_source(source: &str, config: &Config) -> String {
-    if matches!(config.blank_lines, config::BlankLines::Off) {
-        return source.to_string();
-    }
-
     let comments = comments::extract_comments(source);
     let src_lines: Vec<&str> = source.lines().collect();
 
@@ -88,10 +84,8 @@ pub fn format_source(source: &str, config: &Config) -> String {
             &line_map,
             matches!(config.blank_lines, config::BlankLines::Collapse),
         )
-    } else if matches!(config.blank_lines, config::BlankLines::Collapse) {
-        preserve_blank_lines_only(&formatted, &src_lines, &line_map)
     } else {
-        formatted
+        preserve_blank_lines_only(&formatted, &src_lines, &line_map)
     }
 }
 
