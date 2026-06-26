@@ -65,11 +65,11 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Incremento e decremento prefixo e postfixo: `++value`, `value++`, `--value`, `value--`
 - [x] Operadores bitwise `&`, `|`, `^`, `~`, `<<`, `>>` e `>>>`, incluindo atribuições compostas
 - [x] Operador condicional ternário `condition ? whenTrue : whenFalse`
-- [ ] Operador `as` para type assertions (`value as Type`)
+- [x] Operador `as` para type assertions (`value as Type`)
 - [ ] Operadores de narrowing `typeof` e `in`, compartilhados pelo compilador e LSP
-- [ ] `typeof` type query operator para reuso de tipos (`type T = typeof expr`)
-- [ ] Literais numéricos hexadecimais, binários, octais, notação científica e separadores `_`
-- [ ] Conversões numéricas explícitas, com regras documentadas para truncamento, sinal, overflow e divisão por zero
+- [x] `typeof` type query operator para reuso de tipos (`type T = typeof expr`)
+- [x] Literais numéricos hexadecimais, binários, octais, notação científica e separadores `_`
+- [x] Conversões numéricas explícitas, com regras documentadas para truncamento, sinal, overflow e divisão por zero
 
 ### Controle de fluxo
 
@@ -85,18 +85,18 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Parâmetros opcionais, valores padrão e parâmetros rest
 - [x] Inferência de retorno para funções nomeadas sem anotação explícita
 - [x] Desestruturação de arrays e objetos em declarações
-- [ ] Desestruturação de arrays e objetos em parâmetros
+- [x] Desestruturação de arrays e objetos em parâmetros
 - [x] Operadores spread e rest para arrays e objetos (parsing, AST, type-checking, codegen com `Expr::Spread`)
-- [ ] Type aliases, tipos literais, unions e narrowing correspondente
-- [ ] Modificadores `readonly` para referências, propriedades e arrays
+- [x] Type aliases, tipos literais, unions e narrowing correspondente
+- [x] Modificadores `readonly` para referências, propriedades e arrays
 
 ### Tipos e biblioteca essencial
 
 - [x] API nativa de `string`: `length`, `charAt`, `charCodeAt`, `indexOf`, `lastIndexOf`, `includes`, `startsWith`, `endsWith`, `slice`, `substring`, `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `split`, `concat`, `replace`, `repeat`, `padStart` e `padEnd`
 - [ ] Interpolação e conversão explícita para string de todos os tipos primitivos
 - [ ] `Array.isArray` e métodos essenciais ainda ausentes, com matriz de compatibilidade documentada
-- [ ] Objetos com propriedades opcionais, readonly, atualização imutável e verificação de excesso de propriedades
-- [ ] Definir os equivalentes seguros de `unknown`, `never` e `undefined`, sem introduzir `any` implicitamente
+- [x] Objetos com propriedades opcionais, readonly, atualização imutável e verificação de excesso de propriedades
+- [x] Definir os equivalentes seguros de `unknown`, `never` e `undefined`, sem introduzir `any` implicitamente
 - [x] Conjunto completo de tipos numéricos: `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, `f128`, com suporte a constantes mín/máx, wrapping semântico e conversões explícitas entre todos os pares
 - [x] Comentários de documentação `/** ... */` integrados a hover, completion e futura geração automática de documentação
 
@@ -119,16 +119,16 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Monomorfização LLVM sob demanda, com uma especialização reutilizável por combinação concreta de tipos
 - [ ] Funções genéricas como valores, múltiplas constraints e bounds equivalentes a traits
 - [x] Contextual typing de arrow functions em callbacks e valores de função, com inferência de parâmetros e retorno
-- [ ] Closures com captura de ambiente completa
+- [x] Closures com captura de ambiente completa
 - [x] Closure conversion nativa para capturas por valor de tipos `Copy`, com representação `{ function, environment }` e chamadas indiretas via LLVM
 - [x] ABI tipada para callbacks síncronos, com liberação de ambientes temporários e preservação de closures armazenadas
-- [ ] Captura de recursos não-`Copy`, escolha entre move/borrow e validação de closures que escapam do escopo
+- [x] Captura de recursos não-`Copy`, escolha entre move/borrow e validação de closures que escapam do escopo
 - [ ] Compatibilidade progressiva com a superfície moderna do TypeScript 7, com matriz explícita de recursos suportados, divergentes e pendentes
 - [ ] Imports default e por namespace, reexports e resolução de pacotes externos
 - [ ] Visibilidade pública e privada
 - [ ] Macros e metaprogramação (macros higiênicas ou equivalente)
 - [ ] Sistema de atributos/decorators (`@test`, `@deprecated`, serialization hints etc.)
-- [ ] Tratamento de erros com tipos equivalentes a `Result<T, E>` e `?`
+- [x] Tratamento de erros com tipos equivalentes a `Result<T, E>` e `?`
 - [ ] Operações `unsafe` isoladas e auditáveis para FFI e baixo nível
 
 ## Plataforma de backend
@@ -178,15 +178,15 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] Debug symbols (DWARF), stepping e integração com depuradores (LLDB, GDB, VS Code Debug Adapter)
 
 ### Gerenciamento de Memória, Escopo e Ciclo de Vida (Lifetimes)
-- [ ] Implementação de Non-Lexical Lifetimes (NLL) para reduzir falsos positivos no borrow checker
-- [ ] Análise de fluxo de controle isolada por ramificação (`if`/`else`) para invalidação de ownership em moves
-- [ ] Semântica de movimentação explícita vs Cópia implícita para tipos primitivos (`Copy` trait equivalente interno)
-- [ ] Especificação e diferenciação semântica entre tipos `string` (owned/heap) e `&string` (fatia/borrowed)
+- [x] Implementação de Non-Lexical Lifetimes (NLL) para reduzir falsos positivos no borrow checker
+- [x] Análise de fluxo de controle isolada por ramificação (`if`/`else`) para invalidação de ownership em moves
+- [x] Semântica de movimentação explícita vs Cópia implícita para tipos primitivos (`Copy` trait equivalente interno)
+- [x] Especificação e diferenciação semântica entre tipos `string` (owned/heap) e `&string` (fatia/borrowed)
 
 ### Especificação de Compatibilidade e Divergência com TS
 - [ ] Publicação do Manifesto de Divergências (ex: abolição de `undefined`, `any` e herança de classes)
 - [ ] Validação estrita de tipagem estrutural vs representação nominal no LLVM (geração de v-tables otimizadas)
-- [ ] Suporte a Template Literals `` `text ${expr}` `` com otimização de alocação de buffer em tempo de compilação
+- [x] Suporte a Template Literals `` `text ${expr}` `` com otimização de alocação de buffer em tempo de compilação
 
 ### Ecossistema, Testes e DX de Sistemas
 - [ ] Comando `rsts check` para verificação rápida de tipos e empréstimos sem codegen
@@ -312,25 +312,4 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 
 ### Ordem recomendada para os próximos ciclos
 
-1. ~~Corrigir short-circuit, optional chaining, unwrap, divisão por zero e ordem de avaliação.~~ ✅
-2. ~~Operadores unários, incremento/decremento, `break`, `continue`, `else if`, ternário e literais numéricos completos.~~ ✅
-3. ~~API nativa de `string`~~ ✅
-4. ~~Parâmetros opcionais/default/rest, inferência de retorno e desestruturação.~~ ✅
-5. ~~Bitwise, `do ... while`, `switch`, spread/rest, pattern matching e refinamento da análise de fluxo.~~ ✅
-6. ~~Type aliases, unions, tipos literais, `readonly`, `unknown` e `never`.~~ ✅
-7. ~~**Desestruturação em parâmetros** — estender `ParamPattern` para arrays e objetos em parâmetros de função.~~ ✅
-8. ~~**`for...of`** — iteração sobre arrays com sintaxe `for (const elem of array)`.~~ ✅
-9. ~~**Objetos: opcionais, excesso de props, atualização imutável** — campos `?` em object types, checagem de props extras, `{ ...obj, key: val }`.~~ ✅
-10. ~~**Type assertions (`as`)** — `value as Type` para narrowing explícito, com validação em debug.~~ ✅
-11. ~~**Operador `typeof`** — narrowing em runtime (`typeof x === "string"`) e type query (`type T = typeof expr`).~~ ✅
-12. ~~**Conjunto completo de tipos numéricos** — `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, `f128`, constantes mín/máx, wrapping semântico e conversões explícitas entre todos os pares.~~ ✅
-13. ~~**`as const`** — literais profundamente imutáveis com tipo widening controlado.~~ ✅
-14. ~~**Comentários de documentação `/** ... */`** — integrados a hover, completion e futura geração de docs.~~ ✅
-15. ~~**Conversões e literais numéricos** — hex `0xFF`, bin `0b101`, oct `0o77`, notação científica, separadores `_`, regras de truncamento e overflow.~~ ✅
-16. ~~**Análise de fluxo para ownership** — NLL (Non-Lexical Lifetimes), invalidação por ramificação, precisão em cadeias de if/else.~~ ✅
-17. ~~**Análise de fluxo avançada para uniões taggeadas** — exclusão precisa de variantes em unions com mais de dois membros e integração futura com operadores como `in`.~~ ✅
-18. ~~**Lifetimes e validação de referências** — impedir que referências escapem do escopo do dado emprestado.~~ ✅
-19. ~~**Tuplas e interfaces como structs nativas** — tuplas TypeScript-like com `[T, U]`, e `interface` como tipo produto nominal com layout nativo, desestruturação e geração LLVM estável.~~ ✅
-20. ~~**Checagem exaustiva de pattern matching** — detector de braços inalcançáveis e cobertura total de variantes de união, reaproveitável para enums quando enums nativos forem implementados.~~ ✅
-21. ~~**Closures completas** — captura de recursos não-`Copy`, escolha entre move/borrow, closures que escapam.~~ ✅
-22. **Error handling (`Result<T, E>` e `?`)** — equivalente nativo a `Result` do Rust com operador `?` para propagação.
+
