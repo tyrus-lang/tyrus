@@ -27,6 +27,19 @@ impl LanguageServer for Backend {
                 }),
                 inlay_hint_provider: Some(OneOf::Left(true)),
                 code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+                semantic_tokens_provider: Some(
+                    SemanticTokensServerCapabilities::SemanticTokensOptions(
+                        SemanticTokensOptions {
+                            legend: SemanticTokensLegend {
+                                token_types: vec![SemanticTokenType::new("parameter")],
+                                token_modifiers: vec![],
+                            },
+                            full: Some(SemanticTokensFullOptions::Bool(true)),
+                            range: None,
+                            work_done_progress_options: WorkDoneProgressOptions::default(),
+                        },
+                    ),
+                ),
                 ..ServerCapabilities::default()
             },
             server_info: Some(ServerInfo {
@@ -334,6 +347,46 @@ impl LanguageServer for Backend {
             }
         }
         Ok(Some(actions))
+    }
+
+    async fn semantic_tokens_full(
+        &self,
+        params: SemanticTokensParams,
+    ) -> Result<Option<SemanticTokensResult>> {
+        let uri = params.text_document.uri;
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let analysis = analyze(&source);
+        let refs = analysis.parameter_refs(&source);
+        let mut sorted = refs;
+        sorted.sort_by_key(|r| r.start);
+        let mut tokens = Vec::new();
+        let mut prev_line = 0u32;
+        let mut prev_char = 0u32;
+        for range in sorted {
+            let pos = byte_offset_to_position(&source, range.start);
+            let length = (range.end - range.start) as u32;
+            let delta_line = pos.line - prev_line;
+            let delta_start = if delta_line == 0 {
+                pos.character - prev_char
+            } else {
+                pos.character
+            };
+            tokens.push(SemanticToken {
+                delta_line,
+                delta_start,
+                length,
+                token_type: 0,
+                token_modifiers_bitset: 0,
+            });
+            prev_line = pos.line;
+            prev_char = pos.character;
+        }
+        Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {
+            result_id: None,
+            data: tokens,
+        })))
     }
 }
 

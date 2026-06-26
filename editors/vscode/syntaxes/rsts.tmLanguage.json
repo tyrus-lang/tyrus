@@ -131,7 +131,7 @@
           "name": "meta.type.annotation.rsts",
           "begin": ":(?=\\s*(?:&\\s*(?:mut\\s+)?|\\{|\\(|[A-Za-z_][A-Za-z0-9_]*)(?:\\s*(?:<|\\[\\]|\\?|=>|[,)=;={]))?)",
           "beginCaptures": { "0": { "name": "keyword.control.type.annotation.rsts" } },
-          "end": "(?=\\s*(?:[,)=;]|=>|=))",
+          "end": "(?=\\s*(?:[,)=;{]|=>|=))",
           "patterns": [
             { "include": "#types" },
             {
@@ -186,10 +186,9 @@
       "patterns": [
         { "name": "storage.type.rsts", "match": "\\b(?:const|let)\\b" },
         { "name": "keyword.control.conditional.rsts", "match": "\\b(?:if|else)\\b" },
-        { "name": "keyword.control.loop.rsts", "match": "\\b(?:while|for|of|do|in)\\b" },
+        { "name": "keyword.control.loop.rsts", "match": "\\b(?:while|for|of|do|in|return|break|continue)\\b" },
         { "name": "keyword.control.switch.rsts", "match": "\\b(?:switch|case|default)\\b" },
         { "name": "keyword.control.match.rsts", "match": "\\b(?:match|when)\\b" },
-        { "name": "keyword.control.flow.rsts", "match": "\\b(?:return|break|continue)\\b" },
         { "name": "keyword.control.import.rsts", "match": "\\b(?:import|from|as)\\b" },
         { "name": "keyword.control.export.rsts", "match": "\\bexport\\b" },
         { "name": "keyword.control.function.rsts", "match": "\\b(?:function|async)\\b" },
@@ -214,7 +213,7 @@
         { "name": "keyword.operator.comparison.rsts", "match": "===|!==|>=|<=" },
         { "name": "keyword.operator.logical.rsts", "match": "&&|\\|\\||\\?\\?|\\?\\." },
         { "name": "keyword.operator.bitwise.rsts", "match": ">>>|<<|>>|[&|^~]" },
-        { "name": "keyword.operator.arithmetic.rsts", "match": "\\*\\*|[+\\-*/%]" },
+        { "name": "keyword.control.loop.rsts", "match": "\\*\\*|[+\\-*/%]" },
         { "name": "keyword.operator.rsts", "match": "[=!<>?:]" }
       ]
     }

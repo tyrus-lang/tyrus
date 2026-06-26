@@ -74,6 +74,21 @@
         "fileMatch": "rsts-fmt.json",
         "url": "./schemas/rsts-fmt.schema.json"
       }
+    ],
+    "semanticTokenTypes": [
+      {
+        "id": "parameter",
+        "superType": "variable",
+        "description": "Function parameter used in body"
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "rsts",
+        "scopes": {
+          "parameter": ["variable.parameter.rsts"]
+        }
+      }
     ]
   },
   "dependencies": {
