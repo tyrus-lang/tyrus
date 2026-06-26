@@ -130,7 +130,7 @@
         {
           "name": "meta.type.annotation.rsts",
           "begin": ":(?=\\s*(?:&\\s*(?:mut\\s+)?|\\{|\\(|[A-Za-z_][A-Za-z0-9_]*)(?:\\s*(?:<|\\[\\]|\\?|=>|[,)=;={]))?)",
-          "beginCaptures": { "0": { "name": "punctuation.separator.type.annotation.rsts" } },
+          "beginCaptures": { "0": { "name": "keyword.control.type.annotation.rsts" } },
           "end": "(?=\\s*(?:[,)=;]|=>|=))",
           "patterns": [
             { "include": "#types" },
@@ -144,7 +144,7 @@
                 { "include": "#types" },
                 { "name": "variable.other.property.rsts", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b(?=\\s*\\??\\s*:)" },
                 { "name": "keyword.operator.optional.rsts", "match": "\\?" },
-                { "name": "punctuation.separator.type.annotation.rsts", "match": ":" },
+                { "name": "keyword.control.type.annotation.rsts", "match": ":" },
                 { "name": "punctuation.separator.type.member.rsts", "match": "[,;]" }
               ]
             },
@@ -186,7 +186,7 @@
       "patterns": [
         { "name": "storage.type.rsts", "match": "\\b(?:const|let)\\b" },
         { "name": "keyword.control.conditional.rsts", "match": "\\b(?:if|else)\\b" },
-        { "name": "keyword.control.loop.rsts", "match": "\\b(?:while|for|of|do)\\b" },
+        { "name": "keyword.control.loop.rsts", "match": "\\b(?:while|for|of|do|in)\\b" },
         { "name": "keyword.control.switch.rsts", "match": "\\b(?:switch|case|default)\\b" },
         { "name": "keyword.control.match.rsts", "match": "\\b(?:match|when)\\b" },
         { "name": "keyword.control.flow.rsts", "match": "\\b(?:return|break|continue)\\b" },
