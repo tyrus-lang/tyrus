@@ -462,6 +462,18 @@ pub enum Stmt {
     /// continue;
     Continue,
 
+    /// throw expr;
+    Throw(Expr),
+
+    /// try { body } catch (binding: Type) { handler } finally? { cleanup }
+    TryCatch {
+        try_body: Vec<Stmt>,
+        catch_binding: String,
+        catch_type: Type,
+        catch_body: Vec<Stmt>,
+        finally_body: Option<Vec<Stmt>>,
+    },
+
     /// while (condition) { body }
     While { cond: Expr, body: Vec<Stmt> },
 

@@ -435,6 +435,26 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.position_at_end(end_block);
                 Ok(())
             }
+            Stmt::Throw(expr) => {
+                self.emit_throw(expr, fn_val)?;
+                Ok(())
+            }
+
+            Stmt::TryCatch {
+                try_body,
+                catch_binding,
+                catch_type,
+                catch_body,
+                finally_body,
+            } => self.emit_try_catch(
+                try_body,
+                catch_binding,
+                catch_type,
+                catch_body,
+                finally_body.as_deref(),
+                fn_val,
+            ),
+
             Stmt::Match {
                 expr,
                 arms,
@@ -1484,6 +1504,287 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
+    }
+
+    /// Emit a `throw` statement.
+    ///
+    /// Inside a `try` block the error value is stored in the active catch frame
+    /// and control branches to the catch-check block.  Outside a `try` block the
+    /// thrown message is printed to stderr and the process exits with code 1.
+    /// Returns the `%RstsCatchCtx` struct type: `{ [25 x i64], ptr, ptr }`.
+    /// Field 0: jmp_buf (200 bytes, 8-byte aligned).
+    /// Field 1: err_ptr — pointer to the catch clause's error value slot.
+    /// Field 2: prev    — pointer to the previous (outer) context, or null.
+    fn catch_ctx_type(&self) -> StructType<'ctx> {
+        let jbuf_ty = self.context.i64_type().array_type(25);
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        self.context
+            .struct_type(&[jbuf_ty.into(), ptr_ty.into(), ptr_ty.into()], false)
+    }
+
+    /// Get or create the `@rsts.catch.top` thread-local global (type: `ptr`).
+    fn get_or_declare_catch_top(&self) -> GlobalValue<'ctx> {
+        if let Some(g) = self.module.get_global("rsts.catch.top") {
+            return g;
+        }
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let g = self.module.add_global(ptr_ty, None, "rsts.catch.top");
+        g.set_initializer(&ptr_ty.const_null());
+        g.set_thread_local(true);
+        g
+    }
+
+    /// Declare `i32 @_setjmp(ptr)` with `returns_twice`.
+    fn declare_setjmp(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("_setjmp") {
+            return f;
+        }
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let fn_ty = self.context.i32_type().fn_type(&[ptr_ty.into()], false);
+        let f = self.module.add_function("_setjmp", fn_ty, None);
+        let kind_id = Attribute::get_named_enum_kind_id("returns_twice");
+        let attr = self.context.create_enum_attribute(kind_id, 0);
+        f.add_attribute(AttributeLoc::Function, attr);
+        f
+    }
+
+    fn emit_throw(&mut self, expr: &Expr, fn_val: FunctionValue<'ctx>) -> Result<(), String> {
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_ty = self.context.i32_type();
+        let ctx_ty = self.catch_ctx_type();
+        let catch_top_global = self.get_or_declare_catch_top();
+
+        // Load the current catch context pointer from TLS.
+        let catch_top = self
+            .builder
+            .build_load(ptr_ty, catch_top_global.as_pointer_value(), "throw.ctx")
+            .unwrap()
+            .into_pointer_value();
+
+        let is_null = self
+            .builder
+            .build_is_null(catch_top, "throw.is_null")
+            .unwrap();
+
+        let do_throw_bb = self.context.append_basic_block(fn_val, "throw.longjmp");
+        let uncaught_bb = self.context.append_basic_block(fn_val, "throw.uncaught");
+        self.builder
+            .build_conditional_branch(is_null, uncaught_bb, do_throw_bb)
+            .unwrap();
+
+        // ── Caught: store value to ctx.err_ptr and longjmp ───────────────────
+        self.builder.position_at_end(do_throw_bb);
+        let value = self.emit_expr(expr)?;
+        // Load ctx.err_ptr (field 1) and store the thrown value there.
+        let err_ptr_field = self
+            .builder
+            .build_struct_gep(ctx_ty, catch_top, 1, "throw.err_ptr_field")
+            .unwrap();
+        let err_ptr = self
+            .builder
+            .build_load(ptr_ty, err_ptr_field, "throw.err_ptr")
+            .unwrap()
+            .into_pointer_value();
+        self.builder.build_store(err_ptr, value).unwrap();
+        // longjmp(ctx.jbuf, 1)
+        let jbuf = self
+            .builder
+            .build_struct_gep(ctx_ty, catch_top, 0, "throw.jbuf")
+            .unwrap();
+        let longjmp = self.declare_libc_fn("longjmp", &[ptr_ty.into(), i32_ty.into()], None);
+        self.builder
+            .build_call(
+                longjmp,
+                &[jbuf.into(), i32_ty.const_int(1, false).into()],
+                "",
+            )
+            .unwrap();
+        self.builder.build_unreachable().unwrap();
+
+        // ── Uncaught: print to stderr and exit ───────────────────────────────
+        self.builder.position_at_end(uncaught_bb);
+        let dprintf = self.declare_dprintf();
+        let fmt_str = self
+            .builder
+            .build_global_string_ptr("uncaught exception: %s\n", "throw.fmt")
+            .unwrap();
+        let msg: BasicValueEnum<'ctx> =
+            if matches!(self.expr_type_hint(expr).as_ref(), Some(Type::Str) | None) {
+                // Re-emit the expression in the uncaught block.
+                self.emit_expr(expr)?
+            } else {
+                let s = self
+                    .builder
+                    .build_global_string_ptr("<error>", "throw.generic")
+                    .unwrap();
+                s.as_pointer_value().into()
+            };
+        self.builder
+            .build_call(
+                dprintf,
+                &[
+                    i32_ty.const_int(2, false).into(),
+                    fmt_str.as_pointer_value().into(),
+                    msg.into(),
+                ],
+                "",
+            )
+            .unwrap();
+        let exit = self.declare_libc_fn("exit", &[i32_ty.into()], None);
+        self.builder
+            .build_call(exit, &[i32_ty.const_int(1, false).into()], "")
+            .unwrap();
+        self.builder.build_unreachable().unwrap();
+
+        let _ = fn_val;
+        Ok(())
+    }
+
+    /// Emit `try { … } catch (binding: T) { … } [finally { … }]`.
+    ///
+    /// Uses setjmp/longjmp so that `throw` propagates across function call
+    /// boundaries. On the happy path no branching overhead is incurred; the
+    /// setjmp frame is allocated on the stack and linked into the thread-local
+    /// `rsts.catch.top` linked list.
+    fn emit_try_catch(
+        &mut self,
+        try_body: &[Stmt],
+        catch_binding: &str,
+        catch_type: &Type,
+        catch_body: &[Stmt],
+        finally_body: Option<&[Stmt]>,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_ty = self.context.i32_type();
+        let ctx_ty = self.catch_ctx_type();
+        let err_llvm_ty = self.llvm_type(catch_type);
+
+        // ── Allocate error slot and catch context on the stack ────────────────
+        let err_slot = self.builder.build_alloca(err_llvm_ty, "try.err").unwrap();
+        let ctx_slot = self.builder.build_alloca(ctx_ty, "try.ctx").unwrap();
+
+        let catch_top_global = self.get_or_declare_catch_top();
+        let catch_top_ptr = catch_top_global.as_pointer_value();
+
+        // ctx.prev = rsts.catch.top
+        let prev = self
+            .builder
+            .build_load(ptr_ty, catch_top_ptr, "try.prev")
+            .unwrap();
+        let prev_field = self
+            .builder
+            .build_struct_gep(ctx_ty, ctx_slot, 2, "try.ctx.prev")
+            .unwrap();
+        self.builder.build_store(prev_field, prev).unwrap();
+
+        // ctx.err_ptr = err_slot
+        let err_ptr_field = self
+            .builder
+            .build_struct_gep(ctx_ty, ctx_slot, 1, "try.ctx.err_ptr")
+            .unwrap();
+        self.builder.build_store(err_ptr_field, err_slot).unwrap();
+
+        // rsts.catch.top = ctx
+        self.builder.build_store(catch_top_ptr, ctx_slot).unwrap();
+
+        // ── Call setjmp ───────────────────────────────────────────────────────
+        let jbuf = self
+            .builder
+            .build_struct_gep(ctx_ty, ctx_slot, 0, "try.jbuf")
+            .unwrap();
+        let setjmp = self.declare_setjmp();
+        let setjmp_ret = self
+            .builder
+            .build_call(setjmp, &[jbuf.into()], "try.setjmp")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+
+        let caught = self
+            .builder
+            .build_int_compare(
+                IntPredicate::NE,
+                setjmp_ret,
+                i32_ty.const_zero(),
+                "try.caught",
+            )
+            .unwrap();
+
+        let try_body_bb = self.context.append_basic_block(fn_val, "try.body");
+        let catch_body_bb = self.context.append_basic_block(fn_val, "try.catch.body");
+        let after_bb = self.context.append_basic_block(fn_val, "try.after");
+        let merge_bb = if finally_body.is_some() {
+            self.context.append_basic_block(fn_val, "try.merge")
+        } else {
+            after_bb
+        };
+
+        self.builder
+            .build_conditional_branch(caught, catch_body_bb, try_body_bb)
+            .unwrap();
+
+        // ── Try body ──────────────────────────────────────────────────────────
+        self.builder.position_at_end(try_body_bb);
+        self.push_scope();
+        for stmt in try_body {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(stmt, fn_val)?;
+        }
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            // Normal exit: restore rsts.catch.top to prev before continuing.
+            self.builder.build_store(catch_top_ptr, prev).unwrap();
+            self.builder.build_unconditional_branch(after_bb).unwrap();
+        }
+
+        // ── Catch body ────────────────────────────────────────────────────────
+        self.builder.position_at_end(catch_body_bb);
+        // Restore rsts.catch.top first so that a throw inside catch targets
+        // the outer frame rather than re-entering this one.
+        self.builder.build_store(catch_top_ptr, prev).unwrap();
+        self.push_scope();
+        let e_val = self
+            .builder
+            .build_load(err_llvm_ty, err_slot, catch_binding)
+            .unwrap();
+        let e_slot = self
+            .builder
+            .build_alloca(err_llvm_ty, catch_binding)
+            .unwrap();
+        self.builder.build_store(e_slot, e_val).unwrap();
+        self.store_var(catch_binding, e_slot, catch_type.clone());
+        for stmt in catch_body {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(stmt, fn_val)?;
+        }
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(after_bb).unwrap();
+        }
+
+        // ── Finally (runs on both paths) ──────────────────────────────────────
+        self.builder.position_at_end(after_bb);
+        if let Some(stmts) = finally_body {
+            for stmt in stmts {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(stmt, fn_val)?;
+            }
+            if !self.current_block_terminated() {
+                self.builder.build_unconditional_branch(merge_bb).unwrap();
+            }
+            self.builder.position_at_end(merge_bb);
+        }
+
+        Ok(())
     }
 }
 

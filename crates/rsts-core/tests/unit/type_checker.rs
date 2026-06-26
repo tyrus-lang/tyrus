@@ -316,3 +316,67 @@ fn guarded_match_arm_does_not_make_match_exhaustive() {
     "#;
     assert_error(source, "E0004");
 }
+
+#[test]
+fn throw_type_checked_against_catch_clause() {
+    let source = r#"
+        const main = (): void => {
+            try {
+                throw "error message";
+            } catch (e: string) {
+                console.log(e);
+            }
+        };
+    "#;
+    let d = diagnostics(source);
+    assert!(d.is_empty(), "expected no type errors: {d:#?}");
+}
+
+#[test]
+fn throw_type_mismatch_is_an_error() {
+    let source = r#"
+        const main = (): void => {
+            try {
+                throw 42;
+            } catch (e: string) {
+                console.log(e);
+            }
+        };
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn catch_binding_is_in_scope() {
+    let source = r#"
+        const main = (): void => {
+            try {
+                throw "oops";
+            } catch (err: string) {
+                console.log(err);
+            }
+        };
+    "#;
+    let d = diagnostics(source);
+    assert!(d.is_empty(), "catch binding should be in scope: {d:#?}");
+}
+
+#[test]
+fn try_catch_finally_no_errors() {
+    let source = r#"
+        const main = (): void => {
+            try {
+                throw "problem";
+            } catch (e: string) {
+                console.log(e);
+            } finally {
+                console.log("done");
+            }
+        };
+    "#;
+    let d = diagnostics(source);
+    assert!(
+        d.is_empty(),
+        "try/catch/finally should type-check cleanly: {d:#?}"
+    );
+}

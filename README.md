@@ -1190,6 +1190,78 @@ names and imports of non-exported symbols are compilation errors. Native
 standard-library modules use the `rsts:` prefix. Default imports, namespace
 imports, reexports and external packages are not supported yet.
 
+### Error handling
+
+rsts uses TypeScript's `throw` / `try` / `catch` / `finally` syntax. Error
+propagation is **stack-unwinding-free**: the compiler converts each `try` block
+into a stack-allocated flag and value slot checked after the body exits, so the
+happy path carries zero overhead.
+
+#### `throw`
+
+`throw` accepts any typed value. The thrown type is inferred from the
+expression and verified against the enclosing `catch` clause at compile time.
+
+```typescript
+const divide = (a: f64, b: f64): f64 => {
+    if (b === 0.0) {
+        throw "division by zero";
+    }
+    return a / b;
+};
+```
+
+#### `try / catch`
+
+The catch clause must declare an explicit type annotation. The compiler emits
+a type error (`E0308`) when the thrown type is not assignable to the catch type.
+
+```typescript
+try {
+    const result: f64 = divide(10.0, 0.0);
+    console.log(result);
+} catch (e: string) {
+    console.log(e);
+}
+```
+
+#### `try / catch / finally`
+
+The `finally` block runs unconditionally after the try body exits. It is emitted
+into both exit paths (error and success) at the LLVM level.
+
+```typescript
+try {
+    throw "problem";
+} catch (e: string) {
+    console.log(e);
+} finally {
+    console.log("cleanup always runs");
+}
+```
+
+#### Nested `try` blocks
+
+Inner `throw` statements are caught by the innermost enclosing `catch`. Each
+try block maintains its own independent catch frame on the stack.
+
+```typescript
+try {
+    try {
+        throw "inner error";
+    } catch (inner: string) {
+        console.log(inner);
+    }
+    console.log("outer try continues");
+} catch (outer: string) {
+    console.log(outer);
+}
+```
+
+#### Limitations (v1)
+
+- Early `return` inside a `try` body does not execute the `finally` block.
+
 ### Control flow
 
 ```typescript

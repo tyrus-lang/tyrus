@@ -646,6 +646,41 @@ impl Parser {
                 }
             }
 
+            Some(Token::Throw) => {
+                self.advance();
+                let expr = self.parse_expr()?;
+                self.skip_semicolon();
+                Ok(Stmt::Throw(expr))
+            }
+
+            Some(Token::Try) => {
+                self.advance();
+                let try_body = self.parse_block()?;
+                self.expect(&Token::Catch)?;
+                self.expect(&Token::LParen)?;
+                let catch_binding = match self.advance() {
+                    Some(Token::Ident(name)) => name.clone(),
+                    other => return Err(format!("expected catch binding, found {other:?}")),
+                };
+                self.expect(&Token::Colon)?;
+                let catch_type = self.parse_type()?;
+                self.expect(&Token::RParen)?;
+                let catch_body = self.parse_block()?;
+                let finally_body = if matches!(self.peek(), Some(Token::Finally)) {
+                    self.advance();
+                    Some(self.parse_block()?)
+                } else {
+                    None
+                };
+                Ok(Stmt::TryCatch {
+                    try_body,
+                    catch_binding,
+                    catch_type,
+                    catch_body,
+                    finally_body,
+                })
+            }
+
             Some(Token::Ident(_)) => {
                 // Could be: assign (x = ...), compound assign (x += ...) or expr stmt
                 let name = match self.advance() {

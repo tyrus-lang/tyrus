@@ -815,6 +815,37 @@ impl BorrowChecker {
                 }
                 self.scopes = Self::merge_branch_scopes(&scopes_before_branches, &branch_scopes);
             }
+            Stmt::Throw(expr) => {
+                self.check_expr_read(expr);
+            }
+            Stmt::TryCatch {
+                try_body,
+                catch_binding,
+                catch_type,
+                catch_body,
+                finally_body,
+            } => {
+                self.push_scope();
+                for stmt in try_body {
+                    self.check_stmt(stmt);
+                }
+                self.pop_scope();
+
+                self.push_scope();
+                self.declare(catch_binding, false, catch_type.clone());
+                for stmt in catch_body {
+                    self.check_stmt(stmt);
+                }
+                self.pop_scope();
+
+                if let Some(finally_stmts) = finally_body {
+                    self.push_scope();
+                    for stmt in finally_stmts {
+                        self.check_stmt(stmt);
+                    }
+                    self.pop_scope();
+                }
+            }
         }
     }
 
@@ -1401,6 +1432,21 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
                         }
                     }
                     if let Some(body) = default {
+                        stmt_refs(body, names);
+                    }
+                }
+                Stmt::Throw(expr) => {
+                    expr_refs(expr, names);
+                }
+                Stmt::TryCatch {
+                    try_body,
+                    catch_body,
+                    finally_body,
+                    ..
+                } => {
+                    stmt_refs(try_body, names);
+                    stmt_refs(catch_body, names);
+                    if let Some(body) = finally_body {
                         stmt_refs(body, names);
                     }
                 }

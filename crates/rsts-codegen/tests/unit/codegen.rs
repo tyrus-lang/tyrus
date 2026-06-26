@@ -1197,3 +1197,51 @@ fn emits_wide_numeric_union_payload_without_truncating_storage() {
     assert!(ir.contains(r#"c"u128\00""#));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn try_catch_emits_setjmp_and_context() {
+    let source = r#"
+        const main = (): void => {
+            try {
+                throw "something went wrong";
+            } catch (e: string) {
+                console.log(e);
+            }
+        };
+    "#;
+    let tokens: Vec<Token> = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-try-catch-{}", std::process::id()));
+    compile(&program, "try_catch", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(ir.contains("_setjmp"), "expected _setjmp call in IR");
+    assert!(
+        ir.contains("rsts.catch.top"),
+        "expected TLS catch context in IR"
+    );
+    assert!(ir.contains("try.catch.body"), "expected catch body block");
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn try_catch_finally_emits_after_block() {
+    let source = r#"
+        const main = (): void => {
+            try {
+                throw "err";
+            } catch (e: string) {
+                console.log(e);
+            } finally {
+                console.log("cleanup");
+            }
+        };
+    "#;
+    let tokens: Vec<Token> = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-try-finally-{}", std::process::id()));
+    compile(&program, "try_finally", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(ir.contains("try.after"), "expected after block in IR");
+    assert!(ir.contains("try.merge"), "expected merge block in IR");
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}

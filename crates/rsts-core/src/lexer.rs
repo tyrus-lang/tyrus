@@ -99,6 +99,18 @@ pub enum Token {
     #[token("switch")]
     Switch,
 
+    #[token("throw")]
+    Throw,
+
+    #[token("try")]
+    Try,
+
+    #[token("catch")]
+    Catch,
+
+    #[token("finally")]
+    Finally,
+
     #[token("typeof")]
     Typeof,
 

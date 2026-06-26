@@ -171,6 +171,21 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                         statements(body, names);
                     }
                 }
+                Stmt::Throw(expr) => {
+                    expression(expr, names);
+                }
+                Stmt::TryCatch {
+                    try_body,
+                    catch_body,
+                    finally_body,
+                    ..
+                } => {
+                    statements(try_body, names);
+                    statements(catch_body, names);
+                    if let Some(body) = finally_body {
+                        statements(body, names);
+                    }
+                }
             }
         }
     }

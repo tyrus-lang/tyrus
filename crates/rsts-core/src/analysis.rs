@@ -667,6 +667,27 @@ impl<'a> NodeSpanCollector<'a> {
                     }
                 }
             }
+            Stmt::Throw(expr) => {
+                self.expression(expr);
+            }
+            Stmt::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                for stmt in try_body {
+                    self.statement(stmt);
+                }
+                for stmt in catch_body {
+                    self.statement(stmt);
+                }
+                if let Some(stmts) = finally_body {
+                    for stmt in stmts {
+                        self.statement(stmt);
+                    }
+                }
+            }
         }
         let range = start..self.last_end();
         self.record(AstNodeKind::Statement, range.clone());
@@ -1047,6 +1068,27 @@ impl<'a> NodeSpanCollector<'a> {
                 }
                 if let Some(default_body) = default {
                     for stmt in default_body {
+                        self.synthetic_statement(stmt, range);
+                    }
+                }
+            }
+            Stmt::Throw(expr) => {
+                self.synthetic_expression(expr, range);
+            }
+            Stmt::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                for stmt in try_body {
+                    self.synthetic_statement(stmt, range);
+                }
+                for stmt in catch_body {
+                    self.synthetic_statement(stmt, range);
+                }
+                if let Some(stmts) = finally_body {
+                    for stmt in stmts {
                         self.synthetic_statement(stmt, range);
                     }
                 }
@@ -1957,6 +1999,21 @@ fn collect_statement(
             }
             if let Some(default_body) = default {
                 collect_statements(default_body, prototypes);
+            }
+        }
+        Stmt::Throw(expr) => {
+            collect_expr(expr, prototypes);
+        }
+        Stmt::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            collect_statements(try_body, prototypes);
+            collect_statements(catch_body, prototypes);
+            if let Some(stmts) = finally_body {
+                collect_statements(stmts, prototypes);
             }
         }
     }

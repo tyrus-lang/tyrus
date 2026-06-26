@@ -728,6 +728,47 @@ impl Printer {
                     self.push(";");
                 }
             }
+            Stmt::Throw(expr) => {
+                self.push("throw ");
+                self.print_expr(expr);
+                self.push(";");
+            }
+            Stmt::TryCatch {
+                try_body,
+                catch_binding,
+                catch_type,
+                catch_body,
+                finally_body,
+            } => {
+                self.push("try");
+                self.push_space();
+                self.push("{");
+                self.print_body(try_body);
+                self.newline();
+                self.push("}");
+                self.push_space();
+                self.push("catch");
+                self.push_space();
+                self.push("(");
+                self.push(catch_binding);
+                self.push(": ");
+                self.push(&format!("{catch_type}"));
+                self.push(")");
+                self.push_space();
+                self.push("{");
+                self.print_body(catch_body);
+                self.newline();
+                self.push("}");
+                if let Some(stmts) = finally_body {
+                    self.push_space();
+                    self.push("finally");
+                    self.push_space();
+                    self.push("{");
+                    self.print_body(stmts);
+                    self.newline();
+                    self.push("}");
+                }
+            }
         }
     }
 
@@ -738,7 +779,8 @@ impl Printer {
             | Stmt::For { .. }
             | Stmt::ForOf { .. }
             | Stmt::Switch { .. }
-            | Stmt::Match { .. } => true,
+            | Stmt::Match { .. }
+            | Stmt::TryCatch { .. } => true,
             Stmt::Expr(Expr::If { .. }) => true,
             _ => false,
         }

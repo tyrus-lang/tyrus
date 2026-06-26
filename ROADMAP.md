@@ -332,5 +332,5 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 18. ~~**Lifetimes e validação de referências** — impedir que referências escapem do escopo do dado emprestado.~~ ✅
 19. ~~**Tuplas e interfaces como structs nativas** — tuplas TypeScript-like com `[T, U]`, e `interface` como tipo produto nominal com layout nativo, desestruturação e geração LLVM estável.~~ ✅
 20. ~~**Checagem exaustiva de pattern matching** — detector de braços inalcançáveis e cobertura total de variantes de união, reaproveitável para enums quando enums nativos forem implementados.~~ ✅
-21. **Closures completas** — captura de recursos não-`Copy`, escolha entre move/borrow, closures que escapam.
+21. ~~**Closures completas** — captura de recursos não-`Copy`, escolha entre move/borrow, closures que escapam.~~ ✅
 22. **Error handling (`Result<T, E>` e `?`)** — equivalente nativo a `Result` do Rust com operador `?` para propagação.

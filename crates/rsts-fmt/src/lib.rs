@@ -244,6 +244,23 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
                 collect_stmt_list_names(default, used);
             }
         }
+        Stmt::Throw(expr) => {
+            collect_expr_names(expr, used);
+        }
+        Stmt::TryCatch {
+            try_body,
+            catch_binding,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            collect_stmt_list_names(try_body, used);
+            used.insert(catch_binding.clone());
+            collect_stmt_list_names(catch_body, used);
+            if let Some(stmts) = finally_body {
+                collect_stmt_list_names(stmts, used);
+            }
+        }
     }
 }
 

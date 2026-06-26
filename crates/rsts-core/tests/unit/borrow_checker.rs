@@ -405,3 +405,37 @@ fn closure_body_can_use_captured_non_copy_value() {
         "closure body should access captured value without errors: {errors:?}"
     );
 }
+
+#[test]
+fn throw_inside_try_does_not_consume_catch_binding() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                try {
+                    throw "something went wrong";
+                } catch (e: string) {
+                    console.log(e);
+                }
+            };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected borrow errors: {errors:?}");
+}
+
+#[test]
+fn finally_body_is_checked() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                try {
+                    throw "err";
+                } catch (e: string) {
+                    console.log(e);
+                } finally {
+                    console.log("cleanup");
+                }
+            };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected borrow errors: {errors:?}");
+}

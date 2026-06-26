@@ -116,6 +116,8 @@ pub struct TypeChecker {
     type_aliases: HashMap<String, Type>,
     fn_param_metadata: HashMap<String, Vec<Param>>,
     loop_depth: usize,
+    /// Stack of catch clause types for nested try/catch blocks.
+    try_catch_type: Vec<Type>,
 }
 
 impl Default for TypeChecker {
@@ -137,6 +139,7 @@ impl TypeChecker {
             type_aliases: HashMap::new(),
             fn_param_metadata: HashMap::new(),
             loop_depth: 0,
+            try_catch_type: Vec::new(),
         }
     }
 
@@ -1023,6 +1026,42 @@ impl TypeChecker {
                 }
                 if let Some(default_body) = default {
                     self.check_block(default_body);
+                }
+            }
+            Stmt::Throw(expr) => {
+                let actual = self.check_expr(expr);
+                if let Some(expected) = self.try_catch_type.last().cloned() {
+                    self.require_assignable(&expected, &actual, "throw", "E0308");
+                }
+            }
+            Stmt::TryCatch {
+                try_body,
+                catch_binding,
+                catch_type,
+                catch_body,
+                finally_body,
+            } => {
+                self.try_catch_type.push(catch_type.clone());
+                self.check_block(try_body);
+                self.try_catch_type.pop();
+
+                self.push_scope();
+                self.declare(
+                    catch_binding,
+                    Symbol {
+                        ty: ValueType::Known(catch_type.clone()),
+                        mutable: false,
+                        kind: SymbolKind::Variable,
+                        used: false,
+                    },
+                );
+                for stmt in catch_body {
+                    self.check_stmt(stmt);
+                }
+                self.pop_scope();
+
+                if let Some(finally_stmts) = finally_body {
+                    self.check_block(finally_stmts);
                 }
             }
         }
@@ -3917,7 +3956,7 @@ fn block_always_returns(body: &[Stmt]) -> bool {
 
 fn stmt_always_returns(statement: &Stmt) -> bool {
     match statement {
-        Stmt::Return(_) => true,
+        Stmt::Return(_) | Stmt::Throw(_) => true,
         Stmt::Expr(Expr::If {
             then_block,
             else_block: Some(else_block),

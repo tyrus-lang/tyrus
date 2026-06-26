@@ -443,6 +443,21 @@ impl Renamer {
                     self.rename_stmts(default_body);
                 }
             }
+            Stmt::Throw(expr) => {
+                self.rename_expr(expr);
+            }
+            Stmt::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                self.rename_stmts(try_body);
+                self.rename_stmts(catch_body);
+                if let Some(stmts) = finally_body {
+                    self.rename_stmts(stmts);
+                }
+            }
         }
     }
 
