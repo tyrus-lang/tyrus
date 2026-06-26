@@ -114,6 +114,12 @@ pub enum Token {
     #[token("finally")]
     Finally,
 
+    #[token("function")]
+    Function,
+
+    #[token("async")]
+    Async,
+
     #[token("typeof")]
     Typeof,
 

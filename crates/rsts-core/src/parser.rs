@@ -396,6 +396,28 @@ impl Parser {
             self.skip_semicolon();
             return Ok(Item::InterfaceDecl { name, fields });
         }
+        // [async] function name<T>(params): RetType { body }
+        if matches!(self.peek(), Some(Token::Async) | Some(Token::Function)) {
+            if matches!(self.peek(), Some(Token::Async)) {
+                self.advance(); // consume async
+            }
+            if matches!(self.peek(), Some(Token::Function)) {
+                self.advance(); // consume function
+                let name = match self.advance() {
+                    Some(Token::Ident(s)) => s.clone(),
+                    other => return Err(format!("Expected function name, found {other:?}")),
+                };
+                let (type_params, params, ret_type, body) = self.parse_fn_body_parts()?;
+                self.skip_semicolon();
+                return Ok(Item::FnDecl {
+                    name,
+                    type_params,
+                    params,
+                    ret_type,
+                    body,
+                });
+            }
+        }
         // const name = (params): RetType => { body };   ← function declaration
         // const name: Type = expr;                      ← variable declaration
         // const [a, b] = expr;                          ← array destructure
@@ -418,11 +440,49 @@ impl Parser {
                 other => return Err(format!("Expected identifier, found {other:?}")),
             };
 
-            // const name = (params): RetType => { ... }  — function
+            // const name = (params): RetType => { ... }  — arrow function
             if matches!(self.peek(), Some(Token::Eq))
                 && matches!(self.peek2(), Some(Token::LParen) | Some(Token::Lt))
             {
                 self.advance(); // consume =
+                let (type_params, params, ret_type, body) = self.parse_arrow_fn_parts()?;
+                self.skip_semicolon();
+                return Ok(Item::FnDecl {
+                    name,
+                    type_params,
+                    params,
+                    ret_type,
+                    body,
+                });
+            }
+
+            // const name = async (params): RetType => { ... }
+            // const name = function [fname](params): RetType { ... }
+            // const name = async function [fname](params): RetType { ... }
+            if matches!(self.peek(), Some(Token::Eq))
+                && matches!(self.peek2(), Some(Token::Async) | Some(Token::Function))
+            {
+                self.advance(); // consume =
+                if matches!(self.peek(), Some(Token::Async)) {
+                    self.advance(); // consume async
+                }
+                if matches!(self.peek(), Some(Token::Function)) {
+                    self.advance(); // consume function
+                                    // consume optional function name
+                    if matches!(self.peek(), Some(Token::Ident(_))) {
+                        self.advance();
+                    }
+                    let (type_params, params, ret_type, body) = self.parse_fn_body_parts()?;
+                    self.skip_semicolon();
+                    return Ok(Item::FnDecl {
+                        name,
+                        type_params,
+                        params,
+                        ret_type,
+                        body,
+                    });
+                }
+                // async arrow: async (params): RetType => { ... }
                 let (type_params, params, ret_type, body) = self.parse_arrow_fn_parts()?;
                 self.skip_semicolon();
                 return Ok(Item::FnDecl {
@@ -1243,6 +1303,25 @@ impl Parser {
                 Ok(Expr::Typeof(Box::new(expr)))
             }
 
+            // [async] function [name](params): RetType { body }  — function expression
+            Some(Token::Function) | Some(Token::Async) => {
+                if matches!(self.peek(), Some(Token::Async)) {
+                    self.advance(); // consume async
+                }
+                self.expect(&Token::Function)?;
+                // consume optional function name
+                if matches!(self.peek(), Some(Token::Ident(_))) {
+                    self.advance();
+                }
+                let (type_params, params, ret_type, body) = self.parse_fn_body_parts()?;
+                Ok(Expr::ArrowFn {
+                    type_params,
+                    params,
+                    ret_type,
+                    body,
+                })
+            }
+
             Some(Token::LBrace) => {
                 self.advance();
                 if matches!(self.peek(), Some(Token::Ellipsis)) {
@@ -1739,6 +1818,26 @@ impl Parser {
         }
 
         // => { body }
+        let body = self.parse_block()?;
+        self.type_parameter_scopes.pop();
+        Ok((type_params, params, ret_type, body))
+    }
+
+    fn parse_fn_body_parts(
+        &mut self,
+    ) -> Result<(Vec<TypeParam>, Vec<Param>, Type, Vec<Stmt>), String> {
+        let type_params = self.parse_type_params()?;
+        self.type_parameter_scopes
+            .push(type_params.iter().map(|p| p.name.clone()).collect());
+        self.expect(&Token::LParen)?;
+        let params = self.parse_params()?;
+        self.expect(&Token::RParen)?;
+        let ret_type = if matches!(self.peek(), Some(Token::Colon)) {
+            self.advance();
+            self.parse_type()?
+        } else {
+            Type::Infer
+        };
         let body = self.parse_block()?;
         self.type_parameter_scopes.pop();
         Ok((type_params, params, ret_type, body))
