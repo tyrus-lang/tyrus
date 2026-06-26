@@ -81,6 +81,9 @@ impl Printer {
                 self.newline();
             } else {
                 self.newline();
+                if self.config.imports_sort {
+                    self.newline();
+                }
             }
             first = true;
         }
@@ -1749,6 +1752,7 @@ mod tests {
     fn off_blank_lines_with_imports() {
         let mut config = Config::default();
         config.blank_lines = crate::config::BlankLines::Off;
+        config.imports_sort = false;
         let result = fmt_with_config(
             "import { x } from \"mod1\";\nimport { y } from \"mod2\";\nconst a: i32 = 1;",
             config,
