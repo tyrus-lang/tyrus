@@ -363,7 +363,7 @@ fn checks_calls_using_resolved_import_types() {
             ret: Box::new(Type::I32),
         },
     )]);
-    let analysis = analyze_with_imports(source, &imports);
+    let analysis = analyze_with_imports(source, &imports, &HashMap::new());
     assert!(analysis
         .diagnostics
         .iter()

@@ -1,4 +1,4 @@
-use crate::ast::{Expr, Item, Param, ParamPattern, Program, Stmt, TemplatePart, Type};
+use crate::ast::{Expr, Field, Item, Param, ParamPattern, Program, Stmt, TemplatePart, Type};
 use crate::borrow_checker::BorrowChecker;
 use crate::doc_comments::{doc_comment_before_decl, extract_doc_comments, DocComment};
 use crate::lexer::Token;
@@ -194,12 +194,13 @@ struct SymbolPrototype {
 }
 
 pub fn analyze(source: &str) -> DocumentAnalysis {
-    analyze_with_imports(source, &HashMap::new())
+    analyze_with_imports(source, &HashMap::new(), &HashMap::new())
 }
 
 pub fn analyze_with_imports(
     source: &str,
     import_types: &HashMap<String, Type>,
+    import_interfaces: &HashMap<String, Vec<Field>>,
 ) -> DocumentAnalysis {
     let mut diagnostics = Vec::new();
     let tokens = Token::lexer(source)
@@ -364,7 +365,7 @@ pub fn analyze_with_imports(
             .map(|symbol| symbol.declaration.clone());
     }
 
-    let check_result = TypeChecker::new().analyze_program_with_imports(&program, import_types);
+    let check_result = TypeChecker::new().analyze_program_with_imports(&program, import_types, import_interfaces);
     let mut contextual_parameters = check_result.contextual_parameters.iter();
     for symbol in symbols.iter_mut().filter(|symbol| {
         symbol.kind == SymbolKind::Parameter && matches!(symbol.semantic_type, Some(Type::Infer))

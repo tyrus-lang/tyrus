@@ -20,15 +20,16 @@ impl Backend {
 
     pub(super) async fn publish_analysis(&self, uri: Url, source: &str, version: Option<i32>) {
         let mut analysis = analyze(source);
-        let import_types = self.add_import_diagnostics(&uri, &mut analysis).await;
-        if !import_types.is_empty() {
+        let (import_types, import_interfaces) =
+            self.add_import_diagnostics(&uri, &mut analysis).await;
+        if !import_types.is_empty() || !import_interfaces.is_empty() {
             let import_diagnostics = analysis
                 .diagnostics
                 .iter()
                 .filter(|diagnostic| matches!(diagnostic.code.as_str(), "E0432" | "E0583"))
                 .cloned()
                 .collect::<Vec<_>>();
-            analysis = analyze_with_imports(source, &import_types);
+            analysis = analyze_with_imports(source, &import_types, &import_interfaces);
             analysis.diagnostics.extend(import_diagnostics);
         }
         let diagnostics = analysis
@@ -45,10 +46,11 @@ impl Backend {
         &self,
         uri: &Url,
         analysis: &mut DocumentAnalysis,
-    ) -> HashMap<String, Type> {
+    ) -> (HashMap<String, Type>, HashMap<String, Vec<Field>>) {
         let mut import_types = HashMap::new();
+        let mut import_interfaces = HashMap::new();
         let Ok(document_path) = uri.to_file_path() else {
-            return import_types;
+            return (import_types, import_interfaces);
         };
         for import in analysis
             .symbols
@@ -109,7 +111,15 @@ impl Backend {
                 .find(|symbol| symbol.exported && symbol.name == imported)
             {
                 if let Some(ty) = &target.semantic_type {
-                    import_types.insert(import.name.clone(), ty.clone());
+                    if let Type::Object(fields) = ty {
+                        import_interfaces.insert(import.name.clone(), fields.clone());
+                        import_types.insert(
+                            import.name.clone(),
+                            Type::Named(imported.to_string()),
+                        );
+                    } else {
+                        import_types.insert(import.name.clone(), ty.clone());
+                    }
                 }
             } else {
                 analysis.diagnostics.push(AnalysisDiagnostic {
@@ -122,7 +132,7 @@ impl Backend {
                 });
             }
         }
-        import_types
+        (import_types, import_interfaces)
     }
 
     pub(super) async fn exported_symbols(&self) -> Vec<IndexedExport> {

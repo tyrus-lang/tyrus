@@ -4,7 +4,7 @@ use rsts_core::analysis::{
     analyze, analyze_with_imports, resolve_import_path, AnalysisDiagnostic, DiagnosticSeverity,
     DocumentAnalysis, Symbol, SymbolKind,
 };
-use rsts_core::ast::Type;
+use rsts_core::ast::{Field, Type};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};

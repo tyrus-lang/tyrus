@@ -1,5 +1,6 @@
 use crate::ast::{
-    BinOp, Expr, Item, MatchPattern, Param, ParamPattern, Program, Stmt, TemplatePart, Type,
+    BinOp, Expr, Field, Item, MatchPattern, Param, ParamPattern, Program, Stmt, TemplatePart,
+    Type,
 };
 use std::collections::HashMap;
 
@@ -144,7 +145,7 @@ impl TypeChecker {
     }
 
     pub fn check_program(self, program: &Program) -> Vec<CheckDiagnostic> {
-        self.analyze_program_with_imports(program, &HashMap::new())
+        self.analyze_program_with_imports(program, &HashMap::new(), &HashMap::new())
             .diagnostics
     }
 
@@ -153,7 +154,7 @@ impl TypeChecker {
         program: &Program,
         import_types: &HashMap<String, Type>,
     ) -> Vec<CheckDiagnostic> {
-        self.analyze_program_with_imports(program, import_types)
+        self.analyze_program_with_imports(program, import_types, &HashMap::new())
             .diagnostics
     }
 
@@ -161,6 +162,7 @@ impl TypeChecker {
         mut self,
         program: &Program,
         import_types: &HashMap<String, Type>,
+        import_interfaces: &HashMap<String, Vec<Field>>,
     ) -> CheckResult {
         self.interfaces.insert(
             "HttpRequest".to_string(),
@@ -243,6 +245,9 @@ impl TypeChecker {
                 },
             ],
         );
+        for (name, fields) in import_interfaces {
+            self.interfaces.entry(name.clone()).or_insert_with(|| fields.clone());
+        }
         for item in &program.items {
             match item {
                 Item::InterfaceDecl { name, fields } => {
@@ -2873,7 +2878,14 @@ impl TypeChecker {
             .first()
             .into_iter()
             .flat_map(|scope| scope.iter())
-            .filter(|(_, symbol)| symbol.kind == SymbolKind::Import && !symbol.used)
+            .filter(|(_, symbol)| {
+                if symbol.kind != SymbolKind::Import || symbol.used {
+                    return false;
+                }
+                // Interface imports are used as type annotations, not value expressions;
+                // suppress the warning when the import resolves to a known interface.
+                !matches!(&symbol.ty, ValueType::Known(Type::Named(n)) if self.interfaces.contains_key(n.as_str()))
+            })
             .map(|(name, _)| name.clone())
             .collect::<Vec<_>>();
         for name in unused {
