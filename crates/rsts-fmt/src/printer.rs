@@ -614,6 +614,18 @@ impl Printer {
                 self.newline();
                 self.push("}");
             }
+            Stmt::ForIn { name, object, body } => {
+                self.push("for (const ");
+                self.push(name);
+                self.push(" in ");
+                self.print_expr(object);
+                self.push(")");
+                self.push_space();
+                self.push("{");
+                self.print_body(body);
+                self.newline();
+                self.push("}");
+            }
             Stmt::ArrayDestructure {
                 mutable,
                 bindings,
@@ -778,6 +790,7 @@ impl Printer {
             | Stmt::DoWhile { .. }
             | Stmt::For { .. }
             | Stmt::ForOf { .. }
+            | Stmt::ForIn { .. }
             | Stmt::Switch { .. }
             | Stmt::Match { .. }
             | Stmt::TryCatch { .. } => true,
@@ -1040,6 +1053,11 @@ impl Printer {
             Expr::ConstAssert(inner) => {
                 self.print_expr(inner);
                 self.push(" as const");
+            }
+            Expr::In { key, object } => {
+                self.print_expr(key);
+                self.push(" in ");
+                self.print_expr(object);
             }
             Expr::If {
                 cond,
@@ -1600,6 +1618,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         Expr::Spread(inner) => 3 + expr_inline_len(inner),
         Expr::TypeAssert { value, ty } => 4 + expr_inline_len(value) + type_inline_len(ty),
         Expr::ConstAssert(inner) => expr_inline_len(inner) + 9,
+        Expr::In { key, object } => expr_inline_len(key) + 4 + expr_inline_len(object),
         Expr::ArrowFn { .. } | Expr::If { .. } => 30,
     }
 }

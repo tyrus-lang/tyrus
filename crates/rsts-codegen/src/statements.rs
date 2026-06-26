@@ -244,6 +244,8 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } => self.emit_for_of(name, iterable, body, fn_val),
 
+            Stmt::ForIn { name, object, body } => self.emit_for_in(name, object, body, fn_val),
+
             Stmt::ArrayDestructure {
                 mutable: _,
                 bindings,
@@ -804,6 +806,153 @@ impl<'ctx> Codegen<'ctx> {
         let next = self
             .builder
             .build_int_add(index, i64_type.const_int(1, false), "forof_next_index")
+            .unwrap();
+        self.builder.build_store(index_slot, next).unwrap();
+        self.builder.build_unconditional_branch(cond_bb).unwrap();
+
+        self.builder.position_at_end(end_bb);
+        Ok(())
+    }
+
+    /// Emit `for (const key in obj) { body }`.
+    ///
+    /// Since rsts objects are statically-typed structs, the field names are
+    /// known at compile time. We emit a static string array of the field names
+    /// and loop over it, binding `key: string` on each iteration.
+    pub(super) fn emit_for_in(
+        &mut self,
+        name: &str,
+        object: &Expr,
+        body: &[Stmt],
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_ty = self.context.i64_type();
+
+        // Resolve the object type to get its field names.
+        let obj_ty = self
+            .expr_type_hint(object)
+            .ok_or_else(|| "error: cannot infer object type for for...in".to_string())?;
+        let obj_ty = self.resolve_type(&obj_ty);
+        let fields: Vec<String> = match &obj_ty {
+            Type::Named(n) => self
+                .interfaces
+                .get(n.as_str())
+                .map(|f| f.iter().map(|field| field.name.clone()).collect())
+                .unwrap_or_default(),
+            Type::Object(fields) => fields.iter().map(|f| f.name.clone()).collect(),
+            _ => {
+                return Err(format!(
+                    "error: for...in requires an object type, found `{obj_ty}`"
+                ))
+            }
+        };
+
+        let count = fields.len() as u64;
+        if count == 0 {
+            // Empty object — emit nothing.
+            return Ok(());
+        }
+
+        // Build a static array of string pointers, one per field name.
+        let keys: Vec<PointerValue<'ctx>> = fields
+            .iter()
+            .map(|f| {
+                self.builder
+                    .build_global_string_ptr(f, "forin.key")
+                    .unwrap()
+                    .as_pointer_value()
+            })
+            .collect();
+
+        // Alloca an array of pointers on the stack: [count x ptr]
+        let arr_ty = ptr_ty.array_type(count as u32);
+        let arr_slot = self.builder.build_alloca(arr_ty, "forin.arr").unwrap();
+        for (i, key_ptr) in keys.iter().enumerate() {
+            let gep = unsafe {
+                self.builder
+                    .build_gep(
+                        ptr_ty,
+                        arr_slot,
+                        &[i64_ty.const_int(i as u64, false)],
+                        "forin.slot",
+                    )
+                    .unwrap()
+            };
+            self.builder.build_store(gep, *key_ptr).unwrap();
+        }
+
+        // Loop: index from 0 to count.
+        let index_slot = self.builder.build_alloca(i64_ty, "forin.index").unwrap();
+        self.builder
+            .build_store(index_slot, i64_ty.const_zero())
+            .unwrap();
+
+        let cond_bb = self.context.append_basic_block(fn_val, "forin.cond");
+        let body_bb = self.context.append_basic_block(fn_val, "forin.body");
+        let update_bb = self.context.append_basic_block(fn_val, "forin.update");
+        let end_bb = self.context.append_basic_block(fn_val, "forin.end");
+
+        self.builder.build_unconditional_branch(cond_bb).unwrap();
+
+        self.builder.position_at_end(cond_bb);
+        let index = self
+            .builder
+            .build_load(i64_ty, index_slot, "forin.idx")
+            .unwrap()
+            .into_int_value();
+        let has_next = self
+            .builder
+            .build_int_compare(
+                IntPredicate::ULT,
+                index,
+                i64_ty.const_int(count, false),
+                "forin.has_next",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(has_next, body_bb, end_bb)
+            .unwrap();
+
+        self.builder.position_at_end(body_bb);
+        self.push_scope();
+        let current_index = self
+            .builder
+            .build_load(i64_ty, index_slot, "forin.cur_idx")
+            .unwrap()
+            .into_int_value();
+        let key_gep = unsafe {
+            self.builder
+                .build_gep(ptr_ty, arr_slot, &[current_index], "forin.key_gep")
+                .unwrap()
+        };
+        let key_val = self.builder.build_load(ptr_ty, key_gep, name).unwrap();
+        let key_slot = self.builder.build_alloca(ptr_ty, name).unwrap();
+        self.builder.build_store(key_slot, key_val).unwrap();
+        self.store_var(name, key_slot, Type::Str);
+
+        self.loop_stack.push((update_bb, end_bb));
+        for stmt in body {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(stmt, fn_val)?;
+        }
+        self.loop_stack.pop();
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(update_bb).unwrap();
+        }
+
+        self.builder.position_at_end(update_bb);
+        let idx = self
+            .builder
+            .build_load(i64_ty, index_slot, "forin.update_idx")
+            .unwrap()
+            .into_int_value();
+        let next = self
+            .builder
+            .build_int_add(idx, i64_ty.const_int(1, false), "forin.next_idx")
             .unwrap();
         self.builder.build_store(index_slot, next).unwrap();
         self.builder.build_unconditional_branch(cond_bb).unwrap();

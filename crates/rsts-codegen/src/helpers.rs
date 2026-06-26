@@ -85,6 +85,10 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                     statements(block, names);
                 }
             }
+            Expr::In { key, object } => {
+                expression(key, names);
+                expression(object, names);
+            }
             Expr::StrLit(_)
             | Expr::IntLit(_)
             | Expr::FloatLit(_)
@@ -126,6 +130,10 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                 }
                 Stmt::ForOf { iterable, body, .. } => {
                     expression(iterable, names);
+                    statements(body, names);
+                }
+                Stmt::ForIn { object, body, .. } => {
+                    expression(object, names);
                     statements(body, names);
                 }
                 Stmt::Return(None) => {}

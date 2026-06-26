@@ -626,6 +626,15 @@ impl<'a> NodeSpanCollector<'a> {
                     self.statement(statement);
                 }
             }
+            Stmt::ForIn { name, object, body } => {
+                self.seek(|token| matches!(token, Token::For));
+                self.seek(|token| matches!(token, Token::Ident(value) if value == name));
+                self.record(AstNodeKind::Parameter, self.last_start()..self.last_end());
+                self.expression(object);
+                for statement in body {
+                    self.statement(statement);
+                }
+            }
             Stmt::Expr(expr) => {
                 self.expression(expr);
             }
@@ -857,6 +866,11 @@ impl<'a> NodeSpanCollector<'a> {
                     }
                 }
             }
+            Expr::In { key, object } => {
+                self.expression(key);
+                self.seek(|token| matches!(token, Token::In));
+                self.expression(object);
+            }
         }
         let range = start..self.last_end();
         self.record(AstNodeKind::Expression, range.clone());
@@ -959,6 +973,10 @@ impl<'a> NodeSpanCollector<'a> {
                     self.synthetic_statement(statement, range);
                 }
             }
+            Expr::In { key, object } => {
+                self.synthetic_expression(key, range);
+                self.synthetic_expression(object, range);
+            }
             Expr::StrLit(_)
             | Expr::IntLit(_)
             | Expr::FloatLit(_)
@@ -1031,6 +1049,16 @@ impl<'a> NodeSpanCollector<'a> {
                     range.start..range.start + name.len(),
                 );
                 self.synthetic_expression(iterable, range);
+                for statement in body {
+                    self.synthetic_statement(statement, range);
+                }
+            }
+            Stmt::ForIn { name, object, body } => {
+                self.record(
+                    AstNodeKind::Parameter,
+                    range.start..range.start + name.len(),
+                );
+                self.synthetic_expression(object, range);
                 for statement in body {
                     self.synthetic_statement(statement, range);
                 }
@@ -1972,6 +2000,11 @@ fn collect_statement(
             collect_expr(iterable, prototypes);
             collect_statements(body, prototypes);
         }
+        Stmt::ForIn { name, object, body } => {
+            push_prototype(prototypes, name, Type::Str, SymbolKind::Parameter);
+            collect_expr(object, prototypes);
+            collect_statements(body, prototypes);
+        }
         Stmt::Switch {
             expr,
             cases,
@@ -2099,6 +2132,10 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
             if let Some(block) = else_block {
                 collect_statements(block, prototypes);
             }
+        }
+        Expr::In { key, object } => {
+            collect_expr(key, prototypes);
+            collect_expr(object, prototypes);
         }
         Expr::StrLit(_)
         | Expr::IntLit(_)

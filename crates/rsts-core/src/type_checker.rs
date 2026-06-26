@@ -987,6 +987,39 @@ impl TypeChecker {
                 self.loop_depth -= 1;
                 self.pop_scope();
             }
+            Stmt::ForIn { name, object, body } => {
+                let obj_ty = self.check_expr(object);
+                let has_fields = match &obj_ty {
+                    ValueType::Known(Type::Named(n)) => self.interfaces.contains_key(n.as_str()),
+                    ValueType::Known(Type::Object(_)) => true,
+                    _ => false,
+                };
+                if !has_fields {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "for...in requires an object type, found `{}`",
+                            obj_ty.display()
+                        ),
+                        expression_subject(object),
+                    );
+                    return;
+                }
+                self.push_scope();
+                self.declare(
+                    name,
+                    Symbol {
+                        ty: ValueType::Known(Type::Str),
+                        mutable: false,
+                        kind: SymbolKind::Variable,
+                        used: false,
+                    },
+                );
+                self.loop_depth += 1;
+                self.check_block(body);
+                self.loop_depth -= 1;
+                self.pop_scope();
+            }
             Stmt::Expr(expr) => {
                 self.check_expr(expr);
             }
@@ -1719,6 +1752,21 @@ impl TypeChecker {
                 ValueType::Known(const_assertion_type(value))
             }
             Expr::Spread(inner) => self.check_expr(inner),
+            Expr::In { key, object } => {
+                let key_ty = self.check_expr(key);
+                self.check_expr(object);
+                if !matches!(key_ty, ValueType::Known(Type::Str) | ValueType::Unknown) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "left side of `in` must be a string, found `{}`",
+                            key_ty.display()
+                        ),
+                        expression_subject(key),
+                    );
+                }
+                ValueType::Known(Type::Bool)
+            }
         }
     }
 

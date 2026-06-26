@@ -66,7 +66,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Operadores bitwise `&`, `|`, `^`, `~`, `<<`, `>>` e `>>>`, incluindo atribuições compostas
 - [x] Operador condicional ternário `condition ? whenTrue : whenFalse`
 - [x] Operador `as` para type assertions (`value as Type`)
-- [ ] Operadores de narrowing `typeof` e `in`, compartilhados pelo compilador e LSP
+- [x] Operadores de narrowing `typeof` e `in`, compartilhados pelo compilador e LSP
 - [x] `typeof` type query operator para reuso de tipos (`type T = typeof expr`)
 - [x] Literais numéricos hexadecimais, binários, octais, notação científica e separadores `_`
 - [x] Conversões numéricas explícitas, com regras documentadas para truncamento, sinal, overflow e divisão por zero

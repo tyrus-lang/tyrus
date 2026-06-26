@@ -398,6 +398,12 @@ pub enum Expr {
         then_block: Vec<Stmt>,
         else_block: Option<Vec<Stmt>>,
     },
+
+    /// "key" in obj  — property existence / union narrowing
+    In {
+        key: Box<Expr>,
+        object: Box<Expr>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -493,6 +499,13 @@ pub enum Stmt {
         mutable: bool,
         name: String,
         iterable: Expr,
+        body: Vec<Stmt>,
+    },
+
+    /// for (const key in obj) { body }  — iterates over field names as strings
+    ForIn {
+        name: String,
+        object: Expr,
         body: Vec<Stmt>,
     },
 

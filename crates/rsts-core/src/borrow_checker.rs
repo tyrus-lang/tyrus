@@ -390,6 +390,10 @@ impl BorrowChecker {
                 self.collect_reference_origins(then_expr, origins);
                 self.collect_reference_origins(else_expr, origins);
             }
+            Expr::In { key, object } => {
+                self.collect_reference_origins(key, origins);
+                self.collect_reference_origins(object, origins);
+            }
             Expr::If { .. } | Expr::ArrowFn { .. } => {}
             Expr::IntLit(_)
             | Expr::FloatLit(_)
@@ -721,6 +725,16 @@ impl BorrowChecker {
                 self.check_expr_read(iterable);
                 self.push_scope();
                 self.declare(name, *mutable, Type::Infer);
+                for stmt in body {
+                    self.check_stmt(stmt);
+                }
+                self.pop_scope();
+            }
+
+            Stmt::ForIn { name, object, body } => {
+                self.check_expr_read(object);
+                self.push_scope();
+                self.declare(name, false, Type::Str);
                 for stmt in body {
                     self.check_stmt(stmt);
                 }
@@ -1191,6 +1205,11 @@ impl BorrowChecker {
                 self.check_expr_read(inner);
             }
 
+            Expr::In { key, object } => {
+                self.check_expr_read(key);
+                self.check_expr_read(object);
+            }
+
             // Literals and null are always fine
             Expr::StrLit(_)
             | Expr::IntLit(_)
@@ -1350,6 +1369,10 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
                     stmt_refs(block, names);
                 }
             }
+            Expr::In { key, object } => {
+                expr_refs(key, names);
+                expr_refs(object, names);
+            }
             Expr::StrLit(_)
             | Expr::IntLit(_)
             | Expr::FloatLit(_)
@@ -1391,6 +1414,10 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
                 }
                 Stmt::ForOf { iterable, body, .. } => {
                     expr_refs(iterable, names);
+                    stmt_refs(body, names);
+                }
+                Stmt::ForIn { object, body, .. } => {
+                    expr_refs(object, names);
                     stmt_refs(body, names);
                 }
                 Stmt::Return(None) | Stmt::Break | Stmt::Continue => {}

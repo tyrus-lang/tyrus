@@ -412,6 +412,13 @@ impl Renamer {
                 self.rename_stmts(body);
                 self.pop_scope();
             }
+            Stmt::ForIn { name, object, body } => {
+                self.rename_expr(object);
+                self.push_scope();
+                self.declare_local(name);
+                self.rename_stmts(body);
+                self.pop_scope();
+            }
             Stmt::Switch {
                 expr,
                 cases,
@@ -555,6 +562,10 @@ impl Renamer {
                     self.rename_stmts(block);
                     self.pop_scope();
                 }
+            }
+            Expr::In { key, object } => {
+                self.rename_expr(key);
+                self.rename_expr(object);
             }
             Expr::StrLit(_)
             | Expr::IntLit(_)

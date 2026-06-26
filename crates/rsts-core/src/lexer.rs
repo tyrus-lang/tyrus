@@ -87,6 +87,9 @@ pub enum Token {
     #[token("of")]
     Of,
 
+    #[token("in")]
+    In,
+
     #[token("break")]
     Break,
 

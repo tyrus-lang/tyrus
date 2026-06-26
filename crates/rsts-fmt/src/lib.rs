@@ -213,6 +213,10 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
             collect_expr_names(iterable, used);
             collect_stmt_list_names(body, used);
         }
+        Stmt::ForIn { object, body, .. } => {
+            collect_expr_names(object, used);
+            collect_stmt_list_names(body, used);
+        }
         Stmt::Switch {
             expr,
             cases,
@@ -380,6 +384,10 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
                     collect_expr_names(expr, used);
                 }
             }
+        }
+        Expr::In { key, object } => {
+            collect_expr_names(key, used);
+            collect_expr_names(object, used);
         }
         Expr::StrLit(_) | Expr::IntLit(_) | Expr::FloatLit(_) | Expr::BoolLit(_) | Expr::Null => {}
     }

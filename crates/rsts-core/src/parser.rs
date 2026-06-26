@@ -529,6 +529,13 @@ impl Parser {
                                 body,
                             });
                         }
+                        if matches!(self.peek(), Some(Token::In)) {
+                            self.advance();
+                            let object = self.parse_expr()?;
+                            self.expect(&Token::RParen)?;
+                            let body = self.parse_block()?;
+                            return Ok(Stmt::ForIn { name, object, body });
+                        }
                     }
                     self.pos = checkpoint;
                 }
@@ -956,6 +963,15 @@ impl Parser {
         let mut left = self.parse_addition()?;
 
         loop {
+            if matches!(self.peek(), Some(Token::In)) {
+                self.advance();
+                let right = self.parse_addition()?;
+                left = Expr::In {
+                    key: Box::new(left),
+                    object: Box::new(right),
+                };
+                continue;
+            }
             let op = match self.peek() {
                 Some(Token::Gt) => BinOp::Gt,
                 Some(Token::Lt) => BinOp::Lt,

@@ -701,6 +701,58 @@ impl<'ctx> Codegen<'ctx> {
             }
             Expr::ConstAssert(inner) => self.emit_expr(inner),
             Expr::Spread(inner) => self.emit_expr(inner),
+
+            Expr::In { key, object } => {
+                // Resolve field names from the object's compile-time type.
+                let obj_ty = self.expr_type_hint(object).map(|t| self.resolve_type(&t));
+                let field_names: Vec<String> = match &obj_ty {
+                    Some(Type::Named(n)) => self
+                        .interfaces
+                        .get(n.as_str())
+                        .map(|f| f.iter().map(|field| field.name.clone()).collect())
+                        .unwrap_or_default(),
+                    Some(Type::Object(fields)) => fields.iter().map(|f| f.name.clone()).collect(),
+                    _ => vec![],
+                };
+
+                let i1_ty = self.context.bool_type();
+                let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+                let key_val = self.emit_expr(key)?.into_pointer_value();
+                let strcmp = self.declare_libc_fn(
+                    "strcmp",
+                    &[ptr_ty.into(), ptr_ty.into()],
+                    Some(self.context.i32_type().into()),
+                );
+
+                // Result = OR of strcmp(key, fieldName) == 0 for each field.
+                let mut result = i1_ty.const_zero();
+                for field in &field_names {
+                    let field_ptr = self
+                        .builder
+                        .build_global_string_ptr(field, "in.field")
+                        .unwrap()
+                        .as_pointer_value();
+                    let cmp = self
+                        .builder
+                        .build_call(strcmp, &[key_val.into(), field_ptr.into()], "in.cmp")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap()
+                        .into_int_value();
+                    let is_eq = self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            cmp,
+                            self.context.i32_type().const_zero(),
+                            "in.eq",
+                        )
+                        .unwrap();
+                    result = self.builder.build_or(result, is_eq, "in.acc").unwrap();
+                }
+                Ok(result.into())
+            }
         }
     }
 
@@ -2417,6 +2469,7 @@ impl<'ctx> Codegen<'ctx> {
             Expr::TypeAssert { ty, .. } => Some(ty.clone()),
             Expr::ConstAssert(inner) => self.expr_type_hint(inner),
             Expr::Spread(inner) => self.expr_type_hint(inner),
+            Expr::In { .. } => Some(Type::Bool),
         }
     }
 
