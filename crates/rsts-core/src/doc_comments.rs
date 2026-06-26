@@ -127,6 +127,12 @@ pub fn doc_comment_before_decl<'a>(
 pub fn declaration_doc_anchor(source: &str, ident_start: usize) -> usize {
     const KEYWORDS: &[&str] = &["export", "const", "let", "interface", "type", "function"];
     let mut anchor = ident_start.min(source.len());
+    // Clamp to the nearest char boundary so LSP cursor positions inside
+    // multi-byte UTF-8 characters (e.g. box-drawing glyphs like '─') do not
+    // cause a panic when the anchor is later used as a slice endpoint.
+    while anchor > 0 && !source.is_char_boundary(anchor) {
+        anchor -= 1;
+    }
     loop {
         while anchor > 0 && source.as_bytes()[anchor - 1].is_ascii_whitespace() {
             anchor -= 1;
@@ -136,7 +142,13 @@ pub fn declaration_doc_anchor(source: &str, ident_start: usize) -> usize {
             if anchor < keyword.len() {
                 continue;
             }
-            let candidate = &source[anchor - keyword.len()..anchor];
+            // Use `get` instead of direct indexing: `anchor - keyword.len()` may
+            // land inside a multi-byte character when source contains non-ASCII
+            // text (doc comments, string literals, …).  `get` returns `None`
+            // in that case and we simply skip this keyword.
+            let Some(candidate) = source.get(anchor - keyword.len()..anchor) else {
+                continue;
+            };
             if candidate != *keyword {
                 continue;
             }

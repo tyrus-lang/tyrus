@@ -54,6 +54,10 @@ pub struct BorrowChecker {
     errors: Vec<String>,
     warnings: Vec<String>,
     external_names: HashSet<String>,
+    /// True while checking the callback argument of a known-synchronous array method.
+    /// Closures in this position borrow their captures by reference (stack env) rather
+    /// than moving them, so non-Copy captures must not be invalidated in the outer scope.
+    in_non_escaping_callback: bool,
 }
 
 impl Default for BorrowChecker {
@@ -69,6 +73,7 @@ impl BorrowChecker {
             errors: vec![],
             warnings: vec![],
             external_names: HashSet::new(),
+            in_non_escaping_callback: false,
         }
     }
 
@@ -982,14 +987,38 @@ impl BorrowChecker {
                 }
             }
 
-            Expr::MethodCall { object, args, .. }
-            | Expr::OptionalMethodCall { object, args, .. } => {
+            Expr::MethodCall {
+                object,
+                method,
+                args,
+                ..
+            }
+            | Expr::OptionalMethodCall {
+                object,
+                method,
+                args,
+                ..
+            } => {
                 // Built-in namespaces are resolved by codegen and are not
                 // variables in the user's lexical scope.
                 if !matches!(object.as_ref(), Expr::Ident(name) if name == "console") {
                     self.check_expr_read(object);
                 }
-                for arg in args {
+                // For synchronous array methods the callback argument is non-escaping:
+                // the closure borrows its captures by stack pointer and never outlives
+                // the call, so non-Copy captures must not be moved in the outer scope.
+                let sync_callback = is_sync_array_method(method) && !args.is_empty();
+                let prev_flag = self.in_non_escaping_callback;
+                if sync_callback {
+                    self.in_non_escaping_callback = true;
+                }
+                if let Some(first) = args.first() {
+                    self.check_expr_read(first);
+                }
+                if sync_callback {
+                    self.in_non_escaping_callback = prev_flag;
+                }
+                for arg in args.iter().skip(1) {
                     self.check_expr_read(arg);
                 }
             }
@@ -1034,7 +1063,47 @@ impl BorrowChecker {
             }
 
             Expr::ArrowFn { params, body, .. } => {
+                // Determine escape status from the flag set by the call site.
+                // Reset immediately so that nested closures default to escaping.
+                let is_escaping = !self.in_non_escaping_callback;
+                self.in_non_escaping_callback = false;
+
+                // Collect captures that resolve to variables in the outer scope.
+                let capture_names = closure_capture_names(params, body);
+                let captures: Vec<(String, Type)> = capture_names
+                    .iter()
+                    .filter_map(|name| self.lookup(name).map(|v| (name.clone(), v.ty.clone())))
+                    .collect();
+
+                // Validate capture states before entering the closure scope.
+                if is_escaping {
+                    for (name, ty) in &captures {
+                        if let Some(v) = self.lookup(name) {
+                            if !v.owns {
+                                self.error(format!(
+                                    "error: use of moved value: `{name}` (captured by closure)"
+                                ));
+                            } else if v.borrow == BorrowState::Mutable && !ty.is_copy() {
+                                self.error(format!(
+                                    "error: cannot move `{name}` into closure while it is mutably borrowed"
+                                ));
+                            }
+                        }
+                    }
+                }
+
                 self.push_scope();
+
+                // For escaping closures, re-declare non-Copy captures as owned locals in the
+                // closure scope so the body can use them freely after the move.
+                if is_escaping {
+                    for (name, ty) in &captures {
+                        if !ty.is_copy() {
+                            self.declare(name, false, ty.clone());
+                        }
+                    }
+                }
+
                 for p in params {
                     match &p.pattern {
                         ParamPattern::Name(name) => {
@@ -1071,6 +1140,18 @@ impl BorrowChecker {
                     self.check_stmt(stmt);
                 }
                 self.pop_scope();
+
+                // After the body is checked, invalidate non-Copy captures in the outer
+                // scope — they were moved into the closure's heap-allocated environment.
+                if is_escaping {
+                    for (name, ty) in &captures {
+                        if !ty.is_copy() {
+                            if let Some(v) = self.lookup_mut(name) {
+                                v.owns = false;
+                            }
+                        }
+                    }
+                }
             }
             Expr::TypeAssert { value, .. } => {
                 self.check_expr_read(value);
@@ -1121,4 +1202,231 @@ fn transparent_borrow_type(ty: &Type) -> &Type {
         Type::Readonly(inner) => transparent_borrow_type(inner),
         other => other,
     }
+}
+
+/// Returns true for array methods whose callbacks are consumed synchronously and
+/// never outlive the call — the closure environment can be stack-allocated and
+/// captures are borrowed rather than moved.
+fn is_sync_array_method(method: &str) -> bool {
+    matches!(
+        method,
+        "map"
+            | "filter"
+            | "some"
+            | "every"
+            | "find"
+            | "findLast"
+            | "findIndex"
+            | "findLastIndex"
+            | "forEach"
+            | "reduce"
+            | "reduceRight"
+            | "sort"
+            | "toSorted"
+            | "flat"
+            | "flatMap"
+    )
+}
+
+/// Collects the names of variables that a closure body captures from its
+/// enclosing scope: all identifiers referenced in `body` minus the closure's
+/// own parameters and locally declared variables.
+///
+/// Mirrors the equivalent analysis in `rsts-codegen::helpers::closure_captures`
+/// but lives in `rsts-core` so the borrow checker can use it without depending
+/// on the codegen crate.
+fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
+    fn expr_refs(expr: &Expr, names: &mut HashSet<String>) {
+        match expr {
+            Expr::Ident(name) | Expr::Borrow { name, .. } => {
+                names.insert(name.clone());
+            }
+            Expr::FnCall { callee, args, .. } => {
+                names.insert(callee.clone());
+                for arg in args {
+                    expr_refs(arg, names);
+                }
+            }
+            Expr::ObjectLit(fields) => {
+                for (_, value) in fields {
+                    expr_refs(value, names);
+                }
+            }
+            Expr::ObjectUpdate { base, fields } => {
+                expr_refs(base, names);
+                for (_, value) in fields {
+                    expr_refs(value, names);
+                }
+            }
+            Expr::ArrayLit(values) => {
+                for value in values {
+                    expr_refs(value, names);
+                }
+            }
+            Expr::FieldAccess { object, .. } => expr_refs(object, names),
+            Expr::IndexAccess { object, index } => {
+                expr_refs(object, names);
+                expr_refs(index, names);
+            }
+            Expr::BinOp { left, right, .. } => {
+                expr_refs(left, names);
+                expr_refs(right, names);
+            }
+            Expr::Not(v)
+            | Expr::Neg(v)
+            | Expr::BitNot(v)
+            | Expr::Typeof(v)
+            | Expr::Unwrap(v)
+            | Expr::Spread(v) => expr_refs(v, names),
+            Expr::TypeAssert { value, .. } | Expr::ConstAssert(value) => expr_refs(value, names),
+            Expr::PrefixIncr(v)
+            | Expr::PrefixDecr(v)
+            | Expr::PostfixIncr(v)
+            | Expr::PostfixDecr(v) => expr_refs(v, names),
+            Expr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                expr_refs(cond, names);
+                expr_refs(then_expr, names);
+                expr_refs(else_expr, names);
+            }
+            Expr::TemplateLit(parts) => {
+                for part in parts {
+                    if let TemplatePart::Expr(e) = part {
+                        expr_refs(e, names);
+                    }
+                }
+            }
+            Expr::MethodCall { object, args, .. }
+            | Expr::OptionalMethodCall { object, args, .. } => {
+                expr_refs(object, names);
+                for arg in args {
+                    expr_refs(arg, names);
+                }
+            }
+            // Nested closures form their own capture boundary — they are opaque here.
+            Expr::ArrowFn { .. } => {}
+            Expr::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                expr_refs(cond, names);
+                stmt_refs(then_block, names);
+                if let Some(block) = else_block {
+                    stmt_refs(block, names);
+                }
+            }
+            Expr::StrLit(_)
+            | Expr::IntLit(_)
+            | Expr::FloatLit(_)
+            | Expr::BoolLit(_)
+            | Expr::Null => {}
+        }
+    }
+
+    fn stmt_refs(body: &[Stmt], names: &mut HashSet<String>) {
+        for stmt in body {
+            match stmt {
+                Stmt::VarDecl { value, .. }
+                | Stmt::Assign { value, .. }
+                | Stmt::Return(Some(value))
+                | Stmt::Expr(value) => expr_refs(value, names),
+                Stmt::IndexAssign { name, index, value } => {
+                    names.insert(name.clone());
+                    expr_refs(index, names);
+                    expr_refs(value, names);
+                }
+                Stmt::While { cond, body } => {
+                    expr_refs(cond, names);
+                    stmt_refs(body, names);
+                }
+                Stmt::DoWhile { body, cond } => {
+                    stmt_refs(body, names);
+                    expr_refs(cond, names);
+                }
+                Stmt::For {
+                    init,
+                    cond,
+                    update,
+                    body,
+                } => {
+                    stmt_refs(std::slice::from_ref(init), names);
+                    expr_refs(cond, names);
+                    stmt_refs(std::slice::from_ref(update), names);
+                    stmt_refs(body, names);
+                }
+                Stmt::ForOf { iterable, body, .. } => {
+                    expr_refs(iterable, names);
+                    stmt_refs(body, names);
+                }
+                Stmt::Return(None) | Stmt::Break | Stmt::Continue => {}
+                Stmt::ArrayDestructure {
+                    bindings, value, ..
+                }
+                | Stmt::ObjectDestructure {
+                    bindings, value, ..
+                } => {
+                    for b in bindings {
+                        names.insert(b.name.clone());
+                    }
+                    expr_refs(value, names);
+                }
+                Stmt::Switch {
+                    expr,
+                    cases,
+                    default,
+                } => {
+                    expr_refs(expr, names);
+                    for case in cases {
+                        expr_refs(&case.value, names);
+                        stmt_refs(&case.body, names);
+                    }
+                    if let Some(body) = default {
+                        stmt_refs(body, names);
+                    }
+                }
+                Stmt::Match {
+                    expr,
+                    arms,
+                    default,
+                } => {
+                    expr_refs(expr, names);
+                    for arm in arms {
+                        stmt_refs(&arm.body, names);
+                        if let Some(guard) = &arm.guard {
+                            expr_refs(guard, names);
+                        }
+                    }
+                    if let Some(body) = default {
+                        stmt_refs(body, names);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut refs = HashSet::new();
+    stmt_refs(body, &mut refs);
+    for p in params {
+        for name in p.pattern.binding_names() {
+            refs.remove(name);
+        }
+    }
+    for stmt in body {
+        match stmt {
+            Stmt::VarDecl { name, .. } => {
+                refs.remove(name);
+            }
+            Stmt::ArrayDestructure { bindings, .. } | Stmt::ObjectDestructure { bindings, .. } => {
+                for b in bindings {
+                    refs.remove(&b.name);
+                }
+            }
+            _ => {}
+        }
+    }
+    refs
 }

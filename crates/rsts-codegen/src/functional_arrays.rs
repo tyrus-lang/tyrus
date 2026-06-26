@@ -211,7 +211,25 @@ impl<'ctx> Codegen<'ctx> {
             params: params.clone(),
             ret: Box::new(return_type.clone()),
         };
-        let closure = self.emit_expr_as(callback, &callback_type)?;
+        // Arrow functions passed directly as synchronous callbacks are non-escaping:
+        // their environment is stack-allocated (no malloc) and captures are borrowed
+        // by pointer rather than moved.  Stored function values are emitted as-is.
+        let closure = match callback {
+            Expr::ArrowFn {
+                params: fn_params,
+                ret_type,
+                body,
+                ..
+            } => self.emit_contextual_arrow_fn(
+                fn_params,
+                ret_type,
+                body,
+                &params,
+                return_type,
+                false,
+            )?,
+            _ => self.emit_expr_as(callback, &callback_type)?,
+        };
         Ok((closure, params))
     }
 
@@ -406,7 +424,7 @@ impl<'ctx> Codegen<'ctx> {
                 .ok_or("internal: map callback returned void")?;
             this.push_array_value(output, output_element, mapped)
         })?;
-        self.release_synchronous_closure(callback, matches!(args[0], Expr::ArrowFn { .. }))?;
+        self.release_synchronous_closure(callback, false)?;
         self.builder
             .build_load(output_type, output, "map_result")
             .map_err(|error| error.to_string())
@@ -449,7 +467,7 @@ impl<'ctx> Codegen<'ctx> {
             this.builder.position_at_end(resume);
             Ok(())
         })?;
-        self.release_synchronous_closure(callback, matches!(args[0], Expr::ArrowFn { .. }))?;
+        self.release_synchronous_closure(callback, false)?;
         self.builder
             .build_load(output_type, output, "filter_result")
             .map_err(|error| error.to_string())
@@ -473,7 +491,7 @@ impl<'ctx> Codegen<'ctx> {
             this.emit_closure_call(callback, &callback_params, &Type::Void, &arguments)?;
             Ok(())
         })?;
-        self.release_synchronous_closure(callback, matches!(args[0], Expr::ArrowFn { .. }))?;
+        self.release_synchronous_closure(callback, false)?;
         Ok(self.context.i32_type().const_zero().into())
     }
 
@@ -547,7 +565,7 @@ impl<'ctx> Codegen<'ctx> {
         })?;
         self.builder.build_unconditional_branch(done).unwrap();
         self.builder.position_at_end(done);
-        self.release_synchronous_closure(callback, matches!(args[0], Expr::ArrowFn { .. }))?;
+        self.release_synchronous_closure(callback, false)?;
         self.builder
             .build_load(self.context.bool_type(), result, "predicate_result")
             .map_err(|error| error.to_string())
@@ -668,7 +686,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_store(index_slot, next).unwrap();
         self.builder.build_unconditional_branch(condition).unwrap();
         self.builder.position_at_end(done);
-        self.release_synchronous_closure(callback, matches!(args[0], Expr::ArrowFn { .. }))?;
+        self.release_synchronous_closure(callback, false)?;
         self.builder
             .build_load(result_type, result, "find_result")
             .map_err(|error| error.to_string())
@@ -822,7 +840,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_store(index_slot, next_index).unwrap();
         self.builder.build_unconditional_branch(condition).unwrap();
         self.builder.position_at_end(done);
-        self.release_synchronous_closure(callback, matches!(args[0], Expr::ArrowFn { .. }))?;
+        self.release_synchronous_closure(callback, false)?;
         self.builder
             .build_load(
                 self.llvm_type(&accumulator_type),
@@ -1047,10 +1065,7 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(done);
         if let Some((closure, _)) = callback {
-            self.release_synchronous_closure(
-                closure,
-                matches!(args.first(), Some(Expr::ArrowFn { .. })),
-            )?;
+            self.release_synchronous_closure(closure, false)?;
         }
         self.builder
             .build_load(view.llvm_array_type, target, "sort_result")
@@ -1193,7 +1208,7 @@ impl<'ctx> Codegen<'ctx> {
                 .ok_or("internal: flatMap callback returned void")?;
             this.emit_flattened_value(output, output_element, &callback_return, mapped, 1)
         })?;
-        self.release_synchronous_closure(callback, matches!(args[0], Expr::ArrowFn { .. }))?;
+        self.release_synchronous_closure(callback, false)?;
         self.builder
             .build_load(output_type, output, "flat_map_result")
             .map_err(|error| error.to_string())

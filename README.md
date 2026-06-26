@@ -218,6 +218,32 @@ time:
 - The borrow checker validates function arguments, assignments, return values,
   and closure captures
 
+##### Closure capture semantics
+
+Closures use TypeScript arrow-function syntax with no explicit capture annotations.
+The compiler infers the correct capture strategy from the usage context:
+
+| Context | Strategy | Outer binding after |
+|---------|----------|---------------------|
+| Stored in a variable, returned from a function (**escaping**) | Non-Copy captures are **moved** into a heap-allocated environment (`malloc`) | Invalidated — use-after-capture is a compile error |
+| Direct argument to a synchronous array method — `map`, `filter`, `forEach`, `reduce`, … (**non-escaping**) | All captures are **borrowed** via a stack-allocated environment (no `malloc`) | Remains valid — capture does not transfer ownership |
+| Copy types (`i32`, `f64`, `bool`, …) in either context | Copied by value into the environment | Always valid |
+
+```typescript
+const label: string = "hello";
+
+// Escaping: label is moved into the closure's heap environment.
+const f: () => void = (): void => { console.log(label); };
+// console.log(label);  // compile error: use of moved value: `label`
+
+const prefix: string = "item";
+const numbers: i32[] = [1, 2, 3];
+
+// Non-escaping: prefix is borrowed by stack pointer — not moved.
+numbers.forEach((n: i32): void => { console.log(prefix); });
+console.log(prefix);  // OK: prefix was borrowed, not moved
+```
+
 **Output:** Either the AST passes (program is safe to compile) or the borrow
 checker emits diagnostics with stable error codes.
 
@@ -241,6 +267,10 @@ bindings for LLVM. The codegen:
   unwraps, overflow checks in debug mode, division-by-zero guards)
 - Monomorphizes generic functions — one LLVM function per concrete type
   combination
+- Emits closures as typed `{ fn_ptr, env_ptr }` structs with two environment
+  strategies: **heap-allocated** (`malloc`) for escaping closures and
+  **stack-allocated** (`alloca`) for non-escaping callbacks, eliminating heap
+  pressure for the common `array.map/filter/forEach` pattern
 - Calls the native runtime (`rsts-runtime`) for console I/O, HTTP, and file
   operations
 

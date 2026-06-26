@@ -693,7 +693,7 @@ impl<'ctx> Codegen<'ctx> {
                 ret_type,
                 body,
                 ..
-            } => self.emit_arrow_fn(params, ret_type, body),
+            } => self.emit_arrow_fn(params, ret_type, body, true),
             Expr::TypeAssert { value, ty } => {
                 let source = self.expr_type_hint(value);
                 let val = self.emit_expr(value)?;
@@ -860,6 +860,7 @@ impl<'ctx> Codegen<'ctx> {
                 body,
                 expected_params,
                 expected_return,
+                true,
             ),
             (
                 Expr::MethodCall {
@@ -1203,6 +1204,7 @@ impl<'ctx> Codegen<'ctx> {
         params: &[Param],
         ret_type: &Type,
         body: &[Stmt],
+        is_escaping: bool,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         if params
             .iter()
@@ -1232,24 +1234,39 @@ impl<'ctx> Codegen<'ctx> {
             .into_iter()
             .filter_map(|name| self.load_var(&name).map(|(slot, ty)| (name, slot, ty)))
             .collect::<Vec<_>>();
-        let environment_type = self.context.struct_type(
-            &captures
-                .iter()
-                .map(|(_, _, ty)| self.llvm_type(ty))
-                .collect::<Vec<_>>(),
-            false,
-        );
+
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let environment = if captures.is_empty() {
-            pointer.const_null()
-        } else {
-            let size = environment_type.size_of().unwrap();
+
+        // Build the closure environment. Two strategies depending on escape status:
+        //
+        // Escaping (stored in a variable, returned, etc.):
+        //   - Heap-allocated struct whose fields hold copies of each captured value.
+        //   - Caller is responsible for freeing the environment when the closure is
+        //     dropped.  Non-Copy captures are moved; the outer binding is invalidated
+        //     by the borrow checker.
+        //
+        // Non-escaping (direct argument to a synchronous array method):
+        //   - Stack-allocated struct whose fields hold *pointers* to the outer slots.
+        //   - No malloc/free; the environment is automatically reclaimed with the
+        //     stack frame.  Captures are borrowed by reference and the outer binding
+        //     remains valid after the call returns.
+        let (environment_type, environment) = if captures.is_empty() {
+            (self.context.struct_type(&[], false), pointer.const_null())
+        } else if is_escaping {
+            let env_ty = self.context.struct_type(
+                &captures
+                    .iter()
+                    .map(|(_, _, ty)| self.llvm_type(ty))
+                    .collect::<Vec<_>>(),
+                false,
+            );
+            let size = env_ty.size_of().unwrap();
             let malloc = self.declare_libc_fn(
                 "malloc",
                 &[self.context.i64_type().into()],
                 Some(pointer.into()),
             );
-            let environment = self
+            let env = self
                 .builder
                 .build_call(malloc, &[size.into()], "closure_environment")
                 .unwrap()
@@ -1260,7 +1277,7 @@ impl<'ctx> Codegen<'ctx> {
             for (index, (_, slot, ty)) in captures.iter().enumerate() {
                 let field = self
                     .builder
-                    .build_struct_gep(environment_type, environment, index as u32, "capture")
+                    .build_struct_gep(env_ty, env, index as u32, "capture")
                     .unwrap();
                 let value = self
                     .builder
@@ -1268,8 +1285,28 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.builder.build_store(field, value).unwrap();
             }
-            environment
+            (env_ty, env)
+        } else {
+            // Non-escaping: one opaque pointer field per capture, pointing at the
+            // outer alloca slot.  All fields have the same LLVM type (ptr) so the
+            // struct layout is uniform regardless of the captured value types.
+            let ptr_fields: Vec<inkwell::types::BasicTypeEnum<'ctx>> =
+                captures.iter().map(|_| pointer.into()).collect();
+            let env_ty = self.context.struct_type(&ptr_fields, false);
+            let env = self
+                .builder
+                .build_alloca(env_ty, "closure_env_stack")
+                .unwrap();
+            for (index, (_, slot, _)) in captures.iter().enumerate() {
+                let field = self
+                    .builder
+                    .build_struct_gep(env_ty, env, index as u32, "capture_ptr")
+                    .unwrap();
+                self.builder.build_store(field, *slot).unwrap();
+            }
+            (env_ty, env)
         };
+
         let fn_type = self.llvm_closure_fn_type(&param_types, ret_type);
         let fn_val = self.module.add_function(&symbol, fn_type, None);
         let entry = self.context.append_basic_block(fn_val, "entry");
@@ -1280,19 +1317,41 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(entry);
 
         let result: Result<(), String> = (|| {
-            let environment = fn_val.get_nth_param(0).unwrap().into_pointer_value();
-            for (index, (name, _, ty)) in captures.iter().enumerate() {
-                let field = self
-                    .builder
-                    .build_struct_gep(environment_type, environment, index as u32, name)
-                    .unwrap();
-                let slot = self.builder.build_alloca(self.llvm_type(ty), name).unwrap();
-                let value = self
-                    .builder
-                    .build_load(self.llvm_type(ty), field, name)
-                    .unwrap();
-                self.builder.build_store(slot, value).unwrap();
-                self.store_var(name, slot, ty.clone());
+            let env_param = fn_val.get_nth_param(0).unwrap().into_pointer_value();
+            if is_escaping {
+                // Escaping path: load each captured value from the env struct, copy
+                // it into a fresh alloca so the closure body can mutate it locally
+                // without aliasing the (already-freed, from the outer perspective)
+                // original slot.
+                for (index, (name, _, ty)) in captures.iter().enumerate() {
+                    let field = self
+                        .builder
+                        .build_struct_gep(environment_type, env_param, index as u32, name)
+                        .unwrap();
+                    let slot = self.builder.build_alloca(self.llvm_type(ty), name).unwrap();
+                    let value = self
+                        .builder
+                        .build_load(self.llvm_type(ty), field, name)
+                        .unwrap();
+                    self.builder.build_store(slot, value).unwrap();
+                    self.store_var(name, slot, ty.clone());
+                }
+            } else {
+                // Non-escaping path: each env field is a pointer to the outer alloca.
+                // Load the pointer and use it directly as the variable slot — reads
+                // and writes go straight to the outer stack frame.
+                for (index, (name, _, ty)) in captures.iter().enumerate() {
+                    let field = self
+                        .builder
+                        .build_struct_gep(environment_type, env_param, index as u32, name)
+                        .unwrap();
+                    let outer_slot = self
+                        .builder
+                        .build_load(pointer, field, name)
+                        .unwrap()
+                        .into_pointer_value();
+                    self.store_var(name, outer_slot, ty.clone());
+                }
             }
             for (index, param) in params.iter().enumerate() {
                 let storage_type = if param.optional && param.default_value.is_none() && !param.rest
@@ -1464,7 +1523,7 @@ impl<'ctx> Codegen<'ctx> {
             .into_struct_value();
         closure = self
             .builder
-            .build_insert_value(closure, environment, 1, "closure_environment")
+            .build_insert_value(closure, environment, 1, "closure.env")
             .unwrap()
             .into_struct_value();
         Ok(closure.into())
@@ -1477,6 +1536,7 @@ impl<'ctx> Codegen<'ctx> {
         body: &[Stmt],
         expected_params: &[Type],
         expected_return: &Type,
+        is_escaping: bool,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let params = params
             .iter()
@@ -1508,7 +1568,7 @@ impl<'ctx> Codegen<'ctx> {
                 "error: cannot infer callback return type during code generation".to_string(),
             );
         }
-        self.emit_arrow_fn(&params, &return_type, body)
+        self.emit_arrow_fn(&params, &return_type, body, is_escaping)
     }
 
     pub(super) fn emit_closure_call(

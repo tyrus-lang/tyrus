@@ -273,3 +273,135 @@ fn rejects_move_after_switch_branch_move() {
         "expected switch branch move error, got {errors:?}"
     );
 }
+
+// ── Closure capture tests ─────────────────────────────────────────────────────
+
+#[test]
+fn rejects_use_of_non_copy_after_escaping_closure_capture() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                const label: string = "hello";
+                const f: () => void = (): void => {
+                    console.log(label);
+                };
+                console.log(label);
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("use of moved value: `label`")),
+        "expected move error for non-Copy capture, got {errors:?}"
+    );
+}
+
+#[test]
+fn accepts_copy_type_after_escaping_closure_capture() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                const count: i32 = 42;
+                const f: () => i32 = (): i32 => {
+                    return count;
+                };
+                const again: i32 = count;
+            };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn accepts_non_copy_capture_in_sync_array_callback() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                const prefix: string = "item";
+                const numbers: i32[] = [1, 2, 3];
+                numbers.forEach((n: i32): void => {
+                    console.log(prefix);
+                });
+                console.log(prefix);
+            };
+        "#,
+    );
+    assert!(
+        errors.is_empty(),
+        "sync callback must not move non-Copy captures: {errors:?}"
+    );
+}
+
+#[test]
+fn accepts_non_copy_capture_in_map_callback() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                const suffix: string = "px";
+                const values: i32[] = [1, 2, 3];
+                const result: string[] = values.map((n: i32): string => {
+                    return suffix;
+                });
+                console.log(suffix);
+            };
+        "#,
+    );
+    assert!(
+        errors.is_empty(),
+        "map callback must not move non-Copy captures: {errors:?}"
+    );
+}
+
+#[test]
+fn rejects_capture_of_already_moved_value_in_closure() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                const name: string = "Ada";
+                const moved: string = name;
+                const f: () => void = (): void => {
+                    console.log(name);
+                };
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("use of moved value: `name`")),
+        "expected error capturing already-moved value, got {errors:?}"
+    );
+}
+
+#[test]
+fn allows_copy_type_capture_across_multiple_closures() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                const x: i32 = 10;
+                const add: (i32) => i32 = (n: i32): i32 => n + x;
+                const mul: (i32) => i32 = (n: i32): i32 => n * x;
+            };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn closure_body_can_use_captured_non_copy_value() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                const greeting: string = "hello";
+                const f: () => void = (): void => {
+                    console.log(greeting);
+                };
+            };
+        "#,
+    );
+    assert!(
+        errors.is_empty(),
+        "closure body should access captured value without errors: {errors:?}"
+    );
+}

@@ -720,10 +720,14 @@ fn emits_contextual_synchronous_functional_array_methods() {
         "array.flat.condition",
         "array.flatMap.condition",
         "array.forEach.condition",
-        "call void @free",
     ] {
         assert!(ir.contains(marker), "missing LLVM marker `{marker}`");
     }
+    // Synchronous callbacks use stack-allocated environments — no free is needed.
+    assert!(
+        !ir.contains("closure_environment"),
+        "synchronous callbacks must not use heap-allocated closure environments"
+    );
     std::fs::remove_file(ir_path).unwrap();
 }
 
@@ -809,6 +813,73 @@ fn preserves_the_environment_of_a_stored_callback() {
     assert!(
         !ir.contains("call void @free"),
         "a synchronous method must not release an environment owned by a stored closure"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn non_escaping_callback_uses_stack_environment_without_malloc() {
+    // The closure captures `factor` (i32, Copy) from the outer scope.
+    // Because it is passed directly to a synchronous `map` call it is
+    // non-escaping: the environment must be stack-allocated (`closure_env_stack`)
+    // and must not use the heap label (`closure_environment`).
+    let source = r#"
+        const main = (): void => {
+            const factor: i32 = 2;
+            const numbers: i32[] = [1, 2, 3];
+            const doubled: i32[] = numbers.map((n: i32): i32 => {
+                return n * factor;
+            });
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+    let output = std::env::temp_dir().join(format!("rsts-non-escaping-{}", std::process::id()));
+    compile(&program, "non_escaping", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        !ir.contains("closure_environment"),
+        "non-escaping callback must not use the heap closure environment label"
+    );
+    assert!(
+        ir.contains("closure_env_stack"),
+        "non-escaping callback must use a stack-allocated environment"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn escaping_closure_heap_allocates_non_copy_capture() {
+    let source = r#"
+        const main = (): void => {
+            const label: string = "hello";
+            const f: () => void = (): void => {
+                console.log(label);
+            };
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-escaping-capture-{}", std::process::id()));
+    compile(
+        &program,
+        "escaping_capture",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call ptr @malloc"),
+        "escaping closure must heap-allocate its environment"
+    );
+    assert!(
+        ir.contains("closure_environment"),
+        "escaping closure must label its heap environment"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
