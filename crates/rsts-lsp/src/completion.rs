@@ -21,6 +21,47 @@ pub(super) fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
     }
 }
 
+/// Scan tokens for `enum <name> [: repr] { Member[ = value], ... }` and return
+/// the member names. Works on source that does not fully parse (e.g. while the
+/// user is mid-typing `EnumName.`), unlike symbol-based resolution.
+fn enum_member_names(source: &str, name: &str) -> Option<Vec<String>> {
+    let tokens: Vec<Token> = Token::lexer(source)
+        .filter_map(|token| token.ok())
+        .collect();
+    let mut index = 0;
+    while index < tokens.len() {
+        let is_enum_header = matches!(&tokens[index], Token::Enum)
+            && matches!(tokens.get(index + 1), Some(Token::Ident(n)) if n == name);
+        if !is_enum_header {
+            index += 1;
+            continue;
+        }
+        // Advance to the opening brace, skipping an optional `: repr`.
+        let mut cursor = index + 2;
+        while cursor < tokens.len() && !matches!(tokens[cursor], Token::LBrace) {
+            cursor += 1;
+        }
+        cursor += 1; // past `{`
+        let mut members = Vec::new();
+        let mut expect_name = true;
+        while cursor < tokens.len() && !matches!(tokens[cursor], Token::RBrace) {
+            match &tokens[cursor] {
+                // A member name appears at the start of each entry; everything
+                // until the next comma (an `= value`) is skipped.
+                Token::Ident(member) if expect_name => {
+                    members.push(member.clone());
+                    expect_name = false;
+                }
+                Token::Comma => expect_name = true,
+                _ => {}
+            }
+            cursor += 1;
+        }
+        return Some(members);
+    }
+    None
+}
+
 pub(super) fn member_completion_receiver(source: &str, offset: usize) -> Option<String> {
     let prefix = source.get(..offset)?.trim_end();
     let receiver = prefix
@@ -42,27 +83,21 @@ pub(super) fn member_completion_items(
     analysis: &DocumentAnalysis,
 ) -> Option<Vec<CompletionItem>> {
     let receiver = member_completion_receiver(source, offset)?;
-    // `EnumName.` completes with the enum's members.
-    if analysis
-        .symbols
-        .iter()
-        .any(|symbol| symbol.name == receiver && symbol.kind == SymbolKind::Enum)
-    {
-        let members = analysis
-            .symbols
-            .iter()
-            .filter(|symbol| {
-                symbol.kind == SymbolKind::EnumMember
-                    && symbol.semantic_type == Some(Type::Named(receiver.clone()))
-            })
-            .map(|symbol| CompletionItem {
-                label: symbol.name.clone(),
-                kind: Some(CompletionItemKind::ENUM_MEMBER),
-                detail: Some(symbol.ty.clone()),
-                ..CompletionItem::default()
-            })
-            .collect();
-        return Some(members);
+    // `EnumName.` completes with the enum's members. Resolve the members from a
+    // token scan rather than the analyzed symbols: while the user is typing
+    // `EnumName.` the source does not parse, so no symbols are produced.
+    if let Some(members) = enum_member_names(source, &receiver) {
+        return Some(
+            members
+                .into_iter()
+                .map(|member| CompletionItem {
+                    detail: Some(format!("({receiver}) {member}")),
+                    label: member,
+                    kind: Some(CompletionItemKind::ENUM_MEMBER),
+                    ..CompletionItem::default()
+                })
+                .collect(),
+        );
     }
     let receiver_type = analysis
         .symbols
@@ -567,4 +602,55 @@ pub(super) fn apply_function_snippet(item: &mut CompletionItem, name: &str, para
         .join(", ");
     item.insert_text = Some(format!("{name}({arguments})"));
     item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsts_core::analysis::analyze;
+
+    #[test]
+    fn scans_enum_member_names_from_incomplete_source() {
+        let source = "enum Status { Success, Error, Pending }\nconst s: Status = Status.\n";
+        let members = enum_member_names(source, "Status").unwrap();
+        assert_eq!(members, vec!["Success", "Error", "Pending"]);
+    }
+
+    #[test]
+    fn scans_valued_enum_members_skipping_values() {
+        let source = "enum HttpStatus { Ok = 200, NotFound = 404 }";
+        assert_eq!(
+            enum_member_names(source, "HttpStatus").unwrap(),
+            vec!["Ok", "NotFound"]
+        );
+        let role = "enum Role: string { Admin = \"admin\", User = \"user\" }";
+        assert_eq!(
+            enum_member_names(role, "Role").unwrap(),
+            vec!["Admin", "User"]
+        );
+    }
+
+    #[test]
+    fn member_completion_offers_only_enum_members_while_typing() {
+        // Source does not parse (trailing `Status.`), so symbols are empty.
+        let source = "enum Status { Success, Error, Pending }\nconst main = (): void => {\n    const s: Status = Status.\n};\n";
+        let offset = source.find("Status.\n").unwrap() + "Status.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.clone()).collect();
+        assert_eq!(labels, vec!["Success", "Error", "Pending"]);
+        assert!(items
+            .iter()
+            .all(|item| item.kind == Some(CompletionItemKind::ENUM_MEMBER)));
+    }
+
+    #[test]
+    fn member_completion_ignores_unknown_receiver() {
+        let source = "const x: i32 = 1;\nx.\n";
+        let offset = source.find("x.\n").unwrap() + "x.".len();
+        let analysis = analyze(source);
+        // Not an enum: falls through to the regular (empty) member list.
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        assert!(items.is_empty());
+    }
 }
