@@ -98,6 +98,32 @@ fn emits_enum_members_as_native_constants() {
 }
 
 #[test]
+fn emits_tuple_print_and_index_assignment() {
+    let source = r#"
+        const main = (): void => {
+            let pair: [i32, string] = [1, "one"];
+            console.log(pair);
+            pair[0] = 5;
+            console.log(pair[0]);
+            const nested: [[i32, i32], bool] = [[3, 4], true];
+            console.log(nested);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-tuple-ops-{}", std::process::id()));
+    compile(&program, "tuple_ops", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    // Tuple is a native anonymous struct; index assignment stores into a field.
+    assert!(ir.contains("tuple_index_target"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_const_assertions_as_zero_cost_values() {
     let source = r#"
         const main = (): void => {

@@ -439,3 +439,26 @@ fn finally_body_is_checked() {
     );
     assert!(errors.is_empty(), "unexpected borrow errors: {errors:?}");
 }
+
+#[test]
+fn tuple_of_copy_types_is_copy_not_moved() {
+    // `[i32, i32]` is Copy (like Rust `(i32, i32)`): the source stays usable.
+    let errors = errors_for(
+        "const a: [i32, i32] = [1, 2]; const b: [i32, i32] = a; console.log(a[0]); console.log(b[0]);",
+    );
+    assert!(errors.is_empty(), "unexpected borrow errors: {errors:?}");
+}
+
+#[test]
+fn tuple_with_non_copy_element_moves() {
+    // A tuple containing a `string` moves; using it after the move is an error.
+    let errors = errors_for(
+        "const a: [i32, string] = [1, \"x\"]; const b: [i32, string] = a; console.log(a[1]);",
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("use of moved value")),
+        "expected a move error, got: {errors:?}"
+    );
+}

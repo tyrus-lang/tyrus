@@ -878,7 +878,7 @@ impl TypeChecker {
                 if !target.mutable {
                     self.error(
                         "E0384",
-                        format!("cannot assign through immutable array `{name}`"),
+                        format!("cannot assign through immutable `{name}`"),
                         Some(name),
                     );
                 }
@@ -900,12 +900,20 @@ impl TypeChecker {
                     ValueType::Known(Type::Array(element)) => {
                         self.require_assignable(&element, &actual, name, "E0308");
                     }
+                    ValueType::Known(Type::Tuple(elements)) => {
+                        // A tuple position has a fixed type, so the index must be a
+                        // literal; `tuple_index_type` validates that and the bounds.
+                        if let ValueType::Known(element) = tuple_index_type(&elements, index, self)
+                        {
+                            self.require_assignable(&element, &actual, name, "E0308");
+                        }
+                    }
                     ValueType::Known(Type::Readonly(inner))
-                        if matches!(inner.as_ref(), Type::Array(_)) =>
+                        if matches!(inner.as_ref(), Type::Array(_) | Type::Tuple(_)) =>
                     {
                         self.error(
                             "E2540",
-                            format!("cannot assign through readonly array `{name}`"),
+                            format!("cannot assign through readonly `{name}`"),
                             Some(name),
                         );
                     }
@@ -1611,8 +1619,10 @@ impl TypeChecker {
                         }
                     },
                     ValueType::Known(Type::Ref(inner)) | ValueType::Known(Type::MutRef(inner)) => {
+                        // Auto-deref a borrowed tuple/array before indexing, as Rust does.
                         match *inner {
                             Type::Array(element) => ValueType::Known(*element),
+                            Type::Tuple(elements) => tuple_index_type(&elements, index, self),
                             other => {
                                 self.error(
                                     "E0608",
@@ -2759,6 +2769,13 @@ impl TypeChecker {
                 }
             }
         }
+        // A reference must be matched as a reference. Peeling it with
+        // `transparent_type` below would let the Array/Tuple/Named arms compare
+        // a borrowed value (`&[T, U]`) against a bare pointee, so delegate
+        // borrowed expectations to the structural reference check.
+        if matches!(expected, Type::Ref(_) | Type::MutRef(_)) {
+            return is_assignable(expected, actual);
+        }
         if let Type::Named(name) = transparent_type(expected) {
             if matches!(actual, ValueType::Known(Type::Named(actual)) if actual == name) {
                 return true;
@@ -3777,6 +3794,9 @@ fn is_console_value(ty: &ValueType) -> bool {
         )
         || matches!(ty, ValueType::Known(Type::Union(variants)) if variants.iter().all(|v| {
             is_console_value(&ValueType::Known(v.clone()))
+        }))
+        || matches!(ty, ValueType::Known(Type::Tuple(elements)) if elements.iter().all(|element| {
+            is_console_value(&ValueType::Known(element.clone()))
         }))
         || matches!(
             ty,

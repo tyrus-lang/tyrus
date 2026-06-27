@@ -1167,8 +1167,9 @@ an implementation detail and programs must not depend on its exact value.
 ### Tuples
 
 Tuples use TypeScript-style `[T, U]` type syntax and fixed-length array literal
-syntax. They compile to native LLVM structs and support constant index access
-and destructuring:
+syntax. They compile to native LLVM structs (`{ T, U, … }`) and support
+heterogeneous elements, constant index access, destructuring, nesting, and use
+as function parameters and return types:
 
 ```typescript
 const point: [f64, f64] = [3.0, 4.0];
@@ -1177,20 +1178,60 @@ const y: f64 = point[1];
 
 const [left, right] = point;
 
+const pair: [i32, string] = [1, "one"];
+const nested: [[i32, i32], bool] = [[3, 4], true];
+
 const lengthSquared = (point: [f64, f64]): f64 => {
     return point[0] * point[0] + point[1] * point[1];
 };
 ```
 
 Tuple indexes must be integer literals so the compiler can prove the access is
-within bounds at compile time.
+within bounds at compile time; an out-of-range index is a compile error
+(`E2493`), and a non-literal index is rejected because each position has its own
+type.
 
-Unlike JavaScript and TypeScript, `const` provides deep array immutability in
-rsts. It rejects indexed writes and mutating methods such as `push`, `unshift`,
-`reverse`, `fill`, and `copyWithin`. Read-only methods remain available.
-`toReversed`, `slice`, `concat`, and `with` can be used to produce modified
-arrays without changing the original. Declare the receiver with `let` when
-in-place element writes or mutating methods are required.
+`console.log` prints a tuple as `[1, "one"]`:
+
+```typescript
+console.log(pair); // [1, "one"]
+```
+
+#### Ownership, mutation, and borrowing
+
+Tuples follow the same Rust-inspired ownership rules as the rest of the
+language:
+
+- A tuple is **Copy when all of its elements are Copy** (e.g. `[i32, i32]`),
+  mirroring Rust's `(i32, i32)`. A tuple that contains a non-Copy type such as
+  `string` **moves** on assignment and cannot be used afterwards.
+- Declare the tuple with `let` to assign into a position by index. The element
+  type is checked (`E0308`); assigning into a `const` tuple is rejected
+  (`E0384`).
+- A Copy tuple is passed to a function by value (copied), so no borrow is
+  needed. A tuple can still be borrowed with `&` and indexed through the
+  reference (auto-deref, like Rust) — useful to avoid moving a non-Copy tuple.
+
+```typescript
+let pair: [i32, string] = [1, "a"];
+pair[0] = 5;     // ok: `let` allows in-place element writes
+pair[1] = "b";
+
+const sum = (p: [i32, i32]): i32 => p[0] + p[1];
+const coords: [i32, i32] = [3, 4];
+console.log(sum(coords)); // 7 — passed by value (Copy)
+```
+
+#### Differences from TypeScript
+
+| Aspect | TypeScript | rsts |
+|--------|-----------|------|
+| Runtime representation | JavaScript array | native struct `{ T, U, … }`, no boxing |
+| Index | any expression, runtime bounds | **integer literal only**, bounds checked at compile time |
+| Out-of-range index | `undefined` at runtime | compile error `E2493` |
+| Assignment semantics | reference shared | **move** (non-Copy) or **copy** (all-Copy elements) |
+| `const` element write | allowed (`t[0] = x`) | rejected (`E0384`); use `let` |
+| Optional/variadic/labeled elements (`[a?, ...b]`, `[x: T]`) | supported | not in v1 |
 
 ### Closures
 
@@ -1676,6 +1717,8 @@ These are intentional differences where rsts chose a different path from TypeScr
 |---------|-----------|------|--------|
 | Pattern match | ❌ (no native syntax) | `match (expr) { when pattern => body }` | Exhaustive checking and destructuring without `if`/`switch` boilerplate |
 | `match` / `when` as keywords | free identifiers | reserved keywords | Enables pattern match syntax |
+| Tuple indexing | any expression, runtime bounds | integer literal only, bounds checked at compile time | Each position has a fixed type; compile-time safety |
+| Tuple assignment | shared reference | move, or copy when all elements are Copy | Ownership and value semantics inspired by Rust |
 
 ---
 

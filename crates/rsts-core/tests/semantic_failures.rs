@@ -157,6 +157,14 @@ fn rejects_semantically_invalid_programs() {
         ("enum Role { Admin = \"admin\" } const s: string = Role.Admin;", "E0308"),
         // Enums: float representation is not allowed.
         ("enum Bad: f64 { A = 1 }", "E0701"),
+        // Tuples: assigning a wrong type to a position.
+        ("let t: [i32, i32] = [1, 2]; t[0] = \"x\";", "E0308"),
+        // Tuples: mutating a position of an immutable tuple.
+        ("const t: [i32, i32] = [1, 2]; t[0] = 9;", "E0384"),
+        // Tuples: out-of-bounds index.
+        ("let t: [i32, i32] = [1, 2]; t[5] = 9;", "E2493"),
+        // Tuples: a non-literal index is rejected (positions are fixed-typed).
+        ("let t: [i32, i32] = [1, 2]; let i: i32 = 0; t[i] = 9;", "E2493"),
     ];
 
     for (source, expected) in cases {

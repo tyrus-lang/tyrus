@@ -663,9 +663,11 @@ impl BorrowChecker {
 
             Stmt::IndexAssign { name, index, value } => {
                 match self.lookup(name) {
-                    None => self.error(format!("error: cannot assign to undeclared variable `{name}`")),
+                    None => self.error(format!(
+                        "error: cannot assign to undeclared variable `{name}`"
+                    )),
                     Some(v) if !v.mutable => self.error(format!(
-                        "error: cannot assign through immutable array `{name}` (declared with `const`)"
+                        "error: cannot assign through immutable `{name}` (declared with `const`)"
                     )),
                     Some(v) if v.borrow != BorrowState::None => self.error(format!(
                         "error: cannot assign through `{name}` while it is borrowed"

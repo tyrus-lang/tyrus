@@ -330,14 +330,42 @@ impl<'ctx> Codegen<'ctx> {
                 .build_call(printf, &[fmt.as_pointer_value().into(), text.into()], "")
                 .unwrap();
         } else if val.is_struct_value() {
-            if let Type::Named(name) = transparent_codegen_type(hint) {
-                if self.interfaces.contains_key(name.as_str()) {
-                    self.emit_print_struct(val.into_struct_value(), name);
+            match transparent_codegen_type(hint).clone() {
+                Type::Named(name) if self.interfaces.contains_key(name.as_str()) => {
+                    self.emit_print_struct(val.into_struct_value(), &name);
                 }
+                Type::Tuple(elements) => {
+                    self.emit_print_tuple(val.into_struct_value(), &elements, true);
+                }
+                _ => {}
             }
         } else if val.is_pointer_value() {
             self.builder.build_call(puts, &[val.into()], "").unwrap();
         }
+    }
+
+    /// Print a tuple value as `[e0, e1, ...]`. `newline` appends a trailing
+    /// newline (top-level `console.log`); nested tuples pass `false`.
+    fn emit_print_tuple(&self, tuple_val: StructValue<'ctx>, elements: &[Type], newline: bool) {
+        let printf = self.declare_printf();
+        let emit_literal = |text: &str, name: &str| {
+            let ptr = self.builder.build_global_string_ptr(text, name).unwrap();
+            self.builder
+                .build_call(printf, &[ptr.as_pointer_value().into()], "")
+                .unwrap();
+        };
+        emit_literal("[", "tuple.open");
+        for (index, element) in elements.iter().enumerate() {
+            if index > 0 {
+                emit_literal(", ", "tuple.sep");
+            }
+            let value = self
+                .builder
+                .build_extract_value(tuple_val, index as u32, "tuple_element")
+                .unwrap();
+            self.emit_print_scalar_inline(value, element);
+        }
+        emit_literal(if newline { "]\n" } else { "]" }, "tuple.close");
     }
 
     /// Format a float as a C string using the runtime's display rules
@@ -460,6 +488,9 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Named(name) if self.interfaces.contains_key(name.as_str()) => {
                 self.emit_print_struct(val.into_struct_value(), name);
+            }
+            Type::Tuple(elements) => {
+                self.emit_print_tuple(val.into_struct_value(), elements, false);
             }
             hint if val.is_int_value() => {
                 let int_val = val.into_int_value();

@@ -148,7 +148,32 @@ impl<'ctx> Codegen<'ctx> {
             Stmt::IndexAssign { name, index, value } => {
                 let (array_slot, array_type) = self
                     .load_var(name)
-                    .ok_or_else(|| format!("internal: array `{name}` not found in codegen"))?;
+                    .ok_or_else(|| format!("internal: `{name}` not found in codegen"))?;
+                // Tuple element assignment: fixed positions, literal index, so
+                // store directly into the struct field via GEP.
+                if let Type::Tuple(elements) = transparent_codegen_type(&array_type).clone() {
+                    let Expr::IntLit(literal) = index else {
+                        return Err("error: tuple index must be an integer literal".to_string());
+                    };
+                    let position = usize::try_from(*literal)
+                        .map_err(|_| "error: tuple index out of bounds".to_string())?;
+                    let element = elements
+                        .get(position)
+                        .ok_or_else(|| "error: tuple index out of bounds".to_string())?;
+                    let struct_type = self.llvm_type(&array_type).into_struct_type();
+                    let field_ptr = self
+                        .builder
+                        .build_struct_gep(
+                            struct_type,
+                            array_slot,
+                            position as u32,
+                            "tuple_index_target",
+                        )
+                        .unwrap();
+                    let value = self.emit_expr_as(value, element)?;
+                    self.builder.build_store(field_ptr, value).unwrap();
+                    return Ok(());
+                }
                 let Type::Array(element) = transparent_codegen_type(&array_type) else {
                     return Err(format!("error: cannot index into type `{array_type}`"));
                 };

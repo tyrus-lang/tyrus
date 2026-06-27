@@ -72,6 +72,26 @@ fn accepts_explicitly_typed_enum() {
 }
 
 #[test]
+fn accepts_tuple_operations() {
+    assert_well_typed(
+        r#"
+            const sum = (p: &[i32, i32]): i32 => p[0] + p[1];
+            const pair: [i32, string] = [1, "one"];
+            const copy: [i32, i32] = [3, 4];
+            const same: [i32, i32] = copy; // Copy: tuple of Copy types
+            console.log(copy[0]);
+            console.log(same[0]);
+            console.log(pair);
+            console.log(sum(&copy));
+            let mutable: [i32, string] = [1, "a"];
+            mutable[0] = 5;
+            mutable[1] = "b";
+            console.log(mutable);
+        "#,
+    );
+}
+
+#[test]
 fn accepts_bitwise_operators() {
     assert_well_typed(
         r#"

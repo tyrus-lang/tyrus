@@ -186,21 +186,24 @@ pub fn lit_display(expr: &Expr) -> String {
 impl Type {
     /// Primitive types are Copy — they are duplicated on assignment, not moved.
     pub fn is_copy(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Type::I32
-                | Type::I64
-                | Type::I128
-                | Type::U32
-                | Type::U64
-                | Type::U128
-                | Type::F32
-                | Type::F64
-                | Type::F128
-                | Type::Bool
-                | Type::Function { .. }
-                | Type::Never
-        )
+            | Type::I64
+            | Type::I128
+            | Type::U32
+            | Type::U64
+            | Type::U128
+            | Type::F32
+            | Type::F64
+            | Type::F128
+            | Type::Bool
+            | Type::Function { .. }
+            | Type::Never => true,
+            // A tuple is Copy when all of its elements are Copy, mirroring Rust:
+            // `(i32, bool)` is Copy, but `(i32, string)` moves.
+            Type::Tuple(elements) => elements.iter().all(Type::is_copy),
+            _ => false,
+        }
     }
 }
 

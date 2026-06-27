@@ -570,7 +570,7 @@ impl Printer {
                 self.print_expr(index);
                 self.push("] = ");
                 self.print_expr(value);
-                if !top_level {
+                if top_level {
                     self.push(";");
                 }
             }
@@ -1795,6 +1795,16 @@ mod tests {
     fn formats_var_decl() {
         let result = fmt("const x:i32=42;");
         assert_eq!(result, "const x: i32 = 42;\n");
+    }
+
+    #[test]
+    fn formats_index_assignment_with_semicolon() {
+        // Index assignment inside a function body must terminate with `;`.
+        let result = fmt("const f=():void=>{let t:[i32,i32]=[1,2];t[0]=5;};");
+        assert!(
+            result.contains("t[0] = 5;"),
+            "expected `t[0] = 5;`, got: {result}"
+        );
     }
 
     #[test]
