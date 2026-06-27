@@ -3,6 +3,7 @@
   "scopeName": "source.rsts",
   "patterns": [
     { "include": "#comments" },
+    { "include": "#imports" },
     { "include": "#templates" },
     { "include": "#strings" },
     { "include": "#numbers" },
@@ -17,6 +18,23 @@
     { "include": "#operators" }
   ],
   "repository": {
+    "imports": {
+      "patterns": [
+        {
+          "name": "meta.import.rsts",
+          "begin": "\\bimport\\b",
+          "beginCaptures": { "0": { "name": "keyword.control.import.rsts" } },
+          "end": "(?=;)|(?<=[\"'])\\s*$",
+          "patterns": [
+            { "include": "#comments" },
+            { "include": "#strings" },
+            { "name": "keyword.control.import.rsts", "match": "\\b(?:from|as)\\b" },
+            { "name": "punctuation.definition.import.rsts", "match": "[{}]" },
+            { "name": "punctuation.separator.import.rsts", "match": "," }
+          ]
+        }
+      ]
+    },
     "comments": {
       "patterns": [
         { "name": "comment.line.double-slash.rsts", "match": "//.*$" },
