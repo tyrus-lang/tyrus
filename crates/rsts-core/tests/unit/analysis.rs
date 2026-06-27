@@ -26,6 +26,58 @@ fn exposes_types_for_hover() {
 }
 
 #[test]
+fn tuple_literal_hover_does_not_leak_into_the_annotation() {
+    let source = "const pair: [i32, string] = [1, \"one\"];\n";
+    let analysis = analyze(source);
+    // The value node must start at the value, not at the `[` of the annotation.
+    let annotation = source.find("i32").unwrap();
+    assert!(
+        analysis.type_at(annotation).is_none(),
+        "annotation should not be covered by the value's expression node"
+    );
+    // The tuple literal is typed as the tuple, not `integer literal[]`.
+    // Probe the opening `[` so the innermost node is the tuple, not an element.
+    let literal = source.find("[1,").unwrap();
+    assert_eq!(
+        analysis
+            .type_at(literal)
+            .map(|expression| expression.ty.clone()),
+        Some("[i32, string]".to_string())
+    );
+}
+
+#[test]
+fn tuple_destructuring_bindings_get_positional_types() {
+    let source = "const pair: [i32, string] = [1, \"one\"];\nconst [count, label] = pair;\n";
+    let analysis = analyze(source);
+    let count = analysis.symbol_named("count").unwrap();
+    assert_eq!(count.kind, SymbolKind::Variable);
+    assert_eq!(count.ty, "i32");
+    let label = analysis.symbol_named("label").unwrap();
+    assert_eq!(label.kind, SymbolKind::Variable);
+    assert_eq!(label.ty, "string");
+}
+
+#[test]
+fn nested_tuple_literal_is_typed_positionally() {
+    let source = "const nested: [[i32, i32], bool] = [[3, 4], true];\n";
+    let analysis = analyze(source);
+    // No spurious type mismatch from inferring the inner tuple as an array.
+    assert!(
+        analysis.diagnostics.iter().all(|d| d.code != "E0308"),
+        "unexpected diagnostics: {:?}",
+        analysis.diagnostics
+    );
+    let inner = source.find("[3,").unwrap();
+    assert_eq!(
+        analysis
+            .type_at(inner)
+            .map(|expression| expression.ty.clone()),
+        Some("[i32, i32]".to_string())
+    );
+}
+
+#[test]
 fn exposes_contextually_inferred_callback_parameter_types() {
     let source = "const main = (): void => { const values: i32[] = [1]; const mapped: i32[] = values.map(value => value * 2); };";
     let analysis = analyze(source);

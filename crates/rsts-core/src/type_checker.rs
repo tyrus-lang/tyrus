@@ -648,6 +648,14 @@ impl TypeChecker {
                             );
                             binding_type
                         };
+                        // Report the inferred binding type so the analyzer can
+                        // show it on hover (the destructuring has no annotation).
+                        if matches!(binding.ty, Type::Infer) {
+                            self.contextual_parameters.push(InferredParameter {
+                                name: binding.name.clone(),
+                                ty: resolved.clone(),
+                            });
+                        }
                         self.declare(
                             &binding.name,
                             Symbol {
@@ -1251,6 +1259,34 @@ impl TypeChecker {
     }
 
     fn check_expr_with_expected(&mut self, expr: &Expr, expected: Option<&Type>) -> ValueType {
+        // A fixed-length array literal checked against a tuple type is typed
+        // positionally: each element is checked against the matching tuple slot
+        // (recursing into nested tuples and propagating mismatches), so hover
+        // and inference report `[i32, string]` instead of `integer literal[]`.
+        if let (Expr::ArrayLit(values), Some(expected_ty)) = (expr, expected) {
+            if let Type::Tuple(positions) = transparent_type(expected_ty) {
+                if positions.len() == values.len()
+                    && !values.iter().any(|value| matches!(value, Expr::Spread(_)))
+                {
+                    let positions = positions.clone();
+                    let element_types = values
+                        .iter()
+                        .zip(positions.iter())
+                        .map(|(value, position)| {
+                            let actual = self.check_expr_as(value, position);
+                            value_type_to_type(&actual).unwrap_or_else(|| position.clone())
+                        })
+                        .collect();
+                    let ty = ValueType::Known(Type::Tuple(element_types));
+                    let ordinal = self.expressions.len() as u32;
+                    self.expressions.push(InferredExpression {
+                        ordinal,
+                        ty: ty.display(),
+                    });
+                    return ty;
+                }
+            }
+        }
         let ty = if let Expr::ArrowFn {
             type_params,
             params,

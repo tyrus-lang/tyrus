@@ -75,6 +75,8 @@ pub enum AstNodeKind {
     ImportSpecifier,
     Item,
     Parameter,
+    /// A name bound by a destructuring pattern (`const [a, b] = …`).
+    Binding,
     Statement,
     Expression,
 }
@@ -286,8 +288,13 @@ pub fn analyze_with_imports(
         let Token::Ident(name) = &token.token else {
             continue;
         };
-        let variable_declaration =
-            index > 0 && matches!(tokens[index - 1].token, Token::Const | Token::Let);
+        let variable_declaration = index > 0
+            && matches!(tokens[index - 1].token, Token::Const | Token::Let)
+            || node_spans.iter().any(|node| {
+                node.kind == AstNodeKind::Binding
+                    && node.range.start <= token.range.start
+                    && token.range.end <= node.range.end
+            });
         let parameter_declaration = node_spans.iter().any(|node| {
             node.kind == AstNodeKind::Parameter
                 && node.range.start <= token.range.start
@@ -373,12 +380,16 @@ pub fn analyze_with_imports(
         import_interfaces,
         import_type_aliases,
     );
-    let mut contextual_parameters = check_result.contextual_parameters.iter();
+    // Apply contextually inferred types (callback parameters and destructuring
+    // bindings) to symbols left as `Infer` by the purely syntactic collection.
+    let contextual_parameters = &check_result.contextual_parameters;
     for symbol in symbols.iter_mut().filter(|symbol| {
-        symbol.kind == SymbolKind::Parameter && matches!(symbol.semantic_type, Some(Type::Infer))
+        matches!(symbol.kind, SymbolKind::Parameter | SymbolKind::Variable)
+            && matches!(symbol.semantic_type, Some(Type::Infer))
     }) {
-        if let Some(inferred) =
-            contextual_parameters.find(|parameter| parameter.name == symbol.name)
+        if let Some(inferred) = contextual_parameters
+            .iter()
+            .find(|parameter| parameter.name == symbol.name)
         {
             symbol.ty = inferred.ty.to_string();
             symbol.semantic_type = Some(inferred.ty.clone());
@@ -592,6 +603,10 @@ impl<'a> NodeSpanCollector<'a> {
         match statement {
             Stmt::VarDecl { name, value, .. } => {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
+                // Skip the type annotation before the value. A tuple annotation
+                // like `[i32, string]` contains brackets that would otherwise be
+                // picked up as the start of the value's array/tuple literal.
+                self.seek(|token| matches!(token, Token::Eq));
                 self.expression(value);
             }
             Stmt::Assign { name, value, .. } => {
@@ -631,6 +646,7 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::LBracket));
                 for binding in bindings {
                     self.seek(|token| matches!(token, Token::Ident(n) if n == &binding.name));
+                    self.record(AstNodeKind::Binding, self.last_start()..self.last_end());
                 }
                 self.expression(value);
             }
@@ -640,6 +656,7 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::LBrace));
                 for binding in bindings {
                     self.seek(|token| matches!(token, Token::Ident(n) if n == &binding.name));
+                    self.record(AstNodeKind::Binding, self.last_start()..self.last_end());
                 }
                 self.expression(value);
             }
