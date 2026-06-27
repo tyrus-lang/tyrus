@@ -1083,8 +1083,18 @@ Enums are validated for safety:
 - A primitive enum cannot mix automatic and valued members (`E0703`).
 - Float values are rejected (`E0701`).
 - An inferred `i32` value that does not fit suggests `i64` or `i128` (`E0705`).
-- There is no implicit conversion from an enum to its underlying primitive —
-  use an explicit `as` cast (`Role.Admin as string`).
+- There is no implicit conversion from an enum to its underlying primitive. An
+  enum is **not** assignable to its representation type, so `const s: string =
+  Role.Admin;` is an error — unwrap it with an explicit `as` cast
+  (`const s: string = Role.Admin as string;`).
+
+`console.log` prints an enum directly by its underlying value, just like
+TypeScript, so no cast is needed for output:
+
+```typescript
+console.log(Role.Admin); // prints: admin
+const name: string = Role.Admin as string; // explicit cast to use as a string
+```
 
 ### Arrays
 
