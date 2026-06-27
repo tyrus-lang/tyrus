@@ -143,6 +143,20 @@ fn rejects_semantically_invalid_programs() {
             "const f = ({x, y}: i32): void => {};",
             "E0308",
         ),
+        // Enums: heterogeneous members are rejected.
+        ("enum Mix { A = 1, B = \"two\" }", "E0702"),
+        // Enums: mixing automatic and valued members is rejected.
+        ("enum Mix { A, B = 2 }", "E0703"),
+        // Enums: float values are not allowed.
+        ("enum F { A = 1.5 }", "E0701"),
+        // Enums: an unannotated value that overflows i32 suggests a wider type.
+        ("enum Big { A = 9999999999 }", "E0705"),
+        // Enums: accessing a non-existent member is an error.
+        ("enum Status { Success } const x: i32 = Status.Nope as i32;", "E0609"),
+        // Enums: no implicit conversion to the underlying primitive.
+        ("enum Role { Admin = \"admin\" } const s: string = Role.Admin;", "E0308"),
+        // Enums: float representation is not allowed.
+        ("enum Bad: f64 { A = 1 }", "E0701"),
     ];
 
     for (source, expected) in cases {

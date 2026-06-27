@@ -1,4 +1,6 @@
-use crate::ast::{Expr, Field, Item, Param, ParamPattern, Program, Stmt, TemplatePart, Type};
+use crate::ast::{
+    resolve_enum, Expr, Field, Item, Param, ParamPattern, Program, Stmt, TemplatePart, Type,
+};
 use crate::borrow_checker::BorrowChecker;
 use crate::doc_comments::{doc_comment_before_decl, extract_doc_comments, DocComment};
 use crate::lexer::Token;
@@ -40,6 +42,8 @@ pub enum SymbolKind {
     Interface,
     TypeAlias,
     Property,
+    Enum,
+    EnumMember,
 }
 
 #[derive(Debug, Clone)]
@@ -363,7 +367,12 @@ pub fn analyze_with_imports(
             .map(|symbol| symbol.declaration.clone());
     }
 
-    let check_result = TypeChecker::new().analyze_program_with_imports(&program, import_types, import_interfaces, import_type_aliases);
+    let check_result = TypeChecker::new().analyze_program_with_imports(
+        &program,
+        import_types,
+        import_interfaces,
+        import_type_aliases,
+    );
     let mut contextual_parameters = check_result.contextual_parameters.iter();
     for symbol in symbols.iter_mut().filter(|symbol| {
         symbol.kind == SymbolKind::Parameter && matches!(symbol.semantic_type, Some(Type::Infer))
@@ -541,6 +550,16 @@ impl<'a> NodeSpanCollector<'a> {
                 ty: _,
                 merged_fields: _,
             } => {}
+            Item::EnumDecl { name, members, .. } => {
+                self.seek(|token| matches!(token, Token::Enum));
+                self.seek(|token| matches!(token, Token::Ident(value) if value == name));
+                for member in members {
+                    self.seek(
+                        |token| matches!(token, Token::Ident(value) if value == &member.name),
+                    );
+                }
+                self.seek(|token| matches!(token, Token::RBrace));
+            }
             Item::Stmt(statement) => {
                 self.statement(statement);
             }
@@ -1856,6 +1875,67 @@ fn collect_type_declaration_symbols(
                     });
                 }
             }
+            Item::EnumDecl {
+                name,
+                repr,
+                members,
+            } => {
+                let (resolved, _) = resolve_enum(repr, members);
+                cursor = advance_token(tokens, cursor, |token| matches!(token, Token::Enum));
+                cursor = advance_token(
+                    tokens,
+                    cursor,
+                    |token| matches!(token, Token::Ident(value) if value == name),
+                );
+                let index = cursor.saturating_sub(1);
+                let enum_ty = if resolved.nominal {
+                    format!("enum {name}")
+                } else {
+                    format!("enum {name}: {}", resolved.repr)
+                };
+                if index < tokens.len() && declarations.insert(index) {
+                    let range = tokens[index].range.clone();
+                    symbols.push(Symbol {
+                        name: name.clone(),
+                        ty: enum_ty,
+                        semantic_type: Some(Type::Named(name.clone())),
+                        parameters: Vec::new(),
+                        kind: SymbolKind::Enum,
+                        declaration: range,
+                        scope: 0..source.len(),
+                        exported: exported.contains(name),
+                        import_source: None,
+                        imported_name: None,
+                        documentation: None,
+                    });
+                }
+                // Advance past `{` to reach member tokens.
+                cursor = advance_token(tokens, cursor, |token| matches!(token, Token::LBrace));
+                for member in members {
+                    cursor = advance_token(
+                        tokens,
+                        cursor,
+                        |token| matches!(token, Token::Ident(value) if value == &member.name),
+                    );
+                    let member_index = cursor.saturating_sub(1);
+                    if member_index < tokens.len() && declarations.insert(member_index) {
+                        let member_range = tokens[member_index].range.clone();
+                        symbols.push(Symbol {
+                            name: member.name.clone(),
+                            ty: format!("({name}) {}", member.name),
+                            semantic_type: Some(Type::Named(name.clone())),
+                            parameters: Vec::new(),
+                            kind: SymbolKind::EnumMember,
+                            declaration: member_range,
+                            scope: 0..source.len(),
+                            exported: exported.contains(name),
+                            import_source: None,
+                            imported_name: None,
+                            documentation: None,
+                        });
+                    }
+                }
+            }
             Item::FnDecl {
                 name,
                 params,
@@ -1963,7 +2043,9 @@ fn assign_symbol_scopes(symbols: &mut [Symbol], tokens: &[SpannedToken], source_
             SymbolKind::Import
             | SymbolKind::Function
             | SymbolKind::Interface
-            | SymbolKind::TypeAlias => 0..source_len,
+            | SymbolKind::TypeAlias
+            | SymbolKind::Enum
+            | SymbolKind::EnumMember => 0..source_len,
             SymbolKind::Parameter => scopes
                 .iter()
                 .filter(|scope| scope.start > symbol.declaration.end)
@@ -1990,6 +2072,7 @@ fn collect_program_prototypes(
         match item {
             Item::InterfaceDecl { .. } => {}
             Item::TypeAlias { .. } => {}
+            Item::EnumDecl { .. } => {}
             Item::FnDecl {
                 name,
                 params,

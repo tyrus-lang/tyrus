@@ -1,6 +1,6 @@
 use crate::ast::{
-    BinOp, Expr, Field, Item, MatchPattern, Param, ParamPattern, Program, Stmt, TemplatePart,
-    Type,
+    resolve_enum, BinOp, Expr, Field, Item, MatchPattern, Param, ParamPattern, Program,
+    ResolvedEnum, Stmt, TemplatePart, Type,
 };
 use std::collections::HashMap;
 
@@ -115,6 +115,7 @@ pub struct TypeChecker {
     contextual_parameters: Vec<InferredParameter>,
     interfaces: HashMap<String, Vec<crate::ast::Field>>,
     type_aliases: HashMap<String, Type>,
+    enums: HashMap<String, ResolvedEnum>,
     fn_param_metadata: HashMap<String, Vec<Param>>,
     loop_depth: usize,
     /// Stack of catch clause types for nested try/catch blocks.
@@ -138,6 +139,7 @@ impl TypeChecker {
             contextual_parameters: Vec::new(),
             interfaces: HashMap::new(),
             type_aliases: HashMap::new(),
+            enums: HashMap::new(),
             fn_param_metadata: HashMap::new(),
             loop_depth: 0,
             try_catch_type: Vec::new(),
@@ -145,8 +147,13 @@ impl TypeChecker {
     }
 
     pub fn check_program(self, program: &Program) -> Vec<CheckDiagnostic> {
-        self.analyze_program_with_imports(program, &HashMap::new(), &HashMap::new(), &HashMap::new())
-            .diagnostics
+        self.analyze_program_with_imports(
+            program,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .diagnostics
     }
 
     pub fn check_program_with_imports(
@@ -247,10 +254,14 @@ impl TypeChecker {
             ],
         );
         for (name, fields) in import_interfaces {
-            self.interfaces.entry(name.clone()).or_insert_with(|| fields.clone());
+            self.interfaces
+                .entry(name.clone())
+                .or_insert_with(|| fields.clone());
         }
         for (name, ty) in import_type_aliases {
-            self.type_aliases.entry(name.clone()).or_insert_with(|| ty.clone());
+            self.type_aliases
+                .entry(name.clone())
+                .or_insert_with(|| ty.clone());
         }
         for item in &program.items {
             match item {
@@ -268,6 +279,37 @@ impl TypeChecker {
                     }
                 }
                 Item::TypeAlias { .. } => {}
+                Item::EnumDecl {
+                    name,
+                    repr,
+                    members,
+                } => {
+                    let (resolved, diagnostics) = resolve_enum(repr, members);
+                    for diagnostic in diagnostics {
+                        self.error(
+                            diagnostic.code,
+                            diagnostic.message,
+                            diagnostic.member.as_deref().or(Some(name.as_str())),
+                        );
+                    }
+                    if self.enums.insert(name.clone(), resolved).is_some() {
+                        self.error(
+                            "E0428",
+                            format!("enum `{name}` is declared more than once"),
+                            Some(name),
+                        );
+                    }
+                    // The enum name doubles as a value namespace (`Name.Member`).
+                    self.declare(
+                        name,
+                        Symbol {
+                            ty: ValueType::Known(Type::Named(name.clone())),
+                            mutable: false,
+                            kind: SymbolKind::Variable,
+                            used: false,
+                        },
+                    );
+                }
                 _ => {}
             }
         }
@@ -351,6 +393,8 @@ impl TypeChecker {
     fn check_item(&mut self, item: &Item) {
         match item {
             Item::InterfaceDecl { .. } => {}
+            // Enums are resolved and validated during hoisting.
+            Item::EnumDecl { .. } => {}
             Item::TypeAlias {
                 name,
                 ty,
@@ -1429,6 +1473,18 @@ impl TypeChecker {
                 if let Expr::Ident(type_name) = object.as_ref() {
                     if let Some(ty) = numeric_constant_type(type_name, field) {
                         return ValueType::Known(ty);
+                    }
+                    // Enum member access: `Status.Success` has the enum's type.
+                    if let Some(enum_info) = self.enums.get(type_name) {
+                        if enum_info.members.iter().any(|(member, _)| member == field) {
+                            return ValueType::Known(Type::Named(type_name.clone()));
+                        }
+                        self.error(
+                            "E0609",
+                            format!("no member `{field}` on enum `{type_name}`"),
+                            Some(field),
+                        );
+                        return ValueType::Error;
                     }
                 }
                 let object_ty = self.check_expr(object);
@@ -3722,7 +3778,10 @@ fn is_console_value(ty: &ValueType) -> bool {
         || matches!(ty, ValueType::Known(Type::Union(variants)) if variants.iter().all(|v| {
             is_console_value(&ValueType::Known(v.clone()))
         }))
-        || matches!(ty, ValueType::Known(Type::Named(_) | Type::Object(_)) | ValueType::Object(_))
+        || matches!(
+            ty,
+            ValueType::Known(Type::Named(_) | Type::Object(_)) | ValueType::Object(_)
+        )
 }
 
 fn is_template_value(ty: &ValueType) -> bool {

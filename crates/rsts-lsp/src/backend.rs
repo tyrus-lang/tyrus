@@ -25,14 +25,22 @@ impl Backend {
         let mut analysis = analyze(source);
         let (import_types, import_interfaces, import_type_aliases) =
             self.add_import_diagnostics(uri, &mut analysis).await;
-        if !import_types.is_empty() || !import_interfaces.is_empty() || !import_type_aliases.is_empty() {
+        if !import_types.is_empty()
+            || !import_interfaces.is_empty()
+            || !import_type_aliases.is_empty()
+        {
             let import_diagnostics = analysis
                 .diagnostics
                 .iter()
                 .filter(|diagnostic| matches!(diagnostic.code.as_str(), "E0432" | "E0583"))
                 .cloned()
                 .collect::<Vec<_>>();
-            analysis = analyze_with_imports(source, &import_types, &import_interfaces, &import_type_aliases);
+            analysis = analyze_with_imports(
+                source,
+                &import_types,
+                &import_interfaces,
+                &import_type_aliases,
+            );
             analysis.diagnostics.extend(import_diagnostics);
         }
         analysis
@@ -54,7 +62,11 @@ impl Backend {
         &self,
         uri: &Url,
         analysis: &mut DocumentAnalysis,
-    ) -> (HashMap<String, Type>, HashMap<String, Vec<Field>>, HashMap<String, Type>) {
+    ) -> (
+        HashMap<String, Type>,
+        HashMap<String, Vec<Field>>,
+        HashMap<String, Type>,
+    ) {
         let mut import_types = HashMap::new();
         let mut import_interfaces = HashMap::new();
         let mut import_type_aliases = HashMap::new();

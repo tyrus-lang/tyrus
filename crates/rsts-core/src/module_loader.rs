@@ -182,7 +182,12 @@ impl ModuleLoader {
             }
         }
 
-        let analysis = analyze_with_imports(&source, &import_types, &import_interfaces, &import_type_aliases);
+        let analysis = analyze_with_imports(
+            &source,
+            &import_types,
+            &import_interfaces,
+            &import_type_aliases,
+        );
         let errors = analysis
             .diagnostics
             .iter()
@@ -329,6 +334,7 @@ impl Renamer {
         match item {
             item @ Item::InterfaceDecl { .. } => item,
             item @ Item::TypeAlias { .. } => item,
+            item @ Item::EnumDecl { .. } => item,
             Item::FnDecl {
                 name,
                 type_params,

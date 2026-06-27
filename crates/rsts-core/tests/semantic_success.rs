@@ -32,6 +32,46 @@ fn accepts_well_typed_language_constructs() {
 }
 
 #[test]
+fn accepts_nominal_enum_and_member_access() {
+    assert_well_typed(
+        r#"
+            enum Status { Success, Error, Pending }
+            const s: Status = Status.Success;
+            const ok: bool = s === Status.Success;
+            console.log(s as i32);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_primitive_enums_inferred() {
+    assert_well_typed(
+        r#"
+            enum HttpStatus { Ok = 200, NotFound = 404 }
+            enum Role { Admin = "admin", User = "user" }
+            enum Flag { Enabled = true, Disabled = false }
+            const code: HttpStatus = HttpStatus.NotFound;
+            const role: Role = Role.Admin;
+            const flag: Flag = Flag.Enabled;
+            console.log(code as i32);
+            console.log(role as string);
+            console.log(flag as bool);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_explicitly_typed_enum() {
+    assert_well_typed(
+        r#"
+            enum HttpStatus: i64 { Ok = 200, NotFound = 404 }
+            const code: HttpStatus = HttpStatus.Ok;
+            console.log(code as i64);
+        "#,
+    );
+}
+
+#[test]
 fn accepts_bitwise_operators() {
     assert_well_typed(
         r#"

@@ -135,6 +135,9 @@ fn collect_item_names(item: &Item, used: &mut BTreeSet<String>) {
                 collect_type_names(&field.ty, used);
             }
         }
+        Item::EnumDecl { repr, .. } => {
+            collect_type_names(repr, used);
+        }
         Item::FnDecl {
             type_params,
             params,

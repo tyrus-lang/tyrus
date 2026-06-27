@@ -254,6 +254,13 @@ pub struct Field {
     pub optional: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumMember {
+    pub name: String,
+    /// Explicit value (`Member = expr`); `None` for nominal members.
+    pub value: Option<Expr>,
+}
+
 /// Binary operators
 #[derive(Debug, Clone, PartialEq)]
 pub enum BinOp {
@@ -610,6 +617,14 @@ pub enum Item {
         /// Merged fields for union types (flat struct representation).
         merged_fields: Vec<Field>,
     },
+    /// enum Name[: repr] { Member[ = value], ... }
+    EnumDecl {
+        name: String,
+        /// Underlying representation: `Type::Void` for a pure nominal enum,
+        /// or one of `I32`/`I64`/`I128`/`Str`/`Bool` for a primitive enum.
+        repr: Type,
+        members: Vec<EnumMember>,
+    },
     /// const name = (params): RetType => { body };
     FnDecl {
         name: String,
@@ -641,4 +656,189 @@ pub struct ImportDecl {
 pub struct ImportSpecifier {
     pub imported: String,
     pub local: String,
+}
+
+// ── Enum resolution ─────────────────────────────────────────────────────────
+
+/// A fully resolved enum: representation type and the concrete value of each
+/// member. Shared between the type checker (validation) and codegen (lowering)
+/// so both agree on member values without duplicating inference logic.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedEnum {
+    /// Underlying primitive: `I32`/`I64`/`I128`/`Str`/`Bool`. Nominal enums
+    /// lower to `I32` discriminants.
+    pub repr: Type,
+    /// True for a pure nominal enum (no explicit values, no declared repr).
+    pub nominal: bool,
+    /// Member name paired with its resolved literal value.
+    pub members: Vec<(String, Expr)>,
+}
+
+/// A validation problem found while resolving an enum. `member` points at the
+/// offending member name (for diagnostic positioning) when applicable.
+#[derive(Debug, Clone)]
+pub struct EnumDiagnostic {
+    pub code: &'static str,
+    pub message: String,
+    pub member: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum EnumLit {
+    Int(i64),
+    Str,
+    Bool,
+    Float,
+    Other,
+}
+
+fn classify_enum_value(expr: &Expr) -> EnumLit {
+    match expr {
+        Expr::IntLit(n) => EnumLit::Int(*n),
+        Expr::Neg(inner) => match classify_enum_value(inner) {
+            EnumLit::Int(n) => EnumLit::Int(-n),
+            other => other,
+        },
+        Expr::StrLit(_) | Expr::TemplateLit(_) => EnumLit::Str,
+        Expr::BoolLit(_) => EnumLit::Bool,
+        Expr::FloatLit(_) => EnumLit::Float,
+        _ => EnumLit::Other,
+    }
+}
+
+fn enum_kind_name(repr: &Type) -> &'static str {
+    match repr {
+        Type::I32 | Type::I64 | Type::I128 => "integer",
+        Type::Str => "string",
+        Type::Bool => "boolean",
+        _ => "value",
+    }
+}
+
+/// Infer and validate an enum declaration. Returns the resolved enum (always
+/// usable, even when diagnostics are produced — invalid members fall back to a
+/// best-effort value) together with any validation diagnostics.
+pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<EnumDiagnostic>) {
+    let mut diagnostics = Vec::new();
+
+    // Validate a declared representation, if any.
+    let declared = match repr {
+        Type::Void => None,
+        Type::I32 | Type::I64 | Type::I128 | Type::Str | Type::Bool => Some(repr.clone()),
+        other => {
+            diagnostics.push(EnumDiagnostic {
+                code: "E0701",
+                message: format!(
+                    "enum representation `{other}` is not allowed; use i32, i64, i128, string or bool"
+                ),
+                member: None,
+            });
+            None
+        }
+    };
+
+    let has_values = members.iter().any(|member| member.value.is_some());
+
+    // Pure nominal enum: no declared repr and no explicit values.
+    if declared.is_none() && !has_values {
+        let resolved = members
+            .iter()
+            .enumerate()
+            .map(|(index, member)| (member.name.clone(), Expr::IntLit(index as i64)))
+            .collect();
+        return (
+            ResolvedEnum {
+                repr: Type::I32,
+                nominal: true,
+                members: resolved,
+            },
+            diagnostics,
+        );
+    }
+
+    // Mixing automatic and explicit members is not allowed.
+    for member in members.iter().filter(|member| member.value.is_none()) {
+        diagnostics.push(EnumDiagnostic {
+            code: "E0703",
+            message: format!(
+                "enum member `{}` must have an explicit value; cannot mix automatic and valued members",
+                member.name
+            ),
+            member: Some(member.name.clone()),
+        });
+    }
+
+    // Determine the representation: declared, otherwise inferred from values.
+    let inferred = members.iter().find_map(|member| {
+        member
+            .value
+            .as_ref()
+            .map(|value| match classify_enum_value(value) {
+                EnumLit::Int(_) => Type::I32,
+                EnumLit::Str => Type::Str,
+                EnumLit::Bool => Type::Bool,
+                _ => Type::Void,
+            })
+    });
+    let repr_ty = declared.clone().or(inferred).unwrap_or(Type::I32);
+
+    // Validate each member value against the representation.
+    let mut resolved_members = Vec::with_capacity(members.len());
+    for member in members {
+        let Some(value) = &member.value else {
+            resolved_members.push((member.name.clone(), Expr::IntLit(0)));
+            continue;
+        };
+        let kind = classify_enum_value(value);
+        let matches_repr = match (&repr_ty, &kind) {
+            (Type::I32 | Type::I64 | Type::I128, EnumLit::Int(_)) => true,
+            (Type::Str, EnumLit::Str) => true,
+            (Type::Bool, EnumLit::Bool) => true,
+            _ => false,
+        };
+        if matches!(kind, EnumLit::Float) {
+            diagnostics.push(EnumDiagnostic {
+                code: "E0701",
+                message: format!(
+                    "enum member `{}` has a float value; floats are not allowed in enums",
+                    member.name
+                ),
+                member: Some(member.name.clone()),
+            });
+        } else if !matches_repr {
+            diagnostics.push(EnumDiagnostic {
+                code: "E0702",
+                message: format!(
+                    "enum member `{}` does not match the {} representation; enums must be homogeneous",
+                    member.name,
+                    enum_kind_name(&repr_ty)
+                ),
+                member: Some(member.name.clone()),
+            });
+        } else if matches!(repr_ty, Type::I32) {
+            // i32 inference: a value that does not fit suggests a wider type.
+            if let EnumLit::Int(n) = kind {
+                if n < i32::MIN as i64 || n > i32::MAX as i64 {
+                    diagnostics.push(EnumDiagnostic {
+                        code: "E0705",
+                        message: format!(
+                            "enum member `{}` value {n} does not fit in i32; annotate the enum with `: i64` or `: i128`",
+                            member.name
+                        ),
+                        member: Some(member.name.clone()),
+                    });
+                }
+            }
+        }
+        resolved_members.push((member.name.clone(), value.clone()));
+    }
+
+    (
+        ResolvedEnum {
+            repr: repr_ty,
+            nominal: false,
+            members: resolved_members,
+        },
+        diagnostics,
+    )
 }

@@ -160,7 +160,12 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                 }
                 other => {
-                    let type_hint = self.expr_type_hint(other);
+                    // Resolve enum/alias hints to their underlying representation
+                    // so an enum-typed value prints by its repr (e.g. bool enums
+                    // print `true`/`false`, not `1`/`0`).
+                    let type_hint = self
+                        .expr_type_hint(other)
+                        .map(|hint| self.resolve_type(&hint));
                     // Handle union types with runtime dispatch
                     if let Some(Type::Union(ref variants)) =
                         type_hint.as_ref().map(transparent_codegen_type).cloned()

@@ -144,6 +144,9 @@ pub enum Token {
     #[token("interface")]
     Interface,
 
+    #[token("enum")]
+    Enum,
+
     #[token("type")]
     Type,
 

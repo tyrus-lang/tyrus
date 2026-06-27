@@ -16,6 +16,8 @@ pub(super) fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
         SymbolKind::Interface => CompletionItemKind::INTERFACE,
         SymbolKind::TypeAlias => CompletionItemKind::STRUCT,
         SymbolKind::Property => CompletionItemKind::PROPERTY,
+        SymbolKind::Enum => CompletionItemKind::ENUM,
+        SymbolKind::EnumMember => CompletionItemKind::ENUM_MEMBER,
     }
 }
 
@@ -40,6 +42,28 @@ pub(super) fn member_completion_items(
     analysis: &DocumentAnalysis,
 ) -> Option<Vec<CompletionItem>> {
     let receiver = member_completion_receiver(source, offset)?;
+    // `EnumName.` completes with the enum's members.
+    if analysis
+        .symbols
+        .iter()
+        .any(|symbol| symbol.name == receiver && symbol.kind == SymbolKind::Enum)
+    {
+        let members = analysis
+            .symbols
+            .iter()
+            .filter(|symbol| {
+                symbol.kind == SymbolKind::EnumMember
+                    && symbol.semantic_type == Some(Type::Named(receiver.clone()))
+            })
+            .map(|symbol| CompletionItem {
+                label: symbol.name.clone(),
+                kind: Some(CompletionItemKind::ENUM_MEMBER),
+                detail: Some(symbol.ty.clone()),
+                ..CompletionItem::default()
+            })
+            .collect();
+        return Some(members);
+    }
     let receiver_type = analysis
         .symbols
         .iter()
@@ -148,6 +172,7 @@ pub(super) fn keyword_completion_items() -> Vec<CompletionItem> {
         ("return", "return from function"),
         ("interface", "structural object type"),
         ("type", "type alias"),
+        ("enum", "enumeration of named constants"),
         ("readonly", "readonly object field"),
         ("extends", "generic constraint"),
         ("import", "import named exports"),
@@ -223,6 +248,7 @@ fn declared_type_completion_items(source: &str) -> Vec<CompletionItem> {
                 Some((name, "interface", CompletionItemKind::INTERFACE))
             }
             Item::TypeAlias { name, .. } => Some((name, "type alias", CompletionItemKind::STRUCT)),
+            Item::EnumDecl { name, .. } => Some((name, "enum", CompletionItemKind::ENUM)),
             _ => None,
         })
         .map(|(name, detail, kind)| {

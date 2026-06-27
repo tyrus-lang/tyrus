@@ -210,7 +210,7 @@
         { "name": "keyword.control.import.rsts", "match": "\\b(?:import|from|as)\\b" },
         { "name": "keyword.control.export.rsts", "match": "\\bexport\\b" },
         { "name": "keyword.control.function.rsts", "match": "\\b(?:function|async)\\b" },
-        { "name": "storage.type.interface.rsts", "match": "\\b(?:interface|type)\\b" },
+        { "name": "storage.type.interface.rsts", "match": "\\b(?:interface|type|enum)\\b" },
         { "name": "storage.modifier.rsts", "match": "\\b(?:extends|readonly)\\b" },
         { "name": "storage.modifier.borrow.rsts", "match": "(?<=&)\\bmut\\b" },
         { "name": "keyword.operator.expression.rsts", "match": "\\btypeof\\b" }

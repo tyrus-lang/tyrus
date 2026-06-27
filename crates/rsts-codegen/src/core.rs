@@ -105,6 +105,7 @@ impl<'ctx> Codegen<'ctx> {
             return_types: Vec::new(),
             type_aliases: HashMap::new(),
             interfaces,
+            enums: HashMap::new(),
             arrow_fn_count: 0,
             loop_stack: Vec::new(),
             optimized: optimize,
@@ -621,6 +622,8 @@ impl<'ctx> Codegen<'ctx> {
             None => ty.clone(),
         };
         match &substituted {
+            // A named enum lowers to its underlying representation.
+            Type::Named(name) if self.enums.contains_key(name) => self.enums[name].repr.clone(),
             Type::Named(name) => self.type_aliases.get(name).cloned().unwrap_or(substituted),
             _ => substituted,
         }
@@ -721,6 +724,15 @@ impl<'ctx> Codegen<'ctx> {
         for item in &program.items {
             if let Item::InterfaceDecl { name, fields } = item {
                 self.interfaces.insert(name.clone(), fields.clone());
+            }
+            if let Item::EnumDecl {
+                name,
+                repr,
+                members,
+            } = item
+            {
+                let (resolved, _) = resolve_enum(repr, members);
+                self.enums.insert(name.clone(), resolved);
             }
             if let Item::TypeAlias {
                 name,
@@ -1064,6 +1076,8 @@ impl<'ctx> Codegen<'ctx> {
         match item {
             Item::InterfaceDecl { .. } => Ok(()),
             Item::TypeAlias { .. } => Ok(()),
+            // Enums carry no runtime declaration; members lower at use sites.
+            Item::EnumDecl { .. } => Ok(()),
             Item::FnDecl {
                 name,
                 type_params,

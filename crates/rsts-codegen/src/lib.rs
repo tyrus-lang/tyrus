@@ -58,6 +58,8 @@ pub struct Codegen<'ctx> {
     return_types: Vec<Type>,
     type_aliases: HashMap<String, Type>,
     interfaces: HashMap<String, Vec<Field>>,
+    /// Resolved enums, keyed by name, for member lowering and repr resolution.
+    enums: HashMap<String, ResolvedEnum>,
     /// Monotonic suffix for anonymous function symbols.
     arrow_fn_count: usize,
     /// Loop nest stack: (continue_bb, break_bb)

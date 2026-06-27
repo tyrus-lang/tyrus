@@ -491,6 +491,9 @@ impl BorrowChecker {
                         ret: Box::new(ret_type.clone()),
                     },
                 );
+            } else if let Item::EnumDecl { name, .. } = item {
+                // The enum name is a value namespace (`Status.Success`).
+                self.declare(name, false, Type::Named(name.clone()));
             }
         }
         for item in &program.items {
@@ -503,6 +506,7 @@ impl BorrowChecker {
         match item {
             Item::InterfaceDecl { .. } => {}
             Item::TypeAlias { .. } => {}
+            Item::EnumDecl { .. } => {}
             Item::FnDecl {
                 name: _,
                 params,

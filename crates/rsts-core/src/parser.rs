@@ -264,6 +264,7 @@ impl Parser {
                     Item::InterfaceDecl { name, .. }
                     | Item::FnDecl { name, .. }
                     | Item::TypeAlias { name, .. }
+                    | Item::EnumDecl { name, .. }
                     | Item::Stmt(Stmt::VarDecl { name, .. }) => name.clone(),
                     _ => {
                         return Err(
@@ -356,6 +357,51 @@ impl Parser {
                     });
                 }
             }
+        }
+        // enum Name[: repr] { Member[ = value], ... }
+        if matches!(self.peek(), Some(Token::Enum)) {
+            self.advance();
+            let name = match self.advance() {
+                Some(Token::Ident(name)) => name.clone(),
+                other => return Err(format!("Expected enum name, found {other:?}")),
+            };
+            // Optional explicit representation: `enum Name: i32 { ... }`
+            let repr = if matches!(self.peek(), Some(Token::Colon)) {
+                self.advance();
+                self.parse_type()?
+            } else {
+                Type::Void
+            };
+            self.expect(&Token::LBrace)?;
+            let mut members = Vec::new();
+            while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                let member_name = match self.advance() {
+                    Some(Token::Ident(name)) => name.clone(),
+                    other => return Err(format!("Expected enum member name, found {other:?}")),
+                };
+                let value = if matches!(self.peek(), Some(Token::Eq)) {
+                    self.advance();
+                    Some(self.parse_expr()?)
+                } else {
+                    None
+                };
+                members.push(EnumMember {
+                    name: member_name,
+                    value,
+                });
+                if matches!(self.peek(), Some(Token::Comma)) {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            self.expect(&Token::RBrace)?;
+            self.skip_semicolon();
+            return Ok(Item::EnumDecl {
+                name,
+                repr,
+                members,
+            });
         }
         if matches!(self.peek(), Some(Token::Interface)) {
             self.advance();

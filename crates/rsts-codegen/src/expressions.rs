@@ -262,6 +262,16 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(value) = self.emit_numeric_constant(type_name, field) {
                         return Ok(value);
                     }
+                    // Enum member: lower to the member's resolved literal value.
+                    if let Some(enum_info) = self.enums.get(type_name) {
+                        if let Some((_, value)) =
+                            enum_info.members.iter().find(|(member, _)| member == field)
+                        {
+                            let value = value.clone();
+                            let repr = enum_info.repr.clone();
+                            return self.emit_expr_as(&value, &repr);
+                        }
+                    }
                 }
                 let object_type = self.expr_type_hint(object).ok_or_else(|| {
                     format!("error: cannot infer object type for field `{field}`")
@@ -2296,6 +2306,12 @@ impl<'ctx> Codegen<'ctx> {
                 if let Expr::Ident(type_name) = object.as_ref() {
                     if let Some(ty) = numeric_constant_type(type_name, field) {
                         return Some(ty);
+                    }
+                    // Enum member lowers to the enum's underlying representation.
+                    if let Some(enum_info) = self.enums.get(type_name) {
+                        if enum_info.members.iter().any(|(member, _)| member == field) {
+                            return Some(enum_info.repr.clone());
+                        }
                     }
                 }
                 let object_type = self.expr_type_hint(object)?;

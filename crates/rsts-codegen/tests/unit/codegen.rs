@@ -63,6 +63,41 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
 }
 
 #[test]
+fn emits_enum_members_as_native_constants() {
+    let source = r#"
+        enum Status { Success, Error, Pending }
+        enum HttpStatus { Ok = 200, NotFound = 404 }
+        enum Role { Admin = "admin", User = "user" }
+        enum Flag { Enabled = true, Disabled = false }
+        const main = (): void => {
+            const s: Status = Status.Pending;
+            const code: HttpStatus = HttpStatus.NotFound;
+            const role: Role = Role.Admin;
+            const flag: Flag = Flag.Enabled;
+            console.log(s as i32);
+            console.log(code as i32);
+            console.log(role as string);
+            console.log(flag as bool);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-enum-{}", std::process::id()));
+    compile(&program, "enum_lowering", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    // No runtime object: nominal discriminant 2 (Pending) and int value 404.
+    assert!(ir.contains("i32 2"));
+    assert!(ir.contains("404"));
+    // String enum member lowers to a global string constant.
+    assert!(ir.contains("admin"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_const_assertions_as_zero_cost_values() {
     let source = r#"
         const main = (): void => {

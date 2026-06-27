@@ -183,6 +183,13 @@ impl Printer {
             Item::InterfaceDecl { name, fields } => {
                 self.print_interface(name, fields);
             }
+            Item::EnumDecl {
+                name,
+                repr,
+                members,
+            } => {
+                self.print_enum(name, repr, members);
+            }
             Item::FnDecl {
                 name,
                 type_params,
@@ -263,6 +270,38 @@ impl Printer {
             self.print_type(&field.ty);
         }
         self.push(";");
+        self.newline_dedent();
+        self.push("}");
+    }
+
+    fn print_enum(&mut self, name: &str, repr: &Type, members: &[EnumMember]) {
+        self.push("enum ");
+        self.push(name);
+        if !matches!(repr, Type::Void) {
+            self.push(": ");
+            self.print_type(repr);
+        }
+        self.push_space();
+        self.push("{");
+        if members.is_empty() {
+            self.push(" }");
+            return;
+        }
+        self.newline_indent();
+        let mut first = true;
+        for member in members {
+            if !first {
+                self.push(",");
+                self.newline();
+            }
+            first = false;
+            self.push(&member.name);
+            if let Some(value) = &member.value {
+                self.push(" = ");
+                self.print_expr(value);
+            }
+        }
+        self.push(",");
         self.newline_dedent();
         self.push("}");
     }
@@ -1756,6 +1795,40 @@ mod tests {
     fn formats_var_decl() {
         let result = fmt("const x:i32=42;");
         assert_eq!(result, "const x: i32 = 42;\n");
+    }
+
+    #[test]
+    fn formats_nominal_enum() {
+        let result = fmt("enum Status{Success,Error,Pending}");
+        assert_eq!(
+            result,
+            "enum Status {\n    Success,\n    Error,\n    Pending,\n}\n"
+        );
+    }
+
+    #[test]
+    fn formats_valued_enum_with_repr() {
+        let result = fmt("enum HttpStatus:i64{Ok=200,NotFound=404}");
+        assert_eq!(
+            result,
+            "enum HttpStatus: i64 {\n    Ok = 200,\n    NotFound = 404,\n}\n"
+        );
+    }
+
+    #[test]
+    fn formats_string_enum() {
+        let result = fmt("enum Role{Admin=\"admin\",User=\"user\"}");
+        assert_eq!(
+            result,
+            "enum Role {\n    Admin = \"admin\",\n    User = \"user\",\n}\n"
+        );
+    }
+
+    #[test]
+    fn enum_formatting_is_idempotent() {
+        let once = fmt("enum Flag{Enabled=true,Disabled=false}");
+        let twice = fmt(&once);
+        assert_eq!(once, twice);
     }
 
     #[test]

@@ -130,8 +130,9 @@ source.rsts
 
 Powered by the [logos](https://github.com/maciejhirsz/logos) crate, the lexer
 scans the source string character by character and emits a flat list of typed
-tokens. Every keyword (`const`, `let`, `if`, `return`, `interface`, `readonly`,
-`unknown`, `never`, …), literal (`42`, `"hello"`, `3.14`, `` `template` ``),
+tokens. Every keyword (`const`, `let`, `if`, `return`, `interface`, `enum`,
+`readonly`, `unknown`, `never`, …), literal (`42`, `"hello"`, `3.14`,
+`` `template` ``),
 operator (`+`, `===`, `??`, `&`, `|`, …), and symbol (`{`, `(`, `;`, …) is
 converted to a token. Whitespace and comments are discarded.
 
@@ -146,13 +147,14 @@ converted to a token. Whitespace and comments are discarded.
 **Acronym:** *Parser* — consumes tokens and builds an **AST** (Abstract Syntax Tree).
 
 A hand-written recursive-descent parser that follows the grammar of the
-language. It recognizes TypeScript-compatible syntax for interfaces, functions,
-variables, control flow (`if`, `while`, `for`, `do...while`, `switch`, `match`),
-operators with correct precedence, destructuring, spread, and generics.
+language. It recognizes TypeScript-compatible syntax for interfaces, enums,
+functions, variables, control flow (`if`, `while`, `for`, `do...while`,
+`switch`, `match`), operators with correct precedence, destructuring, spread,
+and generics.
 
 **Output:** `Program` (the root AST node), containing items such as
-`Item::FnDecl`, `Item::InterfaceDecl`, `Item::TypeAlias`, `Item::Stmt`,
-and `Item::Import`.
+`Item::FnDecl`, `Item::InterfaceDecl`, `Item::EnumDecl`, `Item::TypeAlias`,
+`Item::Stmt`, and `Item::Import`.
 
 ---
 
@@ -1022,6 +1024,67 @@ value must be handled with the same null-safety rules as any other optional
 value. Object literals are checked for missing, extra, and incorrectly typed
 fields, and `{ ...object, key: value }` creates an immutable update with the
 same interface layout as the source object.
+
+### Enums
+
+rsts uses TypeScript-style `enum` declarations, but lowers them like the modern
+`const` + `as const` pattern: each member becomes a native constant and the
+enum name is a closed nominal type. There is no runtime object — members are
+compiled directly to their underlying value.
+
+A nominal enum has no explicit values; members receive automatic `i32`
+discriminants and never convert implicitly to an integer:
+
+```typescript
+enum Status {
+    Success,
+    Error,
+    Pending,
+}
+
+const state: Status = Status.Pending;
+```
+
+A primitive enum infers its representation from the member values — `i32` for
+integers, `string` for strings, and `bool` for booleans:
+
+```typescript
+enum HttpStatus {
+    Ok = 200,
+    NotFound = 404,
+}
+
+enum Role {
+    Admin = "admin",
+    User = "user",
+}
+
+enum FeatureFlag {
+    Enabled = true,
+    Disabled = false,
+}
+```
+
+The representation can also be declared explicitly. The allowed types are
+`i32`, `i64`, `i128`, `string`, and `bool` (floats are not allowed):
+
+```typescript
+enum Permission: i64 {
+    Read = 1,
+    Write = 2,
+    Admin = 4,
+}
+```
+
+Enums are validated for safety:
+
+- Members must be homogeneous — mixing integers, strings, and booleans is an
+  error (`E0702`).
+- A primitive enum cannot mix automatic and valued members (`E0703`).
+- Float values are rejected (`E0701`).
+- An inferred `i32` value that does not fit suggests `i64` or `i128` (`E0705`).
+- There is no implicit conversion from an enum to its underlying primitive —
+  use an explicit `as` cast (`Role.Admin as string`).
 
 ### Arrays
 
