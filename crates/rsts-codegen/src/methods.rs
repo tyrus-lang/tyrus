@@ -319,20 +319,10 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_call(print, &[float.into()], "").unwrap();
                 return;
             }
-            let fmt = self.builder.build_global_string_ptr("%f\n", "fmt").unwrap();
-            let f64_val = if float.get_type() == self.context.f64_type() {
-                float
-            } else if float.get_type().get_bit_width() < self.context.f64_type().get_bit_width() {
-                self.builder
-                    .build_float_ext(float, self.context.f64_type(), "float_print_ext")
-                    .unwrap()
-            } else {
-                self.builder
-                    .build_float_trunc(float, self.context.f64_type(), "float_print_trunc")
-                    .unwrap()
-            };
+            let text = self.emit_format_f64(float);
+            let fmt = self.builder.build_global_string_ptr("%s\n", "fmt").unwrap();
             self.builder
-                .build_call(printf, &[fmt.as_pointer_value().into(), f64_val.into()], "")
+                .build_call(printf, &[fmt.as_pointer_value().into(), text.into()], "")
                 .unwrap();
         } else if val.is_struct_value() {
             if let Type::Named(name) = transparent_codegen_type(hint) {
@@ -343,6 +333,33 @@ impl<'ctx> Codegen<'ctx> {
         } else if val.is_pointer_value() {
             self.builder.build_call(puts, &[val.into()], "").unwrap();
         }
+    }
+
+    /// Format a float as a C string using the runtime's display rules
+    /// (shortest round-trip, keeping a trailing `.0` for integral values).
+    fn emit_format_f64(&self, float: FloatValue<'ctx>) -> PointerValue<'ctx> {
+        let f64_type = self.context.f64_type();
+        let f64_val = if float.get_type() == f64_type {
+            float
+        } else if float.get_type().get_bit_width() < f64_type.get_bit_width() {
+            self.builder
+                .build_float_ext(float, f64_type, "float_fmt_ext")
+                .unwrap()
+        } else {
+            self.builder
+                .build_float_trunc(float, f64_type, "float_fmt_trunc")
+                .unwrap()
+        };
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let format_fn =
+            self.declare_libc_fn("rsts_format_f64", &[f64_type.into()], Some(ptr_type.into()));
+        self.builder
+            .build_call(format_fn, &[f64_val.into()], "float_fmt")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value()
     }
 
     /// Print an interface/struct value as `{ field: value, ... }` followed by a newline.
@@ -452,15 +469,8 @@ impl<'ctx> Codegen<'ctx> {
                 printf_str(fmt, int_val.into(), "obj.fmt.int");
             }
             _ if val.is_float_value() => {
-                let float = val.into_float_value();
-                let f64_val = if float.get_type() == self.context.f64_type() {
-                    float
-                } else {
-                    self.builder
-                        .build_float_ext(float, self.context.f64_type(), "obj.float.ext")
-                        .unwrap()
-                };
-                printf_str("%f", f64_val.into(), "obj.fmt.float");
+                let text = self.emit_format_f64(val.into_float_value());
+                printf_str("%s", text.into(), "obj.fmt.float");
             }
             _ if val.is_pointer_value() => {
                 printf_str("\"%s\"", val.into(), "obj.fmt.str");

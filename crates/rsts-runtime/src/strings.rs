@@ -35,6 +35,19 @@ fn clamp_byte_index(index: i64, len: usize) -> usize {
     }
 }
 
+/// Format a float for display: shortest round-tripping representation, but
+/// keeping a trailing `.0` for integral values (so `1.0` prints as `1.0`,
+/// not `1` or `1.000000`). Returns a heap C string owned by the caller.
+#[no_mangle]
+pub extern "C" fn rsts_format_f64(value: f64) -> *mut c_char {
+    let formatted = if value.is_finite() && value == value.trunc() {
+        format!("{value:.1}")
+    } else {
+        format!("{value}")
+    };
+    alloc_string(&formatted)
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn rsts_string_char_at(s: *const c_char, index: i64) -> *mut c_char {
     let Ok(text) = text(s) else {
