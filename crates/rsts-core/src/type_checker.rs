@@ -2150,6 +2150,16 @@ impl TypeChecker {
         optional: bool,
     ) -> ValueType {
         if matches!(object, Expr::Ident(name) if name == "console") {
+            // The analyzer records an expression node for the receiver of every
+            // method call (here `console`). It is not type-checked, so emit a
+            // matching expression slot to keep the node/expression zip aligned;
+            // otherwise every expression hover after the first `console.log`
+            // would be shifted by one.
+            let ordinal = self.expressions.len() as u32;
+            self.expressions.push(InferredExpression {
+                ordinal,
+                ty: "console".to_string(),
+            });
             if !matches!(method, "log" | "error" | "warn") {
                 self.error(
                     "E0599",
