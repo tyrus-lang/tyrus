@@ -363,7 +363,7 @@ fn checks_calls_using_resolved_import_types() {
             ret: Box::new(Type::I32),
         },
     )]);
-    let analysis = analyze_with_imports(source, &imports, &HashMap::new());
+    let analysis = analyze_with_imports(source, &imports, &HashMap::new(), &HashMap::new());
     assert!(analysis
         .diagnostics
         .iter()
@@ -402,4 +402,118 @@ fn keeps_template_interpolation_types_aligned_with_spans() {
         analysis.type_at(source.find('`').unwrap()).unwrap().ty,
         "string"
     );
+}
+
+#[test]
+fn export_function_keyword_is_exported() {
+    let source = r#"
+export function greet(name: string): string {
+    return "hello " + name;
+}
+export type Score = i32;
+export let mutableCount: i32 = 0;
+export const PI: f64 = 3.14159;
+export interface Point {
+    x: f64;
+    y: f64;
+}
+"#;
+    let analysis = analyze(source);
+    let greet = analysis
+        .symbols
+        .iter()
+        .find(|s| s.name == "greet")
+        .unwrap_or_else(|| panic!("greet not found; symbols: {:?}", analysis.symbols.iter().map(|s| &s.name).collect::<Vec<_>>()));
+    assert_eq!(greet.kind, SymbolKind::Function);
+    assert!(greet.exported, "greet must be exported");
+
+    let point = analysis
+        .symbols
+        .iter()
+        .find(|s| s.name == "Point")
+        .unwrap_or_else(|| panic!("Point not found; symbols: {:?}", analysis.symbols.iter().map(|s| &s.name).collect::<Vec<_>>()));
+    assert_eq!(point.kind, SymbolKind::Interface);
+    assert!(point.exported, "Point must be exported");
+    assert!(
+        matches!(&point.semantic_type, Some(Type::Object(fields)) if fields.len() == 2),
+        "Point must have Object semantic_type with 2 fields, got: {:?}", point.semantic_type
+    );
+}
+
+#[test]
+fn object_literal_keys_are_not_parameters() {
+    // 'x' and 'y' as object literal keys should NOT become Parameter symbols
+    // 'p' as a typed variable should NOT be Parameter either
+    let source = r#"
+const p: Point = { x: 1.0, y: 2.0 };
+"#;
+    let analysis = analyze(source);
+    for s in &analysis.symbols {
+        if s.name == "x" || s.name == "y" || s.name == "p" {
+            assert_ne!(s.kind, SymbolKind::Parameter,
+                "symbol '{}' should not be Parameter (kind={:?})", s.name, s.kind);
+        }
+    }
+    let param_refs = analysis.parameter_refs(source);
+    // No position in source should be highlighted as parameter reference
+    // (p, x, y are not semantic parameters)
+    let p_pos = source.find("= p").map(|i| i + 2); // any reference to 'p' outside decl
+    if let Some(pos) = p_pos {
+        assert!(!param_refs.iter().any(|r| r.contains(&pos)),
+            "p should not appear as parameter reference in semantic tokens");
+    }
+}
+
+#[test]
+fn interface_import_resolves_correctly() {
+    let interface_fields = vec![
+        Field { name: "x".to_string(), ty: Type::F64, optional: false, readonly: false },
+        Field { name: "y".to_string(), ty: Type::F64, optional: false, readonly: false },
+    ];
+    let source = r#"
+import { Point } from "./geo";
+const p: Point = { x: 1.0, y: 2.0 };
+console.log(p);
+"#;
+    let analysis = analyze_with_imports(
+        source,
+        &HashMap::from([("Point".to_string(), Type::Named("Point".to_string()))]),
+        &HashMap::from([("Point".to_string(), interface_fields)]),
+        &HashMap::new(),
+    );
+    let has_unused_point = analysis
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "W0001" && d.message.contains("Point"));
+    assert!(!has_unused_point, "Point should not be reported as unused import");
+    let has_type_mismatch = analysis
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "E0308" && d.message.contains("Point"));
+    assert!(!has_type_mismatch, "Point = {{x:1.0, y:2.0}} should not produce E0308");
+}
+
+#[test]
+fn account_interface_with_optional_and_readonly_fields() {
+    let fields = vec![
+        Field { name: "id".to_string(), ty: Type::U64, readonly: true, optional: false },
+        Field { name: "owner".to_string(), ty: Type::Str, readonly: false, optional: false },
+        Field { name: "nickname".to_string(), ty: Type::Str, readonly: false, optional: true },
+        Field { name: "active".to_string(), ty: Type::Bool, readonly: false, optional: false },
+    ];
+    let source = r#"
+import { Account } from "./interfaces/examples";
+const account: Account = { id: 1, owner: "TitenQ", nickname: "titenq", active: true };
+console.log(account);
+"#;
+    let analysis = analyze_with_imports(
+        source,
+        &HashMap::from([("Account".to_string(), Type::Named("Account".to_string()))]),
+        &HashMap::from([("Account".to_string(), fields)]),
+        &HashMap::new(),
+    );
+    let errors: Vec<_> = analysis.diagnostics.iter()
+        .filter(|d| d.code == "E0308" || d.code == "E0277")
+        .collect();
+    assert!(errors.is_empty(), "Account object literal should not produce errors: {errors:?}");
 }

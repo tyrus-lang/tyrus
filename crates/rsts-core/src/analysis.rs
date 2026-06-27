@@ -194,13 +194,14 @@ struct SymbolPrototype {
 }
 
 pub fn analyze(source: &str) -> DocumentAnalysis {
-    analyze_with_imports(source, &HashMap::new(), &HashMap::new())
+    analyze_with_imports(source, &HashMap::new(), &HashMap::new(), &HashMap::new())
 }
 
 pub fn analyze_with_imports(
     source: &str,
     import_types: &HashMap<String, Type>,
     import_interfaces: &HashMap<String, Vec<Field>>,
+    import_type_aliases: &HashMap<String, Type>,
 ) -> DocumentAnalysis {
     let mut diagnostics = Vec::new();
     let tokens = Token::lexer(source)
@@ -283,14 +284,11 @@ pub fn analyze_with_imports(
         };
         let variable_declaration =
             index > 0 && matches!(tokens[index - 1].token, Token::Const | Token::Let);
-        let parameter_declaration = index + 1 < tokens.len()
-            && matches!(tokens[index + 1].token, Token::Colon)
-            && !import_tokens.contains(&index)
-            || node_spans.iter().any(|node| {
-                node.kind == AstNodeKind::Parameter
-                    && node.range.start <= token.range.start
-                    && token.range.end <= node.range.end
-            });
+        let parameter_declaration = node_spans.iter().any(|node| {
+            node.kind == AstNodeKind::Parameter
+                && node.range.start <= token.range.start
+                && token.range.end <= node.range.end
+        });
         if !variable_declaration && !parameter_declaration {
             continue;
         }
@@ -365,7 +363,7 @@ pub fn analyze_with_imports(
             .map(|symbol| symbol.declaration.clone());
     }
 
-    let check_result = TypeChecker::new().analyze_program_with_imports(&program, import_types, import_interfaces);
+    let check_result = TypeChecker::new().analyze_program_with_imports(&program, import_types, import_interfaces, import_type_aliases);
     let mut contextual_parameters = check_result.contextual_parameters.iter();
     for symbol in symbols.iter_mut().filter(|symbol| {
         symbol.kind == SymbolKind::Parameter && matches!(symbol.semantic_type, Some(Type::Infer))
@@ -785,8 +783,16 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::LBrace));
                 start = self.last_start();
                 for (name, value) in fields {
+                    let key_start = self.current_start();
                     self.seek(|token| matches!(token, Token::Ident(field) if field == name));
-                    self.expression(value);
+                    let value_range = self.expression(value);
+                    // Extend the value's expression node back to its key so hovering
+                    // the property name reports the field value type, not the object.
+                    if let Some(node) = self.nodes.iter_mut().rev().find(|node| {
+                        node.kind == AstNodeKind::Expression && node.range == value_range
+                    }) {
+                        node.range.start = key_start;
+                    }
                 }
                 self.seek(|token| matches!(token, Token::RBrace));
             }
@@ -1841,6 +1847,72 @@ fn collect_type_declaration_symbols(
                         semantic_type: Some(ty.clone()),
                         parameters: Vec::new(),
                         kind: SymbolKind::TypeAlias,
+                        declaration: range,
+                        scope: 0..source.len(),
+                        exported: exported.contains(name),
+                        import_source: None,
+                        imported_name: None,
+                        documentation: None,
+                    });
+                }
+            }
+            Item::FnDecl {
+                name,
+                params,
+                ret_type,
+                ..
+            } => {
+                // Only handle `function name(...)` keyword declarations here.
+                // Arrow functions (`const name = (...) => ...`) also produce Item::FnDecl
+                // but their name token follows `const`/`let` — the main scan loop picks them up.
+                // Detect by checking that Token::Ident(name) immediately follows Token::Function.
+                let cursor_before = cursor;
+                cursor = advance_token(tokens, cursor, |token| matches!(token, Token::Function));
+                let is_keyword_decl = tokens
+                    .get(cursor)
+                    .map(|t| matches!(&t.token, Token::Ident(v) if v == name))
+                    .unwrap_or(false);
+                if !is_keyword_decl {
+                    cursor = cursor_before;
+                    continue;
+                }
+                cursor = advance_token(
+                    tokens,
+                    cursor,
+                    |token| matches!(token, Token::Ident(value) if value == name),
+                );
+                let index = cursor.saturating_sub(1);
+                if index < tokens.len() && declarations.insert(index) {
+                    let range = tokens[index].range.clone();
+                    let ty = Type::Function {
+                        params: params.iter().map(|p| p.ty.clone()).collect(),
+                        ret: Box::new(ret_type.clone()),
+                    };
+                    let display_ty = format!(
+                        "({}) => {ret_type}",
+                        params
+                            .iter()
+                            .map(|p| {
+                                let ps = match &p.pattern {
+                                    ParamPattern::Name(n) => n.clone(),
+                                    ParamPattern::Array(names) => {
+                                        format!("[{}]", names.join(", "))
+                                    }
+                                    ParamPattern::Object(names) => {
+                                        format!("{{{}}}", names.join(", "))
+                                    }
+                                };
+                                format!("{ps}: {}", p.ty)
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    symbols.push(Symbol {
+                        name: name.clone(),
+                        ty: display_ty,
+                        semantic_type: Some(ty),
+                        parameters: params.clone(),
+                        kind: SymbolKind::Function,
                         declaration: range,
                         scope: 0..source.len(),
                         exported: exported.contains(name),

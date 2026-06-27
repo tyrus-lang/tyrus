@@ -145,7 +145,7 @@ impl TypeChecker {
     }
 
     pub fn check_program(self, program: &Program) -> Vec<CheckDiagnostic> {
-        self.analyze_program_with_imports(program, &HashMap::new(), &HashMap::new())
+        self.analyze_program_with_imports(program, &HashMap::new(), &HashMap::new(), &HashMap::new())
             .diagnostics
     }
 
@@ -154,7 +154,7 @@ impl TypeChecker {
         program: &Program,
         import_types: &HashMap<String, Type>,
     ) -> Vec<CheckDiagnostic> {
-        self.analyze_program_with_imports(program, import_types, &HashMap::new())
+        self.analyze_program_with_imports(program, import_types, &HashMap::new(), &HashMap::new())
             .diagnostics
     }
 
@@ -163,6 +163,7 @@ impl TypeChecker {
         program: &Program,
         import_types: &HashMap<String, Type>,
         import_interfaces: &HashMap<String, Vec<Field>>,
+        import_type_aliases: &HashMap<String, Type>,
     ) -> CheckResult {
         self.interfaces.insert(
             "HttpRequest".to_string(),
@@ -247,6 +248,9 @@ impl TypeChecker {
         );
         for (name, fields) in import_interfaces {
             self.interfaces.entry(name.clone()).or_insert_with(|| fields.clone());
+        }
+        for (name, ty) in import_type_aliases {
+            self.type_aliases.entry(name.clone()).or_insert_with(|| ty.clone());
         }
         for item in &program.items {
             match item {
@@ -1856,7 +1860,14 @@ impl TypeChecker {
             | Expr::IntLit(_)
             | Expr::FloatLit(_)
             | Expr::BoolLit(_)
-            | Expr::Null => ValueType::Known(Type::Lit(Box::new(expr.clone()))),
+            | Expr::Null => {
+                let ty = ValueType::Known(Type::Lit(Box::new(expr.clone())));
+                self.expressions.push(InferredExpression {
+                    ordinal: self.expressions.len() as u32,
+                    ty: ty.display(),
+                });
+                ty
+            }
             _ => self.check_expr(expr),
         }
     }
@@ -2882,9 +2893,13 @@ impl TypeChecker {
                 if symbol.kind != SymbolKind::Import || symbol.used {
                     return false;
                 }
-                // Interface imports are used as type annotations, not value expressions;
-                // suppress the warning when the import resolves to a known interface.
-                !matches!(&symbol.ty, ValueType::Known(Type::Named(n)) if self.interfaces.contains_key(n.as_str()))
+                // Interface and type alias imports are used as type annotations, not value
+                // expressions; suppress the warning when the import resolves to a known
+                // interface or type alias.
+                let is_type_import = matches!(&symbol.ty, ValueType::Known(Type::Named(n))
+                    if self.interfaces.contains_key(n.as_str())
+                        || self.type_aliases.contains_key(n.as_str()));
+                !is_type_import
             })
             .map(|(name, _)| name.clone())
             .collect::<Vec<_>>();
@@ -3707,6 +3722,7 @@ fn is_console_value(ty: &ValueType) -> bool {
         || matches!(ty, ValueType::Known(Type::Union(variants)) if variants.iter().all(|v| {
             is_console_value(&ValueType::Known(v.clone()))
         }))
+        || matches!(ty, ValueType::Known(Type::Named(_) | Type::Object(_)) | ValueType::Object(_))
 }
 
 fn is_template_value(ty: &ValueType) -> bool {

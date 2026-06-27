@@ -108,7 +108,9 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let offset = position_to_byte_offset(&source, text_document.position);
-        let analysis = analyze(&source);
+        let analysis = self
+            .analyze_document(&text_document.text_document.uri, &source)
+            .await;
         if let Some(diagnostic) = analysis.diagnostics.iter().find(|diagnostic| {
             diagnostic.range.contains(&offset)
                 || diagnostic

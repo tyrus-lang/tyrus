@@ -99,11 +99,11 @@
     "parameters": {
       "patterns": [
         {
-          "match": "(?:\\(|,)\\s*(?:\\.\\.\\.\\s*)?([A-Za-z_][A-Za-z0-9_]*)(?:\\?)?(?=\\s*(?::|=|,|\\)))",
+          "match": "(?<=\\()\\s*(?:\\.\\.\\.\\s*)?([A-Za-z_][A-Za-z0-9_]*)(?:\\?)?(?=\\s*(?::|=|,))",
           "captures": { "1": { "name": "variable.parameter.rsts" } }
         },
         {
-          "match": "(?:\\(|,)\\s*(?:\\.\\.\\.\\s*)?(\\{[^}]*\\}|\\[[^\\]]*\\])(?:\\?)?(?=\\s*(?::|=|,|\\)))",
+          "match": "(?<=\\()\\s*(?:\\.\\.\\.\\s*)?(\\{[^}]*\\}|\\[[^\\]]*\\])(?:\\?)?(?=\\s*(?::|=|,))",
           "captures": { "1": { "name": "variable.parameter.destructured.rsts" } }
         }
       ]
@@ -129,7 +129,7 @@
       "patterns": [
         {
           "name": "meta.type.annotation.rsts",
-          "begin": ":(?=\\s*(?:&\\s*(?:mut\\s+)?|\\{|\\(|[A-Za-z_][A-Za-z0-9_]*)(?:\\s*(?:<|\\[\\]|\\?|=>|[,)=;={]))?)",
+          "begin": ":(?!\\s*(?:true|false|null)\\b)(?=\\s*(?:&\\s*(?:mut\\s+)?|\\{|\\(|[A-Za-z_][A-Za-z0-9_]*)(?:\\s*(?:<|\\[\\]|\\?|=>|[,)=;={]))?)",
           "beginCaptures": { "0": { "name": "keyword.control.type.annotation.rsts" } },
           "end": "(?=\\s*(?:[,)=;{]|=>|=))",
           "patterns": [
@@ -200,8 +200,8 @@
     },
     "constants": {
       "patterns": [
-        { "name": "constant.language.boolean.rsts", "match": "\\b(?:true|false)\\b" },
-        { "name": "constant.language.null.rsts", "match": "\\bnull\\b" }
+        { "name": "constant.numeric.boolean.rsts", "match": "\\b(?:true|false)\\b" },
+        { "name": "constant.numeric.null.rsts", "match": "\\bnull\\b" }
       ]
     },
     "operators": {

@@ -15,6 +15,7 @@ use inkwell::types::{
 };
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValueEnum, FunctionValue, GlobalValue, IntValue, PointerValue,
+    StructValue,
 };
 use inkwell::IntPredicate;
 use rsts_core::ast::*;

@@ -18,20 +18,28 @@ impl Backend {
         fs::read_to_string(uri.to_file_path().ok()?).ok()
     }
 
-    pub(super) async fn publish_analysis(&self, uri: Url, source: &str, version: Option<i32>) {
+    /// Analyze a document resolving its imports, so interface/type imports are
+    /// known to the type checker (suppresses spurious W0001/E0308 and yields
+    /// correct inferred types). Used by diagnostics, hover, and semantic tokens.
+    pub(super) async fn analyze_document(&self, uri: &Url, source: &str) -> DocumentAnalysis {
         let mut analysis = analyze(source);
-        let (import_types, import_interfaces) =
-            self.add_import_diagnostics(&uri, &mut analysis).await;
-        if !import_types.is_empty() || !import_interfaces.is_empty() {
+        let (import_types, import_interfaces, import_type_aliases) =
+            self.add_import_diagnostics(uri, &mut analysis).await;
+        if !import_types.is_empty() || !import_interfaces.is_empty() || !import_type_aliases.is_empty() {
             let import_diagnostics = analysis
                 .diagnostics
                 .iter()
                 .filter(|diagnostic| matches!(diagnostic.code.as_str(), "E0432" | "E0583"))
                 .cloned()
                 .collect::<Vec<_>>();
-            analysis = analyze_with_imports(source, &import_types, &import_interfaces);
+            analysis = analyze_with_imports(source, &import_types, &import_interfaces, &import_type_aliases);
             analysis.diagnostics.extend(import_diagnostics);
         }
+        analysis
+    }
+
+    pub(super) async fn publish_analysis(&self, uri: Url, source: &str, version: Option<i32>) {
+        let analysis = self.analyze_document(&uri, source).await;
         let diagnostics = analysis
             .diagnostics
             .iter()
@@ -46,11 +54,12 @@ impl Backend {
         &self,
         uri: &Url,
         analysis: &mut DocumentAnalysis,
-    ) -> (HashMap<String, Type>, HashMap<String, Vec<Field>>) {
+    ) -> (HashMap<String, Type>, HashMap<String, Vec<Field>>, HashMap<String, Type>) {
         let mut import_types = HashMap::new();
         let mut import_interfaces = HashMap::new();
+        let mut import_type_aliases = HashMap::new();
         let Ok(document_path) = uri.to_file_path() else {
-            return (import_types, import_interfaces);
+            return (import_types, import_interfaces, import_type_aliases);
         };
         for import in analysis
             .symbols
@@ -110,16 +119,18 @@ impl Backend {
                 .iter()
                 .find(|symbol| symbol.exported && symbol.name == imported)
             {
-                if let Some(ty) = &target.semantic_type {
-                    if let Type::Object(fields) = ty {
+                if target.kind == SymbolKind::Interface {
+                    if let Some(Type::Object(fields)) = &target.semantic_type {
                         import_interfaces.insert(import.name.clone(), fields.clone());
-                        import_types.insert(
-                            import.name.clone(),
-                            Type::Named(imported.to_string()),
-                        );
-                    } else {
-                        import_types.insert(import.name.clone(), ty.clone());
+                        import_types.insert(import.name.clone(), Type::Named(imported.to_string()));
                     }
+                } else if target.kind == SymbolKind::TypeAlias {
+                    if let Some(ty) = &target.semantic_type {
+                        import_type_aliases.insert(import.name.clone(), ty.clone());
+                        import_types.insert(import.name.clone(), Type::Named(imported.to_string()));
+                    }
+                } else if let Some(ty) = &target.semantic_type {
+                    import_types.insert(import.name.clone(), ty.clone());
                 }
             } else {
                 analysis.diagnostics.push(AnalysisDiagnostic {
@@ -132,7 +143,7 @@ impl Backend {
                 });
             }
         }
-        (import_types, import_interfaces)
+        (import_types, import_interfaces, import_type_aliases)
     }
 
     pub(super) async fn exported_symbols(&self) -> Vec<IndexedExport> {

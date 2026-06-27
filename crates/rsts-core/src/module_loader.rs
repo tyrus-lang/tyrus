@@ -18,6 +18,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Str),
                 },
                 interface_fields: None,
+                type_alias_ty: None,
             },
         ),
         (
@@ -29,6 +30,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Void),
                 },
                 interface_fields: None,
+                type_alias_ty: None,
             },
         ),
     ])
@@ -45,6 +47,7 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Named("HttpRouter".to_string())),
                 },
                 interface_fields: None,
+                type_alias_ty: None,
             },
         ),
         (
@@ -64,6 +67,7 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Void),
                 },
                 interface_fields: None,
+                type_alias_ty: None,
             },
         ),
     ])
@@ -103,6 +107,7 @@ struct ExportInfo {
     target: String,
     ty: Type,
     interface_fields: Option<Vec<Field>>,
+    type_alias_ty: Option<Type>,
 }
 
 impl ModuleLoader {
@@ -139,6 +144,7 @@ impl ModuleLoader {
         let mut symbols = HashMap::new();
         let mut import_types = HashMap::new();
         let mut import_interfaces = HashMap::new();
+        let mut import_type_aliases = HashMap::new();
         let mut occupied = HashSet::new();
 
         for import in &program.imports {
@@ -170,10 +176,13 @@ impl ModuleLoader {
                 if let Some(fields) = &target.interface_fields {
                     import_interfaces.insert(specifier.local.clone(), fields.clone());
                 }
+                if let Some(alias_ty) = &target.type_alias_ty {
+                    import_type_aliases.insert(specifier.local.clone(), alias_ty.clone());
+                }
             }
         }
 
-        let analysis = analyze_with_imports(&source, &import_types, &import_interfaces);
+        let analysis = analyze_with_imports(&source, &import_types, &import_interfaces, &import_type_aliases);
         let errors = analysis
             .diagnostics
             .iter()
@@ -208,6 +217,7 @@ impl ModuleLoader {
                 target: target.clone(),
                 ty: item_type(item).unwrap(),
                 interface_fields: item_interface_fields(item),
+                type_alias_ty: item_type_alias_ty(item),
             };
             declarations.insert(name.to_string(), info);
             symbols.insert(name.to_string(), target);
@@ -291,6 +301,13 @@ fn item_type(item: &Item) -> Option<Type> {
 fn item_interface_fields(item: &Item) -> Option<Vec<Field>> {
     match item {
         Item::InterfaceDecl { fields, .. } => Some(fields.clone()),
+        _ => None,
+    }
+}
+
+fn item_type_alias_ty(item: &Item) -> Option<Type> {
+    match item {
+        Item::TypeAlias { ty, .. } => Some(ty.clone()),
         _ => None,
     }
 }

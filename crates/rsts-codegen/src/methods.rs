@@ -334,8 +334,138 @@ impl<'ctx> Codegen<'ctx> {
             self.builder
                 .build_call(printf, &[fmt.as_pointer_value().into(), f64_val.into()], "")
                 .unwrap();
+        } else if val.is_struct_value() {
+            if let Type::Named(name) = transparent_codegen_type(hint) {
+                if self.interfaces.contains_key(name.as_str()) {
+                    self.emit_print_struct(val.into_struct_value(), name);
+                }
+            }
         } else if val.is_pointer_value() {
             self.builder.build_call(puts, &[val.into()], "").unwrap();
+        }
+    }
+
+    /// Print an interface/struct value as `{ field: value, ... }` followed by a newline.
+    fn emit_print_struct(&self, struct_val: StructValue<'ctx>, type_name: &str) {
+        let printf = self.declare_printf();
+        let Some(fields) = self.interfaces.get(type_name).cloned() else {
+            return;
+        };
+        let emit_literal = |text: &str, name: &str| {
+            let ptr = self.builder.build_global_string_ptr(text, name).unwrap();
+            self.builder
+                .build_call(printf, &[ptr.as_pointer_value().into()], "")
+                .unwrap();
+        };
+        emit_literal("{ ", "obj.open");
+        for (index, field) in fields.iter().enumerate() {
+            if index > 0 {
+                emit_literal(", ", "obj.sep");
+            }
+            emit_literal(&format!("{}: ", field.name), "obj.label");
+            let field_val = self
+                .builder
+                .build_extract_value(struct_val, index as u32, &field.name)
+                .unwrap();
+            self.emit_print_scalar_inline(field_val, &field_storage_type(field));
+        }
+        emit_literal(" }\n", "obj.close");
+    }
+
+    /// Print a single value without a trailing newline; strings are quoted and
+    /// optionals render as `undefined` when absent. Used for object fields.
+    fn emit_print_scalar_inline(&self, val: BasicValueEnum<'ctx>, hint: &Type) {
+        let printf = self.declare_printf();
+        let printf_str = |fmt: &str, arg: BasicMetadataValueEnum<'ctx>, name: &str| {
+            let fmt_ptr = self.builder.build_global_string_ptr(fmt, name).unwrap();
+            self.builder
+                .build_call(printf, &[fmt_ptr.as_pointer_value().into(), arg], "")
+                .unwrap();
+        };
+        match transparent_codegen_type(hint) {
+            Type::Bool => {
+                let truthy = self
+                    .builder
+                    .build_global_string_ptr("true", "obj.bool.true")
+                    .unwrap();
+                let falsy = self
+                    .builder
+                    .build_global_string_ptr("false", "obj.bool.false")
+                    .unwrap();
+                let text = self
+                    .builder
+                    .build_select(
+                        val.into_int_value(),
+                        truthy.as_pointer_value(),
+                        falsy.as_pointer_value(),
+                        "obj.bool.text",
+                    )
+                    .unwrap();
+                printf_str("%s", text.into(), "obj.fmt.bool");
+            }
+            Type::Optional(inner) => {
+                let ptr = val.into_pointer_value();
+                let is_null = self.builder.build_is_null(ptr, "obj.opt.null").unwrap();
+                let func = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent());
+                let Some(func) = func else { return };
+                let null_bb = self.context.append_basic_block(func, "obj.opt.none");
+                let some_bb = self.context.append_basic_block(func, "obj.opt.some");
+                let cont_bb = self.context.append_basic_block(func, "obj.opt.cont");
+                self.builder
+                    .build_conditional_branch(is_null, null_bb, some_bb)
+                    .unwrap();
+                self.builder.position_at_end(null_bb);
+                let undefined = self
+                    .builder
+                    .build_global_string_ptr("undefined", "obj.opt.undef")
+                    .unwrap();
+                printf_str("%s", undefined.as_pointer_value().into(), "obj.fmt.undef");
+                self.builder.build_unconditional_branch(cont_bb).unwrap();
+                self.builder.position_at_end(some_bb);
+                // Optionals box their payload behind a pointer (see emit_expr_as):
+                // load the stored value before printing it.
+                let inner_ty = self.llvm_type(inner);
+                let loaded = self
+                    .builder
+                    .build_load(inner_ty, ptr, "obj.opt.load")
+                    .unwrap();
+                self.emit_print_scalar_inline(loaded, inner);
+                self.builder.build_unconditional_branch(cont_bb).unwrap();
+                self.builder.position_at_end(cont_bb);
+            }
+            Type::Named(name) if self.interfaces.contains_key(name.as_str()) => {
+                self.emit_print_struct(val.into_struct_value(), name);
+            }
+            hint if val.is_int_value() => {
+                let int_val = val.into_int_value();
+                let bits = int_val.get_type().get_bit_width();
+                let unsigned = is_unsigned_int_type(hint);
+                let fmt = match (bits, unsigned) {
+                    (64, true) => "%llu",
+                    (64, false) => "%lld",
+                    (_, true) => "%u",
+                    (_, false) => "%d",
+                };
+                printf_str(fmt, int_val.into(), "obj.fmt.int");
+            }
+            _ if val.is_float_value() => {
+                let float = val.into_float_value();
+                let f64_val = if float.get_type() == self.context.f64_type() {
+                    float
+                } else {
+                    self.builder
+                        .build_float_ext(float, self.context.f64_type(), "obj.float.ext")
+                        .unwrap()
+                };
+                printf_str("%f", f64_val.into(), "obj.fmt.float");
+            }
+            _ if val.is_pointer_value() => {
+                printf_str("\"%s\"", val.into(), "obj.fmt.str");
+            }
+            _ => {}
         }
     }
 

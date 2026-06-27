@@ -263,6 +263,7 @@ impl Parser {
                 let name = match &item {
                     Item::InterfaceDecl { name, .. }
                     | Item::FnDecl { name, .. }
+                    | Item::TypeAlias { name, .. }
                     | Item::Stmt(Stmt::VarDecl { name, .. }) => name.clone(),
                     _ => {
                         return Err(
