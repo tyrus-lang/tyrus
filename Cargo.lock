@@ -694,7 +694,9 @@ dependencies = [
  "rsts-codegen",
  "rsts-core",
  "rsts-fmt",
+ "rsts-lint",
  "rsts-lsp",
+ "serde",
  "serde_json",
 ]
 
@@ -718,6 +720,16 @@ dependencies = [
 
 [[package]]
 name = "rsts-fmt"
+version = "0.1.0"
+dependencies = [
+ "logos",
+ "rsts-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rsts-lint"
 version = "0.1.0"
 dependencies = [
  "logos",

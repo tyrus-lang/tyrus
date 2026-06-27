@@ -15,6 +15,7 @@ members = [
     "crates/rsts-lsp",
     "crates/rsts-runtime",
     "crates/rsts-fmt",
+    "crates/rsts-lint",
 ]
 resolver = "2"
 
@@ -43,7 +44,9 @@ path = "src/main.rs"
 rsts-codegen = { path = "crates/rsts-codegen" }
 rsts-core = { path = "crates/rsts-core" }
 rsts-fmt = { path = "crates/rsts-fmt" }
+rsts-lint = { path = "crates/rsts-lint" }
 rsts-lsp = { path = "crates/rsts-lsp" }
+serde.workspace = true
 serde_json.workspace = true
 
 [profile.release]

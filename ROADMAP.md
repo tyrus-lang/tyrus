@@ -310,6 +310,151 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 
 ---
 
-### Ordem recomendada para os próximos ciclos
+Colocar os itens abaixo na seção correspondente com o check em branco pra ser implementado posteriormente:
+
+Map
+
+O Map (Chave e Valor)
+No TypeScript:
+
+TypeScript
+const usuarios = new Map<string, number>();
+usuarios.set("leandro", 30);
+Como vimos na discussão do rsts.json, o equivalente perfeito do Map no Rust é o std::collections::HashMap.
+
+O .set(chave, valor) do rsts vira .insert(chave, valor) no Rust.
+
+O .get(chave) vira .get(&chave).
+
+No Rust, a struct HashMap possui o método .len() que retorna exatamente a quantidade de chaves guardadas ali dentro. Para implementar isso na runtime do rsts, basta fazer com que a propriedade .size do objeto TypeScript chame o método .len() do Rust por baixo dos panos:
+
+A grande sacada de otimização para o rsts (with_capacity)
+Como você está criando uma linguagem focada em alta performance, você pode implementar uma otimização fantástica na biblioteca padrão do rsts que o JavaScript do Node.js não consegue fazer tão bem.
+
+Quando o usuário passa um array de valores para o new Map([...]), o seu compilador consegue contar instantaneamente quantos elementos estão sendo passados (neste caso, 2 elementos).
+
+Em vez de criar um HashMap vazio tradicional, a sua runtime pode usar o método HashMap::with_capacity do Rust:
+
+Set
+
+O Set (Valores Únicos)
+No TypeScript, o desenvolvedor escreve:
+
+TypeScript
+const numeros = new Set<number>();
+numeros.add(1);
+numeros.add(1); // Ignorado automaticamente!
+No Rust, você vai mapear o Set diretamente para a estrutura std::collections::HashSet. Ela é extremamente rápida e faz exatamente o mesmo controle de unicidade usando algoritmos de hash.
+
+O método .add() do rsts vira o .insert() do HashSet no Rust.
+
+O método .has() vira o .contains().
+
+Symbol
+
+O Symbol (Identificadores Únicos)
+O Symbol é um pouco diferente porque ele não é uma coleção, mas um tipo primitivo. No JavaScript, cada Symbol() gerado é garantido como único no ecossistema inteiro da memória:
+
+TypeScript
+const chave1 = Symbol("id");
+const chave2 = Symbol("id");
+console.log(chave1 === chave2); // false! Mesmo tendo a mesma descrição
+Para implementar o Symbol na Runtime em Rust do rsts, você pode criar uma estrutura simples que gera um número identificador (ID) incremental global de 64 bits toda vez que for chamada:
+
+Rust
+// Na runtime do rsts
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static SYMBOL_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+pub struct RstsSymbol {
+    id: u64,
+    description: Option<String>,
+}
+
+impl RstsSymbol {
+    pub fn new(description: Option<String>) -> Self {
+        // Garante que cada Symbol ganha um ID único e seguro entre threads
+        let next_id = SYMBOL_COUNTER.fetch_add(1, Ordering::SeqCst);
+        RstsSymbol { id: next_id, description }
+    }
+}
+
+Na hora de comparar se um Symbol é igual a outro (===), o seu compilador apenas verifica se os IDs numéricos deles são iguais por baixo dos panos. É ultra-rápido!
+
+Record
+
+O que é o Record<K, V> e como seria a implementação?
+No TypeScript, o Record não é uma classe ou uma estrutura de dados de runtime. Ele é apenas um Utility Type (um tipo utilitário). Isso significa que ele só existe em tempo de compilação para ajudar o Type Checker a validar objetos literais.
+
+Quando o desenvolvedor escreve isso:
+
+TypeScript
+const precos: Record<string, number> = {
+    "cafe": 5.50,
+    "pao": 2.00
+};
+Por baixo dos panos, o TypeScript traduz o Record<string, number> exatamente para um objeto literal indexado: { [key: string]: number }.
+
+Como o rsts vai implementar isso?
+Como o Record é apenas um apelido para um objeto literal, o seu compilador não precisa criar nenhuma estrutura nova no Rust para ele. Na verdade, quem vai resolver o Record é o seu Type Checker na análise semântica.
+
+Quando o Parser do rsts encontrar a palavra Record<K, V>, ele vai transformar isso internamente na árvore de sintaxe (AST) em um tipo de Dicionário Estático (Mapeamento Tipo Objeto).
+
+No gerador de código (Codegen) para o LLVM, objetos literais de tamanho dinâmico (onde as chaves são strings dinâmicas) mapeiam perfeitamente para o std::collections::HashMap do Rust.
+
+Ou seja, para o usuário do rsts, ele escreve uma sintaxe TypeScript limpa (Record), mas o seu compilador cospe um HashMap nativo de alta performance em Rust, sem que o usuário precise instanciar nada com new.
+
+WeakMap
+
+WeakSet
+
+WeakRef
+
+ArrayBuffer
+
+DataView
+
+Int8Array
+
+Uint8Array
+
+Uint8ClampedArray
+
+Int16Array
+
+Uint16Array
+
+Int32Array
+
+Uint32Array
+
+Float32Array
+
+Float64Array
+
+BigInt64Array
+
+BigUint64Array
+
+Generator
+
+AsyncGenerator
+
+Partial
+
+Required
+
+Readonly
+
+Pick
+
+Omit
+
+Exclude
+
+Extract
+
+ReturnType
 
 

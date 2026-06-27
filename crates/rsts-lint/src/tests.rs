@@ -1,0 +1,376 @@
+use crate::config::{Category, Severity, RULES};
+use crate::{lint_source, LintConfig};
+
+#[test]
+fn default_config_includes_all_rules() {
+    let config = LintConfig::default();
+    for rule in RULES {
+        assert_eq!(
+            config.severity(rule.name),
+            rule.default,
+            "default severity mismatch for {}",
+            rule.name
+        );
+    }
+}
+
+#[test]
+fn no_diagnostics_for_clean_file() {
+    let source = r#"
+const main = (): void => {
+    console.log("hello");
+};
+"#;
+    let config = LintConfig::default();
+    let diagnostics = lint_source(source, &config);
+    assert!(
+        diagnostics.is_empty(),
+        "expected no diagnostics, got {}: {:?}",
+        diagnostics.len(),
+        diagnostics
+    );
+}
+
+#[test]
+fn rules_can_be_turned_off() {
+    let source = r#"
+const unused: string = "x";
+"#;
+    let config = LintConfig::from_json("{\"no-unused-vars\": \"off\"}").unwrap();
+    let diagnostics = lint_source(source, &config);
+    let unused: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code == "no-unused-vars")
+        .collect();
+    assert!(unused.is_empty(), "no-unused-vars should be off");
+}
+
+#[test]
+fn no_unused_vars_fires() {
+    let source = r#"
+const main = (): void => {
+    const unused: string = "x";
+};
+"#;
+    let config = LintConfig::default();
+    let diagnostics = lint_source(source, &config);
+    let unused: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code == "no-unused-vars")
+        .collect();
+    assert!(!unused.is_empty(), "expected no-unused-vars diagnostic");
+    assert!(unused[0].message.contains("unused"));
+}
+
+#[test]
+fn unknown_rule_name_rejected() {
+    let result = LintConfig::from_json(r#"{"does-not-exist": "warn"}"#);
+    assert!(result.is_err(), "expected error for unknown rule");
+    assert!(result.unwrap_err().contains("unknown"));
+}
+
+#[test]
+fn invalid_severity_rejected() {
+    let result = LintConfig::from_json(r#"{"no-unused-vars": "super-warn"}"#);
+    assert!(result.is_err(), "expected error for invalid severity");
+}
+
+#[test]
+fn rule_meta_roundtrip() {
+    for rule in RULES {
+        let fetched = crate::config::rule_meta(rule.name);
+        assert!(
+            fetched.is_some(),
+            "rule_meta returned None for {}",
+            rule.name
+        );
+        let fetched = fetched.unwrap();
+        assert_eq!(fetched.name, rule.name);
+        assert_eq!(fetched.category as usize, rule.category as usize);
+    }
+}
+
+#[test]
+fn labels_are_non_empty() {
+    for severity in &[
+        Severity::Off,
+        Severity::Info,
+        Severity::Warn,
+        Severity::Error,
+    ] {
+        assert!(!severity.label().is_empty());
+    }
+    for category in &[
+        Category::Correctness,
+        Category::Safety,
+        Category::Style,
+        Category::Performance,
+        Category::Complexity,
+    ] {
+        assert!(!category.label().is_empty());
+    }
+}
+
+#[test]
+fn no_empty_catch_fires() {
+    let source = r#"
+const main = (): void => {
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+    }
+};
+"#;
+    let config = LintConfig::default();
+    let diagnostics = lint_source(source, &config);
+    let empty: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code == "no-empty-catch")
+        .collect();
+    assert!(!empty.is_empty(), "expected no-empty-catch diagnostic");
+}
+
+#[test]
+fn no_unreachable_code_fires() {
+    let source = r#"
+const main = (): void => {
+    return;
+    console.log("never");
+};
+"#;
+    let config = LintConfig::default();
+    let diagnostics = lint_source(source, &config);
+    let unreachable: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code == "no-unreachable-code")
+        .collect();
+    assert!(
+        !unreachable.is_empty(),
+        "expected no-unreachable-code diagnostic"
+    );
+}
+
+fn codes<'a>(diagnostics: &'a [crate::LintDiagnostic], code: &str) -> Vec<&'a crate::LintDiagnostic> {
+    diagnostics.iter().filter(|d| d.code == code).collect()
+}
+
+#[test]
+fn no_empty_block_fires_on_control_flow() {
+    let source = r#"
+const main = (): void => {
+    if (true) {
+    }
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert_eq!(codes(&diagnostics, "no-empty-block").len(), 1);
+}
+
+#[test]
+fn no_empty_block_allows_comment_and_object_literal() {
+    let source = r#"
+const main = (): void => {
+    if (true) {
+        // intentionally empty
+    }
+    const empty = {};
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "no-empty-block").is_empty(),
+        "comment-explained blocks and object literals must not fire"
+    );
+}
+
+#[test]
+fn empty_catch_is_not_double_reported_as_empty_block() {
+    let source = r#"
+const main = (): void => {
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+    }
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "no-empty-block").is_empty(),
+        "an empty catch belongs to no-empty-catch only"
+    );
+    assert_eq!(codes(&diagnostics, "no-empty-catch").len(), 1);
+}
+
+#[test]
+fn use_caught_error_fires_when_unused() {
+    let source = r#"
+const main = (): void => {
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+        console.log("failed");
+    }
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert_eq!(codes(&diagnostics, "use-caught-error").len(), 1);
+}
+
+#[test]
+fn use_caught_error_quiet_when_used_or_underscored() {
+    let used = r#"
+const main = (): void => {
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+        console.log(error);
+    }
+    try {
+        console.log("ok");
+    } catch (_error: Error) {
+        console.log("ignored");
+    }
+};
+"#;
+    let diagnostics = lint_source(used, &LintConfig::default());
+    assert!(codes(&diagnostics, "use-caught-error").is_empty());
+}
+
+#[test]
+fn no_duplicate_case_fires_for_switch_and_match() {
+    let switch = r#"
+const main = (x: i32): void => {
+    switch (x) {
+        case 1:
+            console.log("one");
+        case 1:
+            console.log("again");
+        default:
+            console.log("other");
+    }
+};
+"#;
+    let diagnostics = lint_source(switch, &LintConfig::default());
+    assert_eq!(codes(&diagnostics, "no-duplicate-case").len(), 1);
+
+    let matcher = r#"
+const main = (x: i32): void => {
+    match (x) {
+        when (1) => { console.log("one"); }
+        when (1) => { console.log("again"); }
+    }
+};
+"#;
+    let diagnostics = lint_source(matcher, &LintConfig::default());
+    assert_eq!(codes(&diagnostics, "no-duplicate-case").len(), 1);
+}
+
+#[test]
+fn no_duplicate_case_quiet_for_distinct_cases() {
+    let source = r#"
+const main = (x: i32): void => {
+    switch (x) {
+        case 1:
+            console.log("one");
+        case 2:
+            console.log("two");
+    }
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(codes(&diagnostics, "no-duplicate-case").is_empty());
+}
+
+#[test]
+fn prefer_nullish_coalescing_fires() {
+    let source = r#"
+const main = (name: string?): void => {
+    const value: string = name !== null ? name : "default";
+    console.log(value);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert_eq!(codes(&diagnostics, "prefer-nullish-coalescing").len(), 1);
+}
+
+#[test]
+fn no_unnecessary_allocation_fires_on_full_slice() {
+    let source = r#"
+const main = (xs: i32[]): void => {
+    const copy: i32[] = xs.slice(0);
+    console.log(copy.length);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert_eq!(codes(&diagnostics, "no-unnecessary-allocation").len(), 1);
+}
+
+#[test]
+fn no_string_concat_in_loop_fires_for_strings_only() {
+    let source = r#"
+const main = (items: string[]): void => {
+    let output: string = "";
+    let total: i32 = 0;
+    for (let i: i32 = 0; i < items.length; i++) {
+        output += items[i];
+        total += i;
+    }
+    console.log(output);
+    console.log(total);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "no-string-concat-in-loop");
+    assert_eq!(hits.len(), 1, "only the string concat should fire, not the i32 sum");
+    assert!(hits[0].message.contains("output"));
+}
+
+#[test]
+fn exported_bindings_are_not_unused_or_prefer_const() {
+    let source = r#"
+export let mutableCount: i32 = 0;
+export const PI: f64 = 3.14159;
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "no-unused-vars").is_empty(),
+        "exported bindings are public API"
+    );
+    assert!(
+        codes(&diagnostics, "prefer-const").is_empty(),
+        "an exported let is public mutable API"
+    );
+}
+
+#[test]
+fn prefer_const_skips_method_mutated_and_borrowed() {
+    let source = r#"
+const main = (): void => {
+    let numbers: i32[] = [1, 2, 3];
+    numbers.push(4);
+    console.log(numbers.length);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "prefer-const").is_empty(),
+        "a binding mutated via push must stay let"
+    );
+}
+
+#[test]
+fn destructured_object_bindings_count_as_used() {
+    let source = r#"
+const main = (): void => {
+    const point: Point = { x: 3, y: 7 };
+    const { x, y } = point;
+    console.log(x);
+    console.log(y);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "no-unused-vars").is_empty(),
+        "x and y are used after the destructure"
+    );
+}

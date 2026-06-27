@@ -1,0 +1,954 @@
+//! Lint rule implementations. Each rule reads the shared [`LintContext`] and
+//! returns raw diagnostics; the engine attaches the configured severity.
+
+use crate::{LintContext, LintFix, RuleDiagnostic, SpannedToken};
+use rsts_core::analysis::SymbolKind;
+use rsts_core::ast::{Expr, Item, Program, Stmt, Type};
+use rsts_core::lexer::Token;
+use std::collections::HashSet;
+use std::ops::Range;
+
+/// Dispatch a rule by name.
+pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    match rule {
+        "no-unused-vars" => no_unused_vars(ctx),
+        "no-unused-imports" => no_unused_imports(ctx),
+        "no-unused-functions" => no_unused_functions(ctx),
+        "no-duplicate-imports" => no_duplicate_imports(ctx),
+        "prefer-const" => prefer_const(ctx),
+        "no-shadow" => no_shadow(ctx),
+        "no-force-unwrap" => no_force_unwrap(ctx),
+        "no-unreachable-code" => no_unreachable_code(ctx),
+        "no-unsafe-finally" => no_unsafe_finally(ctx),
+        "no-empty-catch" => no_empty_catch(ctx),
+        "no-empty-block" => no_empty_block(ctx),
+        "use-caught-error" => use_caught_error(ctx),
+        "no-duplicate-case" => no_duplicate_case(ctx),
+        "prefer-nullish-coalescing" => prefer_nullish_coalescing(ctx),
+        "no-unnecessary-allocation" => no_unnecessary_allocation(ctx),
+        "no-string-concat-in-loop" => no_string_concat_in_loop(ctx),
+        _ => Vec::new(),
+    }
+}
+
+// ── Symbol-based rules ────────────────────────────────────────────────────────
+
+fn is_used(ctx: &LintContext, declaration: &Range<usize>) -> bool {
+    ctx.analysis
+        .references
+        .iter()
+        .any(|reference| reference.definition.as_ref() == Some(declaration))
+}
+
+fn no_unused_vars(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    ctx.analysis
+        .symbols
+        .iter()
+        // Exported bindings are public API and may legitimately have no local
+        // use, exactly like exported functions.
+        .filter(|symbol| {
+            symbol.kind == SymbolKind::Variable
+                && !symbol.exported
+                && !symbol.name.starts_with('_')
+        })
+        .filter(|symbol| !is_used(ctx, &symbol.declaration))
+        .map(|symbol| RuleDiagnostic {
+            range: symbol.declaration.clone(),
+            message: format!("variable `{}` is never used", symbol.name),
+            help: Some(format!(
+                "remove the declaration or prefix it with `_{}`",
+                symbol.name
+            )),
+            note: None,
+            fix: None,
+        })
+        .collect()
+}
+
+fn no_unused_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    ctx.analysis
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.kind == SymbolKind::Import && !symbol.name.starts_with('_'))
+        .filter(|symbol| !is_used(ctx, &symbol.declaration))
+        .map(|symbol| RuleDiagnostic {
+            range: symbol.declaration.clone(),
+            message: format!("import `{}` is never used", symbol.name),
+            help: Some("remove the unused import".to_string()),
+            note: None,
+            fix: None,
+        })
+        .collect()
+}
+
+fn no_unused_functions(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    ctx.analysis
+        .symbols
+        .iter()
+        .filter(|symbol| {
+            symbol.kind == SymbolKind::Function
+                && !symbol.exported
+                && symbol.name != "main"
+                && !symbol.name.starts_with('_')
+        })
+        .filter(|symbol| !is_used(ctx, &symbol.declaration))
+        .map(|symbol| RuleDiagnostic {
+            range: symbol.declaration.clone(),
+            message: format!("function `{}` is never used", symbol.name),
+            help: Some("remove it, or export it if it is part of the public API".to_string()),
+            note: None,
+            fix: None,
+        })
+        .collect()
+}
+
+fn no_shadow(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let bindings: Vec<_> = ctx
+        .analysis
+        .symbols
+        .iter()
+        .filter(|symbol| matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Parameter))
+        .collect();
+    let mut diagnostics = Vec::new();
+    for inner in &bindings {
+        // An outer binding with the same name whose scope strictly contains the
+        // inner binding's scope is being shadowed.
+        let outer = bindings.iter().find(|outer| {
+            outer.name == inner.name
+                && outer.declaration != inner.declaration
+                && outer.scope.start <= inner.scope.start
+                && inner.scope.end <= outer.scope.end
+                && (outer.scope.start < inner.scope.start || inner.scope.end < outer.scope.end)
+                && outer.declaration.start < inner.declaration.start
+        });
+        if let Some(outer) = outer {
+            let (line, _) = crate::line_column(ctx.source, outer.declaration.start);
+            diagnostics.push(RuleDiagnostic {
+                range: inner.declaration.clone(),
+                message: format!("`{}` shadows a binding from an outer scope", inner.name),
+                help: Some("rename one of the bindings to avoid confusion".to_string()),
+                note: Some(format!("outer `{}` is declared on line {line}", inner.name)),
+                fix: None,
+            });
+        }
+    }
+    diagnostics
+}
+
+fn prefer_const(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let mutated = collect_mutated_names(ctx.program);
+    let mut diagnostics = Vec::new();
+    for symbol in ctx
+        .analysis
+        .symbols
+        .iter()
+        // An exported `let` is public mutable API; narrowing it to `const`
+        // would change that contract, so leave it alone.
+        .filter(|symbol| symbol.kind == SymbolKind::Variable && !symbol.exported)
+    {
+        // Identify `let` declarations: the keyword token precedes the name.
+        let Some(let_range) = preceding_let_keyword(ctx.tokens, &symbol.declaration) else {
+            continue;
+        };
+        // A binding is mutated not only by reassignment but also by a mutating
+        // method call (`xs.push(…)`) or a mutable borrow (`&mut xs`); any of
+        // those requires it to stay `let`.
+        if mutated.contains(&symbol.name) {
+            continue;
+        }
+        diagnostics.push(RuleDiagnostic {
+            range: symbol.declaration.clone(),
+            message: format!("variable `{}` is never reassigned", symbol.name),
+            help: Some("use `const` instead of `let`".to_string()),
+            note: None,
+            fix: Some(LintFix {
+                message: "replace `let` with `const`".to_string(),
+                range: let_range,
+                replacement: "const".to_string(),
+            }),
+        });
+    }
+    diagnostics
+}
+
+/// The range of a `let` keyword immediately before a declaration name, if any.
+fn preceding_let_keyword(
+    tokens: &[SpannedToken],
+    declaration: &Range<usize>,
+) -> Option<Range<usize>> {
+    let position = tokens
+        .iter()
+        .position(|token| token.range == *declaration)?;
+    let previous = tokens.get(position.checked_sub(1)?)?;
+    matches!(previous.token, Token::Let).then(|| previous.range.clone())
+}
+
+/// Methods that mutate their receiver in place. Calling one of these on a
+/// binding means the binding must remain `let`, so `prefer-const` skips it.
+const MUTATING_METHODS: &[&str] = &[
+    "push",
+    "pop",
+    "shift",
+    "unshift",
+    "splice",
+    "sort",
+    "reverse",
+    "fill",
+    "copyWithin",
+    "set",
+    "add",
+    "delete",
+    "clear",
+];
+
+/// Every identifier name that is mutated anywhere in the program — through a
+/// reassignment, an in-place mutating method call, or a mutable borrow.
+fn collect_mutated_names(program: &Program) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for item in &program.items {
+        match item {
+            Item::Stmt(statement) => walk_stmt_assignments(statement, &mut names),
+            Item::FnDecl { body, .. } => {
+                for statement in body {
+                    walk_stmt_assignments(statement, &mut names);
+                }
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+fn walk_stmt_assignments(statement: &Stmt, names: &mut HashSet<String>) {
+    match statement {
+        Stmt::Assign { name, value, .. } => {
+            names.insert(name.clone());
+            walk_expr_assignments(value, names);
+        }
+        Stmt::IndexAssign { name, index, value } => {
+            names.insert(name.clone());
+            walk_expr_assignments(index, names);
+            walk_expr_assignments(value, names);
+        }
+        Stmt::VarDecl { value, .. } => walk_expr_assignments(value, names),
+        Stmt::ArrayDestructure { value, .. } | Stmt::ObjectDestructure { value, .. } => {
+            walk_expr_assignments(value, names)
+        }
+        Stmt::Return(Some(value)) | Stmt::Throw(value) | Stmt::Expr(value) => {
+            walk_expr_assignments(value, names)
+        }
+        Stmt::While { cond, body } | Stmt::DoWhile { cond, body } => {
+            walk_expr_assignments(cond, names);
+            walk_block_assignments(body, names);
+        }
+        Stmt::For {
+            init,
+            cond,
+            update,
+            body,
+        } => {
+            walk_stmt_assignments(init, names);
+            walk_expr_assignments(cond, names);
+            walk_stmt_assignments(update, names);
+            walk_block_assignments(body, names);
+        }
+        Stmt::ForOf { iterable, body, .. } => {
+            walk_expr_assignments(iterable, names);
+            walk_block_assignments(body, names);
+        }
+        Stmt::ForIn { object, body, .. } => {
+            walk_expr_assignments(object, names);
+            walk_block_assignments(body, names);
+        }
+        Stmt::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            walk_block_assignments(try_body, names);
+            walk_block_assignments(catch_body, names);
+            if let Some(finally_body) = finally_body {
+                walk_block_assignments(finally_body, names);
+            }
+        }
+        Stmt::Switch {
+            expr,
+            cases,
+            default,
+        } => {
+            walk_expr_assignments(expr, names);
+            for case in cases {
+                walk_block_assignments(&case.body, names);
+            }
+            if let Some(default) = default {
+                walk_block_assignments(default, names);
+            }
+        }
+        Stmt::Match {
+            expr,
+            arms,
+            default,
+        } => {
+            walk_expr_assignments(expr, names);
+            for arm in arms {
+                walk_block_assignments(&arm.body, names);
+            }
+            if let Some(default) = default {
+                walk_block_assignments(default, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn walk_block_assignments(body: &[Stmt], names: &mut HashSet<String>) {
+    for statement in body {
+        walk_stmt_assignments(statement, names);
+    }
+}
+
+fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
+    match expr {
+        Expr::PrefixIncr(inner)
+        | Expr::PrefixDecr(inner)
+        | Expr::PostfixIncr(inner)
+        | Expr::PostfixDecr(inner) => {
+            if let Expr::Ident(name) = inner.as_ref() {
+                names.insert(name.clone());
+            }
+            walk_expr_assignments(inner, names);
+        }
+        Expr::BinOp { left, right, .. } => {
+            walk_expr_assignments(left, names);
+            walk_expr_assignments(right, names);
+        }
+        Expr::Not(inner)
+        | Expr::Neg(inner)
+        | Expr::BitNot(inner)
+        | Expr::Unwrap(inner)
+        | Expr::Typeof(inner)
+        | Expr::Spread(inner)
+        | Expr::ConstAssert(inner) => walk_expr_assignments(inner, names),
+        Expr::FieldAccess { object, .. } => walk_expr_assignments(object, names),
+        Expr::IndexAccess { object, index } => {
+            walk_expr_assignments(object, names);
+            walk_expr_assignments(index, names);
+        }
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            walk_expr_assignments(cond, names);
+            walk_expr_assignments(then_expr, names);
+            walk_expr_assignments(else_expr, names);
+        }
+        Expr::TypeAssert { value, .. } => walk_expr_assignments(value, names),
+        Expr::ArrayLit(values) => values
+            .iter()
+            .for_each(|value| walk_expr_assignments(value, names)),
+        Expr::ObjectLit(fields) => fields
+            .iter()
+            .for_each(|(_, value)| walk_expr_assignments(value, names)),
+        Expr::ObjectUpdate { base, fields } => {
+            walk_expr_assignments(base, names);
+            fields
+                .iter()
+                .for_each(|(_, value)| walk_expr_assignments(value, names));
+        }
+        Expr::FnCall { args, .. } => args
+            .iter()
+            .for_each(|arg| walk_expr_assignments(arg, names)),
+        Expr::MethodCall {
+            object,
+            method,
+            args,
+        }
+        | Expr::OptionalMethodCall {
+            object,
+            method,
+            args,
+        } => {
+            // `xs.push(…)` mutates `xs` in place.
+            if let Expr::Ident(name) = object.as_ref() {
+                if MUTATING_METHODS.contains(&method.as_str()) {
+                    names.insert(name.clone());
+                }
+            }
+            walk_expr_assignments(object, names);
+            args.iter()
+                .for_each(|arg| walk_expr_assignments(arg, names));
+        }
+        // `&mut xs` hands out a mutable borrow, so `xs` must stay mutable.
+        Expr::Borrow { mutable: true, name } => {
+            names.insert(name.clone());
+        }
+        Expr::ArrowFn { body, .. } => walk_block_assignments(body, names),
+        // `if` is an expression in rsts: assignments in its branches (a common
+        // way to mutate a `let`) must be collected or `prefer-const` misfires.
+        Expr::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            walk_expr_assignments(cond, names);
+            walk_block_assignments(then_block, names);
+            if let Some(else_block) = else_block {
+                walk_block_assignments(else_block, names);
+            }
+        }
+        Expr::In { key, object } => {
+            walk_expr_assignments(key, names);
+            walk_expr_assignments(object, names);
+        }
+        Expr::TemplateLit(parts) => {
+            for part in parts {
+                if let rsts_core::ast::TemplatePart::Expr(expr) = part {
+                    walk_expr_assignments(expr, names);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+// ── Token-based rules ─────────────────────────────────────────────────────────
+
+fn no_duplicate_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut diagnostics = Vec::new();
+    for (index, spanned) in ctx.tokens.iter().enumerate() {
+        if !matches!(spanned.token, Token::From) {
+            continue;
+        }
+        let Some(source) = ctx.tokens.get(index + 1) else {
+            continue;
+        };
+        let Token::StringLit(module) = &source.token else {
+            continue;
+        };
+        if !seen.insert(module.clone()) {
+            diagnostics.push(RuleDiagnostic {
+                range: source.range.clone(),
+                message: format!("module `{module}` is imported more than once"),
+                help: Some(
+                    "merge the imports from this module into a single statement".to_string(),
+                ),
+                note: None,
+                fix: None,
+            });
+        }
+    }
+    diagnostics
+}
+
+fn no_force_unwrap(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let mut diagnostics = Vec::new();
+    for (index, spanned) in ctx.tokens.iter().enumerate() {
+        if !matches!(spanned.token, Token::Bang) {
+            continue;
+        }
+        // A postfix unwrap follows an expression: an identifier, a closing
+        // parenthesis, or a closing bracket. A leading `!` is logical not.
+        let is_postfix = index
+            .checked_sub(1)
+            .and_then(|prev| ctx.tokens.get(prev))
+            .is_some_and(|prev| {
+                matches!(
+                    prev.token,
+                    Token::Ident(_) | Token::RParen | Token::RBracket
+                )
+            });
+        if is_postfix {
+            diagnostics.push(RuleDiagnostic {
+                range: spanned.range.clone(),
+                message: "avoid force unwrap on an optional value".to_string(),
+                help: Some(
+                    "check for null before using the value, or provide a fallback with `??`"
+                        .to_string(),
+                ),
+                note: None,
+                fix: None,
+            });
+        }
+    }
+    diagnostics
+}
+
+fn no_unreachable_code(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let tokens = ctx.tokens;
+    let mut diagnostics = Vec::new();
+    for (index, spanned) in tokens.iter().enumerate() {
+        if !matches!(
+            spanned.token,
+            Token::Return | Token::Throw | Token::Break | Token::Continue
+        ) {
+            continue;
+        }
+        // Advance to the end of the statement: a `;` at depth zero. A `}` at
+        // depth zero closes the enclosing block, so nothing is unreachable.
+        let mut depth = 0i32;
+        let mut cursor = index + 1;
+        let mut ended_with_semicolon = false;
+        while let Some(token) = tokens.get(cursor) {
+            match token.token {
+                Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+                Token::RParen | Token::RBracket => depth -= 1,
+                Token::RBrace if depth == 0 => break,
+                Token::RBrace => depth -= 1,
+                Token::Semicolon if depth == 0 => {
+                    ended_with_semicolon = true;
+                    break;
+                }
+                _ => {}
+            }
+            cursor += 1;
+        }
+        if !ended_with_semicolon {
+            continue;
+        }
+        // The token after the terminating `;` starts the next statement. If it
+        // is not a block close or a new switch/match arm, it is unreachable.
+        let Some(next) = tokens.get(cursor + 1) else {
+            continue;
+        };
+        if matches!(
+            next.token,
+            Token::RBrace | Token::Case | Token::Default | Token::When
+        ) {
+            continue;
+        }
+        diagnostics.push(RuleDiagnostic {
+            range: next.range.clone(),
+            message: "this code is unreachable".to_string(),
+            help: Some("remove it, or move it before the terminating statement".to_string()),
+            note: None,
+            fix: None,
+        });
+    }
+    diagnostics
+}
+
+fn no_unsafe_finally(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let tokens = ctx.tokens;
+    let mut diagnostics = Vec::new();
+    for (index, spanned) in tokens.iter().enumerate() {
+        if !matches!(spanned.token, Token::Finally) {
+            continue;
+        }
+        let Some((open, close)) = brace_block_after(tokens, index) else {
+            continue;
+        };
+        for token in &tokens[open + 1..close] {
+            if matches!(
+                token.token,
+                Token::Return | Token::Throw | Token::Break | Token::Continue
+            ) {
+                diagnostics.push(RuleDiagnostic {
+                    range: token.range.clone(),
+                    message: "control flow inside `finally` can override the try/catch result"
+                        .to_string(),
+                    help: Some("move this out of the `finally` block".to_string()),
+                    note: None,
+                    fix: None,
+                });
+            }
+        }
+    }
+    diagnostics
+}
+
+fn no_empty_catch(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let tokens = ctx.tokens;
+    let mut diagnostics = Vec::new();
+    for (index, spanned) in tokens.iter().enumerate() {
+        if !matches!(spanned.token, Token::Catch) {
+            continue;
+        }
+        let Some((open_index, close_index)) = brace_block_after(tokens, index) else {
+            continue;
+        };
+        let open = tokens[open_index].range.end;
+        let close = tokens[close_index].range.start;
+        // A comment between the braces remains in the source even though the
+        // lexer drops it, so an explained empty catch is allowed.
+        if ctx
+            .source
+            .get(open..close)
+            .is_some_and(|inner| inner.trim().is_empty())
+        {
+            diagnostics.push(RuleDiagnostic {
+                range: spanned.range.clone(),
+                message: "empty `catch` block".to_string(),
+                help: Some(
+                    "handle the error, or add a comment explaining why it is ignored".to_string(),
+                ),
+                note: None,
+                fix: None,
+            });
+        }
+    }
+    diagnostics
+}
+
+fn no_empty_block(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let tokens = ctx.tokens;
+    let mut diagnostics = Vec::new();
+    for (index, spanned) in tokens.iter().enumerate() {
+        if !matches!(spanned.token, Token::LBrace) {
+            continue;
+        }
+        let Some(next) = tokens.get(index + 1) else {
+            continue;
+        };
+        if !matches!(next.token, Token::RBrace) {
+            continue;
+        }
+        // Only flag control-flow blocks. A `)` precedes the block of an
+        // `if`/`for`/`while`/`switch`/`match`; `else` and `do` introduce one
+        // directly. Object literals (`= {}`) and arrow bodies (`=> {}`) are left
+        // alone, and an empty `catch` is the job of `no-empty-catch`.
+        let previous = index.checked_sub(1).and_then(|prev| tokens.get(prev));
+        let is_control_block = match previous.map(|token| &token.token) {
+            Some(Token::RParen) => !is_catch_block(tokens, index),
+            Some(Token::Else | Token::Do) => true,
+            _ => false,
+        };
+        if !is_control_block {
+            continue;
+        }
+        // A comment survives in the source even though the lexer drops it, so an
+        // explained empty block is allowed.
+        let inner = ctx
+            .source
+            .get(spanned.range.end..next.range.start)
+            .unwrap_or("");
+        if !inner.trim().is_empty() {
+            continue;
+        }
+        diagnostics.push(RuleDiagnostic {
+            range: spanned.range.start..next.range.end,
+            message: "empty block".to_string(),
+            help: Some(
+                "remove it, or add a comment explaining why it is intentionally empty".to_string(),
+            ),
+            note: None,
+            fix: None,
+        });
+    }
+    diagnostics
+}
+
+/// Whether the block whose `{` is at `brace_index` (preceded by `)`) is the
+/// body of a `catch` clause, by walking back over the `( … )` to the keyword.
+fn is_catch_block(tokens: &[SpannedToken], brace_index: usize) -> bool {
+    let mut cursor = match brace_index.checked_sub(1) {
+        Some(cursor) => cursor,
+        None => return false,
+    };
+    let mut depth = 0i32;
+    loop {
+        match tokens[cursor].token {
+            Token::RParen => depth += 1,
+            Token::LParen => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        cursor = match cursor.checked_sub(1) {
+            Some(cursor) => cursor,
+            None => return false,
+        };
+    }
+    cursor
+        .checked_sub(1)
+        .is_some_and(|prev| matches!(tokens[prev].token, Token::Catch))
+}
+
+fn use_caught_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let tokens = ctx.tokens;
+    let mut diagnostics = Vec::new();
+    for (index, spanned) in tokens.iter().enumerate() {
+        if !matches!(spanned.token, Token::Catch) {
+            continue;
+        }
+        // catch (binding[: Type]) { … }
+        if !matches!(tokens.get(index + 1).map(|t| &t.token), Some(Token::LParen)) {
+            continue;
+        }
+        let Some(binding) = tokens.get(index + 2) else {
+            continue;
+        };
+        let Token::Ident(name) = &binding.token else {
+            continue;
+        };
+        if name.starts_with('_') {
+            continue;
+        }
+        let Some((open, close)) = brace_block_after(tokens, index) else {
+            continue;
+        };
+        let used = tokens[open + 1..close]
+            .iter()
+            .any(|token| matches!(&token.token, Token::Ident(other) if other == name));
+        if !used {
+            diagnostics.push(RuleDiagnostic {
+                range: binding.range.clone(),
+                message: format!("caught error `{name}` is never used"),
+                help: Some(format!(
+                    "use the error, or rename it to `_{name}` to mark it intentionally ignored"
+                )),
+                note: None,
+                fix: None,
+            });
+        }
+    }
+    diagnostics
+}
+
+fn no_duplicate_case(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let tokens = ctx.tokens;
+    let mut diagnostics = Vec::new();
+    for (index, spanned) in tokens.iter().enumerate() {
+        match spanned.token {
+            Token::Switch => {
+                if let Some((open, close)) = brace_block_after(tokens, index) {
+                    collect_duplicates(ctx, open, close, Token::Case, Token::Colon, &mut diagnostics);
+                }
+            }
+            Token::Match => {
+                if let Some((open, close)) = brace_block_after(tokens, index) {
+                    collect_duplicates(ctx, open, close, Token::When, Token::Arrow, &mut diagnostics);
+                }
+            }
+            _ => {}
+        }
+    }
+    diagnostics
+}
+
+/// Walk the immediate children of a `switch`/`match` block (`open`..`close`)
+/// and flag any case/arm whose normalized text repeats. `marker` opens a clause
+/// (`case` or `when`); `terminator` ends its label (`:` or `=>`). Nested blocks
+/// are skipped via depth tracking, so an inner `switch` is handled by its own
+/// outer-loop visit.
+fn collect_duplicates(
+    ctx: &LintContext,
+    open: usize,
+    close: usize,
+    marker: Token,
+    terminator: Token,
+    diagnostics: &mut Vec<RuleDiagnostic>,
+) {
+    let tokens = ctx.tokens;
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut depth = 1i32;
+    let mut index = open + 1;
+    while index < close {
+        let token = &tokens[index].token;
+        match token {
+            Token::LBrace | Token::LParen | Token::LBracket => depth += 1,
+            Token::RBrace | Token::RParen | Token::RBracket => depth -= 1,
+            _ if *token == marker && depth == 1 => {
+                let start = index + 1;
+                let mut cursor = start;
+                let mut label_depth = depth;
+                while cursor < close {
+                    match tokens[cursor].token {
+                        Token::LBrace | Token::LParen | Token::LBracket => label_depth += 1,
+                        Token::RBrace | Token::RParen | Token::RBracket => label_depth -= 1,
+                        ref current if *current == terminator && label_depth == 1 => break,
+                        _ => {}
+                    }
+                    cursor += 1;
+                }
+                if cursor > start && cursor <= close {
+                    let span = tokens[start].range.start..tokens[cursor - 1].range.end;
+                    let key = normalize(ctx.source.get(span.clone()).unwrap_or(""));
+                    if !key.is_empty() && !seen.insert(key.clone()) {
+                        diagnostics.push(RuleDiagnostic {
+                            range: span,
+                            message: format!("duplicate case `{key}`"),
+                            help: Some("remove the duplicated case".to_string()),
+                            note: None,
+                            fix: None,
+                        });
+                    }
+                }
+                index = cursor;
+                continue;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+}
+
+/// Collapse runs of whitespace so textually equivalent labels compare equal.
+fn normalize(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn prefer_nullish_coalescing(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let tokens = ctx.tokens;
+    let mut diagnostics = Vec::new();
+    // Match `x !== null ? x : fallback` — the then-branch repeats the checked
+    // value, which is exactly what `x ?? fallback` expresses.
+    for index in 0..tokens.len() {
+        let Token::Ident(checked) = &tokens[index].token else {
+            continue;
+        };
+        let is_pattern = matches!(tokens.get(index + 1).map(|t| &t.token), Some(Token::NotEqEq))
+            && matches!(tokens.get(index + 2).map(|t| &t.token), Some(Token::Null))
+            && matches!(tokens.get(index + 3).map(|t| &t.token), Some(Token::Question))
+            && matches!(
+                tokens.get(index + 4).map(|t| &t.token),
+                Some(Token::Ident(then)) if then == checked
+            );
+        if !is_pattern {
+            continue;
+        }
+        diagnostics.push(RuleDiagnostic {
+            range: tokens[index].range.start..tokens[index + 4].range.end,
+            message: "prefer `??` over a ternary that falls back on null".to_string(),
+            help: Some(format!("rewrite as `{checked} ?? <fallback>`")),
+            note: None,
+            fix: None,
+        });
+    }
+    diagnostics
+}
+
+fn no_unnecessary_allocation(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let tokens = ctx.tokens;
+    let mut diagnostics = Vec::new();
+    // `xs.slice(0)` copies the whole collection for no reason.
+    for index in 0..tokens.len() {
+        if !matches!(tokens[index].token, Token::Dot) {
+            continue;
+        }
+        let is_full_slice = matches!(
+            tokens.get(index + 1).map(|t| &t.token),
+            Some(Token::Ident(method)) if method == "slice"
+        ) && matches!(tokens.get(index + 2).map(|t| &t.token), Some(Token::LParen))
+            && matches!(tokens.get(index + 3).map(|t| &t.token), Some(Token::IntLit(0)))
+            && matches!(tokens.get(index + 4).map(|t| &t.token), Some(Token::RParen));
+        if !is_full_slice {
+            continue;
+        }
+        diagnostics.push(RuleDiagnostic {
+            range: tokens[index + 1].range.start..tokens[index + 4].range.end,
+            message: "unnecessary allocation: `.slice(0)` copies the whole value".to_string(),
+            help: Some("drop the call, or borrow the value instead of copying it".to_string()),
+            note: None,
+            fix: None,
+        });
+    }
+    diagnostics
+}
+
+fn no_string_concat_in_loop(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let tokens = ctx.tokens;
+    // Opening-brace indices that start a loop body.
+    let mut loop_opens: HashSet<usize> = HashSet::new();
+    for (index, spanned) in tokens.iter().enumerate() {
+        if matches!(spanned.token, Token::For | Token::While | Token::Do) {
+            if let Some((open, _)) = brace_block_after(tokens, index) {
+                loop_opens.insert(open);
+            }
+        }
+    }
+
+    let mut diagnostics = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    for (index, spanned) in tokens.iter().enumerate() {
+        match spanned.token {
+            Token::LBrace => stack.push(index),
+            Token::RBrace => {
+                stack.pop();
+            }
+            Token::PlusEq => {
+                if !stack.iter().any(|open| loop_opens.contains(open)) {
+                    continue;
+                }
+                let Some(target) = index.checked_sub(1).and_then(|prev| tokens.get(prev)) else {
+                    continue;
+                };
+                let Token::Ident(name) = &target.token else {
+                    continue;
+                };
+                if !is_string_binding(ctx, name) {
+                    continue;
+                }
+                diagnostics.push(RuleDiagnostic {
+                    range: target.range.start..spanned.range.end,
+                    message: format!("string `{name}` is concatenated in a loop"),
+                    help: Some(
+                        "collect the parts in an array and `join` them after the loop".to_string(),
+                    ),
+                    note: None,
+                    fix: None,
+                });
+            }
+            _ => {}
+        }
+    }
+    diagnostics
+}
+
+/// Whether `name` resolves to a binding whose inferred type is `string`.
+fn is_string_binding(ctx: &LintContext, name: &str) -> bool {
+    ctx.analysis.symbols.iter().any(|symbol| {
+        symbol.name == name
+            && matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Parameter)
+            && symbol.semantic_type.as_ref() == Some(&Type::Str)
+    })
+}
+
+/// Locate the `{ … }` block that follows the token at `index` (skipping an
+/// optional `( … )` such as a catch binding) and return the index of its
+/// opening and closing braces.
+fn brace_block_after(tokens: &[SpannedToken], index: usize) -> Option<(usize, usize)> {
+    let mut cursor = index + 1;
+    // Skip an optional parenthesised group (the catch binding).
+    if matches!(tokens.get(cursor).map(|t| &t.token), Some(Token::LParen)) {
+        let mut depth = 0i32;
+        while let Some(token) = tokens.get(cursor) {
+            match token.token {
+                Token::LParen => depth += 1,
+                Token::RParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        cursor += 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            cursor += 1;
+        }
+    }
+    if !matches!(tokens.get(cursor).map(|t| &t.token), Some(Token::LBrace)) {
+        return None;
+    }
+    let open = cursor;
+    let mut depth = 0i32;
+    while let Some(token) = tokens.get(cursor) {
+        match token.token {
+            Token::LBrace => depth += 1,
+            Token::RBrace => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((open, cursor));
+                }
+            }
+            _ => {}
+        }
+        cursor += 1;
+    }
+    None
+}

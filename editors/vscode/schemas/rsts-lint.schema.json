@@ -1,0 +1,135 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "rsts-lint Configuration",
+  "description": "Configuration schema for the rsts linter.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "exhaustive-match": {
+      "$ref": "#/$defs/severity",
+      "default": "error",
+      "description": "Requires match over a closed type (enum, union, literal union, bool) to cover every case. Enforced by the compiler (E0004)."
+    },
+    "no-duplicate-case": {
+      "$ref": "#/$defs/severity",
+      "default": "error",
+      "description": "Detects duplicate cases in switch or match."
+    },
+    "no-duplicate-imports": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Detects multiple import statements from the same module."
+    },
+    "no-empty-block": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Detects empty blocks without an explanatory comment."
+    },
+    "no-empty-catch": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Detects an empty catch block without an explanatory comment."
+    },
+    "no-floating-enum": {
+      "$ref": "#/$defs/severity",
+      "default": "error",
+      "description": "Forbids f64/f128 values in an enum. Enforced by the compiler (E0701)."
+    },
+    "no-force-unwrap": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Warns about forced unwrap (expr!) on optional values."
+    },
+    "no-heterogeneous-enum": {
+      "$ref": "#/$defs/severity",
+      "default": "error",
+      "description": "Forbids mixing value types within a primitive enum. Enforced by the compiler (E0702)."
+    },
+    "no-implicit-enum-primitive-cast": {
+      "$ref": "#/$defs/severity",
+      "default": "error",
+      "description": "Forbids implicit conversion of an enum to its underlying primitive. Enforced by the compiler (E0308)."
+    },
+    "no-implicit-heavy-move": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Warns when a large or non-Copy value is moved in a potentially surprising way."
+    },
+    "no-shadow": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Detects a binding that shadows another binding from an enclosing scope."
+    },
+    "no-string-concat-in-loop": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Detects repeated string concatenation inside a loop."
+    },
+    "no-unnecessary-allocation": {
+      "$ref": "#/$defs/severity",
+      "default": "info",
+      "description": "Detects clearly unnecessary allocations."
+    },
+    "no-unnecessary-clone": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Detects a clone where the value could be borrowed instead."
+    },
+    "no-unreachable-code": {
+      "$ref": "#/$defs/severity",
+      "default": "error",
+      "description": "Detects code that can never execute because it follows return, break, continue, or throw."
+    },
+    "no-unsafe-finally": {
+      "$ref": "#/$defs/severity",
+      "default": "error",
+      "description": "Detects return, throw, break, or continue inside a finally block, which can override the try/catch result."
+    },
+    "no-useless-null-check": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Detects a null check on a value that can never be null."
+    },
+    "no-unused-functions": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Detects non-exported functions that are never called."
+    },
+    "no-unused-imports": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Detects imported names that are never used."
+    },
+    "no-unused-vars": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Detects declared variables that are never used."
+    },
+    "prefer-borrow": {
+      "$ref": "#/$defs/severity",
+      "default": "info",
+      "description": "Suggests passing a reference when a function does not need ownership."
+    },
+    "prefer-const": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Suggests const when a let binding is never reassigned."
+    },
+    "prefer-nullish-coalescing": {
+      "$ref": "#/$defs/severity",
+      "default": "info",
+      "description": "Suggests ?? instead of a ternary that falls back on null."
+    },
+    "use-caught-error": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Detects a caught error that is never used."
+    }
+  },
+  "$defs": {
+    "severity": {
+      "type": "string",
+      "enum": ["off", "info", "warn", "error"]
+    }
+  }
+}

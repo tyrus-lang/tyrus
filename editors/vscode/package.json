@@ -26,7 +26,7 @@
   ],
   "main": "./dist/extension.js",
   "scripts": {
-    "check": "tsc --noEmit && node scripts/check-rsts-fmt-schema.mjs",
+    "check": "tsc --noEmit && node scripts/check-rsts-fmt-schema.mjs && node scripts/check-rsts-lint-schema.mjs",
     "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --minify --tree-shaking=true --legal-comments=none --outfile=dist/extension.js",
     "watch": "npm run build -- --watch",
     "package": "npm run check && npm run build && vsce package --no-dependencies"
@@ -73,6 +73,10 @@
       {
         "fileMatch": "rsts-fmt.json",
         "url": "./schemas/rsts-fmt.schema.json"
+      },
+      {
+        "fileMatch": "rsts-lint.json",
+        "url": "./schemas/rsts-lint.schema.json"
       }
     ],
     "semanticTokenTypes": [

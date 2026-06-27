@@ -2042,12 +2042,24 @@ fn advance_token(
 fn assign_symbol_scopes(symbols: &mut [Symbol], tokens: &[SpannedToken], source_len: usize) {
     let mut stack = Vec::new();
     let mut scopes = Vec::new();
-    for token in tokens {
+    for (index, token) in tokens.iter().enumerate() {
         match token.token {
-            Token::LBrace => stack.push(token.range.start),
+            Token::LBrace => {
+                // An object-destructuring pattern (`const { x, y } = …`) is not a
+                // lexical scope on its own: the bindings it introduces belong to
+                // the enclosing block. Without this exclusion the bindings would
+                // be scoped to the pattern braces and every later use would fail
+                // to resolve back to them.
+                let is_destructure = index
+                    .checked_sub(1)
+                    .is_some_and(|prev| matches!(tokens[prev].token, Token::Const | Token::Let));
+                stack.push((token.range.start, is_destructure));
+            }
             Token::RBrace => {
-                if let Some(start) = stack.pop() {
-                    scopes.push(start..token.range.end);
+                if let Some((start, is_destructure)) = stack.pop() {
+                    if !is_destructure {
+                        scopes.push(start..token.range.end);
+                    }
                 }
             }
             _ => {}

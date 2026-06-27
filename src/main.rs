@@ -6,6 +6,21 @@ use std::process;
 use rsts_codegen as codegen;
 use rsts_core::{module_loader, project};
 use rsts_fmt;
+use rsts_lint;
+use serde::Serialize;
+
+/// Serialize a JSON value with four-space indentation, matching the language's
+/// default code style (the same `indent_width` the generated `rsts-fmt.json`
+/// declares). `serde_json::to_string_pretty` would emit two spaces.
+fn to_pretty_json<T: Serialize>(value: &T) -> String {
+    let mut buffer = Vec::new();
+    let formatter = serde_json::ser::PrettyFormatter::with_indent(b"    ");
+    let mut serializer = serde_json::Serializer::with_formatter(&mut buffer, formatter);
+    value
+        .serialize(&mut serializer)
+        .expect("serializing JSON to an in-memory buffer cannot fail");
+    String::from_utf8(buffer).expect("serde_json always emits valid UTF-8")
+}
 
 // ── CLI ───────────────────────────────────────────────────────────────────────
 
@@ -14,14 +29,16 @@ fn usage() -> ! {
         r#"rsts — TypeScript syntax, Rust semantics
 
 Usage:
-  rsts new <name>         Create a new rsts project
-  rsts info               Show project metadata
+  rsts new <name>          Create a new rsts project
+  rsts info                Show project metadata
    rsts build [--release]  Compile the project in the current directory
    rsts run [--release]    Compile and run the project
    rsts fmt [--check]      Format source files in the project
-   rsts lsp                Start the Language Server over stdio
-  rsts --version, -v      Print version
-  rsts --help, -h         Print this help
+   rsts lint [--fix] [--format json] [--max-warnings <n>] [--explain <rule>] [--init] [<path>...]
+                           Lint source files in the project
+  rsts lsp                 Start the Language Server over stdio
+  rsts --version, -v       Print version
+  rsts --help, -h          Print this help
 "#
     );
     process::exit(0);
@@ -62,6 +79,11 @@ fn main() {
                 .map(|a| a.as_str())
                 .collect();
             cmd_fmt(&dir, &files, check, stdout);
+        }
+        Some("lint") => {
+            let dir = env::current_dir().unwrap();
+            let args: Vec<String> = args.iter().skip(2).cloned().collect();
+            cmd_lint(&dir, &args);
         }
         Some("lsp") => rsts_lsp::run(),
         Some("--version") | Some("-v") => {
@@ -157,7 +179,14 @@ fn cmd_new(name: &str) {
 
     fs::write(
         root.join("rsts-fmt.json"),
-        serde_json::to_string_pretty(&fmt_config).unwrap() + "\n",
+        to_pretty_json(&fmt_config) + "\n",
+    )
+    .unwrap();
+
+    // rsts-lint.json
+    fs::write(
+        root.join("rsts-lint.json"),
+        rsts_lint::config::default_config_json(),
     )
     .unwrap();
 
@@ -245,6 +274,159 @@ fn cmd_fmt(dir: &Path, files: &[&str], check: bool, stdout: bool) {
                 }
             }
         }
+    }
+}
+
+// ── rsts lint ─────────────────────────────────────────────────────────────────
+
+fn cmd_lint(dir: &Path, args: &[String]) {
+    let explain_pos = args.iter().position(|a| a == "--explain");
+    let init = args.iter().any(|a| a == "--init");
+    let fix = args.iter().any(|a| a == "--fix");
+    let format_json = args
+        .windows(2)
+        .any(|w| w[0] == "--format" && w[1] == "json");
+    let max_warnings: Option<usize> = args
+        .windows(2)
+        .find(|w| w[0] == "--max-warnings")
+        .and_then(|w| w[1].parse().ok());
+
+    // --explain <rule>
+    if let Some(pos) = explain_pos {
+        let rule_name = args.get(pos + 1).map(|s| s.as_str()).unwrap_or("");
+        let meta = rsts_lint::config::rule_meta(rule_name);
+        match meta {
+            Some(meta) => {
+                println!("{} ({})", meta.name, meta.category.label());
+                println!("  Default severity: {}", meta.default.label());
+                println!("  Fixable: {}", if meta.fixable { "yes" } else { "no" });
+                println!("  {}", meta.description);
+            }
+            None => {
+                eprintln!("error: unknown lint rule `{rule_name}`");
+                process::exit(1);
+            }
+        }
+        return;
+    }
+
+    // --init
+    if init {
+        let path = dir.join("rsts-lint.json");
+        if path.exists() {
+            eprintln!("error: rsts-lint.json already exists");
+            process::exit(1);
+        }
+        fs::write(&path, rsts_lint::config::default_config_json()).unwrap_or_else(|e| {
+            eprintln!("error: could not write rsts-lint.json: {e}");
+            process::exit(1);
+        });
+        println!("  Created rsts-lint.json");
+        return;
+    }
+
+    // Load config
+    let config = rsts_lint::config::LintConfig::load(dir).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        process::exit(1);
+    });
+
+    // Determine explicit paths (skip flags and their values)
+    let mut skip_next = false;
+    let explicit: Vec<&str> = args
+        .iter()
+        .filter(|a| {
+            if skip_next {
+                skip_next = false;
+                return false;
+            }
+            if *a == "--format" || *a == "--max-warnings" || *a == "--explain" {
+                skip_next = true;
+                return false;
+            }
+            !a.starts_with('-')
+        })
+        .map(|a| a.as_str())
+        .collect();
+
+    let reports = rsts_lint::lint_paths(dir, &explicit, &config).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        process::exit(1);
+    });
+
+    // --fix: apply safe fixes in-place, then re-lint for reporting
+    if fix {
+        for report in &reports {
+            for diagnostic in &report.diagnostics {
+                if let Some(lint_fix) = &diagnostic.fix {
+                    let source = std::fs::read_to_string(&report.path).unwrap_or_default();
+                    if lint_fix.range.end <= source.len() {
+                        let mut bytes: Vec<u8> = source.bytes().collect();
+                        bytes.splice(lint_fix.range.clone(), lint_fix.replacement.bytes());
+                        std::fs::write(&report.path, bytes).unwrap_or_else(|e| {
+                            eprintln!("error: could not write `{}`: {e}", report.path);
+                        });
+                        println!("  Fixed {} in {}", lint_fix.message, report.path);
+                    }
+                }
+            }
+        }
+    }
+
+    // Report diagnostics (re-lint after --fix to get clean results)
+    let final_reports = if fix {
+        rsts_lint::lint_paths(dir, &explicit, &config).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            process::exit(1);
+        })
+    } else {
+        reports
+    };
+
+    let mut has_errors = false;
+    let mut warning_count = 0usize;
+
+    // Read sources for rendering
+    let sources: Vec<(String, String)> = final_reports
+        .iter()
+        .filter_map(|report| {
+            let source = std::fs::read_to_string(&report.path).ok()?;
+            Some((report.path.clone(), source))
+        })
+        .collect();
+
+    if format_json {
+        println!("{}", rsts_lint::render_json(&final_reports, &sources));
+    } else {
+        for report in &final_reports {
+            let source = sources
+                .iter()
+                .find(|(path, _)| path == &report.path)
+                .map(|(_, source)| source.as_str())
+                .unwrap_or("");
+            for diagnostic in &report.diagnostics {
+                eprintln!(
+                    "{}",
+                    rsts_lint::render_pretty(&report.path, source, diagnostic)
+                );
+                eprintln!();
+                match diagnostic.severity {
+                    rsts_lint::Severity::Error => has_errors = true,
+                    rsts_lint::Severity::Warn => warning_count += 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    if let Some(max) = max_warnings {
+        if warning_count > max {
+            has_errors = true;
+        }
+    }
+
+    if has_errors {
+        process::exit(1);
     }
 }
 

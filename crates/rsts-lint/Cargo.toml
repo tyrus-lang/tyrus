@@ -1,0 +1,14 @@
+[package]
+name = "rsts-lint"
+version.workspace = true
+edition.workspace = true
+description = "rsts linter — static analysis built on the rsts compiler pipeline."
+authors = ["rsts contributors"]
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+rsts-core = { path = "../rsts-core" }
+serde.workspace = true
+serde_json.workspace = true
+logos.workspace = true
