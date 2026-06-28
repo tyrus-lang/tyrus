@@ -146,7 +146,13 @@ fn no_uninitialized_variable(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     ctx.analysis
         .diagnostics
         .iter()
-        .filter(|diagnostic| matches!(diagnostic.code.as_str(), "E0381" | "E0382"))
+        .filter(|diagnostic| {
+            diagnostic.code == rsts_core::definite_assignment::USE_BEFORE_ASSIGN
+                || (diagnostic.code == rsts_core::definite_assignment::NEVER_ASSIGNED
+                    && diagnostic
+                        .message
+                        .contains("declared but never assigned a value"))
+        })
         .map(|diagnostic| RuleDiagnostic {
             range: diagnostic.range.clone(),
             message: diagnostic.message.clone(),

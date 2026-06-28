@@ -32,6 +32,25 @@ pub(super) fn diagnostic_to_lsp(
     }
 }
 
+pub(super) fn lint_diagnostic_to_lsp(
+    source: &str,
+    diagnostic: &rsts_lint::LintDiagnostic,
+) -> Diagnostic {
+    Diagnostic {
+        range: byte_range_to_lsp(source, diagnostic.range.clone()),
+        severity: Some(match diagnostic.severity {
+            rsts_lint::Severity::Off => tower_lsp::lsp_types::DiagnosticSeverity::HINT,
+            rsts_lint::Severity::Info => tower_lsp::lsp_types::DiagnosticSeverity::INFORMATION,
+            rsts_lint::Severity::Warn => tower_lsp::lsp_types::DiagnosticSeverity::WARNING,
+            rsts_lint::Severity::Error => tower_lsp::lsp_types::DiagnosticSeverity::ERROR,
+        }),
+        source: Some("rsts-lint".to_string()),
+        code: Some(NumberOrString::String(diagnostic.code.to_string())),
+        message: diagnostic.message.clone(),
+        ..Diagnostic::default()
+    }
+}
+
 pub(super) fn diagnostic_hover_markdown(source: &str, diagnostic: &AnalysisDiagnostic) -> String {
     let mut markdown = format!("**{}**\n`{}`", diagnostic.message, diagnostic.code);
     markdown.push_str("\n\n");

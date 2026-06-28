@@ -9,5 +9,6 @@ description = "Language Server Protocol implementation for rsts."
 [dependencies]
 logos.workspace = true
 rsts-core = { path = "../rsts-core" }
+rsts-lint = { path = "../rsts-lint" }
 tokio.workspace = true
 tower-lsp.workspace = true

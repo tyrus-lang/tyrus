@@ -231,6 +231,81 @@ fn diagnostics_include_related_information() {
 }
 
 #[test]
+fn lint_diagnostics_publish_warning_severity() {
+    let source = "const main = (): void => {\n    const unused: string = \"x\";\n};\n";
+    let diagnostics = rsts_lint::lint_source(source, &rsts_lint::LintConfig::default());
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "no-unused-vars")
+        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
+    let lsp = lint_diagnostic_to_lsp(source, diagnostic);
+
+    assert_eq!(
+        lsp.severity,
+        Some(tower_lsp::lsp_types::DiagnosticSeverity::WARNING)
+    );
+    assert_eq!(lsp.source.as_deref(), Some("rsts-lint"));
+    assert_eq!(
+        lsp.code,
+        Some(NumberOrString::String("no-unused-vars".to_string()))
+    );
+}
+
+#[test]
+fn definite_assignment_diagnostics_are_lint_owned_in_lsp() {
+    let source =
+        "const main = (): void => {\n    let message: string;\n    console.log(message);\n};\n";
+    let analysis = analyze(source);
+    let core = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0381")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(backend::is_lint_owned_analysis_diagnostic(core));
+
+    let diagnostics = rsts_lint::lint_source(source, &rsts_lint::LintConfig::default());
+    let lint = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "no-uninitialized-variable")
+        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
+    let lsp = lint_diagnostic_to_lsp(source, lint);
+
+    assert_eq!(lsp.source.as_deref(), Some("rsts-lint"));
+    assert_eq!(
+        lsp.code,
+        Some(NumberOrString::String(
+            "no-uninitialized-variable".to_string()
+        ))
+    );
+    assert_eq!(
+        lsp.severity,
+        Some(tower_lsp::lsp_types::DiagnosticSeverity::WARNING)
+    );
+}
+
+#[test]
+fn moved_value_diagnostics_remain_compiler_owned_in_lsp() {
+    let source = r#"
+        const main = (): void => {
+            const name: string = "Ada";
+            const moved: string = name;
+            console.log(moved);
+            console.log(name);
+        };
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0382" && diagnostic.message.contains("use of moved value")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+
+    assert!(!backend::is_lint_owned_analysis_diagnostic(diagnostic));
+}
+
+#[test]
 fn diagnostic_hover_uses_markdown_with_rsts_fix_example() {
     let source = r#"
         const main = (): void => {

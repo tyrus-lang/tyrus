@@ -58,14 +58,44 @@ impl Backend {
 
     pub(super) async fn publish_analysis(&self, uri: Url, source: &str, version: Option<i32>) {
         let analysis = self.analyze_document(&uri, source).await;
-        let diagnostics = analysis
+        let mut diagnostics = analysis
             .diagnostics
             .iter()
+            .filter(|diagnostic| !is_lint_owned_analysis_diagnostic(diagnostic))
             .map(|diagnostic| diagnostic_to_lsp(&uri, source, diagnostic))
-            .collect();
+            .collect::<Vec<_>>();
+        let lint_config = self.lint_config_for(&uri).await;
+        diagnostics.extend(
+            rsts_lint::lint_source(source, &lint_config)
+                .iter()
+                .map(|diagnostic| lint_diagnostic_to_lsp(source, diagnostic)),
+        );
         self.client
             .publish_diagnostics(uri, diagnostics, version)
             .await;
+    }
+
+    async fn lint_config_for(&self, uri: &Url) -> rsts_lint::LintConfig {
+        let directory = self.workspace_root.read().await.clone().or_else(|| {
+            uri.to_file_path()
+                .ok()
+                .and_then(|path| path.parent().map(Path::to_path_buf))
+        });
+        let Some(directory) = directory else {
+            return rsts_lint::LintConfig::default();
+        };
+        match rsts_lint::LintConfig::load(&directory) {
+            Ok(config) => config,
+            Err(error) => {
+                self.client
+                    .log_message(
+                        MessageType::WARNING,
+                        format!("{error}; using default lint configuration"),
+                    )
+                    .await;
+                rsts_lint::LintConfig::default()
+            }
+        }
     }
 
     pub(super) async fn add_import_diagnostics(
@@ -400,4 +430,12 @@ impl Backend {
                     .collect()
             })
     }
+}
+
+pub(super) fn is_lint_owned_analysis_diagnostic(diagnostic: &AnalysisDiagnostic) -> bool {
+    diagnostic.code == rsts_core::definite_assignment::USE_BEFORE_ASSIGN
+        || (diagnostic.code == rsts_core::definite_assignment::NEVER_ASSIGNED
+            && diagnostic
+                .message
+                .contains("declared but never assigned a value"))
 }
