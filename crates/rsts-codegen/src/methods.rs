@@ -515,10 +515,20 @@ impl<'ctx> Codegen<'ctx> {
             .into_pointer_value()
     }
 
-    /// Print an interface/struct value as `{ field: value, ... }` followed by a newline.
+    /// Print an interface/struct value as `{ field: value, ... }` followed by a
+    /// newline. An optional field that is absent (`null`) is omitted entirely,
+    /// matching how an unset optional property reads in TypeScript — so the
+    /// separators are decided at runtime via a `printed` flag.
     fn emit_print_struct(&self, struct_val: StructValue<'ctx>, type_name: &str) {
         let printf = self.declare_printf();
         let Some(fields) = self.interfaces.get(type_name).cloned() else {
+            return;
+        };
+        let Some(function) = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+        else {
             return;
         };
         let emit_literal = |text: &str, name: &str| {
@@ -527,19 +537,101 @@ impl<'ctx> Codegen<'ctx> {
                 .build_call(printf, &[ptr.as_pointer_value().into()], "")
                 .unwrap();
         };
-        emit_literal("{ ", "obj.open");
+        let bool_ty = self.context.bool_type();
+        let printed = self.builder.build_alloca(bool_ty, "obj.printed").unwrap();
+        self.builder.build_store(printed, bool_ty.const_zero()).unwrap();
+
+        emit_literal("{", "obj.open");
         for (index, field) in fields.iter().enumerate() {
-            if index > 0 {
-                emit_literal(", ", "obj.sep");
-            }
-            emit_literal(&format!("{}: ", field.name), "obj.label");
+            let storage = field_storage_type(field);
             let field_val = self
                 .builder
                 .build_extract_value(struct_val, index as u32, &field.name)
                 .unwrap();
-            self.emit_print_scalar_inline(field_val, &field_storage_type(field));
+            if let Type::Optional(inner) = &storage {
+                // Absent (`null`) optionals are skipped; only present ones print.
+                let ptr = field_val.into_pointer_value();
+                let is_null = self.builder.build_is_null(ptr, "obj.opt.null").unwrap();
+                let print_bb = self.context.append_basic_block(function, "obj.field.print");
+                let cont_bb = self.context.append_basic_block(function, "obj.field.cont");
+                self.builder
+                    .build_conditional_branch(is_null, cont_bb, print_bb)
+                    .unwrap();
+                self.builder.position_at_end(print_bb);
+                self.emit_obj_separator(function, printed);
+                emit_literal(&format!("{}: ", field.name), "obj.label");
+                let inner_ty = self.llvm_type(inner);
+                let loaded = self
+                    .builder
+                    .build_load(inner_ty, ptr, "obj.opt.load")
+                    .unwrap();
+                self.emit_print_scalar_inline(loaded, inner);
+                self.builder
+                    .build_store(printed, bool_ty.const_int(1, false))
+                    .unwrap();
+                self.builder.build_unconditional_branch(cont_bb).unwrap();
+                self.builder.position_at_end(cont_bb);
+            } else {
+                self.emit_obj_separator(function, printed);
+                emit_literal(&format!("{}: ", field.name), "obj.label");
+                self.emit_print_scalar_inline(field_val, &storage);
+                self.builder
+                    .build_store(printed, bool_ty.const_int(1, false))
+                    .unwrap();
+            }
         }
-        emit_literal(" }\n", "obj.close");
+
+        // Close with a leading space only when at least one field was printed,
+        // so an all-absent object reads as `{}` rather than `{  }`.
+        let printed_val = self
+            .builder
+            .build_load(bool_ty, printed, "obj.printed.final")
+            .unwrap()
+            .into_int_value();
+        let with_space = self.context.append_basic_block(function, "obj.close.space");
+        let no_space = self.context.append_basic_block(function, "obj.close.empty");
+        let done = self.context.append_basic_block(function, "obj.close.done");
+        self.builder
+            .build_conditional_branch(printed_val, with_space, no_space)
+            .unwrap();
+        self.builder.position_at_end(with_space);
+        emit_literal(" }\n", "obj.close.space.text");
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(no_space);
+        emit_literal("}\n", "obj.close.empty.text");
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(done);
+    }
+
+    /// Emit the separator before an object field: `", "` when a field was already
+    /// printed, otherwise `" "` (the opening space after `{`).
+    fn emit_obj_separator(&self, function: FunctionValue<'ctx>, printed: PointerValue<'ctx>) {
+        let printf = self.declare_printf();
+        let bool_ty = self.context.bool_type();
+        let printed_val = self
+            .builder
+            .build_load(bool_ty, printed, "obj.sep.printed")
+            .unwrap()
+            .into_int_value();
+        let comma_bb = self.context.append_basic_block(function, "obj.sep.comma");
+        let space_bb = self.context.append_basic_block(function, "obj.sep.space");
+        let after_bb = self.context.append_basic_block(function, "obj.sep.after");
+        self.builder
+            .build_conditional_branch(printed_val, comma_bb, space_bb)
+            .unwrap();
+        let emit = |text: &str, name: &str| {
+            let ptr = self.builder.build_global_string_ptr(text, name).unwrap();
+            self.builder
+                .build_call(printf, &[ptr.as_pointer_value().into()], "")
+                .unwrap();
+        };
+        self.builder.position_at_end(comma_bb);
+        emit(", ", "obj.sep.comma.text");
+        self.builder.build_unconditional_branch(after_bb).unwrap();
+        self.builder.position_at_end(space_bb);
+        emit(" ", "obj.sep.space.text");
+        self.builder.build_unconditional_branch(after_bb).unwrap();
+        self.builder.position_at_end(after_bb);
     }
 
     /// Print a single value without a trailing newline; strings are quoted and

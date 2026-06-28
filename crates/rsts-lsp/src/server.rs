@@ -235,16 +235,19 @@ impl LanguageServer for Backend {
         if let Some(items) = member_completion_items(&source, offset, &analysis) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
-        // Inside `const x: Account = { ▌ }`, offer only the interface's fields.
+        // Inside `const x: Account = { ▌ }`, offer only the object type's fields
+        // (interface or `type` alias to an object), local or imported.
         if let Some((type_name, existing)) = object_literal_context(&source, offset) {
             if let Some(symbol) = analysis.symbols.iter().find(|symbol| {
                 symbol.name == type_name
-                    && matches!(symbol.kind, SymbolKind::Interface | SymbolKind::Import)
+                    && matches!(
+                        symbol.kind,
+                        SymbolKind::Interface | SymbolKind::TypeAlias | SymbolKind::Import
+                    )
             }) {
-                if let Some(info) = self.interface_info(&uri, symbol, &source).await {
+                if let Some(fields) = self.object_type_fields(&uri, symbol).await {
                     return Ok(Some(CompletionResponse::Array(object_field_completion_items(
-                        &info.fields,
-                        &existing,
+                        &fields, &existing,
                     ))));
                 }
             }

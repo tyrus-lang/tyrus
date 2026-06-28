@@ -652,23 +652,56 @@ pub(super) fn object_literal_context(
     Some((name.clone(), keys))
 }
 
-/// Field-name completions for an object literal of a known interface, skipping
-/// keys that are already present.
+/// Field completions for an object literal of a known object type, skipping keys
+/// already present. Each item shows the optional `?` marker, a `readonly` prefix,
+/// and the field type. When more than one field is missing, an `all` item is
+/// offered first that fills every remaining field at once.
 pub(super) fn object_field_completion_items(
     fields: &[Field],
     existing: &std::collections::HashSet<String>,
 ) -> Vec<CompletionItem> {
-    fields
+    let missing: Vec<&Field> = fields
         .iter()
         .filter(|field| !existing.contains(&field.name))
-        .map(|field| CompletionItem {
-            label: field.name.clone(),
+        .collect();
+
+    let mut items = Vec::new();
+
+    if missing.len() > 1 {
+        let body = missing
+            .iter()
+            .enumerate()
+            .map(|(index, field)| format!("{}: ${{{}}},", field.name, index + 1))
+            .collect::<Vec<_>>()
+            .join("\n");
+        items.push(CompletionItem {
+            label: "all".to_string(),
+            kind: Some(CompletionItemKind::SNIPPET),
+            detail: Some(format!("fill all {} remaining fields", missing.len())),
+            // Sort ahead of the individual fields.
+            sort_text: Some("0".to_string()),
+            filter_text: Some("all".to_string()),
+            insert_text: Some(body),
+            insert_text_format: Some(InsertTextFormat::SNIPPET),
+            ..CompletionItem::default()
+        });
+    }
+
+    for field in missing {
+        let optional = if field.optional { "?" } else { "" };
+        let readonly = if field.readonly { "readonly " } else { "" };
+        items.push(CompletionItem {
+            label: format!("{}{optional}", field.name),
             kind: Some(CompletionItemKind::FIELD),
-            detail: Some(field.ty.to_string()),
+            detail: Some(format!("{readonly}{}", field.ty)),
+            filter_text: Some(field.name.clone()),
+            sort_text: Some(format!("1_{}", field.name)),
             insert_text: Some(format!("{}: ", field.name)),
             ..CompletionItem::default()
-        })
-        .collect()
+        });
+    }
+
+    items
 }
 
 /// A completion item that inserts a ready-to-fill object literal for an

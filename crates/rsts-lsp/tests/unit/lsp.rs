@@ -69,8 +69,36 @@ fn object_literal_context_ignored_outside_typed_literal() {
 }
 
 #[test]
+fn object_field_items_show_modifiers_types_and_all() {
+    let source =
+        "interface Account { readonly id: i32; name: string; nickname?: string; }";
+    let analysis = analyze(source);
+    let fields = match analysis.symbol_named("Account").unwrap().semantic_type.as_ref() {
+        Some(rsts_core::ast::Type::Object(fields)) => fields.clone(),
+        other => panic!("expected object type, got {other:?}"),
+    };
+    let items = object_field_completion_items(&fields, &std::collections::HashSet::new());
+    let labels: Vec<_> = items.iter().map(|item| item.label.clone()).collect();
+    // `all` comes first, then each field; optional shows `?` in the label.
+    assert_eq!(labels, vec!["all", "id", "name", "nickname?"]);
+
+    let all = &items[0];
+    assert_eq!(all.kind, Some(CompletionItemKind::SNIPPET));
+    let all_text = all.insert_text.clone().unwrap();
+    assert!(all_text.contains("id: ${1},"));
+    assert!(all_text.contains("nickname: ${3},"));
+
+    let id = &items[1];
+    assert_eq!(id.detail.as_deref(), Some("readonly i32")); // readonly + type
+    assert_eq!(id.insert_text.as_deref(), Some("id: "));
+    let nickname = items.last().unwrap();
+    assert_eq!(nickname.detail.as_deref(), Some("string"));
+    assert_eq!(nickname.filter_text.as_deref(), Some("nickname"));
+}
+
+#[test]
 fn object_field_items_skip_existing_keys() {
-    let source = "interface Account { id: i32; name: string; email: string?; }";
+    let source = "interface Account { id: i32; name: string; }";
     let analysis = analyze(source);
     let fields = match analysis.symbol_named("Account").unwrap().semantic_type.as_ref() {
         Some(rsts_core::ast::Type::Object(fields)) => fields.clone(),
@@ -79,10 +107,9 @@ fn object_field_items_skip_existing_keys() {
     let mut existing = std::collections::HashSet::new();
     existing.insert("id".to_string());
     let items = object_field_completion_items(&fields, &existing);
+    // Only one field missing, so no `all` item.
     let labels: Vec<_> = items.iter().map(|item| item.label.clone()).collect();
-    assert_eq!(labels, vec!["name", "email"]);
-    assert_eq!(items[0].kind, Some(CompletionItemKind::FIELD));
-    assert_eq!(items[0].insert_text.as_deref(), Some("name: "));
+    assert_eq!(labels, vec!["name"]);
 }
 
 #[test]

@@ -268,6 +268,37 @@ impl Backend {
         None
     }
 
+    /// The object fields of a symbol usable as an object literal's type — an
+    /// interface, a `type` alias to an object, or an import resolving to either.
+    /// Returns `None` for anything else.
+    pub(super) async fn object_type_fields(
+        &self,
+        document_uri: &Url,
+        symbol: &Symbol,
+    ) -> Option<Vec<Field>> {
+        let object_fields = |symbol: &Symbol| match (&symbol.kind, &symbol.semantic_type) {
+            (SymbolKind::Interface | SymbolKind::TypeAlias, Some(Type::Object(fields))) => {
+                Some(fields.clone())
+            }
+            _ => None,
+        };
+        if let Some(fields) = object_fields(symbol) {
+            return Some(fields);
+        }
+        if symbol.kind == SymbolKind::Import {
+            let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+            let location = self.imported_definition(document_uri, symbol).await?;
+            let target_source = self.source(&location.uri).await?;
+            let analysis = analyze(&target_source);
+            let target = analysis
+                .symbols
+                .iter()
+                .find(|candidate| candidate.name == imported)?;
+            return object_fields(target);
+        }
+        None
+    }
+
     /// The full-declaration hover/completion markdown for an interface symbol.
     pub(super) async fn interface_markdown(
         &self,

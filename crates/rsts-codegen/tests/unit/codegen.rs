@@ -26,6 +26,29 @@ fn emits_context_typed_numeric_literals() {
 }
 
 #[test]
+fn omits_absent_optional_fields_when_printing_a_struct() {
+    let source = r#"
+        interface Account {
+            id: i32;
+            nickname?: string;
+        }
+        const account: Account = { id: 1 };
+        console.log(account);
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-opt-print-{}", std::process::id()));
+    compile(&program, "opt_print", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    // The optional field is guarded by a null check and a runtime "printed" flag
+    // decides the separator, so absent optionals are skipped.
+    assert!(ir.contains("obj.field.print"));
+    assert!(ir.contains("obj.printed"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_full_numeric_type_set_constants_and_conversions() {
     let source = r#"
         const main = (): void => {
