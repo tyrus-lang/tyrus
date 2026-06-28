@@ -404,6 +404,9 @@ pub fn analyze_with_imports(
             ty: inferred.ty.clone(),
         })
         .collect::<Vec<_>>();
+    // Index-access sites already claimed by an out-of-bounds diagnostic, so two
+    // accesses with the same shape (`xs[5]` twice) land on distinct spans.
+    let mut oob_sites_used: Vec<Range<usize>> = Vec::new();
     for diagnostic in check_result.diagnostics {
         let mut range = diagnostic
             .subject
@@ -420,6 +423,18 @@ pub fn analyze_with_imports(
         let mut message = diagnostic.message;
         let mut related = Vec::new();
         let mut help = Vec::new();
+        // The AST has no spans, so a constant out-of-bounds error is anchored by
+        // re-finding the exact `name[index]` access in the token stream.
+        if diagnostic.code == "E0606" {
+            if let Some(precise) = locate_index_access(
+                diagnostic.subject.as_deref(),
+                &message,
+                &tokens,
+                &mut oob_sites_used,
+            ) {
+                range = precise;
+            }
+        }
         if diagnostic.code == "E0308" {
             if let Some(enriched) =
                 enrich_reference_type_mismatch(&message, &tokens, &symbols, &references)
@@ -1547,6 +1562,69 @@ fn find_borrowed_initializer_range(
 
 fn token_text(token: &SpannedToken, text: &str) -> bool {
     token.range.end.saturating_sub(token.range.start) == text.len()
+}
+
+/// Find the precise span of a constant out-of-bounds access for an `E0606`
+/// diagnostic. `subject` is the array binding's name (`None` for an array
+/// literal indexed in place). The index value is parsed back from the message,
+/// which the type checker formats as `array index {value} is out of bounds: …`.
+/// Sites already in `used` are skipped, so the N-th diagnostic claims the N-th
+/// matching access in source order.
+fn locate_index_access(
+    subject: Option<&str>,
+    message: &str,
+    tokens: &[SpannedToken],
+    used: &mut Vec<Range<usize>>,
+) -> Option<Range<usize>> {
+    let index_value: i64 = message
+        .strip_prefix("array index ")?
+        .split(' ')
+        .next()?
+        .parse()
+        .ok()?;
+    for (position, token) in tokens.iter().enumerate() {
+        if !matches!(token.token, Token::LBracket) {
+            continue;
+        }
+        // The object being indexed sits immediately before the `[`.
+        let Some(object) = position.checked_sub(1).and_then(|prev| tokens.get(prev)) else {
+            continue;
+        };
+        // Underline from the indexed object for a named access (`numbers[5]`),
+        // but only the `[index]` for an in-place literal so the literal's own
+        // closing bracket is not swept in.
+        let start = match &object.token {
+            Token::Ident(name) if subject == Some(name.as_str()) => object.range.start,
+            Token::RBracket if subject.is_none() => token.range.start,
+            _ => continue,
+        };
+        // Read the (possibly negative) integer index, then require a closing `]`.
+        let mut cursor = position + 1;
+        let negative = matches!(tokens.get(cursor).map(|t| &t.token), Some(Token::Minus));
+        if negative {
+            cursor += 1;
+        }
+        let Some(Token::IntLit(literal)) = tokens.get(cursor).map(|t| &t.token) else {
+            continue;
+        };
+        let value = if negative { -*literal } else { *literal };
+        if value != index_value {
+            continue;
+        }
+        let Some(close) = tokens.get(cursor + 1) else {
+            continue;
+        };
+        if !matches!(close.token, Token::RBracket) {
+            continue;
+        }
+        let range = start..close.range.end;
+        if used.contains(&range) {
+            continue;
+        }
+        used.push(range.clone());
+        return Some(range);
+    }
+    None
 }
 
 fn find_subject_range(

@@ -221,7 +221,7 @@ impl<'ctx> Codegen<'ctx> {
         let message = self
             .builder
             .build_global_string_ptr(
-                "error: array index out of bounds: index %lld, length %lld\n",
+                "error: array index out of bounds: tried to access index %lld, but the array has %lld element(s)\n",
                 "array_bounds_message",
             )
             .unwrap();

@@ -2,7 +2,7 @@ use crate::ast::{
     resolve_enum, BinOp, Expr, Field, Item, MatchPattern, Param, ParamPattern, Program,
     ResolvedEnum, Stmt, TemplatePart, Type,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 mod functional_arrays;
 
@@ -104,6 +104,10 @@ struct Symbol {
     mutable: bool,
     kind: SymbolKind,
     used: bool,
+    /// Statically known element count, set when the binding is initialized from
+    /// an array literal and never mutated. Enables constant out-of-bounds index
+    /// detection at compile time. `None` once the length is unknown or unstable.
+    array_len: Option<usize>,
 }
 
 pub struct TypeChecker {
@@ -120,6 +124,15 @@ pub struct TypeChecker {
     loop_depth: usize,
     /// Stack of catch clause types for nested try/catch blocks.
     try_catch_type: Vec<Type>,
+    /// Nesting of conditionally-executed blocks (`if`/`switch`/`match`/`try` and
+    /// loop bodies). Above zero, array length tracking is volatile: a mutation
+    /// there may or may not run, so the length becomes unknown rather than
+    /// taking an exact delta.
+    branch_depth: usize,
+    /// Function-body nesting. The outermost function is depth 1; anything deeper
+    /// is a nested closure whose mutations of a captured array run at an unknown
+    /// time, so length tracking is volatile there too.
+    fn_depth: usize,
 }
 
 impl Default for TypeChecker {
@@ -143,6 +156,8 @@ impl TypeChecker {
             fn_param_metadata: HashMap::new(),
             loop_depth: 0,
             try_catch_type: Vec::new(),
+            branch_depth: 0,
+            fn_depth: 0,
         }
     }
 
@@ -307,6 +322,7 @@ impl TypeChecker {
                             mutable: false,
                             kind: SymbolKind::Variable,
                             used: false,
+                            array_len: None,
                         },
                     );
                 }
@@ -325,6 +341,7 @@ impl TypeChecker {
                         mutable: false,
                         kind: SymbolKind::Import,
                         used: false,
+                        array_len: None,
                     },
                 );
             }
@@ -361,11 +378,15 @@ impl TypeChecker {
                             mutable: false,
                             kind: SymbolKind::Function,
                             used: false,
+                            array_len: None,
                         },
                     );
                 }
                 Item::Stmt(Stmt::VarDecl {
-                    mutable, name, ty, ..
+                    mutable,
+                    name,
+                    ty,
+                    value,
                 }) => self.declare(
                     name,
                     Symbol {
@@ -373,6 +394,7 @@ impl TypeChecker {
                         mutable: *mutable,
                         kind: SymbolKind::Variable,
                         used: false,
+                        array_len: array_literal_len(ty, value),
                     },
                 ),
                 _ => {}
@@ -409,6 +431,7 @@ impl TypeChecker {
                         mutable: false,
                         kind: SymbolKind::Variable,
                         used: false,
+                        array_len: None,
                     },
                 );
             }
@@ -479,6 +502,7 @@ impl TypeChecker {
     fn check_function(&mut self, params: &[Param], ret_type: &Type, body: &[Stmt]) {
         let previous_return = self.expected_return.replace(ret_type.clone());
         self.push_scope();
+        self.fn_depth += 1;
         for param in params {
             let param_type = if param.optional && param.default_value.is_none() && !param.rest {
                 Type::Optional(Box::new(param.ty.clone()))
@@ -494,6 +518,7 @@ impl TypeChecker {
                             mutable: param.mutable,
                             kind: SymbolKind::Parameter,
                             used: false,
+                            array_len: None,
                         },
                     );
                     // Type-check default value if present
@@ -522,6 +547,7 @@ impl TypeChecker {
                                 mutable: param.mutable,
                                 kind: SymbolKind::Parameter,
                                 used: false,
+                                array_len: None,
                             },
                         );
                     }
@@ -563,6 +589,7 @@ impl TypeChecker {
                                 mutable: param.mutable,
                                 kind: SymbolKind::Parameter,
                                 used: false,
+                                array_len: None,
                             },
                         );
                     }
@@ -579,6 +606,7 @@ impl TypeChecker {
                 None,
             );
         }
+        self.fn_depth -= 1;
         self.pop_scope();
         self.expected_return = previous_return;
     }
@@ -607,6 +635,10 @@ impl TypeChecker {
                 } else {
                     SymbolKind::Variable
                 };
+                // Record a statically known length (array literal, or a length-
+                // preserving method on another known-length array). It is kept up
+                // to date as the binding is mutated.
+                let array_len = self.initial_array_len(&resolved_ty, value);
                 self.declare(
                     name,
                     Symbol {
@@ -614,6 +646,7 @@ impl TypeChecker {
                         mutable: *mutable,
                         kind,
                         used: false,
+                        array_len,
                     },
                 );
             }
@@ -663,6 +696,7 @@ impl TypeChecker {
                                 mutable: *mutable || binding.mutable,
                                 kind: SymbolKind::Variable,
                                 used: false,
+                                array_len: None,
                             },
                         );
                     }
@@ -695,6 +729,7 @@ impl TypeChecker {
                                     mutable: *mutable,
                                     kind: SymbolKind::Variable,
                                     used: false,
+                                    array_len: None,
                                 },
                             );
                         }
@@ -709,6 +744,7 @@ impl TypeChecker {
                                         mutable: *mutable,
                                         kind: SymbolKind::Variable,
                                         used: false,
+                                        array_len: None,
                                     },
                                 );
                             }
@@ -769,6 +805,7 @@ impl TypeChecker {
                                     mutable: *mutable,
                                     kind: SymbolKind::Variable,
                                     used: false,
+                                    array_len: None,
                                 },
                             );
                         }
@@ -817,6 +854,7 @@ impl TypeChecker {
                                     mutable: *mutable,
                                     kind: SymbolKind::Variable,
                                     used: false,
+                                    array_len: None,
                                 },
                             );
                         }
@@ -830,6 +868,7 @@ impl TypeChecker {
                                     mutable: *mutable,
                                     kind: SymbolKind::Variable,
                                     used: false,
+                                    array_len: None,
                                 },
                             );
                         }
@@ -870,6 +909,15 @@ impl TypeChecker {
                 } else {
                     self.check_compound_assignment(name, target_ty, &actual, op);
                 }
+                // A straight-line reassignment to a known-length value retains a
+                // tracked length; a conditional one (or a non-literal value)
+                // clears it.
+                let new_len = if self.is_length_volatile() {
+                    None
+                } else {
+                    self.initial_array_len(target_ty, value)
+                };
+                self.set_array_len(name, new_len);
             }
             Stmt::IndexAssign { name, index, value } => {
                 let target = self.lookup(name).cloned();
@@ -986,15 +1034,21 @@ impl TypeChecker {
                 }
             }
             Stmt::While { cond, body } => {
+                self.invalidate_loop_mutations(body);
                 let condition = self.check_expr(cond);
                 self.require_bool(&condition, "while condition");
                 self.loop_depth += 1;
+                self.branch_depth += 1;
                 self.check_block(body);
+                self.branch_depth -= 1;
                 self.loop_depth -= 1;
             }
             Stmt::DoWhile { body, cond } => {
+                self.invalidate_loop_mutations(body);
                 self.loop_depth += 1;
+                self.branch_depth += 1;
                 self.check_block(body);
+                self.branch_depth -= 1;
                 self.loop_depth -= 1;
                 let condition = self.check_expr(cond);
                 self.require_bool(&condition, "do-while condition");
@@ -1006,12 +1060,15 @@ impl TypeChecker {
                 body,
             } => {
                 self.push_scope();
+                self.invalidate_loop_mutations(body);
                 self.check_stmt(init);
                 let condition = self.check_expr(cond);
                 self.require_bool(&condition, "for condition");
                 self.check_stmt(update);
                 self.loop_depth += 1;
+                self.branch_depth += 1;
                 self.check_block(body);
+                self.branch_depth -= 1;
                 self.loop_depth -= 1;
                 self.pop_scope();
             }
@@ -1041,6 +1098,7 @@ impl TypeChecker {
                     return;
                 };
 
+                self.invalidate_loop_mutations(body);
                 self.push_scope();
                 self.declare(
                     name,
@@ -1049,10 +1107,13 @@ impl TypeChecker {
                         mutable: *mutable,
                         kind: SymbolKind::Variable,
                         used: false,
+                        array_len: None,
                     },
                 );
                 self.loop_depth += 1;
+                self.branch_depth += 1;
                 self.check_block(body);
+                self.branch_depth -= 1;
                 self.loop_depth -= 1;
                 self.pop_scope();
             }
@@ -1074,6 +1135,7 @@ impl TypeChecker {
                     );
                     return;
                 }
+                self.invalidate_loop_mutations(body);
                 self.push_scope();
                 self.declare(
                     name,
@@ -1082,10 +1144,13 @@ impl TypeChecker {
                         mutable: false,
                         kind: SymbolKind::Variable,
                         used: false,
+                        array_len: None,
                     },
                 );
                 self.loop_depth += 1;
+                self.branch_depth += 1;
                 self.check_block(body);
+                self.branch_depth -= 1;
                 self.loop_depth -= 1;
                 self.pop_scope();
             }
@@ -1098,6 +1163,7 @@ impl TypeChecker {
                 default,
             } => {
                 let _expr_ty = self.check_expr(expr);
+                self.branch_depth += 1;
                 for case in cases {
                     let _ = self.check_expr(&case.value);
                     self.check_block(&case.body);
@@ -1105,6 +1171,7 @@ impl TypeChecker {
                 if let Some(default_body) = default {
                     self.check_block(default_body);
                 }
+                self.branch_depth -= 1;
             }
             Stmt::Match {
                 expr,
@@ -1113,6 +1180,7 @@ impl TypeChecker {
             } => {
                 let expr_ty = self.check_expr(expr);
                 self.check_match_exhaustiveness(&expr_ty, arms, default.is_some());
+                self.branch_depth += 1;
                 for arm in arms {
                     self.push_scope();
                     self.check_match_pattern_support(&arm.pattern);
@@ -1129,6 +1197,7 @@ impl TypeChecker {
                 if let Some(default_body) = default {
                     self.check_block(default_body);
                 }
+                self.branch_depth -= 1;
             }
             Stmt::Throw(expr) => {
                 let actual = self.check_expr(expr);
@@ -1143,6 +1212,7 @@ impl TypeChecker {
                 catch_body,
                 finally_body,
             } => {
+                self.branch_depth += 1;
                 self.try_catch_type.push(catch_type.clone());
                 self.check_block(try_body);
                 self.try_catch_type.pop();
@@ -1155,6 +1225,7 @@ impl TypeChecker {
                         mutable: false,
                         kind: SymbolKind::Variable,
                         used: false,
+                        array_len: None,
                     },
                 );
                 for stmt in catch_body {
@@ -1165,6 +1236,7 @@ impl TypeChecker {
                 if let Some(finally_stmts) = finally_body {
                     self.check_block(finally_stmts);
                 }
+                self.branch_depth -= 1;
             }
         }
     }
@@ -1637,6 +1709,11 @@ impl TypeChecker {
                         expression_subject(index),
                     );
                 }
+                // Catch a constant index that is provably out of bounds when the
+                // array's length is statically known and stable.
+                if let Some(len) = self.known_array_len(object, &object_ty) {
+                    self.check_constant_index_bounds(index, len, expression_subject(object));
+                }
                 match object_ty {
                     ValueType::Known(Type::Tuple(elements)) => {
                         return tuple_index_type(&elements, index, self);
@@ -1684,7 +1761,11 @@ impl TypeChecker {
                 }
             }
             Expr::Borrow { mutable, name } => match self.read_symbol(name) {
-                ValueType::Known(ty) if *mutable => ValueType::Known(Type::MutRef(Box::new(ty))),
+                ValueType::Known(ty) if *mutable => {
+                    // A mutable borrow can grow or shrink the array elsewhere.
+                    self.invalidate_array_len(name);
+                    ValueType::Known(Type::MutRef(Box::new(ty)))
+                }
                 ValueType::Known(ty) => ValueType::Known(Type::Ref(Box::new(ty))),
                 other => other,
             },
@@ -1747,12 +1828,20 @@ impl TypeChecker {
                 object,
                 method,
                 args,
-            } => self.check_method_call(object, method, args, false),
+            } => {
+                let result = self.check_method_call(object, method, args, false);
+                self.update_len_after_method(object, method, args);
+                result
+            }
             Expr::OptionalMethodCall {
                 object,
                 method,
                 args,
-            } => self.check_method_call(object, method, args, true),
+            } => {
+                let result = self.check_method_call(object, method, args, true);
+                self.update_len_after_method(object, method, args);
+                result
+            }
             Expr::ArrowFn { .. } => unreachable!("arrow functions are checked contextually"),
             Expr::PrefixIncr(inner) | Expr::PrefixDecr(inner) => {
                 let actual = self.check_expr(inner);
@@ -2530,9 +2619,11 @@ impl TypeChecker {
                 }
             }
         }
+        self.branch_depth += 1;
         for statement in statements {
             self.check_stmt(statement);
         }
+        self.branch_depth -= 1;
         self.pop_scope();
     }
 
@@ -2784,6 +2875,135 @@ impl TypeChecker {
                 expression_subject(target),
             );
         }
+    }
+
+    /// The statically known element count for an indexed expression, if the
+    /// array's length is fixed and stable: a binding initialized from an array
+    /// literal and never mutated, or an array literal indexed in place.
+    fn known_array_len(&self, object: &Expr, object_ty: &ValueType) -> Option<usize> {
+        if let Expr::Ident(name) = object {
+            if let Some(len) = self.lookup(name).and_then(|symbol| symbol.array_len) {
+                return Some(len);
+            }
+        }
+        match object_ty {
+            ValueType::Array(values) => Some(values.len()),
+            _ => None,
+        }
+    }
+
+    /// Whether array length tracking cannot be trusted at this point: inside a
+    /// conditionally-executed block or a nested closure, a mutation may run an
+    /// unknown number of times (or not at all), so exact deltas do not hold.
+    fn is_length_volatile(&self) -> bool {
+        self.branch_depth > 0 || self.fn_depth > 1
+    }
+
+    /// Set (or clear) a binding's statically known length. Walks outward to the
+    /// binding's scope so a mutation in an inner block updates the outer length.
+    fn set_array_len(&mut self, name: &str, len: Option<usize>) {
+        for scope in self.scopes.iter_mut().rev() {
+            if let Some(symbol) = scope.get_mut(name) {
+                symbol.array_len = len;
+                return;
+            }
+        }
+    }
+
+    /// Drop a binding's known length unconditionally (used for mutable borrows,
+    /// which can resize the array elsewhere).
+    fn invalidate_array_len(&mut self, name: &str) {
+        self.set_array_len(name, None);
+    }
+
+    /// Update a binding's tracked length after a method call on it. Length-
+    /// changing methods (`push`/`pop`/…) apply their delta in straight-line code;
+    /// in volatile positions, or for methods with an unknown effect, the length
+    /// becomes unknown.
+    fn update_len_after_method(&mut self, object: &Expr, method: &str, args: &[Expr]) {
+        let Expr::Ident(name) = object else {
+            return;
+        };
+        if !ARRAY_MUTATING_METHODS.contains(&method) {
+            return;
+        }
+        let new_len = if self.is_length_volatile() {
+            None
+        } else {
+            match array_method_len_delta(method, args) {
+                Some(delta) => self
+                    .lookup(name)
+                    .and_then(|symbol| symbol.array_len)
+                    .map(|len| (len as i64 + delta).max(0) as usize),
+                None => None,
+            }
+        };
+        self.set_array_len(name, new_len);
+    }
+
+    /// The length of a binding's initializer when it is statically known: an
+    /// array literal (no spread), or a length-preserving method on another
+    /// known-length array (`xs.toReversed()`, `xs.map(f)`, …).
+    fn initial_array_len(&self, declared_ty: &Type, value: &Expr) -> Option<usize> {
+        if !matches!(transparent_type(declared_ty), Type::Array(_)) {
+            return None;
+        }
+        match value {
+            Expr::ArrayLit(items)
+                if !items.iter().any(|item| matches!(item, Expr::Spread(_))) =>
+            {
+                Some(items.len())
+            }
+            Expr::MethodCall { object, method, .. }
+                if LENGTH_PRESERVING_RESULT_METHODS.contains(&method.as_str()) =>
+            {
+                if let Expr::Ident(receiver) = object.as_ref() {
+                    self.lookup(receiver).and_then(|symbol| symbol.array_len)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Before checking a loop body, drop the known length of every binding it
+    /// mutates: a mutation later in the body executes before an earlier access on
+    /// the next iteration, so the length cannot be trusted anywhere in the loop.
+    fn invalidate_loop_mutations(&mut self, body: &[Stmt]) {
+        let mut names = HashSet::new();
+        walk_block_mutations(body, &mut names);
+        for name in names {
+            self.invalidate_array_len(&name);
+        }
+    }
+
+    /// Report a constant index that falls outside a known-length array.
+    fn check_constant_index_bounds(&mut self, index: &Expr, len: usize, subject: Option<&str>) {
+        let value = match index {
+            Expr::IntLit(value) => *value,
+            Expr::Neg(inner) => match inner.as_ref() {
+                Expr::IntLit(value) => -value,
+                _ => return,
+            },
+            _ => return,
+        };
+        if value >= 0 && (value as usize) < len {
+            return;
+        }
+        let detail = if len == 0 {
+            "the array is empty".to_string()
+        } else {
+            format!("valid indices are 0 to {}", len - 1)
+        };
+        // The AST carries no spans, so the diagnostic is anchored to the array's
+        // declaration (deterministic) rather than an arbitrary later use.
+        let subject = subject.map(str::to_string);
+        self.error_on_declaration(
+            "E0606",
+            format!("array index {value} is out of bounds: {detail} (length {len})"),
+            subject.as_deref(),
+        );
     }
 
     fn read_symbol(&mut self, name: &str) -> ValueType {
@@ -3073,6 +3293,7 @@ impl TypeChecker {
                         mutable: false,
                         kind: SymbolKind::Variable,
                         used: false,
+                        array_len: None,
                     },
                 );
             }
@@ -3091,6 +3312,7 @@ impl TypeChecker {
                                             mutable: false,
                                             kind: SymbolKind::Variable,
                                             used: false,
+                                            array_len: None,
                                         },
                                     );
                                 }
@@ -3136,6 +3358,7 @@ impl TypeChecker {
                                                 mutable: false,
                                                 kind: SymbolKind::Variable,
                                                 used: false,
+                                                array_len: None,
                                             },
                                         );
                                     }
@@ -3157,6 +3380,7 @@ impl TypeChecker {
                                                         mutable: false,
                                                         kind: SymbolKind::Variable,
                                                         used: false,
+                                                        array_len: None,
                                                     },
                                                 );
                                                 break;
@@ -3868,6 +4092,252 @@ fn expression_subject(expr: &Expr) -> Option<&str> {
         Expr::Ident(name) | Expr::Borrow { name, .. } => Some(name),
         Expr::FnCall { callee, .. } => Some(callee),
         _ => None,
+    }
+}
+
+/// The element count of an array-literal initializer, when the binding's type
+/// is an array and the literal has no spread element (which would make the
+/// length non-constant).
+fn array_literal_len(declared_ty: &Type, value: &Expr) -> Option<usize> {
+    match value {
+        Expr::ArrayLit(items)
+            if matches!(transparent_type(declared_ty), Type::Array(_))
+                && !items.iter().any(|item| matches!(item, Expr::Spread(_))) =>
+        {
+            Some(items.len())
+        }
+        _ => None,
+    }
+}
+
+/// Methods that mutate the receiver in place. Each either changes the length by
+/// a known delta, preserves it, or makes it unknown (see `array_method_len_delta`).
+const ARRAY_MUTATING_METHODS: &[&str] = &[
+    "push",
+    "pop",
+    "shift",
+    "unshift",
+    "splice",
+    "sort",
+    "reverse",
+    "fill",
+    "copyWithin",
+];
+
+/// Methods that return a new array of the same length as the receiver, letting a
+/// known length propagate to the binding they initialize.
+const LENGTH_PRESERVING_RESULT_METHODS: &[&str] = &["toReversed", "toSorted", "with", "map"];
+
+/// How a mutating method changes the receiver's length:
+/// `Some(delta)` for a known change (`push` grows by its argument count, `pop`
+/// shrinks by one, `reverse`/`sort`/`fill`/`copyWithin` preserve it), or `None`
+/// when the new length cannot be determined (`splice`, or a spread argument).
+fn array_method_len_delta(method: &str, args: &[Expr]) -> Option<i64> {
+    match method {
+        "push" | "unshift" => {
+            if args.iter().any(|arg| matches!(arg, Expr::Spread(_))) {
+                None
+            } else {
+                Some(args.len() as i64)
+            }
+        }
+        "pop" | "shift" => Some(-1),
+        "sort" | "reverse" | "fill" | "copyWithin" => Some(0),
+        _ => None,
+    }
+}
+
+/// Collect the names a block mutates — reassigned, grown or shrunk via a
+/// mutating method, or handed out as a mutable borrow. Used to drop the known
+/// length of bindings mutated inside a loop before checking its body, which
+/// keeps constant out-of-bounds detection sound across iterations.
+fn walk_block_mutations(body: &[Stmt], names: &mut HashSet<String>) {
+    for statement in body {
+        walk_stmt_mutations(statement, names);
+    }
+}
+
+fn walk_stmt_mutations(statement: &Stmt, names: &mut HashSet<String>) {
+    match statement {
+        // A reassignment replaces the binding, so its previous length no longer
+        // holds.
+        Stmt::Assign { name, value, .. } => {
+            names.insert(name.clone());
+            walk_expr_mutations(value, names);
+        }
+        Stmt::IndexAssign { index, value, .. } => {
+            // `xs[i] = v` keeps the length; only its sub-expressions matter.
+            walk_expr_mutations(index, names);
+            walk_expr_mutations(value, names);
+        }
+        Stmt::VarDecl { value, .. }
+        | Stmt::ArrayDestructure { value, .. }
+        | Stmt::ObjectDestructure { value, .. }
+        | Stmt::Return(Some(value))
+        | Stmt::Throw(value)
+        | Stmt::Expr(value) => walk_expr_mutations(value, names),
+        Stmt::While { cond, body } | Stmt::DoWhile { body, cond } => {
+            walk_expr_mutations(cond, names);
+            walk_block_mutations(body, names);
+        }
+        Stmt::For {
+            init,
+            cond,
+            update,
+            body,
+        } => {
+            walk_stmt_mutations(init, names);
+            walk_expr_mutations(cond, names);
+            walk_stmt_mutations(update, names);
+            walk_block_mutations(body, names);
+        }
+        Stmt::ForOf { iterable, body, .. } => {
+            walk_expr_mutations(iterable, names);
+            walk_block_mutations(body, names);
+        }
+        Stmt::ForIn { object, body, .. } => {
+            walk_expr_mutations(object, names);
+            walk_block_mutations(body, names);
+        }
+        Stmt::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            walk_block_mutations(try_body, names);
+            walk_block_mutations(catch_body, names);
+            if let Some(finally_body) = finally_body {
+                walk_block_mutations(finally_body, names);
+            }
+        }
+        Stmt::Switch {
+            expr,
+            cases,
+            default,
+        } => {
+            walk_expr_mutations(expr, names);
+            for case in cases {
+                walk_block_mutations(&case.body, names);
+            }
+            if let Some(default) = default {
+                walk_block_mutations(default, names);
+            }
+        }
+        Stmt::Match {
+            expr,
+            arms,
+            default,
+        } => {
+            walk_expr_mutations(expr, names);
+            for arm in arms {
+                walk_block_mutations(&arm.body, names);
+            }
+            if let Some(default) = default {
+                walk_block_mutations(default, names);
+            }
+        }
+        Stmt::Return(None) | Stmt::Break | Stmt::Continue => {}
+    }
+}
+
+fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
+    match expr {
+        Expr::MethodCall {
+            object,
+            method,
+            args,
+        }
+        | Expr::OptionalMethodCall {
+            object,
+            method,
+            args,
+        } => {
+            if let Expr::Ident(name) = object.as_ref() {
+                if ARRAY_MUTATING_METHODS.contains(&method.as_str()) {
+                    names.insert(name.clone());
+                }
+            }
+            walk_expr_mutations(object, names);
+            args.iter().for_each(|arg| walk_expr_mutations(arg, names));
+        }
+        // `&mut xs` lets a callee mutate `xs`, including changing its length.
+        Expr::Borrow { mutable: true, name } => {
+            names.insert(name.clone());
+        }
+        Expr::BinOp { left, right, .. } => {
+            walk_expr_mutations(left, names);
+            walk_expr_mutations(right, names);
+        }
+        Expr::Not(inner)
+        | Expr::Neg(inner)
+        | Expr::BitNot(inner)
+        | Expr::Unwrap(inner)
+        | Expr::Typeof(inner)
+        | Expr::Spread(inner)
+        | Expr::ConstAssert(inner)
+        | Expr::PrefixIncr(inner)
+        | Expr::PrefixDecr(inner)
+        | Expr::PostfixIncr(inner)
+        | Expr::PostfixDecr(inner) => walk_expr_mutations(inner, names),
+        Expr::FieldAccess { object, .. } => walk_expr_mutations(object, names),
+        Expr::IndexAccess { object, index } => {
+            walk_expr_mutations(object, names);
+            walk_expr_mutations(index, names);
+        }
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            walk_expr_mutations(cond, names);
+            walk_expr_mutations(then_expr, names);
+            walk_expr_mutations(else_expr, names);
+        }
+        Expr::TypeAssert { value, .. } => walk_expr_mutations(value, names),
+        Expr::ArrayLit(values) => values
+            .iter()
+            .for_each(|value| walk_expr_mutations(value, names)),
+        Expr::ObjectLit(fields) => fields
+            .iter()
+            .for_each(|(_, value)| walk_expr_mutations(value, names)),
+        Expr::ObjectUpdate { base, fields } => {
+            walk_expr_mutations(base, names);
+            fields
+                .iter()
+                .for_each(|(_, value)| walk_expr_mutations(value, names));
+        }
+        Expr::FnCall { args, .. } => args.iter().for_each(|arg| walk_expr_mutations(arg, names)),
+        Expr::ArrowFn { body, .. } => walk_block_mutations(body, names),
+        Expr::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            walk_expr_mutations(cond, names);
+            walk_block_mutations(then_block, names);
+            if let Some(else_block) = else_block {
+                walk_block_mutations(else_block, names);
+            }
+        }
+        Expr::In { key, object } => {
+            walk_expr_mutations(key, names);
+            walk_expr_mutations(object, names);
+        }
+        Expr::TemplateLit(parts) => {
+            for part in parts {
+                if let TemplatePart::Expr(expr) = part {
+                    walk_expr_mutations(expr, names);
+                }
+            }
+        }
+        Expr::StrLit(_)
+        | Expr::IntLit(_)
+        | Expr::FloatLit(_)
+        | Expr::BoolLit(_)
+        | Expr::Null
+        | Expr::Ident(_)
+        | Expr::Borrow { .. } => {}
     }
 }
 

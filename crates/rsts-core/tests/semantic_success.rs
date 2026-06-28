@@ -257,6 +257,72 @@ fn accepts_typed_arrays_indexing_and_length() {
 }
 
 #[test]
+fn accepts_in_bounds_and_unprovable_array_indices() {
+    // In-bounds constant, dynamic index, a mutated array (length no longer
+    // statically known), a reassigned binding, and an array parameter must all
+    // pass — only a provable constant out-of-bounds is rejected.
+    assert_well_typed(
+        r#"
+            const a: i32[] = [1, 2, 3];
+            console.log(a[2]);
+
+            let grown: i32[] = [1, 2, 3];
+            grown.push(4);
+            console.log(grown[3]);
+
+            let reassigned: i32[] = [1, 2, 3];
+            reassigned = [1, 2, 3, 4, 5];
+            console.log(reassigned[4]);
+
+            const read = (xs: i32[], i: i32): void => {
+                console.log(xs[i]);
+                console.log(xs[99]);
+            };
+            read(a, 0);
+        "#,
+    );
+}
+
+#[test]
+fn array_length_tracking_stays_sound() {
+    // A mutation that may not run (conditional, in a loop, or inside a closure)
+    // makes the length unknown, so none of these may be flagged even though a
+    // naive forward count would.
+    assert_well_typed(
+        r#"
+            const conditional = (flag: bool): void => {
+                let xs: i32[] = [1, 2, 3, 4, 5];
+                if (flag) {
+                    xs = [1];
+                }
+                console.log(xs[3]);
+            };
+
+            const looped = (): void => {
+                let xs: i32[] = [1, 2, 3];
+                for (let i: i32 = 0; i < 3; i++) {
+                    xs.push(i);
+                }
+                console.log(xs[3]);
+            };
+
+            const captured = (): void => {
+                let xs: i32[] = [1, 2, 3];
+                const grow = (): void => {
+                    xs.push(9);
+                };
+                grow();
+                console.log(xs[3]);
+            };
+
+            conditional(true);
+            looped();
+            captured();
+        "#,
+    );
+}
+
+#[test]
 fn accepts_typescript_style_array_methods() {
     assert_well_typed(
         r#"

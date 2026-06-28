@@ -96,6 +96,19 @@ fn rejects_semantically_invalid_programs() {
         ("let values: i32[] = [1]; const found: bool = values.includes('1');", "E0308"),
         ("const values: string[] = ['one']; const value: string = values[1.5];", "E0277"),
         ("const value: i32 = 1; const item: i32 = value[0];", "E0608"),
+        // Constant index proven out of bounds on a known-length array.
+        ("const xs: i32[] = [1, 2, 3]; const x: i32 = xs[3];", "E0606"),
+        ("const x: i32 = [1, 2, 3][7];", "E0606"),
+        ("const xs: i32[] = [1, 2, 3]; const x: i32 = xs[-1];", "E0606"),
+        ("const xs: i32[] = []; const x: i32 = xs[0];", "E0606"),
+        // Length is tracked through straight-line mutations and length-preserving
+        // results, so a later constant index can still be proven out of bounds.
+        ("let xs: i32[] = [1, 2, 3]; xs.push(4); const x: i32 = xs[4];", "E0606"),
+        ("let xs: i32[] = [1, 2, 3]; xs.push(4, 5); const x: i32 = xs[5];", "E0606"),
+        (
+            "const run = (): void => { let xs: i32[] = [1, 2, 3]; const ys: i32[] = xs.toReversed(); console.log(ys[5]); };",
+            "E0606",
+        ),
         (
             "const identity = <T>(value: T): T => value; const value: i32 = identity<i32, string>(1);",
             "E0107",
