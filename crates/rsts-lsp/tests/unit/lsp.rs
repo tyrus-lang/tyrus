@@ -16,6 +16,26 @@ fn hover_markdown_includes_documentation() {
 }
 
 #[test]
+fn auto_import_skips_already_imported_even_when_file_is_broken() {
+    // Mid-edit: the body does not parse, but the existing import must still be
+    // detected so no duplicate is added.
+    let source = "import { Account } from \"./interfaces/examples\";\n\nconst a: Account = {\n    Account\n};\n";
+    assert!(imported_names(source).contains("Account"));
+    let edit = auto_import_edit(source, "./interfaces/examples", "Account");
+    assert!(edit.is_none(), "should not re-import an already-imported name");
+}
+
+#[test]
+fn auto_import_merges_into_existing_statement() {
+    let source = "import { Account } from \"./interfaces/examples\";\n\nconst x = 1;\n";
+    let edit = auto_import_edit(source, "./interfaces/examples", "Role")
+        .expect("a new name from the same module produces an edit");
+    // The single merged statement holds both names — not a second import line.
+    assert!(edit.new_text.contains("import { Account, Role } from \"./interfaces/examples\";"));
+    assert_eq!(edit.new_text.matches("import {").count(), 1);
+}
+
+#[test]
 fn interface_hover_renders_fields_and_link() {
     let source = r#"export interface Account {
     id: i32;
@@ -505,8 +525,7 @@ fn inserts_function_calls_as_snippets() {
 #[test]
 fn creates_first_auto_import_with_a_blank_line() {
     let source = "writeFileSync(\"file.txt\", \"content\", \"utf8\");";
-    let analysis = analyze(source);
-    let edit = auto_import_edit(source, &analysis, "rsts:fs", "writeFileSync").unwrap();
+    let edit = auto_import_edit(source, "rsts:fs", "writeFileSync").unwrap();
 
     assert_eq!(
         edit.range,
@@ -521,8 +540,7 @@ fn creates_first_auto_import_with_a_blank_line() {
 #[test]
 fn merges_auto_imports_from_the_same_module() {
     let source = "import { writeFileSync } from \"rsts:fs\";\n\nwriteFileSync(\"file.txt\", \"content\", \"utf8\");";
-    let analysis = analyze(source);
-    let edit = auto_import_edit(source, &analysis, "rsts:fs", "readFileSync").unwrap();
+    let edit = auto_import_edit(source, "rsts:fs", "readFileSync").unwrap();
     let start = position_to_byte_offset(source, edit.range.start);
     let end = position_to_byte_offset(source, edit.range.end);
     let mut updated = source.to_string();
@@ -538,8 +556,7 @@ import { alpha } from "../alpha/math";
 import { readFileSync } from "rsts:fs";
 
 sum(1, 2);"#;
-    let analysis = analyze(source);
-    let edit = auto_import_edit(source, &analysis, "rsts:assert", "assert").unwrap();
+    let edit = auto_import_edit(source, "rsts:assert", "assert").unwrap();
     let start = position_to_byte_offset(source, edit.range.start);
     let end = position_to_byte_offset(source, edit.range.end);
     let mut updated = source.to_string();

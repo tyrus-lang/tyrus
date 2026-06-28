@@ -1,6 +1,102 @@
 //! Auto-import source resolution and text edit construction.
 
 use super::*;
+use logos::Logos;
+use rsts_core::lexer::Token;
+
+/// One `import { … } from "…";` statement found by a token scan.
+pub(super) struct ExistingImport {
+    pub source: String,
+    /// `(imported, local)` pairs (equal when there is no `as` alias).
+    pub specifiers: Vec<(String, String)>,
+    /// Byte range of the whole statement (including a trailing `;`).
+    pub range: std::ops::Range<usize>,
+}
+
+/// Scan existing imports straight from tokens, so they are still found while the
+/// rest of the file is mid-edit and does not parse — the case where relying on
+/// the AST would miss them and produce a duplicate import.
+pub(super) fn scan_imports(source: &str) -> Vec<ExistingImport> {
+    let tokens: Vec<(Token, std::ops::Range<usize>)> = Token::lexer(source)
+        .spanned()
+        .filter_map(|(result, range)| result.ok().map(|token| (token, range)))
+        .collect();
+    let mut imports = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        if !matches!(tokens[index].0, Token::Import) {
+            index += 1;
+            continue;
+        }
+        let start = tokens[index].1.start;
+        let mut cursor = index + 1;
+        if !matches!(tokens.get(cursor).map(|t| &t.0), Some(Token::LBrace)) {
+            index = cursor;
+            continue;
+        }
+        cursor += 1;
+        let mut specifiers = Vec::new();
+        loop {
+            match tokens.get(cursor).map(|t| &t.0) {
+                Some(Token::Ident(imported)) => {
+                    let imported = imported.clone();
+                    cursor += 1;
+                    let local = if matches!(tokens.get(cursor).map(|t| &t.0), Some(Token::As)) {
+                        cursor += 1;
+                        match tokens.get(cursor).map(|t| &t.0) {
+                            Some(Token::Ident(local)) => {
+                                let local = local.clone();
+                                cursor += 1;
+                                local
+                            }
+                            _ => imported.clone(),
+                        }
+                    } else {
+                        imported.clone()
+                    };
+                    specifiers.push((imported, local));
+                }
+                Some(Token::Comma) => cursor += 1,
+                Some(Token::RBrace) => {
+                    cursor += 1;
+                    break;
+                }
+                _ => break,
+            }
+        }
+        if !matches!(tokens.get(cursor).map(|t| &t.0), Some(Token::From)) {
+            index = cursor;
+            continue;
+        }
+        cursor += 1;
+        let Some(Token::StringLit(module)) = tokens.get(cursor).map(|t| &t.0) else {
+            index = cursor;
+            continue;
+        };
+        let module = module.clone();
+        let mut end = tokens[cursor].1.end;
+        cursor += 1;
+        if matches!(tokens.get(cursor).map(|t| &t.0), Some(Token::Semicolon)) {
+            end = tokens[cursor].1.end;
+            cursor += 1;
+        }
+        imports.push(ExistingImport {
+            source: module,
+            specifiers,
+            range: start..end,
+        });
+        index = cursor;
+    }
+    imports
+}
+
+/// Local names that are already imported anywhere in the file.
+pub(super) fn imported_names(source: &str) -> std::collections::HashSet<String> {
+    scan_imports(source)
+        .into_iter()
+        .flat_map(|import| import.specifiers.into_iter().map(|(_, local)| local))
+        .collect()
+}
 
 pub(super) fn import_source_for_export(
     current_path: Option<&Path>,
@@ -14,27 +110,26 @@ pub(super) fn import_source_for_export(
     relative_module_source(current_path, &export_path)
 }
 
-pub(super) fn auto_import_edit(
-    source: &str,
-    analysis: &DocumentAnalysis,
-    module: &str,
-    name: &str,
-) -> Option<TextEdit> {
-    let imports = analysis
-        .symbols
+pub(super) fn auto_import_edit(source: &str, module: &str, name: &str) -> Option<TextEdit> {
+    // Already imported (same module): nothing to add — avoids a duplicate import
+    // even when the file does not currently parse.
+    let imports = scan_imports(source);
+    if imports
         .iter()
-        .filter(|symbol| symbol.kind == SymbolKind::Import)
-        .collect::<Vec<_>>();
+        .any(|import| import.source == module && import.specifiers.iter().any(|(_, local)| local == name))
+    {
+        return None;
+    }
     let mut grouped = HashMap::<String, Vec<String>>::new();
-    for symbol in &imports {
-        let source = symbol.import_source.as_ref()?;
-        let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
-        let specifier = if imported == symbol.name {
-            imported.to_string()
-        } else {
-            format!("{imported} as {}", symbol.name)
-        };
-        grouped.entry(source.clone()).or_default().push(specifier);
+    for import in &imports {
+        for (imported, local) in &import.specifiers {
+            let specifier = if imported == local {
+                imported.clone()
+            } else {
+                format!("{imported} as {local}")
+            };
+            grouped.entry(import.source.clone()).or_default().push(specifier);
+        }
     }
     grouped
         .entry(module.to_string())
@@ -74,13 +169,9 @@ pub(super) fn auto_import_edit(
     }
     let new_text = format!("{}\n\n", groups.join("\n\n"));
 
-    let statement_ranges = imports
-        .iter()
-        .filter_map(|symbol| import_statement_range(source, &symbol.declaration))
-        .collect::<Vec<_>>();
     let (start, mut end) = match (
-        statement_ranges.iter().map(|range| range.start).min(),
-        statement_ranges.iter().map(|range| range.end).max(),
+        imports.iter().map(|import| import.range.start).min(),
+        imports.iter().map(|import| import.range.end).max(),
     ) {
         (Some(start), Some(end)) => (start, end),
         _ => (0, 0),
@@ -106,13 +197,4 @@ pub(super) fn internal_import_sort_key(source: &str) -> &str {
         normalized = rest;
     }
     normalized
-}
-
-pub(super) fn import_statement_range(
-    source: &str,
-    declaration: &std::ops::Range<usize>,
-) -> Option<std::ops::Range<usize>> {
-    let start = source[..declaration.start].rfind("import")?;
-    let end = declaration.end + source[declaration.end..].find(';')? + 1;
-    Some(start..end)
 }

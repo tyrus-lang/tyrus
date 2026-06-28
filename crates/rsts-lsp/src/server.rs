@@ -292,28 +292,45 @@ impl LanguageServer for Backend {
         items.extend(type_completion_items(&source));
 
         let current_path = uri.to_file_path().ok();
+        // Names already provided by the parsed symbols (handled above).
         let declared = analysis
             .symbols
             .iter()
-            .map(|symbol| symbol.name.as_str())
+            .map(|symbol| symbol.name.to_string())
             .collect::<std::collections::HashSet<_>>();
+        // Names already imported, detected from tokens so they survive a mid-edit
+        // parse failure (when `declared` is empty).
+        let imported = imported_names(&source);
         for export in self.exported_symbols().await {
+            // Already offered by symbol completion (file parses), or it is this
+            // very file.
             if declared.contains(export.name.as_str()) || export.uri == uri {
                 continue;
             }
-            let Some(module) = import_source_for_export(current_path.as_deref(), &export.uri)
-            else {
-                continue;
+            let already_imported = imported.contains(&export.name);
+            // Build the import edit only when the name is not imported yet;
+            // otherwise still suggest the name, but add no import.
+            let import_edit = if already_imported {
+                None
+            } else {
+                let Some(module) = import_source_for_export(current_path.as_deref(), &export.uri)
+                else {
+                    continue;
+                };
+                match auto_import_edit(&source, &module, &export.name) {
+                    Some(edit) => Some((edit, module)),
+                    None => continue,
+                }
             };
-            let Some(import_edit) = auto_import_edit(&source, &analysis, &module, &export.name)
-            else {
-                continue;
+            let detail = match &import_edit {
+                Some((_, module)) => format!("{} — auto import from {module}", export.ty),
+                None => export.ty.clone(),
             };
             let mut item = CompletionItem {
                 label: export.name.clone(),
                 kind: Some(completion_kind(export.kind)),
-                detail: Some(format!("{} — auto import from {module}", export.ty)),
-                additional_text_edits: Some(vec![import_edit]),
+                detail: Some(detail),
+                additional_text_edits: import_edit.map(|(edit, _)| vec![edit]),
                 sort_text: Some(format!("1_{}", export.name)),
                 ..CompletionItem::default()
             };
@@ -365,7 +382,6 @@ impl LanguageServer for Backend {
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
         };
-        let analysis = analyze(&source);
         let Some(current_path) = uri.to_file_path().ok() else {
             return Ok(None);
         };
@@ -384,7 +400,7 @@ impl LanguageServer for Backend {
                 else {
                     continue;
                 };
-                let Some(edit) = auto_import_edit(&source, &analysis, &module, name) else {
+                let Some(edit) = auto_import_edit(&source, &module, name) else {
                     continue;
                 };
                 actions.push(CodeActionOrCommand::CodeAction(CodeAction {
