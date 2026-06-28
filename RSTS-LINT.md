@@ -5,6 +5,38 @@ JSON object mapping rule names to severities. There is no `extends`, no
 `presets`, and no `rules` key. Rules omitted from the file use their built-in
 default severity.
 
+## Commands
+
+Run the linter for the current project:
+
+```sh
+rsts lint
+```
+
+By default, the command lints every `.rsts` file under `src`. It reads
+`rsts-lint.json` from the project root when the file exists; otherwise it uses
+the built-in default severities.
+
+Create or update `rsts-lint.json` without changing existing rule severities:
+
+```sh
+rsts lint --init
+```
+
+If the file does not exist, this writes the default lint configuration. If the
+file already exists, it adds any missing implemented rules and keeps the
+severities already configured by the project.
+
+Create or reset `rsts-lint.json` to the default severities:
+
+```sh
+rsts lint --default
+```
+
+This overwrites `rsts-lint.json` with the built-in defaults for implemented
+rules. Use it when the project should discard its current lint severity
+overrides.
+
 Severities:
 
 | Value   | Meaning                                      |
