@@ -3844,6 +3844,9 @@ fn is_console_value(ty: &ValueType) -> bool {
         || matches!(ty, ValueType::Known(Type::Tuple(elements)) if elements.iter().all(|element| {
             is_console_value(&ValueType::Known(element.clone()))
         }))
+        // Arrays print as `[e0, e1, …]` when every element is printable.
+        || matches!(ty, ValueType::Known(Type::Array(element) | Type::Readonly(element))
+            if is_console_value(&ValueType::Known((**element).clone())))
         || matches!(
             ty,
             ValueType::Known(Type::Named(_) | Type::Object(_)) | ValueType::Object(_)
@@ -3851,6 +3854,12 @@ fn is_console_value(ty: &ValueType) -> bool {
 }
 
 fn is_template_value(ty: &ValueType) -> bool {
+    // Arrays print via `console.log` but cannot be interpolated into a template
+    // string yet, so keep rejecting `${array}` at type-check time rather than
+    // letting it reach codegen.
+    if matches!(ty, ValueType::Known(known) if matches!(transparent_type(known), Type::Array(_))) {
+        return false;
+    }
     is_console_value(ty) || matches!(ty, ValueType::Null)
 }
 

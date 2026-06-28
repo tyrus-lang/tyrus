@@ -337,6 +337,9 @@ impl<'ctx> Codegen<'ctx> {
                 Type::Tuple(elements) => {
                     self.emit_print_tuple(val.into_struct_value(), &elements, true);
                 }
+                Type::Array(element) => {
+                    self.emit_print_array(val.into_struct_value(), &element, true);
+                }
                 _ => {}
             }
         } else if val.is_pointer_value() {
@@ -366,6 +369,123 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_print_scalar_inline(value, element);
         }
         emit_literal(if newline { "]\n" } else { "]" }, "tuple.close");
+    }
+
+    /// Print an array as `[e0, e1, …]`. `newline` appends a trailing newline
+    /// (top-level `console.log`); nested arrays pass `false`. The length is only
+    /// known at runtime, so this emits a loop. The array is laid out as
+    /// `{ data: ptr, length: i64, capacity: i64 }` (see `emit_array_literal`).
+    fn emit_print_array(&self, array_val: StructValue<'ctx>, element: &Type, newline: bool) {
+        let printf = self.declare_printf();
+        let emit_literal = |text: &str, name: &str| {
+            let ptr = self.builder.build_global_string_ptr(text, name).unwrap();
+            self.builder
+                .build_call(printf, &[ptr.as_pointer_value().into()], "")
+                .unwrap();
+        };
+
+        let Some(function) = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+        else {
+            return;
+        };
+
+        let data = self
+            .builder
+            .build_extract_value(array_val, 0, "array.print.data")
+            .unwrap()
+            .into_pointer_value();
+        let length = self
+            .builder
+            .build_extract_value(array_val, 1, "array.print.len")
+            .unwrap()
+            .into_int_value();
+
+        let i64_type = self.context.i64_type();
+        let element_llvm = self.llvm_type(element);
+        let index_slot = self
+            .builder
+            .build_alloca(i64_type, "array.print.idx")
+            .unwrap();
+        self.builder
+            .build_store(index_slot, i64_type.const_zero())
+            .unwrap();
+
+        emit_literal("[", "array.print.open");
+
+        let cond_bb = self.context.append_basic_block(function, "array.print.cond");
+        let body_bb = self.context.append_basic_block(function, "array.print.body");
+        let end_bb = self.context.append_basic_block(function, "array.print.end");
+        self.builder.build_unconditional_branch(cond_bb).unwrap();
+
+        // cond: index < length ?
+        self.builder.position_at_end(cond_bb);
+        let index = self
+            .builder
+            .build_load(i64_type, index_slot, "array.print.i")
+            .unwrap()
+            .into_int_value();
+        let in_bounds = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, index, length, "array.print.cmp")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(in_bounds, body_bb, end_bb)
+            .unwrap();
+
+        // body: print ", " before every element but the first, then the element.
+        self.builder.position_at_end(body_bb);
+        let is_first = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                index,
+                i64_type.const_zero(),
+                "array.print.first",
+            )
+            .unwrap();
+        let sep_bb = self.context.append_basic_block(function, "array.print.sep");
+        let elem_bb = self.context.append_basic_block(function, "array.print.elem");
+        self.builder
+            .build_conditional_branch(is_first, elem_bb, sep_bb)
+            .unwrap();
+
+        self.builder.position_at_end(sep_bb);
+        emit_literal(", ", "array.print.sep.text");
+        self.builder.build_unconditional_branch(elem_bb).unwrap();
+
+        self.builder.position_at_end(elem_bb);
+        let slot = unsafe {
+            self.builder
+                .build_gep(element_llvm, data, &[index], "array.print.slot")
+                .unwrap()
+        };
+        let element_value = self
+            .builder
+            .build_load(element_llvm, slot, "array.print.value")
+            .unwrap();
+        self.emit_print_scalar_inline(element_value, element);
+        let next = self
+            .builder
+            .build_int_add(index, i64_type.const_int(1, false), "array.print.next")
+            .unwrap();
+        self.builder.build_store(index_slot, next).unwrap();
+        self.builder.build_unconditional_branch(cond_bb).unwrap();
+
+        self.builder.position_at_end(end_bb);
+        emit_literal(if newline { "]\n" } else { "]" }, "array.print.close");
+
+        // The loop's `sep`/`elem` blocks (and any nested array's blocks) were
+        // appended after `end_bb`. Keep `end_bb` as the function's last block so
+        // `finish_main`, which appends the implicit `return` to main's final
+        // block, targets the array's actual exit rather than a loop-body block.
+        if let Some(last) = function.get_last_basic_block() {
+            if last != end_bb {
+                let _ = end_bb.move_after(last);
+            }
+        }
     }
 
     /// Format a float as a C string using the runtime's display rules
@@ -491,6 +611,9 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Tuple(elements) => {
                 self.emit_print_tuple(val.into_struct_value(), elements, false);
+            }
+            Type::Array(element) => {
+                self.emit_print_array(val.into_struct_value(), element, false);
             }
             hint if val.is_int_value() => {
                 let int_val = val.into_int_value();
