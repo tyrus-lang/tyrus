@@ -154,6 +154,45 @@ pub(super) fn hover_markdown(
     sections.join("\n\n")
 }
 
+/// Render an interface for hover: the full declaration with its fields, plus an
+/// optional clickable link that opens the definition file at the declaration
+/// line.
+pub(super) fn interface_hover_markdown(
+    name: &str,
+    fields: &[Field],
+    documentation: Option<&DocComment>,
+    definition_link: Option<&str>,
+) -> String {
+    let mut sections = Vec::new();
+    if let Some(doc) = documentation {
+        let markdown = doc.to_markdown();
+        if !markdown.is_empty() {
+            sections.push(markdown);
+        }
+    }
+
+    let mut body = format!("interface {name} {{");
+    if fields.is_empty() {
+        body.push('}');
+    } else {
+        for field in fields {
+            let readonly = if field.readonly { "readonly " } else { "" };
+            let optional = if field.optional { "?" } else { "" };
+            body.push_str(&format!(
+                "\n    {readonly}{}{optional}: {};",
+                field.name, field.ty
+            ));
+        }
+        body.push_str("\n}");
+    }
+    sections.push(format!("```rsts\n{body}\n```"));
+
+    if let Some(link) = definition_link {
+        sections.push(format!("[Go to definition]({link})"));
+    }
+    sections.join("\n\n")
+}
+
 pub(super) fn native_exports() -> Vec<IndexedExport> {
     [
         ("rsts:fs", "readFileSync"),

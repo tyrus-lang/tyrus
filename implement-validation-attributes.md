@@ -6,7 +6,7 @@ Validação Automática e Inegociável: O desenvolvedor não precisa chamar mét
 
 Avaliação Estática de Metadados: Os atributos (marcados com @) são interpretados exclusivamente em tempo de compilação. O compilador usa essas informações para gerar funções de validação física no LLVM IR, eliminando qualquer tipo de custo ou reflexão pesada em tempo de execução.
 
-Escopo Restrito: Os atributos de validação são aplicados estritamente a propriedades dentro de declarações estruturadas de objetos (interfaces e type aliases de objetos). Eles são bloqueados e rejeitados para tipos primitivos puros.
+Escopo Restrito: Os atributos de validação são aplicados estritamente a propriedades dentro de declarações estruturadas de objetos (interfaces e type aliases de objetos) e no arquivo .env*. Eles são bloqueados e rejeitados para tipos primitivos puros (aqui podemos pensar se a validação faz sentido para objetos com interface ou type mas a verificação pode ser feita na própria interface ou type).
 
 Catalogo Completo de Atributos
 
@@ -28,7 +28,7 @@ Catalogo Completo de Atributos
 
 2.3 Localizados (Exclusivos do rsts para o mercado nacional)
 @cpf: Validação matemática real dos dígitos verificadores de um CPF brasileiro.
-@cnpj: Validação matemática real dos dígitos verificadores de um CNPJ brasileiro.
+@cnpj: Validação matemática real dos dígitos verificadores de um CNPJ brasileiro, lembrando que a nova regra permite caracteres alfanuméricos.
 @cep: Validação estrita do formato de código postal brasileiro (CEP).
 
 2.4 Infraestrutura e Hardware (Exclusivos do rsts para Backend)

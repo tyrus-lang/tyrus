@@ -1,6 +1,16 @@
 //! Document storage, semantic analysis, and workspace symbol indexing.
 
 use super::*;
+use rsts_core::doc_comments::DocComment;
+
+/// A resolved interface, shared by hover and completion.
+pub(super) struct InterfaceInfo {
+    pub name: String,
+    pub fields: Vec<Field>,
+    /// `file://…#L<line>` link to the declaration.
+    pub link: String,
+    pub documentation: Option<DocComment>,
+}
 
 impl Backend {
     pub(super) fn new(client: Client) -> Self {
@@ -210,6 +220,68 @@ impl Backend {
             }
         }
         exports
+    }
+
+    /// Resolve an interface symbol (declared locally or imported) to its name,
+    /// fields, definition link, and doc-comment. Returns `None` when the symbol
+    /// is not an interface. Shared by hover and completion so both agree.
+    pub(super) async fn interface_info(
+        &self,
+        document_uri: &Url,
+        symbol: &Symbol,
+        source: &str,
+    ) -> Option<InterfaceInfo> {
+        if symbol.kind == SymbolKind::Interface {
+            if let Some(Type::Object(fields)) = &symbol.semantic_type {
+                let line = byte_range_to_lsp(source, symbol.declaration.clone())
+                    .start
+                    .line
+                    + 1;
+                return Some(InterfaceInfo {
+                    name: symbol.name.clone(),
+                    fields: fields.clone(),
+                    link: format!("{document_uri}#L{line}"),
+                    documentation: symbol.documentation.clone(),
+                });
+            }
+        }
+        if symbol.kind == SymbolKind::Import {
+            let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+            let location = self.imported_definition(document_uri, symbol).await?;
+            let target_source = self.source(&location.uri).await?;
+            let analysis = analyze(&target_source);
+            let target = analysis
+                .symbols
+                .iter()
+                .find(|candidate| candidate.name == imported)?;
+            if target.kind == SymbolKind::Interface {
+                if let Some(Type::Object(fields)) = &target.semantic_type {
+                    return Some(InterfaceInfo {
+                        name: imported.to_string(),
+                        fields: fields.clone(),
+                        link: format!("{}#L{}", location.uri, location.range.start.line + 1),
+                        documentation: target.documentation.clone(),
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    /// The full-declaration hover/completion markdown for an interface symbol.
+    pub(super) async fn interface_markdown(
+        &self,
+        document_uri: &Url,
+        symbol: &Symbol,
+        source: &str,
+    ) -> Option<String> {
+        let info = self.interface_info(document_uri, symbol, source).await?;
+        Some(interface_hover_markdown(
+            &info.name,
+            &info.fields,
+            info.documentation.as_ref(),
+            Some(&info.link),
+        ))
     }
 
     pub(super) async fn imported_definition(

@@ -587,6 +587,118 @@ pub(super) fn symbol_completion_item(symbol: &Symbol) -> CompletionItem {
     item
 }
 
+/// When `offset` sits inside an object literal that is the value of a typed
+/// binding (`const x: Name = { ▌ }`), return the expected type name and the
+/// field names already written in the literal. Token-based so it works while the
+/// literal is still incomplete and unparseable.
+pub(super) fn object_literal_context(
+    source: &str,
+    offset: usize,
+) -> Option<(String, std::collections::HashSet<String>)> {
+    let tokens: Vec<(Token, std::ops::Range<usize>)> = Token::lexer(source)
+        .spanned()
+        .filter_map(|(result, range)| result.ok().map(|token| (token, range)))
+        .collect();
+
+    // The enclosing `{` is the last one still open at the cursor.
+    let mut open_braces: Vec<usize> = Vec::new();
+    for (index, (token, range)) in tokens.iter().enumerate() {
+        if range.start >= offset {
+            break;
+        }
+        match token {
+            Token::LBrace => open_braces.push(index),
+            Token::RBrace => {
+                open_braces.pop();
+            }
+            _ => {}
+        }
+    }
+    let open = *open_braces.last()?;
+
+    // The value of a typed binding looks like `: Name = {`.
+    if !matches!(open.checked_sub(1).and_then(|i| tokens.get(i)).map(|t| &t.0), Some(Token::Eq)) {
+        return None;
+    }
+    let Some((Token::Ident(name), _)) = open.checked_sub(2).and_then(|i| tokens.get(i)) else {
+        return None;
+    };
+    if !matches!(open.checked_sub(3).and_then(|i| tokens.get(i)).map(|t| &t.0), Some(Token::Colon)) {
+        return None;
+    }
+
+    // Collect the keys already present at the top level of this literal.
+    let mut keys = std::collections::HashSet::new();
+    let mut depth = 1i32;
+    let mut index = open + 1;
+    while index < tokens.len() {
+        match &tokens[index].0 {
+            Token::LBrace | Token::LBracket | Token::LParen => depth += 1,
+            Token::RBrace | Token::RBracket | Token::RParen => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            Token::Ident(field) if depth == 1 => {
+                if matches!(tokens.get(index + 1).map(|t| &t.0), Some(Token::Colon)) {
+                    keys.insert(field.clone());
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    Some((name.clone(), keys))
+}
+
+/// Field-name completions for an object literal of a known interface, skipping
+/// keys that are already present.
+pub(super) fn object_field_completion_items(
+    fields: &[Field],
+    existing: &std::collections::HashSet<String>,
+) -> Vec<CompletionItem> {
+    fields
+        .iter()
+        .filter(|field| !existing.contains(&field.name))
+        .map(|field| CompletionItem {
+            label: field.name.clone(),
+            kind: Some(CompletionItemKind::FIELD),
+            detail: Some(field.ty.to_string()),
+            insert_text: Some(format!("{}: ", field.name)),
+            ..CompletionItem::default()
+        })
+        .collect()
+}
+
+/// A completion item that inserts a ready-to-fill object literal for an
+/// interface: `const value: Name = { field: , … };` with tab stops on each
+/// value. Lets you create a value of the interface without remembering its
+/// fields.
+pub(super) fn interface_object_snippet_item(name: &str, fields: &[Field]) -> CompletionItem {
+    let body = if fields.is_empty() {
+        String::new()
+    } else {
+        let lines = fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| format!("    {}: ${{{}}},", field.name, index + 2))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("\n{lines}\n")
+    };
+    let insert_text = format!("const ${{1:value}}: {name} = {{{body}}};$0");
+    CompletionItem {
+        label: format!("{name} (object)"),
+        kind: Some(CompletionItemKind::SNIPPET),
+        detail: Some(format!("create a {name} object literal")),
+        filter_text: Some(name.to_string()),
+        insert_text: Some(insert_text),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        ..CompletionItem::default()
+    }
+}
+
 pub(super) fn apply_function_snippet(item: &mut CompletionItem, name: &str, parameters: &[String]) {
     if !matches!(
         item.kind,

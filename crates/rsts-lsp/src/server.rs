@@ -135,6 +135,20 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, expression.range.clone())),
             }));
         };
+        // An interface (local or imported) renders as its full declaration with
+        // its fields and a link to the definition.
+        if let Some(value) = self
+            .interface_markdown(&text_document.text_document.uri, symbol, &source)
+            .await
+        {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value,
+                }),
+                range: Some(byte_range_to_lsp(&source, symbol.declaration.clone())),
+            }));
+        }
         let mut detail = symbol.ty.clone();
         let mut example = function_usage_example(&symbol.name, symbol);
         let mut documentation = symbol.documentation.clone();
@@ -221,6 +235,20 @@ impl LanguageServer for Backend {
         if let Some(items) = member_completion_items(&source, offset, &analysis) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
+        // Inside `const x: Account = { ▌ }`, offer only the interface's fields.
+        if let Some((type_name, existing)) = object_literal_context(&source, offset) {
+            if let Some(symbol) = analysis.symbols.iter().find(|symbol| {
+                symbol.name == type_name
+                    && matches!(symbol.kind, SymbolKind::Interface | SymbolKind::Import)
+            }) {
+                if let Some(info) = self.interface_info(&uri, symbol, &source).await {
+                    return Ok(Some(CompletionResponse::Array(object_field_completion_items(
+                        &info.fields,
+                        &existing,
+                    ))));
+                }
+            }
+        }
         let mut items = Vec::new();
         for symbol in &analysis.symbols {
             let mut item = symbol_completion_item(symbol);
@@ -232,6 +260,27 @@ impl LanguageServer for Backend {
                     item.kind = Some(CompletionItemKind::FUNCTION);
                     apply_function_snippet(&mut item, &symbol.name, &parameters);
                 }
+            }
+            // For an interface (local or imported), show its full declaration in
+            // the completion detail panel and offer a snippet that builds a value
+            // of it with all its fields.
+            if let Some(info) = self.interface_info(&uri, symbol, &source).await {
+                let markdown = interface_hover_markdown(
+                    &info.name,
+                    &info.fields,
+                    info.documentation.as_ref(),
+                    Some(&info.link),
+                );
+                item.documentation = Some(Documentation::MarkupContent(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown.clone(),
+                }));
+                let mut snippet = interface_object_snippet_item(&info.name, &info.fields);
+                snippet.documentation = Some(Documentation::MarkupContent(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }));
+                items.push(snippet);
             }
             items.push(item);
         }

@@ -16,6 +16,110 @@ fn hover_markdown_includes_documentation() {
 }
 
 #[test]
+fn interface_hover_renders_fields_and_link() {
+    let source = r#"export interface Account {
+    id: i32;
+    name: string;
+    email: string?;
+}"#;
+    let analysis = analyze(source);
+    let symbol = analysis.symbol_named("Account").unwrap();
+    let fields = match symbol.semantic_type.as_ref() {
+        Some(rsts_core::ast::Type::Object(fields)) => fields.clone(),
+        other => panic!("expected interface object type, got {other:?}"),
+    };
+    let markdown = interface_hover_markdown(
+        "Account",
+        &fields,
+        None,
+        Some("file:///acc.rsts#L1"),
+    );
+    assert!(markdown.contains("interface Account {"));
+    assert!(markdown.contains("id: i32;"));
+    assert!(markdown.contains("name: string;"));
+    assert!(markdown.contains("email: string?;"));
+    assert!(markdown.contains("[Go to definition](file:///acc.rsts#L1)"));
+}
+
+#[test]
+fn detects_object_literal_interface_context() {
+    let source = "import { Account } from \"./x\";\n\nconst main = (): void => {\n    const account: Account = {\n        \n    };\n};\n";
+    // Cursor on the blank line inside the braces.
+    let offset = source.find("= {").unwrap() + "= {\n        ".len();
+    let (name, existing) = object_literal_context(source, offset).expect("object literal context");
+    assert_eq!(name, "Account");
+    assert!(existing.is_empty());
+}
+
+#[test]
+fn object_literal_context_collects_existing_keys() {
+    let source = "const a: Account = {\n    id: 1,\n    \n};\n";
+    let offset = source.find("id: 1,").unwrap() + "id: 1,\n    ".len();
+    let (name, existing) = object_literal_context(source, offset).expect("context");
+    assert_eq!(name, "Account");
+    assert!(existing.contains("id"));
+}
+
+#[test]
+fn object_literal_context_ignored_outside_typed_literal() {
+    // A bare block is not a typed object literal.
+    let source = "const main = (): void => {\n    \n};\n";
+    let offset = source.find("=> {").unwrap() + "=> {\n    ".len();
+    assert!(object_literal_context(source, offset).is_none());
+}
+
+#[test]
+fn object_field_items_skip_existing_keys() {
+    let source = "interface Account { id: i32; name: string; email: string?; }";
+    let analysis = analyze(source);
+    let fields = match analysis.symbol_named("Account").unwrap().semantic_type.as_ref() {
+        Some(rsts_core::ast::Type::Object(fields)) => fields.clone(),
+        other => panic!("expected object type, got {other:?}"),
+    };
+    let mut existing = std::collections::HashSet::new();
+    existing.insert("id".to_string());
+    let items = object_field_completion_items(&fields, &existing);
+    let labels: Vec<_> = items.iter().map(|item| item.label.clone()).collect();
+    assert_eq!(labels, vec!["name", "email"]);
+    assert_eq!(items[0].kind, Some(CompletionItemKind::FIELD));
+    assert_eq!(items[0].insert_text.as_deref(), Some("name: "));
+}
+
+#[test]
+fn interface_object_snippet_fills_fields() {
+    let source = r#"export interface Account {
+    id: i32;
+    name: string;
+}"#;
+    let analysis = analyze(source);
+    let symbol = analysis.symbol_named("Account").unwrap();
+    let fields = match symbol.semantic_type.as_ref() {
+        Some(rsts_core::ast::Type::Object(fields)) => fields.clone(),
+        other => panic!("expected interface object type, got {other:?}"),
+    };
+    let item = interface_object_snippet_item("Account", &fields);
+    assert_eq!(item.filter_text.as_deref(), Some("Account"));
+    assert_eq!(item.insert_text_format, Some(InsertTextFormat::SNIPPET));
+    let text = item.insert_text.unwrap();
+    assert!(text.contains("const ${1:value}: Account = {"));
+    assert!(text.contains("id: ${2},"));
+    assert!(text.contains("name: ${3},"));
+}
+
+#[test]
+fn interface_object_snippet_handles_empty_interface() {
+    let item = interface_object_snippet_item("Empty", &[]);
+    assert_eq!(item.insert_text.as_deref(), Some("const ${1:value}: Empty = {};$0"));
+}
+
+#[test]
+fn interface_hover_without_link_omits_it() {
+    let markdown = interface_hover_markdown("Empty", &[], None, None);
+    assert!(markdown.contains("interface Empty {}"));
+    assert!(!markdown.contains("Go to definition"));
+}
+
+#[test]
 fn completion_includes_documentation_for_symbols() {
     let source = r#"/**
  * Returns a constant.
