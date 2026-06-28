@@ -394,7 +394,9 @@ impl TypeChecker {
                         mutable: *mutable,
                         kind: SymbolKind::Variable,
                         used: false,
-                        array_len: array_literal_len(ty, value),
+                        array_len: value
+                            .as_ref()
+                            .and_then(|value| array_literal_len(ty, value)),
                     },
                 ),
                 _ => {}
@@ -405,6 +407,9 @@ impl TypeChecker {
             self.check_item(item);
         }
         self.report_unused_imports();
+        // Deferred `let x: T;` declarations must be assigned before they are read.
+        self.diagnostics
+            .extend(crate::definite_assignment::check(program));
         CheckResult {
             diagnostics: self.diagnostics,
             expressions: self.expressions,
@@ -464,8 +469,10 @@ impl TypeChecker {
             Item::Stmt(Stmt::VarDecl {
                 name, ty, value, ..
             }) => {
-                let actual = self.check_expr_as(value, ty);
-                self.require_assignable(ty, &actual, name, "E0308");
+                if let Some(value) = value {
+                    let actual = self.check_expr_as(value, ty);
+                    self.require_assignable(ty, &actual, name, "E0308");
+                }
             }
             Item::Stmt(statement) => self.check_stmt(statement),
         }
@@ -619,6 +626,28 @@ impl TypeChecker {
                 ty,
                 value,
             } => {
+                let Some(value) = value else {
+                    // Deferred initialization (`let x: T;`): declare with the
+                    // annotated type. The definite-assignment pass guarantees it
+                    // is assigned before any read.
+                    let resolved_ty = match ty {
+                        Type::Named(alias) => {
+                            self.type_aliases.get(alias).cloned().unwrap_or(ty.clone())
+                        }
+                        _ => ty.clone(),
+                    };
+                    self.declare(
+                        name,
+                        Symbol {
+                            ty: ValueType::known(&resolved_ty),
+                            mutable: *mutable,
+                            kind: SymbolKind::Variable,
+                            used: false,
+                            array_len: None,
+                        },
+                    );
+                    return;
+                };
                 let actual = self.check_expr_as(value, ty);
                 let resolved_ty = match &actual {
                     ValueType::Known(actual_ty) if matches!(ty, Type::Infer) => actual_ty.clone(),
@@ -4170,8 +4199,12 @@ fn walk_stmt_mutations(statement: &Stmt, names: &mut HashSet<String>) {
             walk_expr_mutations(index, names);
             walk_expr_mutations(value, names);
         }
-        Stmt::VarDecl { value, .. }
-        | Stmt::ArrayDestructure { value, .. }
+        Stmt::VarDecl { value, .. } => {
+            if let Some(value) = value {
+                walk_expr_mutations(value, names);
+            }
+        }
+        Stmt::ArrayDestructure { value, .. }
         | Stmt::ObjectDestructure { value, .. }
         | Stmt::Return(Some(value))
         | Stmt::Throw(value)

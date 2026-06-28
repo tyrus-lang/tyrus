@@ -20,6 +20,23 @@ impl<'ctx> Codegen<'ctx> {
             Stmt::VarDecl {
                 name, ty, value, ..
             } => {
+                let Some(value) = value else {
+                    // Deferred initialization (`let x: T;`): reserve the slot and
+                    // register the variable; the first assignment stores into it
+                    // (the checker guarantees it precedes any read).
+                    let resolved = self.resolve_type(ty);
+                    let alloca = if let Type::Union(variants) =
+                        transparent_codegen_type(&resolved).clone()
+                    {
+                        let union_ty = self.union_llvm_type(&variants);
+                        self.builder.build_alloca(union_ty, name).unwrap()
+                    } else {
+                        let llvm_ty = self.llvm_type(&resolved);
+                        self.builder.build_alloca(llvm_ty, name).unwrap()
+                    };
+                    self.store_var(name, alloca, resolved);
+                    return Ok(());
+                };
                 let effective_ty = match value {
                     Expr::ArrowFn {
                         params, ret_type, ..

@@ -46,6 +46,53 @@ const unused: string = "x";
 }
 
 #[test]
+fn no_uninitialized_variable_surfaces_definite_assignment() {
+    let never_assigned = r#"
+const main = (): void => {
+    let message: string;
+    console.log("hi");
+};
+"#;
+    let diagnostics = lint_source(never_assigned, &LintConfig::default());
+    let hits: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code == "no-uninitialized-variable")
+        .collect();
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].message.contains("never assigned"));
+
+    let used_before = r#"
+const main = (): void => {
+    let message: string;
+    console.log(message);
+};
+"#;
+    let diagnostics = lint_source(used_before, &LintConfig::default());
+    assert!(diagnostics
+        .iter()
+        .any(|d| d.code == "no-uninitialized-variable" && d.message.contains("used before")));
+}
+
+#[test]
+fn deferred_let_skips_unused_and_prefer_const() {
+    // `let x: T;` (deferred) is owned by the compiler's E0381/E0382 diagnostics,
+    // so the linter must not suggest `const` or report it as unused.
+    let source = r#"
+const main = (): void => {
+    let message: string;
+    console.log("hi");
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.code == "prefer-const" || d.code == "no-unused-vars"),
+        "deferred `let` must not trigger prefer-const or no-unused-vars: {diagnostics:?}"
+    );
+}
+
+#[test]
 fn no_unused_vars_fires() {
     let source = r#"
 const main = (): void => {

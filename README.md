@@ -809,7 +809,32 @@ const value: string? = name ?? "default";
 const forced: string = name!;
 ```
 
-`undefined` does not exist in `rsts`. Uninitialized variables are rejected at compile time.
+`undefined` does not exist in `rsts`. Reading a variable before it has a value
+is rejected at compile time.
+
+### Deferred initialization (`let x: T;`)
+
+A `let` may be declared without an initializer and assigned later. The compiler
+runs **definite-assignment analysis** (like Rust): the variable must be assigned
+on every path before it is read, so it can never be observed uninitialized.
+
+```typescript
+let label: string;        // declared, not yet assigned
+if (score >= 90) {
+    label = "A";
+} else {
+    label = "B";
+}
+console.log(label);       // OK: assigned on every path
+
+let value: string;
+console.log(value);       // error[E0381]: `value` is used before being assigned a value
+```
+
+The editor shows a use-before-assignment as a warning while you type; `rsts
+build` treats it as an error. A `const` must always be initialized at its
+declaration (`let` is required for deferred initialization). A bare `let x;`
+without a type annotation is still rejected — the type is required.
 
 ### Functions
 

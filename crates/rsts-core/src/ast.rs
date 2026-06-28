@@ -435,11 +435,12 @@ pub struct DestructureBinding {
 pub enum Stmt {
     /// const x: T = expr;
     /// let x: T = expr;
+    /// let x: T;            (deferred initialization — `value` is `None`)
     VarDecl {
         mutable: bool,
         name: String,
         ty: Type,
-        value: Expr,
+        value: Option<Expr>,
     },
 
     /// const [a, b] = expr;

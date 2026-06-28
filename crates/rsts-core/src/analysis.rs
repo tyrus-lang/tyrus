@@ -621,8 +621,10 @@ impl<'a> NodeSpanCollector<'a> {
                 // Skip the type annotation before the value. A tuple annotation
                 // like `[i32, string]` contains brackets that would otherwise be
                 // picked up as the start of the value's array/tuple literal.
-                self.seek(|token| matches!(token, Token::Eq));
-                self.expression(value);
+                if let Some(value) = value {
+                    self.seek(|token| matches!(token, Token::Eq));
+                    self.expression(value);
+                }
             }
             Stmt::Assign { name, value, .. } => {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
@@ -1090,8 +1092,12 @@ impl<'a> NodeSpanCollector<'a> {
 
     fn synthetic_statement(&mut self, statement: &Stmt, range: &Range<usize>) {
         match statement {
-            Stmt::VarDecl { value, .. }
-            | Stmt::Assign { value, .. }
+            Stmt::VarDecl { value, .. } => {
+                if let Some(value) = value {
+                    self.synthetic_expression(value, range);
+                }
+            }
+            Stmt::Assign { value, .. }
             | Stmt::Return(Some(value))
             | Stmt::Expr(value) => self.synthetic_expression(value, range),
             Stmt::IndexAssign { index, value, .. } => {
@@ -2249,7 +2255,9 @@ fn collect_statement(
             name, ty, value, ..
         } => {
             push_prototype(prototypes, name, ty.clone(), SymbolKind::Variable);
-            collect_expr(value, prototypes);
+            if let Some(value) = value {
+                collect_expr(value, prototypes);
+            }
         }
         Stmt::Assign { value, .. } | Stmt::Return(Some(value)) | Stmt::Expr(value) => {
             collect_expr(value, prototypes)

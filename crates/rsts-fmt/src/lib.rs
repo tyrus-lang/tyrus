@@ -173,7 +173,9 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
     match stmt {
         Stmt::VarDecl { ty, value, .. } => {
             collect_type_names(ty, used);
-            collect_expr_names(value, used);
+            if let Some(value) = value {
+                collect_expr_names(value, used);
+            }
         }
         Stmt::ArrayDestructure {
             bindings, value, ..

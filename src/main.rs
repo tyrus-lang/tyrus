@@ -34,8 +34,10 @@ Usage:
    rsts build [--release]  Compile the project in the current directory
    rsts run [--release]    Compile and run the project
    rsts fmt [--check]      Format source files in the project
-   rsts lint [--fix] [--format json] [--max-warnings <n>] [--explain <rule>] [--init] [<path>...]
+   rsts lint [--fix] [--format json] [--max-warnings <n>] [--explain <rule>] [--init] [--default] [<path>...]
                            Lint source files in the project
+                           --init adds any missing rules to rsts-lint.json (keeps existing)
+                           --default resets rsts-lint.json to default severities
   rsts lsp                 Start the Language Server over stdio
   rsts --version, -v       Print version
   rsts --help, -h          Print this help
@@ -282,6 +284,7 @@ fn cmd_fmt(dir: &Path, files: &[&str], check: bool, stdout: bool) {
 fn cmd_lint(dir: &Path, args: &[String]) {
     let explain_pos = args.iter().position(|a| a == "--explain");
     let init = args.iter().any(|a| a == "--init");
+    let reset_default = args.iter().any(|a| a == "--default");
     let fix = args.iter().any(|a| a == "--fix");
     let format_json = args
         .windows(2)
@@ -310,18 +313,46 @@ fn cmd_lint(dir: &Path, args: &[String]) {
         return;
     }
 
-    // --init
-    if init {
+    // --default: reset every rule to its default, overwriting the file.
+    if reset_default {
         let path = dir.join("rsts-lint.json");
-        if path.exists() {
-            eprintln!("error: rsts-lint.json already exists");
-            process::exit(1);
-        }
+        let existed = path.exists();
         fs::write(&path, rsts_lint::config::default_config_json()).unwrap_or_else(|e| {
             eprintln!("error: could not write rsts-lint.json: {e}");
             process::exit(1);
         });
-        println!("  Created rsts-lint.json");
+        println!(
+            "  {} rsts-lint.json with default severities",
+            if existed { "Reset" } else { "Created" }
+        );
+        return;
+    }
+
+    // --init: add any missing rules, keeping every existing rule's severity.
+    if init {
+        let path = dir.join("rsts-lint.json");
+        let contents = match fs::read_to_string(&path) {
+            Ok(existing) => rsts_lint::config::merge_config_json(&existing).unwrap_or_else(|e| {
+                eprintln!("error: {e}");
+                process::exit(1);
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                rsts_lint::config::default_config_json()
+            }
+            Err(error) => {
+                eprintln!("error: could not read rsts-lint.json: {error}");
+                process::exit(1);
+            }
+        };
+        let existed = path.exists();
+        fs::write(&path, contents).unwrap_or_else(|e| {
+            eprintln!("error: could not write rsts-lint.json: {e}");
+            process::exit(1);
+        });
+        println!(
+            "  {} rsts-lint.json",
+            if existed { "Updated" } else { "Created" }
+        );
         return;
     }
 

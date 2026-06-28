@@ -1415,10 +1415,14 @@ impl<'ctx> Codegen<'ctx> {
             .module
             .get_global(name)
             .ok_or_else(|| format!("internal: global `{name}` was not forward-declared"))?;
-        let value = self.emit_expr_as(value, ty)?;
-        self.builder
-            .build_store(global.as_pointer_value(), value)
-            .unwrap();
+        // Deferred initialization keeps the global's zero initializer until the
+        // first assignment (guaranteed before any read by the checker).
+        if let Some(value) = value {
+            let value = self.emit_expr_as(value, ty)?;
+            self.builder
+                .build_store(global.as_pointer_value(), value)
+                .unwrap();
+        }
         Ok(())
     }
 

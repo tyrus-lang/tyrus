@@ -26,6 +26,7 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
         "no-duplicate-case" => no_duplicate_case(ctx),
         "prefer-nullish-coalescing" => prefer_nullish_coalescing(ctx),
         "no-unnecessary-allocation" => no_unnecessary_allocation(ctx),
+        "no-uninitialized-variable" => no_uninitialized_variable(ctx),
         "no-string-concat-in-loop" => no_string_concat_in_loop(ctx),
         _ => Vec::new(),
     }
@@ -40,7 +41,127 @@ fn is_used(ctx: &LintContext, declaration: &Range<usize>) -> bool {
         .any(|reference| reference.definition.as_ref() == Some(declaration))
 }
 
+/// Names of `let x: T;` declarations without an initializer (deferred), anywhere
+/// in the program. Such bindings are owned by the compiler's definite-assignment
+/// diagnostics, so symbol-based lint rules skip them.
+fn deferred_var_names(program: &Program) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for item in &program.items {
+        match item {
+            Item::FnDecl { body, .. } => collect_deferred(body, &mut names),
+            Item::Stmt(statement) => collect_deferred_stmt(statement, &mut names),
+            _ => {}
+        }
+    }
+    names
+}
+
+fn collect_deferred(body: &[Stmt], names: &mut HashSet<String>) {
+    for statement in body {
+        collect_deferred_stmt(statement, names);
+    }
+}
+
+fn collect_deferred_stmt(statement: &Stmt, names: &mut HashSet<String>) {
+    if let Stmt::VarDecl {
+        name, value: None, ..
+    } = statement
+    {
+        names.insert(name.clone());
+    }
+    // Recurse into nested blocks and closure bodies.
+    if let Stmt::Expr(Expr::If {
+        then_block,
+        else_block,
+        ..
+    }) = statement
+    {
+        collect_deferred(then_block, names);
+        if let Some(else_block) = else_block {
+            collect_deferred(else_block, names);
+        }
+    }
+    match statement {
+        Stmt::While { body, .. }
+        | Stmt::DoWhile { body, .. }
+        | Stmt::ForOf { body, .. }
+        | Stmt::ForIn { body, .. } => collect_deferred(body, names),
+        Stmt::For {
+            init, update, body, ..
+        } => {
+            collect_deferred_stmt(init, names);
+            collect_deferred_stmt(update, names);
+            collect_deferred(body, names);
+        }
+        Stmt::Switch { cases, default, .. } => {
+            cases.iter().for_each(|case| collect_deferred(&case.body, names));
+            if let Some(default) = default {
+                collect_deferred(default, names);
+            }
+        }
+        Stmt::Match { arms, default, .. } => {
+            arms.iter().for_each(|arm| collect_deferred(&arm.body, names));
+            if let Some(default) = default {
+                collect_deferred(default, names);
+            }
+        }
+        Stmt::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            collect_deferred(try_body, names);
+            collect_deferred(catch_body, names);
+            if let Some(finally_body) = finally_body {
+                collect_deferred(finally_body, names);
+            }
+        }
+        _ => {}
+    }
+    // Closures declared as values introduce their own deferred bindings.
+    for_each_value_expr(statement, &mut |expr| {
+        if let Expr::ArrowFn { body, .. } = expr {
+            collect_deferred(body, names);
+        }
+    });
+}
+
+/// Apply `visit` to the top-level value expressions a statement holds.
+fn for_each_value_expr(statement: &Stmt, visit: &mut dyn FnMut(&Expr)) {
+    match statement {
+        Stmt::VarDecl { value: Some(v), .. }
+        | Stmt::Assign { value: v, .. }
+        | Stmt::Return(Some(v))
+        | Stmt::Throw(v)
+        | Stmt::Expr(v) => visit(v),
+        _ => {}
+    }
+}
+
+/// Surface the compiler's definite-assignment diagnostics (a deferred `let`
+/// used before assignment or never assigned) in `rsts lint`, reusing the shared
+/// analysis rather than recomputing the flow.
+fn no_uninitialized_variable(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    ctx.analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| matches!(diagnostic.code.as_str(), "E0381" | "E0382"))
+        .map(|diagnostic| RuleDiagnostic {
+            range: diagnostic.range.clone(),
+            message: diagnostic.message.clone(),
+            help: diagnostic.help.first().cloned(),
+            note: None,
+            fix: None,
+        })
+        .collect()
+}
+
 fn no_unused_vars(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    // Deferred declarations (`let x: T;`) are handled by the compiler's
+    // definite-assignment diagnostics (E0381/E0382), which carry a clearer
+    // message than "never used".
+    let deferred = deferred_var_names(ctx.program);
     ctx.analysis
         .symbols
         .iter()
@@ -50,6 +171,7 @@ fn no_unused_vars(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             symbol.kind == SymbolKind::Variable
                 && !symbol.exported
                 && !symbol.name.starts_with('_')
+                && !deferred.contains(&symbol.name)
         })
         .filter(|symbol| !is_used(ctx, &symbol.declaration))
         .map(|symbol| RuleDiagnostic {
@@ -137,6 +259,9 @@ fn no_shadow(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 
 fn prefer_const(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     let mutated = collect_mutated_names(ctx.program);
+    // A deferred `let x: T;` cannot become `const`, which must be initialized at
+    // its declaration — never suggest it.
+    let deferred = deferred_var_names(ctx.program);
     let mut diagnostics = Vec::new();
     for symbol in ctx
         .analysis
@@ -146,6 +271,9 @@ fn prefer_const(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         // would change that contract, so leave it alone.
         .filter(|symbol| symbol.kind == SymbolKind::Variable && !symbol.exported)
     {
+        if deferred.contains(&symbol.name) {
+            continue;
+        }
         // Identify `let` declarations: the keyword token precedes the name.
         let Some(let_range) = preceding_let_keyword(ctx.tokens, &symbol.declaration) else {
             continue;
@@ -230,7 +358,11 @@ fn walk_stmt_assignments(statement: &Stmt, names: &mut HashSet<String>) {
             walk_expr_assignments(index, names);
             walk_expr_assignments(value, names);
         }
-        Stmt::VarDecl { value, .. } => walk_expr_assignments(value, names),
+        Stmt::VarDecl { value, .. } => {
+            if let Some(value) = value {
+                walk_expr_assignments(value, names);
+            }
+        }
         Stmt::ArrayDestructure { value, .. } | Stmt::ObjectDestructure { value, .. } => {
             walk_expr_assignments(value, names)
         }

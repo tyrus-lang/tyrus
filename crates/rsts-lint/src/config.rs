@@ -167,6 +167,14 @@ pub static RULES: &[RuleMeta] = &[
         description: "Detects repeated string concatenation inside a loop.",
     },
     RuleMeta {
+        name: "no-uninitialized-variable",
+        default: Severity::Warn,
+        category: Category::Correctness,
+        fixable: false,
+        implemented: true,
+        description: "Surfaces deferred `let x: T;` bindings that are used before assignment or never assigned (compiler diagnostics E0381/E0382).",
+    },
+    RuleMeta {
         name: "no-unnecessary-allocation",
         default: Severity::Info,
         category: Category::Performance,
@@ -318,23 +326,57 @@ impl LintConfig {
     }
 }
 
-/// Render the default `rsts-lint.json` document used by `rsts lint --init` and
+/// Render the default `rsts-lint.json` document used by `rsts lint --default` and
 /// the `rsts new` boilerplate. Only rules the linter actually runs are listed
 /// with their default severity — rules enforced by the compiler or not yet
 /// wired in are omitted, since setting them in the file would have no effect.
 /// Indentation is four spaces, matching the language's default code style.
 pub fn default_config_json() -> String {
-    let rules: Vec<&RuleMeta> = RULES.iter().filter(|rule| rule.implemented).collect();
-    let mut entries = String::new();
-    for (index, rule) in rules.iter().enumerate() {
-        let comma = if index + 1 < rules.len() { "," } else { "" };
-        entries.push_str(&format!(
-            "    {:?}: {:?}{comma}\n",
-            rule.name,
-            rule.default.label_config()
-        ));
+    let entries: Vec<(String, &'static str)> = RULES
+        .iter()
+        .filter(|rule| rule.implemented)
+        .map(|rule| (rule.name.to_string(), rule.default.label_config()))
+        .collect();
+    render_config_json(&entries)
+}
+
+/// Merge `existing` (the current `rsts-lint.json`) with the defaults: every
+/// already-present rule keeps its severity, and any implemented rule missing
+/// from the file is added with its default. Used by `rsts lint --init`.
+pub fn merge_config_json(existing: &str) -> Result<String, String> {
+    let current: BTreeMap<String, Severity> = serde_json::from_str(existing)
+        .map_err(|error| format!("invalid rsts-lint.json: {error}"))?;
+    let mut entries: Vec<(String, &'static str)> = Vec::new();
+    let mut emitted: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    // Implemented rules in canonical order, keeping any existing severity.
+    for rule in RULES.iter().filter(|rule| rule.implemented) {
+        let severity = current
+            .get(rule.name)
+            .copied()
+            .unwrap_or(rule.default)
+            .label_config();
+        entries.push((rule.name.to_string(), severity));
+        emitted.insert(rule.name);
     }
-    format!("{{\n{entries}}}\n")
+    // Preserve any other entries the user already had (custom or compiler-only
+    // rules) so a merge never drops their configuration.
+    for (name, severity) in &current {
+        if !emitted.contains(name.as_str()) {
+            entries.push((name.clone(), severity.label_config()));
+        }
+    }
+    Ok(render_config_json(&entries))
+}
+
+/// Render a `rsts-lint.json` document from `name: severity` pairs, with
+/// four-space indentation.
+fn render_config_json(entries: &[(String, &'static str)]) -> String {
+    let mut body = String::new();
+    for (index, (name, severity)) in entries.iter().enumerate() {
+        let comma = if index + 1 < entries.len() { "," } else { "" };
+        body.push_str(&format!("    {name:?}: {severity:?}{comma}\n"));
+    }
+    format!("{{\n{body}}}\n")
 }
 
 impl Severity {

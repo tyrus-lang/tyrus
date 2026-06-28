@@ -100,8 +100,12 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
     fn statements(body: &[Stmt], names: &mut HashSet<String>) {
         for statement in body {
             match statement {
-                Stmt::VarDecl { value, .. }
-                | Stmt::Assign { value, .. }
+                Stmt::VarDecl { value, .. } => {
+                    if let Some(value) = value {
+                        expression(value, names);
+                    }
+                }
+                Stmt::Assign { value, .. }
                 | Stmt::Return(Some(value))
                 | Stmt::Expr(value) => expression(value, names),
                 Stmt::IndexAssign { name, index, value } => {

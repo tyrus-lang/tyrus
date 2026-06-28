@@ -533,15 +533,18 @@ impl Printer {
                 }
                 self.push(name);
                 self.print_type_annotation(ty);
-                self.push(" =");
-                if self.will_exceed_width(1 + expr_inline_len(value) + 1) {
-                    self.indent += 1;
-                    self.newline();
-                    self.print_expr(value);
-                    self.indent -= 1;
-                } else {
-                    self.push(" ");
-                    self.print_expr(value);
+                // Deferred initialization (`let x: T;`) has no initializer.
+                if let Some(value) = value {
+                    self.push(" =");
+                    if self.will_exceed_width(1 + expr_inline_len(value) + 1) {
+                        self.indent += 1;
+                        self.newline();
+                        self.print_expr(value);
+                        self.indent -= 1;
+                    } else {
+                        self.push(" ");
+                        self.print_expr(value);
+                    }
                 }
                 if top_level {
                     self.push(";");

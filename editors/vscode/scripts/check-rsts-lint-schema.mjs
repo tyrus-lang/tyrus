@@ -13,6 +13,7 @@ const rules = {
   "no-implicit-heavy-move": { default: "warn" },
   "no-shadow": { default: "warn" },
   "no-string-concat-in-loop": { default: "warn" },
+  "no-uninitialized-variable": { default: "warn" },
   "no-unnecessary-allocation": { default: "info" },
   "no-unnecessary-clone": { default: "warn" },
   "no-unreachable-code": { default: "error" },

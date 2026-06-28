@@ -14,6 +14,87 @@ fn error_codes(source: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// Every diagnostic code, regardless of severity (definite-assignment uses a
+/// warning that the build promotes to an error).
+fn all_codes(source: &str) -> Vec<&'static str> {
+    let tokens = Token::lexer(source).collect::<Result<Vec<_>, _>>().unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect()
+}
+
+#[test]
+fn flags_use_of_possibly_uninitialized_variable() {
+    let flagged = [
+        // Read with no assignment at all.
+        "const run = (): void => { let x: i32; console.log(x); };",
+        // Assigned on only one branch.
+        "const run = (ok: bool): void => { let x: i32; if (ok) { x = 1; } console.log(x); };",
+        // Assigned only inside a loop that may not run.
+        "const run = (): void => { let x: i32; for (let i: i32 = 0; i < 3; i++) { x = i; } console.log(x); };",
+        // Read in a compound assignment before initialization.
+        "const run = (): void => { let x: i32; x += 1; console.log(x); };",
+    ];
+    for source in flagged {
+        assert!(
+            all_codes(source).contains(&"E0381"),
+            "expected E0381 for `{source}`"
+        );
+    }
+}
+
+#[test]
+fn flags_declared_but_never_assigned() {
+    // Deferred and never assigned (and never read): a dead declaration.
+    let source = "const run = (): void => { let message: string; console.log(\"hi\"); };";
+    let codes = all_codes(source);
+    assert!(codes.contains(&"E0382"), "expected E0382 for `{source}`");
+    // It is the never-assigned diagnostic, not a use-before-assignment.
+    assert!(!codes.contains(&"E0381"));
+}
+
+#[test]
+fn accepts_definitely_assigned_deferred_variables() {
+    let ok = [
+        // Assigned before use.
+        "const run = (): void => { let x: i32; x = 1; console.log(x); };",
+        // Assigned on both branches.
+        "const run = (ok: bool): void => { let x: i32; if (ok) { x = 1; } else { x = 2; } console.log(x); };",
+        // The other branch diverges, so reaching the use implies assignment.
+        "const run = (ok: bool): void => { let x: i32; if (ok) { x = 1; } else { return; } console.log(x); };",
+        // do/while body runs at least once.
+        "const run = (): void => { let x: i32; do { x = 1; } while (false); console.log(x); };",
+        // Assigned from a function result (e.g. an API call).
+        "const fetch = (): i32 => { return 1; }; const run = (): void => { let x: i32; x = fetch(); console.log(x); };",
+        // Assigned inside a closure — not tracked, so never falsely flagged.
+        "const run = (): void => { let x: i32; const set = (): void => { x = 5; }; set(); console.log(x); };",
+    ];
+    for source in ok {
+        assert!(
+            !all_codes(source).contains(&"E0381"),
+            "unexpected E0381 for `{source}`"
+        );
+    }
+}
+
+#[test]
+fn const_cannot_be_deferred() {
+    let tokens = Token::lexer("const x: i32;").collect::<Result<Vec<_>, _>>().unwrap();
+    let error = Parser::new(tokens).parse_program().unwrap_err();
+    assert!(error.contains("const"), "got: {error}");
+}
+
+#[test]
+fn let_can_be_deferred() {
+    let tokens = Token::lexer("const run = (): void => { let x: i32; x = 1; };")
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert!(Parser::new(tokens).parse_program().is_ok());
+}
+
 #[test]
 fn rejects_semantically_invalid_programs() {
     let cases = [

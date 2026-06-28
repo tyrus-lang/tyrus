@@ -569,6 +569,12 @@ impl BorrowChecker {
                 ty,
                 value,
             } => {
+                let Some(value) = value else {
+                    // Deferred initialization (`let x: T;`): nothing to move or
+                    // borrow yet; the binding starts with no active borrow.
+                    self.declare_with_active_borrow(name, *mutable, ty.clone(), None, false);
+                    return;
+                };
                 self.check_expr_read(value);
                 self.validate_reference_assignment(self.current_scope_level(), value);
                 let active_borrow = self.active_borrow_for_expr(value);
@@ -1390,8 +1396,12 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
     fn stmt_refs(body: &[Stmt], names: &mut HashSet<String>) {
         for stmt in body {
             match stmt {
-                Stmt::VarDecl { value, .. }
-                | Stmt::Assign { value, .. }
+                Stmt::VarDecl { value, .. } => {
+                    if let Some(value) = value {
+                        expr_refs(value, names);
+                    }
+                }
+                Stmt::Assign { value, .. }
                 | Stmt::Return(Some(value))
                 | Stmt::Expr(value) => expr_refs(value, names),
                 Stmt::IndexAssign { name, index, value } => {

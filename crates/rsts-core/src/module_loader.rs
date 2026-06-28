@@ -191,7 +191,12 @@ impl ModuleLoader {
         let errors = analysis
             .diagnostics
             .iter()
-            .filter(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
+            // Definite-assignment violations are a warning in the editor but a
+            // hard error at build time, so promote that code here.
+            .filter(|diagnostic| {
+                diagnostic.severity == DiagnosticSeverity::Error
+                    || diagnostic.code == crate::definite_assignment::USE_BEFORE_ASSIGN
+            })
             .collect::<Vec<_>>();
         if !errors.is_empty() {
             let rendered = errors
@@ -365,7 +370,9 @@ impl Renamer {
                 ty,
                 mut value,
             }) => {
-                self.rename_expr(&mut value);
+                if let Some(value) = &mut value {
+                    self.rename_expr(value);
+                }
                 Item::Stmt(Stmt::VarDecl {
                     mutable,
                     name: self.rename_global(&name),
@@ -389,7 +396,9 @@ impl Renamer {
     fn rename_stmt(&mut self, statement: &mut Stmt) {
         match statement {
             Stmt::VarDecl { name, value, .. } => {
-                self.rename_expr(value);
+                if let Some(value) = value {
+                    self.rename_expr(value);
+                }
                 self.declare_local(name);
             }
             Stmt::Assign { name, value, .. } => {

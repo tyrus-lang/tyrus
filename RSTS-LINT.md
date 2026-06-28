@@ -44,6 +44,7 @@ Example:
 - [`no-implicit-heavy-move`](#no-implicit-heavy-move)
 - [`no-shadow`](#no-shadow)
 - [`no-string-concat-in-loop`](#no-string-concat-in-loop)
+- [`no-uninitialized-variable`](#no-uninitialized-variable)
 - [`no-unnecessary-allocation`](#no-unnecessary-allocation)
 - [`no-unnecessary-clone`](#no-unnecessary-clone)
 - [`no-unreachable-code`](#no-unreachable-code)
@@ -330,6 +331,36 @@ for (let i: i32 = 0; i < items.length; i++) {
 ```
 
 **Better**: use an array buffer and join when available.
+
+---
+
+## `no-uninitialized-variable`
+
+Surfaces the compiler's definite-assignment diagnostics for deferred `let x: T;`
+declarations: a variable used before it is assigned (`E0381`) or declared and
+never assigned (`E0382`). The same diagnostics appear in the editor and, for
+`E0381`, fail `rsts build`.
+
+| Default | Category    | Autofix |
+|---------|-------------|---------|
+| `warn`  | correctness | no      |
+
+**Bad**:
+
+```rsts
+let message: string;
+console.log(message);   // used before being assigned
+
+let other: string;      // declared but never assigned
+```
+
+**Good**:
+
+```rsts
+let message: string;
+message = loadMessage();
+console.log(message);
+```
 
 ---
 

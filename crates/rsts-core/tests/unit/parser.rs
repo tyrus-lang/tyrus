@@ -7,6 +7,23 @@ fn parse(source: &str) -> Program {
 }
 
 #[test]
+fn rejects_null_as_a_type() {
+    let tokens = Token::lexer("const x: null = null;")
+        .filter_map(Result::ok)
+        .collect();
+    let error = Parser::new(tokens).parse_program().unwrap_err();
+    assert!(error.contains("`null` is not a type"), "got: {error}");
+    assert!(error.contains("T?"), "got: {error}");
+
+    // Inside a union too.
+    let tokens = Token::lexer("type MaybeName = string | null;")
+        .filter_map(Result::ok)
+        .collect();
+    let error = Parser::new(tokens).parse_program().unwrap_err();
+    assert!(error.contains("`null` is not a type"), "got: {error}");
+}
+
+#[test]
 fn parses_while_loop() {
     let program = parse("const main = (): void => { let i: i32 = 0; while (i < 3) { i += 1; } };");
     let Item::FnDecl { body, .. } = &program.items[0] else {
@@ -57,7 +74,7 @@ fn parses_typeof_expression() {
     assert!(matches!(
         &body[0],
         Stmt::VarDecl {
-            value: Expr::Typeof(..),
+            value: Some(Expr::Typeof(..)),
             ..
         }
     ));
@@ -82,7 +99,7 @@ fn parses_typescript_style_tuple_types() {
         &body[0],
         Stmt::VarDecl {
             ty: Type::Tuple(elements),
-            value: Expr::ArrayLit(values),
+            value: Some(Expr::ArrayLit(values)),
             ..
         } if matches!(elements.as_slice(), [Type::F64, Type::F64]) && values.len() == 2
     ));
@@ -100,7 +117,7 @@ fn parses_full_numeric_types_and_numeric_constants() {
         &body[0],
         Stmt::VarDecl {
             ty: Type::I128,
-            value: Expr::FieldAccess { field, .. },
+            value: Some(Expr::FieldAccess { field, .. }),
             ..
         } if field == "MAX"
     ));
@@ -108,7 +125,7 @@ fn parses_full_numeric_types_and_numeric_constants() {
         &body[1],
         Stmt::VarDecl {
             ty: Type::U64,
-            value: Expr::FieldAccess { field, .. },
+            value: Some(Expr::FieldAccess { field, .. }),
             ..
         } if field == "MIN"
     ));
@@ -116,7 +133,7 @@ fn parses_full_numeric_types_and_numeric_constants() {
         &body[2],
         Stmt::VarDecl {
             ty: Type::F128,
-            value: Expr::FieldAccess { field, .. },
+            value: Some(Expr::FieldAccess { field, .. }),
             ..
         } if field == "MAX"
     ));
@@ -143,7 +160,7 @@ fn parses_optional_object_fields_and_object_update() {
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[2] else {
         panic!("expected updated object declaration");
     };
-    let Expr::ObjectUpdate { base, fields } = value else {
+    let Some(Expr::ObjectUpdate { base, fields }) = value else {
         panic!("expected object update");
     };
     assert!(matches!(base.as_ref(), Expr::Ident(name) if name == "user"));
@@ -163,7 +180,7 @@ fn parses_arrow_function_as_a_typed_value() {
         panic!("expected variable declaration");
     };
     assert!(matches!(ty, Type::Function { .. }));
-    assert!(matches!(value, Expr::ArrowFn { .. }));
+    assert!(matches!(value, Some(Expr::ArrowFn { .. })));
 }
 
 #[test]
@@ -199,15 +216,15 @@ fn parses_array_types_literals_indexing_and_length() {
         panic!("expected array declaration");
     };
     assert_eq!(ty, &Type::Array(Box::new(Type::Str)));
-    assert!(matches!(value, Expr::ArrayLit(values) if values.len() == 2));
+    assert!(matches!(value, Some(Expr::ArrayLit(values)) if values.len() == 2));
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[2] else {
         panic!("expected indexed declaration");
     };
-    assert!(matches!(value, Expr::IndexAccess { .. }));
+    assert!(matches!(value, Some(Expr::IndexAccess { .. })));
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[3] else {
         panic!("expected length declaration");
     };
-    assert!(matches!(value, Expr::FieldAccess { field, .. } if field == "length"));
+    assert!(matches!(value, Some(Expr::FieldAccess { field, .. }) if field == "length"));
     assert!(matches!(
         program.items[5],
         Item::Stmt(Stmt::IndexAssign { .. })
@@ -231,7 +248,7 @@ fn parses_typescript_style_generic_functions_and_calls() {
     assert_eq!(params[0].ty, Type::Generic("T".to_string()));
     assert_eq!(ret_type, &Type::Generic("T".to_string()));
     let Item::Stmt(Stmt::VarDecl {
-        value: Expr::FnCall { type_args, .. },
+        value: Some(Expr::FnCall { type_args, .. }),
         ..
     }) = &program.items[1]
     else {
@@ -249,7 +266,7 @@ fn parses_contextually_typed_arrow_functions() {
         panic!("expected function declaration");
     };
     let Stmt::VarDecl {
-        value: Expr::MethodCall { args, .. },
+        value: Some(Expr::MethodCall { args, .. }),
         ..
     } = &body[1]
     else {
@@ -272,11 +289,11 @@ fn parses_modulo_and_right_associative_exponentiation() {
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[0] else {
         panic!("expected variable declaration");
     };
-    let Expr::BinOp {
+    let Some(Expr::BinOp {
         op: BinOp::Mul,
         left,
         right,
-    } = value
+    }) = value
     else {
         panic!("expected multiplication at the root");
     };
@@ -375,11 +392,11 @@ fn parses_bitwise_operators() {
     let Stmt::VarDecl { value, .. } = &body[0] else {
         panic!("expected variable declaration");
     };
-    let Expr::BinOp {
+    let Some(Expr::BinOp {
         op: _op,
         left: _left,
         right: _right,
-    } = value
+    }) = value
     else {
         panic!("expected binary operation");
     };
@@ -394,7 +411,7 @@ fn parses_bitwise_not() {
     let Stmt::VarDecl { value, .. } = &body[0] else {
         panic!("expected variable declaration");
     };
-    assert!(matches!(value, Expr::BitNot(_)));
+    assert!(matches!(value, Some(Expr::BitNot(_))));
 }
 
 #[test]
@@ -465,7 +482,7 @@ fn parses_interfaces_object_literals_and_field_access() {
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[1] else {
         panic!("expected object declaration");
     };
-    assert!(matches!(value, Expr::ObjectLit(fields) if fields.len() == 2));
+    assert!(matches!(value, Some(Expr::ObjectLit(fields)) if fields.len() == 2));
 }
 
 #[test]
@@ -480,12 +497,12 @@ fn parses_const_assertions() {
         panic!("expected variable declaration");
     };
     assert!(
-        matches!(value, Expr::ConstAssert(inner) if matches!(inner.as_ref(), Expr::StrLit(value) if value == "ready"))
+        matches!(value, Some(Expr::ConstAssert(inner)) if matches!(inner.as_ref(), Expr::StrLit(value) if value == "ready"))
     );
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[1] else {
         panic!("expected variable declaration");
     };
     assert!(
-        matches!(value, Expr::ConstAssert(inner) if matches!(inner.as_ref(), Expr::ObjectLit(fields) if fields.len() == 2))
+        matches!(value, Some(Expr::ConstAssert(inner)) if matches!(inner.as_ref(), Expr::ObjectLit(fields) if fields.len() == 2))
     );
 }

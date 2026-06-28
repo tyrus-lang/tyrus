@@ -65,6 +65,11 @@
       "default": "warn",
       "description": "Detects repeated string concatenation inside a loop."
     },
+    "no-uninitialized-variable": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Surfaces deferred `let x: T;` bindings that are used before assignment or never assigned (compiler diagnostics E0381/E0382)."
+    },
     "no-unnecessary-allocation": {
       "$ref": "#/$defs/severity",
       "default": "info",

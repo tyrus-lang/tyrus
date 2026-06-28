@@ -33,14 +33,14 @@ fn resolves_local_and_native_named_imports() {
     };
     assert!(matches!(
         value,
-        Expr::FnCall { callee, .. } if callee.starts_with("__rsts_module_") && callee.ends_with("_add")
+        Some(Expr::FnCall { callee, .. }) if callee.starts_with("__rsts_module_") && callee.ends_with("_add")
     ));
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[2] else {
         panic!("expected native function call");
     };
     assert!(matches!(
         value,
-        Expr::FnCall { callee, .. } if callee == "__rsts_fs_readFileSync"
+        Some(Expr::FnCall { callee, .. }) if callee == "__rsts_fs_readFileSync"
     ));
     fs::remove_dir_all(root).unwrap();
 }
@@ -68,7 +68,7 @@ fn resolves_native_http_router_import() {
     assert!(program.items.iter().any(|item| matches!(
         item,
         Item::Stmt(Stmt::VarDecl {
-            value: Expr::FnCall { callee, .. },
+            value: Some(Expr::FnCall { callee, .. }),
             ..
         }) if callee == "__rsts_http_createRouter"
     )));

@@ -196,6 +196,24 @@ impl Parser {
         Ok(Type::Object(fields))
     }
 
+    /// Parse the initializer of a variable declaration after its type. A present
+    /// `= expr` yields `Some(expr)`. An absent initializer (`let x: T;`) yields
+    /// `None` for deferred initialization, which is only allowed for `let` — a
+    /// `const` must be initialized at its declaration.
+    fn parse_var_decl_value(&mut self, mutable: bool) -> Result<Option<Expr>, String> {
+        if matches!(self.peek(), Some(Token::Eq)) {
+            self.advance();
+            return Ok(Some(self.parse_expr()?));
+        }
+        if !mutable {
+            return Err(
+                "`const` must be initialized; use `let` for deferred initialization, or add `= value`"
+                    .to_string(),
+            );
+        }
+        Ok(None)
+    }
+
     fn parse_base_type(&mut self) -> Result<Type, String> {
         match self.advance() {
             Some(Token::TyI32) => Ok(Type::I32),
@@ -217,7 +235,10 @@ impl Parser {
             Some(Token::FloatLit(n)) => Ok(Type::Lit(Box::new(Expr::FloatLit(*n)))),
             Some(Token::True) => Ok(Type::Lit(Box::new(Expr::BoolLit(true)))),
             Some(Token::False) => Ok(Type::Lit(Box::new(Expr::BoolLit(false)))),
-            Some(Token::Null) => Ok(Type::Lit(Box::new(Expr::Null))),
+            Some(Token::Null) => Err(
+                "`null` is not a type; use `T?` to make a type nullable (e.g. `string?`)"
+                    .to_string(),
+            ),
             Some(Token::Typeof) => {
                 let expr = self.parse_expr()?;
                 Ok(Type::TypeQuery(Box::new(expr)))
@@ -549,8 +570,7 @@ impl Parser {
                 return Err("Type annotation required in rsts".to_string());
             };
 
-            self.expect(&Token::Eq)?;
-            let value = self.parse_expr()?;
+            let value = self.parse_var_decl_value(mutable)?;
             self.skip_semicolon();
 
             return Ok(Item::Stmt(Stmt::VarDecl {
@@ -717,12 +737,12 @@ impl Parser {
                         mutable,
                         name,
                         ty: Type::Infer,
-                        value: Expr::ArrowFn {
+                        value: Some(Expr::ArrowFn {
                             type_params,
                             params,
                             ret_type,
                             body,
-                        },
+                        }),
                     });
                 }
 
@@ -733,8 +753,7 @@ impl Parser {
                     return Err("Type annotation required in rsts".to_string());
                 };
 
-                self.expect(&Token::Eq)?;
-                let value = self.parse_expr()?;
+                let value = self.parse_var_decl_value(mutable)?;
                 self.skip_semicolon();
 
                 Ok(Stmt::VarDecl {
