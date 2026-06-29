@@ -1059,6 +1059,15 @@ The compiler parses them as first-class metadata and checks that each validator
 exists, is used on a compatible type, and receives literal arguments of the
 expected kind.
 
+Validation runs in two places:
+
+- **Compile time:** when the compiler can see a literal value, such as a typed
+  object literal, it validates the value during semantic analysis and emits
+  `error[validator-failed]`.
+- **Runtime:** when the value is dynamic, codegen emits checks for decorated
+  parameters, object literals, and object updates. A failed runtime validation
+  prints a validation error and stops the process.
+
 ```typescript
 interface UserInput {
     @minLength(3)
@@ -1098,14 +1107,16 @@ interface ContactInput {
 }
 ```
 
+Default messages are stable and are used by diagnostics, hover, and runtime
+validation output unless a custom message is provided.
+
 Invalid decorators produce stable diagnostics such as
 `unknown-validator`, `invalid-validator-target`, and
 `invalid-validator-argument`. Repeated or incompatible validators on the same
 target produce `redundant-validator` warnings and `contradictory-validator`
 errors.
 
-When an object literal is checked against a decorated type, validators that can
-be evaluated from literals also run at compile time:
+Compile-time validation example:
 
 ```typescript
 interface ProductFilter {
@@ -1118,9 +1129,7 @@ const filter: ProductFilter = {
 };
 ```
 
-For dynamic numeric and string values, rsts emits runtime validation checks for
-decorated parameters, object literals, and object updates. A failed runtime
-validation prints a validation error and stops the process:
+Runtime validation example:
 
 ```typescript
 interface ProductFilter {
@@ -1135,11 +1144,253 @@ const buildFilter = (pageSize: i32): ProductFilter => {
 const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 ```
 
+The current runtime implementation covers numeric validators, direct string
+validators, and common string format validators. `@regex`, collection
+validators, HTTP payload validation, and `.env` validation are still being
+implemented.
+
+#### Numeric validators
+
+```typescript
+interface NumericRules {
+    @min(1)
+    page: i32;
+
+    @max(100)
+    pageSize: i32;
+
+    @range(1, 100)
+    percentage: i32;
+
+    @positive()
+    amount: f64;
+
+    @negative()
+    debt: f64;
+
+    @nonNegative()
+    offset: i32;
+
+    @nonPositive()
+    balance: i32;
+
+    @multipleOf(5)
+    step: i32;
+
+    @powerOfTwo()
+    capacity: i32;
+
+    @integer()
+    count: f64;
+
+    @safeInteger()
+    identifier: f64;
+
+    @port()
+    port: i32;
+}
+```
+
+| Validator | Target | Default message |
+| --- | --- | --- |
+| `@min(number, string?)` | numeric | `value must be greater than or equal to the minimum` |
+| `@max(number, string?)` | numeric | `value must be less than or equal to the maximum` |
+| `@range(number, number, string?)` | numeric | `value must be inside the allowed range` |
+| `@positive(string?)` | numeric | `value must be positive` |
+| `@negative(string?)` | numeric | `value must be negative` |
+| `@nonNegative(string?)` | numeric | `value must be non-negative` |
+| `@nonPositive(string?)` | numeric | `value must be non-positive` |
+| `@multipleOf(number, string?)` | numeric | `value must be a multiple of the expected number` |
+| `@powerOfTwo(string?)` | numeric | `value must be a power of two` |
+| `@integer(string?)` | numeric | `value must be an integer` |
+| `@safeInteger(string?)` | numeric | `value must be a safe integer` |
+| `@port(string?)` | numeric | `value must be a valid port number` |
+
+#### String validators
+
+```typescript
+interface StringRules {
+    @minLength(3)
+    name: string;
+
+    @maxLength(80, "display name accepts at most 80 characters")
+    displayName: string;
+
+    @length(2)
+    state: string;
+
+    @notEmpty()
+    title: string;
+
+    @notBlank()
+    description: string;
+
+    @isTrimmed()
+    slug: string;
+
+    @isLowercase()
+    username: string;
+
+    @isUppercase()
+    code: string;
+
+    @startsWith("SKU-")
+    sku: string;
+
+    @endsWith(".com")
+    domain: string;
+
+    @includes("@")
+    account: string;
+
+    @regex("^[a-z0-9-]+$")
+    path: string;
+}
+```
+
+| Validator | Target | Default message |
+| --- | --- | --- |
+| `@minLength(integer, string?)` | string | `value must contain at least the minimum number of characters` |
+| `@maxLength(integer, string?)` | string | `value must contain at most the maximum number of characters` |
+| `@length(integer, string?)` | string | `value must have exactly the expected length` |
+| `@notEmpty(string?)` | string | `value must not be empty` |
+| `@notBlank(string?)` | string | `value must not be blank` |
+| `@isTrimmed(string?)` | string | `value must already be trimmed` |
+| `@isLowercase(string?)` | string | `value must already be lowercase` |
+| `@isUppercase(string?)` | string | `value must already be uppercase` |
+| `@startsWith(string)` | string | `value must start with the expected prefix` |
+| `@endsWith(string)` | string | `value must end with the expected suffix` |
+| `@includes(string)` | string | `value must include the expected substring` |
+| `@regex(string, string?)` | string | `value must match the expected pattern` |
+
+#### String format validators
+
+```typescript
+interface ContactRules {
+    @email()
+    email: string;
+
+    @url()
+    website: string;
+
+    @uuid(7)
+    id: string;
+
+    @ip()
+    ipAddress: string;
+
+    @ipv4()
+    ipv4Address: string;
+
+    @ipv6()
+    ipv6Address: string;
+
+    @e164()
+    phone: string;
+
+    @cep()
+    postalCode: string;
+
+    @cpf()
+    cpf: string;
+
+    @cnpj()
+    cnpj: string;
+}
+```
+
+| Validator | Target | Default message |
+| --- | --- | --- |
+| `@email(string?)` | string | `value must be a valid e-mail address` |
+| `@url(string?)` | string | `value must be a valid URL` |
+| `@uuid(integer?, string?)` | string | `value must be a valid UUID` |
+| `@ip(string?)` | string | `value must be a valid IP address` |
+| `@ipv4(string?)` | string | `value must be a valid IPv4 address` |
+| `@ipv6(string?)` | string | `value must be a valid IPv6 address` |
+| `@e164(string?)` | string | `value must be a valid E.164 phone number` |
+| `@cep(string?)` | string | `value must be a valid Brazilian postal code` |
+| `@cpf(string?)` | string | `value must be a valid Brazilian CPF` |
+| `@cnpj(string?)` | string | `value must be a valid Brazilian CNPJ` |
+
+`@cep` accepts `00000000` and `00000-000`. `@cpf` accepts `00000000000`
+and `000.000.000-00`. `@cnpj` accepts `00000000000000` and
+`00.000.000/0000-00`. Mathematical check-digit validation for CPF/CNPJ is still
+planned.
+
+#### Arrays, equality, and presence
+
+```typescript
+interface SearchRules {
+    @minItems(1)
+    tags: string[];
+
+    @maxItems(10)
+    selectedIds: i32[];
+
+    @lengthItems(3)
+    coordinates: f64[];
+
+    @notEmptyItems()
+    items: string[];
+
+    @unique()
+    slugs: string[];
+
+    @in(["admin", "user"])
+    role: string;
+
+    @notIn(["root"])
+    username: string;
+
+    @equal("active")
+    status: string;
+
+    @notEqual("deleted")
+    state: string;
+
+    @notNull()
+    token: string?;
+
+    @required()
+    externalId: string;
+}
+```
+
+| Validator | Target | Default message |
+| --- | --- | --- |
+| `@minItems(integer, string?)` | array | `array must contain at least the minimum number of items` |
+| `@maxItems(integer, string?)` | array | `array must contain at most the maximum number of items` |
+| `@lengthItems(integer, string?)` | array | `array must contain exactly the expected number of items` |
+| `@notEmptyItems(string?)` | array | `array must not be empty` |
+| `@unique(string?)` | array | `array items must be unique` |
+| `@in(array, string?)` | any | `value must be one of the allowed values` |
+| `@notIn(array, string?)` | any | `value must not be one of the disallowed values` |
+| `@equal(primitive, string?)` | any | `value must be equal to the expected value` |
+| `@notEqual(primitive, string?)` | any | `value must be different from the disallowed value` |
+| `@notNull(string?)` | optional | `value must not be null` |
+| `@required(string?)` | any | `value is required` |
+
+Array validators currently participate in semantic validation and compile-time
+literal validation. Runtime code generation for collection validators is still
+being implemented.
+
+#### HTTP boundary marker
+
+```typescript
+const createUser = (@body() input: UserInput): void => {
+    console.log(input.name);
+};
+```
+
+| Validator | Target | Default message |
+| --- | --- | --- |
+| `@body()` | parameter | `request body is invalid` |
+
+`@body()` is metadata for HTTP handler boundaries. Structured HTTP `400 Bad
+Request` validation responses are still being implemented.
+
 The Language Server offers validator autocomplete after `@` and hover
-documentation with each validator signature and default error message. Runtime
-validation currently covers numeric validators, direct string validators, and
-common string format validators. `@regex`, collection validators, HTTP, and
-`.env` validation are still being implemented.
+documentation with each validator signature and default error message.
 
 ### Enums
 
