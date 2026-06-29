@@ -16,7 +16,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Projetos com manifesto `rsts.json` e ponto de entrada configurável
 - [x] Lexer e parser para arquivos `.rsts`
 - [x] `rsts fmt` — formatador de código nativo com configuração `rsts-fmt.json`
-- [x] Tipos primitivos básicos: `i32`, `i64`, `f32`, `f64`, `bool`, `string` e `void`
+- [x] Tipos primitivos básicos: `i32`, `i64`, `f32`, `f64`, `boolean`, `string` e `void`
 - [x] Variáveis imutáveis com `const` e mutáveis com `let`
 - [x] Anotações de tipo obrigatórias em declarações, com contextual typing para callbacks
 - [x] Operadores aritméticos `+`, `-`, `*`, `/`, `%`, `**`

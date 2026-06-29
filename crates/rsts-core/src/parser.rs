@@ -225,6 +225,25 @@ impl Parser {
     /// `= expr` yields `Some(expr)`. An absent initializer (`let x: T;`) yields
     /// `None` for deferred initialization, which is only allowed for `let` — a
     /// `const` must be initialized at its declaration.
+    /// Parse the type annotation of a variable declaration. The `: Type` is
+    /// optional when an initializer (`= value`) follows: the type is then
+    /// inferred and recorded as `Type::Infer`. A declaration without both an
+    /// annotation and an initializer (e.g. `let x;`) cannot be inferred and is
+    /// rejected.
+    fn parse_var_decl_type(&mut self) -> Result<Type, String> {
+        if matches!(self.peek(), Some(Token::Colon)) {
+            self.advance();
+            return self.parse_type();
+        }
+        if matches!(self.peek(), Some(Token::Eq)) {
+            return Ok(Type::Infer);
+        }
+        Err(
+            "type annotation required: a declaration without an initializer cannot be inferred"
+                .to_string(),
+        )
+    }
+
     fn parse_var_decl_value(&mut self, mutable: bool) -> Result<Option<Expr>, String> {
         if matches!(self.peek(), Some(Token::Eq)) {
             self.advance();
@@ -598,12 +617,7 @@ impl Parser {
             }
 
             // variable declaration
-            let ty = if matches!(self.peek(), Some(Token::Colon)) {
-                self.advance();
-                self.parse_type()?
-            } else {
-                return Err("Type annotation required in rsts".to_string());
-            };
+            let ty = self.parse_var_decl_type()?;
 
             let value = self.parse_var_decl_value(mutable)?;
             self.skip_semicolon();
@@ -781,12 +795,7 @@ impl Parser {
                     });
                 }
 
-                let ty = if matches!(self.peek(), Some(Token::Colon)) {
-                    self.advance();
-                    self.parse_type()?
-                } else {
-                    return Err("Type annotation required in rsts".to_string());
-                };
+                let ty = self.parse_var_decl_type()?;
 
                 let value = self.parse_var_decl_value(mutable)?;
                 self.skip_semicolon();

@@ -386,6 +386,23 @@ impl LanguageServer for Backend {
                 });
             }
         }
+
+        // Type hints for `const`/`let` bindings whose annotation was omitted.
+        for (offset, ty) in inferred_type_hints(&source, &analysis) {
+            if offset < visible_start || offset > visible_end {
+                continue;
+            }
+            hints.push(InlayHint {
+                position: byte_offset_to_position(&source, offset),
+                label: InlayHintLabel::String(format!(": {ty}")),
+                kind: Some(InlayHintKind::TYPE),
+                text_edits: None,
+                tooltip: None,
+                padding_left: None,
+                padding_right: None,
+                data: None,
+            });
+        }
         Ok(Some(hints))
     }
 

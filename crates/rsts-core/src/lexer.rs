@@ -190,7 +190,7 @@ pub enum Token {
     #[token("f128")]
     TyF128,
 
-    #[token("bool")]
+    #[token("boolean")]
     TyBool,
 
     #[token("string")]

@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// Extract a compile-time integer value from a literal or negated literal,
+/// used to widen out-of-`i32`-range initializers to `i64` during inference.
+fn codegen_const_int(expr: &Expr) -> Option<i64> {
+    match expr {
+        Expr::IntLit(value) => Some(*value),
+        Expr::Neg(inner) => match inner.as_ref() {
+            Expr::IntLit(value) => Some(-value),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl<'ctx> Codegen<'ctx> {
     /// Emit a runtime check that the divisor is not zero, then abort on failure.
     pub(super) fn emit_zero_check(&self, divisor: IntValue<'ctx>, message: &str) {
@@ -2494,6 +2507,68 @@ impl<'ctx> Codegen<'ctx> {
             Expr::Spread(inner) => self.expr_type_hint(inner),
             Expr::In { .. } => Some(Type::Bool),
         }
+    }
+
+    /// Infer the declared type of a `const`/`let` initializer written without an
+    /// annotation (`Type::Infer`). Mirrors the type checker: integer literals
+    /// widen to `i64` outside the `i32` range, object literals become an
+    /// anonymous `Type::Object`, and everything else uses `expr_type_hint`.
+    pub(super) fn infer_decl_type(&self, value: &Expr) -> Option<Type> {
+        if let Some(literal) = codegen_const_int(value) {
+            if literal < i64::from(i32::MIN) || literal > i64::from(i32::MAX) {
+                return Some(Type::I64);
+            }
+        }
+        match value {
+            Expr::ObjectLit(fields) => {
+                let mut inferred = Vec::with_capacity(fields.len());
+                for (name, field_value) in fields {
+                    inferred.push(Field {
+                        name: name.clone(),
+                        ty: self.infer_decl_type(field_value)?,
+                        readonly: false,
+                        optional: false,
+                        decorators: Vec::new(),
+                    });
+                }
+                Some(Type::Object(inferred))
+            }
+            _ => self.expr_type_hint(value),
+        }
+    }
+
+    /// Resolve the concrete type of a variable binding for code generation,
+    /// inferring it from the initializer when the annotation was omitted
+    /// (`Type::Infer`). Used for both module-level globals and locals so the
+    /// two paths stay consistent.
+    pub(super) fn resolve_binding_type(
+        &self,
+        ty: &Type,
+        value: Option<&Expr>,
+    ) -> Result<Type, String> {
+        if !matches!(ty, Type::Infer) {
+            return Ok(self.resolve_type(ty));
+        }
+        let value = value.ok_or_else(|| {
+            "internal: inferred binding without an initializer reached code generation".to_string()
+        })?;
+        // A bare arrow function infers a function type from its signature.
+        if let Expr::ArrowFn {
+            params, ret_type, ..
+        } = value
+        {
+            return Ok(self.resolve_type(&Type::Function {
+                params: params.iter().map(|p| p.ty.clone()).collect(),
+                ret: Box::new(ret_type.clone()),
+            }));
+        }
+        let inferred = self.infer_decl_type(value).ok_or_else(|| {
+            format!(
+                "error: cannot infer a type for binding `{}`; add an explicit `: type` annotation",
+                expr_display(value)
+            )
+        })?;
+        Ok(self.resolve_type(&inferred))
     }
 
     pub(super) fn emit_string_concat(

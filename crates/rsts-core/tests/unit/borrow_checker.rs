@@ -58,7 +58,7 @@ fn accepts_copy_capture_in_arrow_function_value() {
 #[test]
 fn rejects_mismatched_arrow_function_type() {
     let errors = errors_for(
-        "const main = (): void => { const convert: (i32) => bool = (value: i32): i32 => value; };",
+        "const main = (): void => { const convert: (i32) => boolean = (value: i32): i32 => value; };",
     );
     assert!(errors
         .iter()

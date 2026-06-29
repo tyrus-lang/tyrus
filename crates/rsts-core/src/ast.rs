@@ -78,7 +78,7 @@ impl std::fmt::Display for Type {
             Type::F32 => write!(f, "f32"),
             Type::F64 => write!(f, "f64"),
             Type::F128 => write!(f, "f128"),
-            Type::Bool => write!(f, "bool"),
+            Type::Bool => write!(f, "boolean"),
             Type::Str => write!(f, "string"),
             Type::Void => write!(f, "void"),
             Type::Named(name) => write!(f, "{name}"),
@@ -746,7 +746,7 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
             diagnostics.push(EnumDiagnostic {
                 code: "E0701",
                 message: format!(
-                    "enum representation `{other}` is not allowed; use i32, i64, i128, string or bool"
+                    "enum representation `{other}` is not allowed; use i32, i64, i128, string or boolean"
                 ),
                 member: None,
             });

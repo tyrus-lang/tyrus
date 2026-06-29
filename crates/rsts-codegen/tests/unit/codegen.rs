@@ -100,7 +100,7 @@ fn emits_enum_members_as_native_constants() {
             console.log(s as i32);
             console.log(code as i32);
             console.log(role as string);
-            console.log(flag as bool);
+            console.log(flag as boolean);
         };
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -128,7 +128,7 @@ fn emits_tuple_print_and_index_assignment() {
             console.log(pair);
             pair[0] = 5;
             console.log(pair[0]);
-            const nested: [[i32, i32], bool] = [[3, 4], true];
+            const nested: [[i32, i32], boolean] = [[3, 4], true];
             console.log(nested);
         };
     "#;
@@ -558,7 +558,7 @@ fn emits_modulo_and_power_assignments() {
 fn emits_short_circuit_logical_assignments() {
     let source = r#"
         const main = (): void => {
-            let enabled: bool = true;
+            let enabled: boolean = true;
             enabled &&= false;
             enabled ||= true;
             let name: string? = null;
@@ -594,11 +594,11 @@ fn emits_short_circuit_logical_assignments() {
 #[test]
 fn emits_lazy_logical_and_nullish_expressions() {
     let source = r#"
-        const evaluateBoolean = (): bool => true;
+        const evaluateBoolean = (): boolean => true;
         const evaluateString = (): string => "fallback";
         const main = (): void => {
-            const disabled: bool = false;
-            const enabled: bool = true;
+            const disabled: boolean = false;
+            const enabled: boolean = true;
             const missing: string? = null;
             console.log(disabled && evaluateBoolean());
             console.log(enabled || evaluateBoolean());
@@ -647,7 +647,7 @@ fn emits_lazy_optional_method_calls() {
     let source = r#"
         const main = (): void => {
             const values: i32[]? = null;
-            const contains: bool? = values?.includes(2);
+            const contains: boolean? = values?.includes(2);
             console.log(contains ?? false);
         };
     "#;
@@ -823,7 +823,7 @@ fn emits_native_string_methods() {
             const len: i64 = name.length;
             const ch: string = name.charAt(0);
             const code: i32 = name.charCodeAt(1);
-            const found: bool = name.includes("r");
+            const found: boolean = name.includes("r");
             const sliced: string = name.slice(0, 2);
             const trimmed: string = name.trim();
             const lower: string = name.toLowerCase();

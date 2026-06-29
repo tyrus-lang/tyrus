@@ -179,7 +179,7 @@ fn parse_completion_type(source: &str) -> Option<Type> {
         "f32" => Type::F32,
         "f64" => Type::F64,
         "f128" => Type::F128,
-        "bool" => Type::Bool,
+        "boolean" => Type::Bool,
         "string" => Type::Str,
         "void" => Type::Void,
         "unknown" => Type::Unknown,
@@ -242,7 +242,7 @@ pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
         ("f32", "32-bit floating-point number"),
         ("f64", "64-bit floating-point number"),
         ("f128", "128-bit floating-point number"),
-        ("bool", "boolean"),
+        ("boolean", "boolean type"),
         ("string", "UTF-8 string"),
         ("void", "no return value"),
         ("unknown", "top type"),
@@ -313,6 +313,46 @@ fn validator_completion_item(info: ValidatorInfo) -> CompletionItem {
         sort_text: Some(format!("0_validator_{}", info.name)),
         ..CompletionItem::default()
     }
+}
+
+/// Collect type inlay hints for `const`/`let` declarations whose type annotation
+/// was omitted (`const x = …`, not `const x: T = …`). Returns the byte offset to
+/// place each hint (just after the binding name) together with the resolved type
+/// string. Declarations that already carry an annotation get no hint.
+pub(super) fn inferred_type_hints(
+    source: &str,
+    analysis: &DocumentAnalysis,
+) -> Vec<(usize, String)> {
+    let tokens: Vec<(Token, std::ops::Range<usize>)> = Token::lexer(source)
+        .spanned()
+        .filter_map(|(result, range)| result.ok().map(|token| (token, range)))
+        .collect();
+    let mut hints = Vec::new();
+    for window in tokens.windows(3) {
+        let [(keyword, _), (name, name_range), (eq, _)] = window else {
+            continue;
+        };
+        // `const`/`let` NAME `=` with no `:` in between means the type was
+        // inferred. Destructuring (`const [a]`/`const {a}`) never matches here
+        // because the token after the keyword is not an identifier.
+        if !matches!(keyword, Token::Const | Token::Let)
+            || !matches!(eq, Token::Eq)
+            || !matches!(name, Token::Ident(_))
+        {
+            continue;
+        }
+        let Some(symbol) = analysis.symbols.iter().find(|symbol| {
+            symbol.kind == SymbolKind::Variable && symbol.declaration == *name_range
+        }) else {
+            continue;
+        };
+        // Skip types that could not be resolved, so the hint never shows noise.
+        if symbol.ty.is_empty() || symbol.ty == "<inferred>" || symbol.ty == "void" {
+            continue;
+        }
+        hints.push((name_range.end, symbol.ty.clone()));
+    }
+    hints
 }
 
 pub(super) fn validator_hover_at(
@@ -556,7 +596,7 @@ pub(super) fn array_completion_items() -> Vec<CompletionItem> {
         ("push", "(...items: T[]) => i64", &["item"][..]),
         ("unshift", "(...items: T[]) => i64", &["item"][..]),
         ("reverse", "() => T[]", &[][..]),
-        ("includes", "(value: T) => bool", &["value"][..]),
+        ("includes", "(value: T) => boolean", &["value"][..]),
         ("indexOf", "(value: T) => i64", &["value"][..]),
         ("lastIndexOf", "(value: T) => i64", &["value"][..]),
         (
@@ -589,15 +629,15 @@ pub(super) fn array_completion_items() -> Vec<CompletionItem> {
         ),
         (
             "filter",
-            "(callback: (value: T, index: i64, array: T[]) => bool) => T[]",
+            "(callback: (value: T, index: i64, array: T[]) => boolean) => T[]",
             &["callback"][..],
         ),
-        ("some", "(callback: (value: T, index: i64, array: T[]) => bool) => bool", &["callback"][..]),
-        ("every", "(callback: (value: T, index: i64, array: T[]) => bool) => bool", &["callback"][..]),
-        ("find", "(callback: (value: T, index: i64, array: T[]) => bool) => T?", &["callback"][..]),
-        ("findLast", "(callback: (value: T, index: i64, array: T[]) => bool) => T?", &["callback"][..]),
-        ("findIndex", "(callback: (value: T, index: i64, array: T[]) => bool) => i64", &["callback"][..]),
-        ("findLastIndex", "(callback: (value: T, index: i64, array: T[]) => bool) => i64", &["callback"][..]),
+        ("some", "(callback: (value: T, index: i64, array: T[]) => boolean) => boolean", &["callback"][..]),
+        ("every", "(callback: (value: T, index: i64, array: T[]) => boolean) => boolean", &["callback"][..]),
+        ("find", "(callback: (value: T, index: i64, array: T[]) => boolean) => T?", &["callback"][..]),
+        ("findLast", "(callback: (value: T, index: i64, array: T[]) => boolean) => T?", &["callback"][..]),
+        ("findIndex", "(callback: (value: T, index: i64, array: T[]) => boolean) => i64", &["callback"][..]),
+        ("findLastIndex", "(callback: (value: T, index: i64, array: T[]) => boolean) => i64", &["callback"][..]),
         ("forEach", "(callback: (value: T, index: i64, array: T[]) => void) => void", &["callback"][..]),
         ("reduce", "<U>(callback: (accumulator: U, value: T, index: i64, array: T[]) => U, initialValue?: U) => U", &["callback", "initialValue"][..]),
         ("reduceRight", "<U>(callback: (accumulator: U, value: T, index: i64, array: T[]) => U, initialValue?: U) => U", &["callback", "initialValue"][..]),
@@ -642,9 +682,9 @@ pub(super) fn string_completion_items() -> Vec<CompletionItem> {
     let mut items = [
         ("charAt", "(index: i64) => string", &["index"][..]),
         ("charCodeAt", "(index: i64) => i32", &["index"][..]),
-        ("includes", "(search: string) => bool", &["search"][..]),
-        ("startsWith", "(search: string) => bool", &["search"][..]),
-        ("endsWith", "(search: string) => bool", &["search"][..]),
+        ("includes", "(search: string) => boolean", &["search"][..]),
+        ("startsWith", "(search: string) => boolean", &["search"][..]),
+        ("endsWith", "(search: string) => boolean", &["search"][..]),
         (
             "indexOf",
             "(search: string, fromIndex?: i64) => i64",

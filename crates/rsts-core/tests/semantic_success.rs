@@ -37,7 +37,7 @@ fn accepts_nominal_enum_and_member_access() {
         r#"
             enum Status { Success, Error, Pending }
             const s: Status = Status.Success;
-            const ok: bool = s === Status.Success;
+            const ok: boolean = s === Status.Success;
             console.log(s as i32);
         "#,
     );
@@ -55,7 +55,7 @@ fn accepts_primitive_enums_inferred() {
             const flag: Flag = Flag.Enabled;
             console.log(code as i32);
             console.log(role as string);
-            console.log(flag as bool);
+            console.log(flag as boolean);
         "#,
     );
 }
@@ -169,7 +169,7 @@ fn accepts_logical_assignments() {
     assert_well_typed(
         r#"
             const main = (): void => {
-                let active: bool = true;
+                let active: boolean = true;
                 active &&= false;
                 active ||= true;
                 let name: string? = null;
@@ -198,7 +198,7 @@ fn accepts_structurally_typed_objects() {
         r#"
             interface User {
                 name: string;
-                active: bool;
+                active: boolean;
             }
             const user: User = {
                 name: 'Ada',
@@ -290,7 +290,7 @@ fn array_length_tracking_stays_sound() {
     // naive forward count would.
     assert_well_typed(
         r#"
-            const conditional = (flag: bool): void => {
+            const conditional = (flag: boolean): void => {
                 let xs: i32[] = [1, 2, 3, 4, 5];
                 if (flag) {
                     xs = [1];
@@ -329,7 +329,7 @@ fn accepts_typescript_style_array_methods() {
             let values: i32[] = [1, 2, 3];
             const pushed: i64 = values.push(4, 5);
             const unshifted: i64 = values.unshift(0);
-            const includes: bool = values.includes(3);
+            const includes: boolean = values.includes(3);
             const firstIndex: i64 = values.indexOf(2);
             const lastIndex: i64 = values.lastIndexOf(2);
             const part: i32[] = values.slice(1, 3);
@@ -367,8 +367,8 @@ fn accepts_contextually_typed_callbacks_and_functional_array_methods() {
                 return value + 1;
             });
             const filtered: i32[] = mapped.filter(value => value > 2);
-            const some: bool = filtered.some(value => value === 4);
-            const every: bool = filtered.every(value => value > 0);
+            const some: boolean = filtered.some(value => value === 4);
+            const every: boolean = filtered.every(value => value > 0);
             const found: i32? = filtered.find(value => value === 4);
             const last: i32? = filtered.findLast(value => value > 0);
             const index: i64 = filtered.findIndex(value => value === 4);
@@ -395,9 +395,9 @@ fn accepts_string_length_and_methods() {
             const len: i64 = name.length;
             const ch: string = name.charAt(0);
             const code: i32 = name.charCodeAt(1);
-            const found: bool = name.includes("r");
-            const starts: bool = name.startsWith("rs");
-            const ends: bool = name.endsWith("ts");
+            const found: boolean = name.includes("r");
+            const starts: boolean = name.startsWith("rs");
+            const ends: boolean = name.endsWith("ts");
             const idx: i64 = name.indexOf("s");
             const last: i64 = name.lastIndexOf("s");
             const sliced: string = name.slice(0, 2);
@@ -650,13 +650,13 @@ fn accepts_typeof_narrowing_with_more_than_two_variants() {
     assert_well_typed(
         r#"
             const main = (): void => {
-                const value: string | i32 | bool = 42;
+                const value: string | i32 | boolean = 42;
                 if (typeof value !== "string") {
                     if (typeof value === "i32") {
                         const numeric: i32 = value;
                         console.log(numeric);
                     } else {
-                        const flag: bool = value;
+                        const flag: boolean = value;
                         console.log(flag);
                     }
                 } else {

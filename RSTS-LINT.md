@@ -94,7 +94,7 @@ Example:
 
 ## `exhaustive-match`
 
-Requires `match` over a closed type (enum, union, literal union, bool) to cover
+Requires `match` over a closed type (enum, union, literal union, boolean) to cover
 every case. Enforced by the compiler (E0004).
 
 | Default | Category      | Autofix |

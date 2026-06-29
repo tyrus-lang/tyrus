@@ -41,6 +41,31 @@ fn auto_import_merges_into_existing_statement() {
 }
 
 #[test]
+fn inferred_type_hints_only_for_omitted_annotations() {
+    let source = concat!(
+        "const count = 42;\n",
+        "const big = 5000000000;\n",
+        "const ratio = 3.14;\n",
+        "const label = \"rsts\";\n",
+        "const active = true;\n",
+        "const annotated: i32 = 7;\n",
+    );
+    let analysis = analyze(source);
+    let hints = inferred_type_hints(source, &analysis);
+    let types: Vec<&str> = hints.iter().map(|(_, ty)| ty.as_str()).collect();
+    // One hint per inferred binding, in source order, with the right types.
+    assert_eq!(types, vec!["i32", "i64", "f64", "string", "boolean"]);
+    // The explicitly annotated binding gets no hint.
+    assert!(!hints.iter().any(|(offset, _)| {
+        let prefix = &source[..*offset];
+        prefix.ends_with("annotated")
+    }));
+    // Each hint is anchored just after the binding name.
+    let count_offset = source.find("count").unwrap() + "count".len();
+    assert!(hints.iter().any(|(offset, ty)| *offset == count_offset && ty == "i32"));
+}
+
+#[test]
 fn interface_hover_renders_fields_and_link() {
     let source = r#"export interface Account {
     id: i32;

@@ -44,8 +44,45 @@ fn rejects_variable_type_mismatch() {
 }
 
 #[test]
+fn infers_primitive_initializer_types() {
+    // Inferred bindings type-check and are usable at their inferred type.
+    let source = r#"
+        const count = 42;
+        const ratio = 3.14;
+        const label = "rsts";
+        const active = true;
+        const usedCount: i32 = count;
+        const usedRatio: f64 = ratio;
+        const usedLabel: string = label;
+        const usedActive: boolean = active;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn infers_integer_literal_widening_to_i64() {
+    // A literal outside the i32 range infers i64.
+    assert_eq!(
+        diagnostics("const big = 5000000000; const same: i64 = big;"),
+        Vec::<CheckDiagnostic>::new()
+    );
+    // ...and an i64-inferred binding is not assignable to i32.
+    assert_error("const big = 5000000000; const small: i32 = big;", "E0308");
+    // An in-range literal stays i32.
+    assert_eq!(
+        diagnostics("const small = 42; const ok: i32 = small;"),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn rejects_uninferable_initializer() {
+    assert_error("const empty = [];", "E0310");
+}
+
+#[test]
 fn rejects_invalid_binary_operands() {
-    assert_error("const result: bool = 10 + false;", "E0369");
+    assert_error("const result: boolean = 10 + false;", "E0369");
 }
 
 #[test]

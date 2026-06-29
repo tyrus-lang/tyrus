@@ -332,7 +332,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn type_string_for_variant(variant: &Type) -> &'static str {
         match transparent_codegen_type(variant) {
             Type::Str => "string",
-            Type::Bool => "bool",
+            Type::Bool => "boolean",
             Type::I32 => "i32",
             Type::I64 => "i64",
             Type::I128 => "i128",
@@ -789,8 +789,10 @@ impl<'ctx> Codegen<'ctx> {
                     ret_type,
                     ..
                 } => self.forward_declare_fn(name, params, ret_type),
-                Item::Stmt(Stmt::VarDecl { name, ty, .. }) => {
-                    let ty = self.resolve_type(ty);
+                Item::Stmt(Stmt::VarDecl {
+                    name, ty, value, ..
+                }) => {
+                    let ty = self.resolve_binding_type(ty, value.as_ref())?;
                     let llvm_type = self.llvm_type(&ty);
                     let global = self.module.add_global(llvm_type, None, name);
                     global.set_initializer(&llvm_type.const_zero());
@@ -1441,7 +1443,8 @@ impl<'ctx> Codegen<'ctx> {
         // Deferred initialization keeps the global's zero initializer until the
         // first assignment (guaranteed before any read by the checker).
         if let Some(value) = value {
-            let value = self.emit_expr_as(value, ty)?;
+            let resolved_ty = self.resolve_binding_type(ty, Some(value))?;
+            let value = self.emit_expr_as(value, &resolved_ty)?;
             self.builder
                 .build_store(global.as_pointer_value(), value)
                 .unwrap();

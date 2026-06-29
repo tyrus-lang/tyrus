@@ -63,7 +63,7 @@ fn expression_hover_stays_aligned_after_console_log() {
     // The `console` receiver is not type-checked but the analyzer records a node
     // for it; a `console.log` statement must not shift the type of every later
     // expression node (regression: nested tuple hovered as the outer tuple).
-    let source = "const nested: [[i32, i32], bool] = [[3, 4], true];\nconsole.log(nested);\nconst pair: [i32, string] = [1, \"two\"];\nconsole.log(pair);\n";
+    let source = "const nested: [[i32, i32], boolean] = [[3, 4], true];\nconsole.log(nested);\nconst pair: [i32, string] = [1, \"two\"];\nconsole.log(pair);\n";
     let analysis = analyze(source);
     let inner = source.find("[3, 4]").unwrap();
     assert_eq!(
@@ -73,7 +73,7 @@ fn expression_hover_stays_aligned_after_console_log() {
     let truthy = source.find("true").unwrap();
     assert_eq!(
         analysis.type_at(truthy).map(|e| e.ty.clone()),
-        Some("bool".to_string())
+        Some("boolean".to_string())
     );
     // A literal in a statement after the first console.log is still correct.
     let two = source.find("\"two\"").unwrap();
@@ -85,7 +85,7 @@ fn expression_hover_stays_aligned_after_console_log() {
 
 #[test]
 fn nested_tuple_literal_is_typed_positionally() {
-    let source = "const nested: [[i32, i32], bool] = [[3, 4], true];\n";
+    let source = "const nested: [[i32, i32], boolean] = [[3, 4], true];\n";
     let analysis = analyze(source);
     // No spurious type mismatch from inferring the inner tuple as an array.
     assert!(

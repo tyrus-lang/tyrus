@@ -24,9 +24,9 @@ Rust solves those problems with ownership and borrowing, but has a steep learnin
 | **No `undefined`** | Variables must be initialized before use — the compiler rejects uninitialized reads |
 | **No implicit null** | Nullable values are expressed as `T?` and must be checked before use |
 | **Move by default** | Non-Copy types are moved on assignment; the original variable becomes invalid |
-| **Copy for primitives** | `i32`, `i64`, `f32`, `f64`, `bool` are implicitly copied — no move semantics |
+| **Copy for primitives** | `i32`, `i64`, `f32`, `f64`, `boolean` are implicitly copied — no move semantics |
 | **Strict equality** | Uses `===` and `!==` (no implicit coercion) |
-| **Type annotations required** | All variable declarations require an explicit type |
+| **Type inference for initializers** | A variable's type is inferred from its initializer (`const n = 42` is `i32`); an explicit annotation is required only when there is no initializer (`let x: i32;`) or the type cannot be inferred |
 
 ---
 
@@ -195,7 +195,7 @@ The compiler infers the correct capture strategy from the usage context:
 |---------|----------|---------------------|
 | Stored in a variable, returned from a function (**escaping**) | Non-Copy captures are **moved** into a heap-allocated environment (`malloc`) | Invalidated — use-after-capture is a compile error |
 | Direct argument to a synchronous array method — `map`, `filter`, `forEach`, `reduce`, … (**non-escaping**) | All captures are **borrowed** via a stack-allocated environment (no `malloc`) | Remains valid — capture does not transfer ownership |
-| Copy types (`i32`, `f64`, `bool`, …) in either context | Copied by value into the environment | Always valid |
+| Copy types (`i32`, `f64`, `boolean`, …) in either context | Copied by value into the environment | Always valid |
 
 ```typescript
 const label: string = "hello";
@@ -348,8 +348,7 @@ rsts --help        # print usage
 
 ### `rsts fmt`
 
-Formats all `.rsts` files under `src/` using configuration from `rsts-fmt.json`
-in the project root (falls back to defaults if absent):
+Formats all `.rsts` files under `src/` using configuration from `rsts-fmt.json` in the project root (falls back to defaults if absent):
 
 ```json
 {
@@ -391,36 +390,30 @@ in the project root (falls back to defaults if absent):
 
 See [`RSTS-FMT.md`](RSTS-FMT.md) for the full configuration reference.
 
-Use `--check` to verify formatting without modifying files (exits non-zero
-if any file would change).
+Use `--check` to verify formatting without modifying files (exits non-zero if any file would change).
 
 ---
 
 ## Editor support
 
-The official VS Code extension lives in `editors/vscode`. It keeps syntax
-highlighting in a TextMate grammar and starts `rsts lsp` for semantic features:
+The official VS Code extension lives in `editors/vscode`. It keeps syntax highlighting in a TextMate grammar and starts `rsts lsp` for semantic features:
 
 - diagnostics for syntax, ownership, unknown identifiers and imports;
 - hover information with symbol types;
 - go to definition within a file or across imported modules;
-- completion for local symbols and exported workspace symbols, with function
-  call snippets and Tab-selectable arguments;
+- completion for local symbols and exported workspace symbols, with function call snippets and Tab-selectable arguments;
 - parameter name Inlay Hints at call sites;
 - automatic import edits and Quick Fix actions.
 
 Automatic imports maintain a canonical import block at the top of the file:
 
-- imports from native `rsts:*` modules come first and are sorted by the module
-  name after the `rsts:` prefix;
+- imports from native `rsts:*` modules come first and are sorted by the module name after the `rsts:` prefix;
 - a blank line separates native modules from local modules;
 - local modules are sorted by path without considering leading `./` or `../`;
-- symbols imported from the same module are merged into one declaration and
-  sorted alphabetically;
+- symbols imported from the same module are merged into one declaration and sorted alphabetically;
 - the final import is followed by a blank line before the source code.
 
-For example, importing `sum`, `writeFileSync`, and `readFileSync` through
-completion produces:
+For example, importing `sum`, `writeFileSync`, and `readFileSync` through completion produces:
 
 ```typescript
 import { readFileSync, writeFileSync } from "rsts:fs";
@@ -443,8 +436,7 @@ npm run check
 npm run build
 ```
 
-To package and reinstall the VS Code extension automatically, run from the
-repository root:
+To package and reinstall the VS Code extension automatically, run from the repository root:
 
 ```bash
 ./scripts/code
@@ -458,11 +450,9 @@ Compiler and editor updates are intentionally separate. To update both:
 ```
 
 For extension development, open `editors/vscode` in VS Code and press `F5`.
-The `rsts` executable must be available in `PATH`; alternatively configure
-`rsts.server.path` with an absolute path.
+The `rsts` executable must be available in `PATH`; alternatively configure `rsts.server.path` with an absolute path.
 
-**Format on save** — open user settings (`Ctrl+Shift+P` → "Preferences: Open
-User Settings (JSON)") and add:
+**Format on save** — open user settings (`Ctrl+Shift+P` → "Preferences: Open User Settings (JSON)") and add:
 
 ```json
 "[rsts]": {
@@ -471,12 +461,9 @@ User Settings (JSON)") and add:
 }
 ```
 
-This registers the `rsts fmt` formatter for `.rsts` files. You can disable it
-with `"rsts.format.enable": false`.
+This registers the `rsts fmt` formatter for `.rsts` files. You can disable it with `"rsts.format.enable": false`.
 
-The Language Server is written in Rust and reuses the compiler analysis. The
-VS Code-specific client is written in TypeScript. Other editors can connect
-directly to `rsts lsp` without duplicating language semantics.
+The Language Server is written in Rust and reuses the compiler analysis. The VS Code-specific client is written in TypeScript. Other editors can connect directly to `rsts lsp` without duplicating language semantics.
 
 ---
 
@@ -495,14 +482,13 @@ directly to `rsts lsp` without duplicating language semantics.
 | `f32` | 32-bit float | ✅ |
 | `f64` | 64-bit float | ✅ |
 | `f128` | 128-bit float | ✅ |
-| `bool` | boolean (`true` / `false`) | ✅ |
+| `boolean` | boolean (`true` / `false`) | ✅ |
 | `string` | UTF-8 string | ❌ (moved) |
 | `unknown` | top type — accepts all values, requires narrowing to use | — |
 | `never` | bottom type — no value can inhabit this type | ✅ |
 | `void` | no value (function return) | — |
 
-Numeric types expose `MIN` and `MAX` constants through type-name property
-syntax:
+Numeric types expose `MIN` and `MAX` constants through type-name property syntax:
 
 ```typescript
 const lower: i64 = i64.MIN;
@@ -510,18 +496,13 @@ const upper: u128 = u128.MAX;
 const largestFloat: f128 = f128.MAX;
 ```
 
-Integer operations on unsigned types use LLVM wrapping semantics. Signed debug
-builds keep the existing runtime overflow checks for checked operations, while
-release builds emit the native LLVM arithmetic directly.
+Integer operations on unsigned types use LLVM wrapping semantics. Signed debug builds keep the existing runtime overflow checks for checked operations, while release builds emit the native LLVM arithmetic directly.
 
-`console.log` prints `f128` values through a native formatter. Ordinary values
-use fixed decimal output, while very large values such as `f128.MIN` and
-`f128.MAX` use scientific notation without narrowing through `f64`.
+`console.log` prints `f128` values through a native formatter. Ordinary values use fixed decimal output, while very large values such as `f128.MIN` and `f128.MAX` use scientific notation without narrowing through `f64`.
 
 ### Numeric literals
 
-rsts supports JavaScript/TypeScript-style numeric literals with optional
-underscores as visual separators:
+rsts supports JavaScript/TypeScript-style numeric literals with optional underscores as visual separators:
 
 ```typescript
 // Hexadecimal: 0x or 0X prefix
@@ -548,8 +529,7 @@ const sci3: f64 = 1e5;         // 100000
 
 ### Literal types
 
-Any literal value can be used as a type annotation. A variable declared with a
-literal type accepts only the exact value of that literal:
+Any literal value can be used as a type annotation. A variable declared with a literal type accepts only the exact value of that literal:
 
 ```typescript
 const status: "active" = "active";       // only the string "active"
@@ -558,14 +538,11 @@ const enabled: true = true;              // only true
 const disabled: false = false;           // only false
 ```
 
-Literal types are widened to their underlying primitive type for operations
-(e.g., `42` behaves as `i32` in arithmetic). They are most useful in
-discriminated unions and flow-based narrowing.
+Literal types are widened to their underlying primitive type for operations (e.g., `42` behaves as `i32` in arithmetic). They are most useful in discriminated unions and flow-based narrowing.
 
 ### Const assertions
 
-Use `as const` on literal expressions to preserve literal types and make nested
-object fields and arrays readonly:
+Use `as const` on literal expressions to preserve literal types and make nested object fields and arrays readonly:
 
 ```typescript
 interface ConstConfig {
@@ -582,10 +559,7 @@ const mode: "dev" = config.mode;
 const firstPort: i32 = config.ports[0];
 ```
 
-Const assertions are compile-time-only. They can be applied to primitive
-literals, array literals, and object literals. Array literals become
-`readonly T[]`; mutating methods such as `push`, `reverse`, and `fill` are
-rejected on readonly arrays.
+Const assertions are compile-time-only. They can be applied to primitive literals, array literals, and object literals. Array literals become `readonly T[]`; mutating methods such as `push`, `reverse`, and `fill` are rejected on readonly arrays.
 
 ### Variables
 
@@ -599,10 +573,25 @@ counter = counter + 1;
 counter += 1;
 ```
 
+### Type inference
+
+When a `const` or `let` declaration has an initializer, the type annotation is optional — the compiler infers it from the value. Integer literals infer `i32` (widening to `i64` when the value falls outside the `i32` range), float literals infer `f64`, and every other initializer takes its natural type (`string`, `boolean`, arrays, objects, call results, …):
+
+```typescript
+const count = 42;          // i32
+const big = 5000000000;    // i64 (out of i32 range)
+const ratio = 3.14;        // f64
+const label = "rsts";      // string
+const active = true;       // boolean
+const ids = [1, 2, 3];     // i32[]
+const user = { id: 1 };    // { id: i32 }
+```
+
+The editor renders the inferred type as an inlay hint (`: i32`) after the binding name, so the type stays visible without cluttering the source. An explicit annotation is still required when there is no initializer (`let x: i32;`) or when the type cannot be inferred (e.g. an empty array literal `[]`).
+
 ### Comments
 
-rsts supports TypeScript-style line and block comments. Comments are discarded
-by the lexer and do not affect semantic analysis or native code generation.
+rsts supports TypeScript-style line and block comments. Comments are discarded by the lexer and do not affect semantic analysis or native code generation.
 
 ```typescript
 // A line comment continues to the end of the current line.
@@ -613,17 +602,14 @@ const port: i32 = 3333;
 const host: string = "localhost";
 ```
 
-Comment delimiters inside quoted strings and template literals are treated as
-string content rather than comments:
+Comment delimiters inside quoted strings and template literals are treated as string content rather than comments:
 
 ```typescript
 const path: string = "https://example.com/api";
 const marker: string = "/* not a comment */";
 ```
 
-The VS Code extension provides syntax highlighting and editor commands for
-`//`, `/* ... */`, and documentation comments `/** ... */`. Documentation
-comments are parsed by the Language Server and shown in hover and completion.
+The VS Code extension provides syntax highlighting and editor commands for `//`, `/* ... */`, and documentation comments `/** ... */`. Documentation comments are parsed by the Language Server and shown in hover and completion.
 Supported tags include `@param`, `@returns`, `@deprecated`, and `@example`.
 Structured doc generation is planned for a future release.
 
@@ -647,9 +633,7 @@ console.log(x);     // OK — x is still valid
 console.log(y);     // OK
 ```
 
-Function calls use read-only argument passing by default. Passing a non-Copy
-value to a parameter typed as `T` does not consume the caller binding, keeping
-ordinary APIs close to TypeScript:
+Function calls use read-only argument passing by default. Passing a non-Copy value to a parameter typed as `T` does not consume the caller binding, keeping ordinary APIs close to TypeScript:
 
 ```typescript
 const greet = (name: string): void => {
@@ -661,8 +645,7 @@ greet(name);
 console.log(name);  // OK — function calls do not move read-only arguments
 ```
 
-Use explicit `&T` only when the API itself needs to expose a borrowed reference,
-for example when returning a reference tied to an input value.
+Use explicit `&T` only when the API itself needs to expose a borrowed reference, for example when returning a reference tied to an input value.
 
 ### Borrowing
 
@@ -681,8 +664,7 @@ const m: &mut i32 = &mut counter;
 // console.log(counter); // ERROR: cannot use while mutably borrowed
 ```
 
-Temporary borrows end at the end of the statement, while borrows stored in a
-binding remain active until that binding leaves scope:
+Temporary borrows end at the end of the statement, while borrows stored in a binding remain active until that binding leaves scope:
 
 ```typescript
 let name: string = "Ada";
@@ -696,8 +678,7 @@ if (true) {
 name = "Linus";       // OK
 ```
 
-Reference lifetimes are inferred. A reference cannot outlive the value it
-points to, and the compiler rejects references that escape a local scope:
+Reference lifetimes are inferred. A reference cannot outlive the value it points to, and the compiler rejects references that escape a local scope:
 
 ```typescript
 const identity = (name: &string): &string => {
@@ -710,9 +691,7 @@ const bad = (): &string => {
 };
 ```
 
-Ownership flow is merged across branches. If a non-Copy value may be moved by
-any branch of an `if`, `switch`, or `match`, using the original binding after
-the branch is rejected.
+Ownership flow is merged across branches. If a non-Copy value may be moved by any branch of an `if`, `switch`, or `match`, using the original binding after the branch is rejected.
 
 Rules enforced at compile time:
 
@@ -743,32 +722,28 @@ const value: string? = name ?? "default";
 const forced: string = name!;
 ```
 
-`undefined` does not exist in `rsts`. Reading a variable before it has a value
-is rejected at compile time.
+`undefined` does not exist in `rsts`. Reading a variable before it has a value is rejected at compile time.
 
 ### Deferred initialization (`let x: T;`)
 
-A `let` may be declared without an initializer and assigned later. The compiler
-runs **definite-assignment analysis** (like Rust): the variable must be assigned
-on every path before it is read, so it can never be observed uninitialized.
+A `let` may be declared without an initializer and assigned later. The compiler runs **definite-assignment analysis** (like Rust): the variable must be assigned on every path before it is read, so it can never be observed uninitialized.
 
 ```typescript
 let label: string;        // declared, not yet assigned
+
 if (score >= 90) {
     label = "A";
 } else {
     label = "B";
 }
+
 console.log(label);       // OK: assigned on every path
 
 let value: string;
 console.log(value);       // error[E0381]: `value` is used before being assigned a value
 ```
 
-The editor shows a use-before-assignment as a warning while you type; `rsts
-build` treats it as an error. A `const` must always be initialized at its
-declaration (`let` is required for deferred initialization). A bare `let x;`
-without a type annotation is still rejected — the type is required.
+The editor shows a use-before-assignment as a warning while you type; `rsts build` treats it as an error. A `const` must always be initialized at its declaration (`let` is required for deferred initialization). A bare `let x;` without a type annotation is still rejected — the type is required.
 
 ### Functions
 
@@ -800,9 +775,7 @@ const double: (i32) => i32 = (value: i32): i32 => value * 2;
 const result: i32 = double(21);
 ```
 
-Function values may capture `Copy` values from an outer scope. See
-[Closures](#closures) for the native representation and current ownership
-limitations.
+Function values may capture `Copy` values from an outer scope. See [Closures](#closures) for the native representation and current ownership limitations.
 
 Parameters can be annotated as mutable:
 
@@ -835,7 +808,7 @@ console.error("message");   // stderr
 console.warn("message");    // stderr
 ```
 
-All accept `string`, `i32`, `i64`, `f32`, `f64`, or `bool`.
+All accept `string`, `i32`, `i64`, `f32`, `f64`, or `boolean`.
 
 ### `fs` methods
 
@@ -932,7 +905,7 @@ interface User {
     readonly id: i32;  // compile-time read-only field
     name: string;
     nickname?: string;
-    active: bool;
+    active: boolean;
 }
 
 const user: User = {
@@ -1370,7 +1343,7 @@ const state: Status = Status.Pending;
 ```
 
 A primitive enum infers its representation from the member values — `i32` for
-integers, `string` for strings, and `bool` for booleans:
+integers, `string` for strings, and `boolean` for booleans:
 
 ```typescript
 enum HttpStatus {
@@ -1390,7 +1363,7 @@ enum FeatureFlag {
 ```
 
 The representation can also be declared explicitly. The allowed types are
-`i32`, `i64`, `i128`, `string`, and `bool` (floats are not allowed):
+`i32`, `i64`, `i128`, `string`, and `boolean` (floats are not allowed):
 
 ```typescript
 enum Permission: i64 {
@@ -1434,7 +1407,7 @@ let statuses: Array<i32> = [200, 201];
 statuses[1] = 204;
 statuses.push(202);
 
-const successful: bool = statuses.includes(200);
+const successful: boolean = statuses.includes(200);
 const page: i32[] = statuses.slice(0, 2);
 const immutableReverse: i32[] = statuses.toReversed();
 
@@ -1503,7 +1476,7 @@ const y: f64 = point[1];
 const [left, right] = point;
 
 const pair: [i32, string] = [1, "one"];
-const nested: [[i32, i32], bool] = [[3, 4], true];
+const nested: [[i32, i32], boolean] = [[3, 4], true];
 
 const lengthSquared = (point: [f64, f64]): f64 => {
     return point[0] * point[0] + point[1] * point[1];
@@ -1794,7 +1767,7 @@ const label: string = value > 0 ? "positive" : "non-positive";
 const grade: string = score >= 90 ? "A" : score >= 80 ? "B" : "C";
 ```
 
-The condition must evaluate to `bool` and both branches must have the same type. Ternary associates right-to-left for chaining.
+The condition must evaluate to `boolean` and both branches must have the same type. Ternary associates right-to-left for chaining.
 
 ### Scoping
 
@@ -1993,7 +1966,7 @@ are distinct results instead of collapsing to JavaScript's `"number"`:
 ```typescript
 const t1: string = typeof 42;       // "i32"
 const t2: string = typeof "hello";  // "string"
-const t3: string = typeof true;     // "bool"
+const t3: string = typeof true;     // "boolean"
 const t4: string = typeof null;     // "unknown"  (nullable)
 ```
 

@@ -32,7 +32,7 @@ fn flags_use_of_possibly_uninitialized_variable() {
         // Read with no assignment at all.
         "const run = (): void => { let x: i32; console.log(x); };",
         // Assigned on only one branch.
-        "const run = (ok: bool): void => { let x: i32; if (ok) { x = 1; } console.log(x); };",
+        "const run = (ok: boolean): void => { let x: i32; if (ok) { x = 1; } console.log(x); };",
         // Assigned only inside a loop that may not run.
         "const run = (): void => { let x: i32; for (let i: i32 = 0; i < 3; i++) { x = i; } console.log(x); };",
         // Read in a compound assignment before initialization.
@@ -62,9 +62,9 @@ fn accepts_definitely_assigned_deferred_variables() {
         // Assigned before use.
         "const run = (): void => { let x: i32; x = 1; console.log(x); };",
         // Assigned on both branches.
-        "const run = (ok: bool): void => { let x: i32; if (ok) { x = 1; } else { x = 2; } console.log(x); };",
+        "const run = (ok: boolean): void => { let x: i32; if (ok) { x = 1; } else { x = 2; } console.log(x); };",
         // The other branch diverges, so reaching the use implies assignment.
-        "const run = (ok: bool): void => { let x: i32; if (ok) { x = 1; } else { return; } console.log(x); };",
+        "const run = (ok: boolean): void => { let x: i32; if (ok) { x = 1; } else { return; } console.log(x); };",
         // do/while body runs at least once.
         "const run = (): void => { let x: i32; do { x = 1; } while (false); console.log(x); };",
         // Assigned from a function result (e.g. an API call).
@@ -142,7 +142,7 @@ fn rejects_semantically_invalid_programs() {
         ("const value: i32 = 1!;", "E0277"),
         ("const value: string = null;", "E0308"),
         (
-            "const main = (): void => { let value: bool = true; value &&= 1; };",
+            "const main = (): void => { let value: boolean = true; value &&= 1; };",
             "E0308",
         ),
         (
@@ -154,7 +154,7 @@ fn rejects_semantically_invalid_programs() {
             "E0368",
         ),
         (
-            "interface User { name: string; active: bool; } const user: User = { name: 42 };",
+            "interface User { name: string; active: boolean; } const user: User = { name: 42 };",
             "E0308",
         ),
         (
@@ -176,7 +176,7 @@ fn rejects_semantically_invalid_programs() {
         ("const values: i32[] = [1, 'two'];", "E0308"),
         ("const values: i32[] = [1]; values[0] = 2;", "E0384"),
         ("const values: i32[] = [1]; values.push(2);", "E0384"),
-        ("let values: i32[] = [1]; const found: bool = values.includes('1');", "E0308"),
+        ("let values: i32[] = [1]; const found: boolean = values.includes('1');", "E0308"),
         ("const values: string[] = ['one']; const value: string = values[1.5];", "E0277"),
         ("const value: i32 = 1; const item: i32 = value[0];", "E0608"),
         // Constant index proven out of bounds on a known-length array.
@@ -217,13 +217,13 @@ fn rejects_semantically_invalid_programs() {
         ("const name: string = \"rsts\"; name.charAt(0, 1);", "E0061"),
         ("const name: string = \"rsts\"; name.indexOf();", "E0061"),
         ("const name: string = \"rsts\"; const neg: string = -name;", "E0308"),
-        ("const value: bool = true; const r: i32 = value & 1;", "E0369"),
-        ("const value: bool = true; const r: i32 = value | 1;", "E0369"),
-        ("const value: bool = true; const r: i32 = value ^ 1;", "E0369"),
-        ("const value: bool = true; const r: i32 = value << 1;", "E0369"),
-        ("const value: bool = true; const r: i32 = value >> 1;", "E0369"),
-        ("const value: bool = true; const r: i32 = value >>> 1;", "E0369"),
-        ("const value: bool = true; const r: i32 = ~value;", "E0308"),
+        ("const value: boolean = true; const r: i32 = value & 1;", "E0369"),
+        ("const value: boolean = true; const r: i32 = value | 1;", "E0369"),
+        ("const value: boolean = true; const r: i32 = value ^ 1;", "E0369"),
+        ("const value: boolean = true; const r: i32 = value << 1;", "E0369"),
+        ("const value: boolean = true; const r: i32 = value >> 1;", "E0369"),
+        ("const value: boolean = true; const r: i32 = value >>> 1;", "E0369"),
+        ("const value: boolean = true; const r: i32 = ~value;", "E0308"),
         ("let x: string = \"a\"; x &= 1;", "E0368"),
         ("let x: i32 = 5; x &= true;", "E0308"),
         ("const x: never = 42;", "E0308"),

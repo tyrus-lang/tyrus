@@ -7,6 +7,41 @@ fn parse(source: &str) -> Program {
 }
 
 #[test]
+fn omitted_annotation_parses_as_infer() {
+    let program = parse("const count = 42;");
+    let Item::Stmt(Stmt::VarDecl { ty, value, .. }) = &program.items[0] else {
+        panic!("expected variable declaration");
+    };
+    assert!(matches!(ty, Type::Infer));
+    assert!(matches!(value, Some(Expr::IntLit(42))));
+}
+
+#[test]
+fn explicit_annotation_is_preserved() {
+    let program = parse("const count: i64 = 42;");
+    let Item::Stmt(Stmt::VarDecl { ty, .. }) = &program.items[0] else {
+        panic!("expected variable declaration");
+    };
+    assert!(matches!(ty, Type::I64));
+}
+
+#[test]
+fn deferred_let_without_annotation_is_rejected() {
+    let tokens = Token::lexer("let x;").filter_map(Result::ok).collect();
+    let error = Parser::new(tokens).parse_program().unwrap_err();
+    assert!(error.contains("type annotation required"), "got: {error}");
+}
+
+#[test]
+fn boolean_is_the_primitive_keyword() {
+    let program = parse("const flag: boolean = true;");
+    let Item::Stmt(Stmt::VarDecl { ty, .. }) = &program.items[0] else {
+        panic!("expected variable declaration");
+    };
+    assert!(matches!(ty, Type::Bool));
+}
+
+#[test]
 fn rejects_null_as_a_type() {
     let tokens = Token::lexer("const x: null = null;")
         .filter_map(Result::ok)
@@ -367,7 +402,7 @@ fn parses_modulo_and_power_assignments() {
 #[test]
 fn parses_logical_assignments() {
     let program = parse(
-        "const main = (): void => { let active: bool = true; active &&= false; active ||= true; let name: string? = null; name ??= \"guest\"; };",
+        "const main = (): void => { let active: boolean = true; active &&= false; active ||= true; let name: string? = null; name ??= \"guest\"; };",
     );
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
@@ -499,7 +534,7 @@ fn parses_bitwise_compound_assignments() {
 fn parses_interfaces_object_literals_and_field_access() {
     let program = parse(
         r#"
-            interface User { name: string; active: bool; }
+            interface User { name: string; active: boolean; }
             const user: User = { name: 'Ada', active: true };
             console.log(user.name);
         "#,

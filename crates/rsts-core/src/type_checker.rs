@@ -487,8 +487,26 @@ impl TypeChecker {
                 name, ty, value, ..
             }) => {
                 if let Some(value) = value {
-                    let actual = self.check_expr_as(value, ty);
-                    self.require_assignable(ty, &actual, name, "E0308");
+                    let actual = if matches!(ty, Type::Infer) {
+                        self.check_expr(value)
+                    } else {
+                        self.check_expr_as(value, ty)
+                    };
+                    let resolved_ty = self.resolve_declared_type(name, ty, value, &actual);
+                    self.require_assignable(&resolved_ty, &actual, name, "E0308");
+                    // The hoisting pass declared this binding with the raw
+                    // (possibly `Infer`) annotation; update it in place with the
+                    // resolved type so later references see a concrete type.
+                    let array_len = self.initial_array_len(&resolved_ty, value);
+                    if let Some(scope) = self.scopes.last_mut() {
+                        if let Some(symbol) = scope.get_mut(name) {
+                            symbol.ty = ValueType::known(&resolved_ty);
+                            symbol.array_len = array_len;
+                            if matches!(actual, ValueType::Known(Type::Function { .. })) {
+                                symbol.kind = SymbolKind::Function;
+                            }
+                        }
+                    }
                 }
             }
             Item::Stmt(statement) => self.check_stmt(statement),
@@ -665,16 +683,15 @@ impl TypeChecker {
                     );
                     return;
                 };
-                let actual = self.check_expr_as(value, ty);
-                let resolved_ty = match &actual {
-                    ValueType::Known(actual_ty) if matches!(ty, Type::Infer) => actual_ty.clone(),
-                    _ => match ty {
-                        Type::Named(name) => {
-                            self.type_aliases.get(name).cloned().unwrap_or(ty.clone())
-                        }
-                        _ => ty.clone(),
-                    },
+                // Without an annotation, check the initializer with no expected
+                // type so literals keep their natural type (a string/boolean
+                // literal would otherwise coerce to the `Infer` placeholder).
+                let actual = if matches!(ty, Type::Infer) {
+                    self.check_expr(value)
+                } else {
+                    self.check_expr_as(value, ty)
                 };
+                let resolved_ty = self.resolve_declared_type(name, ty, value, &actual);
                 self.require_assignable(&resolved_ty, &actual, name, "E0308");
                 let kind = if matches!(actual, ValueType::Known(Type::Function { .. })) {
                     SymbolKind::Function
@@ -1352,6 +1369,48 @@ impl TypeChecker {
                 _ => None,
             },
             _ => None,
+        }
+    }
+
+    /// Resolve the concrete type of a variable binding, inferring it from the
+    /// initializer when the annotation was omitted (`Type::Infer`) and resolving
+    /// named aliases otherwise. Emits E0310 when an omitted annotation cannot be
+    /// inferred.
+    fn resolve_declared_type(
+        &mut self,
+        name: &str,
+        ty: &Type,
+        value: &Expr,
+        actual: &ValueType,
+    ) -> Type {
+        if matches!(ty, Type::Infer) {
+            match infer_binding_type(value, actual) {
+                Some(inferred) => {
+                    // Surface the inferred type so the analyzer can fill the
+                    // binding's symbol (hover and inlay hints) that the purely
+                    // syntactic pass left as `Infer`.
+                    self.contextual_parameters.push(InferredParameter {
+                        name: name.to_string(),
+                        ty: inferred.clone(),
+                    });
+                    inferred
+                }
+                None => {
+                    self.error(
+                        "E0310",
+                        format!(
+                            "cannot infer a type for `{name}`; add an explicit `: type` annotation"
+                        ),
+                        Some(name),
+                    );
+                    value_type_to_type(actual).unwrap_or(Type::Unknown)
+                }
+            }
+        } else {
+            match ty {
+                Type::Named(alias) => self.type_aliases.get(alias).cloned().unwrap_or(ty.clone()),
+                _ => ty.clone(),
+            }
         }
     }
 
@@ -2885,7 +2944,7 @@ impl TypeChecker {
             self.error(
                 "E0308",
                 format!(
-                    "{context} must have type `bool`, found `{}`",
+                    "{context} must have type `boolean`, found `{}`",
                     actual.display()
                 ),
                 expression_subject_name(context),
@@ -3767,6 +3826,36 @@ fn field_value_type(field: &crate::ast::Field) -> Type {
         Type::Optional(Box::new(field.ty.clone()))
     } else {
         field.ty.clone()
+    }
+}
+
+/// Resolve the inferred type of a `const`/`let` initializer written without an
+/// annotation. Integer literals default to `i32`, widening to `i64` when the
+/// value falls outside the `i32` range; float literals default to `f64`. Every
+/// other value uses its natural type (`string`, `boolean`, object, array, or a
+/// known type). Returns `None` when the type cannot be inferred — e.g. an empty
+/// array or an ambiguous union — so the caller can require an explicit
+/// annotation.
+fn infer_binding_type(value: &Expr, actual: &ValueType) -> Option<Type> {
+    if matches!(actual, ValueType::IntegerLiteral) {
+        if let Some(literal) = const_int_value(value) {
+            if literal < i64::from(i32::MIN) || literal > i64::from(i32::MAX) {
+                return Some(Type::I64);
+            }
+        }
+    }
+    value_type_to_type(actual)
+}
+
+/// Extract a compile-time integer value from a literal or negated literal.
+fn const_int_value(expr: &Expr) -> Option<i64> {
+    match expr {
+        Expr::IntLit(value) => Some(*value),
+        Expr::Neg(inner) => match inner.as_ref() {
+            Expr::IntLit(value) => Some(-value),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -4748,7 +4837,7 @@ fn type_from_narrowed_variants(variants: Vec<Type>) -> Option<Type> {
 fn type_matches_typeof_name(ty: &Type, type_name: &str) -> bool {
     match transparent_type(ty) {
         Type::Str => type_name == "string",
-        Type::Bool => type_name == "bool",
+        Type::Bool => type_name == "boolean",
         Type::I32 => type_name == "i32",
         Type::I64 => type_name == "i64",
         Type::I128 => type_name == "i128",

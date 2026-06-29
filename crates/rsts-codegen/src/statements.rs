@@ -37,16 +37,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.store_var(name, alloca, resolved);
                     return Ok(());
                 };
-                let effective_ty = match value {
-                    Expr::ArrowFn {
-                        params, ret_type, ..
-                    } if matches!(ty, Type::Infer) => Type::Function {
-                        params: params.iter().map(|p| p.ty.clone()).collect(),
-                        ret: Box::new(ret_type.clone()),
-                    },
-                    _ => ty.clone(),
-                };
-                let ty = self.resolve_type(&effective_ty);
+                let ty = self.resolve_binding_type(ty, Some(value))?;
                 if let Type::Union(variants) = transparent_codegen_type(&ty).clone() {
                     let union_ty = self.union_llvm_type(&variants);
                     let alloca = self.builder.build_alloca(union_ty, name).unwrap();

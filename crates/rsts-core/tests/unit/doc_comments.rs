@@ -71,7 +71,7 @@ fn extracts_multiline_param_descriptions() {
  *   before processing
  * @returns true if successful
  */
-const process = (user: string, validate: bool): bool => true;
+const process = (user: string, validate: boolean): boolean => true;
 "#;
     let docs = extract_doc_comments(source);
     assert_eq!(docs.len(), 1);

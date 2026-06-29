@@ -662,7 +662,7 @@ Exige que `match` cubra todos os casos possíveis quando o valor for:
 - enum fechado;
 - union fechada;
 - literal union;
-- bool.
+- boolean.
 
 Exemplo:
 
