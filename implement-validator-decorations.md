@@ -1,8 +1,14 @@
 # Especificação e Plano de Implantação: Validator Decorations na rsts
 
-> Estado: a primeira etapa implementa sintaxe, AST, validação semântica inicial,
-> diagnósticos e formatação. Codegen, runtime, integrações externas e recursos
-> avançados de LSP continuam pendentes.
+> Estado: estão implementados a sintaxe, a AST, a validação semântica
+> (alvo, argumentos, contradições e redundância), os diagnósticos, a formatação,
+> o suporte de LSP (completion, hover e diagnostics) e a emissão de checks de
+> validação em runtime para parâmetros nomeados, object literals tipados e object
+> updates, com abort via `rsts_panic_validation` (mensagem em stderr e saída ≠ 0).
+> Continuam pendentes: a função de validação gerada por struct
+> (`rsts_validate_<Struct>`) e suas chamadas, o tipo de erro estruturado, o
+> narrowing por fatos semânticos e as integrações externas (HTTP, `.env`, OpenAPI)
+> e quick fixes do LSP.
 
 ## 1. Visão Geral e Filosofia de Design
 
@@ -87,6 +93,9 @@ const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 - [X] Implementar `@multipleOf(n)`, mapeando para `srem`/`frem` no LLVM IR
       quando aplicável.
 - [X] Implementar `@powerOfTwo()`.
+- [X] Implementar `@port()`, validando que o número é uma porta TCP/UDP válida
+      (1 a 65535), estaticamente para literais e em runtime para valores
+      dinâmicos.
 
 ### Strings
 
@@ -126,7 +135,9 @@ const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 - [X] Implementar `@notNull()`.
 - [X] Implementar `@required()` para fronteiras externas, como JSON body e
       `.env`, onde campo ausente é diferente de campo presente com `null`.
-- [ ] Evitar `@optional()` para não duplicar a semântica nativa de `?`.
+- [X] Implementar `@optional()` para alinhar com o Zod: marca um valor `T?` como
+      explicitamente opcional (complemento de `@required`). Exige um alvo
+      nullable (`T?`) e é permissivo em runtime (nunca aborta).
 
 ### Localizados para o Mercado Nacional
 
@@ -185,6 +196,9 @@ ArgumentList       ::= Expression ("," Expression)*
 - [X] Emitir checks runtime internos para validators diretos de string e
       formatos comuns em parâmetros nomeados, object literals tipados e object
       updates.
+- [X] Emitir checks runtime internos para validators de tamanho de arrays e
+      presença opcional em parâmetros nomeados, object literals tipados e object
+      updates.
 - [ ] Gerar uma função estática oculta de validação para cada estrutura com
       decorators.
 - [ ] Definir a convenção de nome para funções geradas, por exemplo
@@ -194,8 +208,9 @@ ArgumentList       ::= Expression ("," Expression)*
 - [ ] Inserir chamadas de validação em parâmetros decorados.
 - [ ] Inserir chamadas de validação em fronteiras externas, como HTTP e `.env`.
 - [ ] Definir um tipo estruturado de erro de validação no runtime.
-- [ ] Implementar panic/abort de validação para contextos internos em que dado
-      inválido deve interromper o programa.
+- [X] Implementar panic/abort de validação para contextos internos em que dado
+      inválido deve interromper o programa, via runtime `rsts_panic_validation`
+      (mensagem em stderr e saída com status diferente de zero).
 - [ ] Implementar retorno estruturado de erro para contextos HTTP.
 
 ```llvm
@@ -269,6 +284,6 @@ validation_success:
 - [ ] Implementar codegen/runtime para erro estruturado.
 - [X] Implementar codegen/runtime inicial para validators numéricos internos.
 - [X] Implementar diagnostics, hover e completion no LSP.
-- [ ] Implementar exemplo executável em `../hello-rsts`.
+- [X] Implementar exemplo executável em `../hello-rsts`.
 - [X] Atualizar o `README.md` principal quando a superfície da linguagem estiver
       disponível.

@@ -55,6 +55,24 @@
 
 - A versão de referência do Rust para o projeto é `v1.96.0`.
 
+## Runtime e código gerado
+
+- Mensagens de erro, falha de validação e abort do programa gerado devem ser
+  escritas em **stderr** e encerrar o processo com status diferente de zero.
+  Reserve o stdout exclusivamente para a saída normal do programa (`console.log`).
+  Todo abort de runtime deve passar por um helper de runtime: checagens de
+  segurança inseridas pelo compilador (overflow, divisão por zero, range de
+  narrowing, unwrap de `null`, expoente negativo) usam `rsts_panic`; falhas de
+  validator decorations usam `rsts_panic_validation`. Não emita erro de runtime
+  via `puts`/`printf` (stdout).
+- O compilador linka a staticlib canônica `target/<profile>/librsts_runtime.a`.
+  Após alterar `crates/rsts-runtime`, regenere-a antes de compilar/rodar binários
+  gerados: use um build com `--workspace` (por exemplo `cargo build --workspace`
+  ou `cargo test --workspace`) ou `cargo build -p rsts-runtime`. Um `cargo build`
+  simples na raiz **não** atualiza essa staticlib, pois compila apenas o pacote
+  `rsts` e suas dependências como `rlib`. O fluxo de instalação `scripts/rsts` já
+  regenera e instala a staticlib explicitamente.
+
 ## Qualidade
 
 - Adicione ou atualize testes para toda mudança comportamental.

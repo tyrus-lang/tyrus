@@ -1299,9 +1299,12 @@ interface SearchRules {
 | `@notNull(string?)` | optional | `value must not be null` |
 | `@required(string?)` | any | `value is required` |
 
-Array validators currently participate in semantic validation and compile-time
-literal validation. Runtime code generation for collection validators is still
-being implemented.
+Array length validators (`@minItems`, `@maxItems`, `@lengthItems`, and
+`@notEmptyItems`) run both in compile-time literal validation and in runtime
+checks for dynamic values. Optional presence validators (`@notNull` and
+`@required`) also emit runtime checks when the stored value is optional.
+Runtime checks for `@unique`, `@in`, and `@notIn` are still being implemented
+because they require type-specific item comparison.
 
 #### HTTP boundary marker
 

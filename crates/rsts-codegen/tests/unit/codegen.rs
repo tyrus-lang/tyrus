@@ -621,6 +621,31 @@ fn emits_lazy_logical_and_nullish_expressions() {
 }
 
 #[test]
+fn runtime_safety_aborts_route_through_runtime_panic() {
+    // Compiler-inserted safety checks (here: integer division by zero) must
+    // abort via the runtime panic helper (stderr + exit), never printing the
+    // error to stdout via `puts`.
+    let source = r#"
+        const getZero = (): i32 => 0;
+        const main = (): void => {
+            console.log(10 / getZero());
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-runtime-panic-{}", std::process::id()));
+    compile(&program, "runtime_panic", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @rsts_panic"),
+        "safety abort should call the runtime panic helper, got:\n{ir}"
+    );
+    assert!(ir.contains("rsts runtime error: integer division by zero"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn guards_optional_unwrap_at_runtime() {
     let source = r#"
         const main = (): void => {
@@ -637,7 +662,9 @@ fn guards_optional_unwrap_at_runtime() {
 
     assert!(ir.contains("unwrap.failure:"));
     assert!(ir.contains("unwrap.present:"));
-    assert!(ir.contains("call void @abort()"));
+    // The failure path aborts through the runtime panic helper (stderr + exit),
+    // not stdout via `puts`/`abort`.
+    assert!(ir.contains("call void @rsts_panic"));
     assert!(ir.contains("rsts runtime error: attempted to unwrap null"));
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -1102,6 +1129,65 @@ fn emits_runtime_validator_check_for_decorated_parameters() {
 }
 
 #[test]
+fn emits_runtime_validator_check_for_port_decorator() {
+    let source = r#"
+        const bind = (@port() p: i32): void => {
+            console.log(p);
+        };
+
+        const main = (): void => {
+            const requested: i32 = 70000;
+            bind(requested);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-validator-port-{}", std::process::id()));
+    compile(&program, "validator_port", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("validator.port"));
+    assert!(ir.contains(
+        "rsts validation error: `@port()` failed for `p`: value must be a valid port number"
+    ));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn validator_failure_routes_through_runtime_panic() {
+    // A failed validator must branch to the dedicated runtime panic helper
+    // (which reports on stderr and aborts), not print to stdout via `puts`.
+    let source = r#"
+        const check = (@min(5) n: i32): void => {
+            console.log(n);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-validator-panic-{}", std::process::id()));
+    compile(&program, "validator_panic", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("validator.failure"),
+        "expected a validator failure block"
+    );
+    assert!(
+        ir.contains("call void @rsts_panic_validation"),
+        "validator failure should call the runtime panic helper, got:\n{ir}"
+    );
+    // The failure path is the panic helper, not the generic `exit` abort.
+    let failure_section = ir.split("validator.failure").nth(1).unwrap_or("");
+    let next_block = failure_section
+        .split("\n\n")
+        .next()
+        .unwrap_or(failure_section);
+    assert!(
+        !next_block.contains("@puts"),
+        "validator failure must not print via puts (stdout)"
+    );
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
 fn emits_runtime_validator_check_for_string_decorators() {
     let source = r#"
         interface SignupInput {
@@ -1140,6 +1226,77 @@ fn emits_runtime_validator_check_for_string_decorators() {
     ));
     assert!(ir.contains(
         "rsts validation error: `@email()` failed for `email`: value must be a valid e-mail address"
+    ));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_runtime_validator_check_for_array_decorators() {
+    let source = r#"
+        interface BatchInput {
+            @minItems(2)
+            tags: string[];
+
+            @notEmptyItems()
+            ids: i32[];
+        }
+
+        const main = (): void => {
+            const tags: string[] = ["rust", "typescript"];
+            const ids: i32[] = [1];
+            const input: BatchInput = {
+                tags: tags,
+                ids: ids,
+            };
+            console.log(input.tags.length);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-validator-array-{}", std::process::id()));
+    compile(&program, "validator_array", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("validator.array_len"));
+    assert!(ir.contains(
+        "rsts validation error: `@minItems(2)` failed for `tags`: array must contain at least 2 items"
+    ));
+    assert!(ir.contains(
+        "rsts validation error: `@notEmptyItems()` failed for `ids`: array must not be empty"
+    ));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_runtime_validator_check_for_optional_presence_decorators() {
+    let source = r#"
+        interface SessionInput {
+            @notNull()
+            token: string?;
+        }
+
+        const main = (): void => {
+            const token: string? = "abc";
+            const input: SessionInput = {
+                token: token,
+            };
+            console.log(input.token);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-validator-presence-{}", std::process::id()));
+    compile(
+        &program,
+        "validator_presence",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("validator.required"));
+    assert!(ir.contains(
+        "rsts validation error: `@notNull()` failed for `token`: value must not be null"
     ));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }

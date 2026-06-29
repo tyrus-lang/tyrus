@@ -16,6 +16,23 @@ fn codegen_const_int(expr: &Expr) -> Option<i64> {
 }
 
 impl<'ctx> Codegen<'ctx> {
+    /// Emit a call to the runtime panic helper (`rsts_panic`), which reports the
+    /// message on stderr and aborts. Error output must never go to stdout, which
+    /// is reserved for the program's normal output. The current block is left
+    /// terminated by `unreachable`; callers reposition the builder afterwards.
+    pub(super) fn emit_runtime_panic(&self, message: &str) {
+        let msg_ptr = self
+            .builder
+            .build_global_string_ptr(message, "panic.message")
+            .unwrap();
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let panic_fn = self.declare_libc_fn("rsts_panic", &[ptr_type.into()], None);
+        self.builder
+            .build_call(panic_fn, &[msg_ptr.as_pointer_value().into()], "")
+            .unwrap();
+        self.builder.build_unreachable().unwrap();
+    }
+
     /// Emit a runtime check that the divisor is not zero, then abort on failure.
     pub(super) fn emit_zero_check(&self, divisor: IntValue<'ctx>, message: &str) {
         let function = self
@@ -38,23 +55,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(is_zero, zero_block, ok_block)
             .unwrap();
         self.builder.position_at_end(zero_block);
-        let msg_ptr = self
-            .builder
-            .build_global_string_ptr(message, "div_zero_msg")
-            .unwrap();
-        let puts = self.declare_puts();
-        self.builder
-            .build_call(puts, &[msg_ptr.as_pointer_value().into()], "")
-            .unwrap();
-        let exit = self.declare_libc_fn("exit", &[self.context.i32_type().into()], None);
-        self.builder
-            .build_call(
-                exit,
-                &[self.context.i32_type().const_int(1, false).into()],
-                "",
-            )
-            .unwrap();
-        self.builder.build_unreachable().unwrap();
+        self.emit_runtime_panic(message);
         self.builder.position_at_end(ok_block);
     }
 
@@ -124,23 +125,7 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(overflow_block);
         let message = format!("rsts runtime error: integer overflow in `{op_name}`");
-        let msg_ptr = self
-            .builder
-            .build_global_string_ptr(&message, "overflow_msg")
-            .unwrap();
-        let puts = self.declare_puts();
-        self.builder
-            .build_call(puts, &[msg_ptr.as_pointer_value().into()], "")
-            .unwrap();
-        let exit = self.declare_libc_fn("exit", &[self.context.i32_type().into()], None);
-        self.builder
-            .build_call(
-                exit,
-                &[self.context.i32_type().const_int(1, false).into()],
-                "",
-            )
-            .unwrap();
-        self.builder.build_unreachable().unwrap();
+        self.emit_runtime_panic(&message);
         self.builder.position_at_end(ok_block);
     }
 
@@ -193,23 +178,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(error_block);
         let message =
             format!("rsts runtime error: value out of range for {target_bits}-bit integer");
-        let msg_ptr = self
-            .builder
-            .build_global_string_ptr(&message, "range_msg")
-            .unwrap();
-        let puts = self.declare_puts();
-        self.builder
-            .build_call(puts, &[msg_ptr.as_pointer_value().into()], "")
-            .unwrap();
-        let exit = self.declare_libc_fn("exit", &[self.context.i32_type().into()], None);
-        self.builder
-            .build_call(
-                exit,
-                &[self.context.i32_type().const_int(1, false).into()],
-                "",
-            )
-            .unwrap();
-        self.builder.build_unreachable().unwrap();
+        self.emit_runtime_panic(&message);
         self.builder.position_at_end(ok_block);
     }
 
@@ -496,20 +465,7 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
 
                 self.builder.position_at_end(failure);
-                let message = self
-                    .builder
-                    .build_global_string_ptr(
-                        "rsts runtime error: attempted to unwrap null",
-                        "unwrap.message",
-                    )
-                    .unwrap();
-                let puts = self.declare_puts();
-                self.builder
-                    .build_call(puts, &[message.as_pointer_value().into()], "")
-                    .unwrap();
-                let abort = self.declare_libc_fn("abort", &[], None);
-                self.builder.build_call(abort, &[], "").unwrap();
-                self.builder.build_unreachable().unwrap();
+                self.emit_runtime_panic("rsts runtime error: attempted to unwrap null");
 
                 self.builder.position_at_end(present);
                 self.builder
@@ -2671,23 +2627,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
 
         self.builder.position_at_end(invalid);
-        let message = self
-            .builder
-            .build_global_string_ptr("error: integer exponent must be non-negative", "pow_error")
-            .unwrap();
-        let puts = self.declare_puts();
-        self.builder
-            .build_call(puts, &[message.as_pointer_value().into()], "")
-            .unwrap();
-        let exit = self.declare_libc_fn("exit", &[self.context.i32_type().into()], None);
-        self.builder
-            .build_call(
-                exit,
-                &[self.context.i32_type().const_int(1, false).into()],
-                "",
-            )
-            .unwrap();
-        self.builder.build_unreachable().unwrap();
+        self.emit_runtime_panic("error: integer exponent must be non-negative");
 
         self.builder.position_at_end(init);
         let result_slot = self.builder.build_alloca(int_type, "result").unwrap();

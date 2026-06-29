@@ -195,8 +195,8 @@ pub fn default_config_json() -> String {
 /// default. Used by `rsts fmt --init`. Invalid keys/values are reported as an
 /// error rather than silently dropped.
 pub fn merge_config_json(existing: &str) -> Result<String, String> {
-    let merged: Config =
-        serde_json::from_str(existing).map_err(|error| format!("invalid rsts-fmt.json: {error}"))?;
+    let merged: Config = serde_json::from_str(existing)
+        .map_err(|error| format!("invalid rsts-fmt.json: {error}"))?;
     Ok(to_pretty_json(&merged))
 }
 

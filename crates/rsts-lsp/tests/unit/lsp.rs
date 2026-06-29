@@ -62,7 +62,9 @@ fn inferred_type_hints_only_for_omitted_annotations() {
     }));
     // Each hint is anchored just after the binding name.
     let count_offset = source.find("count").unwrap() + "count".len();
-    assert!(hints.iter().any(|(offset, ty)| *offset == count_offset && ty == "i32"));
+    assert!(hints
+        .iter()
+        .any(|(offset, ty)| *offset == count_offset && ty == "i32"));
 }
 
 #[test]

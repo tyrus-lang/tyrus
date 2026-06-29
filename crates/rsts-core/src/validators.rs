@@ -277,6 +277,12 @@ const VALIDATORS: &[ValidatorSpec] = &[
         optional_args: STRING,
     },
     ValidatorSpec {
+        name: "optional",
+        target: ValidatorTarget::Optional,
+        required_args: &[],
+        optional_args: &[],
+    },
+    ValidatorSpec {
         name: "port",
         target: ValidatorTarget::Numeric,
         required_args: &[],
@@ -393,79 +399,80 @@ pub fn validate_literal_value(decorator: &ValidatorDecorator, value: &Expr) -> O
     let valid = match decorator.name.as_str() {
         "equal" => primitive_arg_expr(&decorator.args, 0)
             .zip(primitive_value(value))
-            .is_some_and(|(expected, actual)| expected == actual),
+            .map(|(expected, actual)| expected == actual),
         "notEqual" => primitive_arg_expr(&decorator.args, 0)
             .zip(primitive_value(value))
-            .is_some_and(|(expected, actual)| expected != actual),
+            .map(|(expected, actual)| expected != actual),
         "in" => literal_array_arg(&decorator.args, 0)
             .zip(primitive_value(value))
-            .is_some_and(|(values, actual)| values.iter().any(|expected| expected == &actual)),
+            .map(|(values, actual)| values.iter().any(|expected| expected == &actual)),
         "notIn" => literal_array_arg(&decorator.args, 0)
             .zip(primitive_value(value))
-            .is_some_and(|(values, actual)| values.iter().all(|expected| expected != &actual)),
+            .map(|(values, actual)| values.iter().all(|expected| expected != &actual)),
         "min" => numeric_value(value)
             .zip(numeric_arg_value(&decorator.args, 0))
-            .is_some_and(|(actual, min)| actual >= min),
+            .map(|(actual, min)| actual >= min),
         "max" => numeric_value(value)
             .zip(numeric_arg_value(&decorator.args, 0))
-            .is_some_and(|(actual, max)| actual <= max),
+            .map(|(actual, max)| actual <= max),
         "range" => numeric_value(value)
             .zip(numeric_arg_value(&decorator.args, 0))
             .zip(numeric_arg_value(&decorator.args, 1))
-            .is_some_and(|((actual, min), max)| actual >= min && actual <= max),
-        "positive" => numeric_value(value).is_some_and(|actual| actual > 0.0),
-        "negative" => numeric_value(value).is_some_and(|actual| actual < 0.0),
-        "nonNegative" => numeric_value(value).is_some_and(|actual| actual >= 0.0),
-        "nonPositive" => numeric_value(value).is_some_and(|actual| actual <= 0.0),
-        "integer" | "safeInteger" => integer_value(value).is_some(),
+            .map(|((actual, min), max)| actual >= min && actual <= max),
+        "positive" => numeric_value(value).map(|actual| actual > 0.0),
+        "negative" => numeric_value(value).map(|actual| actual < 0.0),
+        "nonNegative" => numeric_value(value).map(|actual| actual >= 0.0),
+        "nonPositive" => numeric_value(value).map(|actual| actual <= 0.0),
+        "integer" | "safeInteger" => numeric_value(value).map(|_| integer_value(value).is_some()),
         "multipleOf" => numeric_value(value)
             .zip(numeric_arg_value(&decorator.args, 0))
-            .is_some_and(|(actual, n)| n != 0.0 && (actual % n).abs() <= f64::EPSILON),
+            .map(|(actual, n)| n != 0.0 && (actual % n).abs() <= f64::EPSILON),
         "powerOfTwo" => {
-            integer_value(value).is_some_and(|actual| actual > 0 && (actual & (actual - 1)) == 0)
+            integer_value(value).map(|actual| actual > 0 && (actual & (actual - 1)) == 0)
         }
+        "port" => integer_value(value).map(|actual| (1..=65_535).contains(&actual)),
         "minLength" => string_len(value)
             .zip(integer_arg_value(&decorator.args, 0))
-            .is_some_and(|(actual, min)| actual >= min),
+            .map(|(actual, min)| actual >= min),
         "maxLength" => string_len(value)
             .zip(integer_arg_value(&decorator.args, 0))
-            .is_some_and(|(actual, max)| actual <= max),
+            .map(|(actual, max)| actual <= max),
         "length" => string_len(value)
             .zip(integer_arg_value(&decorator.args, 0))
-            .is_some_and(|(actual, exact)| actual == exact),
-        "notEmpty" => string_value(value).is_some_and(|actual| !actual.is_empty()),
-        "notBlank" => string_value(value).is_some_and(|actual| !actual.trim().is_empty()),
-        "isTrimmed" => string_value(value).is_some_and(|actual| actual.trim() == actual),
-        "isLowercase" => string_value(value).is_some_and(|actual| actual.to_lowercase() == actual),
-        "isUppercase" => string_value(value).is_some_and(|actual| actual.to_uppercase() == actual),
+            .map(|(actual, exact)| actual == exact),
+        "notEmpty" => string_value(value).map(|actual| !actual.is_empty()),
+        "notBlank" => string_value(value).map(|actual| !actual.trim().is_empty()),
+        "isTrimmed" => string_value(value).map(|actual| actual.trim() == actual),
+        "isLowercase" => string_value(value).map(|actual| actual.to_lowercase() == actual),
+        "isUppercase" => string_value(value).map(|actual| actual.to_uppercase() == actual),
         "startsWith" => string_value(value)
             .zip(string_arg_value(&decorator.args, 0))
-            .is_some_and(|(actual, prefix)| actual.starts_with(prefix)),
+            .map(|(actual, prefix)| actual.starts_with(prefix)),
         "endsWith" => string_value(value)
             .zip(string_arg_value(&decorator.args, 0))
-            .is_some_and(|(actual, suffix)| actual.ends_with(suffix)),
+            .map(|(actual, suffix)| actual.ends_with(suffix)),
         "includes" => string_value(value)
             .zip(string_arg_value(&decorator.args, 0))
-            .is_some_and(|(actual, needle)| actual.contains(needle)),
+            .map(|(actual, needle)| actual.contains(needle)),
         "minItems" => array_len(value)
             .zip(integer_arg_value(&decorator.args, 0))
-            .is_some_and(|(actual, min)| actual >= min),
+            .map(|(actual, min)| actual >= min),
         "maxItems" => array_len(value)
             .zip(integer_arg_value(&decorator.args, 0))
-            .is_some_and(|(actual, max)| actual <= max),
+            .map(|(actual, max)| actual <= max),
         "lengthItems" => array_len(value)
             .zip(integer_arg_value(&decorator.args, 0))
-            .is_some_and(|(actual, exact)| actual == exact),
-        "notEmptyItems" => array_len(value).is_some_and(|actual| actual > 0),
-        "unique" => literal_array_value(value).is_some_and(|values| {
+            .map(|(actual, exact)| actual == exact),
+        "notEmptyItems" => array_len(value).map(|actual| actual > 0),
+        "unique" => literal_array_value(value).map(|values| {
             values
                 .iter()
                 .enumerate()
                 .all(|(index, value)| !values[..index].iter().any(|previous| previous == value))
         }),
-        "notNull" | "required" => !matches!(value, Expr::Null),
+        "notNull" | "required" => matches!(value, Expr::Null).then_some(false),
         _ => return None,
-    };
+    }?;
 
     (!valid).then(|| validator_message(decorator).unwrap_or_else(|| "value is invalid".to_string()))
 }
@@ -600,6 +607,7 @@ fn validator_description(name: &str) -> &'static str {
         "notEqual" => "Requires a value to be different from the given primitive literal.",
         "notIn" => "Requires a value not to be included in a literal array.",
         "notNull" => "Requires an optional value to be non-null.",
+        "optional" => "Marks a nullable `T?` value as explicitly optional; absence is allowed at external boundaries (counterpart of `@required`).",
         "port" => "Requires a numeric value to be a valid TCP/UDP port.",
         "positive" => "Requires a numeric value to be greater than zero.",
         "powerOfTwo" => "Requires a numeric value to be a power of two.",
@@ -652,6 +660,7 @@ fn validator_default_message_text(name: &str) -> &'static str {
         "notEqual" => "value must be different from the disallowed value",
         "notIn" => "value must not be one of the disallowed values",
         "notNull" => "value must not be null",
+        "optional" => "value is optional",
         "port" => "value must be a valid port number",
         "positive" => "value must be positive",
         "powerOfTwo" => "value must be a power of two",

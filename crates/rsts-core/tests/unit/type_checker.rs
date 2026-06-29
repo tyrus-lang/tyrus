@@ -118,6 +118,39 @@ fn validates_validator_decorators() {
 }
 
 #[test]
+fn validates_optional_validator() {
+    // `@optional` is valid on a nullable `T?` target and never aborts.
+    assert_eq!(
+        diagnostics("interface Session { @optional() token: string?; }"),
+        Vec::<CheckDiagnostic>::new()
+    );
+    // It is rejected on a non-nullable target, like `@notNull`.
+    assert_error(
+        "interface Bad { @optional() name: string; }",
+        "invalid-validator-target",
+    );
+}
+
+#[test]
+fn validates_port_validator() {
+    // A port literal outside 1..=65535 fails statically.
+    assert_error(
+        "interface Env { @port() PORT: i32; } const e: Env = { PORT: 70000 };",
+        "validator-failed",
+    );
+    // A valid port literal passes.
+    assert_eq!(
+        diagnostics("interface Env { @port() PORT: i32; } const e: Env = { PORT: 8080 };"),
+        Vec::<CheckDiagnostic>::new()
+    );
+    // `@port` requires a numeric target.
+    assert_error(
+        "interface Env { @port() PORT: string; }",
+        "invalid-validator-target",
+    );
+}
+
+#[test]
 fn validates_validator_redundancy_and_contradictions() {
     assert_warning(
         "interface UserInput { @email() @email(\"invalid e-mail\") email: string; }",
@@ -199,6 +232,31 @@ fn validates_decorated_object_literal_values_when_literal() {
                 && diagnostic.message.contains("@min(5")
                 && diagnostic.message.contains("limit must be at least 5")),
         "expected custom validator message, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn skips_static_validator_diagnostics_for_dynamic_values() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            interface ProductFilter {
+                @min(5)
+                limit: i32;
+
+                @minItems(2)
+                tags: string[];
+            }
+
+            const limit: i32 = 3;
+            const tags: string[] = ["a"];
+            const filter: ProductFilter = {
+                limit: limit,
+                tags: tags,
+            };
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
     );
 }
 

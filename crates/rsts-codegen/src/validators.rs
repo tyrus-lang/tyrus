@@ -18,6 +18,8 @@ impl<'ctx> Codegen<'ctx> {
         for decorator in decorators {
             self.emit_numeric_validator_check(value, &resolved, decorator, target)?;
             self.emit_string_validator_check(value, &resolved, decorator, target)?;
+            self.emit_array_validator_check(value, &resolved, decorator, target)?;
+            self.emit_presence_validator_check(value, &resolved, decorator, target)?;
         }
         Ok(())
     }
@@ -32,11 +34,7 @@ impl<'ctx> Codegen<'ctx> {
         let Some(invalid) = self.numeric_validator_invalid_condition(value, ty, decorator)? else {
             return Ok(());
         };
-        let validator = validator_display(decorator);
-        let detail = validator_message(decorator).unwrap_or_else(|| "value is invalid".to_string());
-        let message =
-            format!("rsts validation error: `{validator}` failed for `{target}`: {detail}");
-        self.emit_validation_failure_if(invalid, &message);
+        self.emit_validator_failure_if(invalid, decorator, target);
         Ok(())
     }
 
@@ -55,12 +53,116 @@ impl<'ctx> Codegen<'ctx> {
         else {
             return Ok(());
         };
-        let validator = validator_display(decorator);
-        let detail = validator_message(decorator).unwrap_or_else(|| "value is invalid".to_string());
-        let message =
-            format!("rsts validation error: `{validator}` failed for `{target}`: {detail}");
-        self.emit_validation_failure_if(invalid, &message);
+        self.emit_validator_failure_if(invalid, decorator, target);
         Ok(())
+    }
+
+    fn emit_array_validator_check(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+        decorator: &ValidatorDecorator,
+        target: &str,
+    ) -> Result<(), String> {
+        let Some(invalid) = self.array_validator_invalid_condition(value, ty, decorator)? else {
+            return Ok(());
+        };
+        self.emit_validator_failure_if(invalid, decorator, target);
+        Ok(())
+    }
+
+    fn emit_presence_validator_check(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+        decorator: &ValidatorDecorator,
+        target: &str,
+    ) -> Result<(), String> {
+        let Some(invalid) = self.presence_validator_invalid_condition(value, ty, decorator) else {
+            return Ok(());
+        };
+        self.emit_validator_failure_if(invalid, decorator, target);
+        Ok(())
+    }
+
+    fn array_validator_invalid_condition(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+        decorator: &ValidatorDecorator,
+    ) -> Result<Option<IntValue<'ctx>>, String> {
+        if !matches!(transparent_codegen_type(ty), Type::Array(_)) || !value.is_struct_value() {
+            return Ok(None);
+        }
+        let array = value.into_struct_value();
+        let length = self
+            .builder
+            .build_extract_value(array, 1, "validator.array_len")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let invalid = match decorator.name.as_str() {
+            "minItems" => self.integer_arg(&decorator.args, 0).map(|min| {
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::SLT,
+                        length,
+                        length.get_type().const_int(min as u64, true),
+                        "validator.min_items",
+                    )
+                    .unwrap()
+            }),
+            "maxItems" => self.integer_arg(&decorator.args, 0).map(|max| {
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::SGT,
+                        length,
+                        length.get_type().const_int(max as u64, true),
+                        "validator.max_items",
+                    )
+                    .unwrap()
+            }),
+            "lengthItems" => self.integer_arg(&decorator.args, 0).map(|expected| {
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::NE,
+                        length,
+                        length.get_type().const_int(expected as u64, true),
+                        "validator.length_items",
+                    )
+                    .unwrap()
+            }),
+            "notEmptyItems" => Some(
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        length,
+                        length.get_type().const_zero(),
+                        "validator.not_empty_items",
+                    )
+                    .unwrap(),
+            ),
+            _ => None,
+        };
+        Ok(invalid)
+    }
+
+    fn presence_validator_invalid_condition(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+        decorator: &ValidatorDecorator,
+    ) -> Option<IntValue<'ctx>> {
+        if !matches!(decorator.name.as_str(), "notNull" | "required")
+            || !matches!(transparent_codegen_type(ty), Type::Optional(_))
+            || !value.is_pointer_value()
+        {
+            return None;
+        }
+        Some(
+            self.builder
+                .build_is_null(value.into_pointer_value(), "validator.required")
+                .unwrap(),
+        )
     }
 
     fn string_validator_invalid_condition(
@@ -407,6 +509,33 @@ impl<'ctx> Codegen<'ctx> {
                 )
             }),
             "integer" | "safeInteger" => Some(self.context.bool_type().const_zero()),
+            "port" => {
+                let min = value.get_type().const_int(1, signed);
+                let max = value.get_type().const_int(65_535, signed);
+                let below = self
+                    .builder
+                    .build_int_compare(
+                        self.int_less_than_predicate(signed),
+                        value,
+                        min,
+                        "validator.port.min",
+                    )
+                    .unwrap();
+                let above = self
+                    .builder
+                    .build_int_compare(
+                        self.int_greater_than_predicate(signed),
+                        value,
+                        max,
+                        "validator.port.max",
+                    )
+                    .unwrap();
+                Some(
+                    self.builder
+                        .build_or(below, above, "validator.port")
+                        .unwrap(),
+                )
+            }
             _ => None,
         };
         Ok(invalid)
@@ -585,20 +714,30 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_global_string_ptr(message, "validator.message")
             .unwrap();
-        let puts = self.declare_puts();
+        // Route the failure through the runtime panic helper, which reports the
+        // message on stderr and aborts. Centralizing it here keeps every
+        // validator failure on a single path (the foundation for structured
+        // HTTP and `.env` reporting later).
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let panic_fn = self.declare_libc_fn("rsts_panic_validation", &[ptr_type.into()], None);
         self.builder
-            .build_call(puts, &[message.as_pointer_value().into()], "")
-            .unwrap();
-        let exit = self.declare_libc_fn("exit", &[self.context.i32_type().into()], None);
-        self.builder
-            .build_call(
-                exit,
-                &[self.context.i32_type().const_int(1, false).into()],
-                "",
-            )
+            .build_call(panic_fn, &[message.as_pointer_value().into()], "")
             .unwrap();
         self.builder.build_unreachable().unwrap();
         self.builder.position_at_end(valid);
+    }
+
+    fn emit_validator_failure_if(
+        &self,
+        invalid: IntValue<'ctx>,
+        decorator: &ValidatorDecorator,
+        target: &str,
+    ) {
+        let validator = validator_display(decorator);
+        let detail = validator_message(decorator).unwrap_or_else(|| "value is invalid".to_string());
+        let message =
+            format!("rsts validation error: `{validator}` failed for `{target}`: {detail}");
+        self.emit_validation_failure_if(invalid, &message);
     }
 
     fn emit_string_length(&self, value: PointerValue<'ctx>) -> IntValue<'ctx> {

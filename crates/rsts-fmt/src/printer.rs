@@ -907,7 +907,11 @@ impl Printer {
                 ty,
                 value: Some(value),
             } => {
-                let kw = if *mutable { "let ".len() } else { "const ".len() };
+                let kw = if *mutable {
+                    "let ".len()
+                } else {
+                    "const ".len()
+                };
                 let ann = if matches!(ty, Type::Infer) {
                     0
                 } else {
@@ -2182,7 +2186,8 @@ mod tests {
     fn blank_lines_around_interface_type_and_enum() {
         // `blank_lines_around_blocks` (default on) must surround interface,
         // object-form `type`, and enum declarations.
-        let result = fmt("const a:i32=1;type A={a:string;};interface B{b:i32;}enum E{X,Y}const b:i32=2;");
+        let result =
+            fmt("const a:i32=1;type A={a:string;};interface B{b:i32;}enum E{X,Y}const b:i32=2;");
         assert_eq!(
             result,
             "const a: i32 = 1;\n\n\
