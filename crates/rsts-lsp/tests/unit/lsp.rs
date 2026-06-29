@@ -223,6 +223,7 @@ fn validator_hover_renders_signature_and_description() {
     let (_, markdown) = validator_hover_at(source, offset).expect("validator hover");
     assert!(markdown.contains("Validates an e-mail address string."));
     assert!(markdown.contains("@email("));
+    assert!(markdown.contains("Default message: `value must be a valid e-mail address`"));
 }
 
 #[test]

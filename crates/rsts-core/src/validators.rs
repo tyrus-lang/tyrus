@@ -26,6 +26,7 @@ pub struct ValidatorInfo {
     pub name: &'static str,
     pub signature: String,
     pub description: &'static str,
+    pub default_message: &'static str,
     pub insert_text: String,
 }
 
@@ -356,8 +357,19 @@ fn validator_info_for_spec(spec: &'static ValidatorSpec) -> ValidatorInfo {
         name: spec.name,
         signature: signature(spec),
         description: validator_description(spec.name),
+        default_message: validator_default_message_text(spec.name),
         insert_text: validator_insert_text(spec),
     }
+}
+
+pub fn validator_message(decorator: &ValidatorDecorator) -> Option<String> {
+    let spec = find_spec(&decorator.name)?;
+    if validate_args(spec, &decorator.args).is_some() {
+        return None;
+    }
+    custom_message(spec, &decorator.args)
+        .map(str::to_string)
+        .or_else(|| Some(validator_default_message_text(spec.name).to_string()))
 }
 
 pub fn validate_decorator(
@@ -502,6 +514,73 @@ fn validator_description(name: &str) -> &'static str {
         "url" => "Validates a URL string.",
         "uuid" => "Validates a UUID string.",
         _ => "Validates the decorated target.",
+    }
+}
+
+fn validator_default_message_text(name: &str) -> &'static str {
+    match name {
+        "body" => "request body is invalid",
+        "cep" => "value must be a valid Brazilian postal code",
+        "cnpj" => "value must be a valid Brazilian CNPJ",
+        "cpf" => "value must be a valid Brazilian CPF",
+        "e164" => "value must be a valid E.164 phone number",
+        "email" => "value must be a valid e-mail address",
+        "endsWith" => "value must end with the expected suffix",
+        "equal" => "value must be equal to the expected value",
+        "in" => "value must be one of the allowed values",
+        "includes" => "value must include the expected substring",
+        "integer" => "value must be an integer",
+        "ip" => "value must be a valid IP address",
+        "ipv4" => "value must be a valid IPv4 address",
+        "ipv6" => "value must be a valid IPv6 address",
+        "isLowercase" => "value must already be lowercase",
+        "isTrimmed" => "value must already be trimmed",
+        "isUppercase" => "value must already be uppercase",
+        "length" => "value must have exactly the expected length",
+        "lengthItems" => "array must contain exactly the expected number of items",
+        "max" => "value must be less than or equal to the maximum",
+        "maxItems" => "array must contain at most the maximum number of items",
+        "maxLength" => "value must contain at most the maximum number of characters",
+        "min" => "value must be greater than or equal to the minimum",
+        "minItems" => "array must contain at least the minimum number of items",
+        "minLength" => "value must contain at least the minimum number of characters",
+        "multipleOf" => "value must be a multiple of the expected number",
+        "negative" => "value must be negative",
+        "nonNegative" => "value must be non-negative",
+        "nonPositive" => "value must be non-positive",
+        "notBlank" => "value must not be blank",
+        "notEmpty" => "value must not be empty",
+        "notEmptyItems" => "array must not be empty",
+        "notEqual" => "value must be different from the disallowed value",
+        "notIn" => "value must not be one of the disallowed values",
+        "notNull" => "value must not be null",
+        "port" => "value must be a valid port number",
+        "positive" => "value must be positive",
+        "powerOfTwo" => "value must be a power of two",
+        "range" => "value must be inside the allowed range",
+        "regex" => "value must match the expected pattern",
+        "required" => "value is required",
+        "safeInteger" => "value must be a safe integer",
+        "startsWith" => "value must start with the expected prefix",
+        "unique" => "array items must be unique",
+        "url" => "value must be a valid URL",
+        "uuid" => "value must be a valid UUID",
+        _ => "value is invalid",
+    }
+}
+
+fn custom_message<'a>(spec: &ValidatorSpec, args: &'a [Expr]) -> Option<&'a str> {
+    if !spec
+        .optional_args
+        .last()
+        .is_some_and(|kind| *kind == ArgKind::String)
+        || args.len() <= spec.required_args.len()
+    {
+        return None;
+    }
+    match args.last()? {
+        Expr::StrLit(message) => Some(message.as_str()),
+        _ => None,
     }
 }
 
@@ -787,6 +866,47 @@ fn integer_literal(expr: &Expr) -> Option<i64> {
     match expr {
         Expr::IntLit(value) => Some(*value),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validator_message_uses_default_when_custom_message_is_absent() {
+        let decorator = ValidatorDecorator {
+            name: "email".to_string(),
+            args: Vec::new(),
+        };
+        assert_eq!(
+            validator_message(&decorator).as_deref(),
+            Some("value must be a valid e-mail address")
+        );
+    }
+
+    #[test]
+    fn validator_message_prefers_custom_message() {
+        let decorator = ValidatorDecorator {
+            name: "minLength".to_string(),
+            args: vec![
+                Expr::IntLit(3),
+                Expr::StrLit("name must have at least 3 characters".to_string()),
+            ],
+        };
+        assert_eq!(
+            validator_message(&decorator).as_deref(),
+            Some("name must have at least 3 characters")
+        );
+    }
+
+    #[test]
+    fn validator_message_ignores_invalid_validator_arguments() {
+        let decorator = ValidatorDecorator {
+            name: "minLength".to_string(),
+            args: vec![Expr::StrLit("3".to_string())],
+        };
+        assert_eq!(validator_message(&decorator), None);
     }
 }
 

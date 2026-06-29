@@ -246,7 +246,7 @@ validation_success:
 - [X] Implementar diagnostics em tempo real para contradição e redundância.
 - [ ] Implementar quick fixes para adicionar mensagens de erro ausentes quando
       houver política de projeto exigindo mensagens customizadas.
-- [ ] Fornecer mensagens de erro padrão quando o usuário não informar mensagem
+- [X] Fornecer mensagens de erro padrão quando o usuário não informar mensagem
       customizada.
 
 ## 6. MVP Recomendado

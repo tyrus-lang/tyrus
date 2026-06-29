@@ -340,7 +340,10 @@ pub(super) fn validator_hover_at(
 }
 
 fn validator_markdown(info: &ValidatorInfo) -> String {
-    format!("{}\n\n```rsts\n{}\n```", info.description, info.signature)
+    format!(
+        "{}\n\n```rsts\n{}\n```\n\nDefault message: `{}`",
+        info.description, info.signature, info.default_message
+    )
 }
 
 fn declared_type_completion_items(source: &str) -> Vec<CompletionItem> {
