@@ -21,6 +21,14 @@ pub enum ValidatorDiagnosticSeverity {
     Warning,
 }
 
+#[derive(Debug, Clone)]
+pub struct ValidatorInfo {
+    pub name: &'static str,
+    pub signature: String,
+    pub description: &'static str,
+    pub insert_text: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ValidatorTarget {
     Numeric,
@@ -335,6 +343,23 @@ const VALIDATORS: &[ValidatorSpec] = &[
     },
 ];
 
+pub fn validator_infos() -> Vec<ValidatorInfo> {
+    VALIDATORS.iter().map(validator_info_for_spec).collect()
+}
+
+pub fn validator_info(name: &str) -> Option<ValidatorInfo> {
+    find_spec(name).map(validator_info_for_spec)
+}
+
+fn validator_info_for_spec(spec: &'static ValidatorSpec) -> ValidatorInfo {
+    ValidatorInfo {
+        name: spec.name,
+        signature: signature(spec),
+        description: validator_description(spec.name),
+        insert_text: validator_insert_text(spec),
+    }
+}
+
 pub fn validate_decorator(
     decorator: &ValidatorDecorator,
     target_type: &Type,
@@ -426,6 +451,89 @@ pub fn validate_decorator_set(decorators: &[ValidatorDecorator]) -> Vec<Validato
 
 fn find_spec(name: &str) -> Option<&'static ValidatorSpec> {
     VALIDATORS.iter().find(|spec| spec.name == name)
+}
+
+fn validator_description(name: &str) -> &'static str {
+    match name {
+        "body" => "Marks a handler parameter as the HTTP request body.",
+        "cep" => "Validates a Brazilian postal code string.",
+        "cnpj" => "Validates a Brazilian CNPJ string.",
+        "cpf" => "Validates a Brazilian CPF string.",
+        "e164" => "Validates an international E.164 phone number string.",
+        "email" => "Validates an e-mail address string.",
+        "endsWith" => "Requires a string to end with the given suffix.",
+        "equal" => "Requires a value to be equal to the given primitive literal.",
+        "in" => "Requires a value to be included in a literal array.",
+        "includes" => "Requires a string to include the given substring.",
+        "integer" => "Requires a numeric value to be an integer.",
+        "ip" => "Validates an IPv4 or IPv6 address string.",
+        "ipv4" => "Validates an IPv4 address string.",
+        "ipv6" => "Validates an IPv6 address string.",
+        "isLowercase" => "Requires a string to already be lowercase.",
+        "isTrimmed" => "Requires a string to already be trimmed.",
+        "isUppercase" => "Requires a string to already be uppercase.",
+        "length" => "Requires a string to have exactly the given length.",
+        "lengthItems" => "Requires an array to have exactly the given item count.",
+        "max" => "Requires a numeric value to be less than or equal to the limit.",
+        "maxItems" => "Requires an array to contain at most the given item count.",
+        "maxLength" => "Requires a string to contain at most the given character count.",
+        "min" => "Requires a numeric value to be greater than or equal to the limit.",
+        "minItems" => "Requires an array to contain at least the given item count.",
+        "minLength" => "Requires a string to contain at least the given character count.",
+        "multipleOf" => "Requires a numeric value to be a multiple of the given number.",
+        "negative" => "Requires a numeric value to be less than zero.",
+        "nonNegative" => "Requires a numeric value to be greater than or equal to zero.",
+        "nonPositive" => "Requires a numeric value to be less than or equal to zero.",
+        "notBlank" => "Requires a string to contain non-whitespace text.",
+        "notEmpty" => "Requires a string to contain at least one character.",
+        "notEmptyItems" => "Requires an array to contain at least one item.",
+        "notEqual" => "Requires a value to be different from the given primitive literal.",
+        "notIn" => "Requires a value not to be included in a literal array.",
+        "notNull" => "Requires an optional value to be non-null.",
+        "port" => "Requires a numeric value to be a valid TCP/UDP port.",
+        "positive" => "Requires a numeric value to be greater than zero.",
+        "powerOfTwo" => "Requires a numeric value to be a power of two.",
+        "range" => "Requires a numeric value to be inside the inclusive range.",
+        "regex" => "Requires a string to match the given regular expression.",
+        "required" => "Requires a value to be present at an external boundary.",
+        "safeInteger" => "Requires a numeric value to fit in the safe integer range.",
+        "startsWith" => "Requires a string to start with the given prefix.",
+        "unique" => "Requires an array to contain unique items.",
+        "url" => "Validates a URL string.",
+        "uuid" => "Validates a UUID string.",
+        _ => "Validates the decorated target.",
+    }
+}
+
+fn validator_insert_text(spec: &ValidatorSpec) -> String {
+    let placeholders = validator_placeholders(spec.name);
+    if placeholders.is_empty() {
+        return format!("{}($0)", spec.name);
+    }
+    let args = placeholders
+        .iter()
+        .enumerate()
+        .map(|(index, placeholder)| format!("${{{}:{placeholder}}}", index + 1))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{}({args})", spec.name)
+}
+
+fn validator_placeholders(name: &str) -> &'static [&'static str] {
+    match name {
+        "endsWith" => &["suffix"],
+        "equal" | "notEqual" => &["value"],
+        "in" | "notIn" => &["values"],
+        "includes" => &["value"],
+        "length" | "lengthItems" => &["exact"],
+        "max" | "maxItems" | "maxLength" => &["value"],
+        "min" | "minItems" | "minLength" => &["value"],
+        "multipleOf" => &["n"],
+        "range" => &["min", "max"],
+        "regex" => &["pattern"],
+        "startsWith" => &["prefix"],
+        _ => &[],
+    }
 }
 
 fn target_matches(target: ValidatorTarget, ty: &Type, kind: ValidatorTargetKind) -> bool {

@@ -1084,7 +1084,9 @@ Invalid decorators produce stable diagnostics such as
 `unknown-validator`, `invalid-validator-target`, and
 `invalid-validator-argument`. Repeated or incompatible validators on the same
 target produce `redundant-validator` warnings and `contradictory-validator`
-errors. Runtime validation code generation is planned but not emitted yet.
+errors. The Language Server offers validator autocomplete after `@` and hover
+documentation with each validator signature. Runtime validation code generation
+is planned but not emitted yet.
 
 ### Enums
 

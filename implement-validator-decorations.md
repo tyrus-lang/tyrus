@@ -239,8 +239,8 @@ validation_success:
 
 ### LSP e Editor
 
-- [ ] Implementar autocomplete de validators.
-- [ ] Implementar hover com descrição e assinatura dos validators.
+- [X] Implementar autocomplete de validators.
+- [X] Implementar hover com descrição e assinatura dos validators.
 - [X] Implementar diagnostics em tempo real para alvo inválido, argumento
       inválido e validator desconhecido.
 - [X] Implementar diagnostics em tempo real para contradição e redundância.
@@ -258,7 +258,7 @@ validation_success:
 - [X] Implementar validators de string básicos: `@minLength`, `@maxLength`,
       `@notEmpty`, `@email`, `@regex`.
 - [ ] Implementar codegen/runtime para erro estruturado.
-- [ ] Implementar diagnostics, hover e completion no LSP.
+- [X] Implementar diagnostics, hover e completion no LSP.
 - [ ] Implementar exemplo executável em `../hello-rsts`.
 - [X] Atualizar o `README.md` principal quando a superfície da linguagem estiver
       disponível.

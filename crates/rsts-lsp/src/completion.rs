@@ -5,6 +5,7 @@ use logos::Logos;
 use rsts_core::doc_comments::{
     declaration_doc_anchor, doc_comment_before_decl, extract_doc_comments,
 };
+use rsts_core::validators::{validator_info, validator_infos, ValidatorInfo};
 use rsts_core::{ast::Item, lexer::Token, parser::Parser};
 
 pub(super) fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
@@ -263,6 +264,83 @@ pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
 
     items.extend(declared_type_completion_items(source));
     items
+}
+
+pub(super) fn validator_completion_items(
+    source: &str,
+    offset: usize,
+) -> Option<Vec<CompletionItem>> {
+    validator_completion_prefix(source, offset)?;
+    Some(
+        validator_infos()
+            .into_iter()
+            .map(validator_completion_item)
+            .collect(),
+    )
+}
+
+fn validator_completion_prefix(source: &str, offset: usize) -> Option<&str> {
+    let prefix = source.get(..offset)?;
+    let at = prefix.rfind('@')?;
+    let after_at = &prefix[at + 1..];
+    if !after_at
+        .chars()
+        .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        return None;
+    }
+    let before_at = prefix[..at].chars().next_back();
+    if before_at.is_some_and(|character| {
+        character.is_ascii_alphanumeric() || character == '_' || character == ')'
+    }) {
+        return None;
+    }
+    Some(after_at)
+}
+
+fn validator_completion_item(info: ValidatorInfo) -> CompletionItem {
+    CompletionItem {
+        label: info.name.to_string(),
+        kind: Some(CompletionItemKind::FUNCTION),
+        detail: Some(info.signature.clone()),
+        documentation: Some(Documentation::MarkupContent(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: validator_markdown(&info),
+        })),
+        insert_text: Some(info.insert_text),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_validator_{}", info.name)),
+        ..CompletionItem::default()
+    }
+}
+
+pub(super) fn validator_hover_at(
+    source: &str,
+    offset: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
+    let tokens: Vec<(Token, std::ops::Range<usize>)> = Token::lexer(source)
+        .spanned()
+        .filter_map(|(result, range)| result.ok().map(|token| (token, range)))
+        .collect();
+    for (index, (token, range)) in tokens.iter().enumerate() {
+        if !matches!(token, Token::AtSign) {
+            continue;
+        }
+        let Some((Token::Ident(name), name_range)) = tokens.get(index + 1) else {
+            continue;
+        };
+        let full_range = range.start..name_range.end;
+        if !full_range.contains(&offset) && offset != full_range.end {
+            continue;
+        }
+        let info = validator_info(name)?;
+        return Some((full_range, validator_markdown(&info)));
+    }
+    None
+}
+
+fn validator_markdown(info: &ValidatorInfo) -> String {
+    format!("{}\n\n```rsts\n{}\n```", info.description, info.signature)
 }
 
 fn declared_type_completion_items(source: &str) -> Vec<CompletionItem> {
@@ -617,13 +695,23 @@ pub(super) fn object_literal_context(
     let open = *open_braces.last()?;
 
     // The value of a typed binding looks like `: Name = {`.
-    if !matches!(open.checked_sub(1).and_then(|i| tokens.get(i)).map(|t| &t.0), Some(Token::Eq)) {
+    if !matches!(
+        open.checked_sub(1)
+            .and_then(|i| tokens.get(i))
+            .map(|t| &t.0),
+        Some(Token::Eq)
+    ) {
         return None;
     }
     let Some((Token::Ident(name), _)) = open.checked_sub(2).and_then(|i| tokens.get(i)) else {
         return None;
     };
-    if !matches!(open.checked_sub(3).and_then(|i| tokens.get(i)).map(|t| &t.0), Some(Token::Colon)) {
+    if !matches!(
+        open.checked_sub(3)
+            .and_then(|i| tokens.get(i))
+            .map(|t| &t.0),
+        Some(Token::Colon)
+    ) {
         return None;
     }
 

@@ -22,7 +22,10 @@ fn auto_import_skips_already_imported_even_when_file_is_broken() {
     let source = "import { Account } from \"./interfaces/examples\";\n\nconst a: Account = {\n    Account\n};\n";
     assert!(imported_names(source).contains("Account"));
     let edit = auto_import_edit(source, "./interfaces/examples", "Account");
-    assert!(edit.is_none(), "should not re-import an already-imported name");
+    assert!(
+        edit.is_none(),
+        "should not re-import an already-imported name"
+    );
 }
 
 #[test]
@@ -31,7 +34,9 @@ fn auto_import_merges_into_existing_statement() {
     let edit = auto_import_edit(source, "./interfaces/examples", "Role")
         .expect("a new name from the same module produces an edit");
     // The single merged statement holds both names — not a second import line.
-    assert!(edit.new_text.contains("import { Account, Role } from \"./interfaces/examples\";"));
+    assert!(edit
+        .new_text
+        .contains("import { Account, Role } from \"./interfaces/examples\";"));
     assert_eq!(edit.new_text.matches("import {").count(), 1);
 }
 
@@ -48,12 +53,7 @@ fn interface_hover_renders_fields_and_link() {
         Some(rsts_core::ast::Type::Object(fields)) => fields.clone(),
         other => panic!("expected interface object type, got {other:?}"),
     };
-    let markdown = interface_hover_markdown(
-        "Account",
-        &fields,
-        None,
-        Some("file:///acc.rsts#L1"),
-    );
+    let markdown = interface_hover_markdown("Account", &fields, None, Some("file:///acc.rsts#L1"));
     assert!(markdown.contains("interface Account {"));
     assert!(markdown.contains("id: i32;"));
     assert!(markdown.contains("name: string;"));
@@ -90,10 +90,14 @@ fn object_literal_context_ignored_outside_typed_literal() {
 
 #[test]
 fn object_field_items_show_modifiers_types_and_all() {
-    let source =
-        "interface Account { readonly id: i32; name: string; nickname?: string; }";
+    let source = "interface Account { readonly id: i32; name: string; nickname?: string; }";
     let analysis = analyze(source);
-    let fields = match analysis.symbol_named("Account").unwrap().semantic_type.as_ref() {
+    let fields = match analysis
+        .symbol_named("Account")
+        .unwrap()
+        .semantic_type
+        .as_ref()
+    {
         Some(rsts_core::ast::Type::Object(fields)) => fields.clone(),
         other => panic!("expected object type, got {other:?}"),
     };
@@ -120,7 +124,12 @@ fn object_field_items_show_modifiers_types_and_all() {
 fn object_field_items_skip_existing_keys() {
     let source = "interface Account { id: i32; name: string; }";
     let analysis = analyze(source);
-    let fields = match analysis.symbol_named("Account").unwrap().semantic_type.as_ref() {
+    let fields = match analysis
+        .symbol_named("Account")
+        .unwrap()
+        .semantic_type
+        .as_ref()
+    {
         Some(rsts_core::ast::Type::Object(fields)) => fields.clone(),
         other => panic!("expected object type, got {other:?}"),
     };
@@ -156,7 +165,10 @@ fn interface_object_snippet_fills_fields() {
 #[test]
 fn interface_object_snippet_handles_empty_interface() {
     let item = interface_object_snippet_item("Empty", &[]);
-    assert_eq!(item.insert_text.as_deref(), Some("const ${1:value}: Empty = {};$0"));
+    assert_eq!(
+        item.insert_text.as_deref(),
+        Some("const ${1:value}: Empty = {};$0")
+    );
 }
 
 #[test]
@@ -185,6 +197,32 @@ const answer = (value: i32): i32 => value + 1;"#;
     assert!(docs.contains("Returns a constant."));
     assert!(docs.contains("@param value — The input value"));
     assert!(docs.contains("@returns The same value plus one"));
+}
+
+#[test]
+fn validator_completion_offers_decorators_after_at_sign() {
+    let source = "interface UserInput {\n    @em\n    email: string;\n}\n";
+    let offset = source.find("@em").unwrap() + "@em".len();
+    let items = validator_completion_items(source, offset).expect("validator completions");
+    let email = items
+        .iter()
+        .find(|item| item.label == "email")
+        .expect("email completion");
+    assert_eq!(email.kind, Some(CompletionItemKind::FUNCTION));
+    assert_eq!(email.insert_text.as_deref(), Some("email($0)"));
+    assert!(email
+        .detail
+        .as_deref()
+        .is_some_and(|detail| detail.starts_with("@email(")));
+}
+
+#[test]
+fn validator_hover_renders_signature_and_description() {
+    let source = "interface UserInput { @email(\"invalid e-mail\") email: string; }";
+    let offset = source.find("email").unwrap();
+    let (_, markdown) = validator_hover_at(source, offset).expect("validator hover");
+    assert!(markdown.contains("Validates an e-mail address string."));
+    assert!(markdown.contains("@email("));
 }
 
 #[test]

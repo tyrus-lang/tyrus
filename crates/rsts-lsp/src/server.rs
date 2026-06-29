@@ -22,7 +22,7 @@ impl LanguageServer for Backend {
                 definition_provider: Some(OneOf::Left(true)),
                 completion_provider: Some(CompletionOptions {
                     resolve_provider: Some(false),
-                    trigger_characters: Some(vec![".".to_string()]),
+                    trigger_characters: Some(vec![".".to_string(), "@".to_string()]),
                     ..CompletionOptions::default()
                 }),
                 inlay_hint_provider: Some(OneOf::Left(true)),
@@ -124,6 +124,15 @@ impl LanguageServer for Backend {
                     value: diagnostic_hover_markdown(&source, diagnostic),
                 }),
                 range: Some(byte_range_to_lsp(&source, diagnostic.range.clone())),
+            }));
+        }
+        if let Some((range, markdown)) = validator_hover_at(&source, offset) {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }),
+                range: Some(byte_range_to_lsp(&source, range)),
             }));
         }
         let Some(symbol) = analysis.symbol_at(offset) else {
@@ -232,6 +241,9 @@ impl LanguageServer for Backend {
         };
         let analysis = analyze(&source);
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
+        if let Some(items) = validator_completion_items(&source, offset) {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
         if let Some(items) = member_completion_items(&source, offset, &analysis) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
@@ -246,9 +258,9 @@ impl LanguageServer for Backend {
                     )
             }) {
                 if let Some(fields) = self.object_type_fields(&uri, symbol).await {
-                    return Ok(Some(CompletionResponse::Array(object_field_completion_items(
-                        &fields, &existing,
-                    ))));
+                    return Ok(Some(CompletionResponse::Array(
+                        object_field_completion_items(&fields, &existing),
+                    )));
                 }
             }
         }
