@@ -998,7 +998,8 @@ Validator Decorations are native validation annotations for rsts. They can be at
 Validation runs in two places:
 
 - **Compile time:** when the compiler can see a literal value, such as a typed
-  object literal, it validates the value during semantic analysis and emits
+  object literal or a literal argument passed to a decorated function parameter,
+  it validates the value during semantic analysis and emits
   `error[validator-failed]`.
 - **Runtime:** when the value is dynamic, codegen emits checks for decorated
   parameters, object literals, and object updates. A failed runtime validation

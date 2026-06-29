@@ -408,6 +408,7 @@ pub fn analyze_with_imports(
     // accesses with the same shape (`xs[5]` twice) land on distinct spans.
     let mut oob_sites_used: Vec<Range<usize>> = Vec::new();
     let mut object_field_sites_used: Vec<Range<usize>> = Vec::new();
+    let mut call_argument_sites_used: Vec<Range<usize>> = Vec::new();
     let mut validator_sites_used: Vec<Range<usize>> = Vec::new();
     for diagnostic in check_result.diagnostics {
         let mut range = diagnostic
@@ -442,7 +443,13 @@ pub fn analyze_with_imports(
             }
         }
         if diagnostic.code == "validator-failed" {
-            if let Some(precise) = locate_object_field(
+            if let Some(precise) = locate_call_argument(
+                diagnostic.subject.as_deref(),
+                &tokens,
+                &mut call_argument_sites_used,
+            ) {
+                range = precise;
+            } else if let Some(precise) = locate_object_field(
                 diagnostic.subject.as_deref(),
                 &tokens,
                 &mut object_field_sites_used,
@@ -1725,6 +1732,77 @@ fn locate_object_field(
         }
         used.push(range.clone());
         return Some(range);
+    }
+    None
+}
+
+fn locate_call_argument(
+    subject: Option<&str>,
+    tokens: &[SpannedToken],
+    used: &mut Vec<Range<usize>>,
+) -> Option<Range<usize>> {
+    let raw = subject?.strip_prefix("call-arg:")?;
+    let (callee, index) = raw.rsplit_once(':')?;
+    let target_index = index.parse::<usize>().ok()?;
+    for (token_index, token) in tokens.iter().enumerate().rev() {
+        if !matches!(&token.token, Token::Ident(name) if name == callee) {
+            continue;
+        }
+        if !matches!(
+            tokens.get(token_index + 1).map(|token| &token.token),
+            Some(Token::LParen)
+        ) {
+            continue;
+        }
+        let Some(range) = locate_argument_after_open_paren(tokens, token_index + 2, target_index)
+        else {
+            continue;
+        };
+        if used.iter().any(|used| *used == range) {
+            continue;
+        }
+        used.push(range.clone());
+        return Some(range);
+    }
+    None
+}
+
+fn locate_argument_after_open_paren(
+    tokens: &[SpannedToken],
+    start: usize,
+    target_index: usize,
+) -> Option<Range<usize>> {
+    let mut current_index = 0;
+    let mut depth = 0_i32;
+    let mut argument_start: Option<usize> = None;
+    let mut previous_end: Option<usize> = None;
+    for token in tokens.iter().skip(start) {
+        if argument_start.is_none() && !matches!(token.token, Token::Comma | Token::RParen) {
+            argument_start = Some(token.range.start);
+        }
+        match token.token {
+            Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+            Token::RParen if depth == 0 => {
+                if current_index == target_index {
+                    let start = argument_start?;
+                    return Some(start..previous_end.unwrap_or(token.range.start));
+                }
+                return None;
+            }
+            Token::RBracket | Token::RBrace | Token::RParen => depth -= 1,
+            Token::Comma if depth == 0 => {
+                if current_index == target_index {
+                    let start = argument_start?;
+                    return Some(start..previous_end.unwrap_or(token.range.start));
+                }
+                current_index += 1;
+                argument_start = None;
+                previous_end = Some(token.range.end);
+                continue;
+            }
+            _ => {}
+        }
+        previous_end = Some(token.range.end);
     }
     None
 }

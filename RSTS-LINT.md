@@ -91,6 +91,7 @@ Example:
 - [`prefer-const`](#prefer-const)
 - [`prefer-nullish-coalescing`](#prefer-nullish-coalescing)
 - [`use-caught-error`](#use-caught-error)
+- [`validator-failed`](#validator-failed)
 
 ---
 
@@ -634,4 +635,32 @@ try {
 } catch (_error) {
     console.error("failed");
 }
+```
+
+## `validator-failed`
+
+Surfaces compile-time Validator Decoration failures for literal values.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `error` | correctness   | no      |
+
+**Bad**:
+
+```rsts
+const divide = (a: i32, @notEqual(0) b: i32): i32 => {
+    return a / b;
+};
+
+console.log(divide(12, 0));
+```
+
+**Good**:
+
+```rsts
+const divide = (a: i32, @notEqual(0) b: i32): i32 => {
+    return a / b;
+};
+
+console.log(divide(12, 3));
 ```

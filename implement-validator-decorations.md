@@ -182,6 +182,8 @@ ArgumentList       ::= Expression ("," Expression)*
 - [X] Emitir `error[contradictory-validator]` para regras incompatíveis.
 - [X] Validar em tempo de compilação valores literais de object literals
       checados contra tipos decorados.
+- [X] Validar em tempo de compilação argumentos literais passados para
+      parâmetros decorados.
 - [X] Emitir `error[validator-failed]` quando um literal violar um validator
       avaliável estaticamente.
 - [ ] Fazer o `rsts-lint` emitir warnings para validators redundantes, como

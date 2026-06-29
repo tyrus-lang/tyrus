@@ -134,6 +134,11 @@
       "$ref": "#/$defs/severity",
       "default": "warn",
       "description": "Detects a caught error that is never used."
+    },
+    "validator-failed": {
+      "$ref": "#/$defs/severity",
+      "default": "error",
+      "description": "Surfaces compile-time Validator Decoration failures for literal values."
     }
   },
   "$defs": {

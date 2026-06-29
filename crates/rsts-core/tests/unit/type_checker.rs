@@ -122,6 +122,31 @@ fn validates_validator_decorators() {
 }
 
 #[test]
+fn validates_decorated_call_arguments_when_literal() {
+    assert_error(
+        r#"
+        const divideWithMessage = (a: i32, @notEqual(0, "division by zero is not allowed") b: i32): i32 => {
+            return a / b;
+        };
+        console.log(divideWithMessage(12, 0));
+        "#,
+        "validator-failed",
+    );
+    assert_eq!(
+        diagnostics(
+            r#"
+            const divideWithMessage = (a: i32, @notEqual(0, "division by zero is not allowed") b: i32): i32 => {
+                return a / b;
+            };
+            const divisor: i32 = 0;
+            console.log(divideWithMessage(12, divisor));
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
 fn validates_optional_validator() {
     // `@optional` is valid on a nullable `T?` target and never aborts.
     assert_eq!(

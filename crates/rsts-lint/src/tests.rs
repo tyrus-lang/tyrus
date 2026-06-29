@@ -230,6 +230,25 @@ const main = (): void => {
 }
 
 #[test]
+fn validator_failed_surfaces_static_validator_diagnostics() {
+    let source = r#"
+const divideWithMessage = (a: i32, @notEqual(0, "division by zero is not allowed") b: i32): i32 => {
+    return a / b;
+};
+
+const main = (): void => {
+    console.log(divideWithMessage(12, 0));
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let failures = codes(&diagnostics, "validator-failed");
+    assert_eq!(failures.len(), 1);
+    assert!(failures[0]
+        .message
+        .contains("division by zero is not allowed"));
+}
+
+#[test]
 fn no_empty_block_allows_comment_and_object_literal() {
     let source = r#"
 const main = (): void => {

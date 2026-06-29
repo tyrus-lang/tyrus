@@ -2240,6 +2240,7 @@ impl TypeChecker {
                     self.error("E0308", format!("type mismatch for argument {} of `{callee}`: expected `{expected}`, found `{}`", index + 1, actual.display()), Some(callee));
                 }
             }
+            self.validate_decorated_call_arguments(callee, args);
             return ValueType::Known(substitute_generics(&ret, &substitutions));
         }
 
@@ -2319,6 +2320,7 @@ impl TypeChecker {
                 }
             }
         }
+        self.validate_decorated_call_arguments(callee, args);
         // If the function has extra args beyond sig_params (rest), validate
         // against the rest param's element type.
         let rest_element_type = self
@@ -3588,6 +3590,36 @@ impl TypeChecker {
                         severity: CheckSeverity::Error,
                         message: format!("`{validator}` failed for `{}`: {message}", field.name),
                         subject: Some(field.name.clone()),
+                        prefer_declaration: false,
+                    });
+                }
+            }
+        }
+    }
+
+    fn validate_decorated_call_arguments(&mut self, callee: &str, args: &[Expr]) {
+        let Some(params) = self.fn_param_metadata.get(callee).cloned() else {
+            return;
+        };
+        for (index, (param, arg)) in params.iter().zip(args).enumerate() {
+            if param.decorators.is_empty() {
+                continue;
+            }
+            let param_name = param
+                .pattern
+                .binding_names()
+                .first()
+                .copied()
+                .unwrap_or("parameter")
+                .to_string();
+            for decorator in &param.decorators {
+                if let Some(message) = validate_literal_value(decorator, arg) {
+                    let validator = validator_display(decorator);
+                    self.diagnostics.push(CheckDiagnostic {
+                        code: "validator-failed",
+                        severity: CheckSeverity::Error,
+                        message: format!("`{validator}` failed for `{param_name}`: {message}"),
+                        subject: Some(format!("call-arg:{callee}:{index}")),
                         prefer_declaration: false,
                     });
                 }

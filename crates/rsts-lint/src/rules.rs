@@ -29,6 +29,7 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
         "no-unnecessary-allocation" => no_unnecessary_allocation(ctx),
         "no-uninitialized-variable" => no_uninitialized_variable(ctx),
         "no-string-concat-in-loop" => no_string_concat_in_loop(ctx),
+        "validator-failed" => validator_failed(ctx),
         _ => Vec::new(),
     }
 }
@@ -176,6 +177,21 @@ fn no_uninitialized_variable(ctx: &LintContext) -> Vec<RuleDiagnostic> {
                         .message
                         .contains("declared but never assigned a value"))
         })
+        .map(|diagnostic| RuleDiagnostic {
+            range: diagnostic.range.clone(),
+            message: diagnostic.message.clone(),
+            help: diagnostic.help.first().cloned(),
+            note: None,
+            fix: None,
+        })
+        .collect()
+}
+
+fn validator_failed(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    ctx.analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "validator-failed")
         .map(|diagnostic| RuleDiagnostic {
             range: diagnostic.range.clone(),
             message: diagnostic.message.clone(),
