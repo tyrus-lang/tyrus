@@ -292,13 +292,17 @@ impl Printer {
             return;
         }
         self.newline_indent();
-        let mut first = true;
-        for field in fields {
-            if !first {
+        for (i, field) in fields.iter().enumerate() {
+            if i > 0 {
                 self.push(";");
                 self.newline();
+                // Blank line around fields carrying validator decorations.
+                if self.config.blank_lines_around_decorations
+                    && (!field.decorators.is_empty() || !fields[i - 1].decorators.is_empty())
+                {
+                    self.newline();
+                }
             }
-            first = false;
             for decorator in &field.decorators {
                 self.print_decorator(decorator);
                 self.newline();
@@ -2133,6 +2137,44 @@ mod tests {
              };\n\n\
              const p: Point = { x: 1, y: 2 };\n\
              const c: i32 = 3;\n"
+        );
+    }
+
+    #[test]
+    fn blank_lines_around_decorated_fields() {
+        // `@deco field` is split onto its own line (always) and decorated
+        // fields are separated by a blank line (default on).
+        let result = crate::format_source(
+            "interface F{@notEmpty()query:string;@min(5)pageSize:i32;}",
+            &Config::default(),
+        );
+        assert_eq!(
+            result,
+            "interface F {\n\
+             \x20   @notEmpty()\n\
+             \x20   query: string;\n\n\
+             \x20   @min(5)\n\
+             \x20   pageSize: i32;\n\
+             }\n"
+        );
+    }
+
+    #[test]
+    fn blank_lines_around_decorations_disabled() {
+        let mut config = Config::default();
+        config.blank_lines_around_decorations = false;
+        let result = fmt_with_config(
+            "interface F{@notEmpty()query:string;@min(5)pageSize:i32;}",
+            config,
+        );
+        assert_eq!(
+            result,
+            "interface F {\n\
+             \x20   @notEmpty()\n\
+             \x20   query: string;\n\
+             \x20   @min(5)\n\
+             \x20   pageSize: i32;\n\
+             }\n"
         );
     }
 

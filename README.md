@@ -278,10 +278,7 @@ Provides the project name, entry point path, build flags, and dependencies to th
 The rsts LSP runs `rsts lsp` as a subprocess and communicates with the editor (VS Code, Neovim, Emacs, etc.) via stdin/stdout. It reuses the same semantic analysis from `rsts-core`, re-parsing and re-analyzing the source on each edit.
 There is no separate LSP-specific type checker — the compiler analysis is the single source of truth.
 
-**Features:** syntax errors, type errors, borrow-check errors, hover with
-symbol types, go-to-definition (within a file and across modules), completion
-with function-call snippets and parameter placeholders, inlay hints for
-callback parameter names, automatic import edits and Quick Fix actions.
+**Features:** syntax errors, type errors, borrow-check errors, hover with symbol types, go-to-definition (within a file and across modules), completion with function-call snippets and parameter placeholders, inlay hints for callback parameter names, automatic import edits and Quick Fix actions.
 
 ---
 
@@ -289,24 +286,15 @@ callback parameter names, automatic import edits and Quick Fix actions.
 
 **File:** `crates/rsts-runtime/src/lib.rs`
 
-A static library written in Rust that provides the runtime services the
-generated code calls into:
+A static library written in Rust that provides the runtime services the generated code calls into:
 
-- **Console I/O** — `console.log`, `console.error`, `console.warn` backed by
-  Rust's `print!`/`eprintln!`
-- **HTTP routing** — Axum, Hyper, and Tokio for `rsts:http` module
-  (`createRouter`, `app.get`, `app.listen`, etc.)
-- **File system** — `rsts:fs` module (`readFileSync`, `writeFileSync`) backed by
-  `std::fs`
-- **String operations** — native string methods (`length`, `slice`, `includes`,
-  `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
-- **Array operations** — native TypeScript-style array methods
-  (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.)
-  backed by Rust `Vec`
+- **Console I/O** — `console.log`, `console.error`, `console.warn` backed by Rust's `print!`/`eprintln!`
+- **HTTP routing** — Axum, Hyper, and Tokio for `rsts:http` module (`createRouter`, `app.get`, `app.listen`, etc.)
+- **File system** — `rsts:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
+- **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
+- **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
 
-The runtime exposes a stable C ABI that the generated LLVM code links against
-at compile time. The entire runtime is statically linked into the final binary —
-no dynamic libraries, no interpreter, no garbage collector.
+The runtime exposes a stable C ABI that the generated LLVM code links against at compile time. The entire runtime is statically linked into the final binary — no dynamic libraries, no interpreter, no garbage collector.
 
 ---
 

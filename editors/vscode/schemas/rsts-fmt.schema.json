@@ -22,6 +22,11 @@
       "default": true,
       "description": "Whether to add a blank line before and after block statements (if, for, while, do...while, match, switch) and function declarations."
     },
+    "blank_lines_around_decorations": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether to add a blank line around interface/type fields that carry validator decorations."
+    },
     "brace_spacing": {
       "type": "boolean",
       "default": true,

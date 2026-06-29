@@ -15,6 +15,10 @@ const expected = {
     type: "boolean",
     default: true,
   },
+  blank_lines_around_decorations: {
+    type: "boolean",
+    default: true,
+  },
   brace_spacing: {
     type: "boolean",
     default: true,

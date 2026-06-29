@@ -164,6 +164,7 @@ fn cmd_new(name: &str) {
         "array_expand": "simple",
         "blank_lines": "collapse",
         "blank_lines_around_blocks": true,
+        "blank_lines_around_decorations": true,
         "brace_spacing": true,
         "brace_style": "same-line",
         "final_newline": true,

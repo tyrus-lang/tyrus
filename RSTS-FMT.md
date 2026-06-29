@@ -6,6 +6,7 @@ defaults are used when a key is absent.
 - [`array_expand`](#array_expand)
 - [`blank_lines`](#blank_lines)
 - [`blank_lines_around_blocks`](#blank_lines_around_blocks)
+- [`blank_lines_around_decorations`](#blank_lines_around_decorations)
 - [`brace_spacing`](#brace_spacing)
 - [`brace_style`](#brace_style)
 - [`final_newline`](#final_newline)
@@ -61,6 +62,41 @@ When enabled, adds a blank line before and after block statements (if, for, for.
 
 - `true` — insert blank lines around block statements and functions.
 - `false` — no extra blank lines; blocks are adjacent to surrounding statements.
+
+---
+
+## `blank_lines_around_decorations`
+
+When enabled, adds a blank line around `interface`/`type` fields that carry
+validator decorations, so each decorated field stands on its own. Decorators are
+always printed on their own line above the field regardless of this setting.
+
+| Default | Values          |
+|---------|-----------------|
+| `true`  | `true`, `false` |
+
+- `true`:
+
+  ```typescript
+  interface ProductFilter {
+      @notEmpty()
+      query: string;
+
+      @min(5)
+      pageSize: i32;
+  }
+  ```
+
+- `false`:
+
+  ```typescript
+  interface ProductFilter {
+      @notEmpty()
+      query: string;
+      @min(5)
+      pageSize: i32;
+  }
+  ```
 
 ---
 
