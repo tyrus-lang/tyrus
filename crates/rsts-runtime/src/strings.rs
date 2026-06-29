@@ -4,6 +4,7 @@
 //! C strings where applicable. The caller owns the returned memory.
 
 use super::*;
+use std::net::IpAddr;
 
 fn text(value: *const c_char) -> Result<String, ()> {
     if value.is_null() {
@@ -17,6 +18,14 @@ fn text(value: *const c_char) -> Result<String, ()> {
 
 fn alloc_string(value: &str) -> *mut c_char {
     CString::new(value).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+fn has_ascii_digits(value: &str, count: usize) -> bool {
+    value.len() == count && value.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn is_hex_digit(byte: u8) -> bool {
+    byte.is_ascii_hexdigit()
 }
 
 fn normalize_index(index: i64, length: i64) -> i64 {
@@ -101,6 +110,187 @@ pub unsafe extern "C" fn rsts_string_ends_with(s: *const c_char, search: *const 
         return 0;
     };
     i64::from(text.ends_with(&search))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_len(s: *const c_char) -> i64 {
+    let Ok(text) = text(s) else {
+        return -1;
+    };
+    text.chars().count() as i64
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_not_blank(s: *const c_char) -> i64 {
+    let Ok(text) = text(s) else {
+        return 0;
+    };
+    i64::from(!text.trim().is_empty())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_is_trimmed(s: *const c_char) -> i64 {
+    let Ok(text) = text(s) else {
+        return 0;
+    };
+    i64::from(text.trim() == text)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_is_lowercase(s: *const c_char) -> i64 {
+    let Ok(text) = text(s) else {
+        return 0;
+    };
+    i64::from(text.to_lowercase() == text)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_is_uppercase(s: *const c_char) -> i64 {
+    let Ok(text) = text(s) else {
+        return 0;
+    };
+    i64::from(text.to_uppercase() == text)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_is_email(s: *const c_char) -> i64 {
+    let Ok(text) = text(s) else {
+        return 0;
+    };
+    let Some((local, domain)) = text.split_once('@') else {
+        return 0;
+    };
+    let valid = !local.is_empty()
+        && !domain.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && !text.chars().any(char::is_whitespace);
+    i64::from(valid)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_is_url(s: *const c_char) -> i64 {
+    let Ok(text) = text(s) else {
+        return 0;
+    };
+    let Some((scheme, rest)) = text.split_once("://") else {
+        return 0;
+    };
+    let valid_scheme = matches!(scheme, "http" | "https");
+    let host = rest.split('/').next().unwrap_or_default();
+    i64::from(valid_scheme && !host.is_empty() && !host.chars().any(char::is_whitespace))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_is_uuid(s: *const c_char, version: i64) -> i64 {
+    let Ok(text) = text(s) else {
+        return 0;
+    };
+    let bytes = text.as_bytes();
+    if bytes.len() != 36 {
+        return 0;
+    }
+    for index in [8, 13, 18, 23] {
+        if bytes[index] != b'-' {
+            return 0;
+        }
+    }
+    let hex_positions = (0..bytes.len()).filter(|index| ![8, 13, 18, 23].contains(index));
+    if !hex_positions
+        .into_iter()
+        .all(|index| is_hex_digit(bytes[index]))
+    {
+        return 0;
+    }
+    if version == 0 {
+        return 1;
+    }
+    i64::from((1..=8).contains(&version) && bytes[14] == b'0' + version as u8)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_is_ip(s: *const c_char) -> i64 {
+    let Ok(text) = text(s) else {
+        return 0;
+    };
+    i64::from(text.parse::<IpAddr>().is_ok())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_is_ipv4(s: *const c_char) -> i64 {
+    let Ok(text) = text(s) else {
+        return 0;
+    };
+    i64::from(matches!(text.parse::<IpAddr>(), Ok(IpAddr::V4(_))))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_is_ipv6(s: *const c_char) -> i64 {
+    let Ok(text) = text(s) else {
+        return 0;
+    };
+    i64::from(matches!(text.parse::<IpAddr>(), Ok(IpAddr::V6(_))))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_is_e164(s: *const c_char) -> i64 {
+    let Ok(text) = text(s) else {
+        return 0;
+    };
+    let Some(number) = text.strip_prefix('+') else {
+        return 0;
+    };
+    i64::from((1..=15).contains(&number.len()) && number.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_is_cep(s: *const c_char) -> i64 {
+    let Ok(text) = text(s) else {
+        return 0;
+    };
+    let valid = has_ascii_digits(&text, 8)
+        || (text.len() == 9
+            && has_ascii_digits(&text[..5], 5)
+            && &text[5..6] == "-"
+            && has_ascii_digits(&text[6..], 3));
+    i64::from(valid)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_is_cpf(s: *const c_char) -> i64 {
+    let Ok(text) = text(s) else {
+        return 0;
+    };
+    let valid = has_ascii_digits(&text, 11)
+        || (text.len() == 14
+            && has_ascii_digits(&text[..3], 3)
+            && &text[3..4] == "."
+            && has_ascii_digits(&text[4..7], 3)
+            && &text[7..8] == "."
+            && has_ascii_digits(&text[8..11], 3)
+            && &text[11..12] == "-"
+            && has_ascii_digits(&text[12..], 2));
+    i64::from(valid)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_is_cnpj(s: *const c_char) -> i64 {
+    let Ok(text) = text(s) else {
+        return 0;
+    };
+    let valid = has_ascii_digits(&text, 14)
+        || (text.len() == 18
+            && has_ascii_digits(&text[..2], 2)
+            && &text[2..3] == "."
+            && has_ascii_digits(&text[3..6], 3)
+            && &text[6..7] == "."
+            && has_ascii_digits(&text[7..10], 3)
+            && &text[10..11] == "/"
+            && has_ascii_digits(&text[11..15], 4)
+            && &text[15..16] == "-"
+            && has_ascii_digits(&text[16..], 2));
+    i64::from(valid)
 }
 
 #[no_mangle]
@@ -345,5 +535,55 @@ pub unsafe extern "C" fn rsts_string_split(
         (*out_array).data = ptr as *mut u8;
         (*out_array).length = len;
         (*out_array).capacity = cap;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cstr(value: &str) -> CString {
+        CString::new(value).unwrap()
+    }
+
+    #[test]
+    fn validates_string_shape_helpers() {
+        let email = cstr("ada@example.com");
+        let invalid_email = cstr("ada.example.com");
+        let url = cstr("https://example.com/docs");
+        let invalid_url = cstr("mailto:ada@example.com");
+        unsafe {
+            assert_eq!(rsts_string_is_email(email.as_ptr()), 1);
+            assert_eq!(rsts_string_is_email(invalid_email.as_ptr()), 0);
+            assert_eq!(rsts_string_is_url(url.as_ptr()), 1);
+            assert_eq!(rsts_string_is_url(invalid_url.as_ptr()), 0);
+        }
+    }
+
+    #[test]
+    fn validates_identifier_and_network_helpers() {
+        let uuid = cstr("01890f3d-7d2b-7cc8-98f1-97a7c8f1a111");
+        let ipv4 = cstr("127.0.0.1");
+        let ipv6 = cstr("::1");
+        unsafe {
+            assert_eq!(rsts_string_is_uuid(uuid.as_ptr(), 7), 1);
+            assert_eq!(rsts_string_is_uuid(uuid.as_ptr(), 4), 0);
+            assert_eq!(rsts_string_is_ip(ipv4.as_ptr()), 1);
+            assert_eq!(rsts_string_is_ipv4(ipv4.as_ptr()), 1);
+            assert_eq!(rsts_string_is_ipv6(ipv4.as_ptr()), 0);
+            assert_eq!(rsts_string_is_ipv6(ipv6.as_ptr()), 1);
+        }
+    }
+
+    #[test]
+    fn validates_localized_format_helpers() {
+        let cep = cstr("01001-000");
+        let cpf = cstr("123.456.789-09");
+        let cnpj = cstr("12.345.678/0001-95");
+        unsafe {
+            assert_eq!(rsts_string_is_cep(cep.as_ptr()), 1);
+            assert_eq!(rsts_string_is_cpf(cpf.as_ptr()), 1);
+            assert_eq!(rsts_string_is_cnpj(cnpj.as_ptr()), 1);
+        }
     }
 }

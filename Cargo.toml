@@ -46,6 +46,7 @@ rsts-core = { path = "crates/rsts-core" }
 rsts-fmt = { path = "crates/rsts-fmt" }
 rsts-lint = { path = "crates/rsts-lint" }
 rsts-lsp = { path = "crates/rsts-lsp" }
+rsts-runtime = { path = "crates/rsts-runtime" }
 serde.workspace = true
 serde_json.workspace = true
 

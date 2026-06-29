@@ -1118,9 +1118,9 @@ const filter: ProductFilter = {
 };
 ```
 
-For dynamic numeric values, rsts emits runtime validation checks for decorated
-parameters, object literals, and object updates. A failed runtime validation
-prints a validation error and stops the process:
+For dynamic numeric and string values, rsts emits runtime validation checks for
+decorated parameters, object literals, and object updates. A failed runtime
+validation prints a validation error and stops the process:
 
 ```typescript
 interface ProductFilter {
@@ -1137,8 +1137,9 @@ const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 
 The Language Server offers validator autocomplete after `@` and hover
 documentation with each validator signature and default error message. Runtime
-validation currently covers numeric validators first; string, collection, HTTP,
-and `.env` validation are still being implemented.
+validation currently covers numeric validators, direct string validators, and
+common string format validators. `@regex`, collection validators, HTTP, and
+`.env` validation are still being implemented.
 
 ### Enums
 

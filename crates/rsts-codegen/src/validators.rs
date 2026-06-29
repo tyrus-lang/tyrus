@@ -17,6 +17,7 @@ impl<'ctx> Codegen<'ctx> {
         let resolved = self.resolve_type(ty);
         for decorator in decorators {
             self.emit_numeric_validator_check(value, &resolved, decorator, target)?;
+            self.emit_string_validator_check(value, &resolved, decorator, target)?;
         }
         Ok(())
     }
@@ -35,6 +36,221 @@ impl<'ctx> Codegen<'ctx> {
         let message = format!("rsts validation error: `{validator}` failed for `{target}`");
         self.emit_validation_failure_if(invalid, &message);
         Ok(())
+    }
+
+    fn emit_string_validator_check(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+        decorator: &ValidatorDecorator,
+        target: &str,
+    ) -> Result<(), String> {
+        if !matches!(transparent_codegen_type(ty), Type::Str) || !value.is_pointer_value() {
+            return Ok(());
+        }
+        let Some(invalid) =
+            self.string_validator_invalid_condition(value.into_pointer_value(), decorator)?
+        else {
+            return Ok(());
+        };
+        let validator = validator_display(decorator);
+        let message = format!("rsts validation error: `{validator}` failed for `{target}`");
+        self.emit_validation_failure_if(invalid, &message);
+        Ok(())
+    }
+
+    fn string_validator_invalid_condition(
+        &self,
+        value: PointerValue<'ctx>,
+        decorator: &ValidatorDecorator,
+    ) -> Result<Option<IntValue<'ctx>>, String> {
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let invalid = match decorator.name.as_str() {
+            "minLength" => self.integer_arg(&decorator.args, 0).map(|min| {
+                let length = self.emit_string_length(value);
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::SLT,
+                        length,
+                        i64_type.const_int(min as u64, true),
+                        "validator.min_length",
+                    )
+                    .unwrap()
+            }),
+            "maxLength" => self.integer_arg(&decorator.args, 0).map(|max| {
+                let length = self.emit_string_length(value);
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::SGT,
+                        length,
+                        i64_type.const_int(max as u64, true),
+                        "validator.max_length",
+                    )
+                    .unwrap()
+            }),
+            "length" => self.integer_arg(&decorator.args, 0).map(|expected| {
+                let length = self.emit_string_length(value);
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::NE,
+                        length,
+                        i64_type.const_int(expected as u64, true),
+                        "validator.length",
+                    )
+                    .unwrap()
+            }),
+            "notEmpty" => {
+                let length = self.emit_string_length(value);
+                Some(
+                    self.builder
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            length,
+                            i64_type.const_zero(),
+                            "validator.not_empty",
+                        )
+                        .unwrap(),
+                )
+            }
+            "notBlank" => self
+                .emit_string_predicate(value, "rsts_string_not_blank")
+                .map(|valid| self.invert_runtime_predicate(valid)),
+            "isTrimmed" => self
+                .emit_string_predicate(value, "rsts_string_is_trimmed")
+                .map(|valid| self.invert_runtime_predicate(valid)),
+            "isLowercase" => self
+                .emit_string_predicate(value, "rsts_string_is_lowercase")
+                .map(|valid| self.invert_runtime_predicate(valid)),
+            "isUppercase" => self
+                .emit_string_predicate(value, "rsts_string_is_uppercase")
+                .map(|valid| self.invert_runtime_predicate(valid)),
+            "startsWith" | "endsWith" | "includes" => {
+                let Some(search) = self.string_arg_pointer(&decorator.args, 0) else {
+                    return Ok(None);
+                };
+                let runtime_name = match decorator.name.as_str() {
+                    "startsWith" => "rsts_string_starts_with",
+                    "endsWith" => "rsts_string_ends_with",
+                    "includes" => "rsts_string_includes",
+                    _ => unreachable!(),
+                };
+                let function = self.declare_libc_fn(
+                    runtime_name,
+                    &[ptr_type.into(), ptr_type.into()],
+                    Some(i64_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(function, &[value.into(), search.into()], "validator.string")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                Some(self.invert_runtime_predicate(result))
+            }
+            "email" => self
+                .emit_string_predicate(value, "rsts_string_is_email")
+                .map(|valid| self.invert_runtime_predicate(valid)),
+            "url" => self
+                .emit_string_predicate(value, "rsts_string_is_url")
+                .map(|valid| self.invert_runtime_predicate(valid)),
+            "uuid" => {
+                let version = self
+                    .integer_arg(&decorator.args, 0)
+                    .map(|value| i64_type.const_int(value as u64, true))
+                    .unwrap_or_else(|| i64_type.const_zero());
+                let function = self.declare_libc_fn(
+                    "rsts_string_is_uuid",
+                    &[ptr_type.into(), i64_type.into()],
+                    Some(i64_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(function, &[value.into(), version.into()], "validator.uuid")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                Some(self.invert_runtime_predicate(result))
+            }
+            "ip" => self
+                .emit_string_predicate(value, "rsts_string_is_ip")
+                .map(|valid| self.invert_runtime_predicate(valid)),
+            "ipv4" => self
+                .emit_string_predicate(value, "rsts_string_is_ipv4")
+                .map(|valid| self.invert_runtime_predicate(valid)),
+            "ipv6" => self
+                .emit_string_predicate(value, "rsts_string_is_ipv6")
+                .map(|valid| self.invert_runtime_predicate(valid)),
+            "e164" => self
+                .emit_string_predicate(value, "rsts_string_is_e164")
+                .map(|valid| self.invert_runtime_predicate(valid)),
+            "cep" => self
+                .emit_string_predicate(value, "rsts_string_is_cep")
+                .map(|valid| self.invert_runtime_predicate(valid)),
+            "cpf" => self
+                .emit_string_predicate(value, "rsts_string_is_cpf")
+                .map(|valid| self.invert_runtime_predicate(valid)),
+            "cnpj" => self
+                .emit_string_predicate(value, "rsts_string_is_cnpj")
+                .map(|valid| self.invert_runtime_predicate(valid)),
+            "equal" => self.string_arg_pointer(&decorator.args, 0).map(|expected| {
+                let strcmp = self.declare_libc_fn(
+                    "strcmp",
+                    &[ptr_type.into(), ptr_type.into()],
+                    Some(self.context.i32_type().into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(strcmp, &[value.into(), expected.into()], "validator.equal")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::NE,
+                        result,
+                        self.context.i32_type().const_zero(),
+                        "validator.equal",
+                    )
+                    .unwrap()
+            }),
+            "notEqual" => self.string_arg_pointer(&decorator.args, 0).map(|expected| {
+                let strcmp = self.declare_libc_fn(
+                    "strcmp",
+                    &[ptr_type.into(), ptr_type.into()],
+                    Some(self.context.i32_type().into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(
+                        strcmp,
+                        &[value.into(), expected.into()],
+                        "validator.not_equal",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        result,
+                        self.context.i32_type().const_zero(),
+                        "validator.not_equal",
+                    )
+                    .unwrap()
+            }),
+            "regex" => None,
+            _ => None,
+        };
+        Ok(invalid)
     }
 
     fn numeric_validator_invalid_condition(
@@ -379,6 +595,62 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         self.builder.build_unreachable().unwrap();
         self.builder.position_at_end(valid);
+    }
+
+    fn emit_string_length(&self, value: PointerValue<'ctx>) -> IntValue<'ctx> {
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let function =
+            self.declare_libc_fn("rsts_string_len", &[ptr_type.into()], Some(i64_type.into()));
+        self.builder
+            .build_call(function, &[value.into()], "validator.string_len")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value()
+    }
+
+    fn emit_string_predicate(
+        &self,
+        value: PointerValue<'ctx>,
+        name: &str,
+    ) -> Option<IntValue<'ctx>> {
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let function = self.declare_libc_fn(name, &[ptr_type.into()], Some(i64_type.into()));
+        Some(
+            self.builder
+                .build_call(function, &[value.into()], "validator.string_predicate")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_int_value(),
+        )
+    }
+
+    fn invert_runtime_predicate(&self, result: IntValue<'ctx>) -> IntValue<'ctx> {
+        self.builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                result,
+                result.get_type().const_zero(),
+                "validator.invalid",
+            )
+            .unwrap()
+    }
+
+    fn string_arg_pointer(&self, args: &[Expr], index: usize) -> Option<PointerValue<'ctx>> {
+        let Expr::StrLit(value) = args.get(index)? else {
+            return None;
+        };
+        Some(
+            self.builder
+                .build_global_string_ptr(value, "validator.string_arg")
+                .unwrap()
+                .as_pointer_value(),
+        )
     }
 
     fn integer_arg(&self, args: &[Expr], index: usize) -> Option<i64> {

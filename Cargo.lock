@@ -696,6 +696,7 @@ dependencies = [
  "rsts-fmt",
  "rsts-lint",
  "rsts-lsp",
+ "rsts-runtime",
  "serde",
  "serde_json",
 ]

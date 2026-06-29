@@ -130,14 +130,14 @@ const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 
 ### Localizados para o Mercado Nacional
 
-- [ ] Fazer validators localizados aceitarem, por padrão, formato estrito apenas
+- [X] Fazer validators localizados aceitarem, por padrão, formato estrito apenas
       com dígitos e formato pontuado/mascarado (`format: "both"`).
 - [X] Registrar `@cpf(msg?)` para string, deixando pendente a validação matemática real dos dígitos
       verificadores.
-- [X] Registrar `@cnpj(msg?)` para string, deixando pendente a validação dos dígitos verificadores
-      compatível com a nova regra alfanumérica.
-- [X] Registrar `@cep(msg?)` para string, deixando pendente aceitar `00000000`
-      ou `00000-000` em runtime.
+- [X] Registrar `@cnpj(msg?)` para string, deixando pendente a validação dos
+      dígitos verificadores compatível com a nova regra alfanumérica.
+- [X] Registrar `@cep(msg?)` para string e aceitar `00000000` ou `00000-000`
+      em runtime.
 
 ## 4. Arquitetura do Compilador e Pipeline
 
@@ -182,6 +182,9 @@ ArgumentList       ::= Expression ("," Expression)*
 
 - [X] Emitir checks runtime internos para validators numéricos em parâmetros
       nomeados, object literals tipados e object updates.
+- [X] Emitir checks runtime internos para validators diretos de string e
+      formatos comuns em parâmetros nomeados, object literals tipados e object
+      updates.
 - [ ] Gerar uma função estática oculta de validação para cada estrutura com
       decorators.
 - [ ] Definir a convenção de nome para funções geradas, por exemplo

@@ -1098,6 +1098,45 @@ fn emits_runtime_validator_check_for_decorated_parameters() {
 }
 
 #[test]
+fn emits_runtime_validator_check_for_string_decorators() {
+    let source = r#"
+        interface SignupInput {
+            @minLength(3)
+            name: string;
+
+            @email()
+            email: string;
+        }
+
+        const main = (): void => {
+            const name: string = "Ada";
+            const email: string = "ada@example.com";
+            const input: SignupInput = {
+                name: name,
+                email: email,
+            };
+            console.log(input.name);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-validator-string-{}", std::process::id()));
+    compile(
+        &program,
+        "validator_string",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("rsts_string_len"));
+    assert!(ir.contains("rsts_string_is_email"));
+    assert!(ir.contains("rsts validation error: `@minLength(3)` failed for `name`"));
+    assert!(ir.contains("rsts validation error: `@email()` failed for `email`"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
 fn emits_overflow_check_for_add_in_debug() {
     let source = r#"
         const main = (): void => {
