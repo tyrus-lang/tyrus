@@ -11,6 +11,7 @@ const rules = {
   "no-heterogeneous-enum": { default: "error" },
   "no-implicit-enum-primitive-cast": { default: "error" },
   "no-implicit-heavy-move": { default: "warn" },
+  "no-null-literal": { default: "error" },
   "no-shadow": { default: "warn" },
   "no-string-concat-in-loop": { default: "warn" },
   "no-uninitialized-variable": { default: "warn" },

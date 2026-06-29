@@ -353,7 +353,25 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .unwrap()
             }),
-            "regex" => None,
+            "regex" => {
+                let Some(pattern) = self.string_arg_pointer(&decorator.args, 0) else {
+                    return Ok(None);
+                };
+                let function = self.declare_libc_fn(
+                    "rsts_string_matches_regex",
+                    &[ptr_type.into(), ptr_type.into()],
+                    Some(i64_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(function, &[value.into(), pattern.into()], "validator.regex")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                Some(self.invert_runtime_predicate(result))
+            }
             _ => None,
         };
         Ok(invalid)

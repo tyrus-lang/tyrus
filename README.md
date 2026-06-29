@@ -22,7 +22,7 @@ Rust solves those problems with ownership and borrowing, but has a steep learnin
 |-----------|--------|
 | **No garbage collector** | Memory is managed through ownership and borrowing, freed deterministically at end of scope |
 | **No `undefined`** | Variables must be initialized before use — the compiler rejects uninitialized reads |
-| **No implicit null** | Nullable values are expressed as `T?` and must be checked before use |
+| **No `null` literal** | Nullable values are expressed as `T?`; absence comes from optional fields, optional parameters, and external boundaries |
 | **Move by default** | Non-Copy types are moved on assignment; the original variable becomes invalid |
 | **Copy for primitives** | `i32`, `i64`, `f32`, `f64`, `boolean` are implicitly copied — no move semantics |
 | **Strict equality** | Uses `===` and `!==` (no implicit coercion) |
@@ -183,7 +183,7 @@ Walks the AST and enforces Rust-style ownership and borrowing rules at compile t
 - **Moved values** cannot be used again (the compiler tracks liveness)
 - `const` variables cannot be reassigned or mutably borrowed
 - You may have **N immutable borrows** (`&T`) **OR** **one mutable borrow** (`&mut T`) — never both simultaneously
-- Variables of type `T?` must be checked for `null` before use (control-flow-based narrowing)
+- Variables of type `T?` must be handled before use with `??`, optional chaining, or an explicit unwrap
 - The borrow checker validates function arguments, assignments, return values, and closure captures
 
 ##### Closure capture semantics
@@ -704,25 +704,32 @@ Rules enforced at compile time:
 
 ### Nullable types (`T?`)
 
-`rsts` has no `undefined`. Nullable values use `T?`:
+`rsts` has no `undefined`, and the `null` keyword is rejected in user code.
+Nullable values use `T?`; absence is produced by optional fields, optional
+parameters, and external boundaries:
 
 ```typescript
-const name: string? = null;      // explicitly nullable
-const other: string? = "hello";  // has a value
-
-// Must check before use
-if (name !== null) {
-    console.log(name);   // compiler knows name is string here (narrowing)
+interface Profile {
+    nickname?: string;
 }
 
-// Null coalescing operator
-const value: string? = name ?? "default";
+const profile: Profile = {};
+const name: string? = profile.nickname; // absent optional field
+const other: string? = "hello";         // has a value
+
+// Nullish coalescing operator
+const value: string = name ?? "default";
+
+// Optional chaining
+const size: i32? = name?.length;
 
 // Force unwrap — panics at runtime if null (use with care)
 const forced: string = name!;
 ```
 
-`undefined` does not exist in `rsts`. Reading a variable before it has a value is rejected at compile time.
+`let message: string;` is valid deferred initialization, but `let message =
+null;` is rejected. Reading a variable before it has a value is rejected at
+compile time.
 
 ### Deferred initialization (`let x: T;`)
 
@@ -1074,9 +1081,9 @@ const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 ```
 
 The current runtime implementation covers numeric validators, direct string
-validators, and common string format validators. `@regex`, collection
-validators, HTTP payload validation, and `.env` validation are still being
-implemented.
+validators, `@regex`, common string format validators, array length validators,
+and optional presence validators. `@unique`, `@in`, `@notIn`, HTTP payload
+validation, and `.env` validation are still being implemented.
 
 #### Numeric validators
 
@@ -1192,6 +1199,11 @@ interface StringRules {
 | `@includes(string)` | string | `value must include <string>` |
 | `@regex(string, string?)` | string | `value must match <pattern>` |
 
+`@regex(pattern)` uses native validation with predictable performance.
+Common JavaScript-style regular expression constructs are supported, including
+anchors, character classes, groups, alternation, and quantifiers. Look-ahead,
+look-behind, and backreferences are intentionally not supported.
+
 #### String format validators
 
 ```typescript
@@ -1280,6 +1292,9 @@ interface SearchRules {
     @notNull()
     token: string?;
 
+    @optional()
+    couponCode: string?;
+
     @required()
     externalId: string;
 }
@@ -1297,6 +1312,7 @@ interface SearchRules {
 | `@equal(primitive, string?)` | any | `value must be equal to <primitive>` |
 | `@notEqual(primitive, string?)` | any | `value must be different from <primitive>` |
 | `@notNull(string?)` | optional | `value must not be null` |
+| `@optional()` | optional | `value is optional` |
 | `@required(string?)` | any | `value is required` |
 
 Array length validators (`@minItems`, `@maxItems`, `@lengthItems`, and
@@ -1305,6 +1321,10 @@ checks for dynamic values. Optional presence validators (`@notNull` and
 `@required`) also emit runtime checks when the stored value is optional.
 Runtime checks for `@unique`, `@in`, and `@notIn` are still being implemented
 because they require type-specific item comparison.
+
+`@optional()` is metadata for nullable `T?` values at external boundaries. It is
+the counterpart of `@required()` and never aborts by itself; it does not make the
+`null` literal a valid way to populate an object field.
 
 #### HTTP boundary marker
 
@@ -1841,7 +1861,8 @@ const productID: ID = { kind: "sku", label: "RSTS-001" };
 
 Union types are checked at compile time: assignment succeeds if the provided
 fields are a subset of the merged variant fields. Unused fields are filled with
-zero values (null for strings, 0 for numbers, false for booleans).
+zero values (empty/absent storage for pointer-backed values, 0 for numbers,
+false for booleans).
 
 Tagged unions narrow through literal discriminant checks. The compiler tracks
 both positive and negative branches, including unions with more than two
@@ -1907,7 +1928,7 @@ match (res) {
 ```
 
 Supported patterns:
-- `when <literal> =>` — matches a specific literal value (integers, floats, strings, booleans, null)
+- `when <literal> =>` — matches a specific literal value (integers, floats, strings, booleans)
 - `_ =>` — wildcard, matches any value (acts as default)
 - `when <name> =>` — captures the value in a new binding
 - `when <pattern> if (<cond>) =>` — guarded arm (both pattern and guard must match)
@@ -1970,7 +1991,7 @@ are distinct results instead of collapsing to JavaScript's `"number"`:
 const t1: string = typeof 42;       // "i32"
 const t2: string = typeof "hello";  // "string"
 const t3: string = typeof true;     // "boolean"
-const t4: string = typeof null;     // "unknown"  (nullable)
+const t4: string = typeof [1, 2];   // "object"
 ```
 
 **Type query** — captures the compile-time type of an expression in a type alias:

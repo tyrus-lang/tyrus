@@ -113,8 +113,9 @@ const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 - [X] Implementar `@startsWith(prefix)`.
 - [X] Implementar `@endsWith(suffix)`.
 - [X] Implementar `@includes(value)`.
-- [X] Registrar `@regex(pattern, msg?)`, validando assinatura e alvo em tempo de
-      compilação quando possível e emitindo validação nativa em runtime.
+- [X] Registrar `@regex(pattern, msg?)`, validando assinatura, alvo e padrão
+      literal em tempo de compilação quando possível e emitindo validação nativa
+      em runtime.
 - [X] Implementar `@email(msg?)`.
 - [X] Implementar `@url()`.
 - [X] Implementar `@uuid(version?)`, com suporte RFC 9562 de v1 a v8.
@@ -134,7 +135,7 @@ const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 - [X] Implementar `@notIn(values)`.
 - [X] Implementar `@notNull()`.
 - [X] Implementar `@required()` para fronteiras externas, como JSON body e
-      `.env`, onde campo ausente é diferente de campo presente com `null`.
+      `.env`, onde campo ausente deve ser reportado de forma explícita.
 - [X] Implementar `@optional()` para alinhar com o Zod: marca um valor `T?` como
       explicitamente opcional (complemento de `@required`). Exige um alvo
       nullable (`T?`) e é permissivo em runtime (nunca aborta).
@@ -280,7 +281,8 @@ validation_success:
 - [X] Implementar validators numéricos básicos: `@min`, `@max`, `@range`,
       `@notEqual`.
 - [X] Implementar validators de string básicos: `@minLength`, `@maxLength`,
-      `@notEmpty`, `@email`, `@regex`.
+      `@notEmpty`, `@email`.
+- [X] Implementar runtime nativo para `@regex`.
 - [ ] Implementar codegen/runtime para erro estruturado.
 - [X] Implementar codegen/runtime inicial para validators numéricos internos.
 - [X] Implementar diagnostics, hover e completion no LSP.

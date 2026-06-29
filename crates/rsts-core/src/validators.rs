@@ -515,6 +515,17 @@ pub fn validate_decorator(
             subject: Some(format!("@{}", decorator.name)),
             help: Some(format!("expected signature `{}`", signature(spec))),
         });
+    } else if let Some(message) = validate_regex_pattern(decorator) {
+        diagnostics.push(ValidatorDiagnostic {
+            code: "invalid-validator-argument",
+            severity: ValidatorDiagnosticSeverity::Error,
+            message,
+            subject: Some(format!("@{}", decorator.name)),
+            help: Some(
+                "use a supported pattern; look-around assertions and backreferences are not supported"
+                    .to_string(),
+            ),
+        });
     }
     diagnostics
 }
@@ -1225,6 +1236,18 @@ fn validate_args(spec: &ValidatorSpec, args: &[Expr]) -> Option<String> {
         }
     }
     None
+}
+
+fn validate_regex_pattern(decorator: &ValidatorDecorator) -> Option<String> {
+    if decorator.name != "regex" {
+        return None;
+    }
+    let pattern = string_arg_value(&decorator.args, 0)?;
+    regex::Regex::new(pattern).err().map(|error| {
+        format!(
+            "`@regex` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
+        )
+    })
 }
 
 fn arg_matches(kind: ArgKind, arg: &Expr) -> bool {

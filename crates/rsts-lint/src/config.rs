@@ -151,6 +151,14 @@ pub static RULES: &[RuleMeta] = &[
         description: "Warns when a large or non-Copy value is moved in a potentially surprising way.",
     },
     RuleMeta {
+        name: "no-null-literal",
+        default: Severity::Error,
+        category: Category::Correctness,
+        fixable: false,
+        implemented: true,
+        description: "Forbids the `null` keyword. Nullable values use `T?`; absence is produced by optional fields, optional parameters, and external boundaries.",
+    },
+    RuleMeta {
         name: "no-shadow",
         default: Severity::Warn,
         category: Category::Style,

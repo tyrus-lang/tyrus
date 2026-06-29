@@ -22,7 +22,11 @@ fn accepts_well_typed_language_constructs() {
             const total: i64 = add(20, 22);
             const ratio: f32 = 1.5;
             const message: string = "total: " + "42";
-            const optional: string? = null;
+            interface Message {
+                text?: string;
+            }
+            const entry: Message = {};
+            const optional: string? = entry.text;
             console.log(total);
             console.log(ratio);
             console.log(message);
@@ -150,15 +154,11 @@ fn accepts_lexical_shadowing() {
 }
 
 #[test]
-fn accepts_null_narrowing_in_branches() {
+fn accepts_optional_coalescing_in_branches() {
     assert_well_typed(
         r#"
             const show = (value: string?): void => {
-                if (value !== null) {
-                    console.log(value);
-                } else {
-                    console.log("none");
-                }
+                console.log(value ?? "none");
             };
         "#,
     );
@@ -172,7 +172,7 @@ fn accepts_logical_assignments() {
                 let active: boolean = true;
                 active &&= false;
                 active ||= true;
-                let name: string? = null;
+                let name: string? = "Ada";
                 name ??= "guest";
                 console.log(active);
                 console.log(name ?? "missing");
@@ -185,7 +185,12 @@ fn accepts_logical_assignments() {
 fn accepts_ternary_with_nullish_else_branch() {
     assert_well_typed(
         r#"
-            const fallback: i32? = null;
+            interface Settings {
+                fallback?: i32;
+            }
+
+            const settings: Settings = {};
+            const fallback: i32? = settings.fallback;
             const value: i32 = true ? 1 : fallback ?? 2;
             console.log(value);
         "#,
@@ -476,7 +481,7 @@ fn accepts_unknown_type() {
             const a: unknown = 42;
             const b: unknown = "hello";
             const c: unknown = true;
-            const d: unknown = null;
+            const d: unknown = [1, 2, 3];
             const e: unknown = 3.14;
         "#,
     );

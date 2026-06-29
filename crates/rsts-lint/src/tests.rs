@@ -74,6 +74,19 @@ const main = (): void => {
 }
 
 #[test]
+fn no_null_literal_fires() {
+    let source = r#"
+const main = (): void => {
+    const value = null;
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "no-null-literal");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].severity, Severity::Error);
+}
+
+#[test]
 fn deferred_let_skips_unused_and_prefer_const() {
     // `let x: T;` (deferred) is owned by the compiler's E0381/E0382 diagnostics,
     // so the linter must not suggest `const` or report it as unused.

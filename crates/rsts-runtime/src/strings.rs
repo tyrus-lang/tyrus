@@ -113,6 +113,20 @@ pub unsafe extern "C" fn rsts_string_ends_with(s: *const c_char, search: *const 
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn rsts_string_matches_regex(
+    s: *const c_char,
+    pattern: *const c_char,
+) -> i64 {
+    let (Ok(text), Ok(pattern)) = (text(s), text(pattern)) else {
+        return 0;
+    };
+    let Ok(regex) = regex::Regex::new(&pattern) else {
+        return 0;
+    };
+    i64::from(regex.is_match(&text))
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn rsts_string_len(s: *const c_char) -> i64 {
     let Ok(text) = text(s) else {
         return -1;
@@ -552,11 +566,27 @@ mod tests {
         let invalid_email = cstr("ada.example.com");
         let url = cstr("https://example.com/docs");
         let invalid_url = cstr("mailto:ada@example.com");
+        let slug = cstr("release-2026");
+        let invalid_slug = cstr("Release 2026");
+        let slug_pattern = cstr("^[a-z0-9-]+$");
+        let invalid_pattern = cstr("(?=release).*");
         unsafe {
             assert_eq!(rsts_string_is_email(email.as_ptr()), 1);
             assert_eq!(rsts_string_is_email(invalid_email.as_ptr()), 0);
             assert_eq!(rsts_string_is_url(url.as_ptr()), 1);
             assert_eq!(rsts_string_is_url(invalid_url.as_ptr()), 0);
+            assert_eq!(
+                rsts_string_matches_regex(slug.as_ptr(), slug_pattern.as_ptr()),
+                1
+            );
+            assert_eq!(
+                rsts_string_matches_regex(invalid_slug.as_ptr(), slug_pattern.as_ptr()),
+                0
+            );
+            assert_eq!(
+                rsts_string_matches_regex(slug.as_ptr(), invalid_pattern.as_ptr()),
+                0
+            );
         }
     }
 

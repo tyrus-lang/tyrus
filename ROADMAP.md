@@ -29,7 +29,8 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Laços `while`
 - [x] Laços `for` no formato TypeScript
 - [x] Escopos léxicos em blocos
-- [x] Tipos opcionais `T?`, `null`, `??`, `?.` e unwrap `!`
+- [x] Tipos opcionais `T?`, `??`, `?.` e unwrap `!`, sem aceitar `null` como
+      literal de usuário
 - [x] Ownership básico e invalidação após move para valores não `Copy`
 - [x] Empréstimos imutáveis `&T` e mutáveis `&mut T`
 - [x] Verificações básicas de exclusividade de empréstimos em compilação
@@ -69,6 +70,10 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Operadores de narrowing `typeof` e `in`, compartilhados pelo compilador e LSP
 - [x] `typeof` type query operator para reuso de tipos (`type T = typeof expr`)
 - [x] Literais numéricos hexadecimais, binários, octais, notação científica e separadores `_`
+- [ ] Literais e API de expressões regulares com sintaxe o mais próxima
+      possível de TypeScript/ECMAScript, preservando semântica nativa e
+      documentando recursos intencionalmente não suportados, como look-around e
+      backreferences quando não houver garantia de performance previsível
 - [x] Conversões numéricas explícitas, com regras documentadas para truncamento, sinal, overflow e divisão por zero
 
 ### Controle de fluxo
@@ -456,5 +461,4 @@ Exclude
 Extract
 
 ReturnType
-
 

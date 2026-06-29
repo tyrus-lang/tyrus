@@ -402,7 +402,7 @@ fn parses_modulo_and_power_assignments() {
 #[test]
 fn parses_logical_assignments() {
     let program = parse(
-        "const main = (): void => { let active: boolean = true; active &&= false; active ||= true; let name: string? = null; name ??= \"guest\"; };",
+        "const main = (): void => { let active: boolean = true; active &&= false; active ||= true; let name: string? = \"Ada\"; name ??= \"guest\"; };",
     );
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");

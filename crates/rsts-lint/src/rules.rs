@@ -17,6 +17,7 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
         "no-duplicate-imports" => no_duplicate_imports(ctx),
         "prefer-const" => prefer_const(ctx),
         "no-shadow" => no_shadow(ctx),
+        "no-null-literal" => no_null_literal(ctx),
         "no-force-unwrap" => no_force_unwrap(ctx),
         "no-unreachable-code" => no_unreachable_code(ctx),
         "no-unsafe-finally" => no_unsafe_finally(ctx),
@@ -128,6 +129,25 @@ fn collect_deferred_stmt(statement: &Stmt, names: &mut HashSet<String>) {
             collect_deferred(body, names);
         }
     });
+}
+
+fn no_null_literal(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    ctx.tokens
+        .iter()
+        .filter(|token| matches!(token.token, Token::Null))
+        .map(|token| RuleDiagnostic {
+            range: token.range.clone(),
+            message: "`null` is not a value in rsts".to_string(),
+            help: Some(
+                "use `T?` for nullable types and omit optional values instead".to_string(),
+            ),
+            note: Some(
+                "absence is represented by optional fields, optional parameters, and external boundaries"
+                    .to_string(),
+            ),
+            fix: None,
+        })
+        .collect()
 }
 
 /// Apply `visit` to the top-level value expressions a statement holds.

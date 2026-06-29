@@ -56,6 +56,7 @@ Example:
   "no-unreachable-code": "error",
   "no-empty-block": "warn",
   "no-force-unwrap": "warn",
+  "no-null-literal": "error",
   "exhaustive-match": "error",
   "no-duplicate-case": "error",
   "no-shadow": "warn"
@@ -74,6 +75,7 @@ Example:
 - [`no-heterogeneous-enum`](#no-heterogeneous-enum)
 - [`no-implicit-enum-primitive-cast`](#no-implicit-enum-primitive-cast)
 - [`no-implicit-heavy-move`](#no-implicit-heavy-move)
+- [`no-null-literal`](#no-null-literal)
 - [`no-shadow`](#no-shadow)
 - [`no-string-concat-in-loop`](#no-string-concat-in-loop)
 - [`no-uninitialized-variable`](#no-uninitialized-variable)
@@ -255,9 +257,7 @@ console.log(name!);
 
 ```rsts
 const name: string? = getName();
-if (name !== null) {
-    console.log(name);
-}
+console.log(name ?? "anonymous");
 ```
 
 ---
@@ -312,6 +312,34 @@ Warns when a large or non-Copy value is moved in a potentially surprising way.
 | Default | Category      | Autofix |
 |---------|---------------|---------|
 | `warn`  | performance   | no      |
+
+---
+
+## `no-null-literal`
+
+Forbids the `null` keyword. Nullable values use `T?`; absence is produced by
+optional fields, optional parameters, and external boundaries.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `error` | correctness   | no      |
+
+**Bad**:
+
+```rsts
+const message = null;
+```
+
+**Good**:
+
+```rsts
+interface Message {
+    text?: string;
+}
+
+const message: Message = {};
+const text: string = message.text ?? "default";
+```
 
 ---
 
@@ -471,20 +499,12 @@ try {
 
 ## `no-useless-null-check`
 
-Detects a null check on a value that can never be null.
+Detects a null check on a value that can never be null. This rule is kept for
+legacy configurations; new code is blocked earlier by `no-null-literal`.
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|
 | `warn`  | correctness   | no      |
-
-**Bad**:
-
-```rsts
-const name: string = "Ada";
-if (name !== null) {
-    console.log(name);
-}
-```
 
 ---
 
@@ -572,17 +592,12 @@ console.log(name);
 
 ## `prefer-nullish-coalescing`
 
-Suggests `??` instead of a ternary that falls back on null.
+Suggests `??` instead of a ternary that falls back on null. This rule is kept
+for legacy configurations; new code is blocked earlier by `no-null-literal`.
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|
 | `info`  | style         | no      |
-
-**Bad**:
-
-```rsts
-const value: string = name !== null ? name : "default";
-```
 
 **Good**:
 

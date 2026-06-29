@@ -55,6 +55,11 @@
       "default": "warn",
       "description": "Warns when a large or non-Copy value is moved in a potentially surprising way."
     },
+    "no-null-literal": {
+      "$ref": "#/$defs/severity",
+      "default": "error",
+      "description": "Forbids the `null` keyword. Nullable values use `T?`; absence is produced by optional fields, optional parameters, and external boundaries."
+    },
     "no-shadow": {
       "$ref": "#/$defs/severity",
       "default": "warn",

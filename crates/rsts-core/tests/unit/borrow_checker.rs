@@ -18,31 +18,15 @@ fn errors_for(source: &str) -> Vec<String> {
 }
 
 #[test]
-fn narrows_optional_after_not_null_check() {
-    let warnings = warnings_for(
-        "const show = (value: string?): void => { if (value !== null) { console.log(value!); } };",
-    );
-    assert!(warnings.is_empty());
-}
-
-#[test]
-fn narrows_optional_in_else_after_null_check() {
-    let warnings = warnings_for(
-        "const show = (value: string?): void => { if (value === null) { return; } else { console.log(value!); } };",
-    );
-    assert!(warnings.is_empty());
-}
-
-#[test]
 fn warns_without_null_narrowing() {
     let warnings = warnings_for("const show = (value: string?): void => { console.log(value!); };");
     assert_eq!(warnings.len(), 1);
 }
 
 #[test]
-fn assignment_invalidates_null_narrowing() {
+fn assignment_invalidates_optional_presence_tracking() {
     let warnings = warnings_for(
-        "const show = (mut value: string?): void => { if (value !== null) { value = null; console.log(value!); } };",
+        "const show = (mut value: string?): void => { value = \"updated\"; console.log(value!); };",
     );
     assert_eq!(warnings.len(), 1);
 }

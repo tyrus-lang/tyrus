@@ -1383,6 +1383,9 @@ impl TypeChecker {
         value: &Expr,
         actual: &ValueType,
     ) -> Type {
+        if matches!(actual, ValueType::Error) {
+            return Type::Unknown;
+        }
         if matches!(ty, Type::Infer) {
             match infer_binding_type(value, actual) {
                 Some(inferred) => {
@@ -1604,7 +1607,14 @@ impl TypeChecker {
             Expr::IntLit(_) => ValueType::IntegerLiteral,
             Expr::FloatLit(_) => ValueType::FloatLiteral,
             Expr::BoolLit(_) => ValueType::Known(Type::Bool),
-            Expr::Null => ValueType::Null,
+            Expr::Null => {
+                self.error(
+                    "unsupported-null-literal",
+                    "`null` is not a value in rsts; use `T?` for nullable types and omit optional values instead".to_string(),
+                    Some("null"),
+                );
+                ValueType::Error
+            }
             Expr::ObjectLit(fields) => ValueType::Object(
                 fields
                     .iter()

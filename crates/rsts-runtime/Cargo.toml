@@ -11,6 +11,7 @@ crate-type = ["rlib", "staticlib"]
 
 [dependencies]
 axum.workspace = true
+regex.workspace = true
 tokio = { workspace = true, features = ["net"] }
 tower-http.workspace = true
 

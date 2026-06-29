@@ -306,6 +306,31 @@ fn diagnostics_include_related_information() {
 }
 
 #[test]
+fn null_literal_diagnostic_is_exposed_in_lsp() {
+    let source = "const value = null;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "unsupported-null-literal")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+
+    assert_eq!(
+        lsp.code,
+        Some(NumberOrString::String(
+            "unsupported-null-literal".to_string()
+        ))
+    );
+    assert_eq!(lsp.source.as_deref(), Some("rsts"));
+    assert_eq!(
+        lsp.severity,
+        Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR)
+    );
+}
+
+#[test]
 fn lint_diagnostics_publish_warning_severity() {
     let source = "const main = (): void => {\n    const unused: string = \"x\";\n};\n";
     let diagnostics = rsts_lint::lint_source(source, &rsts_lint::LintConfig::default());

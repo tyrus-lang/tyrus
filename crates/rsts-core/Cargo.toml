@@ -8,5 +8,6 @@ description = "Parser and semantic analysis for the rsts programming language."
 
 [dependencies]
 logos.workspace = true
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

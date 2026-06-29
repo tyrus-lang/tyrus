@@ -112,6 +112,10 @@ fn validates_validator_decorators() {
         "invalid-validator-argument",
     );
     assert_error(
+        "interface UserInput { @regex(\"(?=admin).*\") name: string; }",
+        "invalid-validator-argument",
+    );
+    assert_error(
         "interface UserInput { @body name: string; }",
         "invalid-validator-target",
     );

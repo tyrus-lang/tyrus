@@ -140,7 +140,7 @@ fn rejects_semantically_invalid_programs() {
             "E0618",
         ),
         ("const value: i32 = 1!;", "E0277"),
-        ("const value: string = null;", "E0308"),
+        ("const value: string = null;", "unsupported-null-literal"),
         (
             "const main = (): void => { let value: boolean = true; value &&= 1; };",
             "E0308",

@@ -561,7 +561,7 @@ fn emits_short_circuit_logical_assignments() {
             let enabled: boolean = true;
             enabled &&= false;
             enabled ||= true;
-            let name: string? = null;
+            let name: string? = "Ada";
             name ??= "guest";
             console.log(enabled);
             console.log(name ?? "missing");
@@ -596,13 +596,15 @@ fn emits_lazy_logical_and_nullish_expressions() {
     let source = r#"
         const evaluateBoolean = (): boolean => true;
         const evaluateString = (): string => "fallback";
+        const printMissing = (missing?: string): void => {
+            console.log(missing ?? evaluateString());
+        };
         const main = (): void => {
             const disabled: boolean = false;
             const enabled: boolean = true;
-            const missing: string? = null;
             console.log(disabled && evaluateBoolean());
             console.log(enabled || evaluateBoolean());
-            console.log(missing ?? evaluateString());
+            printMissing();
         };
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -648,9 +650,11 @@ fn runtime_safety_aborts_route_through_runtime_panic() {
 #[test]
 fn guards_optional_unwrap_at_runtime() {
     let source = r#"
-        const main = (): void => {
-            const value: string? = null;
+        const show = (value?: string): void => {
             console.log(value!);
+        };
+        const main = (): void => {
+            show();
         };
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -672,10 +676,12 @@ fn guards_optional_unwrap_at_runtime() {
 #[test]
 fn emits_lazy_optional_method_calls() {
     let source = r#"
-        const main = (): void => {
-            const values: i32[]? = null;
+        const show = (values?: i32[]): void => {
             const contains: boolean? = values?.includes(2);
             console.log(contains ?? false);
+        };
+        const main = (): void => {
+            show();
         };
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -1226,6 +1232,35 @@ fn emits_runtime_validator_check_for_string_decorators() {
     ));
     assert!(ir.contains(
         "rsts validation error: `@email()` failed for `email`: value must be a valid e-mail address"
+    ));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_runtime_validator_check_for_regex_decorator() {
+    let source = r#"
+        interface RouteInput {
+            @regex("^[a-z0-9-]+$")
+            slug: string;
+        }
+
+        const main = (): void => {
+            const slug: string = "release-2026";
+            const input: RouteInput = {
+                slug: slug,
+            };
+            console.log(input.slug);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-validator-regex-{}", std::process::id()));
+    compile(&program, "validator_regex", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("rsts_string_matches_regex"));
+    assert!(ir.contains("validator.regex"));
+    assert!(ir.contains(
+        "rsts validation error: `@regex(\\22^[a-z0-9-]+$\\22)` failed for `slug`: value must match \\22^[a-z0-9-]+$\\22"
     ));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
