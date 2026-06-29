@@ -1424,3 +1424,51 @@ fn try_catch_finally_emits_after_block() {
     assert!(ir.contains("try.merge"), "expected merge block in IR");
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn user_main_with_arithmetic_and_for_of_emits_valid_ir() {
+    // Regression: a user-defined `main` (the program entry point) containing an
+    // overflow-checked `+` and a `for...of` loop must produce valid LLVM IR.
+    // Previously trailing emission landed after a terminator, failing the
+    // module verifier.
+    let source = r#"
+        const main = (): void => {
+            let total: i32 = 5;
+            total = total + 10;
+            console.log(total);
+            const items: i32[] = [1, 2, 3];
+            for (const n of items) {
+                console.log(n);
+            }
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-user-main-{}", std::process::id()));
+    // `compile` runs `module.verify()`, so a malformed function fails here.
+    compile(&program, "user_main", output.to_str().unwrap(), false).unwrap();
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+}
+
+#[test]
+fn explicit_main_call_is_rejected_cleanly() {
+    // A program that defines `main` and also calls it has top-level code after
+    // the entry point; reject it with a clear diagnostic instead of emitting
+    // invalid IR.
+    let source = r#"
+        const main = (): void => {
+            console.log(1);
+        };
+        main();
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-main-call-{}", std::process::id()));
+    let error = compile(&program, "main_call", output.to_str().unwrap(), false)
+        .expect_err("calling an explicit `main` should be rejected");
+    assert!(
+        error.contains("runs automatically"),
+        "expected a guiding diagnostic, got: {error}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+}

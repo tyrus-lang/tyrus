@@ -809,9 +809,12 @@ impl<'ctx> Codegen<'ctx> {
 
         self.finish_main();
 
-        self.module
-            .verify()
-            .map_err(|error| format!("invalid LLVM IR: {error}"))?;
+        self.module.verify().map_err(|error| {
+            if std::env::var("RSTS_DUMP_IR").is_ok() {
+                eprintln!("{}", self.module.print_to_string().to_string());
+            }
+            format!("invalid LLVM IR: {error}")
+        })?;
 
         // Emit LLVM IR to file
         let ll_path = format!("{output}.ll");
@@ -1405,13 +1408,25 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .get_insert_block()
                 .and_then(|block| block.get_parent());
-            if current_function != Some(f) {
+            if current_function == Some(f) {
+                // Already emitting into `main`. If its current block is already
+                // terminated, the user wrote an explicit `main` function whose
+                // body has returned; trailing top-level statements would land
+                // after that `ret`, so reject them with a clear diagnostic
+                // instead of producing invalid IR.
+                if self.current_block_terminated() {
+                    return Err(
+                        "error: an explicit `main` function runs automatically as the entry point; remove the trailing top-level statement (e.g. the `main()` call)"
+                            .to_string(),
+                    );
+                }
+            } else {
                 let block = f
                     .get_last_basic_block()
                     .unwrap_or_else(|| self.context.append_basic_block(f, "entry"));
                 if block.get_terminator().is_some() {
                     return Err(
-                        "error: top-level statements cannot appear after an explicit `main`"
+                        "error: an explicit `main` function runs automatically as the entry point; remove the trailing top-level statement (e.g. the `main()` call)"
                             .to_string(),
                     );
                 }
