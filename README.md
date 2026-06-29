@@ -65,8 +65,7 @@ From the repository root, the shorter form is:
 ./scripts/rsts
 ```
 
-The script runs the test suite, builds the release binary, and installs it at
-`${CARGO_HOME:-$HOME/.cargo}/bin/rsts`.
+The script runs the test suite, builds the release binary, and installs it at `${CARGO_HOME:-$HOME/.cargo}/bin/rsts`.
 
 To install in another directory, set `RSTS_INSTALL_DIR`:
 
@@ -78,9 +77,7 @@ RSTS_INSTALL_DIR=/path/to/bin ./scripts/rsts
 
 ## Compiler Pipeline
 
-The rsts compiler is organized as a pipeline of stages. Each stage transforms or
-analyzes the program before passing it to the next. The repository is a Cargo
-workspace where each major stage lives in its own crate:
+The rsts compiler is organized as a pipeline of stages. Each stage transforms or analyzes the program before passing it to the next. The repository is a Cargo workspace where each major stage lives in its own crate:
 
 ```text
 rsts/
@@ -128,13 +125,7 @@ source.rsts
 
 **Acronym:** *Lexical Analyzer* — breaks source text into **tokens**, the smallest meaningful units (keywords, identifiers, literals, operators).
 
-Powered by the [logos](https://github.com/maciejhirsz/logos) crate, the lexer
-scans the source string character by character and emits a flat list of typed
-tokens. Every keyword (`const`, `let`, `if`, `return`, `interface`, `enum`,
-`readonly`, `unknown`, `never`, …), literal (`42`, `"hello"`, `3.14`,
-`` `template` ``),
-operator (`+`, `===`, `??`, `&`, `|`, …), and symbol (`{`, `(`, `;`, …) is
-converted to a token. Whitespace and comments are discarded.
+Powered by the [logos](https://github.com/maciejhirsz/logos) crate, the lexer scans the source string character by character and emits a flat list of typed tokens. Every keyword (`const`, `let`, `if`, `return`, `interface`, `enum`, `readonly`, `unknown`, `never`, …), literal (`42`, `"hello"`, `3.14`, `` `template` ``), operator (`+`, `===`, `??`, `&`, `|`, …), and symbol (`{`, `(`, `;`, …) is converted to a token. Whitespace and comments are discarded.
 
 **Output:** `Vec<Token>` — e.g. `[Const, Ident("x"), Colon, TyI32, Eq, IntLit(42), Semicolon]`
 
@@ -146,15 +137,9 @@ converted to a token. Whitespace and comments are discarded.
 
 **Acronym:** *Parser* — consumes tokens and builds an **AST** (Abstract Syntax Tree).
 
-A hand-written recursive-descent parser that follows the grammar of the
-language. It recognizes TypeScript-compatible syntax for interfaces, enums,
-functions, variables, control flow (`if`, `while`, `for`, `do...while`,
-`switch`, `match`), operators with correct precedence, destructuring, spread,
-and generics.
+A hand-written recursive-descent parser that follows the grammar of the language. It recognizes TypeScript-compatible syntax for interfaces, enums, functions, variables, control flow (`if`, `while`, `for`, `do...while`, `switch`, `match`), operators with correct precedence, destructuring, spread, and generics.
 
-**Output:** `Program` (the root AST node), containing items such as
-`Item::FnDecl`, `Item::InterfaceDecl`, `Item::EnumDecl`, `Item::TypeAlias`,
-`Item::Stmt`, and `Item::Import`.
+**Output:** `Program` (the root AST node), containing items such as `Item::FnDecl`, `Item::InterfaceDecl`, `Item::EnumDecl`, `Item::TypeAlias`, `Item::Stmt`, and `Item::Import`.
 
 ---
 
@@ -162,17 +147,11 @@ and generics.
 
 **File:** `crates/rsts-core/src/ast.rs`
 
-**Acronym:** *Abstract Syntax Tree* — a tree data structure that represents the
-program's syntactic structure, omitting superficial details like parentheses,
-semicolons, and whitespace.
+**Acronym:** *Abstract Syntax Tree* — a tree data structure that represents the program's syntactic structure, omitting superficial details like parentheses, semicolons, and whitespace.
 
-The AST is the central data structure of the compiler. Every downstream stage
-(type checker, borrow checker, codegen, formatter, LSP) walks or transforms it.
-Key nodes include `Expr` (expressions), `Stmt` (statements), `Item` (top-level
-declarations), `Type` (type annotations), and `Program` (root).
+The AST is the central data structure of the compiler. Every downstream stage (type checker, borrow checker, codegen, formatter, LSP) walks or transforms it. Key nodes include `Expr` (expressions), `Stmt` (statements), `Item` (top-level declarations), `Type` (type annotations), and `Program` (root).
 
-**Output:** The AST is consumed by the type checker and borrow checker; it is
-also the input for the formatter and the LSP analysis.
+**Output:** The AST is consumed by the type checker and borrow checker; it is also the input for the formatter and the LSP analysis.
 
 ---
 
@@ -182,24 +161,15 @@ also the input for the formatter and the LSP analysis.
 
 The type checker walks the AST and performs semantic analysis:
 
-- **Scope resolution** — maps every identifier to its declaration, handles
-  lexical shadowing and module imports
-- **Type inference** — infers the type of every expression (literals, operators,
-  function calls, field access, array indexing)
-- **Type validation** — checks assignability, operator compatibility, function
-  argument types, return types, and exhaustive return paths
-- **Generic monomorphization** — substitutes concrete types for generic
-  parameters and validates `extends` constraints
-- **Structural typing** — checks object literals against interface declarations
-  field by field, including optional properties, excess-property checks, and
-  immutable object updates
+- **Scope resolution** — maps every identifier to its declaration, handles lexical shadowing and module imports
+- **Type inference** — infers the type of every expression (literals, operators, function calls, field access, array indexing)
+- **Type validation** — checks assignability, operator compatibility, function argument types, return types, and exhaustive return paths
+- **Generic monomorphization** — substitutes concrete types for generic parameters and validates `extends` constraints
+- **Structural typing** — checks object literals against interface declarations field by field, including optional properties, excess-property checks, and immutable object updates
 
-All diagnostics carry stable error codes (e.g. `E0308` for type mismatch,
-`E0425` for unknown identifier) and precise source ranges. Imported signatures
-are resolved across module boundaries before code generation.
+All diagnostics carry stable error codes (e.g. `E0308` for type mismatch, `E0425` for unknown identifier) and precise source ranges. Imported signatures are resolved across module boundaries before code generation.
 
-**Output:** A fully typed AST — every expression node is annotated with its
-inferred type. Diagnostics are collected in a `Vec<CheckDiagnostic>`.
+**Output:** A fully typed AST — every expression node is annotated with its inferred type. Diagnostics are collected in a `Vec<CheckDiagnostic>`.
 
 ---
 
@@ -207,18 +177,14 @@ inferred type. Diagnostics are collected in a `Vec<CheckDiagnostic>`.
 
 **File:** `crates/rsts-core/src/borrow_checker.rs`
 
-Walks the AST and enforces Rust-style ownership and borrowing rules at compile
-time:
+Walks the AST and enforces Rust-style ownership and borrowing rules at compile time:
 
 - Each value has exactly **one owner** at any point in the program
 - **Moved values** cannot be used again (the compiler tracks liveness)
 - `const` variables cannot be reassigned or mutably borrowed
-- You may have **N immutable borrows** (`&T`) **OR** **one mutable borrow**
-  (`&mut T`) — never both simultaneously
-- Variables of type `T?` must be checked for `null` before use
-  (control-flow-based narrowing)
-- The borrow checker validates function arguments, assignments, return values,
-  and closure captures
+- You may have **N immutable borrows** (`&T`) **OR** **one mutable borrow** (`&mut T`) — never both simultaneously
+- Variables of type `T?` must be checked for `null` before use (control-flow-based narrowing)
+- The borrow checker validates function arguments, assignments, return values, and closure captures
 
 ##### Closure capture semantics
 
@@ -246,8 +212,7 @@ numbers.forEach((n: i32): void => { console.log(prefix); });
 console.log(prefix);  // OK: prefix was borrowed, not moved
 ```
 
-**Output:** Either the AST passes (program is safe to compile) or the borrow
-checker emits diagnostics with stable error codes.
+**Output:** Either the AST passes (program is safe to compile) or the borrow checker emits diagnostics with stable error codes.
 
 ---
 
@@ -255,32 +220,22 @@ checker emits diagnostics with stable error codes.
 
 **File:** `crates/rsts-codegen/src/lib.rs`
 
-**Acronym:** *Code Generator* — translates the typed AST into **LLVM IR**
-(Low Level Virtual Machine Intermediate Representation).
+**Acronym:** *Code Generator* — translates the typed AST into **LLVM IR** (Low Level Virtual Machine Intermediate Representation).
 
-Powered by [inkwell](https://github.com/TheDan64/inkwell), the safe Rust
-bindings for LLVM. The codegen:
+Powered by [inkwell](https://github.com/TheDan64/inkwell), the safe Rust bindings for LLVM. The codegen:
 
 - Emits LLVM functions, structs, globals, and basic blocks
 - Generates native arithmetic, bitwise, comparison, and logical operations
 - Manages memory allocation (`alloca`), loads and stores for variables
 - Implements ownership/move semantics via LLVM `memcpy`/`memmove`
-- Generates runtime checks (bounds checks for arrays, null checks for `T?`
-  unwraps, overflow checks in debug mode, division-by-zero guards)
-- Monomorphizes generic functions — one LLVM function per concrete type
-  combination
-- Emits closures as typed `{ fn_ptr, env_ptr }` structs with two environment
-  strategies: **heap-allocated** (`malloc`) for escaping closures and
-  **stack-allocated** (`alloca`) for non-escaping callbacks, eliminating heap
-  pressure for the common `array.map/filter/forEach` pattern
-- Calls the native runtime (`rsts-runtime`) for console I/O, HTTP, and file
-  operations
+- Generates runtime checks (bounds checks for arrays, null checks for `T?` unwraps, overflow checks in debug mode, division-by-zero guards)
+- Monomorphizes generic functions — one LLVM function per concrete type combination
+- Emits closures as typed `{ fn_ptr, env_ptr }` structs with two environment strategies: **heap-allocated** (`malloc`) for escaping closures and **stack-allocated** (`alloca`) for non-escaping callbacks, eliminating heap pressure for the common `array.map/filter/forEach` pattern
+- Calls the native runtime (`rsts-runtime`) for console I/O, HTTP, and file operations
 
-The LLVM IR is serialized to a `.ll` file and handed to `clang-17` for
-optimization and machine-code generation.
+The LLVM IR is serialized to a `.ll` file and handed to `clang-17` for optimization and machine-code generation.
 
-**Output:** `target/<name>.ll` (LLVM IR text) → linked by clang into a native
-binary.
+**Output:** `target/<name>.ll` (LLVM IR text) → linked by clang into a native binary.
 
 ---
 
@@ -290,9 +245,7 @@ binary.
 
 **Acronym:** *Formatter* — pretty-prints the AST back to formatted source code.
 
-The formatter parses the source into an AST and then prints every node back with
-consistent indentation, spacing, line breaks, and semicolons. It is rule-based
-(not an ML model) and controlled by `rsts-fmt.json`:
+The formatter parses the source into an AST and then prints every node back with consistent indentation, spacing, line breaks, and semicolons. It is rule-based (not an ML model) and controlled by `rsts-fmt.json`:
 
 - Indentation style and width
 - Line width (wraps long lines)
@@ -303,8 +256,7 @@ consistent indentation, spacing, line breaks, and semicolons. It is rule-based
 - Array and object expansion thresholds
 - Blank line collapse
 
-**Output:** Formatted `.rsts` source text (overwrites the file or prints to
-stdout in check mode).
+**Output:** Formatted `.rsts` source text (overwrites the file or prints to stdout in check mode).
 
 ---
 
@@ -313,8 +265,7 @@ stdout in check mode).
 **File:** `crates/rsts-core/src/project.rs`
 
 Reads the `rsts.json` manifest file from the project root using `serde_json`.
-Provides the project name, entry point path, build flags, and dependencies to
-the CLI and the compiler pipeline.
+Provides the project name, entry point path, build flags, and dependencies to the CLI and the compiler pipeline.
 
 ---
 
@@ -322,15 +273,10 @@ the CLI and the compiler pipeline.
 
 **File:** `crates/rsts-lsp/src/lib.rs`
 
-**Acronym:** *Language Server Protocol* — a standard protocol (JSON-RPC over
-stdio) that enables editor features like diagnostics, hover, completion, go-to
-definition, and inlay hints.
+**Acronym:** *Language Server Protocol* — a standard protocol (JSON-RPC over stdio) that enables editor features like diagnostics, hover, completion, go-to definition, and inlay hints.
 
-The rsts LSP runs `rsts lsp` as a subprocess and communicates with the editor
-(VS Code, Neovim, Emacs, etc.) via stdin/stdout. It reuses the same semantic
-analysis from `rsts-core`, re-parsing and re-analyzing the source on each edit.
-There is no separate LSP-specific type checker — the compiler analysis is the
-single source of truth.
+The rsts LSP runs `rsts lsp` as a subprocess and communicates with the editor (VS Code, Neovim, Emacs, etc.) via stdin/stdout. It reuses the same semantic analysis from `rsts-core`, re-parsing and re-analyzing the source on each edit.
+There is no separate LSP-specific type checker — the compiler analysis is the single source of truth.
 
 **Features:** syntax errors, type errors, borrow-check errors, hover with
 symbol types, go-to-definition (within a file and across modules), completion
@@ -1069,8 +1015,7 @@ interface Point {
 }
 ```
 
-A `type` alias is not limited to object shapes — it can name any type, such as a
-union of variants:
+A `type` alias is not limited to object shapes — it can name any type, such as a union of variants:
 
 ```typescript
 type Key = string | number;
@@ -1080,11 +1025,7 @@ See [Union types](#union-types) for how unions are checked and narrowed.
 
 ### Validator Decorations
 
-Validator Decorations are native validation annotations for rsts. They can be
-attached to `interface` fields, object type fields, and function parameters.
-The compiler parses them as first-class metadata and checks that each validator
-exists, is used on a compatible type, and receives literal arguments of the
-expected kind.
+Validator Decorations are native validation annotations for rsts. They can be attached to `interface` fields, object type fields, and function parameters. The compiler parses them as first-class metadata and checks that each validator exists, is used on a compatible type, and receives literal arguments of the expected kind.
 
 Validation runs in two places:
 

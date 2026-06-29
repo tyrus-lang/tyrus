@@ -108,17 +108,20 @@ impl Printer {
             }
             first = true;
         }
-        for (i, item) in program.items.iter().enumerate() {
+        let mut prev_block = false;
+        for item in &program.items {
             if !first {
-                let extra = self.config.blank_lines_around_blocks
-                    && (Self::is_block_item(item)
-                        || (i > 0 && Self::is_block_item(&program.items[i - 1])));
                 self.newline();
-                if extra {
-                    self.newline();
-                }
+            }
+            // Computed after the newline so `line_len` reflects the item's
+            // start column (object/array initializers need it to decide
+            // whether they will expand to multiple lines).
+            let curr_block = self.is_block_item(item);
+            if !first && self.config.blank_lines_around_blocks && (curr_block || prev_block) {
+                self.newline();
             }
             first = false;
+            prev_block = curr_block;
             let exported = program.exports.iter().any(|e| match item {
                 Item::FnDecl { name, .. }
                 | Item::InterfaceDecl { name, .. }
@@ -881,7 +884,7 @@ impl Printer {
         }
     }
 
-    fn is_block_stmt(stmt: &Stmt) -> bool {
+    fn is_block_stmt(&mut self, stmt: &Stmt) -> bool {
         match stmt {
             Stmt::While { .. }
             | Stmt::DoWhile { .. }
@@ -892,8 +895,43 @@ impl Printer {
             | Stmt::Match { .. }
             | Stmt::TryCatch { .. } => true,
             Stmt::Expr(Expr::If { .. }) => true,
+            // A declaration/assignment whose initializer is an object or array
+            // literal that renders across multiple lines counts as a block.
+            Stmt::VarDecl {
+                mutable,
+                name,
+                ty,
+                value: Some(value),
+            } => {
+                let kw = if *mutable { "let ".len() } else { "const ".len() };
+                let ann = if matches!(ty, Type::Infer) {
+                    0
+                } else {
+                    2 + type_inline_len(ty)
+                };
+                self.value_renders_multiline(value, kw + name.len() + ann + 3)
+            }
+            Stmt::Assign { name, op, value } => {
+                self.value_renders_multiline(value, name.len() + Self::assign_op_str(op).len())
+            }
             _ => false,
         }
+    }
+
+    /// Whether an object/array initializer would expand to multiple lines when
+    /// printed after a prefix of `prefix_len` characters (e.g. `const x = `).
+    /// Temporarily advances `line_len` past the prefix so the expansion check
+    /// sees the initializer's real start column, then restores it.
+    fn value_renders_multiline(&mut self, value: &Expr, prefix_len: usize) -> bool {
+        let saved = self.line_len;
+        self.line_len += prefix_len;
+        let result = match value {
+            Expr::ObjectLit(fields) => self.should_expand_object(fields),
+            Expr::ArrayLit(elements) => self.should_expand_array(elements),
+            _ => false,
+        };
+        self.line_len = saved;
+        result
     }
 
     /// Brace/bracket-delimited expressions that break across lines internally.
@@ -906,12 +944,12 @@ impl Printer {
         )
     }
 
-    fn is_block_item(item: &Item) -> bool {
+    fn is_block_item(&mut self, item: &Item) -> bool {
         match item {
             // Multi-line declarations with a braced body. `InterfaceDecl`
             // covers both `interface X { ... }` and `type X = { ... }`.
             Item::FnDecl { .. } | Item::InterfaceDecl { .. } | Item::EnumDecl { .. } => true,
-            Item::Stmt(stmt) => Self::is_block_stmt(stmt),
+            Item::Stmt(stmt) => self.is_block_stmt(stmt),
             _ => false,
         }
     }
@@ -927,8 +965,10 @@ impl Printer {
             self.newline();
 
             if self.config.blank_lines_around_blocks && i > 0 {
-                let prev_is_block = Self::is_block_stmt(&stmts[i - 1]);
-                let curr_is_block = Self::is_block_stmt(stmt);
+                // Computed after the newline so `line_len` reflects each
+                // statement's start column.
+                let prev_is_block = self.is_block_stmt(&stmts[i - 1]);
+                let curr_is_block = self.is_block_stmt(stmt);
                 if prev_is_block || curr_is_block {
                     self.newline();
                 }
@@ -2071,6 +2111,28 @@ mod tests {
         assert_eq!(
             result,
             "const filter: ProductFilter = {\n    query: \"notebook\",\n    category: \"electronics\",\n    pageSize: 20,\n    limit: 20,\n};\n"
+        );
+    }
+
+    #[test]
+    fn blank_lines_around_multiline_object_initializer() {
+        // A multi-line object initializer is a block: blank lines around it.
+        // A short, inline one is not.
+        let result = crate::format_source(
+            "const a: i32 = 1;\nconst filter: ProductFilter = { query: \"notebook\", category: \"electronics\", pageSize: 20, limit: 20 };\nconst p: Point = { x: 1, y: 2 };\nconst c: i32 = 3;\n",
+            &Config::default(),
+        );
+        assert_eq!(
+            result,
+            "const a: i32 = 1;\n\n\
+             const filter: ProductFilter = {\n\
+             \x20   query: \"notebook\",\n\
+             \x20   category: \"electronics\",\n\
+             \x20   pageSize: 20,\n\
+             \x20   limit: 20,\n\
+             };\n\n\
+             const p: Point = { x: 1, y: 2 };\n\
+             const c: i32 = 3;\n"
         );
     }
 
