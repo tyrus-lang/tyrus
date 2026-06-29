@@ -38,6 +38,38 @@ fn rejects_invalid_binary_operands() {
 }
 
 #[test]
+fn validates_validator_decorators() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            interface UserInput {
+                @minLength(3)
+                name: string;
+            }
+            const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    assert_error(
+        "interface UserInput { @doesNotExist() name: string; }",
+        "unknown-validator",
+    );
+    assert_error(
+        "interface UserInput { @min(3) name: string; }",
+        "invalid-validator-target",
+    );
+    assert_error(
+        "interface UserInput { @minLength(\"3\") name: string; }",
+        "invalid-validator-argument",
+    );
+    assert_error(
+        "interface UserInput { @body name: string; }",
+        "invalid-validator-target",
+    );
+}
+
+#[test]
 fn rejects_wrong_call_arity_and_argument_type() {
     let source = r#"
         const add = (a: i32, b: i32): i32 => a + b;

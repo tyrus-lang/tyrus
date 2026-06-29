@@ -262,6 +262,10 @@ impl Printer {
                 self.newline();
             }
             first = false;
+            for decorator in &field.decorators {
+                self.print_decorator(decorator);
+                self.newline();
+            }
             self.push(&field.name);
             if field.optional {
                 self.push("?");
@@ -375,6 +379,10 @@ impl Printer {
                         self.push("; ");
                     }
                     first = false;
+                    for decorator in &field.decorators {
+                        self.print_decorator(decorator);
+                        self.push(" ");
+                    }
                     self.push(&field.name);
                     if field.optional {
                         self.push("?");
@@ -476,6 +484,10 @@ impl Printer {
                 self.push(", ");
             }
             first = false;
+            for decorator in &param.decorators {
+                self.print_decorator(decorator);
+                self.push(" ");
+            }
             if param.rest {
                 self.push("...");
             }
@@ -514,6 +526,19 @@ impl Printer {
                 self.print_expr(default);
             }
         }
+    }
+
+    fn print_decorator(&mut self, decorator: &ValidatorDecorator) {
+        self.push("@");
+        self.push(&decorator.name);
+        self.push("(");
+        for (index, arg) in decorator.args.iter().enumerate() {
+            if index > 0 {
+                self.push(", ");
+            }
+            self.print_expr(arg);
+        }
+        self.push(")");
     }
 
     // ── Statements ────────────────────────────────────────────────────────────
@@ -1781,6 +1806,15 @@ mod tests {
     fn formats_fn_decl() {
         let result = fmt("const main=():void=>{return 1;};");
         assert_eq!(result, "const main = (): void => {\n    return 1;\n};\n");
+    }
+
+    #[test]
+    fn formats_validator_decorators() {
+        let result = fmt(
+            "interface UserInput{@minLength(3)@isTrimmed()name:string;}const divide=(a:f64,@notEqual(0)b:f64):f64=>a/b;",
+        );
+        assert!(result.contains("    @minLength(3)\n    @isTrimmed()\n    name: string;"));
+        assert!(result.contains("const divide = (a: f64, @notEqual(0) b: f64): f64 =>"));
     }
 
     #[test]

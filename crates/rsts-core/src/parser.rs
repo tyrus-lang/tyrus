@@ -165,6 +165,7 @@ impl Parser {
         self.expect(&Token::LBrace)?;
         let mut fields = Vec::new();
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            let decorators = self.parse_decorators()?;
             let readonly = matches!(self.peek(), Some(Token::Readonly));
             if readonly {
                 self.advance();
@@ -190,10 +191,34 @@ impl Parser {
                 ty,
                 readonly,
                 optional,
+                decorators,
             });
         }
         self.expect(&Token::RBrace)?;
         Ok(Type::Object(fields))
+    }
+
+    fn parse_decorators(&mut self) -> Result<Vec<ValidatorDecorator>, String> {
+        let mut decorators = Vec::new();
+        while matches!(self.peek(), Some(Token::AtSign)) {
+            self.advance();
+            let name = match self.advance() {
+                Some(Token::Ident(name)) => name.clone(),
+                other => {
+                    return Err(format!(
+                        "Expected validator name after `@`, found {other:?}"
+                    ))
+                }
+            };
+            let args = if matches!(self.peek(), Some(Token::LParen)) {
+                self.advance();
+                self.parse_args()?
+            } else {
+                Vec::new()
+            };
+            decorators.push(ValidatorDecorator { name, args });
+        }
+        Ok(decorators)
     }
 
     /// Parse the initializer of a variable declaration after its type. A present
@@ -433,6 +458,7 @@ impl Parser {
             self.expect(&Token::LBrace)?;
             let mut fields = Vec::new();
             while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                let decorators = self.parse_decorators()?;
                 let readonly = matches!(self.peek(), Some(Token::Readonly));
                 if readonly {
                     self.advance();
@@ -458,6 +484,7 @@ impl Parser {
                     ty,
                     readonly,
                     optional,
+                    decorators,
                 });
             }
             self.expect(&Token::RBrace)?;
@@ -1488,6 +1515,7 @@ impl Parser {
                     return Ok(Expr::ArrowFn {
                         type_params: Vec::new(),
                         params: vec![Param {
+                            decorators: Vec::new(),
                             pattern: ParamPattern::Name(name),
                             ty: Type::Infer,
                             mutable: false,
@@ -1941,6 +1969,8 @@ impl Parser {
         let mut params = vec![];
 
         while !matches!(self.peek(), Some(Token::RParen) | None) {
+            let decorators = self.parse_decorators()?;
+
             // ...name (rest parameter)
             let rest = if matches!(self.peek(), Some(Token::Ellipsis)) {
                 self.advance();
@@ -2049,6 +2079,7 @@ impl Parser {
             };
 
             params.push(Param {
+                decorators,
                 pattern,
                 ty,
                 mutable,

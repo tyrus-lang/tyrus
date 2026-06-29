@@ -59,6 +59,12 @@ pub struct TypeParam {
     pub constraint: Option<Type>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValidatorDecorator {
+    pub name: String,
+    pub args: Vec<Expr>,
+}
+
 impl std::fmt::Display for Type {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -238,6 +244,7 @@ impl ParamPattern {
 /// for `?`, `= expr`, and `...name` (rest).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Param {
+    pub decorators: Vec<ValidatorDecorator>,
     pub pattern: ParamPattern,
     pub ty: Type,
     pub mutable: bool,
@@ -255,6 +262,7 @@ pub struct Field {
     pub ty: Type,
     pub readonly: bool,
     pub optional: bool,
+    pub decorators: Vec<ValidatorDecorator>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

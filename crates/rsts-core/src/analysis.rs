@@ -407,6 +407,7 @@ pub fn analyze_with_imports(
     // Index-access sites already claimed by an out-of-bounds diagnostic, so two
     // accesses with the same shape (`xs[5]` twice) land on distinct spans.
     let mut oob_sites_used: Vec<Range<usize>> = Vec::new();
+    let mut validator_sites_used: Vec<Range<usize>> = Vec::new();
     for diagnostic in check_result.diagnostics {
         let mut range = diagnostic
             .subject
@@ -423,6 +424,18 @@ pub fn analyze_with_imports(
         let mut message = diagnostic.message;
         let mut related = Vec::new();
         let mut help = Vec::new();
+        if matches!(
+            diagnostic.code,
+            "unknown-validator" | "invalid-validator-target" | "invalid-validator-argument"
+        ) {
+            if let Some(precise) = locate_validator(
+                diagnostic.subject.as_deref(),
+                &tokens,
+                &mut validator_sites_used,
+            ) {
+                range = precise;
+            }
+        }
         // The AST has no spans, so a constant out-of-bounds error is anchored by
         // re-finding the exact `name[index]` access in the token stream.
         if diagnostic.code == "E0606" {
@@ -1097,9 +1110,9 @@ impl<'a> NodeSpanCollector<'a> {
                     self.synthetic_expression(value, range);
                 }
             }
-            Stmt::Assign { value, .. }
-            | Stmt::Return(Some(value))
-            | Stmt::Expr(value) => self.synthetic_expression(value, range),
+            Stmt::Assign { value, .. } | Stmt::Return(Some(value)) | Stmt::Expr(value) => {
+                self.synthetic_expression(value, range)
+            }
             Stmt::IndexAssign { index, value, .. } => {
                 self.synthetic_expression(index, range);
                 self.synthetic_expression(value, range);
@@ -1625,6 +1638,32 @@ fn locate_index_access(
         }
         let range = start..close.range.end;
         if used.contains(&range) {
+            continue;
+        }
+        used.push(range.clone());
+        return Some(range);
+    }
+    None
+}
+
+fn locate_validator(
+    subject: Option<&str>,
+    tokens: &[SpannedToken],
+    used: &mut Vec<Range<usize>>,
+) -> Option<Range<usize>> {
+    let name = subject?.strip_prefix('@')?;
+    for (index, token) in tokens.iter().enumerate() {
+        if !matches!(token.token, Token::AtSign) {
+            continue;
+        }
+        let Some(next) = tokens.get(index + 1) else {
+            continue;
+        };
+        if !matches!(&next.token, Token::Ident(value) if value == name) {
+            continue;
+        }
+        let range = token.range.start..next.range.end;
+        if used.iter().any(|used| *used == range) {
             continue;
         }
         used.push(range.clone());

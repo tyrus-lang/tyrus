@@ -2,6 +2,7 @@ use crate::ast::{
     resolve_enum, BinOp, Expr, Field, Item, MatchPattern, Param, ParamPattern, Program,
     ResolvedEnum, Stmt, TemplatePart, Type,
 };
+use crate::validators::{validate_decorator, ValidatorTargetKind};
 use std::collections::{HashMap, HashSet};
 
 mod functional_arrays;
@@ -195,18 +196,21 @@ impl TypeChecker {
                     ty: Type::Str,
                     readonly: false,
                     optional: false,
+                    decorators: Vec::new(),
                 },
                 crate::ast::Field {
                     name: "path".to_string(),
                     ty: Type::Str,
                     readonly: false,
                     optional: false,
+                    decorators: Vec::new(),
                 },
                 crate::ast::Field {
                     name: "body".to_string(),
                     ty: Type::Str,
                     readonly: false,
                     optional: false,
+                    decorators: Vec::new(),
                 },
             ],
         );
@@ -218,12 +222,14 @@ impl TypeChecker {
                     ty: Type::I32,
                     readonly: false,
                     optional: false,
+                    decorators: Vec::new(),
                 },
                 crate::ast::Field {
                     name: "body".to_string(),
                     ty: Type::Str,
                     readonly: false,
                     optional: false,
+                    decorators: Vec::new(),
                 },
             ],
         );
@@ -235,36 +241,42 @@ impl TypeChecker {
                     ty: Type::Array(Box::new(Type::Str)),
                     readonly: false,
                     optional: false,
+                    decorators: Vec::new(),
                 },
                 crate::ast::Field {
                     name: "methods".to_string(),
                     ty: Type::Array(Box::new(Type::Str)),
                     readonly: false,
                     optional: false,
+                    decorators: Vec::new(),
                 },
                 crate::ast::Field {
                     name: "allowedHeaders".to_string(),
                     ty: Type::Array(Box::new(Type::Str)),
                     readonly: false,
                     optional: false,
+                    decorators: Vec::new(),
                 },
                 crate::ast::Field {
                     name: "exposedHeaders".to_string(),
                     ty: Type::Array(Box::new(Type::Str)),
                     readonly: false,
                     optional: false,
+                    decorators: Vec::new(),
                 },
                 crate::ast::Field {
                     name: "credentials".to_string(),
                     ty: Type::Bool,
                     readonly: false,
                     optional: false,
+                    decorators: Vec::new(),
                 },
                 crate::ast::Field {
                     name: "maxAge".to_string(),
                     ty: Type::I32,
                     readonly: false,
                     optional: false,
+                    decorators: Vec::new(),
                 },
             ],
         );
@@ -281,6 +293,7 @@ impl TypeChecker {
         for item in &program.items {
             match item {
                 Item::InterfaceDecl { name, fields } => {
+                    self.validate_field_decorators(fields);
                     if self
                         .interfaces
                         .insert(name.clone(), fields.clone())
@@ -357,6 +370,7 @@ impl TypeChecker {
                     ret_type,
                     ..
                 } => {
+                    self.validate_param_decorators(params);
                     self.fn_param_metadata.insert(name.clone(), params.clone());
                     let parameter_types = params.iter().map(|param| param.ty.clone()).collect();
                     let ty = if type_params.is_empty() {
@@ -2978,9 +2992,7 @@ impl TypeChecker {
             return None;
         }
         match value {
-            Expr::ArrayLit(items)
-                if !items.iter().any(|item| matches!(item, Expr::Spread(_))) =>
-            {
+            Expr::ArrayLit(items) if !items.iter().any(|item| matches!(item, Expr::Spread(_))) => {
                 Some(items.len())
             }
             Expr::MethodCall { object, method, .. }
@@ -3482,6 +3494,42 @@ impl TypeChecker {
         }
     }
 
+    fn validate_field_decorators(&mut self, fields: &[Field]) {
+        for field in fields {
+            for decorator in &field.decorators {
+                for diagnostic in
+                    validate_decorator(decorator, &field.ty, ValidatorTargetKind::Field)
+                {
+                    self.diagnostics.push(CheckDiagnostic {
+                        code: diagnostic.code,
+                        severity: CheckSeverity::Error,
+                        message: diagnostic.message,
+                        subject: Some(format!("@{}", decorator.name)),
+                        prefer_declaration: false,
+                    });
+                }
+            }
+        }
+    }
+
+    fn validate_param_decorators(&mut self, params: &[Param]) {
+        for param in params {
+            for decorator in &param.decorators {
+                for diagnostic in
+                    validate_decorator(decorator, &param.ty, ValidatorTargetKind::Parameter)
+                {
+                    self.diagnostics.push(CheckDiagnostic {
+                        code: diagnostic.code,
+                        severity: CheckSeverity::Error,
+                        message: diagnostic.message,
+                        subject: Some(format!("@{}", decorator.name)),
+                        prefer_declaration: false,
+                    });
+                }
+            }
+        }
+    }
+
     fn error(&mut self, code: &'static str, message: String, subject: Option<&str>) {
         self.diagnostics.push(CheckDiagnostic {
             code,
@@ -3621,6 +3669,7 @@ fn const_assertion_type(expr: &Expr) -> Type {
                     ty: const_assertion_type(value),
                     readonly: true,
                     optional: false,
+                    decorators: Vec::new(),
                 })
                 .collect(),
         ),
@@ -3682,6 +3731,7 @@ fn value_type_to_type(value: &ValueType) -> Option<Type> {
                         ty,
                         readonly: false,
                         optional: false,
+                        decorators: Vec::new(),
                     })
                 })
                 .collect(),
@@ -4295,7 +4345,10 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
             args.iter().for_each(|arg| walk_expr_mutations(arg, names));
         }
         // `&mut xs` lets a callee mutate `xs`, including changing its length.
-        Expr::Borrow { mutable: true, name } => {
+        Expr::Borrow {
+            mutable: true,
+            name,
+        } => {
             names.insert(name.clone());
         }
         Expr::BinOp { left, right, .. } => {

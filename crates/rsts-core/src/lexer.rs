@@ -381,6 +381,9 @@ pub enum Token {
     #[token("?")]
     Question,
 
+    #[token("@")]
+    AtSign,
+
     #[token(":")]
     Colon,
 

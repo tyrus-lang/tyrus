@@ -10,9 +10,9 @@
 - Todo conteúdo do repositório deve ser escrito em inglês: código, identificadores,
   comentários, mensagens, diagnósticos, documentação, exemplos, fixtures, testes e
   saída de scripts.
-- As únicas exceções são `ROADMAP.md` e este `AGENTS.md`, que devem permanecer em
-  português.
-- Não introduza textos de interface ou demonstração em português fora dessas duas
+- As únicas exceções são `ROADMAP.md`, este `AGENTS.md` e arquivos cujo nome
+  comece com `implement` e termine com `.md`, que devem permanecer em português.
+- Não introduza textos de interface ou demonstração em português fora dessas
   exceções.
 
 ## Direção da linguagem

@@ -24,6 +24,35 @@ fn rejects_null_as_a_type() {
 }
 
 #[test]
+fn parses_validator_decorators_on_fields_and_parameters() {
+    let program = parse(
+        r#"
+            interface UserInput {
+                @minLength(3, "too short")
+                @isTrimmed()
+                name: string;
+            }
+
+            const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
+        "#,
+    );
+    let Item::InterfaceDecl { fields, .. } = &program.items[0] else {
+        panic!("expected interface declaration");
+    };
+    assert_eq!(fields[0].decorators.len(), 2);
+    assert_eq!(fields[0].decorators[0].name, "minLength");
+    assert_eq!(fields[0].decorators[0].args.len(), 2);
+    assert_eq!(fields[0].decorators[1].name, "isTrimmed");
+
+    let Item::FnDecl { params, .. } = &program.items[1] else {
+        panic!("expected function declaration");
+    };
+    assert!(params[0].decorators.is_empty());
+    assert_eq!(params[1].decorators.len(), 1);
+    assert_eq!(params[1].decorators[0].name, "notEqual");
+}
+
+#[test]
 fn parses_while_loop() {
     let program = parse("const main = (): void => { let i: i32 = 0; while (i < 3) { i += 1; } };");
     let Item::FnDecl { body, .. } = &program.items[0] else {

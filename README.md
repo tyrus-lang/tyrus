@@ -1050,6 +1050,41 @@ value. Object literals are checked for missing, extra, and incorrectly typed
 fields, and `{ ...object, key: value }` creates an immutable update with the
 same interface layout as the source object.
 
+Validator decorators can be attached to interface fields, object type fields,
+and function parameters. The compiler parses them as first-class metadata and
+checks that each validator exists, is used on a compatible type, and receives
+literal arguments of the expected kind:
+
+```typescript
+interface UserInput {
+    @minLength(3)
+    name: string;
+
+    @maxLength(80, "display name accepts at most 80 characters")
+    displayName: string;
+
+    @email()
+    primaryEmail: string;
+
+    @email("invalid e-mail")
+    recoveryEmail: string;
+
+    @min(18)
+    age: i32;
+
+    @min(18, "guardian age must be at least 18")
+    guardianAge: i32;
+}
+
+const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
+const safeDivide = (a: f64, @notEqual(0, "division by zero is not allowed") b: f64): f64 => a / b;
+```
+
+Invalid decorators produce stable diagnostics such as
+`unknown-validator`, `invalid-validator-target`, and
+`invalid-validator-argument`. Runtime validation code generation is planned but
+not emitted yet.
+
 ### Enums
 
 rsts uses TypeScript-style `enum` declarations, but lowers them like the modern

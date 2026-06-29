@@ -584,12 +584,14 @@ fn interface_import_resolves_correctly() {
             ty: Type::F64,
             optional: false,
             readonly: false,
+            decorators: Vec::new(),
         },
         Field {
             name: "y".to_string(),
             ty: Type::F64,
             optional: false,
             readonly: false,
+            decorators: Vec::new(),
         },
     ];
     let source = r#"
@@ -629,24 +631,28 @@ fn account_interface_with_optional_and_readonly_fields() {
             ty: Type::U64,
             readonly: true,
             optional: false,
+            decorators: Vec::new(),
         },
         Field {
             name: "owner".to_string(),
             ty: Type::Str,
             readonly: false,
             optional: false,
+            decorators: Vec::new(),
         },
         Field {
             name: "nickname".to_string(),
             ty: Type::Str,
             readonly: false,
             optional: true,
+            decorators: Vec::new(),
         },
         Field {
             name: "active".to_string(),
             ty: Type::Bool,
             readonly: false,
             optional: false,
+            decorators: Vec::new(),
         },
     ];
     let source = r#"
@@ -669,4 +675,16 @@ console.log(account);
         errors.is_empty(),
         "Account object literal should not produce errors: {errors:?}"
     );
+}
+
+#[test]
+fn validator_diagnostics_point_at_decorator() {
+    let source = "interface UserInput { @min(3) name: string; }";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "invalid-validator-target")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(&source[diagnostic.range.clone()], "@min");
 }
