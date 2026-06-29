@@ -883,8 +883,13 @@ impl Printer {
     }
 
     fn is_block_item(item: &Item) -> bool {
-        matches!(item, Item::FnDecl { .. })
-            || matches!(item, Item::Stmt(stmt) if Self::is_block_stmt(stmt))
+        match item {
+            // Multi-line declarations with a braced body. `InterfaceDecl`
+            // covers both `interface X { ... }` and `type X = { ... }`.
+            Item::FnDecl { .. } | Item::InterfaceDecl { .. } | Item::EnumDecl { .. } => true,
+            Item::Stmt(stmt) => Self::is_block_stmt(stmt),
+            _ => false,
+        }
     }
 
     // ── Body printer with blank_lines_around_blocks support ──
@@ -1992,6 +1997,21 @@ mod tests {
         assert_eq!(
             result,
             "import { x } from \"mod1\";\nimport { y } from \"mod2\";\n\nconst a: i32 = 1;\n"
+        );
+    }
+
+    #[test]
+    fn blank_lines_around_interface_type_and_enum() {
+        // `blank_lines_around_blocks` (default on) must surround interface,
+        // object-form `type`, and enum declarations.
+        let result = fmt("const a:i32=1;type A={a:string;};interface B{b:i32;}enum E{X,Y}const b:i32=2;");
+        assert_eq!(
+            result,
+            "const a: i32 = 1;\n\n\
+             type A = {\n    a: string;\n};\n\n\
+             interface B {\n    b: i32;\n}\n\n\
+             enum E {\n    X,\n    Y,\n}\n\n\
+             const b: i32 = 2;\n"
         );
     }
 
