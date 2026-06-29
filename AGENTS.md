@@ -98,6 +98,9 @@
   atualizar testes cobrindo range primário, related information e help.
 - Hover e completion de funções devem exibir nomes e tipos dos parâmetros quando
   disponíveis.
+- Quando sugerir mensagens de commit, use Conventional Commits, incluindo o
+  prefixo apropriado antes da mensagem, como `feat:`, `fix:`, `docs:`,
+  `test:`, `refactor:` ou `chore:`.
 - Preserve alterações existentes do usuário e não modifique arquivos fora do
   escopo da tarefa.
 

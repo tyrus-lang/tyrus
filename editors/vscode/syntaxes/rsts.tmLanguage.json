@@ -8,6 +8,7 @@
     { "include": "#strings" },
     { "include": "#numbers" },
     { "include": "#builtins" },
+    { "include": "#decorators" },
     { "include": "#keywords" },
     { "include": "#generic-parameters" },
     { "include": "#types" },
@@ -72,6 +73,17 @@
           "patterns": [
             { "name": "constant.character.escape.rsts", "match": "\\\\(?:[\\\\'nrt0]|u\\{[0-9A-Fa-f]+\\})" }
           ]
+        }
+      ]
+    },
+    "decorators": {
+      "patterns": [
+        {
+          "match": "(@)([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+          "captures": {
+            "1": { "name": "punctuation.definition.decorator.rsts" },
+            "2": { "name": "entity.name.function.decorator.rsts" }
+          }
         }
       ]
     },
