@@ -1102,9 +1102,25 @@ Invalid decorators produce stable diagnostics such as
 `unknown-validator`, `invalid-validator-target`, and
 `invalid-validator-argument`. Repeated or incompatible validators on the same
 target produce `redundant-validator` warnings and `contradictory-validator`
-errors. The Language Server offers validator autocomplete after `@` and hover
+errors.
+
+When an object literal is checked against a decorated type, validators that can
+be evaluated from literals also run at compile time:
+
+```typescript
+interface ProductFilter {
+    @min(5)
+    limit: i32;
+}
+
+const filter: ProductFilter = {
+    limit: 3, // error[validator-failed]
+};
+```
+
+The Language Server offers validator autocomplete after `@` and hover
 documentation with each validator signature and default error message. Runtime
-validation code generation is planned but not emitted yet.
+validation code generation for dynamic values is planned but not emitted yet.
 
 ### Enums
 

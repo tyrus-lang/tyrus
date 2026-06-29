@@ -197,7 +197,10 @@ const main = (): void => {
     );
 }
 
-fn codes<'a>(diagnostics: &'a [crate::LintDiagnostic], code: &str) -> Vec<&'a crate::LintDiagnostic> {
+fn codes<'a>(
+    diagnostics: &'a [crate::LintDiagnostic],
+    code: &str,
+) -> Vec<&'a crate::LintDiagnostic> {
     diagnostics.iter().filter(|d| d.code == code).collect()
 }
 
@@ -368,7 +371,11 @@ const main = (items: string[]): void => {
 "#;
     let diagnostics = lint_source(source, &LintConfig::default());
     let hits = codes(&diagnostics, "no-string-concat-in-loop");
-    assert_eq!(hits.len(), 1, "only the string concat should fire, not the i32 sum");
+    assert_eq!(
+        hits.len(),
+        1,
+        "only the string concat should fire, not the i32 sum"
+    );
     assert!(hits[0].message.contains("output"));
 }
 

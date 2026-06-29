@@ -114,10 +114,9 @@ pub(super) fn auto_import_edit(source: &str, module: &str, name: &str) -> Option
     // Already imported (same module): nothing to add — avoids a duplicate import
     // even when the file does not currently parse.
     let imports = scan_imports(source);
-    if imports
-        .iter()
-        .any(|import| import.source == module && import.specifiers.iter().any(|(_, local)| local == name))
-    {
+    if imports.iter().any(|import| {
+        import.source == module && import.specifiers.iter().any(|(_, local)| local == name)
+    }) {
         return None;
     }
     let mut grouped = HashMap::<String, Vec<String>>::new();
@@ -128,7 +127,10 @@ pub(super) fn auto_import_edit(source: &str, module: &str, name: &str) -> Option
             } else {
                 format!("{imported} as {local}")
             };
-            grouped.entry(import.source.clone()).or_default().push(specifier);
+            grouped
+                .entry(import.source.clone())
+                .or_default()
+                .push(specifier);
         }
     }
     grouped

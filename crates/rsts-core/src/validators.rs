@@ -372,6 +372,104 @@ pub fn validator_message(decorator: &ValidatorDecorator) -> Option<String> {
         .or_else(|| Some(validator_default_message_text(spec.name).to_string()))
 }
 
+pub fn validator_display(decorator: &ValidatorDecorator) -> String {
+    if decorator.args.is_empty() {
+        return format!("@{}()", decorator.name);
+    }
+    let args = decorator
+        .args
+        .iter()
+        .map(validator_arg_display)
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("@{}({args})", decorator.name)
+}
+
+pub fn validate_literal_value(decorator: &ValidatorDecorator, value: &Expr) -> Option<String> {
+    let spec = find_spec(&decorator.name)?;
+    if validate_args(spec, &decorator.args).is_some() {
+        return None;
+    }
+    let valid = match decorator.name.as_str() {
+        "equal" => primitive_arg_expr(&decorator.args, 0)
+            .zip(primitive_value(value))
+            .is_some_and(|(expected, actual)| expected == actual),
+        "notEqual" => primitive_arg_expr(&decorator.args, 0)
+            .zip(primitive_value(value))
+            .is_some_and(|(expected, actual)| expected != actual),
+        "in" => literal_array_arg(&decorator.args, 0)
+            .zip(primitive_value(value))
+            .is_some_and(|(values, actual)| values.iter().any(|expected| expected == &actual)),
+        "notIn" => literal_array_arg(&decorator.args, 0)
+            .zip(primitive_value(value))
+            .is_some_and(|(values, actual)| values.iter().all(|expected| expected != &actual)),
+        "min" => numeric_value(value)
+            .zip(numeric_arg_value(&decorator.args, 0))
+            .is_some_and(|(actual, min)| actual >= min),
+        "max" => numeric_value(value)
+            .zip(numeric_arg_value(&decorator.args, 0))
+            .is_some_and(|(actual, max)| actual <= max),
+        "range" => numeric_value(value)
+            .zip(numeric_arg_value(&decorator.args, 0))
+            .zip(numeric_arg_value(&decorator.args, 1))
+            .is_some_and(|((actual, min), max)| actual >= min && actual <= max),
+        "positive" => numeric_value(value).is_some_and(|actual| actual > 0.0),
+        "negative" => numeric_value(value).is_some_and(|actual| actual < 0.0),
+        "nonNegative" => numeric_value(value).is_some_and(|actual| actual >= 0.0),
+        "nonPositive" => numeric_value(value).is_some_and(|actual| actual <= 0.0),
+        "integer" | "safeInteger" => integer_value(value).is_some(),
+        "multipleOf" => numeric_value(value)
+            .zip(numeric_arg_value(&decorator.args, 0))
+            .is_some_and(|(actual, n)| n != 0.0 && (actual % n).abs() <= f64::EPSILON),
+        "powerOfTwo" => {
+            integer_value(value).is_some_and(|actual| actual > 0 && (actual & (actual - 1)) == 0)
+        }
+        "minLength" => string_len(value)
+            .zip(integer_arg_value(&decorator.args, 0))
+            .is_some_and(|(actual, min)| actual >= min),
+        "maxLength" => string_len(value)
+            .zip(integer_arg_value(&decorator.args, 0))
+            .is_some_and(|(actual, max)| actual <= max),
+        "length" => string_len(value)
+            .zip(integer_arg_value(&decorator.args, 0))
+            .is_some_and(|(actual, exact)| actual == exact),
+        "notEmpty" => string_value(value).is_some_and(|actual| !actual.is_empty()),
+        "notBlank" => string_value(value).is_some_and(|actual| !actual.trim().is_empty()),
+        "isTrimmed" => string_value(value).is_some_and(|actual| actual.trim() == actual),
+        "isLowercase" => string_value(value).is_some_and(|actual| actual.to_lowercase() == actual),
+        "isUppercase" => string_value(value).is_some_and(|actual| actual.to_uppercase() == actual),
+        "startsWith" => string_value(value)
+            .zip(string_arg_value(&decorator.args, 0))
+            .is_some_and(|(actual, prefix)| actual.starts_with(prefix)),
+        "endsWith" => string_value(value)
+            .zip(string_arg_value(&decorator.args, 0))
+            .is_some_and(|(actual, suffix)| actual.ends_with(suffix)),
+        "includes" => string_value(value)
+            .zip(string_arg_value(&decorator.args, 0))
+            .is_some_and(|(actual, needle)| actual.contains(needle)),
+        "minItems" => array_len(value)
+            .zip(integer_arg_value(&decorator.args, 0))
+            .is_some_and(|(actual, min)| actual >= min),
+        "maxItems" => array_len(value)
+            .zip(integer_arg_value(&decorator.args, 0))
+            .is_some_and(|(actual, max)| actual <= max),
+        "lengthItems" => array_len(value)
+            .zip(integer_arg_value(&decorator.args, 0))
+            .is_some_and(|(actual, exact)| actual == exact),
+        "notEmptyItems" => array_len(value).is_some_and(|actual| actual > 0),
+        "unique" => literal_array_value(value).is_some_and(|values| {
+            values
+                .iter()
+                .enumerate()
+                .all(|(index, value)| !values[..index].iter().any(|previous| previous == value))
+        }),
+        "notNull" | "required" => !matches!(value, Expr::Null),
+        _ => return None,
+    };
+
+    (!valid).then(|| validator_message(decorator).unwrap_or_else(|| "value is invalid".to_string()))
+}
+
 pub fn validate_decorator(
     decorator: &ValidatorDecorator,
     target_type: &Type,
@@ -581,6 +679,26 @@ fn custom_message<'a>(spec: &ValidatorSpec, args: &'a [Expr]) -> Option<&'a str>
     match args.last()? {
         Expr::StrLit(message) => Some(message.as_str()),
         _ => None,
+    }
+}
+
+fn validator_arg_display(expr: &Expr) -> String {
+    match expr {
+        Expr::StrLit(value) => format!("\"{}\"", value.escape_default()),
+        Expr::IntLit(value) => value.to_string(),
+        Expr::FloatLit(value) => value.to_string(),
+        Expr::BoolLit(value) => value.to_string(),
+        Expr::Null => "null".to_string(),
+        Expr::ArrayLit(values) => {
+            let values = values
+                .iter()
+                .map(validator_arg_display)
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("[{values}]")
+        }
+        Expr::Neg(inner) => format!("-{}", validator_arg_display(inner)),
+        _ => expr_display(expr),
     }
 }
 
@@ -867,6 +985,85 @@ fn integer_literal(expr: &Expr) -> Option<i64> {
         Expr::IntLit(value) => Some(*value),
         _ => None,
     }
+}
+
+fn primitive_arg_expr(args: &[Expr], index: usize) -> Option<Expr> {
+    primitive_value(args.get(index)?)
+}
+
+fn numeric_arg_value(args: &[Expr], index: usize) -> Option<f64> {
+    numeric_value(args.get(index)?)
+}
+
+fn integer_arg_value(args: &[Expr], index: usize) -> Option<i64> {
+    integer_value(args.get(index)?)
+}
+
+fn string_arg_value(args: &[Expr], index: usize) -> Option<&str> {
+    string_value(args.get(index)?)
+}
+
+fn literal_array_arg(args: &[Expr], index: usize) -> Option<Vec<Expr>> {
+    literal_array_value(args.get(index)?)
+}
+
+fn numeric_value(expr: &Expr) -> Option<f64> {
+    match expr {
+        Expr::IntLit(value) => Some(*value as f64),
+        Expr::FloatLit(value) => Some(*value),
+        Expr::Neg(inner) => numeric_value(inner).map(|value| -value),
+        _ => None,
+    }
+}
+
+fn integer_value(expr: &Expr) -> Option<i64> {
+    match expr {
+        Expr::IntLit(value) => Some(*value),
+        Expr::Neg(inner) => integer_value(inner).map(|value| -value),
+        _ => None,
+    }
+}
+
+fn string_value(expr: &Expr) -> Option<&str> {
+    match expr {
+        Expr::StrLit(value) => Some(value.as_str()),
+        _ => None,
+    }
+}
+
+fn string_len(expr: &Expr) -> Option<i64> {
+    string_value(expr).map(|value| value.chars().count() as i64)
+}
+
+fn array_len(expr: &Expr) -> Option<i64> {
+    let Expr::ArrayLit(values) = expr else {
+        return None;
+    };
+    values
+        .iter()
+        .all(|value| !matches!(value, Expr::Spread(_)))
+        .then_some(values.len() as i64)
+}
+
+fn primitive_value(expr: &Expr) -> Option<Expr> {
+    match expr {
+        Expr::StrLit(_) | Expr::IntLit(_) | Expr::FloatLit(_) | Expr::BoolLit(_) | Expr::Null => {
+            Some(expr.clone())
+        }
+        Expr::Neg(inner) => match inner.as_ref() {
+            Expr::IntLit(value) => Some(Expr::IntLit(-value)),
+            Expr::FloatLit(value) => Some(Expr::FloatLit(-value)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn literal_array_value(expr: &Expr) -> Option<Vec<Expr>> {
+    let Expr::ArrayLit(values) = expr else {
+        return None;
+    };
+    values.iter().map(primitive_value).collect()
 }
 
 #[cfg(test)]

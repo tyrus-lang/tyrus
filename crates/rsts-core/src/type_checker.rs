@@ -3,7 +3,8 @@ use crate::ast::{
     ResolvedEnum, Stmt, TemplatePart, Type,
 };
 use crate::validators::{
-    validate_decorator, validate_decorator_set, ValidatorDiagnosticSeverity, ValidatorTargetKind,
+    validate_decorator, validate_decorator_set, validate_literal_value, validator_display,
+    ValidatorDiagnosticSeverity, ValidatorTargetKind,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -1415,6 +1416,9 @@ impl TypeChecker {
         } else {
             self.check_expr_inner(expr)
         };
+        if let (Expr::ObjectLit(fields), Some(expected_ty)) = (expr, expected) {
+            self.validate_object_literal_decorators(expected_ty, fields);
+        }
         let ordinal = self.expressions.len() as u32;
         self.expressions.push(InferredExpression {
             ordinal,
@@ -3492,6 +3496,47 @@ impl TypeChecker {
         match value {
             ValueType::Object(fields) => Some(fields.clone()),
             ValueType::Known(ty) => self.resolve_object_type(ty),
+            _ => None,
+        }
+    }
+
+    fn validate_object_literal_decorators(&mut self, expected: &Type, actual: &[(String, Expr)]) {
+        let Some(expected_fields) = self.decorated_object_fields(expected) else {
+            return;
+        };
+        for field in expected_fields {
+            if field.decorators.is_empty() {
+                continue;
+            }
+            let Some((_, value)) = actual.iter().find(|(name, _)| name == &field.name) else {
+                continue;
+            };
+            for decorator in &field.decorators {
+                if let Some(message) = validate_literal_value(decorator, value) {
+                    let validator = validator_display(decorator);
+                    self.diagnostics.push(CheckDiagnostic {
+                        code: "validator-failed",
+                        severity: CheckSeverity::Error,
+                        message: format!("`{validator}` failed for `{}`: {message}", field.name),
+                        subject: Some(field.name.clone()),
+                        prefer_declaration: false,
+                    });
+                }
+            }
+        }
+    }
+
+    fn decorated_object_fields(&self, ty: &Type) -> Option<Vec<Field>> {
+        match transparent_type(ty) {
+            Type::Named(name) => self.interfaces.get(name).cloned().or_else(|| {
+                self.type_aliases
+                    .get(name)
+                    .and_then(|alias| match transparent_type(alias) {
+                        Type::Object(fields) => Some(fields.clone()),
+                        _ => None,
+                    })
+            }),
+            Type::Object(fields) => Some(fields.clone()),
             _ => None,
         }
     }

@@ -105,9 +105,9 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                         expression(value, names);
                     }
                 }
-                Stmt::Assign { value, .. }
-                | Stmt::Return(Some(value))
-                | Stmt::Expr(value) => expression(value, names),
+                Stmt::Assign { value, .. } | Stmt::Return(Some(value)) | Stmt::Expr(value) => {
+                    expression(value, names)
+                }
                 Stmt::IndexAssign { name, index, value } => {
                     names.insert(name.clone());
                     expression(index, names);

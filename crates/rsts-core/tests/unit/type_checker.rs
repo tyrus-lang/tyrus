@@ -101,6 +101,103 @@ fn validates_validator_redundancy_and_contradictions() {
 }
 
 #[test]
+fn validates_decorated_object_literal_values_when_literal() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            interface ProductFilter {
+                @min(5)
+                limit: i32;
+
+                @minLength(3)
+                query: string;
+            }
+
+            const filter: ProductFilter = {
+                limit: 5,
+                query: "notebook",
+            };
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    let default_message_diagnostics = diagnostics(
+        r#"
+        interface ProductFilter {
+            @min(5)
+            limit: i32;
+        }
+
+        const filter: ProductFilter = {
+            limit: 3,
+        };
+        "#,
+    );
+    assert!(
+        default_message_diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "validator-failed"
+                && diagnostic.message.contains("@min(5)")),
+        "expected validator label in default message, got {default_message_diagnostics:#?}"
+    );
+    let diagnostics = diagnostics(
+        r#"
+        interface ProductFilter {
+            @min(5, "limit must be at least 5")
+            limit: i32;
+        }
+
+        const filter: ProductFilter = {
+            limit: 3,
+        };
+        "#,
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "validator-failed"
+                && diagnostic.message.contains("@min(5")
+                && diagnostic.message.contains("limit must be at least 5")),
+        "expected custom validator message, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn validates_decorated_inline_object_literal_values() {
+    assert_error(
+        r#"
+        type ProductFilter = {
+            @notEmpty()
+            query: string;
+        };
+
+        const filter: ProductFilter = {
+            query: "",
+        };
+        "#,
+        "validator-failed",
+    );
+}
+
+#[test]
+fn validates_decorated_object_literal_arguments_when_literal() {
+    assert_error(
+        r#"
+        interface ProductFilter {
+            @maxItems(2)
+            tags: string[];
+        }
+
+        const search = (filter: ProductFilter): void => {};
+        search({
+            tags: ["a", "b", "c"],
+        });
+        "#,
+        "validator-failed",
+    );
+}
+
+#[test]
 fn rejects_wrong_call_arity_and_argument_type() {
     let source = r#"
         const add = (a: i32, b: i32): i32 => a + b;

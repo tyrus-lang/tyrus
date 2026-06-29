@@ -1401,9 +1401,9 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
                         expr_refs(value, names);
                     }
                 }
-                Stmt::Assign { value, .. }
-                | Stmt::Return(Some(value))
-                | Stmt::Expr(value) => expr_refs(value, names),
+                Stmt::Assign { value, .. } | Stmt::Return(Some(value)) | Stmt::Expr(value) => {
+                    expr_refs(value, names)
+                }
                 Stmt::IndexAssign { name, index, value } => {
                     names.insert(name.clone());
                     expr_refs(index, names);

@@ -407,6 +407,7 @@ pub fn analyze_with_imports(
     // Index-access sites already claimed by an out-of-bounds diagnostic, so two
     // accesses with the same shape (`xs[5]` twice) land on distinct spans.
     let mut oob_sites_used: Vec<Range<usize>> = Vec::new();
+    let mut object_field_sites_used: Vec<Range<usize>> = Vec::new();
     let mut validator_sites_used: Vec<Range<usize>> = Vec::new();
     for diagnostic in check_result.diagnostics {
         let mut range = diagnostic
@@ -436,6 +437,15 @@ pub fn analyze_with_imports(
                 diagnostic.subject.as_deref(),
                 &tokens,
                 &mut validator_sites_used,
+            ) {
+                range = precise;
+            }
+        }
+        if diagnostic.code == "validator-failed" {
+            if let Some(precise) = locate_object_field(
+                diagnostic.subject.as_deref(),
+                &tokens,
+                &mut object_field_sites_used,
             ) {
                 range = precise;
             }
@@ -1676,6 +1686,32 @@ fn locate_validator(
             continue;
         }
         let range = token.range.start..next.range.end;
+        if used.iter().any(|used| *used == range) {
+            continue;
+        }
+        used.push(range.clone());
+        return Some(range);
+    }
+    None
+}
+
+fn locate_object_field(
+    subject: Option<&str>,
+    tokens: &[SpannedToken],
+    used: &mut Vec<Range<usize>>,
+) -> Option<Range<usize>> {
+    let name = subject?;
+    for (index, token) in tokens.iter().enumerate().rev() {
+        if !matches!(&token.token, Token::Ident(value) if value == name) {
+            continue;
+        }
+        if !matches!(
+            tokens.get(index + 1).map(|token| &token.token),
+            Some(Token::Colon)
+        ) {
+            continue;
+        }
+        let range = token.range.clone();
         if used.iter().any(|used| *used == range) {
             continue;
         }

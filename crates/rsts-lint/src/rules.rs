@@ -94,13 +94,16 @@ fn collect_deferred_stmt(statement: &Stmt, names: &mut HashSet<String>) {
             collect_deferred(body, names);
         }
         Stmt::Switch { cases, default, .. } => {
-            cases.iter().for_each(|case| collect_deferred(&case.body, names));
+            cases
+                .iter()
+                .for_each(|case| collect_deferred(&case.body, names));
             if let Some(default) = default {
                 collect_deferred(default, names);
             }
         }
         Stmt::Match { arms, default, .. } => {
-            arms.iter().for_each(|arm| collect_deferred(&arm.body, names));
+            arms.iter()
+                .for_each(|arm| collect_deferred(&arm.body, names));
             if let Some(default) = default {
                 collect_deferred(default, names);
             }
@@ -519,7 +522,10 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
                 .for_each(|arg| walk_expr_assignments(arg, names));
         }
         // `&mut xs` hands out a mutable borrow, so `xs` must stay mutable.
-        Expr::Borrow { mutable: true, name } => {
+        Expr::Borrow {
+            mutable: true,
+            name,
+        } => {
             names.insert(name.clone());
         }
         Expr::ArrowFn { body, .. } => walk_block_assignments(body, names),
@@ -855,12 +861,26 @@ fn no_duplicate_case(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         match spanned.token {
             Token::Switch => {
                 if let Some((open, close)) = brace_block_after(tokens, index) {
-                    collect_duplicates(ctx, open, close, Token::Case, Token::Colon, &mut diagnostics);
+                    collect_duplicates(
+                        ctx,
+                        open,
+                        close,
+                        Token::Case,
+                        Token::Colon,
+                        &mut diagnostics,
+                    );
                 }
             }
             Token::Match => {
                 if let Some((open, close)) = brace_block_after(tokens, index) {
-                    collect_duplicates(ctx, open, close, Token::When, Token::Arrow, &mut diagnostics);
+                    collect_duplicates(
+                        ctx,
+                        open,
+                        close,
+                        Token::When,
+                        Token::Arrow,
+                        &mut diagnostics,
+                    );
                 }
             }
             _ => {}
@@ -940,9 +960,14 @@ fn prefer_nullish_coalescing(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         let Token::Ident(checked) = &tokens[index].token else {
             continue;
         };
-        let is_pattern = matches!(tokens.get(index + 1).map(|t| &t.token), Some(Token::NotEqEq))
-            && matches!(tokens.get(index + 2).map(|t| &t.token), Some(Token::Null))
-            && matches!(tokens.get(index + 3).map(|t| &t.token), Some(Token::Question))
+        let is_pattern = matches!(
+            tokens.get(index + 1).map(|t| &t.token),
+            Some(Token::NotEqEq)
+        ) && matches!(tokens.get(index + 2).map(|t| &t.token), Some(Token::Null))
+            && matches!(
+                tokens.get(index + 3).map(|t| &t.token),
+                Some(Token::Question)
+            )
             && matches!(
                 tokens.get(index + 4).map(|t| &t.token),
                 Some(Token::Ident(then)) if then == checked
@@ -969,12 +994,16 @@ fn no_unnecessary_allocation(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         if !matches!(tokens[index].token, Token::Dot) {
             continue;
         }
-        let is_full_slice = matches!(
-            tokens.get(index + 1).map(|t| &t.token),
-            Some(Token::Ident(method)) if method == "slice"
-        ) && matches!(tokens.get(index + 2).map(|t| &t.token), Some(Token::LParen))
-            && matches!(tokens.get(index + 3).map(|t| &t.token), Some(Token::IntLit(0)))
-            && matches!(tokens.get(index + 4).map(|t| &t.token), Some(Token::RParen));
+        let is_full_slice =
+            matches!(
+                tokens.get(index + 1).map(|t| &t.token),
+                Some(Token::Ident(method)) if method == "slice"
+            ) && matches!(tokens.get(index + 2).map(|t| &t.token), Some(Token::LParen))
+                && matches!(
+                    tokens.get(index + 3).map(|t| &t.token),
+                    Some(Token::IntLit(0))
+                )
+                && matches!(tokens.get(index + 4).map(|t| &t.token), Some(Token::RParen));
         if !is_full_slice {
             continue;
         }

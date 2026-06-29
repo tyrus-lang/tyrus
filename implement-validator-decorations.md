@@ -168,6 +168,10 @@ ArgumentList       ::= Expression ("," Expression)*
 - [ ] Normalizar a lista de decorators para que a ordem não altere o resultado.
 - [X] Detectar contradições, como `@min(10)` combinado com `@max(5)`.
 - [X] Emitir `error[contradictory-validator]` para regras incompatíveis.
+- [X] Validar em tempo de compilação valores literais de object literals
+      checados contra tipos decorados.
+- [X] Emitir `error[validator-failed]` quando um literal violar um validator
+      avaliável estaticamente.
 - [ ] Fazer o `rsts-lint` emitir warnings para validators redundantes, como
       `@min(1)` combinado com `@min(0)`.
 - [X] Emitir `warning[redundant-validator]` para regras redundantes.

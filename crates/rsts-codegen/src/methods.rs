@@ -415,8 +415,12 @@ impl<'ctx> Codegen<'ctx> {
 
         emit_literal("[", "array.print.open");
 
-        let cond_bb = self.context.append_basic_block(function, "array.print.cond");
-        let body_bb = self.context.append_basic_block(function, "array.print.body");
+        let cond_bb = self
+            .context
+            .append_basic_block(function, "array.print.cond");
+        let body_bb = self
+            .context
+            .append_basic_block(function, "array.print.body");
         let end_bb = self.context.append_basic_block(function, "array.print.end");
         self.builder.build_unconditional_branch(cond_bb).unwrap();
 
@@ -447,7 +451,9 @@ impl<'ctx> Codegen<'ctx> {
             )
             .unwrap();
         let sep_bb = self.context.append_basic_block(function, "array.print.sep");
-        let elem_bb = self.context.append_basic_block(function, "array.print.elem");
+        let elem_bb = self
+            .context
+            .append_basic_block(function, "array.print.elem");
         self.builder
             .build_conditional_branch(is_first, elem_bb, sep_bb)
             .unwrap();
@@ -539,7 +545,9 @@ impl<'ctx> Codegen<'ctx> {
         };
         let bool_ty = self.context.bool_type();
         let printed = self.builder.build_alloca(bool_ty, "obj.printed").unwrap();
-        self.builder.build_store(printed, bool_ty.const_zero()).unwrap();
+        self.builder
+            .build_store(printed, bool_ty.const_zero())
+            .unwrap();
 
         emit_literal("{", "obj.open");
         for (index, field) in fields.iter().enumerate() {

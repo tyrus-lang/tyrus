@@ -701,3 +701,26 @@ fn repeated_validator_warning_points_at_repeated_decorator() {
     let expected = source.rfind("@email").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "@email".len());
 }
+
+#[test]
+fn validator_failed_diagnostic_points_at_object_literal_field() {
+    let source = r#"
+        interface ProductFilter {
+            @min(5)
+            pageSize: i32;
+        }
+
+        const filter: ProductFilter = {
+            pageSize: 3,
+        };
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "validator-failed")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.rfind("pageSize").unwrap();
+    assert_eq!(diagnostic.range, expected..expected + "pageSize".len());
+    assert!(diagnostic.message.contains("@min(5)"));
+}

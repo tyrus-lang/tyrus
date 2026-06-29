@@ -405,9 +405,9 @@ impl Analyzer {
                 self.reads(else_expr, assigned, out);
             }
             Expr::TypeAssert { value, .. } => self.reads(value, assigned, out),
-            Expr::ArrayLit(values) => {
-                values.iter().for_each(|value| self.reads(value, assigned, out))
-            }
+            Expr::ArrayLit(values) => values
+                .iter()
+                .for_each(|value| self.reads(value, assigned, out)),
             Expr::ObjectLit(fields) => fields
                 .iter()
                 .for_each(|(_, value)| self.reads(value, assigned, out)),
@@ -417,9 +417,7 @@ impl Analyzer {
                     .iter()
                     .for_each(|(_, value)| self.reads(value, assigned, out));
             }
-            Expr::FnCall { args, .. } => {
-                args.iter().for_each(|arg| self.reads(arg, assigned, out))
-            }
+            Expr::FnCall { args, .. } => args.iter().for_each(|arg| self.reads(arg, assigned, out)),
             Expr::MethodCall { object, args, .. }
             | Expr::OptionalMethodCall { object, args, .. } => {
                 self.reads(object, assigned, out);

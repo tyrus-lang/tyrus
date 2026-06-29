@@ -82,7 +82,9 @@ fn accepts_definitely_assigned_deferred_variables() {
 
 #[test]
 fn const_cannot_be_deferred() {
-    let tokens = Token::lexer("const x: i32;").collect::<Result<Vec<_>, _>>().unwrap();
+    let tokens = Token::lexer("const x: i32;")
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
     let error = Parser::new(tokens).parse_program().unwrap_err();
     assert!(error.contains("const"), "got: {error}");
 }
