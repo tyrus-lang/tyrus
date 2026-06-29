@@ -1,8 +1,8 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum IndentStyle {
     Tab,
@@ -15,7 +15,7 @@ impl Default for IndentStyle {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TrailingComma {
     All,
@@ -29,7 +29,7 @@ impl Default for TrailingComma {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum QuoteStyle {
     Single,
@@ -42,7 +42,7 @@ impl Default for QuoteStyle {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BraceStyle {
     SameLine,
@@ -55,7 +55,7 @@ impl Default for BraceStyle {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LiteralExpand {
     Simple,
@@ -68,7 +68,7 @@ impl Default for LiteralExpand {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BlankLines {
     Off,
@@ -81,7 +81,7 @@ impl Default for BlankLines {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Config {
     #[serde(default)]
     pub array_expand: LiteralExpand,
@@ -167,5 +167,83 @@ impl Config {
             IndentStyle::Tab => "\t".to_string(),
             IndentStyle::Spaces => " ".repeat(self.indent_width as usize),
         }
+    }
+}
+
+/// Serialize a `Config` to four-space-indented JSON, matching the layout the
+/// rest of the toolchain writes (`to_pretty_json` in the CLI).
+fn to_pretty_json(config: &Config) -> String {
+    let mut buffer = Vec::new();
+    let formatter = serde_json::ser::PrettyFormatter::with_indent(b"    ");
+    let mut serializer = serde_json::Serializer::with_formatter(&mut buffer, formatter);
+    config
+        .serialize(&mut serializer)
+        .expect("serializing Config to an in-memory buffer cannot fail");
+    let mut out = String::from_utf8(buffer).expect("serde_json always emits valid UTF-8");
+    out.push('\n');
+    out
+}
+
+/// The default `rsts-fmt.json` document. Used by `rsts new` and
+/// `rsts fmt --default`.
+pub fn default_config_json() -> String {
+    to_pretty_json(&Config::default())
+}
+
+/// Merge `existing` (the current `rsts-fmt.json`) with the defaults: every key
+/// already present keeps its value, and any missing key is filled with its
+/// default. Used by `rsts fmt --init`. Invalid keys/values are reported as an
+/// error rather than silently dropped.
+pub fn merge_config_json(existing: &str) -> Result<String, String> {
+    let merged: Config =
+        serde_json::from_str(existing).map_err(|error| format!("invalid rsts-fmt.json: {error}"))?;
+    Ok(to_pretty_json(&merged))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEFAULT_JSON: &str = r#"{
+    "array_expand": "simple",
+    "blank_lines": "collapse",
+    "blank_lines_around_blocks": true,
+    "blank_lines_around_decorations": true,
+    "brace_spacing": true,
+    "brace_style": "same-line",
+    "final_newline": true,
+    "indent_style": "spaces",
+    "indent_width": 4,
+    "imports_sort": true,
+    "line_width": 80,
+    "object_expand": "simple",
+    "quote_style": "double",
+    "remove_unused_imports": true,
+    "trailing_comma": "es5"
+}
+"#;
+
+    #[test]
+    fn default_config_json_matches_expected() {
+        assert_eq!(default_config_json(), DEFAULT_JSON);
+    }
+
+    #[test]
+    fn merge_keeps_existing_and_adds_missing() {
+        let existing = "{\n    \"line_width\": 100,\n    \"quote_style\": \"single\"\n}\n";
+        let merged = merge_config_json(existing).unwrap();
+        // Existing values are kept...
+        assert!(merged.contains("\"line_width\": 100"));
+        assert!(merged.contains("\"quote_style\": \"single\""));
+        // ...and every other key is present with its default.
+        assert!(merged.contains("\"brace_style\": \"same-line\""));
+        assert!(merged.contains("\"blank_lines_around_decorations\": true"));
+        // Full canonical key order is preserved.
+        assert_eq!(merged.lines().count(), DEFAULT_JSON.lines().count());
+    }
+
+    #[test]
+    fn merge_rejects_invalid_config() {
+        assert!(merge_config_json("{ not valid json").is_err());
     }
 }

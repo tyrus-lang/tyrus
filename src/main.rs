@@ -7,20 +7,6 @@ use rsts_codegen as codegen;
 use rsts_core::{module_loader, project};
 use rsts_fmt;
 use rsts_lint;
-use serde::Serialize;
-
-/// Serialize a JSON value with four-space indentation, matching the language's
-/// default code style (the same `indent_width` the generated `rsts-fmt.json`
-/// declares). `serde_json::to_string_pretty` would emit two spaces.
-fn to_pretty_json<T: Serialize>(value: &T) -> String {
-    let mut buffer = Vec::new();
-    let formatter = serde_json::ser::PrettyFormatter::with_indent(b"    ");
-    let mut serializer = serde_json::Serializer::with_formatter(&mut buffer, formatter);
-    value
-        .serialize(&mut serializer)
-        .expect("serializing JSON to an in-memory buffer cannot fail");
-    String::from_utf8(buffer).expect("serde_json always emits valid UTF-8")
-}
 
 // ── CLI ───────────────────────────────────────────────────────────────────────
 
@@ -33,7 +19,10 @@ Usage:
   rsts info                Show project metadata
    rsts build [--release]  Compile the project in the current directory
    rsts run [--release]    Compile and run the project
-   rsts fmt [--check]      Format source files in the project
+   rsts fmt [--check] [--stdout] [--init] [--default] [<path>...]
+                           Format source files in the project
+                           --init adds any missing options to rsts-fmt.json (keeps existing)
+                           --default resets rsts-fmt.json to default options
    rsts lint [--fix] [--format json] [--max-warnings <n>] [--explain <rule>] [--init] [--default] [<path>...]
                            Lint source files in the project
                            --init adds any missing rules to rsts-lint.json (keeps existing)
@@ -72,15 +61,21 @@ fn main() {
         }
         Some("fmt") => {
             let dir = env::current_dir().unwrap();
-            let check = args.iter().any(|arg| arg == "--check");
-            let stdout = args.iter().any(|arg| arg == "--stdout");
-            let files: Vec<&str> = args
-                .iter()
-                .skip(2)
-                .filter(|a| !a.starts_with('-'))
-                .map(|a| a.as_str())
-                .collect();
-            cmd_fmt(&dir, &files, check, stdout);
+            if args.iter().any(|arg| arg == "--default") {
+                cmd_fmt_default(&dir);
+            } else if args.iter().any(|arg| arg == "--init") {
+                cmd_fmt_init(&dir);
+            } else {
+                let check = args.iter().any(|arg| arg == "--check");
+                let stdout = args.iter().any(|arg| arg == "--stdout");
+                let files: Vec<&str> = args
+                    .iter()
+                    .skip(2)
+                    .filter(|a| !a.starts_with('-'))
+                    .map(|a| a.as_str())
+                    .collect();
+                cmd_fmt(&dir, &files, check, stdout);
+            }
         }
         Some("lint") => {
             let dir = env::current_dir().unwrap();
@@ -160,27 +155,9 @@ fn cmd_new(name: &str) {
     .unwrap();
 
     // rsts-fmt.json
-    let fmt_config = serde_json::json!({
-        "array_expand": "simple",
-        "blank_lines": "collapse",
-        "blank_lines_around_blocks": true,
-        "blank_lines_around_decorations": true,
-        "brace_spacing": true,
-        "brace_style": "same-line",
-        "final_newline": true,
-        "indent_style": "spaces",
-        "indent_width": 4,
-        "imports_sort": true,
-        "line_width": 80,
-        "object_expand": "simple",
-        "quote_style": "double",
-        "remove_unused_imports": true,
-        "trailing_comma": "es5"
-    });
-
     fs::write(
         root.join("rsts-fmt.json"),
-        to_pretty_json(&fmt_config) + "\n",
+        rsts_fmt::config::default_config_json(),
     )
     .unwrap();
 
@@ -214,6 +191,49 @@ fn cmd_new(name: &str) {
 }
 
 // ── rsts fmt ─────────────────────────────────────────────────────────────────
+
+/// `rsts fmt --default`: reset rsts-fmt.json to the default options, overwriting
+/// the file.
+fn cmd_fmt_default(dir: &Path) {
+    let path = dir.join("rsts-fmt.json");
+    let existed = path.exists();
+    fs::write(&path, rsts_fmt::config::default_config_json()).unwrap_or_else(|e| {
+        eprintln!("error: could not write rsts-fmt.json: {e}");
+        process::exit(1);
+    });
+    println!(
+        "  {} rsts-fmt.json with default options",
+        if existed { "Reset" } else { "Created" }
+    );
+}
+
+/// `rsts fmt --init`: add any missing options to rsts-fmt.json, keeping every
+/// existing value. Creates the file with defaults when absent.
+fn cmd_fmt_init(dir: &Path) {
+    let path = dir.join("rsts-fmt.json");
+    let existed = path.exists();
+    let contents = match fs::read_to_string(&path) {
+        Ok(existing) => rsts_fmt::config::merge_config_json(&existing).unwrap_or_else(|e| {
+            eprintln!("error: {e}");
+            process::exit(1);
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            rsts_fmt::config::default_config_json()
+        }
+        Err(error) => {
+            eprintln!("error: could not read rsts-fmt.json: {error}");
+            process::exit(1);
+        }
+    };
+    fs::write(&path, contents).unwrap_or_else(|e| {
+        eprintln!("error: could not write rsts-fmt.json: {e}");
+        process::exit(1);
+    });
+    println!(
+        "  {} rsts-fmt.json",
+        if existed { "Updated" } else { "Created" }
+    );
+}
 
 fn cmd_fmt(dir: &Path, files: &[&str], check: bool, stdout: bool) {
     if files.is_empty() {

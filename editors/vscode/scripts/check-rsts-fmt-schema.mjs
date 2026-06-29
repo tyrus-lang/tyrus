@@ -105,13 +105,6 @@ const docs = readFileSync("../../RSTS-FMT.md", "utf8");
 const documentedKeys = [...docs.matchAll(/^## `([^`]+)`$/gm)].map((match) => match[1]);
 assertArrayEqual(documentedKeys, expectedKeys, "RSTS-FMT.md section order");
 
-const main = readFileSync("../../src/main.rs", "utf8");
-const boilerplate = extractFmtBoilerplate(main);
-assertArrayEqual(Object.keys(boilerplate), expectedKeys, "rsts new boilerplate property order");
-for (const key of expectedKeys) {
-  assertEqual(boilerplate[key], expected[key].default, `rsts new ${key} default`);
-}
-
 const config = readFileSync("../../crates/rsts-fmt/src/config.rs", "utf8");
 const configFields = extractConfigFields(config);
 assertArrayEqual(configFields, expectedKeys, "Config field order");
@@ -129,14 +122,6 @@ function assertArrayEqual(actual, expectedValue, label) {
     throw new Error(`${label}: expected array, got ${JSON.stringify(actual)}`);
   }
   assertEqual(JSON.stringify(actual), JSON.stringify(expectedValue), label);
-}
-
-function extractFmtBoilerplate(source) {
-  const match = source.match(/let fmt_config = serde_json::json!\(\{([\s\S]*?)\n\s*\}\);/);
-  if (!match) {
-    throw new Error("Could not find rsts-fmt boilerplate in src/main.rs");
-  }
-  return JSON.parse(`{${match[1]}\n}`);
 }
 
 function extractConfigFields(source) {
