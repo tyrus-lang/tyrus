@@ -162,7 +162,6 @@ fn cmd_new(name: &str) {
     // rsts-fmt.json
     let fmt_config = serde_json::json!({
         "array_expand": "simple",
-        "arrow_parens": "always",
         "blank_lines": "collapse",
         "blank_lines_around_blocks": true,
         "brace_spacing": true,
@@ -175,7 +174,6 @@ fn cmd_new(name: &str) {
         "object_expand": "simple",
         "quote_style": "double",
         "remove_unused_imports": true,
-        "semicolons": "always",
         "trailing_comma": "es5"
     });
 

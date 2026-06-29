@@ -11,12 +11,6 @@
       "enum": ["simple", "expand-all"],
       "description": "When to expand array literals to multi-line."
     },
-    "arrow_parens": {
-      "type": "string",
-      "default": "always",
-      "enum": ["always", "as-needed"],
-      "description": "Parentheses around single arrow-function parameter."
-    },
     "blank_lines": {
       "type": "string",
       "default": "collapse",
@@ -83,12 +77,6 @@
       "type": "boolean",
       "default": true,
       "description": "Remove unused import specifiers and delete import declarations that become empty."
-    },
-    "semicolons": {
-      "type": "string",
-      "default": "always",
-      "enum": ["always", "none"],
-      "description": "Semicolon usage."
     },
     "trailing_comma": {
       "type": "string",

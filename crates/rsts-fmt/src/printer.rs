@@ -58,6 +58,27 @@ impl Printer {
         }
     }
 
+    /// Emit the opening brace of a code block (function body or control-flow
+    /// statement) honoring `brace_style`. Same-line keeps `) {`; next-line
+    /// drops the brace to its own line at the current indent.
+    fn open_block(&mut self) {
+        match self.config.brace_style {
+            crate::config::BraceStyle::SameLine => self.push_space(),
+            crate::config::BraceStyle::NextLine => self.newline(),
+        }
+        self.push("{");
+    }
+
+    /// Separator between a closing `}` and a continuation keyword (`else`,
+    /// `catch`, `finally`, `while`). Same-line keeps it inline (`} else`);
+    /// next-line drops the keyword to its own line.
+    fn brace_keyword_sep(&mut self) {
+        match self.config.brace_style {
+            crate::config::BraceStyle::SameLine => self.push_space(),
+            crate::config::BraceStyle::NextLine => self.newline(),
+        }
+    }
+
     // ── Program ───────────────────────────────────────────────────────────────
 
     pub fn print_program(&mut self, program: &Program) {
@@ -218,15 +239,12 @@ impl Printer {
                 self.push(")");
                 self.print_type_annotation(ret_type);
                 self.push(" =>");
-                self.push_space();
-                if body.is_empty() {
-                    self.push("{}");
-                } else {
-                    self.push("{");
+                self.open_block();
+                if !body.is_empty() {
                     self.print_body(body);
                     self.newline();
-                    self.push("}");
                 }
+                self.push("}");
                 self.push(";");
             }
             Item::TypeAlias { name, ty, .. } => {
@@ -577,7 +595,9 @@ impl Printer {
                 // Deferred initialization (`let x: T;`) has no initializer.
                 if let Some(value) = value {
                     self.push(" =");
-                    if self.will_exceed_width(1 + expr_inline_len(value) + 1) {
+                    if !Self::is_block_expr(value)
+                        && self.will_exceed_width(1 + expr_inline_len(value) + 1)
+                    {
                         self.indent += 1;
                         self.newline();
                         self.print_expr(value);
@@ -595,7 +615,9 @@ impl Printer {
                 self.push(name);
                 let op_str = Self::assign_op_str(op);
                 self.push(op_str.trim_end());
-                if self.will_exceed_width(1 + expr_inline_len(value) + 1) {
+                if !Self::is_block_expr(value)
+                    && self.will_exceed_width(1 + expr_inline_len(value) + 1)
+                {
                     self.indent += 1;
                     self.newline();
                     self.print_expr(value);
@@ -640,19 +662,19 @@ impl Printer {
                 self.push("while (");
                 self.print_expr(cond);
                 self.push(")");
-                self.push_space();
-                self.push("{");
+                self.open_block();
                 self.print_body(body);
                 self.newline();
                 self.push("}");
             }
             Stmt::DoWhile { body, cond } => {
                 self.push("do");
-                self.push_space();
-                self.push("{");
+                self.open_block();
                 self.print_body(body);
                 self.newline();
-                self.push("} while (");
+                self.push("}");
+                self.brace_keyword_sep();
+                self.push("while (");
                 self.print_expr(cond);
                 self.push(");");
             }
@@ -669,8 +691,7 @@ impl Printer {
                 self.push("; ");
                 self.print_stmt(update, false);
                 self.push(")");
-                self.push_space();
-                self.push("{");
+                self.open_block();
                 self.print_body(body);
                 self.newline();
                 self.push("}");
@@ -691,8 +712,7 @@ impl Printer {
                 self.push(" of ");
                 self.print_expr(iterable);
                 self.push(")");
-                self.push_space();
-                self.push("{");
+                self.open_block();
                 self.print_body(body);
                 self.newline();
                 self.push("}");
@@ -703,8 +723,7 @@ impl Printer {
                 self.push(" in ");
                 self.print_expr(object);
                 self.push(")");
-                self.push_space();
-                self.push("{");
+                self.open_block();
                 self.print_body(body);
                 self.newline();
                 self.push("}");
@@ -763,8 +782,7 @@ impl Printer {
                 self.push("switch (");
                 self.print_expr(expr);
                 self.push(")");
-                self.push_space();
-                self.push("{");
+                self.open_block();
                 self.indent += 1;
                 for case in cases {
                     self.newline();
@@ -790,8 +808,7 @@ impl Printer {
                 self.push("match (");
                 self.print_expr(expr);
                 self.push(")");
-                self.push_space();
-                self.push("{");
+                self.open_block();
                 self.indent += 1;
                 for arm in arms {
                     self.newline();
@@ -807,7 +824,7 @@ impl Printer {
                         self.push(")");
                     }
                     self.push(" =>");
-                    self.push(" {");
+                    self.open_block();
                     self.print_body(&arm.body);
                     self.newline();
                     self.push("}");
@@ -836,12 +853,11 @@ impl Printer {
                 finally_body,
             } => {
                 self.push("try");
-                self.push_space();
-                self.push("{");
+                self.open_block();
                 self.print_body(try_body);
                 self.newline();
                 self.push("}");
-                self.push_space();
+                self.brace_keyword_sep();
                 self.push("catch");
                 self.push_space();
                 self.push("(");
@@ -849,16 +865,14 @@ impl Printer {
                 self.push(": ");
                 self.push(&format!("{catch_type}"));
                 self.push(")");
-                self.push_space();
-                self.push("{");
+                self.open_block();
                 self.print_body(catch_body);
                 self.newline();
                 self.push("}");
                 if let Some(stmts) = finally_body {
-                    self.push_space();
+                    self.brace_keyword_sep();
                     self.push("finally");
-                    self.push_space();
-                    self.push("{");
+                    self.open_block();
                     self.print_body(stmts);
                     self.newline();
                     self.push("}");
@@ -880,6 +894,16 @@ impl Printer {
             Stmt::Expr(Expr::If { .. }) => true,
             _ => false,
         }
+    }
+
+    /// Brace/bracket-delimited expressions that break across lines internally.
+    /// After `=` these stay on the same line (`= {` / `= [`); their contents
+    /// expand rather than pushing the whole value onto the next line.
+    fn is_block_expr(expr: &Expr) -> bool {
+        matches!(
+            expr,
+            Expr::ObjectLit(_) | Expr::ObjectUpdate { .. } | Expr::ArrayLit(_)
+        )
     }
 
     fn is_block_item(item: &Item) -> bool {
@@ -1119,15 +1143,12 @@ impl Printer {
                 self.push(")");
                 self.print_type_annotation(ret_type);
                 self.push(" =>");
-                self.push_space();
-                if body.is_empty() {
-                    self.push("{}");
-                } else {
-                    self.push("{");
+                self.open_block();
+                if !body.is_empty() {
                     self.print_body(body);
                     self.newline();
-                    self.push("}");
                 }
+                self.push("}");
             }
             Expr::Spread(inner) => {
                 self.push("...");
@@ -1155,20 +1176,22 @@ impl Printer {
                 self.push("if (");
                 self.print_expr(cond);
                 self.push(")");
-                self.push_space();
-                self.push("{");
+                self.open_block();
                 self.print_body(then_block);
                 self.newline();
                 self.push("}");
                 if let Some(else_body) = else_block {
                     if else_body.len() == 1 {
-                        if let Stmt::Expr(inner_if) = &else_body[0] {
-                            self.push(" else ");
+                        if let Stmt::Expr(inner_if @ Expr::If { .. }) = &else_body[0] {
+                            self.brace_keyword_sep();
+                            self.push("else ");
                             self.print_expr(inner_if);
                             return;
                         }
                     }
-                    self.push(" else {");
+                    self.brace_keyword_sep();
+                    self.push("else");
+                    self.open_block();
                     self.print_body(else_body);
                     self.newline();
                     self.push("}");
@@ -1997,6 +2020,57 @@ mod tests {
         assert_eq!(
             result,
             "import { x } from \"mod1\";\nimport { y } from \"mod2\";\n\nconst a: i32 = 1;\n"
+        );
+    }
+
+    #[test]
+    fn brace_style_next_line_moves_braces_to_own_line() {
+        let mut config = Config::default();
+        config.brace_style = crate::config::BraceStyle::NextLine;
+        let result = crate::format_source(
+            "const f=():void=>{if(x){a();}else{b();}while(y){c();}};",
+            &config,
+        );
+        assert_eq!(
+            result,
+            "const f = (): void =>\n\
+             {\n\
+             \x20   if (x)\n\
+             \x20   {\n\
+             \x20       a();\n\
+             \x20   }\n\
+             \x20   else\n\
+             \x20   {\n\
+             \x20       b();\n\
+             \x20   }\n\n\
+             \x20   while (y)\n\
+             \x20   {\n\
+             \x20       c();\n\
+             \x20   }\n\
+             };\n"
+        );
+    }
+
+    #[test]
+    fn else_block_with_single_statement_keeps_braces() {
+        // `else { stmt; }` must not collapse into a brace-less `else stmt`.
+        let result = fmt("const f=():void=>{if(x){a();}else{b();}};");
+        assert_eq!(
+            result,
+            "const f = (): void => {\n    if (x) {\n        a();\n    } else {\n        b();\n    }\n};\n"
+        );
+    }
+
+    #[test]
+    fn object_literal_value_keeps_brace_on_same_line() {
+        // A multi-field object initializer must keep `= {` on the same line and
+        // expand its fields, not push the whole object onto the next line.
+        let result = fmt(
+            "const filter: ProductFilter =\n{\nquery: \"notebook\",\ncategory: \"electronics\",\npageSize: 20,\nlimit: 20,\n};",
+        );
+        assert_eq!(
+            result,
+            "const filter: ProductFilter = {\n    query: \"notebook\",\n    category: \"electronics\",\n    pageSize: 20,\n    limit: 20,\n};\n"
         );
     }
 

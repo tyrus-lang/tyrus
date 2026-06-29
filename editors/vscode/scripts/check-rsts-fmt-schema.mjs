@@ -6,11 +6,6 @@ const expected = {
     default: "simple",
     enum: ["simple", "expand-all"],
   },
-  arrow_parens: {
-    type: "string",
-    default: "always",
-    enum: ["always", "as-needed"],
-  },
   blank_lines: {
     type: "string",
     default: "collapse",
@@ -65,11 +60,6 @@ const expected = {
   remove_unused_imports: {
     type: "boolean",
     default: true,
-  },
-  semicolons: {
-    type: "string",
-    default: "always",
-    enum: ["always", "none"],
   },
   trailing_comma: {
     type: "string",

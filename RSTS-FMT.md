@@ -4,7 +4,6 @@ The formatter reads `rsts-fmt.json` from the project root. All keys are optional
 defaults are used when a key is absent.
 
 - [`array_expand`](#array_expand)
-- [`arrow_parens`](#arrow_parens)
 - [`blank_lines`](#blank_lines)
 - [`blank_lines_around_blocks`](#blank_lines_around_blocks)
 - [`brace_spacing`](#brace_spacing)
@@ -17,7 +16,6 @@ defaults are used when a key is absent.
 - [`object_expand`](#object_expand)
 - [`quote_style`](#quote_style)
 - [`remove_unused_imports`](#remove_unused_imports)
-- [`semicolons`](#semicolons)
 - [`trailing_comma`](#trailing_comma)
 
 ---
@@ -34,19 +32,6 @@ Controls when an array literal is expanded to multi-line.
   (function call, method call, nested literal, operator, etc.)
   Example: `["a", "b", "c"]` stays inline; `[foo(1), bar(2)]` expands.
 - `"expand-all"` — always expand if there are multiple elements.
-
----
-
-## `arrow_parens`
-
-Controls whether parentheses wrap a single arrow-function parameter.
-
-| Default     | Values                     |
-|-------------|----------------------------|
-| `"always"`  | `"always"`, `"as-needed"` |
-
-- `"always"` — always include parentheses: `(x) => x`
-- `"as-needed"` — omit parentheses around a single parameter: `x => x`
 
 ---
 
@@ -94,14 +79,36 @@ Whether to print a space between curly braces and their content.
 
 ## `brace_style`
 
-Controls placement of opening braces.
+Controls placement of the opening brace of code blocks: function bodies and
+control-flow statements (`if`/`else`, `while`, `do`/`while`, `for`, `for...of`,
+`for...in`, `switch`, `match`, `try`/`catch`/`finally`). It does not affect
+object literals or `interface`/`type`/`enum` declarations.
 
 | Default        | Values                          |
 |----------------|---------------------------------|
 | `"same-line"`  | `"same-line"`, `"next-line"`    |
 
-- `"same-line"` — `if (cond) {`
-- `"next-line"` — `if (cond)\n{`
+- `"same-line"` — opening brace stays on the header line:
+
+  ```typescript
+  if (cond) {
+      foo();
+  }
+  ```
+
+- `"next-line"` — opening brace drops to its own line, and continuation
+  keywords (`else`, `catch`, `finally`, `while`) start a new line too:
+
+  ```typescript
+  if (cond)
+  {
+      foo();
+  }
+  else
+  {
+      bar();
+  }
+  ```
 
 ---
 
@@ -199,19 +206,6 @@ declaration are unused, the whole import declaration is removed.
 
 - `true` — remove imported names that are not used in values or type positions.
 - `false` — keep imports exactly as parsed, only formatting their layout.
-
----
-
-## `semicolons`
-
-Controls semicolon usage.
-
-| Default     | Values               |
-|-------------|----------------------|
-| `"always"`  | `"always"`, `"none"` |
-
-- `"always"` — statements always end with `;`
-- `"none"` — omit semicolons
 
 ---
 

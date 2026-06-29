@@ -44,19 +44,6 @@ impl Default for QuoteStyle {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum ArrowParens {
-    Always,
-    AsNeeded,
-}
-
-impl Default for ArrowParens {
-    fn default() -> Self {
-        Self::Always
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub enum BraceStyle {
     SameLine,
     NextLine,
@@ -65,19 +52,6 @@ pub enum BraceStyle {
 impl Default for BraceStyle {
     fn default() -> Self {
         Self::SameLine
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Semicolons {
-    Always,
-    None,
-}
-
-impl Default for Semicolons {
-    fn default() -> Self {
-        Self::Always
     }
 }
 
@@ -112,8 +86,6 @@ pub struct Config {
     #[serde(default)]
     pub array_expand: LiteralExpand,
     #[serde(default)]
-    pub arrow_parens: ArrowParens,
-    #[serde(default)]
     pub blank_lines: BlankLines,
     #[serde(default = "default_true")]
     pub blank_lines_around_blocks: bool,
@@ -138,8 +110,6 @@ pub struct Config {
     #[serde(default = "default_true")]
     pub remove_unused_imports: bool,
     #[serde(default)]
-    pub semicolons: Semicolons,
-    #[serde(default)]
     pub trailing_comma: TrailingComma,
 }
 
@@ -159,7 +129,6 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             array_expand: LiteralExpand::Simple,
-            arrow_parens: ArrowParens::Always,
             blank_lines: BlankLines::Collapse,
             blank_lines_around_blocks: true,
             brace_spacing: true,
@@ -172,7 +141,6 @@ impl Default for Config {
             object_expand: LiteralExpand::Simple,
             quote_style: QuoteStyle::Double,
             remove_unused_imports: true,
-            semicolons: Semicolons::Always,
             trailing_comma: TrailingComma::Es5,
         }
     }
