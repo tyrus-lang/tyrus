@@ -579,8 +579,16 @@ impl<'a> NodeSpanCollector<'a> {
     fn item(&mut self, item: &Item) -> Range<usize> {
         let start = self.current_start();
         match item {
-            Item::InterfaceDecl { name, fields } => {
-                self.seek(|token| matches!(token, Token::Interface));
+            Item::InterfaceDecl {
+                name,
+                fields,
+                from_type_alias,
+            } => {
+                if *from_type_alias {
+                    self.seek(|token| matches!(token, Token::Type));
+                } else {
+                    self.seek(|token| matches!(token, Token::Interface));
+                }
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
                 for field in fields {
                     self.seek(|token| matches!(token, Token::Ident(value) if value == &field.name));
@@ -1973,8 +1981,16 @@ fn collect_type_declaration_symbols(
     let mut cursor = 0;
     for item in &program.items {
         match item {
-            Item::InterfaceDecl { name, fields } => {
-                cursor = advance_token(tokens, cursor, |token| matches!(token, Token::Interface));
+            Item::InterfaceDecl {
+                name,
+                fields,
+                from_type_alias,
+            } => {
+                cursor = if *from_type_alias {
+                    advance_token(tokens, cursor, |token| matches!(token, Token::Type))
+                } else {
+                    advance_token(tokens, cursor, |token| matches!(token, Token::Interface))
+                };
                 cursor = advance_token(
                     tokens,
                     cursor,

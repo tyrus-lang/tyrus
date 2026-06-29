@@ -987,7 +987,7 @@ uses `application/json; charset=utf-8` responses, and calculates transport
 headers through Hyper. `./scripts/rsts` builds and installs the compiler and
 this runtime together.
 
-### Interfaces and objects
+### Interfaces, types, and objects
 
 rsts uses TypeScript-style `interface` declarations as native nominal structs.
 Object literals and field access keep familiar TypeScript syntax, while the
@@ -1050,6 +1050,33 @@ value. Object literals are checked for missing, extra, and incorrectly typed
 fields, and `{ ...object, key: value }` creates an immutable update with the
 same interface layout as the source object. Field-level validation metadata is
 covered separately in [Validator Decorations](#validator-decorations).
+
+A named object type can also be declared with a `type` alias. The two forms are
+equivalent — they produce the same native struct layout and nominal type — so
+use whichever reads better. The formatter preserves the form you write rather
+than rewriting one into the other:
+
+```typescript
+// These two declarations are equivalent:
+type Point = {
+    x: i32;
+    y: i32;
+};
+
+interface Point {
+    x: i32;
+    y: i32;
+}
+```
+
+A `type` alias is not limited to object shapes — it can name any type, such as a
+union of variants:
+
+```typescript
+type Key = string | number;
+```
+
+See [Union types](#union-types) for how unions are checked and narrowed.
 
 ### Validator Decorations
 

@@ -393,7 +393,11 @@ impl Parser {
                     });
                 }
                 Type::Object(fields) => {
-                    return Ok(Item::InterfaceDecl { name, fields });
+                    return Ok(Item::InterfaceDecl {
+                        name,
+                        fields,
+                        from_type_alias: true,
+                    });
                 }
                 other => {
                     return Ok(Item::TypeAlias {
@@ -489,7 +493,11 @@ impl Parser {
             }
             self.expect(&Token::RBrace)?;
             self.skip_semicolon();
-            return Ok(Item::InterfaceDecl { name, fields });
+            return Ok(Item::InterfaceDecl {
+                name,
+                fields,
+                from_type_alias: false,
+            });
         }
         // [async] function name<T>(params): RetType { body }
         if matches!(self.peek(), Some(Token::Async) | Some(Token::Function)) {

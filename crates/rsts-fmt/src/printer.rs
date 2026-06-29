@@ -180,8 +180,20 @@ impl Printer {
             self.push("export ");
         }
         match item {
-            Item::InterfaceDecl { name, fields } => {
-                self.print_interface(name, fields);
+            Item::InterfaceDecl {
+                name,
+                fields,
+                from_type_alias,
+            } => {
+                if *from_type_alias {
+                    self.push("type ");
+                    self.push(name);
+                    self.push(" = ");
+                    self.print_field_block(fields);
+                    self.push(";");
+                } else {
+                    self.print_interface(name, fields);
+                }
             }
             Item::EnumDecl {
                 name,
@@ -249,6 +261,10 @@ impl Printer {
         self.push("interface ");
         self.push(name);
         self.push_space();
+        self.print_field_block(fields);
+    }
+
+    fn print_field_block(&mut self, fields: &[Field]) {
         self.push("{");
         if fields.is_empty() {
             self.push(" }");
@@ -1806,6 +1822,17 @@ mod tests {
     fn formats_fn_decl() {
         let result = fmt("const main=():void=>{return 1;};");
         assert_eq!(result, "const main = (): void => {\n    return 1;\n};\n");
+    }
+
+    #[test]
+    fn preserves_type_alias_object_vs_interface() {
+        // `type A = { ... }` must round-trip as a type alias, not be rewritten
+        // into an `interface` declaration.
+        let result = fmt("type A={a:string;};");
+        assert_eq!(result, "type A = {\n    a: string;\n};\n");
+        // A real `interface` stays an interface.
+        let result = fmt("interface B{b:i32;}");
+        assert_eq!(result, "interface B {\n    b: i32;\n}\n");
     }
 
     #[test]

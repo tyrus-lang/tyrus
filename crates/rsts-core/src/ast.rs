@@ -621,6 +621,11 @@ pub enum Item {
     InterfaceDecl {
         name: String,
         fields: Vec<Field>,
+        /// True when written as `type Name = { ... }` (inline object type)
+        /// rather than `interface Name { ... }`. Both share the same
+        /// semantics; this only preserves the original syntax for the
+        /// formatter.
+        from_type_alias: bool,
     },
     /// type Name = TypeExpr;
     TypeAlias {

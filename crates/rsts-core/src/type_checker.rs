@@ -295,7 +295,7 @@ impl TypeChecker {
         }
         for item in &program.items {
             match item {
-                Item::InterfaceDecl { name, fields } => {
+                Item::InterfaceDecl { name, fields, .. } => {
                     self.validate_field_decorators(fields);
                     if self
                         .interfaces

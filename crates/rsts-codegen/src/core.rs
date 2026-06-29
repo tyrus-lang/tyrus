@@ -733,7 +733,7 @@ impl<'ctx> Codegen<'ctx> {
 
     pub fn compile(mut self, program: &Program, output: &str) -> Result<(), String> {
         for item in &program.items {
-            if let Item::InterfaceDecl { name, fields } = item {
+            if let Item::InterfaceDecl { name, fields, .. } = item {
                 self.interfaces.insert(name.clone(), fields.clone());
             }
             if let Item::EnumDecl {

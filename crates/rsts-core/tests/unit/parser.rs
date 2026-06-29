@@ -506,7 +506,7 @@ fn parses_interfaces_object_literals_and_field_access() {
     );
     assert!(matches!(
         &program.items[0],
-        Item::InterfaceDecl { name, fields } if name == "User" && fields.len() == 2
+        Item::InterfaceDecl { name, fields, .. } if name == "User" && fields.len() == 2
     ));
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[1] else {
         panic!("expected object declaration");
