@@ -200,6 +200,10 @@ ArgumentList       ::= Expression ("," Expression)*
 - [X] Emitir checks runtime internos para validators de tamanho de arrays e
       presença opcional em parâmetros nomeados, object literals tipados e object
       updates.
+- [X] Emitir checks runtime internos para `@unique`, `@in` e `@notIn` em
+      valores primitivos e strings.
+- [ ] Definir igualdade estrutural runtime para permitir `@unique` em arrays de
+      objetos e tuplas.
 - [ ] Gerar uma função estática oculta de validação para cada estrutura com
       decorators.
 - [ ] Definir a convenção de nome para funções geradas, por exemplo

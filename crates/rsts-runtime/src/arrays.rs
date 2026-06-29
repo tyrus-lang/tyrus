@@ -138,6 +138,36 @@ pub unsafe extern "C" fn rsts_array_index_of(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn rsts_array_unique(
+    array: *const RstsArray,
+    element_size: usize,
+    kind: i32,
+) -> i64 {
+    let Some(array) = array.as_ref() else {
+        return 0;
+    };
+    let Ok(length) = usize::try_from(array.length) else {
+        return 0;
+    };
+    if validate_array(array, element_size).is_err() {
+        return 0;
+    }
+    for left in 0..length {
+        for right in left + 1..length {
+            if array_values_equal(
+                array.data.add(left * element_size),
+                array.data.add(right * element_size),
+                element_size,
+                kind,
+            ) {
+                return 0;
+            }
+        }
+    }
+    1
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn rsts_array_reverse(array: *mut RstsArray, element_size: usize) -> i32 {
     let Some(array) = array.as_mut() else {
         return -1;
@@ -372,4 +402,64 @@ pub unsafe extern "C" fn rsts_array_join(
         joined.push_str(&value);
     }
     CString::new(joined).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_unique_numeric_arrays() {
+        let unique = vec![1_i32, 2, 3];
+        let duplicate = vec![1_i32, 2, 1];
+        let unique_array = RstsArray {
+            data: unique.as_ptr() as *mut u8,
+            length: unique.len() as i64,
+            capacity: unique.len() as i64,
+        };
+        let duplicate_array = RstsArray {
+            data: duplicate.as_ptr() as *mut u8,
+            length: duplicate.len() as i64,
+            capacity: duplicate.len() as i64,
+        };
+        unsafe {
+            assert_eq!(
+                rsts_array_unique(&unique_array, std::mem::size_of::<i32>(), 0),
+                1
+            );
+            assert_eq!(
+                rsts_array_unique(&duplicate_array, std::mem::size_of::<i32>(), 0),
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn validates_unique_string_arrays() {
+        let alpha = CString::new("alpha").unwrap();
+        let beta = CString::new("beta").unwrap();
+        let duplicate_alpha = CString::new("alpha").unwrap();
+        let unique = vec![alpha.as_ptr(), beta.as_ptr()];
+        let duplicate = vec![alpha.as_ptr(), duplicate_alpha.as_ptr()];
+        let unique_array = RstsArray {
+            data: unique.as_ptr() as *mut u8,
+            length: unique.len() as i64,
+            capacity: unique.len() as i64,
+        };
+        let duplicate_array = RstsArray {
+            data: duplicate.as_ptr() as *mut u8,
+            length: duplicate.len() as i64,
+            capacity: duplicate.len() as i64,
+        };
+        unsafe {
+            assert_eq!(
+                rsts_array_unique(&unique_array, std::mem::size_of::<*const c_char>(), 1),
+                1
+            );
+            assert_eq!(
+                rsts_array_unique(&duplicate_array, std::mem::size_of::<*const c_char>(), 1),
+                0
+            );
+        }
+    }
 }

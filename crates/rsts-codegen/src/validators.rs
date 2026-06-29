@@ -16,11 +16,27 @@ impl<'ctx> Codegen<'ctx> {
         }
         let resolved = self.resolve_type(ty);
         for decorator in decorators {
+            self.emit_membership_validator_check(value, &resolved, decorator, target)?;
             self.emit_numeric_validator_check(value, &resolved, decorator, target)?;
             self.emit_string_validator_check(value, &resolved, decorator, target)?;
             self.emit_array_validator_check(value, &resolved, decorator, target)?;
             self.emit_presence_validator_check(value, &resolved, decorator, target)?;
         }
+        Ok(())
+    }
+
+    fn emit_membership_validator_check(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+        decorator: &ValidatorDecorator,
+        target: &str,
+    ) -> Result<(), String> {
+        let Some(invalid) = self.membership_validator_invalid_condition(value, ty, decorator)?
+        else {
+            return Ok(());
+        };
+        self.emit_validator_failure_if(invalid, decorator, target);
         Ok(())
     }
 
@@ -91,7 +107,10 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
         decorator: &ValidatorDecorator,
     ) -> Result<Option<IntValue<'ctx>>, String> {
-        if !matches!(transparent_codegen_type(ty), Type::Array(_)) || !value.is_struct_value() {
+        let Type::Array(element) = transparent_codegen_type(ty) else {
+            return Ok(None);
+        };
+        if !value.is_struct_value() {
             return Ok(None);
         }
         let array = value.into_struct_value();
@@ -141,6 +160,9 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .unwrap(),
             ),
+            "unique" => self
+                .emit_array_unique_predicate(array, element.as_ref())?
+                .map(|valid| self.invert_runtime_predicate(valid)),
             _ => None,
         };
         Ok(invalid)
@@ -388,6 +410,141 @@ impl<'ctx> Codegen<'ctx> {
         }
         if is_float_type(ty) && value.is_float_value() {
             return self.float_validator_invalid_condition(value.into_float_value(), decorator);
+        }
+        Ok(None)
+    }
+
+    fn membership_validator_invalid_condition(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+        decorator: &ValidatorDecorator,
+    ) -> Result<Option<IntValue<'ctx>>, String> {
+        if !matches!(decorator.name.as_str(), "in" | "notIn") {
+            return Ok(None);
+        }
+        let Some(Expr::ArrayLit(values)) = decorator.args.first() else {
+            return Ok(None);
+        };
+        let bool_type = self.context.bool_type();
+        let mut matched = bool_type.const_zero();
+        for candidate in values {
+            let Some(candidate_match) = self.literal_membership_match(value, ty, candidate)? else {
+                continue;
+            };
+            matched = self
+                .builder
+                .build_or(matched, candidate_match, "validator.membership")
+                .unwrap();
+        }
+        let invalid = if decorator.name == "in" {
+            self.builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    matched,
+                    bool_type.const_zero(),
+                    "validator.in",
+                )
+                .unwrap()
+        } else {
+            matched
+        };
+        Ok(Some(invalid))
+    }
+
+    fn literal_membership_match(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+        candidate: &Expr,
+    ) -> Result<Option<IntValue<'ctx>>, String> {
+        let ty = transparent_codegen_type(ty);
+        if matches!(ty, Type::Str) && value.is_pointer_value() {
+            let Expr::StrLit(expected) = candidate else {
+                return Ok(None);
+            };
+            let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+            let expected = self
+                .builder
+                .build_global_string_ptr(expected, "validator.in_string")
+                .unwrap()
+                .as_pointer_value();
+            let strcmp = self.declare_libc_fn(
+                "strcmp",
+                &[ptr_type.into(), ptr_type.into()],
+                Some(self.context.i32_type().into()),
+            );
+            let result = self
+                .builder
+                .build_call(
+                    strcmp,
+                    &[value.into_pointer_value().into(), expected.into()],
+                    "validator.in_strcmp",
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_int_value();
+            return Ok(Some(
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        result,
+                        self.context.i32_type().const_zero(),
+                        "validator.in_string",
+                    )
+                    .unwrap(),
+            ));
+        }
+        if matches!(ty, Type::Bool) && value.is_int_value() {
+            let Expr::BoolLit(expected) = candidate else {
+                return Ok(None);
+            };
+            return Ok(Some(
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        value.into_int_value(),
+                        self.context.bool_type().const_int(*expected as u64, false),
+                        "validator.in_bool",
+                    )
+                    .unwrap(),
+            ));
+        }
+        if is_integer_type(&ty) && value.is_int_value() {
+            let Some(expected) = self.integer_expr(candidate) else {
+                return Ok(None);
+            };
+            let value = value.into_int_value();
+            return Ok(Some(
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        value,
+                        value
+                            .get_type()
+                            .const_int(expected as u64, !is_unsigned_int_type(&ty)),
+                        "validator.in_integer",
+                    )
+                    .unwrap(),
+            ));
+        }
+        if is_float_type(&ty) && value.is_float_value() {
+            let Some(expected) = self.float_expr(candidate) else {
+                return Ok(None);
+            };
+            let value = value.into_float_value();
+            return Ok(Some(
+                self.builder
+                    .build_float_compare(
+                        inkwell::FloatPredicate::OEQ,
+                        value,
+                        value.get_type().const_float(expected),
+                        "validator.in_float",
+                    )
+                    .unwrap(),
+            ));
         }
         Ok(None)
     }
@@ -837,6 +994,57 @@ impl<'ctx> Codegen<'ctx> {
             Expr::Neg(inner) => self.float_expr(inner).map(|value| -value),
             _ => None,
         }
+    }
+
+    fn emit_array_unique_predicate(
+        &self,
+        array: StructValue<'ctx>,
+        element: &Type,
+    ) -> Result<Option<IntValue<'ctx>>, String> {
+        let element = self.resolve_type(element);
+        if !matches!(element, Type::Bool | Type::Str)
+            && !is_integer_type(&element)
+            && !is_float_type(&element)
+        {
+            return Ok(None);
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let i32_type = self.context.i32_type();
+        let array_type = self.llvm_type(&Type::Array(Box::new(element.clone())));
+        let slot = self
+            .builder
+            .build_alloca(array_type, "validator.unique_array")
+            .unwrap();
+        self.builder.build_store(slot, array).unwrap();
+        let element_size = self
+            .llvm_type(&element)
+            .size_of()
+            .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
+        let function = self.declare_libc_fn(
+            "rsts_array_unique",
+            &[pointer.into(), i64_type.into(), i32_type.into()],
+            Some(i64_type.into()),
+        );
+        Ok(Some(
+            self.builder
+                .build_call(
+                    function,
+                    &[
+                        slot.into(),
+                        element_size.into(),
+                        i32_type
+                            .const_int(matches!(element, Type::Str) as u64, false)
+                            .into(),
+                    ],
+                    "validator.unique",
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_int_value(),
+        ))
     }
 
     fn int_less_than_predicate(&self, signed: bool) -> IntPredicate {

@@ -1082,8 +1082,9 @@ const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 
 The current runtime implementation covers numeric validators, direct string
 validators, `@regex`, common string format validators, array length validators,
-and optional presence validators. `@unique`, `@in`, `@notIn`, HTTP payload
-validation, and `.env` validation are still being implemented.
+array uniqueness for primitive and string arrays, membership validators for
+primitive and string values, and optional presence validators. HTTP payload
+validation and `.env` validation are still being implemented.
 
 #### Numeric validators
 
@@ -1318,9 +1319,10 @@ interface SearchRules {
 Array length validators (`@minItems`, `@maxItems`, `@lengthItems`, and
 `@notEmptyItems`) run both in compile-time literal validation and in runtime
 checks for dynamic values. Optional presence validators (`@notNull` and
-`@required`) also emit runtime checks when the stored value is optional.
-Runtime checks for `@unique`, `@in`, and `@notIn` are still being implemented
-because they require type-specific item comparison.
+`@required`) also emit runtime checks when the stored value is optional. Runtime
+checks for `@in` and `@notIn` support primitive and string values. Runtime
+checks for `@unique` support arrays of primitive and string values; structural
+array item equality for objects and tuples is still being designed.
 
 `@optional()` is metadata for nullable `T?` values at external boundaries. It is
 the counterpart of `@required()` and never aborts by itself; it does not make the

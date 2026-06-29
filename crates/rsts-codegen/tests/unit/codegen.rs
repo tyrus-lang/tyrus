@@ -1302,6 +1302,96 @@ fn emits_runtime_validator_check_for_array_decorators() {
 }
 
 #[test]
+fn emits_runtime_validator_check_for_membership_decorators() {
+    let source = r#"
+        interface AccessInput {
+            @in(["admin", "user"])
+            role: string;
+
+            @notIn([0, -1])
+            status: i32;
+
+            @in([true])
+            active: boolean;
+        }
+
+        const main = (): void => {
+            const role: string = "admin";
+            const status: i32 = 1;
+            const active: boolean = true;
+            const input: AccessInput = {
+                role: role,
+                status: status,
+                active: active,
+            };
+            console.log(input.role);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-validator-membership-{}", std::process::id()));
+    compile(
+        &program,
+        "validator_membership",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("validator.in_strcmp"));
+    assert!(ir.contains("validator.in_integer"));
+    assert!(ir.contains("validator.in_bool"));
+    assert!(ir.contains(
+        "rsts validation error: `@in([\\22admin\\22, \\22user\\22])` failed for `role`: value must be one of [\\22admin\\22, \\22user\\22]"
+    ));
+    assert!(ir.contains(
+        "rsts validation error: `@notIn([0, -1])` failed for `status`: value must not be one of [0, -1]"
+    ));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_runtime_validator_check_for_unique_array_decorator() {
+    let source = r#"
+        interface BatchInput {
+            @unique()
+            tags: string[];
+
+            @unique()
+            ids: i32[];
+        }
+
+        const main = (): void => {
+            const tags: string[] = ["rust", "typescript"];
+            const ids: i32[] = [1, 2];
+            const input: BatchInput = {
+                tags: tags,
+                ids: ids,
+            };
+            console.log(input.tags.length);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-validator-unique-{}", std::process::id()));
+    compile(
+        &program,
+        "validator_unique",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("rsts_array_unique"));
+    assert!(ir.contains("validator.unique"));
+    assert!(ir.contains(
+        "rsts validation error: `@unique()` failed for `tags`: array items must be unique"
+    ));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
 fn emits_runtime_validator_check_for_optional_presence_decorators() {
     let source = r#"
         interface SessionInput {

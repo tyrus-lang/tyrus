@@ -88,6 +88,23 @@ fn parses_validator_decorators_on_fields_and_parameters() {
 }
 
 #[test]
+fn parses_in_keyword_as_validator_name_after_at_sign() {
+    let program = parse(
+        r#"
+            interface AccessInput {
+                @in(["admin", "user"])
+                role: string;
+            }
+        "#,
+    );
+    let Item::InterfaceDecl { fields, .. } = &program.items[0] else {
+        panic!("expected interface declaration");
+    };
+    assert_eq!(fields[0].decorators.len(), 1);
+    assert_eq!(fields[0].decorators[0].name, "in");
+}
+
+#[test]
 fn parses_while_loop() {
     let program = parse("const main = (): void => { let i: i32 = 0; while (i < 3) { i += 1; } };");
     let Item::FnDecl { body, .. } = &program.items[0] else {
