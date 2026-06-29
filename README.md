@@ -1048,12 +1048,16 @@ with `?` to make them optional. Reading an optional field produces `T?`, so the
 value must be handled with the same null-safety rules as any other optional
 value. Object literals are checked for missing, extra, and incorrectly typed
 fields, and `{ ...object, key: value }` creates an immutable update with the
-same interface layout as the source object.
+same interface layout as the source object. Field-level validation metadata is
+covered separately in [Validator Decorations](#validator-decorations).
 
-Validator decorators can be attached to interface fields, object type fields,
-and function parameters. The compiler parses them as first-class metadata and
-checks that each validator exists, is used on a compatible type, and receives
-literal arguments of the expected kind:
+### Validator Decorations
+
+Validator Decorations are native validation annotations for rsts. They can be
+attached to `interface` fields, object type fields, and function parameters.
+The compiler parses them as first-class metadata and checks that each validator
+exists, is used on a compatible type, and receives literal arguments of the
+expected kind.
 
 ```typescript
 interface UserInput {
@@ -1078,6 +1082,20 @@ interface UserInput {
 
 const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 const safeDivide = (a: f64, @notEqual(0, "division by zero is not allowed") b: f64): f64 => a / b;
+```
+
+Decorators can be written with no custom message, in which case rsts uses the
+validator's default message, or with a final string argument that overrides that
+message:
+
+```typescript
+interface ContactInput {
+    @email()
+    primaryEmail: string;
+
+    @email("invalid e-mail")
+    recoveryEmail: string;
+}
 ```
 
 Invalid decorators produce stable diagnostics such as
