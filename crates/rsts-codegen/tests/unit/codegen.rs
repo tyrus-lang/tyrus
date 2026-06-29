@@ -1050,6 +1050,54 @@ fn emits_div_by_zero_check() {
 }
 
 #[test]
+fn emits_runtime_validator_check_for_decorated_object_fields() {
+    let source = r#"
+        interface ProductFilter {
+            @min(5)
+            pageSize: i32;
+        }
+
+        const main = (): void => {
+            const size: i32 = 3;
+            const filter: ProductFilter = {
+                pageSize: size,
+            };
+            console.log(filter);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-validator-field-{}", std::process::id()));
+    compile(&program, "validator_field", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("validator.failure"));
+    assert!(ir.contains("rsts validation error: `@min(5)` failed for `pageSize`"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_runtime_validator_check_for_decorated_parameters() {
+    let source = r#"
+        const divide = (a: i32, @notEqual(0) b: i32): i32 => {
+            return a / b;
+        };
+
+        const main = (): void => {
+            const divisor: i32 = 0;
+            console.log(divide(10, divisor));
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-validator-param-{}", std::process::id()));
+    compile(&program, "validator_param", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("validator.failure"));
+    assert!(ir.contains("rsts validation error: `@notEqual(0)` failed for `b`"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
 fn emits_overflow_check_for_add_in_debug() {
     let source = r#"
         const main = (): void => {

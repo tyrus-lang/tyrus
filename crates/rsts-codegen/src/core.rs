@@ -948,6 +948,12 @@ impl<'ctx> Codegen<'ctx> {
                         let value = function.get_nth_param(index as u32).unwrap();
                         self.builder.build_store(alloca, value).unwrap();
                         self.store_var(name, alloca, concrete_type.clone());
+                        self.emit_validator_checks(
+                            value,
+                            concrete_type,
+                            &parameter.decorators,
+                            name,
+                        )?;
                     }
                     ParamPattern::Array(names) => {
                         let llvm_ty = self.llvm_type(concrete_type);
@@ -1147,6 +1153,12 @@ impl<'ctx> Codegen<'ctx> {
                             let arg_val = fn_val.get_nth_param(fixed_param_count as u32).unwrap();
                             self.builder.build_store(alloca, arg_val).unwrap();
                             self.store_var(name, alloca, storage_type);
+                            self.emit_validator_checks(
+                                arg_val,
+                                &param.ty,
+                                &param.decorators,
+                                name,
+                            )?;
                             fixed_param_count += 1;
                         }
                         ParamPattern::Array(names) => {

@@ -180,6 +180,8 @@ ArgumentList       ::= Expression ("," Expression)*
 
 ### Codegen e Runtime
 
+- [X] Emitir checks runtime internos para validators numéricos em parâmetros
+      nomeados, object literals tipados e object updates.
 - [ ] Gerar uma função estática oculta de validação para cada estrutura com
       decorators.
 - [ ] Definir a convenção de nome para funções geradas, por exemplo
@@ -262,6 +264,7 @@ validation_success:
 - [X] Implementar validators de string básicos: `@minLength`, `@maxLength`,
       `@notEmpty`, `@email`, `@regex`.
 - [ ] Implementar codegen/runtime para erro estruturado.
+- [X] Implementar codegen/runtime inicial para validators numéricos internos.
 - [X] Implementar diagnostics, hover e completion no LSP.
 - [ ] Implementar exemplo executável em `../hello-rsts`.
 - [X] Atualizar o `README.md` principal quando a superfície da linguagem estiver

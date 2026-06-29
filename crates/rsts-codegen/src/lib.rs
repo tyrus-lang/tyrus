@@ -32,6 +32,7 @@ mod http;
 mod methods;
 mod statements;
 mod strings;
+mod validators;
 
 use helpers::{
     closure_captures, field_storage_type, infer_codegen_generics, is_float_type,

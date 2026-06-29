@@ -34,6 +34,7 @@ impl<'ctx> Codegen<'ctx> {
             } else {
                 self.emit_zero(&storage_type)?
             };
+            self.emit_validator_checks(value, &storage_type, &field.decorators, &field.name)?;
             result = self
                 .builder
                 .build_insert_value(result, value, index as u32, &field.name)
