@@ -369,7 +369,7 @@ pub fn validator_message(decorator: &ValidatorDecorator) -> Option<String> {
     }
     custom_message(spec, &decorator.args)
         .map(str::to_string)
-        .or_else(|| Some(validator_default_message_text(spec.name).to_string()))
+        .or_else(|| Some(validator_default_message(decorator)))
 }
 
 pub fn validator_display(decorator: &ValidatorDecorator) -> String {
@@ -679,6 +679,40 @@ fn custom_message<'a>(spec: &ValidatorSpec, args: &'a [Expr]) -> Option<&'a str>
     match args.last()? {
         Expr::StrLit(message) => Some(message.as_str()),
         _ => None,
+    }
+}
+
+fn validator_default_message(decorator: &ValidatorDecorator) -> String {
+    let arg = |index| {
+        decorator
+            .args
+            .get(index)
+            .map(validator_arg_display)
+            .unwrap_or_else(|| "the expected value".to_string())
+    };
+    match decorator.name.as_str() {
+        "endsWith" => format!("value must end with {}", arg(0)),
+        "equal" => format!("value must be equal to {}", arg(0)),
+        "in" => format!("value must be one of {}", arg(0)),
+        "includes" => format!("value must include {}", arg(0)),
+        "length" => format!("value must have exactly {} characters", arg(0)),
+        "lengthItems" => format!("array must contain exactly {} items", arg(0)),
+        "max" => format!("value must be less than or equal to {}", arg(0)),
+        "maxItems" => format!("array must contain at most {} items", arg(0)),
+        "maxLength" => format!("value must contain at most {} characters", arg(0)),
+        "min" => format!("value must be greater than or equal to {}", arg(0)),
+        "minItems" => format!("array must contain at least {} items", arg(0)),
+        "minLength" => format!("value must contain at least {} characters", arg(0)),
+        "multipleOf" => format!("value must be a multiple of {}", arg(0)),
+        "notEqual" => format!("value must be different from {}", arg(0)),
+        "notIn" => format!("value must not be one of {}", arg(0)),
+        "range" => format!("value must be between {} and {}", arg(0), arg(1)),
+        "regex" => format!("value must match {}", arg(0)),
+        "startsWith" => format!("value must start with {}", arg(0)),
+        "uuid" if !decorator.args.is_empty() => {
+            format!("value must be a valid UUID version {}", arg(0))
+        }
+        _ => validator_default_message_text(&decorator.name).to_string(),
     }
 }
 
@@ -1079,6 +1113,27 @@ mod tests {
         assert_eq!(
             validator_message(&decorator).as_deref(),
             Some("value must be a valid e-mail address")
+        );
+    }
+
+    #[test]
+    fn validator_message_includes_known_validator_arguments() {
+        let decorator = ValidatorDecorator {
+            name: "min".to_string(),
+            args: vec![Expr::IntLit(5)],
+        };
+        assert_eq!(
+            validator_message(&decorator).as_deref(),
+            Some("value must be greater than or equal to 5")
+        );
+
+        let decorator = ValidatorDecorator {
+            name: "range".to_string(),
+            args: vec![Expr::IntLit(1), Expr::IntLit(10)],
+        };
+        assert_eq!(
+            validator_message(&decorator).as_deref(),
+            Some("value must be between 1 and 10")
         );
     }
 

@@ -224,6 +224,15 @@ fn validator_hover_renders_signature_and_description() {
     assert!(markdown.contains("Validates an e-mail address string."));
     assert!(markdown.contains("@email("));
     assert!(markdown.contains("Default message: `value must be a valid e-mail address`"));
+    assert!(markdown.contains("Concrete message: `invalid e-mail`"));
+}
+
+#[test]
+fn validator_hover_renders_concrete_default_message_with_arguments() {
+    let source = "interface ProductFilter { @min(5) pageSize: i32; }";
+    let offset = source.find("min").unwrap();
+    let (_, markdown) = validator_hover_at(source, offset).expect("validator hover");
+    assert!(markdown.contains("Concrete message: `value must be greater than or equal to 5`"));
 }
 
 #[test]

@@ -137,7 +137,10 @@ fn validates_decorated_object_literal_values_when_literal() {
         default_message_diagnostics
             .iter()
             .any(|diagnostic| diagnostic.code == "validator-failed"
-                && diagnostic.message.contains("@min(5)")),
+                && diagnostic.message.contains("@min(5)")
+                && diagnostic
+                    .message
+                    .contains("value must be greater than or equal to 5")),
         "expected validator label in default message, got {default_message_diagnostics:#?}"
     );
     let diagnostics = diagnostics(

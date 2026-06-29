@@ -1,7 +1,7 @@
 //! Runtime validation checks for Validator Decorations.
 
 use super::*;
-use rsts_core::validators::validator_display;
+use rsts_core::validators::{validator_display, validator_message};
 
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_validator_checks(
@@ -33,7 +33,9 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         };
         let validator = validator_display(decorator);
-        let message = format!("rsts validation error: `{validator}` failed for `{target}`");
+        let detail = validator_message(decorator).unwrap_or_else(|| "value is invalid".to_string());
+        let message =
+            format!("rsts validation error: `{validator}` failed for `{target}`: {detail}");
         self.emit_validation_failure_if(invalid, &message);
         Ok(())
     }
@@ -54,7 +56,9 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         };
         let validator = validator_display(decorator);
-        let message = format!("rsts validation error: `{validator}` failed for `{target}`");
+        let detail = validator_message(decorator).unwrap_or_else(|| "value is invalid".to_string());
+        let message =
+            format!("rsts validation error: `{validator}` failed for `{target}`: {detail}");
         self.emit_validation_failure_if(invalid, &message);
         Ok(())
     }

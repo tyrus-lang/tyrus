@@ -2,10 +2,11 @@
 
 use super::*;
 use logos::Logos;
+use rsts_core::ast::{Expr, ValidatorDecorator};
 use rsts_core::doc_comments::{
     declaration_doc_anchor, doc_comment_before_decl, extract_doc_comments,
 };
-use rsts_core::validators::{validator_info, validator_infos, ValidatorInfo};
+use rsts_core::validators::{validator_info, validator_infos, validator_message, ValidatorInfo};
 use rsts_core::{ast::Item, lexer::Token, parser::Parser};
 
 pub(super) fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
@@ -305,7 +306,7 @@ fn validator_completion_item(info: ValidatorInfo) -> CompletionItem {
         detail: Some(info.signature.clone()),
         documentation: Some(Documentation::MarkupContent(MarkupContent {
             kind: MarkupKind::Markdown,
-            value: validator_markdown(&info),
+            value: validator_markdown(&info, None),
         })),
         insert_text: Some(info.insert_text),
         insert_text_format: Some(InsertTextFormat::SNIPPET),
@@ -334,16 +335,93 @@ pub(super) fn validator_hover_at(
             continue;
         }
         let info = validator_info(name)?;
-        return Some((full_range, validator_markdown(&info)));
+        let concrete = validator_decorator_from_tokens(name, &tokens, index)
+            .and_then(|decorator| validator_message(&decorator));
+        return Some((full_range, validator_markdown(&info, concrete.as_deref())));
     }
     None
 }
 
-fn validator_markdown(info: &ValidatorInfo) -> String {
-    format!(
+fn validator_markdown(info: &ValidatorInfo, concrete_message: Option<&str>) -> String {
+    let mut markdown = format!(
         "{}\n\n```rsts\n{}\n```\n\nDefault message: `{}`",
         info.description, info.signature, info.default_message
-    )
+    );
+    if let Some(message) = concrete_message {
+        markdown.push_str(&format!("\n\nConcrete message: `{message}`"));
+    }
+    markdown
+}
+
+fn validator_decorator_from_tokens(
+    name: &str,
+    tokens: &[(Token, std::ops::Range<usize>)],
+    at_index: usize,
+) -> Option<ValidatorDecorator> {
+    let mut args = Vec::new();
+    if !matches!(
+        tokens.get(at_index + 2).map(|(token, _)| token),
+        Some(Token::LParen)
+    ) {
+        return Some(ValidatorDecorator {
+            name: name.to_string(),
+            args,
+        });
+    }
+    let mut index = at_index + 3;
+    while !matches!(
+        tokens.get(index).map(|(token, _)| token),
+        Some(Token::RParen)
+    ) {
+        args.push(parse_validator_hover_arg(tokens, &mut index)?);
+        match tokens.get(index).map(|(token, _)| token) {
+            Some(Token::Comma) => index += 1,
+            Some(Token::RParen) => {}
+            _ => return None,
+        }
+    }
+    Some(ValidatorDecorator {
+        name: name.to_string(),
+        args,
+    })
+}
+
+fn parse_validator_hover_arg(
+    tokens: &[(Token, std::ops::Range<usize>)],
+    index: &mut usize,
+) -> Option<Expr> {
+    let token = tokens.get(*index).map(|(token, _)| token)?;
+    let expr = match token {
+        Token::IntLit(value) => Expr::IntLit(*value),
+        Token::FloatLit(value) => Expr::FloatLit(*value),
+        Token::StringLit(value) => Expr::StrLit(value.clone()),
+        Token::True => Expr::BoolLit(true),
+        Token::False => Expr::BoolLit(false),
+        Token::Null => Expr::Null,
+        Token::Minus => {
+            *index += 1;
+            Expr::Neg(Box::new(parse_validator_hover_arg(tokens, index)?))
+        }
+        Token::LBracket => {
+            *index += 1;
+            let mut values = Vec::new();
+            while !matches!(
+                tokens.get(*index).map(|(token, _)| token),
+                Some(Token::RBracket)
+            ) {
+                values.push(parse_validator_hover_arg(tokens, index)?);
+                match tokens.get(*index).map(|(token, _)| token) {
+                    Some(Token::Comma) => *index += 1,
+                    Some(Token::RBracket) => {}
+                    _ => return None,
+                }
+            }
+            Expr::ArrayLit(values)
+        }
+        _ => return None,
+    };
+    *index += 1;
+    Some(expr)
 }
 
 fn declared_type_completion_items(source: &str) -> Vec<CompletionItem> {

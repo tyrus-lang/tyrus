@@ -1125,7 +1125,7 @@ interface ProductFilter {
 }
 
 const filter: ProductFilter = {
-    limit: 3, // error[validator-failed]
+    limit: 3, // error[validator-failed]: `@min(5)` failed for `limit`: value must be greater than or equal to 5
 };
 ```
 
@@ -1193,14 +1193,14 @@ interface NumericRules {
 
 | Validator | Target | Default message |
 | --- | --- | --- |
-| `@min(number, string?)` | numeric | `value must be greater than or equal to the minimum` |
-| `@max(number, string?)` | numeric | `value must be less than or equal to the maximum` |
-| `@range(number, number, string?)` | numeric | `value must be inside the allowed range` |
+| `@min(number, string?)` | numeric | `value must be greater than or equal to <number>` |
+| `@max(number, string?)` | numeric | `value must be less than or equal to <number>` |
+| `@range(number, number, string?)` | numeric | `value must be between <min> and <max>` |
 | `@positive(string?)` | numeric | `value must be positive` |
 | `@negative(string?)` | numeric | `value must be negative` |
 | `@nonNegative(string?)` | numeric | `value must be non-negative` |
 | `@nonPositive(string?)` | numeric | `value must be non-positive` |
-| `@multipleOf(number, string?)` | numeric | `value must be a multiple of the expected number` |
+| `@multipleOf(number, string?)` | numeric | `value must be a multiple of <number>` |
 | `@powerOfTwo(string?)` | numeric | `value must be a power of two` |
 | `@integer(string?)` | numeric | `value must be an integer` |
 | `@safeInteger(string?)` | numeric | `value must be a safe integer` |
@@ -1250,18 +1250,18 @@ interface StringRules {
 
 | Validator | Target | Default message |
 | --- | --- | --- |
-| `@minLength(integer, string?)` | string | `value must contain at least the minimum number of characters` |
-| `@maxLength(integer, string?)` | string | `value must contain at most the maximum number of characters` |
-| `@length(integer, string?)` | string | `value must have exactly the expected length` |
+| `@minLength(integer, string?)` | string | `value must contain at least <integer> characters` |
+| `@maxLength(integer, string?)` | string | `value must contain at most <integer> characters` |
+| `@length(integer, string?)` | string | `value must have exactly <integer> characters` |
 | `@notEmpty(string?)` | string | `value must not be empty` |
 | `@notBlank(string?)` | string | `value must not be blank` |
 | `@isTrimmed(string?)` | string | `value must already be trimmed` |
 | `@isLowercase(string?)` | string | `value must already be lowercase` |
 | `@isUppercase(string?)` | string | `value must already be uppercase` |
-| `@startsWith(string)` | string | `value must start with the expected prefix` |
-| `@endsWith(string)` | string | `value must end with the expected suffix` |
-| `@includes(string)` | string | `value must include the expected substring` |
-| `@regex(string, string?)` | string | `value must match the expected pattern` |
+| `@startsWith(string)` | string | `value must start with <string>` |
+| `@endsWith(string)` | string | `value must end with <string>` |
+| `@includes(string)` | string | `value must include <string>` |
+| `@regex(string, string?)` | string | `value must match <pattern>` |
 
 #### String format validators
 
@@ -1303,7 +1303,7 @@ interface ContactRules {
 | --- | --- | --- |
 | `@email(string?)` | string | `value must be a valid e-mail address` |
 | `@url(string?)` | string | `value must be a valid URL` |
-| `@uuid(integer?, string?)` | string | `value must be a valid UUID` |
+| `@uuid(integer?, string?)` | string | `value must be a valid UUID version <integer>` when a version is provided; otherwise `value must be a valid UUID` |
 | `@ip(string?)` | string | `value must be a valid IP address` |
 | `@ipv4(string?)` | string | `value must be a valid IPv4 address` |
 | `@ipv6(string?)` | string | `value must be a valid IPv6 address` |
@@ -1358,15 +1358,15 @@ interface SearchRules {
 
 | Validator | Target | Default message |
 | --- | --- | --- |
-| `@minItems(integer, string?)` | array | `array must contain at least the minimum number of items` |
-| `@maxItems(integer, string?)` | array | `array must contain at most the maximum number of items` |
-| `@lengthItems(integer, string?)` | array | `array must contain exactly the expected number of items` |
+| `@minItems(integer, string?)` | array | `array must contain at least <integer> items` |
+| `@maxItems(integer, string?)` | array | `array must contain at most <integer> items` |
+| `@lengthItems(integer, string?)` | array | `array must contain exactly <integer> items` |
 | `@notEmptyItems(string?)` | array | `array must not be empty` |
 | `@unique(string?)` | array | `array items must be unique` |
-| `@in(array, string?)` | any | `value must be one of the allowed values` |
-| `@notIn(array, string?)` | any | `value must not be one of the disallowed values` |
-| `@equal(primitive, string?)` | any | `value must be equal to the expected value` |
-| `@notEqual(primitive, string?)` | any | `value must be different from the disallowed value` |
+| `@in(array, string?)` | any | `value must be one of <array>` |
+| `@notIn(array, string?)` | any | `value must not be one of <array>` |
+| `@equal(primitive, string?)` | any | `value must be equal to <primitive>` |
+| `@notEqual(primitive, string?)` | any | `value must be different from <primitive>` |
 | `@notNull(string?)` | optional | `value must not be null` |
 | `@required(string?)` | any | `value is required` |
 
@@ -1390,7 +1390,8 @@ const createUser = (@body() input: UserInput): void => {
 Request` validation responses are still being implemented.
 
 The Language Server offers validator autocomplete after `@` and hover
-documentation with each validator signature and default error message.
+documentation with each validator signature, default message, and concrete
+message when the decorator arguments are known.
 
 ### Enums
 

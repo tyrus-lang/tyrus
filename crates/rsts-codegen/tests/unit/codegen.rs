@@ -1071,7 +1071,9 @@ fn emits_runtime_validator_check_for_decorated_object_fields() {
     compile(&program, "validator_field", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("validator.failure"));
-    assert!(ir.contains("rsts validation error: `@min(5)` failed for `pageSize`"));
+    assert!(ir.contains(
+        "rsts validation error: `@min(5)` failed for `pageSize`: value must be greater than or equal to 5"
+    ));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
@@ -1093,7 +1095,9 @@ fn emits_runtime_validator_check_for_decorated_parameters() {
     compile(&program, "validator_param", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("validator.failure"));
-    assert!(ir.contains("rsts validation error: `@notEqual(0)` failed for `b`"));
+    assert!(ir.contains(
+        "rsts validation error: `@notEqual(0)` failed for `b`: value must be different from 0"
+    ));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
@@ -1131,8 +1135,12 @@ fn emits_runtime_validator_check_for_string_decorators() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("rsts_string_len"));
     assert!(ir.contains("rsts_string_is_email"));
-    assert!(ir.contains("rsts validation error: `@minLength(3)` failed for `name`"));
-    assert!(ir.contains("rsts validation error: `@email()` failed for `email`"));
+    assert!(ir.contains(
+        "rsts validation error: `@minLength(3)` failed for `name`: value must contain at least 3 characters"
+    ));
+    assert!(ir.contains(
+        "rsts validation error: `@email()` failed for `email`: value must be a valid e-mail address"
+    ));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
