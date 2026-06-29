@@ -1,4 +1,4 @@
-use crate::ast::{Expr, Type, ValidatorDecorator};
+use crate::ast::{expr_display, Expr, Type, ValidatorDecorator};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidatorTargetKind {
@@ -9,8 +9,16 @@ pub enum ValidatorTargetKind {
 #[derive(Debug, Clone)]
 pub struct ValidatorDiagnostic {
     pub code: &'static str,
+    pub severity: ValidatorDiagnosticSeverity,
     pub message: String,
+    pub subject: Option<String>,
     pub help: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValidatorDiagnosticSeverity {
+    Error,
+    Warning,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -332,13 +340,12 @@ pub fn validate_decorator(
     target_type: &Type,
     target_kind: ValidatorTargetKind,
 ) -> Vec<ValidatorDiagnostic> {
-    let Some(spec) = VALIDATORS
-        .iter()
-        .find(|spec| spec.name == decorator.name.as_str())
-    else {
+    let Some(spec) = find_spec(&decorator.name) else {
         return vec![ValidatorDiagnostic {
             code: "unknown-validator",
+            severity: ValidatorDiagnosticSeverity::Error,
             message: format!("unknown validator `@{}`", decorator.name),
+            subject: Some(format!("@{}", decorator.name)),
             help: Some(
                 "use a built-in validator such as `@min`, `@email`, or `@notEqual`".to_string(),
             ),
@@ -349,21 +356,76 @@ pub fn validate_decorator(
     if !target_matches(spec.target, target_type, target_kind) {
         diagnostics.push(ValidatorDiagnostic {
             code: "invalid-validator-target",
+            severity: ValidatorDiagnosticSeverity::Error,
             message: format!(
                 "`@{}` cannot be used with `{}`",
                 decorator.name, target_type
             ),
+            subject: Some(format!("@{}", decorator.name)),
             help: Some(target_help(spec.target).to_string()),
         });
     }
     if let Some(message) = validate_args(spec, &decorator.args) {
         diagnostics.push(ValidatorDiagnostic {
             code: "invalid-validator-argument",
+            severity: ValidatorDiagnosticSeverity::Error,
             message,
+            subject: Some(format!("@{}", decorator.name)),
             help: Some(format!("expected signature `{}`", signature(spec))),
         });
     }
     diagnostics
+}
+
+pub fn validate_decorator_set(decorators: &[ValidatorDecorator]) -> Vec<ValidatorDiagnostic> {
+    let mut diagnostics = Vec::new();
+    for (index, decorator) in decorators.iter().enumerate() {
+        let Some(spec) = find_spec(&decorator.name) else {
+            continue;
+        };
+        if validate_args(spec, &decorator.args).is_some() {
+            continue;
+        }
+        if decorators[..index].iter().any(|previous| {
+            same_validator_key(previous, decorator)
+                && find_spec(&previous.name).is_some_and(|previous_spec| {
+                    validate_args(previous_spec, &previous.args).is_none()
+                })
+        }) {
+            diagnostics.push(ValidatorDiagnostic {
+                code: "redundant-validator",
+                severity: ValidatorDiagnosticSeverity::Warning,
+                message: format!(
+                    "`@{}` is redundant because the same validator is already applied",
+                    decorator.name
+                ),
+                subject: Some(format!("@{}#{}", decorator.name, index + 1)),
+                help: Some("remove the repeated validator from this target".to_string()),
+            });
+        }
+    }
+
+    diagnostics.extend(validate_numeric_bounds(decorators));
+    diagnostics.extend(validate_length_bounds(
+        decorators,
+        "minLength",
+        "maxLength",
+        "length",
+        "string length",
+    ));
+    diagnostics.extend(validate_length_bounds(
+        decorators,
+        "minItems",
+        "maxItems",
+        "lengthItems",
+        "array length",
+    ));
+    diagnostics.extend(validate_equal_not_equal(decorators));
+    diagnostics
+}
+
+fn find_spec(name: &str) -> Option<&'static ValidatorSpec> {
+    VALIDATORS.iter().find(|spec| spec.name == name)
 }
 
 fn target_matches(target: ValidatorTarget, ty: &Type, kind: ValidatorTargetKind) -> bool {
@@ -374,6 +436,249 @@ fn target_matches(target: ValidatorTarget, ty: &Type, kind: ValidatorTargetKind)
         ValidatorTarget::Numeric => is_numeric(unwrap_optional(ty)),
         ValidatorTarget::String => matches!(unwrap_optional(ty), Type::Str),
         ValidatorTarget::Array => matches!(unwrap_optional(ty), Type::Array(_)),
+    }
+}
+
+fn same_validator_key(left: &ValidatorDecorator, right: &ValidatorDecorator) -> bool {
+    if left.name != right.name {
+        return false;
+    }
+    let Some(spec) = find_spec(&left.name) else {
+        return false;
+    };
+    primary_args(spec, &left.args) == primary_args(spec, &right.args)
+}
+
+fn primary_args<'a>(spec: &ValidatorSpec, args: &'a [Expr]) -> &'a [Expr] {
+    let mut end = args.len();
+    if spec
+        .optional_args
+        .last()
+        .is_some_and(|kind| *kind == ArgKind::String)
+        && end > spec.required_args.len()
+        && matches!(args.last(), Some(Expr::StrLit(_)))
+    {
+        end -= 1;
+    }
+    &args[..end]
+}
+
+fn validate_numeric_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorDiagnostic> {
+    let mut diagnostics = Vec::new();
+    let min = numeric_arg(decorators, "min", 0)
+        .into_iter()
+        .chain(numeric_arg(decorators, "range", 0))
+        .max_by(|left, right| left.0.total_cmp(&right.0));
+    let max = numeric_arg(decorators, "max", 0)
+        .into_iter()
+        .chain(numeric_arg(decorators, "range", 1))
+        .min_by(|left, right| left.0.total_cmp(&right.0));
+
+    if let (Some((min_value, min_name)), Some((max_value, max_name))) = (min, max) {
+        if min_value > max_value {
+            diagnostics.push(contradiction(
+                min_name,
+                format!(
+                    "`@{min_name}` conflicts with `@{max_name}` because the minimum {min_value} is greater than the maximum {max_value}"
+                ),
+            ));
+        }
+    }
+
+    if has_validator(decorators, "positive") && has_validator(decorators, "nonPositive") {
+        diagnostics.push(contradiction(
+            "nonPositive",
+            "`@nonPositive` conflicts with `@positive`".to_string(),
+        ));
+    }
+    if has_validator(decorators, "negative") && has_validator(decorators, "nonNegative") {
+        diagnostics.push(contradiction(
+            "nonNegative",
+            "`@nonNegative` conflicts with `@negative`".to_string(),
+        ));
+    }
+    if let Some((max_value, _)) = max {
+        if has_validator(decorators, "positive") && max_value <= 0.0 {
+            diagnostics.push(contradiction(
+                "max",
+                format!("`@max({max_value})` conflicts with `@positive`"),
+            ));
+        }
+    }
+    if let Some((min_value, _)) = min {
+        if has_validator(decorators, "negative") && min_value >= 0.0 {
+            diagnostics.push(contradiction(
+                "min",
+                format!("`@min({min_value})` conflicts with `@negative`"),
+            ));
+        }
+    }
+
+    diagnostics
+}
+
+fn validate_length_bounds(
+    decorators: &[ValidatorDecorator],
+    min_name: &'static str,
+    max_name: &'static str,
+    exact_name: &'static str,
+    label: &'static str,
+) -> Vec<ValidatorDiagnostic> {
+    let mut diagnostics = Vec::new();
+    let min = integer_arg(decorators, min_name, 0)
+        .into_iter()
+        .max_by_key(|(value, _)| *value);
+    let max = integer_arg(decorators, max_name, 0)
+        .into_iter()
+        .min_by_key(|(value, _)| *value);
+    let exact_values = integer_arg(decorators, exact_name, 0);
+
+    if let (Some((min_value, _)), Some((max_value, _))) = (min, max) {
+        if min_value > max_value {
+            diagnostics.push(contradiction(
+                min_name,
+                format!(
+                    "`@{min_name}` conflicts with `@{max_name}` because the minimum {label} {min_value} is greater than the maximum {label} {max_value}"
+                ),
+            ));
+        }
+    }
+
+    for (exact, _) in exact_values {
+        if let Some((min_value, _)) = min {
+            if exact < min_value {
+                diagnostics.push(contradiction(
+                    exact_name,
+                    format!("`@{exact_name}({exact})` conflicts with `@{min_name}({min_value})`"),
+                ));
+            }
+        }
+        if let Some((max_value, _)) = max {
+            if exact > max_value {
+                diagnostics.push(contradiction(
+                    exact_name,
+                    format!("`@{exact_name}({exact})` conflicts with `@{max_name}({max_value})`"),
+                ));
+            }
+        }
+    }
+
+    diagnostics
+}
+
+fn validate_equal_not_equal(decorators: &[ValidatorDecorator]) -> Vec<ValidatorDiagnostic> {
+    let mut diagnostics = Vec::new();
+    let equal_values = primitive_arg(decorators, "equal");
+    let not_equal_values = primitive_arg(decorators, "notEqual");
+
+    for (index, (value, _)) in equal_values.iter().enumerate() {
+        if equal_values[..index]
+            .iter()
+            .any(|(previous, _)| previous != value)
+        {
+            diagnostics.push(contradiction(
+                "equal",
+                "`@equal` cannot require two different values".to_string(),
+            ));
+            break;
+        }
+    }
+    for (value, _) in &equal_values {
+        if not_equal_values
+            .iter()
+            .any(|(not_equal, _)| not_equal == value)
+        {
+            diagnostics.push(contradiction(
+                "notEqual",
+                format!(
+                    "`@notEqual({})` conflicts with `@equal({})`",
+                    expr_display(value),
+                    expr_display(value)
+                ),
+            ));
+        }
+    }
+
+    diagnostics
+}
+
+fn contradiction(subject: &'static str, message: String) -> ValidatorDiagnostic {
+    ValidatorDiagnostic {
+        code: "contradictory-validator",
+        severity: ValidatorDiagnosticSeverity::Error,
+        message,
+        subject: Some(format!("@{subject}")),
+        help: Some("remove or adjust one of the conflicting validators".to_string()),
+    }
+}
+
+fn has_validator(decorators: &[ValidatorDecorator], name: &str) -> bool {
+    decorators.iter().any(|decorator| {
+        decorator.name == name
+            && find_spec(name).is_some_and(|spec| validate_args(spec, &decorator.args).is_none())
+    })
+}
+
+fn numeric_arg(
+    decorators: &[ValidatorDecorator],
+    name: &'static str,
+    index: usize,
+) -> Vec<(f64, &'static str)> {
+    decorators
+        .iter()
+        .filter(|decorator| decorator.name == name)
+        .filter(|decorator| {
+            find_spec(name).is_some_and(|spec| validate_args(spec, &decorator.args).is_none())
+        })
+        .filter_map(|decorator| {
+            numeric_literal(decorator.args.get(index)?).map(|value| (value, name))
+        })
+        .collect()
+}
+
+fn integer_arg(
+    decorators: &[ValidatorDecorator],
+    name: &'static str,
+    index: usize,
+) -> Vec<(i64, &'static str)> {
+    decorators
+        .iter()
+        .filter(|decorator| decorator.name == name)
+        .filter(|decorator| {
+            find_spec(name).is_some_and(|spec| validate_args(spec, &decorator.args).is_none())
+        })
+        .filter_map(|decorator| {
+            integer_literal(decorator.args.get(index)?).map(|value| (value, name))
+        })
+        .collect()
+}
+
+fn primitive_arg<'a>(
+    decorators: &'a [ValidatorDecorator],
+    name: &'static str,
+) -> Vec<(&'a Expr, &'static str)> {
+    decorators
+        .iter()
+        .filter(|decorator| decorator.name == name)
+        .filter(|decorator| {
+            find_spec(name).is_some_and(|spec| validate_args(spec, &decorator.args).is_none())
+        })
+        .filter_map(|decorator| decorator.args.first().map(|value| (value, name)))
+        .collect()
+}
+
+fn numeric_literal(expr: &Expr) -> Option<f64> {
+    match expr {
+        Expr::IntLit(value) => Some(*value as f64),
+        Expr::FloatLit(value) => Some(*value),
+        _ => None,
+    }
+}
+
+fn integer_literal(expr: &Expr) -> Option<i64> {
+    match expr {
+        Expr::IntLit(value) => Some(*value),
+        _ => None,
     }
 }
 

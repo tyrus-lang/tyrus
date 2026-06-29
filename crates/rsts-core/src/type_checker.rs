@@ -2,7 +2,9 @@ use crate::ast::{
     resolve_enum, BinOp, Expr, Field, Item, MatchPattern, Param, ParamPattern, Program,
     ResolvedEnum, Stmt, TemplatePart, Type,
 };
-use crate::validators::{validate_decorator, ValidatorTargetKind};
+use crate::validators::{
+    validate_decorator, validate_decorator_set, ValidatorDiagnosticSeverity, ValidatorTargetKind,
+};
 use std::collections::{HashMap, HashSet};
 
 mod functional_arrays;
@@ -3500,14 +3502,11 @@ impl TypeChecker {
                 for diagnostic in
                     validate_decorator(decorator, &field.ty, ValidatorTargetKind::Field)
                 {
-                    self.diagnostics.push(CheckDiagnostic {
-                        code: diagnostic.code,
-                        severity: CheckSeverity::Error,
-                        message: diagnostic.message,
-                        subject: Some(format!("@{}", decorator.name)),
-                        prefer_declaration: false,
-                    });
+                    self.push_validator_diagnostic(diagnostic);
                 }
+            }
+            for diagnostic in validate_decorator_set(&field.decorators) {
+                self.push_validator_diagnostic(diagnostic);
             }
         }
     }
@@ -3518,16 +3517,26 @@ impl TypeChecker {
                 for diagnostic in
                     validate_decorator(decorator, &param.ty, ValidatorTargetKind::Parameter)
                 {
-                    self.diagnostics.push(CheckDiagnostic {
-                        code: diagnostic.code,
-                        severity: CheckSeverity::Error,
-                        message: diagnostic.message,
-                        subject: Some(format!("@{}", decorator.name)),
-                        prefer_declaration: false,
-                    });
+                    self.push_validator_diagnostic(diagnostic);
                 }
             }
+            for diagnostic in validate_decorator_set(&param.decorators) {
+                self.push_validator_diagnostic(diagnostic);
+            }
         }
+    }
+
+    fn push_validator_diagnostic(&mut self, diagnostic: crate::validators::ValidatorDiagnostic) {
+        self.diagnostics.push(CheckDiagnostic {
+            code: diagnostic.code,
+            severity: match diagnostic.severity {
+                ValidatorDiagnosticSeverity::Error => CheckSeverity::Error,
+                ValidatorDiagnosticSeverity::Warning => CheckSeverity::Warning,
+            },
+            message: diagnostic.message,
+            subject: diagnostic.subject,
+            prefer_declaration: false,
+        });
     }
 
     fn error(&mut self, code: &'static str, message: String, subject: Option<&str>) {

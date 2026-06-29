@@ -426,7 +426,11 @@ pub fn analyze_with_imports(
         let mut help = Vec::new();
         if matches!(
             diagnostic.code,
-            "unknown-validator" | "invalid-validator-target" | "invalid-validator-argument"
+            "unknown-validator"
+                | "invalid-validator-target"
+                | "invalid-validator-argument"
+                | "contradictory-validator"
+                | "redundant-validator"
         ) {
             if let Some(precise) = locate_validator(
                 diagnostic.subject.as_deref(),
@@ -1651,7 +1655,12 @@ fn locate_validator(
     tokens: &[SpannedToken],
     used: &mut Vec<Range<usize>>,
 ) -> Option<Range<usize>> {
-    let name = subject?.strip_prefix('@')?;
+    let raw_name = subject?.strip_prefix('@')?;
+    let (name, occurrence) = raw_name
+        .split_once('#')
+        .map(|(name, occurrence)| (name, occurrence.parse::<usize>().ok()))
+        .unwrap_or((raw_name, None));
+    let mut seen = 0;
     for (index, token) in tokens.iter().enumerate() {
         if !matches!(token.token, Token::AtSign) {
             continue;
@@ -1660,6 +1669,10 @@ fn locate_validator(
             continue;
         };
         if !matches!(&next.token, Token::Ident(value) if value == name) {
+            continue;
+        }
+        seen += 1;
+        if occurrence.is_some_and(|target| seen != target) {
             continue;
         }
         let range = token.range.start..next.range.end;

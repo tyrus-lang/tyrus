@@ -688,3 +688,16 @@ fn validator_diagnostics_point_at_decorator() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     assert_eq!(&source[diagnostic.range.clone()], "@min");
 }
+
+#[test]
+fn repeated_validator_warning_points_at_repeated_decorator() {
+    let source = "interface UserInput { @email() @email(\"invalid e-mail\") email: string; }";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "redundant-validator")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.rfind("@email").unwrap();
+    assert_eq!(diagnostic.range, expected..expected + "@email".len());
+}

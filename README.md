@@ -1082,8 +1082,9 @@ const safeDivide = (a: f64, @notEqual(0, "division by zero is not allowed") b: f
 
 Invalid decorators produce stable diagnostics such as
 `unknown-validator`, `invalid-validator-target`, and
-`invalid-validator-argument`. Runtime validation code generation is planned but
-not emitted yet.
+`invalid-validator-argument`. Repeated or incompatible validators on the same
+target produce `redundant-validator` warnings and `contradictory-validator`
+errors. Runtime validation code generation is planned but not emitted yet.
 
 ### Enums
 

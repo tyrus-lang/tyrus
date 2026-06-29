@@ -17,6 +17,17 @@ fn assert_error(source: &str, code: &str) {
     );
 }
 
+fn assert_warning(source: &str, code: &str) {
+    let diagnostics = diagnostics(source);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == code
+                && diagnostic.severity == CheckSeverity::Warning),
+        "expected warning {code}, got {diagnostics:#?}"
+    );
+}
+
 #[test]
 fn accepts_well_typed_program() {
     let source = r#"
@@ -66,6 +77,26 @@ fn validates_validator_decorators() {
     assert_error(
         "interface UserInput { @body name: string; }",
         "invalid-validator-target",
+    );
+}
+
+#[test]
+fn validates_validator_redundancy_and_contradictions() {
+    assert_warning(
+        "interface UserInput { @email() @email(\"invalid e-mail\") email: string; }",
+        "redundant-validator",
+    );
+    assert_error(
+        "interface UserInput { @min(10) @max(5) limit: i32; }",
+        "contradictory-validator",
+    );
+    assert_error(
+        "interface UserInput { @minLength(10) @maxLength(5) name: string; }",
+        "contradictory-validator",
+    );
+    assert_error(
+        "interface UserInput { @equal(1) @notEqual(1) value: i32; }",
+        "contradictory-validator",
     );
 }
 

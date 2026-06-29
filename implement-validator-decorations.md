@@ -166,11 +166,11 @@ ArgumentList       ::= Expression ("," Expression)*
 - [X] Emitir `error[invalid-validator-argument]` para argumentos inválidos.
 - [X] Emitir `error[unknown-validator]` para validators inexistentes.
 - [ ] Normalizar a lista de decorators para que a ordem não altere o resultado.
-- [ ] Detectar contradições, como `@min(10)` combinado com `@max(5)`.
-- [ ] Emitir `error[contradictory-validator]` para regras incompatíveis.
+- [X] Detectar contradições, como `@min(10)` combinado com `@max(5)`.
+- [X] Emitir `error[contradictory-validator]` para regras incompatíveis.
 - [ ] Fazer o `rsts-lint` emitir warnings para validators redundantes, como
       `@min(1)` combinado com `@min(0)`.
-- [ ] Emitir `warning[redundant-validator]` para regras redundantes.
+- [X] Emitir `warning[redundant-validator]` para regras redundantes.
 - [ ] Converter validators em fatos semânticos para narrowing quando a relação
       for objetiva.
 
@@ -243,7 +243,7 @@ validation_success:
 - [ ] Implementar hover com descrição e assinatura dos validators.
 - [X] Implementar diagnostics em tempo real para alvo inválido, argumento
       inválido e validator desconhecido.
-- [ ] Implementar diagnostics em tempo real para contradição e redundância.
+- [X] Implementar diagnostics em tempo real para contradição e redundância.
 - [ ] Implementar quick fixes para adicionar mensagens de erro ausentes quando
       houver política de projeto exigindo mensagens customizadas.
 - [ ] Fornecer mensagens de erro padrão quando o usuário não informar mensagem
