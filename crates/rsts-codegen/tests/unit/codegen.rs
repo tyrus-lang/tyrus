@@ -1104,9 +1104,45 @@ fn emits_runtime_validator_check_for_decorated_object_fields() {
     compile(&program, "validator_field", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("validator.failure"));
+    assert!(ir.contains("define void @rsts_validate_ProductFilter"));
+    assert!(ir.contains("call void @rsts_validate_ProductFilter"));
     assert!(ir.contains(
         "rsts validation error: `@min(5)` failed for `pageSize`: value must be greater than or equal to 5"
     ));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_named_validator_call_for_decorated_object_updates() {
+    let source = r#"
+        interface ProductFilter {
+            @min(5)
+            pageSize: i32;
+        }
+
+        const main = (): void => {
+            const original: ProductFilter = { pageSize: 10 };
+            const nextSize: i32 = 20;
+            const updated: ProductFilter = { ...original, pageSize: nextSize };
+            console.log(updated.pageSize);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-validator-object-update-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "validator_object_update",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("define void @rsts_validate_ProductFilter"));
+    assert!(ir.matches("call void @rsts_validate_ProductFilter").count() >= 2);
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 

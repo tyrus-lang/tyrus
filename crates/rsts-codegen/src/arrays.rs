@@ -13,7 +13,10 @@ impl<'ctx> Codegen<'ctx> {
             .get(name)
             .cloned()
             .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
-        self.emit_object_literal_with_fields(&Type::Named(name.to_string()), &fields, values)
+        let value =
+            self.emit_object_literal_with_fields(&Type::Named(name.to_string()), &fields, values)?;
+        self.emit_named_object_validator_call(name, value)?;
+        Ok(value)
     }
 
     pub(super) fn emit_object_literal_with_fields(
@@ -34,12 +37,14 @@ impl<'ctx> Codegen<'ctx> {
             } else {
                 self.emit_zero(&storage_type)?
             };
-            self.emit_validator_checks(value, &storage_type, &field.decorators, &field.name)?;
             result = self
                 .builder
                 .build_insert_value(result, value, index as u32, &field.name)
                 .map_err(|error| error.to_string())?
                 .into_struct_value();
+        }
+        if matches!(transparent_codegen_type(ty), Type::Object(_)) {
+            self.emit_object_value_validator_checks(result, fields)?;
         }
         Ok(result.into())
     }

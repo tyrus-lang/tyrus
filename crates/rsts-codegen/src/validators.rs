@@ -4,6 +4,82 @@ use super::*;
 use rsts_core::validators::{validator_display, validator_message};
 
 impl<'ctx> Codegen<'ctx> {
+    pub(super) fn emit_named_object_validator_call(
+        &mut self,
+        name: &str,
+        value: BasicValueEnum<'ctx>,
+    ) -> Result<(), String> {
+        let fields = self
+            .interfaces
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
+        if fields.iter().all(|field| field.decorators.is_empty()) {
+            return Ok(());
+        }
+        let function = self.ensure_named_object_validator_function(name, &fields)?;
+        self.builder
+            .build_call(function, &[value.into()], "validator.object")
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub(super) fn emit_object_value_validator_checks(
+        &mut self,
+        value: StructValue<'ctx>,
+        fields: &[Field],
+    ) -> Result<(), String> {
+        for (index, field) in fields.iter().enumerate() {
+            if field.decorators.is_empty() {
+                continue;
+            }
+            let storage_type = field_storage_type(field);
+            let field_value = self
+                .builder
+                .build_extract_value(value, index as u32, &field.name)
+                .map_err(|error| error.to_string())?;
+            self.emit_validator_checks(field_value, &storage_type, &field.decorators, &field.name)?;
+        }
+        Ok(())
+    }
+
+    fn ensure_named_object_validator_function(
+        &mut self,
+        name: &str,
+        fields: &[Field],
+    ) -> Result<FunctionValue<'ctx>, String> {
+        let symbol = format!("rsts_validate_{name}");
+        if let Some(function) = self.module.get_function(&symbol) {
+            return Ok(function);
+        }
+
+        let object_type = Type::Named(name.to_string());
+        let llvm_type = self.llvm_type(&object_type);
+        let function_type = self.context.void_type().fn_type(&[llvm_type.into()], false);
+        let function = self.module.add_function(&symbol, function_type, None);
+        let previous_block = self.builder.get_insert_block();
+        let entry = self.context.append_basic_block(function, "entry");
+        self.builder.position_at_end(entry);
+
+        let result = (|| -> Result<(), String> {
+            let value = function
+                .get_first_param()
+                .ok_or_else(|| format!("internal: validator `{symbol}` has no object parameter"))?
+                .into_struct_value();
+            self.emit_object_value_validator_checks(value, fields)?;
+            if !self.current_block_terminated() {
+                self.builder.build_return(None).unwrap();
+            }
+            Ok(())
+        })();
+
+        if let Some(block) = previous_block {
+            self.builder.position_at_end(block);
+        }
+        result?;
+        Ok(function)
+    }
+
     pub(super) fn emit_validator_checks(
         &mut self,
         value: BasicValueEnum<'ctx>,

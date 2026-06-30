@@ -759,19 +759,15 @@ impl<'ctx> Codegen<'ctx> {
                 .ok_or_else(|| format!("error: interface `{name}` has no field `{field_name}`"))?;
             let storage_type = field_storage_type(&fields[index]);
             let value = self.emit_expr_as(expression, &storage_type)?;
-            self.emit_validator_checks(
-                value,
-                &storage_type,
-                &fields[index].decorators,
-                field_name,
-            )?;
             result = self
                 .builder
                 .build_insert_value(result, value, index as u32, field_name)
                 .map_err(|error| error.to_string())?
                 .into_struct_value();
         }
-        Ok(result.into())
+        let value = result.into();
+        self.emit_named_object_validator_call(name, value)?;
+        Ok(value)
     }
 
     fn emit_numeric_constant(&self, type_name: &str, field: &str) -> Option<BasicValueEnum<'ctx>> {

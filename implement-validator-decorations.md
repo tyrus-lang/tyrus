@@ -189,8 +189,7 @@ ArgumentList       ::= Expression ("," Expression)*
 - [ ] Fazer o `rsts-lint` emitir warnings para validators redundantes, como
       `@min(1)` combinado com `@min(0)`.
 - [X] Emitir `warning[validator-decorations-redundant]` para regras redundantes.
-- [ ] Converter validators em fatos semânticos para narrowing quando a relação
-      for objetiva.
+- [ ] Converter validators em fatos semânticos para narrowing quando a relação for objetiva.
 
 ### Codegen e Runtime
 
@@ -204,14 +203,14 @@ ArgumentList       ::= Expression ("," Expression)*
       updates.
 - [X] Emitir checks runtime internos para `@unique`, `@in` e `@notIn` em
       valores primitivos e strings.
-- [ ] Definir igualdade estrutural runtime para permitir `@unique` em arrays de
-      objetos e tuplas.
-- [ ] Gerar uma função estática oculta de validação para cada estrutura com
+- [ ] Definir igualdade estrutural runtime para permitir `@unique` em arrays de objetos e tuplas.
+- [X] Gerar uma função estática oculta de validação para cada estrutura com
       decorators.
-- [ ] Definir a convenção de nome para funções geradas, por exemplo
+- [X] Definir a convenção de nome para funções geradas, por exemplo
       `rsts_validate_UserInput`.
-- [ ] Inserir chamadas de validação em object literals atribuídos diretamente a
+- [X] Inserir chamadas de validação em object literals atribuídos diretamente a
       tipos decorados.
+- [X] Inserir chamadas de validação em object updates de tipos decorados.
 - [ ] Inserir chamadas de validação em parâmetros decorados.
 - [ ] Inserir chamadas de validação em fronteiras externas, como HTTP e `.env`.
 - [ ] Definir um tipo estruturado de erro de validação no runtime.

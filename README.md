@@ -1081,6 +1081,11 @@ const buildFilter = (pageSize: i32): ProductFilter => {
 const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 ```
 
+For named interfaces with Validator Decorations, codegen emits a hidden native
+validator function named `rsts_validate_<InterfaceName>` and calls it from typed
+object literals and object updates. The generated function centralizes the
+field checks while still aborting through the standard validation panic path.
+
 The current runtime implementation covers numeric validators, direct string
 validators, `@regex`, common string format validators, array length validators,
 array uniqueness for primitive and string arrays, membership validators for
