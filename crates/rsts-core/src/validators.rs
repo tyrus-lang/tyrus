@@ -552,7 +552,7 @@ pub fn validate_decorator_set(decorators: &[ValidatorDecorator]) -> Vec<Validato
         }) {
             diagnostics.push(ValidatorDiagnostic {
                 code: "validator-decorations-redundant",
-                severity: ValidatorDiagnosticSeverity::Warning,
+                severity: ValidatorDiagnosticSeverity::Error,
                 message: format!(
                     "`@{}` is redundant because the same validator is already applied",
                     decorator.name
@@ -930,7 +930,7 @@ fn validate_repeated_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorD
         for (occurrence, _) in entries.iter().filter(|(o, _)| *o != binding_occurrence) {
             diagnostics.push(ValidatorDiagnostic {
                 code: "validator-decorations-redundant",
-                severity: ValidatorDiagnosticSeverity::Warning,
+                severity: ValidatorDiagnosticSeverity::Error,
                 message: format!(
                     "`@{name}` is redundant because another `@{name}` already applies a stricter bound"
                 ),

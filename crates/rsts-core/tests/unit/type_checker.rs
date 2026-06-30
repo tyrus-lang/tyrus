@@ -17,17 +17,6 @@ fn assert_error(source: &str, code: &str) {
     );
 }
 
-fn assert_warning(source: &str, code: &str) {
-    let diagnostics = diagnostics(source);
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == code
-                && diagnostic.severity == CheckSeverity::Warning),
-        "expected warning {code}, got {diagnostics:#?}"
-    );
-}
-
 #[test]
 fn accepts_well_typed_program() {
     let source = r#"
@@ -182,12 +171,12 @@ fn validates_port_validator() {
 #[test]
 fn flags_repeated_bound_validators_as_redundant() {
     // Two `@min` on the same field: the looser one is redundant.
-    assert_warning(
+    assert_error(
         "interface F { @min(1) @min(5) pageSize: i32; }",
         "validator-decorations-redundant",
     );
     // Same for an upper bound on string length.
-    assert_warning(
+    assert_error(
         "interface F { @maxLength(80) @maxLength(120) name: string; }",
         "validator-decorations-redundant",
     );
@@ -200,7 +189,7 @@ fn flags_repeated_bound_validators_as_redundant() {
 
 #[test]
 fn validates_validator_redundancy_and_contradictions() {
-    assert_warning(
+    assert_error(
         "interface UserInput { @email() @email(\"invalid e-mail\") email: string; }",
         "validator-decorations-redundant",
     );

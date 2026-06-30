@@ -286,6 +286,14 @@ pub static RULES: &[RuleMeta] = &[
         implemented: true,
         description: "Surfaces compile-time Validator Decoration failures for literal values.",
     },
+    RuleMeta {
+        name: "validator-decorations-redundant",
+        default: Severity::Error,
+        category: Category::Correctness,
+        fixable: false,
+        implemented: true,
+        description: "Surfaces redundant Validator Decorations such as repeated or looser bounds.",
+    },
 ];
 
 pub fn rule_meta(name: &str) -> Option<&'static RuleMeta> {

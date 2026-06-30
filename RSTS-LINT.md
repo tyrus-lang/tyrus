@@ -92,6 +92,7 @@ Example:
 - [`prefer-nullish-coalescing`](#prefer-nullish-coalescing)
 - [`use-caught-error`](#use-caught-error)
 - [`validator-decorations-failed`](#validator-decorations-failed)
+- [`validator-decorations-redundant`](#validator-decorations-redundant)
 
 ---
 
@@ -150,7 +151,7 @@ Detects multiple import statements from the same module.
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|
-| `warn`  | style         | no      |
+| `error` | correctness   | no      |
 
 **Bad**:
 
@@ -663,4 +664,31 @@ const divide = (a: i32, @notEqual(0) b: i32): i32 => {
 };
 
 console.log(divide(12, 3));
+```
+
+## `validator-decorations-redundant`
+
+Surfaces redundant Validator Decorations, such as repeated or looser bounds.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `warn`  | style         | no      |
+
+**Bad**:
+
+```rsts
+interface ProductFilter {
+    @min(1)
+    @min(5)
+    pageSize: i32;
+}
+```
+
+**Good**:
+
+```rsts
+interface ProductFilter {
+    @min(5)
+    pageSize: i32;
+}
 ```

@@ -30,6 +30,7 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
         "no-uninitialized-variable" => no_uninitialized_variable(ctx),
         "no-string-concat-in-loop" => no_string_concat_in_loop(ctx),
         "validator-decorations-failed" => validator_failed(ctx),
+        "validator-decorations-redundant" => validator_redundant(ctx),
         _ => Vec::new(),
     }
 }
@@ -188,14 +189,34 @@ fn no_uninitialized_variable(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 }
 
 fn validator_failed(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    analysis_diagnostics(ctx, "validator-decorations-failed", None)
+}
+
+fn validator_redundant(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    analysis_diagnostics(
+        ctx,
+        "validator-decorations-redundant",
+        Some("keep only the strictest or non-repeated validator"),
+    )
+}
+
+fn analysis_diagnostics(
+    ctx: &LintContext,
+    code: &str,
+    default_help: Option<&str>,
+) -> Vec<RuleDiagnostic> {
     ctx.analysis
         .diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .filter(|diagnostic| diagnostic.code == code)
         .map(|diagnostic| RuleDiagnostic {
             range: diagnostic.range.clone(),
             message: diagnostic.message.clone(),
-            help: diagnostic.help.first().cloned(),
+            help: diagnostic
+                .help
+                .first()
+                .cloned()
+                .or_else(|| default_help.map(str::to_string)),
             note: None,
             fix: None,
         })

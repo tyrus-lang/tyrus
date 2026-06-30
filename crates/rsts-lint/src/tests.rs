@@ -249,6 +249,26 @@ const main = (): void => {
 }
 
 #[test]
+fn validator_redundant_surfaces_static_validator_errors() {
+    let source = r#"
+interface ProductFilter {
+    @min(1)
+    @min(5)
+    pageSize: i32;
+}
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let redundant = codes(&diagnostics, "validator-decorations-redundant");
+    assert_eq!(redundant.len(), 1);
+    assert_eq!(redundant[0].severity, Severity::Error);
+    assert!(redundant[0].message.contains("redundant"));
+    assert_eq!(
+        redundant[0].help.as_deref(),
+        Some("keep only the strictest or non-repeated validator")
+    );
+}
+
+#[test]
 fn no_empty_block_allows_comment_and_object_literal() {
     let source = r#"
 const main = (): void => {

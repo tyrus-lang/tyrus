@@ -139,6 +139,11 @@
       "$ref": "#/$defs/severity",
       "default": "error",
       "description": "Surfaces compile-time Validator Decoration failures for literal values."
+    },
+    "validator-decorations-redundant": {
+      "$ref": "#/$defs/severity",
+      "default": "error",
+      "description": "Surfaces redundant Validator Decorations such as repeated or looser bounds."
     }
   },
   "$defs": {

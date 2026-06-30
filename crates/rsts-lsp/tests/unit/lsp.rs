@@ -38,6 +38,34 @@ fn validator_failed_is_not_duplicated_between_analysis_and_lint() {
 }
 
 #[test]
+fn validator_redundant_is_not_duplicated_between_analysis_and_lint() {
+    let source = "interface ProductFilter { @min(1) @min(5) pageSize: i32; }\n";
+    let analysis = analyze(source);
+    let count = |code: &str| {
+        analysis
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == code)
+            .count()
+    };
+    assert_eq!(count("validator-decorations-redundant"), 1);
+
+    let from_analysis = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| !is_lint_owned_analysis_diagnostic(diagnostic))
+        .filter(|diagnostic| diagnostic.code == "validator-decorations-redundant")
+        .count();
+    assert_eq!(from_analysis, 0);
+
+    let from_lint = rsts_lint::lint_source(source, &rsts_lint::LintConfig::default())
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "validator-decorations-redundant")
+        .count();
+    assert_eq!(from_lint, 1);
+}
+
+#[test]
 fn hover_markdown_includes_documentation() {
     let doc = DocComment {
         range: 0..1,

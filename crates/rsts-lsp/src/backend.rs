@@ -442,6 +442,9 @@ pub(super) fn is_lint_owned_analysis_diagnostic(diagnostic: &AnalysisDiagnostic)
             && diagnostic
                 .message
                 .contains("declared but never assigned a value"))
-        // Re-surfaced by the `validator-decorations-failed` lint rule.
-        || diagnostic.code == "validator-decorations-failed"
+        // Re-surfaced by Validator Decoration lint rules.
+        || matches!(
+            diagnostic.code.as_str(),
+            "validator-decorations-failed" | "validator-decorations-redundant"
+        )
 }
