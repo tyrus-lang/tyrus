@@ -59,6 +59,10 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(ok_block);
     }
 
+    fn expr_is_known_non_zero(&self, expr: &Expr) -> bool {
+        matches!(expr, Expr::Ident(name) if self.load_non_zero_var(name))
+    }
+
     /// Emit an overflow check after a signed integer operation in debug mode.
     /// `same_sign_operands`: true for Add, false for Sub.
     /// Checks if the operands have the expected sign relationship but the result
@@ -1773,8 +1777,10 @@ impl<'ctx> Codegen<'ctx> {
             BinOp::Div => {
                 if lv.is_int_value() {
                     let divisor = rv.into_int_value();
-                    let message = format!("rsts runtime error: integer division by zero");
-                    self.emit_zero_check(divisor, &message);
+                    if !self.expr_is_known_non_zero(right) {
+                        let message = format!("rsts runtime error: integer division by zero");
+                        self.emit_zero_check(divisor, &message);
+                    }
                     if is_unsigned {
                         Ok(self
                             .builder
@@ -1804,8 +1810,10 @@ impl<'ctx> Codegen<'ctx> {
                         );
                     }
                     let divisor = rv.into_int_value();
-                    let message = format!("rsts runtime error: integer remainder by zero");
-                    self.emit_zero_check(divisor, &message);
+                    if !self.expr_is_known_non_zero(right) {
+                        let message = format!("rsts runtime error: integer remainder by zero");
+                        self.emit_zero_check(divisor, &message);
+                    }
                     if is_unsigned {
                         Ok(self
                             .builder

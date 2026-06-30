@@ -590,6 +590,48 @@ pub fn validate_decorator_set(decorators: &[ValidatorDecorator]) -> Vec<Validato
     diagnostics
 }
 
+pub fn normalize_decorator_set(decorators: &[ValidatorDecorator]) -> Vec<ValidatorDecorator> {
+    let mut normalized = Vec::new();
+    for (index, decorator) in decorators.iter().enumerate() {
+        if decorators[..index]
+            .iter()
+            .any(|previous| previous.name == decorator.name && previous.args == decorator.args)
+        {
+            continue;
+        }
+        if redundant_bound_at(decorators, index) {
+            continue;
+        }
+        normalized.push(decorator.clone());
+    }
+    normalized
+}
+
+fn redundant_bound_at(decorators: &[ValidatorDecorator], index: usize) -> bool {
+    let Some(decorator) = decorators.get(index) else {
+        return false;
+    };
+    if !is_bound_validator(&decorator.name) {
+        return false;
+    }
+    let Some(value) = numeric_arg_value(&decorator.args, 0) else {
+        return false;
+    };
+    let is_upper = matches!(decorator.name.as_str(), "max" | "maxLength" | "maxItems");
+    decorators
+        .iter()
+        .enumerate()
+        .filter(|(other_index, other)| *other_index != index && other.name == decorator.name)
+        .filter_map(|(_, other)| numeric_arg_value(&other.args, 0))
+        .any(|other_value| {
+            if is_upper {
+                other_value < value
+            } else {
+                other_value > value
+            }
+        })
+}
+
 fn find_spec(name: &str) -> Option<&'static ValidatorSpec> {
     VALIDATORS.iter().find(|spec| spec.name == name)
 }

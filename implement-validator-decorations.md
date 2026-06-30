@@ -1,14 +1,14 @@
 # Especificação e Plano de Implantação: Validator Decorations na rsts
 
 > Estado: estão implementados a sintaxe, a AST, a validação semântica
-> (alvo, argumentos, contradições e redundância), os diagnósticos, a formatação,
-> o suporte de LSP (completion, hover e diagnostics) e a emissão de checks de
+> (alvo, argumentos, contradições, redundância e normalização), os diagnósticos,
+> a formatação, o suporte de LSP (completion, hover e diagnostics), funções
+> nativas geradas para interfaces e parâmetros decorados, a emissão de checks de
 > validação em runtime para parâmetros nomeados, object literals tipados e object
-> updates, com abort via `rsts_panic_validation` (mensagem em stderr e saída ≠ 0).
-> Continuam pendentes: a função de validação gerada por struct
-> (`rsts_validate_<Struct>`) e suas chamadas, o tipo de erro estruturado, o
-> narrowing por fatos semânticos e as integrações externas (HTTP, `.env`, OpenAPI)
-> e quick fixes do LSP.
+> updates, com abort via `rsts_panic_validation` (mensagem em stderr e saída ≠ 0),
+> e a base ABI para erro estruturado. Continuam pendentes: narrowing completo por
+> fatos semânticos no Type Checker e as integrações externas (HTTP, `.env`,
+> OpenAPI) e quick fixes do LSP.
 
 ## 1. Visão Geral e Filosofia de Design
 
@@ -177,7 +177,7 @@ ArgumentList       ::= Expression ("," Expression)*
 - [X] Validar tipos e quantidade de argumentos de cada validator.
 - [X] Emitir `error[validator-decorations-invalid-argument]` para argumentos inválidos.
 - [X] Emitir `error[validator-decorations-unknown]` para validators inexistentes.
-- [ ] Normalizar a lista de decorators para que a ordem não altere o resultado.
+- [X] Normalizar a lista de decorators para que a ordem não altere o resultado.
 - [X] Detectar contradições, como `@min(10)` combinado com `@max(5)`.
 - [X] Emitir `error[validator-decorations-contradictory]` para regras incompatíveis.
 - [X] Validar em tempo de compilação valores literais de object literals
@@ -190,6 +190,8 @@ ArgumentList       ::= Expression ("," Expression)*
       `@min(1)` combinado com `@min(0)`.
 - [X] Emitir `warning[validator-decorations-redundant]` para regras redundantes.
 - [ ] Converter validators em fatos semânticos para narrowing quando a relação for objetiva.
+- [X] Reaproveitar o fato objetivo `@notEqual(0)` no codegen para evitar checks
+      redundantes de divisão/resto por zero no mesmo parâmetro.
 
 ### Codegen e Runtime
 
@@ -211,9 +213,9 @@ ArgumentList       ::= Expression ("," Expression)*
 - [X] Inserir chamadas de validação em object literals atribuídos diretamente a
       tipos decorados.
 - [X] Inserir chamadas de validação em object updates de tipos decorados.
-- [ ] Inserir chamadas de validação em parâmetros decorados.
+- [X] Inserir chamadas de validação em parâmetros decorados.
 - [ ] Inserir chamadas de validação em fronteiras externas, como HTTP e `.env`.
-- [ ] Definir um tipo estruturado de erro de validação no runtime.
+- [X] Definir um tipo estruturado de erro de validação no runtime.
 - [X] Implementar panic/abort de validação para contextos internos em que dado
       inválido deve interromper o programa, via runtime `rsts_panic_validation`
       (mensagem em stderr e saída com status diferente de zero).
@@ -288,7 +290,8 @@ validation_success:
 - [X] Implementar validators de string básicos: `@minLength`, `@maxLength`,
       `@notEmpty`, `@email`.
 - [X] Implementar runtime nativo para `@regex`.
-- [ ] Implementar codegen/runtime para erro estruturado.
+- [ ] Implementar codegen/runtime para retorno estruturado de validação explícita.
+- [X] Implementar base ABI de erro estruturado no runtime.
 - [X] Implementar codegen/runtime inicial para validators numéricos internos.
 - [X] Implementar diagnostics, hover e completion no LSP.
 - [X] Implementar exemplo executável em `../hello-rsts`.

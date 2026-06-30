@@ -1085,6 +1085,24 @@ For named interfaces with Validator Decorations, codegen emits a hidden native
 validator function named `rsts_validate_<InterfaceName>` and calls it from typed
 object literals and object updates. The generated function centralizes the
 field checks while still aborting through the standard validation panic path.
+Decorated function parameters are also centralized in hidden native validators
+named `rsts_validate_param_<function>_<parameter>_<type>`, so parameter checks
+share the same generated-function path instead of being duplicated inline in the
+function body.
+
+Before codegen emits runtime checks, rsts normalizes the decorator list. Exact
+duplicates are emitted once, and repeated bounds keep only the strictest useful
+constraint, such as `@min(5)` over `@min(1)`. Semantic facts from validators are
+also reused when they are objective: for example, `@notEqual(0)` on a numeric
+parameter lets codegen avoid a redundant integer division-by-zero check for that
+same parameter.
+
+Implicit Validator Decorations currently use the aborting validation path:
+failed runtime checks call `rsts_panic_validation`, print the validation error
+to stderr, and stop the process. The runtime also defines the ABI foundation for
+structured validation errors (`RstsValidationIssue` and `RstsValidationError`),
+which is reserved for future explicit validation APIs and external boundaries
+that should return an error value instead of aborting.
 
 The current runtime implementation covers numeric validators, direct string
 validators, `@regex`, common string format validators, array length validators,

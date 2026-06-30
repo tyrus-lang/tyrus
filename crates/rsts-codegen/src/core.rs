@@ -107,6 +107,7 @@ impl<'ctx> Codegen<'ctx> {
             builder: context.create_builder(),
             vars: vec![HashMap::new()],
             var_concrete_types: vec![HashMap::new()],
+            non_zero_vars: vec![HashSet::new()],
             fns: HashMap::new(),
             fn_signatures: HashMap::new(),
             fn_param_metadata: HashMap::new(),
@@ -128,10 +129,12 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn push_scope(&mut self) {
         self.vars.push(HashMap::new());
         self.var_concrete_types.push(HashMap::new());
+        self.non_zero_vars.push(HashSet::new());
     }
     pub(super) fn pop_scope(&mut self) {
         self.vars.pop();
         self.var_concrete_types.pop();
+        self.non_zero_vars.pop();
     }
 
     pub(super) fn store_var(&mut self, name: &str, ptr: PointerValue<'ctx>, ty: Type) {
@@ -170,6 +173,19 @@ impl<'ctx> Codegen<'ctx> {
                 return;
             }
         }
+    }
+
+    pub(super) fn store_non_zero_var(&mut self, name: &str) {
+        if let Some(scope) = self.non_zero_vars.last_mut() {
+            scope.insert(name.to_string());
+        }
+    }
+
+    pub(super) fn load_non_zero_var(&self, name: &str) -> bool {
+        self.non_zero_vars
+            .iter()
+            .rev()
+            .any(|scope| scope.contains(name))
     }
 
     pub(super) fn lit_underlying_type(&self, expr: &Box<Expr>) -> Type {
@@ -934,6 +950,8 @@ impl<'ctx> Codegen<'ctx> {
         let previous_block = self.builder.get_insert_block();
         let global_scope = self.vars.first().cloned().unwrap_or_default();
         let previous_vars = std::mem::replace(&mut self.vars, vec![global_scope]);
+        let previous_non_zero_vars =
+            std::mem::replace(&mut self.non_zero_vars, vec![HashSet::new()]);
         self.type_substitutions.push(substitutions);
         self.return_types.push(ret_type.clone());
         self.push_scope();
@@ -953,11 +971,15 @@ impl<'ctx> Codegen<'ctx> {
                         let value = function.get_nth_param(index as u32).unwrap();
                         self.builder.build_store(alloca, value).unwrap();
                         self.store_var(name, alloca, concrete_type.clone());
-                        self.emit_validator_checks(
+                        if super::validators::validators_imply_non_zero(&parameter.decorators) {
+                            self.store_non_zero_var(name);
+                        }
+                        self.emit_parameter_validator_call(
+                            &symbol,
+                            name,
                             value,
                             concrete_type,
                             &parameter.decorators,
-                            name,
                         )?;
                     }
                     ParamPattern::Array(names) => {
@@ -1075,6 +1097,7 @@ impl<'ctx> Codegen<'ctx> {
         self.return_types.pop();
         self.type_substitutions.pop();
         self.vars = previous_vars;
+        self.non_zero_vars = previous_non_zero_vars;
         if let Some(block) = previous_block {
             self.builder.position_at_end(block);
         }
@@ -1152,17 +1175,21 @@ impl<'ctx> Codegen<'ctx> {
                     let storage_type = self.resolve_type(&storage_type);
 
                     match &param.pattern {
-                        ParamPattern::Name(name) => {
+                        ParamPattern::Name(param_name) => {
                             let llvm_ty = self.llvm_type(&storage_type);
-                            let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
+                            let alloca = self.builder.build_alloca(llvm_ty, param_name).unwrap();
                             let arg_val = fn_val.get_nth_param(fixed_param_count as u32).unwrap();
                             self.builder.build_store(alloca, arg_val).unwrap();
-                            self.store_var(name, alloca, storage_type);
-                            self.emit_validator_checks(
+                            self.store_var(param_name, alloca, storage_type);
+                            if super::validators::validators_imply_non_zero(&param.decorators) {
+                                self.store_non_zero_var(param_name);
+                            }
+                            self.emit_parameter_validator_call(
+                                name,
+                                param_name,
                                 arg_val,
                                 &param.ty,
                                 &param.decorators,
-                                name,
                             )?;
                             fixed_param_count += 1;
                         }

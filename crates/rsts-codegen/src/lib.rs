@@ -49,6 +49,8 @@ pub struct Codegen<'ctx> {
     /// Track concrete value type for variables with union declared types.
     /// Parallel to `vars` — same scope stack, same variable names.
     var_concrete_types: Vec<HashMap<String, Type>>,
+    /// Variables known to be non-zero from validator facts in the current scope.
+    non_zero_vars: Vec<HashSet<String>>,
     /// Declared functions.
     fns: HashMap<String, FunctionValue<'ctx>>,
     fn_signatures: HashMap<String, (Vec<Type>, Type)>,

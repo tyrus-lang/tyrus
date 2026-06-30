@@ -1163,10 +1163,42 @@ fn emits_runtime_validator_check_for_decorated_parameters() {
     let output = std::env::temp_dir().join(format!("rsts-validator-param-{}", std::process::id()));
     compile(&program, "validator_param", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("define void @rsts_validate_param_divide_b_i32"));
+    assert!(ir.contains("call void @rsts_validate_param_divide_b_i32"));
     assert!(ir.contains("validator.failure"));
     assert!(ir.contains(
         "rsts validation error: `@notEqual(0)` failed for `b`: value must be different from 0"
     ));
+    assert!(!ir.contains("rsts runtime error: integer division by zero"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_normalized_runtime_validator_checks() {
+    let source = r#"
+        interface ProductFilter {
+            @min(1) @min(5) pageSize: i32;
+        }
+
+        const main = (): void => {
+            const filter: ProductFilter = { pageSize: 7 };
+            console.log(filter.pageSize);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-validator-normalized-{}", std::process::id()));
+    compile(
+        &program,
+        "validator_normalized",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(!ir.contains("`@min(1)` failed for `pageSize`"));
+    assert!(ir.contains("`@min(5)` failed for `pageSize`"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
