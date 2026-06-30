@@ -230,45 +230,6 @@ const main = (): void => {
 }
 
 #[test]
-fn validator_failed_surfaces_static_validator_diagnostics() {
-    let source = r#"
-const divideWithMessage = (a: i32, @notEqual(0, "division by zero is not allowed") b: i32): i32 => {
-    return a / b;
-};
-
-const main = (): void => {
-    console.log(divideWithMessage(12, 0));
-};
-"#;
-    let diagnostics = lint_source(source, &LintConfig::default());
-    let failures = codes(&diagnostics, "validator-decorations-failed");
-    assert_eq!(failures.len(), 1);
-    assert!(failures[0]
-        .message
-        .contains("division by zero is not allowed"));
-}
-
-#[test]
-fn validator_redundant_surfaces_static_validator_errors() {
-    let source = r#"
-interface ProductFilter {
-    @min(1)
-    @min(5)
-    pageSize: i32;
-}
-"#;
-    let diagnostics = lint_source(source, &LintConfig::default());
-    let redundant = codes(&diagnostics, "validator-decorations-redundant");
-    assert_eq!(redundant.len(), 1);
-    assert_eq!(redundant[0].severity, Severity::Error);
-    assert!(redundant[0].message.contains("redundant"));
-    assert_eq!(
-        redundant[0].help.as_deref(),
-        Some("keep only the strictest or non-repeated validator")
-    );
-}
-
-#[test]
 fn no_empty_block_allows_comment_and_object_literal() {
     let source = r#"
 const main = (): void => {

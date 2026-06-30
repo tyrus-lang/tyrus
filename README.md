@@ -1050,7 +1050,7 @@ validation output unless a custom message is provided.
 Invalid decorators produce stable diagnostics such as
 `validator-decorations-unknown`, `validator-decorations-invalid-target`, and
 `validator-decorations-invalid-argument`. Repeated or incompatible validators on the same
-target produce `validator-decorations-redundant` warnings and `validator-decorations-contradictory`
+target produce `validator-decorations-redundant` and `validator-decorations-contradictory`
 errors.
 
 Compile-time validation example:

@@ -4,11 +4,7 @@ use crate::server::is_valid_inlay_argument_range;
 use rsts_core::doc_comments::DocComment;
 
 #[test]
-fn validator_failed_is_not_duplicated_between_analysis_and_lint() {
-    // A literal argument violating a parameter validator is reported by the
-    // compiler analysis AND re-surfaced by the `validator-decorations-failed` lint rule. The
-    // editor must show it once: the analysis copy is dropped (lint-owned) and
-    // only the lint copy is published.
+fn validator_failed_is_language_owned_not_lint_owned() {
     let source = "const divide = (a: i32, @notEqual(0) b: i32): i32 => a / b;\n\
                   const main = (): void => {\n    console.log(divide(10, 0));\n};\n";
     let analysis = analyze(source);
@@ -19,26 +15,26 @@ fn validator_failed_is_not_duplicated_between_analysis_and_lint() {
             .filter(|diagnostic| diagnostic.code == code)
             .count()
     };
-    // The analysis produces it once...
     assert_eq!(count("validator-decorations-failed"), 1);
-    // ...but it is filtered from the editor's analysis set (lint owns it)...
-    let from_analysis = analysis
+
+    let diagnostic = analysis
         .diagnostics
         .iter()
-        .filter(|diagnostic| !is_lint_owned_analysis_diagnostic(diagnostic))
-        .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
-        .count();
-    assert_eq!(from_analysis, 0);
-    // ...and lint reports it exactly once, so the editor shows a single copy.
-    let from_lint = rsts_lint::lint_source(source, &rsts_lint::LintConfig::default())
-        .iter()
-        .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
-        .count();
-    assert_eq!(from_lint, 1);
+        .find(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .unwrap();
+    assert!(!is_lint_owned_analysis_diagnostic(diagnostic));
+
+    assert_eq!(
+        rsts_lint::lint_source(source, &rsts_lint::LintConfig::default())
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
+            .count(),
+        0
+    );
 }
 
 #[test]
-fn validator_redundant_is_not_duplicated_between_analysis_and_lint() {
+fn validator_redundant_is_language_owned_not_lint_owned() {
     let source = "interface ProductFilter { @min(1) @min(5) pageSize: i32; }\n";
     let analysis = analyze(source);
     let count = |code: &str| {
@@ -50,19 +46,20 @@ fn validator_redundant_is_not_duplicated_between_analysis_and_lint() {
     };
     assert_eq!(count("validator-decorations-redundant"), 1);
 
-    let from_analysis = analysis
+    let diagnostic = analysis
         .diagnostics
         .iter()
-        .filter(|diagnostic| !is_lint_owned_analysis_diagnostic(diagnostic))
-        .filter(|diagnostic| diagnostic.code == "validator-decorations-redundant")
-        .count();
-    assert_eq!(from_analysis, 0);
+        .find(|diagnostic| diagnostic.code == "validator-decorations-redundant")
+        .unwrap();
+    assert!(!is_lint_owned_analysis_diagnostic(diagnostic));
 
-    let from_lint = rsts_lint::lint_source(source, &rsts_lint::LintConfig::default())
-        .iter()
-        .filter(|diagnostic| diagnostic.code == "validator-decorations-redundant")
-        .count();
-    assert_eq!(from_lint, 1);
+    assert_eq!(
+        rsts_lint::lint_source(source, &rsts_lint::LintConfig::default())
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "validator-decorations-redundant")
+            .count(),
+        0
+    );
 }
 
 #[test]

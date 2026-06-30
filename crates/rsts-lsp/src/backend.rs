@@ -434,17 +434,11 @@ impl Backend {
 
 /// Analysis diagnostics that a `rsts-lint` rule re-surfaces. The editor would
 /// otherwise show them twice (once from the compiler analysis, once from lint),
-/// so they are dropped from the analysis set and published only via lint, which
-/// also makes their severity configurable through `rsts-lint.json`.
+/// so they are dropped from the analysis set and published only via lint.
 pub(super) fn is_lint_owned_analysis_diagnostic(diagnostic: &AnalysisDiagnostic) -> bool {
     diagnostic.code == rsts_core::definite_assignment::USE_BEFORE_ASSIGN
         || (diagnostic.code == rsts_core::definite_assignment::NEVER_ASSIGNED
             && diagnostic
                 .message
                 .contains("declared but never assigned a value"))
-        // Re-surfaced by Validator Decoration lint rules.
-        || matches!(
-            diagnostic.code.as_str(),
-            "validator-decorations-failed" | "validator-decorations-redundant"
-        )
 }

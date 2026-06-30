@@ -186,9 +186,10 @@ ArgumentList       ::= Expression ("," Expression)*
       parâmetros decorados.
 - [X] Emitir `error[validator-decorations-failed]` quando um literal violar um validator
       avaliável estaticamente.
-- [X] Fazer o `rsts-lint` emitir warnings para validators redundantes, como
-      `@min(1)` combinado com `@min(0)`.
-- [X] Emitir `warning[validator-decorations-redundant]` para regras redundantes.
+- [X] Manter `validator-decorations-failed` como erro da linguagem, não como
+      regra configurável do `rsts-lint`.
+- [X] Emitir `error[validator-decorations-redundant]` para regras redundantes,
+      como `@min(1)` combinado com `@min(5)`, sem permitir desativação via lint.
 - [ ] Converter validators em fatos semânticos para narrowing quando a relação for objetiva.
 - [X] Reaproveitar o fato objetivo `@notEqual(0)` no codegen para evitar checks
       redundantes de divisão/resto por zero no mesmo parâmetro.

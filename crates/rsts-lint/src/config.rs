@@ -278,22 +278,6 @@ pub static RULES: &[RuleMeta] = &[
         implemented: true,
         description: "Detects a caught error that is never used. Rename it to `_error` to mark it intentionally ignored.",
     },
-    RuleMeta {
-        name: "validator-decorations-failed",
-        default: Severity::Error,
-        category: Category::Correctness,
-        fixable: false,
-        implemented: true,
-        description: "Surfaces compile-time Validator Decoration failures for literal values.",
-    },
-    RuleMeta {
-        name: "validator-decorations-redundant",
-        default: Severity::Error,
-        category: Category::Correctness,
-        fixable: false,
-        implemented: true,
-        description: "Surfaces redundant Validator Decorations such as repeated or looser bounds.",
-    },
 ];
 
 pub fn rule_meta(name: &str) -> Option<&'static RuleMeta> {

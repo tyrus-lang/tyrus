@@ -91,8 +91,6 @@ Example:
 - [`prefer-const`](#prefer-const)
 - [`prefer-nullish-coalescing`](#prefer-nullish-coalescing)
 - [`use-caught-error`](#use-caught-error)
-- [`validator-decorations-failed`](#validator-decorations-failed)
-- [`validator-decorations-redundant`](#validator-decorations-redundant)
 
 ---
 
@@ -635,60 +633,5 @@ try {
     readFileSync("config.json");
 } catch (_error) {
     console.error("failed");
-}
-```
-
-## `validator-decorations-failed`
-
-Surfaces compile-time Validator Decoration failures for literal values.
-
-| Default | Category      | Autofix |
-|---------|---------------|---------|
-| `error` | correctness   | no      |
-
-**Bad**:
-
-```rsts
-const divide = (a: i32, @notEqual(0) b: i32): i32 => {
-    return a / b;
-};
-
-console.log(divide(12, 0));
-```
-
-**Good**:
-
-```rsts
-const divide = (a: i32, @notEqual(0) b: i32): i32 => {
-    return a / b;
-};
-
-console.log(divide(12, 3));
-```
-
-## `validator-decorations-redundant`
-
-Surfaces redundant Validator Decorations, such as repeated or looser bounds.
-
-| Default | Category      | Autofix |
-|---------|---------------|---------|
-| `warn`  | style         | no      |
-
-**Bad**:
-
-```rsts
-interface ProductFilter {
-    @min(1)
-    @min(5)
-    pageSize: i32;
-}
-```
-
-**Good**:
-
-```rsts
-interface ProductFilter {
-    @min(5)
-    pageSize: i32;
 }
 ```
