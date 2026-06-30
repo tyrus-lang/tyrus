@@ -206,7 +206,7 @@ ArgumentList       ::= Expression ("," Expression)*
       updates.
 - [X] Emitir checks runtime internos para `@unique`, `@in` e `@notIn` em
       valores primitivos e strings.
-- [ ] Definir igualdade estrutural runtime para permitir `@unique` em arrays de objetos e tuplas.
+- [X] Definir igualdade estrutural runtime para permitir `@unique` em arrays de objetos e tuplas.
 - [X] Gerar uma função estática oculta de validação para cada estrutura com
       decorators.
 - [X] Definir a convenção de nome para funções geradas, por exemplo

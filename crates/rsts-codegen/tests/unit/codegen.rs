@@ -1460,6 +1460,89 @@ fn emits_runtime_validator_check_for_unique_array_decorator() {
 }
 
 #[test]
+fn emits_runtime_validator_check_for_unique_object_array_decorator() {
+    let source = r#"
+        interface Point {
+            x: i32;
+            y: i32;
+        }
+
+        interface ShapeInput {
+            @unique()
+            points: Point[];
+        }
+
+        const main = (): void => {
+            const first: Point = { x: 1, y: 2 };
+            const second: Point = { x: 3, y: 4 };
+            const points: Point[] = [first, second];
+            const input: ShapeInput = { points: points };
+            console.log(input.points.length);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-validator-unique-object-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "validator_unique_object",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("validator.unique.outer"));
+    assert!(ir.contains("validator.unique_eq_field"));
+    assert!(!ir.contains("call i64 @rsts_array_unique"));
+    assert!(ir.contains(
+        "rsts validation error: `@unique()` failed for `points`: array items must be unique"
+    ));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_runtime_validator_check_for_unique_tuple_array_decorator() {
+    let source = r#"
+        interface GridInput {
+            @unique()
+            cells: [i32, i32][];
+        }
+
+        const main = (): void => {
+            const first: [i32, i32] = [1, 2];
+            const second: [i32, i32] = [3, 4];
+            const cells: [i32, i32][] = [first, second];
+            const input: GridInput = { cells: cells };
+            console.log(input.cells.length);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-validator-unique-tuple-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "validator_unique_tuple",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("validator.unique.outer"));
+    assert!(ir.contains("validator.unique_tuple_left"));
+    assert!(!ir.contains("call i64 @rsts_array_unique"));
+    assert!(ir.contains(
+        "rsts validation error: `@unique()` failed for `cells`: array items must be unique"
+    ));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
 fn emits_runtime_validator_check_for_optional_presence_decorators() {
     let source = r#"
         interface SessionInput {

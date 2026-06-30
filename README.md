@@ -1286,6 +1286,11 @@ planned.
 #### Arrays, equality, and presence
 
 ```typescript
+interface Point {
+    x: i32;
+    y: i32;
+}
+
 interface SearchRules {
     @minItems(1)
     tags: string[];
@@ -1294,13 +1299,19 @@ interface SearchRules {
     selectedIds: i32[];
 
     @lengthItems(3)
-    coordinates: f64[];
+    values: f64[];
 
     @notEmptyItems()
     items: string[];
 
     @unique()
     slugs: string[];
+
+    @unique()
+    points: Point[];
+
+    @unique()
+    coordinates: [i32, i32][];
 
     @in(["admin", "user"])
     role: string;
@@ -1345,8 +1356,8 @@ Array length validators (`@minItems`, `@maxItems`, `@lengthItems`, and
 checks for dynamic values. Optional presence validators (`@notNull` and
 `@required`) also emit runtime checks when the stored value is optional. Runtime
 checks for `@in` and `@notIn` support primitive and string values. Runtime
-checks for `@unique` support arrays of primitive and string values; structural
-array item equality for objects and tuples is still being designed.
+checks for `@unique` support arrays of primitive values, strings, tuples, object
+types, and named interfaces whose fields also support structural equality.
 
 `@optional()` is metadata for nullable `T?` values at external boundaries. It is
 the counterpart of `@required()` and never aborts by itself; it does not make the

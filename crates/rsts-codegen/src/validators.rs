@@ -213,7 +213,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn emit_array_validator_check(
-        &self,
+        &mut self,
         value: BasicValueEnum<'ctx>,
         ty: &Type,
         decorator: &ValidatorDecorator,
@@ -241,7 +241,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn array_validator_invalid_condition(
-        &self,
+        &mut self,
         value: BasicValueEnum<'ctx>,
         ty: &Type,
         decorator: &ValidatorDecorator,
@@ -1136,16 +1136,15 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn emit_array_unique_predicate(
-        &self,
+        &mut self,
         array: StructValue<'ctx>,
         element: &Type,
     ) -> Result<Option<IntValue<'ctx>>, String> {
         let element = self.resolve_type(element);
-        if !matches!(element, Type::Bool | Type::Str)
-            && !is_integer_type(&element)
-            && !is_float_type(&element)
-        {
-            return Ok(None);
+        if self.requires_generated_unique_predicate(&element) {
+            return self
+                .emit_structural_array_unique_predicate(array, &element)
+                .map(Some);
         }
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i64_type = self.context.i64_type();
@@ -1184,6 +1183,385 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap()
                 .into_int_value(),
         ))
+    }
+
+    fn requires_generated_unique_predicate(&self, ty: &Type) -> bool {
+        match transparent_codegen_type(&self.resolve_type(ty)) {
+            Type::Tuple(elements) => elements
+                .iter()
+                .all(|element| self.supports_structural_equality(element)),
+            Type::Object(fields) => fields
+                .iter()
+                .all(|field| self.supports_structural_equality(&field_storage_type(field))),
+            Type::Named(name) => self.interfaces.get(name.as_str()).is_some_and(|fields| {
+                fields
+                    .iter()
+                    .all(|field| self.supports_structural_equality(&field_storage_type(field)))
+            }),
+            _ => false,
+        }
+    }
+
+    fn supports_structural_equality(&self, ty: &Type) -> bool {
+        match transparent_codegen_type(&self.resolve_type(ty)) {
+            Type::Bool | Type::Str => true,
+            ty if is_integer_type(&ty) || is_float_type(&ty) => true,
+            Type::Tuple(elements) => elements
+                .iter()
+                .all(|element| self.supports_structural_equality(element)),
+            Type::Object(fields) => fields
+                .iter()
+                .all(|field| self.supports_structural_equality(&field_storage_type(field))),
+            Type::Named(name) => self.interfaces.get(name.as_str()).is_some_and(|fields| {
+                fields
+                    .iter()
+                    .all(|field| self.supports_structural_equality(&field_storage_type(field)))
+            }),
+            _ => false,
+        }
+    }
+
+    fn emit_structural_array_unique_predicate(
+        &mut self,
+        array: StructValue<'ctx>,
+        element: &Type,
+    ) -> Result<IntValue<'ctx>, String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: unique validator outside function");
+        let i64_type = self.context.i64_type();
+        let bool_type = self.context.bool_type();
+        let element_type = self.llvm_type(element);
+        let data = self
+            .builder
+            .build_extract_value(array, 0, "validator.unique_data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let length = self
+            .builder
+            .build_extract_value(array, 1, "validator.unique_len")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let i_slot = self
+            .builder
+            .build_alloca(i64_type, "validator.unique_i")
+            .unwrap();
+        let j_slot = self
+            .builder
+            .build_alloca(i64_type, "validator.unique_j")
+            .unwrap();
+        let duplicate_slot = self
+            .builder
+            .build_alloca(bool_type, "validator.unique_duplicate")
+            .unwrap();
+        self.builder
+            .build_store(i_slot, i64_type.const_zero())
+            .unwrap();
+        self.builder
+            .build_store(duplicate_slot, bool_type.const_zero())
+            .unwrap();
+
+        let outer_cond = self
+            .context
+            .append_basic_block(function, "validator.unique.outer");
+        let outer_body = self
+            .context
+            .append_basic_block(function, "validator.unique.outer_body");
+        let inner_cond = self
+            .context
+            .append_basic_block(function, "validator.unique.inner");
+        let inner_body = self
+            .context
+            .append_basic_block(function, "validator.unique.inner_body");
+        let duplicate = self
+            .context
+            .append_basic_block(function, "validator.unique.duplicate");
+        let inner_next = self
+            .context
+            .append_basic_block(function, "validator.unique.inner_next");
+        let outer_next = self
+            .context
+            .append_basic_block(function, "validator.unique.outer_next");
+        let done = self
+            .context
+            .append_basic_block(function, "validator.unique.done");
+
+        self.builder.build_unconditional_branch(outer_cond).unwrap();
+
+        self.builder.position_at_end(outer_cond);
+        let i_value = self
+            .builder
+            .build_load(i64_type, i_slot, "validator.unique_i")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let duplicate_value = self
+            .builder
+            .build_load(bool_type, duplicate_slot, "validator.unique_duplicate")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let i_in_bounds = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SLT,
+                i_value,
+                length,
+                "validator.unique_i_bounds",
+            )
+            .unwrap();
+        let no_duplicate = self
+            .builder
+            .build_not(duplicate_value, "validator.unique_no_duplicate")
+            .unwrap();
+        let keep_outer = self
+            .builder
+            .build_and(i_in_bounds, no_duplicate, "validator.unique_keep_outer")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(keep_outer, outer_body, done)
+            .unwrap();
+
+        self.builder.position_at_end(outer_body);
+        let first_j = self
+            .builder
+            .build_int_add(
+                i_value,
+                i64_type.const_int(1, false),
+                "validator.unique_j_start",
+            )
+            .unwrap();
+        self.builder.build_store(j_slot, first_j).unwrap();
+        self.builder.build_unconditional_branch(inner_cond).unwrap();
+
+        self.builder.position_at_end(inner_cond);
+        let j_value = self
+            .builder
+            .build_load(i64_type, j_slot, "validator.unique_j")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let duplicate_value = self
+            .builder
+            .build_load(bool_type, duplicate_slot, "validator.unique_duplicate")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let j_in_bounds = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SLT,
+                j_value,
+                length,
+                "validator.unique_j_bounds",
+            )
+            .unwrap();
+        let no_duplicate = self
+            .builder
+            .build_not(duplicate_value, "validator.unique_no_duplicate")
+            .unwrap();
+        let keep_inner = self
+            .builder
+            .build_and(j_in_bounds, no_duplicate, "validator.unique_keep_inner")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(keep_inner, inner_body, outer_next)
+            .unwrap();
+
+        self.builder.position_at_end(inner_body);
+        let left_ptr = unsafe {
+            self.builder
+                .build_gep(element_type, data, &[i_value], "validator.unique_left")
+                .unwrap()
+        };
+        let right_ptr = unsafe {
+            self.builder
+                .build_gep(element_type, data, &[j_value], "validator.unique_right")
+                .unwrap()
+        };
+        let left = self
+            .builder
+            .build_load(element_type, left_ptr, "validator.unique_left_value")
+            .map_err(|error| error.to_string())?;
+        let right = self
+            .builder
+            .build_load(element_type, right_ptr, "validator.unique_right_value")
+            .map_err(|error| error.to_string())?;
+        let equal = self.emit_structural_equality(left, right, element)?;
+        self.builder
+            .build_conditional_branch(equal, duplicate, inner_next)
+            .unwrap();
+
+        self.builder.position_at_end(duplicate);
+        self.builder
+            .build_store(duplicate_slot, bool_type.const_int(1, false))
+            .unwrap();
+        self.builder.build_unconditional_branch(done).unwrap();
+
+        self.builder.position_at_end(inner_next);
+        let next_j = self
+            .builder
+            .build_int_add(
+                j_value,
+                i64_type.const_int(1, false),
+                "validator.unique_next_j",
+            )
+            .unwrap();
+        self.builder.build_store(j_slot, next_j).unwrap();
+        self.builder.build_unconditional_branch(inner_cond).unwrap();
+
+        self.builder.position_at_end(outer_next);
+        let next_i = self
+            .builder
+            .build_int_add(
+                i_value,
+                i64_type.const_int(1, false),
+                "validator.unique_next_i",
+            )
+            .unwrap();
+        self.builder.build_store(i_slot, next_i).unwrap();
+        self.builder.build_unconditional_branch(outer_cond).unwrap();
+
+        self.builder.position_at_end(done);
+        let duplicate_value = self
+            .builder
+            .build_load(bool_type, duplicate_slot, "validator.unique_duplicate")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        Ok(self
+            .builder
+            .build_not(duplicate_value, "validator.unique")
+            .unwrap())
+    }
+
+    fn emit_structural_equality(
+        &self,
+        left: BasicValueEnum<'ctx>,
+        right: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> Result<IntValue<'ctx>, String> {
+        let resolved = self.resolve_type(ty);
+        let ty = transparent_codegen_type(&resolved);
+        let equal = match ty {
+            Type::Bool => self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    left.into_int_value(),
+                    right.into_int_value(),
+                    "validator.unique_eq_bool",
+                )
+                .unwrap(),
+            ty if is_integer_type(&ty) => self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    left.into_int_value(),
+                    right.into_int_value(),
+                    "validator.unique_eq_int",
+                )
+                .unwrap(),
+            ty if is_float_type(&ty) => self
+                .builder
+                .build_float_compare(
+                    inkwell::FloatPredicate::OEQ,
+                    left.into_float_value(),
+                    right.into_float_value(),
+                    "validator.unique_eq_float",
+                )
+                .unwrap(),
+            Type::Str => self.emit_validator_string_equality(
+                left.into_pointer_value(),
+                right.into_pointer_value(),
+                "validator.unique_eq_string",
+            ),
+            Type::Tuple(elements) => {
+                self.emit_structural_field_equality(left, right, &elements, "tuple")?
+            }
+            Type::Object(fields) => {
+                let field_types = fields.iter().map(field_storage_type).collect::<Vec<_>>();
+                self.emit_structural_field_equality(left, right, &field_types, "object")?
+            }
+            Type::Named(name) => {
+                let fields = self
+                    .interfaces
+                    .get(name.as_str())
+                    .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
+                let field_types = fields.iter().map(field_storage_type).collect::<Vec<_>>();
+                self.emit_structural_field_equality(left, right, &field_types, &name)?
+            }
+            other => {
+                return Err(format!(
+                    "error: `@unique` does not support structural equality for `{other}`"
+                ))
+            }
+        };
+        Ok(equal)
+    }
+
+    fn emit_structural_field_equality(
+        &self,
+        left: BasicValueEnum<'ctx>,
+        right: BasicValueEnum<'ctx>,
+        field_types: &[Type],
+        label: &str,
+    ) -> Result<IntValue<'ctx>, String> {
+        let bool_type = self.context.bool_type();
+        let mut equal = bool_type.const_int(1, false);
+        let left = left.into_struct_value();
+        let right = right.into_struct_value();
+        for (index, field_type) in field_types.iter().enumerate() {
+            let left_field = self
+                .builder
+                .build_extract_value(
+                    left,
+                    index as u32,
+                    &format!("validator.unique_{label}_left"),
+                )
+                .map_err(|error| error.to_string())?;
+            let right_field = self
+                .builder
+                .build_extract_value(
+                    right,
+                    index as u32,
+                    &format!("validator.unique_{label}_right"),
+                )
+                .map_err(|error| error.to_string())?;
+            let field_equal = self.emit_structural_equality(left_field, right_field, field_type)?;
+            equal = self
+                .builder
+                .build_and(equal, field_equal, "validator.unique_eq_field")
+                .unwrap();
+        }
+        Ok(equal)
+    }
+
+    fn emit_validator_string_equality(
+        &self,
+        left: PointerValue<'ctx>,
+        right: PointerValue<'ctx>,
+        name: &str,
+    ) -> IntValue<'ctx> {
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let strcmp = self.declare_libc_fn(
+            "strcmp",
+            &[ptr_type.into(), ptr_type.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let result = self
+            .builder
+            .build_call(strcmp, &[left.into(), right.into()], name)
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        self.builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                result,
+                self.context.i32_type().const_zero(),
+                name,
+            )
+            .unwrap()
     }
 
     fn int_less_than_predicate(&self, signed: bool) -> IntPredicate {
