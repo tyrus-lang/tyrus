@@ -177,6 +177,79 @@ pub unsafe extern "C" fn rsts_regex_exec(
     1
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn rsts_regex_exec_all(
+    pattern: *const c_char,
+    input: *const c_char,
+    out: *mut RstsArray,
+) -> i64 {
+    let (Ok(pattern), Ok(input)) = (text(pattern), text(input)) else {
+        return 0;
+    };
+    let Ok(regex) = regex::Regex::new(&pattern) else {
+        return 0;
+    };
+    let Some(out) = out.as_mut() else {
+        return 0;
+    };
+    let outer_array_size = std::mem::size_of::<RstsArray>();
+    let element_ptr_size = std::mem::size_of::<*const c_char>();
+    let mut match_arrays: Vec<RstsArray> = Vec::new();
+    for captures in regex.captures_iter(&input) {
+        let count = captures.len();
+        let bytes = count.checked_mul(element_ptr_size).unwrap_or(0);
+        let data = if bytes > 0 {
+            let ptr = alloc_raw(bytes);
+            if ptr.is_null() {
+                return 0;
+            }
+            ptr
+        } else {
+            std::ptr::null_mut()
+        };
+        let strings: Vec<CString> = captures
+            .iter()
+            .map(|m| {
+                m.map_or(CString::new("").unwrap(), |m| {
+                    CString::new(m.as_str()).unwrap()
+                })
+            })
+            .collect();
+        let ptrs: Vec<*const c_char> = strings.iter().map(|s| s.as_ptr()).collect();
+        if count > 0 {
+            std::ptr::copy_nonoverlapping(ptrs.as_ptr(), data.cast(), count);
+            std::mem::forget(strings);
+        }
+        match_arrays.push(RstsArray {
+            data,
+            length: count as i64,
+            capacity: count as i64,
+        });
+    }
+    let match_count = match_arrays.len();
+    if match_count == 0 {
+        *out = RstsArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        return 0;
+    }
+    let outer_bytes = match_count.checked_mul(outer_array_size).unwrap_or(0);
+    let outer_data = alloc_raw(outer_bytes);
+    if outer_data.is_null() {
+        return 0;
+    }
+    std::ptr::copy_nonoverlapping(match_arrays.as_ptr(), outer_data.cast(), match_count);
+    std::mem::forget(match_arrays);
+    *out = RstsArray {
+        data: outer_data,
+        length: match_count as i64,
+        capacity: match_count as i64,
+    };
+    match_count as i64
+}
+
 /// Parse a compiled regex pattern `(?imsx)pattern` into (source, flags).
 /// If the string does not start with a flags-only group, flags is empty
 /// and the entire string is treated as the source.
@@ -675,6 +748,73 @@ mod tests {
 
     fn cstr(value: &str) -> CString {
         CString::new(value).unwrap()
+    }
+
+    #[test]
+    fn regex_exec_all_returns_all_matches() {
+        let pattern = cstr(r"\w+");
+        let input = cstr("hello world");
+        let mut out = RstsArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let result = unsafe { rsts_regex_exec_all(pattern.as_ptr(), input.as_ptr(), &mut out) };
+        assert!(result > 0, "expected matches, got {result}");
+        assert_eq!(out.length, 2, "expected 2 matches");
+        unsafe {
+            let inner: &RstsArray = &*(out.data as *const RstsArray);
+            assert_eq!(inner.length, 1, "each match has 1 group");
+            let s = CStr::from_ptr(*(inner.data as *const *const c_char))
+                .to_str()
+                .unwrap();
+            assert_eq!(s, "hello");
+            let inner2: &RstsArray = &*((out.data as *const RstsArray).add(1));
+            assert_eq!(inner2.length, 1);
+            let s2 = CStr::from_ptr(*(inner2.data as *const *const c_char))
+                .to_str()
+                .unwrap();
+            assert_eq!(s2, "world");
+        }
+    }
+
+    #[test]
+    fn regex_exec_all_with_capture_groups() {
+        let pattern = cstr(r"(\w+)=(\w+)");
+        let input = cstr("a=1 b=2");
+        let mut out = RstsArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let result = unsafe { rsts_regex_exec_all(pattern.as_ptr(), input.as_ptr(), &mut out) };
+        assert!(result > 0, "expected matches, got {result}");
+        assert_eq!(out.length, 2, "expected 2 matches");
+        unsafe {
+            let inner: &RstsArray = &*(out.data as *const RstsArray);
+            assert_eq!(inner.length, 3, "match has 3 groups");
+            let ptrs = inner.data as *const *const c_char;
+            let s0 = CStr::from_ptr(*ptrs).to_str().unwrap();
+            assert_eq!(s0, "a=1");
+            let s1 = CStr::from_ptr(*ptrs.add(1)).to_str().unwrap();
+            assert_eq!(s1, "a");
+            let s2 = CStr::from_ptr(*ptrs.add(2)).to_str().unwrap();
+            assert_eq!(s2, "1");
+        }
+    }
+
+    #[test]
+    fn regex_exec_all_no_match_returns_zero() {
+        let pattern = cstr(r"\d+");
+        let input = cstr("hello world");
+        let mut out = RstsArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let result = unsafe { rsts_regex_exec_all(pattern.as_ptr(), input.as_ptr(), &mut out) };
+        assert_eq!(result, 0);
+        assert_eq!(out.length, 0);
     }
 
     #[test]

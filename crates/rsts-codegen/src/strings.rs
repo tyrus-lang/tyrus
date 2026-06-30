@@ -364,6 +364,33 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(result.into())
             }
 
+            "matchAll" => {
+                let pattern = self.emit_expr(&args[0])?.into_pointer_value();
+                let outer_array_type =
+                    self.llvm_type(&Type::Array(Box::new(Type::Array(Box::new(Type::Str)))));
+                let out_slot = self
+                    .builder
+                    .build_alloca(outer_array_type, "match_all_out")
+                    .unwrap();
+                let function = self.declare_libc_fn(
+                    "rsts_regex_exec_all",
+                    &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+                    Some(i64_type.into()),
+                );
+                self.builder
+                    .build_call(
+                        function,
+                        &[pattern.into(), s.into(), out_slot.into()],
+                        "match_all",
+                    )
+                    .unwrap();
+                let result = self
+                    .builder
+                    .build_load(outer_array_type, out_slot, "match_all_result")
+                    .unwrap();
+                Ok(result)
+            }
+
             "split" => {
                 let separator = self.emit_expr(&args[0])?.into_pointer_value();
                 // Allocate space for output RstsArray struct

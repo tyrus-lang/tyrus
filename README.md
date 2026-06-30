@@ -674,7 +674,8 @@ name = "Grace";       // OK
 if (true) {
     const borrowed: &string = &name;
     console.log(borrowed);
-}                     // stored borrow ends here
+}
+                   // stored borrow ends here
 name = "Linus";       // OK
 ```
 
@@ -705,8 +706,7 @@ Rules enforced at compile time:
 ### Nullable types (`T?`)
 
 `rsts` has no `undefined`, and the `null` keyword is rejected in user code.
-Nullable values use `T?`; absence is produced by optional fields, optional
-parameters, and external boundaries:
+Nullable values use `T?`; absence is produced by optional fields, optional, parameters, and external boundaries:
 
 ```typescript
 interface Profile {
@@ -727,9 +727,7 @@ const size: i32? = name?.length;
 const forced: string = name!;
 ```
 
-`let message: string;` is valid deferred initialization, but `let message =
-null;` is rejected. Reading a variable before it has a value is rejected at
-compile time.
+`let message: string;` is valid deferred initialization, but `let message = null;` is rejected. Reading a variable before it has a value is rejected at compile time.
 
 ### Deferred initialization (`let x: T;`)
 

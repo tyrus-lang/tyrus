@@ -2410,6 +2410,7 @@ impl<'ctx> Codegen<'ctx> {
                         "trim" | "trimStart" | "trimEnd" => Some(Type::Str),
                         "toLowerCase" | "toUpperCase" => Some(Type::Str),
                         "split" => Some(Type::Array(Box::new(Type::Str))),
+                        "matchAll" => Some(Type::Array(Box::new(Type::Array(Box::new(Type::Str))))),
                         "concat" => Some(Type::Str),
                         "replace" => Some(Type::Str),
                         "repeat" => Some(Type::Str),
@@ -2431,6 +2432,9 @@ impl<'ctx> Codegen<'ctx> {
                     let result = match method.as_str() {
                         "test" => Some(Type::Bool),
                         "exec" => Some(Type::Optional(Box::new(Type::Array(Box::new(Type::Str))))),
+                        "execAll" => Some(Type::Optional(Box::new(Type::Array(Box::new(
+                            Type::Array(Box::new(Type::Str)),
+                        ))))),
                         "toString" => Some(Type::Str),
                         _ => None,
                     };

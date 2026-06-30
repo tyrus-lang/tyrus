@@ -2538,6 +2538,11 @@ impl TypeChecker {
                 "trim" | "trimStart" | "trimEnd" => (0, 0, Type::Str),
                 "toLowerCase" | "toUpperCase" => (0, 0, Type::Str),
                 "split" => (1, 1, Type::Array(Box::new(Type::Str))),
+                "matchAll" => (
+                    1,
+                    1,
+                    Type::Array(Box::new(Type::Array(Box::new(Type::Str)))),
+                ),
                 "concat" => (1, usize::MAX, Type::Str),
                 "replace" => (2, 2, Type::Str),
                 "repeat" => (1, 1, Type::Str),
@@ -2622,6 +2627,7 @@ impl TypeChecker {
                         "includes" | "startsWith" | "endsWith" => Some(Type::Str),
                         "split" => Some(Type::Str),
                         "replace" => Some(Type::Str),
+                        "matchAll" => Some(Type::Regex),
                         "concat" => Some(Type::Str),
                         "padStart" | "padEnd" => {
                             if index == 0 {
@@ -2647,6 +2653,13 @@ impl TypeChecker {
                     1,
                     Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),
                 ),
+                "execAll" => (
+                    1,
+                    1,
+                    Type::Optional(Box::new(Type::Array(Box::new(Type::Array(Box::new(
+                        Type::Str,
+                    )))))),
+                ),
                 "toString" => (0, 0, Type::Str),
                 _ => {
                     self.error(
@@ -2670,7 +2683,7 @@ impl TypeChecker {
             for (_index, arg) in args.iter().enumerate() {
                 let actual = self.check_expr(arg);
                 let expected = match method {
-                    "test" | "exec" => Some(Type::Str),
+                    "test" | "exec" | "execAll" => Some(Type::Str),
                     _ => None,
                 };
                 if let Some(expected) = expected {

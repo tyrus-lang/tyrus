@@ -137,6 +137,107 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(phi.as_basic_value())
             }
 
+            "execAll" => {
+                let pattern = self.emit_expr(object)?.into_pointer_value();
+                let input = self.emit_expr(&args[0])?.into_pointer_value();
+                let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+                let i64_type = self.context.i64_type();
+
+                let outer_array_type =
+                    self.llvm_type(&Type::Array(Box::new(Type::Array(Box::new(Type::Str)))));
+                let out_slot = self
+                    .builder
+                    .build_alloca(outer_array_type, "regex.exec_all_out")
+                    .unwrap();
+
+                let function = self.declare_libc_fn(
+                    "rsts_regex_exec_all",
+                    &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+                    Some(i64_type.into()),
+                );
+                let matched = self
+                    .builder
+                    .build_call(
+                        function,
+                        &[pattern.into(), input.into(), out_slot.into()],
+                        "regex.exec_all",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+
+                let fn_val = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|b| b.get_parent())
+                    .ok_or("internal: regex.exec_all outside function")?;
+                let present = self
+                    .context
+                    .append_basic_block(fn_val, "regex.exec_all_present");
+                let absent = self
+                    .context
+                    .append_basic_block(fn_val, "regex.exec_all_absent");
+                let merge = self
+                    .context
+                    .append_basic_block(fn_val, "regex.exec_all_merge");
+
+                let is_zero = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        matched,
+                        i64_type.const_int(0, false),
+                        "regex.exec_all_matched",
+                    )
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(is_zero, absent, present)
+                    .unwrap();
+
+                self.builder.position_at_end(absent);
+                let null_ptr = ptr_type.const_null();
+                self.builder.build_unconditional_branch(merge).unwrap();
+                let absent_block = self.builder.get_insert_block().unwrap();
+
+                self.builder.position_at_end(present);
+                let array_val = self
+                    .builder
+                    .build_load(outer_array_type, out_slot, "regex.exec_all_array")
+                    .unwrap();
+                let size = outer_array_type
+                    .size_of()
+                    .ok_or("error: regex exec_all array has no native size")?;
+                let malloc = self.declare_libc_fn(
+                    "malloc",
+                    &[self.context.i64_type().into()],
+                    Some(ptr_type.into()),
+                );
+                let storage = self
+                    .builder
+                    .build_call(malloc, &[size.into()], "regex.exec_all_storage")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value();
+                self.builder.build_store(storage, array_val).unwrap();
+                self.builder.build_unconditional_branch(merge).unwrap();
+                let present_block = self.builder.get_insert_block().unwrap();
+
+                self.builder.position_at_end(merge);
+                let phi = self
+                    .builder
+                    .build_phi(ptr_type, "regex.exec_all_result")
+                    .unwrap();
+                phi.add_incoming(&[
+                    (&null_ptr, absent_block),
+                    (&(storage as PointerValue<'ctx>), present_block),
+                ]);
+                Ok(phi.as_basic_value())
+            }
+
             "toString" => {
                 // Compile-time for direct regex literals.
                 if let Expr::RegexLit { pattern, flags } = object {
