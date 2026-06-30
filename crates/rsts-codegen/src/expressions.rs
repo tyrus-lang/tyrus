@@ -296,6 +296,9 @@ impl<'ctx> Codegen<'ctx> {
                         .into_int_value();
                     return Ok(length.into());
                 }
+                if matches!(transparent_codegen_type(&object_type), Type::Regex) {
+                    return self.emit_regex_field_access(object, field);
+                }
                 match transparent_codegen_type(&object_type) {
                     Type::Named(name) => {
                         let index = self
@@ -2313,6 +2316,15 @@ impl<'ctx> Codegen<'ctx> {
                 {
                     return Some(Type::I64);
                 }
+                if matches!(transparent_codegen_type(&object_type), Type::Regex) {
+                    return Some(match field.as_str() {
+                        "source" | "flags" => Type::Str,
+                        "global" | "ignoreCase" | "multiline" | "dotAll" | "sticky" | "unicode"
+                        | "hasIndices" => Type::Bool,
+                        "lastIndex" => Type::I32,
+                        _ => return None,
+                    });
+                }
                 match transparent_codegen_type(&object_type) {
                     Type::Named(name) => self
                         .interfaces
@@ -2824,6 +2836,178 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         phi.add_incoming(&[(&then_val, then_end), (&else_val, else_end)]);
         Ok(phi.as_basic_value())
+    }
+
+    pub(super) fn emit_regex_field_access(
+        &mut self,
+        object: &Expr,
+        field: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let i64_type = self.context.i64_type();
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let bool_type = self.context.bool_type();
+        let i32_type = self.context.i32_type();
+
+        // Compile-time extraction when accessing direct regex literal.
+        if let Expr::RegexLit { pattern, flags } = object {
+            return match field {
+                "source" => Ok(self
+                    .builder
+                    .build_global_string_ptr(pattern, "regex_source")
+                    .unwrap()
+                    .as_pointer_value()
+                    .into()),
+                "flags" => Ok(self
+                    .builder
+                    .build_global_string_ptr(flags, "regex_flags")
+                    .unwrap()
+                    .as_pointer_value()
+                    .into()),
+                "global" | "sticky" | "unicode" | "hasIndices" => Ok(bool_type.const_zero().into()),
+                "ignoreCase" => {
+                    let val = if flags.contains('i') { 1 } else { 0 };
+                    Ok(bool_type.const_int(val, false).into())
+                }
+                "multiline" => {
+                    let val = if flags.contains('m') { 1 } else { 0 };
+                    Ok(bool_type.const_int(val, false).into())
+                }
+                "dotAll" => {
+                    let val = if flags.contains('s') { 1 } else { 0 };
+                    Ok(bool_type.const_int(val, false).into())
+                }
+                "lastIndex" => Ok(i32_type.const_zero().into()),
+                _ => Err(format!("unknown regex property `{field}`")),
+            };
+        }
+
+        // Runtime access for regex variables.
+        let regex_ptr = self.emit_expr(object)?.into_pointer_value();
+        match field {
+            "source" => {
+                let fn_val = self.declare_libc_fn(
+                    "rsts_regex_get_source",
+                    &[ptr_type.into()],
+                    Some(ptr_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(fn_val, &[regex_ptr.into()], "regex_source")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                Ok(result)
+            }
+            "flags" => {
+                let fn_val = self.declare_libc_fn(
+                    "rsts_regex_get_flags",
+                    &[ptr_type.into()],
+                    Some(ptr_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(fn_val, &[regex_ptr.into()], "regex_flags")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                Ok(result)
+            }
+            "global" | "sticky" | "unicode" | "hasIndices" => Ok(bool_type.const_zero().into()),
+            "ignoreCase" => {
+                let fn_val = self.declare_libc_fn(
+                    "rsts_regex_has_flag",
+                    &[ptr_type.into(), i64_type.into()],
+                    Some(i64_type.into()),
+                );
+                let flag_char = i64_type.const_int(b'i' as u64, false);
+                let result = self
+                    .builder
+                    .build_call(
+                        fn_val,
+                        &[regex_ptr.into(), flag_char.into()],
+                        "regex_ignoreCase",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                let one = i64_type.const_int(1, false);
+                let is_true = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::EQ, result, one, "is_ic")
+                    .unwrap();
+                Ok(self
+                    .builder
+                    .build_int_cast(is_true, bool_type, "ic_bool")
+                    .unwrap()
+                    .into())
+            }
+            "multiline" => {
+                let fn_val = self.declare_libc_fn(
+                    "rsts_regex_has_flag",
+                    &[ptr_type.into(), i64_type.into()],
+                    Some(i64_type.into()),
+                );
+                let flag_char = i64_type.const_int(b'm' as u64, false);
+                let result = self
+                    .builder
+                    .build_call(
+                        fn_val,
+                        &[regex_ptr.into(), flag_char.into()],
+                        "regex_multiline",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                let one = i64_type.const_int(1, false);
+                let is_true = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::EQ, result, one, "is_ml")
+                    .unwrap();
+                Ok(self
+                    .builder
+                    .build_int_cast(is_true, bool_type, "ml_bool")
+                    .unwrap()
+                    .into())
+            }
+            "dotAll" => {
+                let fn_val = self.declare_libc_fn(
+                    "rsts_regex_has_flag",
+                    &[ptr_type.into(), i64_type.into()],
+                    Some(i64_type.into()),
+                );
+                let flag_char = i64_type.const_int(b's' as u64, false);
+                let result = self
+                    .builder
+                    .build_call(
+                        fn_val,
+                        &[regex_ptr.into(), flag_char.into()],
+                        "regex_dotAll",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                let one = i64_type.const_int(1, false);
+                let is_true = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::EQ, result, one, "is_da")
+                    .unwrap();
+                Ok(self
+                    .builder
+                    .build_int_cast(is_true, bool_type, "da_bool")
+                    .unwrap()
+                    .into())
+            }
+            "lastIndex" => Ok(i32_type.const_zero().into()),
+            _ => Err(format!("unknown regex property `{field}`")),
+        }
     }
 
     fn load_var_for_mutation(&self, expr: &Expr) -> Result<(PointerValue<'ctx>, Type), String> {

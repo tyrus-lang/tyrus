@@ -1733,6 +1733,23 @@ impl TypeChecker {
                 {
                     return ValueType::Known(Type::I64);
                 }
+                if matches!(transparent_value_type(&object_ty), Some(Type::Regex)) {
+                    let property_type = match field.as_str() {
+                        "source" | "flags" => Type::Str,
+                        "global" | "ignoreCase" | "multiline" | "dotAll" | "sticky" | "unicode"
+                        | "hasIndices" => Type::Bool,
+                        "lastIndex" => Type::I32,
+                        _ => {
+                            self.error(
+                                "E0609",
+                                format!("no property `{field}` on type `RegExp`"),
+                                Some(field),
+                            );
+                            return ValueType::Error;
+                        }
+                    };
+                    return ValueType::Known(property_type);
+                }
                 if let ValueType::Known(Type::Object(fields)) = &object_ty {
                     if let Some(field_ty) = fields
                         .iter()

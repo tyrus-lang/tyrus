@@ -177,6 +177,53 @@ pub unsafe extern "C" fn rsts_regex_exec(
     1
 }
 
+/// Parse a compiled regex pattern `(?imsx)pattern` into (source, flags).
+/// If the string does not start with a flags-only group, flags is empty
+/// and the entire string is treated as the source.
+fn parse_regex_compiled(pattern: &str) -> (&str, &str) {
+    if let Some(rest) = pattern.strip_prefix("(?") {
+        if let Some(end) = rest.find(')') {
+            let flags = &rest[..end];
+            if !flags.is_empty()
+                && flags
+                    .bytes()
+                    .all(|b| matches!(b, b'i' | b'm' | b's' | b'x'))
+            {
+                return (&rest[end + 1..], flags);
+            }
+        }
+    }
+    (pattern, "")
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_regex_get_source(pattern: *const c_char) -> *mut c_char {
+    let Ok(pattern) = text(pattern) else {
+        return std::ptr::null_mut();
+    };
+    let (source, _) = parse_regex_compiled(&pattern);
+    alloc_string(source)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_regex_get_flags(pattern: *const c_char) -> *mut c_char {
+    let Ok(pattern) = text(pattern) else {
+        return std::ptr::null_mut();
+    };
+    let (_, flags) = parse_regex_compiled(&pattern);
+    alloc_string(flags)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_regex_has_flag(pattern: *const c_char, flag_byte: i64) -> i64 {
+    let Ok(pattern) = text(pattern) else {
+        return 0;
+    };
+    let flag = flag_byte as u8 as char;
+    let (_, flags) = parse_regex_compiled(&pattern);
+    i64::from(flags.contains(flag))
+}
+
 fn alloc_raw(size: usize) -> *mut u8 {
     unsafe {
         let ptr = std::alloc::alloc(std::alloc::Layout::from_size_align(size, 1).unwrap());
