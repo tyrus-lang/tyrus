@@ -398,6 +398,7 @@ impl BorrowChecker {
             Expr::IntLit(_)
             | Expr::FloatLit(_)
             | Expr::StrLit(_)
+            | Expr::RegexLit { .. }
             | Expr::BoolLit(_)
             | Expr::Null => {}
         }
@@ -1224,6 +1225,7 @@ impl BorrowChecker {
 
             // Literals and null are always fine
             Expr::StrLit(_)
+            | Expr::RegexLit { .. }
             | Expr::IntLit(_)
             | Expr::FloatLit(_)
             | Expr::BoolLit(_)
@@ -1386,6 +1388,7 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
                 expr_refs(object, names);
             }
             Expr::StrLit(_)
+            | Expr::RegexLit { .. }
             | Expr::IntLit(_)
             | Expr::FloatLit(_)
             | Expr::BoolLit(_)

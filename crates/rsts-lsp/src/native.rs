@@ -98,6 +98,7 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 }
                 Type::F32 | Type::F64 | Type::F128 => "0.0".to_string(),
                 Type::Bool => "false".to_string(),
+                Type::Regex => "/pattern/".to_string(),
                 Type::Str => "\"text\"".to_string(),
                 Type::Optional(_) => "null".to_string(),
                 Type::Ref(_) => format!("&{param_name}"),

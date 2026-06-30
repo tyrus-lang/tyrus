@@ -1604,6 +1604,7 @@ impl TypeChecker {
                 }
                 ValueType::Known(Type::Str)
             }
+            Expr::RegexLit { .. } => ValueType::Known(Type::Regex),
             Expr::IntLit(_) => ValueType::IntegerLiteral,
             Expr::FloatLit(_) => ValueType::FloatLiteral,
             Expr::BoolLit(_) => ValueType::Known(Type::Bool),
@@ -3864,6 +3865,7 @@ fn const_assertion_type(expr: &Expr) -> Type {
 fn literal_value_type(expr: &Expr) -> ValueType {
     match expr {
         Expr::StrLit(_) => ValueType::Known(Type::Str),
+        Expr::RegexLit { .. } => ValueType::Known(Type::Regex),
         Expr::IntLit(_) => ValueType::IntegerLiteral,
         Expr::FloatLit(_) => ValueType::FloatLiteral,
         Expr::BoolLit(_) => ValueType::Known(Type::Bool),
@@ -3971,6 +3973,7 @@ fn literal_expr_matches(expected: &Expr, actual: &Expr) -> bool {
 fn literal_underlying_type(lit_expr: &Expr) -> Option<Type> {
     match lit_expr {
         Expr::StrLit(_) => Some(Type::Str),
+        Expr::RegexLit { .. } => Some(Type::Regex),
         Expr::IntLit(_) => Some(Type::I32),
         Expr::FloatLit(_) => Some(Type::F64),
         Expr::BoolLit(_) => Some(Type::Bool),
@@ -3983,6 +3986,7 @@ fn is_lit_assignable_to(ty: &Type, expected: &Type) -> bool {
     match ty {
         Type::Lit(expr) => match expr.as_ref() {
             Expr::StrLit(_) => matches!(transparent_type(expected), Type::Str),
+            Expr::RegexLit { .. } => matches!(transparent_type(expected), Type::Regex),
             Expr::IntLit(_) => is_integer_type(transparent_type(expected)),
             Expr::FloatLit(_) => is_float_type(transparent_type(expected)),
             Expr::BoolLit(_) => matches!(transparent_type(expected), Type::Bool),
@@ -4632,6 +4636,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
             }
         }
         Expr::StrLit(_)
+        | Expr::RegexLit { .. }
         | Expr::IntLit(_)
         | Expr::FloatLit(_)
         | Expr::BoolLit(_)
@@ -4849,6 +4854,7 @@ fn match_variant_literal(variant: &Type, literal: &Expr) -> bool {
     match transparent_type(variant) {
         Type::Lit(expected) => literal_expr_matches(expected, literal),
         Type::Str => matches!(literal, Expr::StrLit(_)),
+        Type::Regex => matches!(literal, Expr::RegexLit { .. }),
         Type::Bool => matches!(literal, Expr::BoolLit(_)),
         Type::I32 | Type::I64 | Type::I128 | Type::U32 | Type::U64 | Type::U128 => {
             matches!(literal, Expr::IntLit(_))
@@ -4908,6 +4914,7 @@ fn type_from_narrowed_variants(variants: Vec<Type>) -> Option<Type> {
 fn type_matches_typeof_name(ty: &Type, type_name: &str) -> bool {
     match transparent_type(ty) {
         Type::Str => type_name == "string",
+        Type::Regex => type_name == "object",
         Type::Bool => type_name == "boolean",
         Type::I32 => type_name == "i32",
         Type::I64 => type_name == "i64",

@@ -352,6 +352,15 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(global.as_pointer_value().into())
             }
 
+            Expr::RegexLit { pattern, flags } => {
+                let pattern = rsts_core::validators::regex_runtime_pattern(pattern, flags)?;
+                let global = self
+                    .builder
+                    .build_global_string_ptr(&pattern, "regex")
+                    .unwrap();
+                Ok(global.as_pointer_value().into())
+            }
+
             Expr::TemplateLit(parts) => self.emit_template_literal(parts),
 
             Expr::Ident(name) => {
@@ -2344,6 +2353,7 @@ impl<'ctx> Codegen<'ctx> {
             Expr::IntLit(_) => Some(Type::I32),
             Expr::FloatLit(_) => Some(Type::F64),
             Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
+            Expr::RegexLit { .. } => Some(Type::Regex),
             Expr::BoolLit(_) | Expr::Not(_) => Some(Type::Bool),
             Expr::Typeof(_) => Some(Type::Str),
             Expr::FnCall { callee, .. } => self

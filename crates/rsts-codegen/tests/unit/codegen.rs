@@ -14,7 +14,7 @@ fn emits_context_typed_numeric_literals() {
             console.log(ratio);
         };
     "#;
-    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let tokens = rsts_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("rsts-typed-numeric-{}", std::process::id()));
     compile(&program, "typed_numeric", output.to_str().unwrap(), false).unwrap();
@@ -35,7 +35,7 @@ fn omits_absent_optional_fields_when_printing_a_struct() {
         const account: Account = { id: 1 };
         console.log(account);
     "#;
-    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let tokens = rsts_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("rsts-opt-print-{}", std::process::id()));
     compile(&program, "opt_print", output.to_str().unwrap(), false).unwrap();
@@ -66,7 +66,7 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
             console.log(signedNarrow);
         };
     "#;
-    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let tokens = rsts_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let mut checker = BorrowChecker::new();
     assert_eq!(checker.check_program(&program), Vec::<String>::new());
@@ -1308,7 +1308,7 @@ fn emits_runtime_validator_check_for_string_decorators() {
 fn emits_runtime_validator_check_for_regex_decorator() {
     let source = r#"
         interface RouteInput {
-            @regex("^[a-z0-9-]+$")
+            @regex(/^[a-z0-9-]+$/i)
             slug: string;
         }
 
@@ -1320,15 +1320,16 @@ fn emits_runtime_validator_check_for_regex_decorator() {
             console.log(input.slug);
         };
     "#;
-    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let tokens = rsts_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("rsts-validator-regex-{}", std::process::id()));
     compile(&program, "validator_regex", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("rsts_string_matches_regex"));
     assert!(ir.contains("validator.regex"));
+    assert!(ir.contains("(?i)^[a-z0-9-]+$"));
     assert!(ir.contains(
-        "rsts validation error: `@regex(\\22^[a-z0-9-]+$\\22)` failed for `slug`: value must match \\22^[a-z0-9-]+$\\22"
+        "rsts validation error: `@regex(/^[a-z0-9-]+$/i)` failed for `slug`: value must match /^[a-z0-9-]+$/i"
     ));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }

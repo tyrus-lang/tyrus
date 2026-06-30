@@ -113,7 +113,7 @@ const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 - [X] Implementar `@startsWith(prefix)`.
 - [X] Implementar `@endsWith(suffix)`.
 - [X] Implementar `@includes(value)`.
-- [X] Registrar `@regex(pattern, msg?)`, validando assinatura, alvo e padrão
+- [X] Registrar `@regex(/pattern/flags, msg?)`, validando assinatura, alvo e padrão
       literal em tempo de compilação quando possível e emitindo validação nativa
       em runtime.
 - [X] Implementar `@email(msg?)`.

@@ -70,10 +70,8 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Operadores de narrowing `typeof` e `in`, compartilhados pelo compilador e LSP
 - [x] `typeof` type query operator para reuso de tipos (`type T = typeof expr`)
 - [x] Literais numéricos hexadecimais, binários, octais, notação científica e separadores `_`
-- [ ] Literais e API de expressões regulares com sintaxe o mais próxima
-      possível de TypeScript/ECMAScript, preservando semântica nativa e
-      documentando recursos intencionalmente não suportados, como look-around e
-      backreferences quando não houver garantia de performance previsível
+- [x] Literais de expressões regulares `/pattern/flags` com sintaxe próxima de TypeScript/ECMAScript e validação nativa pela crate Rust `regex`
+- [ ] API completa de expressões regulares, preservando semântica nativa e documentando recursos intencionalmente não suportados, como look-around e backreferences quando não houver garantia de performance previsível
 - [x] Conversões numéricas explícitas, com regras documentadas para truncamento, sinal, overflow e divisão por zero
 
 ### Controle de fluxo
@@ -461,4 +459,3 @@ Exclude
 Extract
 
 ReturnType
-

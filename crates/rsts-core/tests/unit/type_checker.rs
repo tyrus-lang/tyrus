@@ -1,10 +1,8 @@
 use super::*;
-use crate::lexer::Token;
 use crate::parser::Parser;
-use logos::Logos;
 
 fn diagnostics(source: &str) -> Vec<CheckDiagnostic> {
-    let tokens = Token::lexer(source).collect::<Result<Vec<_>, _>>().unwrap();
+    let tokens = crate::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     TypeChecker::new().check_program(&program)
 }
@@ -49,6 +47,14 @@ fn infers_primitive_initializer_types() {
 }
 
 #[test]
+fn accepts_regular_expression_literals() {
+    assert_eq!(
+        diagnostics("const slugPattern: RegExp = /^[a-z0-9-]+$/i;"),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
 fn infers_integer_literal_widening_to_i64() {
     // A literal outside the i32 range infers i64.
     assert_eq!(
@@ -81,6 +87,7 @@ fn validates_validator_decorators() {
             r#"
             interface UserInput {
                 @minLength(3)
+                @regex(/^[a-z]+$/)
                 name: string;
             }
             const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
@@ -101,7 +108,11 @@ fn validates_validator_decorators() {
         "validator-decorations-invalid-argument",
     );
     assert_error(
-        "interface UserInput { @regex(\"(?=admin).*\") name: string; }",
+        "interface UserInput { @regex(\"^[a-z]+$\") name: string; }",
+        "validator-decorations-invalid-argument",
+    );
+    assert_error(
+        "interface UserInput { @regex(/(?=admin).*/) name: string; }",
         "validator-decorations-invalid-argument",
     );
     assert_error(

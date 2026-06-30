@@ -1,8 +1,6 @@
 use crate::analysis::{analyze_with_imports, render_diagnostic, DiagnosticSeverity};
 use crate::ast::*;
-use crate::lexer::Token;
 use crate::parser::Parser;
-use logos::Logos;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -134,7 +132,8 @@ impl ModuleLoader {
         self.visiting.push(path.to_path_buf());
         let source = fs::read_to_string(path)
             .map_err(|error| format!("error: could not read `{}`: {error}", path.display()))?;
-        let tokens: Vec<Token> = Token::lexer(&source).filter_map(Result::ok).collect();
+        let tokens = crate::lexer::lex(&source)
+            .map_err(|_| format!("error[lex] in `{}`: invalid token", path.display()))?;
         let program = Parser::new(tokens)
             .parse_program()
             .map_err(|error| format!("error[parse] in `{}`: {error}", path.display()))?;
@@ -619,6 +618,7 @@ impl Renamer {
                 self.rename_expr(object);
             }
             Expr::StrLit(_)
+            | Expr::RegexLit { .. }
             | Expr::IntLit(_)
             | Expr::FloatLit(_)
             | Expr::BoolLit(_)

@@ -6,7 +6,6 @@ use crate::doc_comments::{doc_comment_before_decl, extract_doc_comments, DocComm
 use crate::lexer::Token;
 use crate::parser::Parser;
 use crate::type_checker::{CheckSeverity, TypeChecker};
-use logos::Logos;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -210,23 +209,23 @@ pub fn analyze_with_imports(
     import_type_aliases: &HashMap<String, Type>,
 ) -> DocumentAnalysis {
     let mut diagnostics = Vec::new();
-    let tokens = Token::lexer(source)
-        .spanned()
-        .filter_map(|(result, range)| match result {
-            Ok(token) => Some(SpannedToken { token, range }),
-            Err(_) => {
-                diagnostics.push(AnalysisDiagnostic {
-                    code: "E0001".to_string(),
-                    range,
-                    severity: DiagnosticSeverity::Error,
-                    message: "invalid token".to_string(),
-                    related: Vec::new(),
-                    help: Vec::new(),
-                });
-                None
-            }
-        })
-        .collect::<Vec<_>>();
+    let tokens = match crate::lexer::lex_spanned(source) {
+        Ok(tokens) => tokens
+            .into_iter()
+            .map(|(token, range)| SpannedToken { token, range })
+            .collect::<Vec<_>>(),
+        Err(_) => {
+            diagnostics.push(AnalysisDiagnostic {
+                code: "E0001".to_string(),
+                range: 0..source.len().min(1),
+                severity: DiagnosticSeverity::Error,
+                message: "invalid token".to_string(),
+                related: Vec::new(),
+                help: Vec::new(),
+            });
+            Vec::new()
+        }
+    };
 
     let parser_tokens = tokens.iter().map(|token| token.token.clone()).collect();
     let parser_ranges = tokens.iter().map(|token| token.range.clone()).collect();
@@ -847,6 +846,12 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::StringLit(text) if text == value));
                 start = self.last_start();
             }
+            Expr::RegexLit { pattern, flags } => {
+                self.seek(|token| {
+                    matches!(token, Token::RegexLit(literal) if literal.pattern == *pattern && literal.flags == *flags)
+                });
+                start = self.last_start();
+            }
             Expr::TemplateLit(parts) => {
                 self.seek(|token| matches!(token, Token::TemplateLit(_)));
                 start = self.last_start();
@@ -1123,6 +1128,7 @@ impl<'a> NodeSpanCollector<'a> {
                 self.synthetic_expression(object, range);
             }
             Expr::StrLit(_)
+            | Expr::RegexLit { .. }
             | Expr::IntLit(_)
             | Expr::FloatLit(_)
             | Expr::BoolLit(_)
@@ -2686,6 +2692,7 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
             collect_expr(object, prototypes);
         }
         Expr::StrLit(_)
+        | Expr::RegexLit { .. }
         | Expr::IntLit(_)
         | Expr::FloatLit(_)
         | Expr::BoolLit(_)

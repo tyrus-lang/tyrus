@@ -1,4 +1,5 @@
 use logos::Logos;
+use std::ops::Range;
 
 fn decode_quoted_string(source: &str) -> String {
     let mut decoded = String::new();
@@ -24,6 +25,35 @@ fn decode_quoted_string(source: &str) -> String {
         }
     }
     decoded
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct RegexLiteral {
+    pub pattern: String,
+    pub flags: String,
+}
+
+fn decode_regex_literal(source: &str) -> RegexLiteral {
+    let mut escaped = false;
+    let mut closing = source.len() - 1;
+    for (index, character) in source.char_indices().skip(1) {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+            continue;
+        }
+        if character == '/' {
+            closing = index;
+            break;
+        }
+    }
+    RegexLiteral {
+        pattern: source[1..closing].to_string(),
+        flags: source[closing + 1..].to_string(),
+    }
 }
 
 fn decode_float(s: &str) -> f64 {
@@ -229,6 +259,8 @@ pub enum Token {
     })]
     TemplateLit(String),
 
+    RegexLit(RegexLiteral),
+
     #[token("true")]
     True,
 
@@ -420,6 +452,131 @@ pub enum Token {
 
     #[regex(r"[ \t\n\r]+", logos::skip)]
     Whitespace,
+}
+
+pub fn lex(source: &str) -> Result<Vec<Token>, ()> {
+    Ok(lex_spanned(source)?
+        .into_iter()
+        .map(|(token, _)| token)
+        .collect())
+}
+
+pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, ()> {
+    let mut lexer = Token::lexer(source).spanned().peekable();
+    let mut tokens = Vec::new();
+    while let Some((result, range)) = lexer.next() {
+        match result {
+            Ok(token) => {
+                if matches!(token, Token::Slash)
+                    && can_start_regex_literal(tokens.last().map(|(token, _)| token))
+                {
+                    if let Some((literal, end)) = scan_regex_literal(source, range.start) {
+                        tokens.push((Token::RegexLit(literal), range.start..end));
+                        while lexer
+                            .peek()
+                            .is_some_and(|(_, next_range)| next_range.start < end)
+                        {
+                            lexer.next();
+                        }
+                        continue;
+                    }
+                }
+                tokens.push((token, range));
+            }
+            Err(_) => {
+                let Some((Token::Slash, slash_range)) = tokens.last().cloned() else {
+                    return Err(());
+                };
+                let before_slash = tokens
+                    .get(tokens.len().saturating_sub(2))
+                    .map(|(token, _)| token);
+                if !can_start_regex_literal(before_slash) {
+                    return Err(());
+                }
+                let Some((literal, end)) = scan_regex_literal(source, slash_range.start) else {
+                    return Err(());
+                };
+                tokens.pop();
+                tokens.push((Token::RegexLit(literal), slash_range.start..end));
+                while lexer
+                    .peek()
+                    .is_some_and(|(_, next_range)| next_range.start < end)
+                {
+                    lexer.next();
+                }
+            }
+        }
+    }
+    Ok(tokens)
+}
+
+fn can_start_regex_literal(previous: Option<&Token>) -> bool {
+    match previous {
+        None => true,
+        Some(
+            Token::LParen
+            | Token::LBracket
+            | Token::LBrace
+            | Token::Comma
+            | Token::Colon
+            | Token::Eq
+            | Token::Arrow
+            | Token::Return
+            | Token::AtSign
+            | Token::Question
+            | Token::NullCoalesce
+            | Token::Plus
+            | Token::Minus
+            | Token::Star
+            | Token::Slash
+            | Token::Percent
+            | Token::Bang
+            | Token::And
+            | Token::Or
+            | Token::Pipe
+            | Token::Caret
+            | Token::Ampersand
+            | Token::Tilde,
+        ) => true,
+        _ => false,
+    }
+}
+
+fn scan_regex_literal(source: &str, start: usize) -> Option<(RegexLiteral, usize)> {
+    let mut escaped = false;
+    let mut in_class = false;
+    let mut closing = None;
+    for (offset, character) in source[start + 1..].char_indices() {
+        let index = start + 1 + offset;
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match character {
+            '\\' => escaped = true,
+            '[' => in_class = true,
+            ']' => in_class = false,
+            '/' if !in_class => {
+                closing = Some(index);
+                break;
+            }
+            '\n' | '\r' => return None,
+            _ => {}
+        }
+    }
+    let closing = closing?;
+    if closing == start + 1 {
+        return None;
+    }
+    let mut end = closing + 1;
+    for (offset, character) in source[end..].char_indices() {
+        if character.is_ascii_alphabetic() {
+            end = closing + 1 + offset + character.len_utf8();
+        } else {
+            break;
+        }
+    }
+    Some((decode_regex_literal(&source[start..end]), end))
 }
 
 #[cfg(test)]

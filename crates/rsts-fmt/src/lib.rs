@@ -7,9 +7,8 @@ use std::fs;
 use std::path::Path;
 
 use config::Config;
-use logos::Logos;
 use printer::Printer;
-use rsts_core::{ast::*, lexer::Token, parser::Parser};
+use rsts_core::{ast::*, parser::Parser};
 
 /// Anchored comments keyed by original source line number.
 /// Value entries: `(is_trailing, comment_text)`.
@@ -54,9 +53,10 @@ pub fn format_source(source: &str, config: &Config) -> String {
             .push((is_trailing, comment.text.trim_end().to_string()));
     }
 
-    let tokens: Vec<Token> = Token::lexer(source)
-        .filter_map(|result| result.ok())
-        .collect();
+    let tokens = match rsts_core::lexer::lex(source) {
+        Ok(tokens) => tokens,
+        Err(_) => return source.to_string(),
+    };
 
     let mut parser = Parser::new(tokens);
     let mut program = match parser.parse_program() {
@@ -394,7 +394,12 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
             collect_expr_names(key, used);
             collect_expr_names(object, used);
         }
-        Expr::StrLit(_) | Expr::IntLit(_) | Expr::FloatLit(_) | Expr::BoolLit(_) | Expr::Null => {}
+        Expr::StrLit(_)
+        | Expr::RegexLit { .. }
+        | Expr::IntLit(_)
+        | Expr::FloatLit(_)
+        | Expr::BoolLit(_)
+        | Expr::Null => {}
     }
 }
 
@@ -437,6 +442,7 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         | Type::F64
         | Type::F128
         | Type::Bool
+        | Type::Regex
         | Type::Str
         | Type::Void
         | Type::Unknown

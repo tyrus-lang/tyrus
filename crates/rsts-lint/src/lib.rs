@@ -5,7 +5,6 @@
 //! that shared information. Formatting concerns belong to `rsts-fmt`, never
 //! here.
 
-use logos::Logos;
 use rsts_core::analysis::{analyze, DocumentAnalysis};
 use rsts_core::ast::Program;
 use rsts_core::lexer::Token;
@@ -67,9 +66,10 @@ pub struct LintDiagnostic {
 /// Lex `source` into spanned tokens, dropping lexing errors (the compiler
 /// reports those separately).
 pub fn lex(source: &str) -> Vec<SpannedToken> {
-    Token::lexer(source)
-        .spanned()
-        .filter_map(|(token, range)| token.ok().map(|token| SpannedToken { token, range }))
+    rsts_core::lexer::lex_spanned(source)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(token, range)| SpannedToken { token, range })
         .collect()
 }
 

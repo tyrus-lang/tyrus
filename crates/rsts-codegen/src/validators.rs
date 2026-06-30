@@ -515,7 +515,7 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
             }),
             "regex" => {
-                let Some(pattern) = self.string_arg_pointer(&decorator.args, 0) else {
+                let Some(pattern) = self.regex_arg_pointer(&decorator.args, 0) else {
                     return Ok(None);
                 };
                 let function = self.declare_libc_fn(
@@ -1105,6 +1105,19 @@ impl<'ctx> Codegen<'ctx> {
         Some(
             self.builder
                 .build_global_string_ptr(value, "validator.string_arg")
+                .unwrap()
+                .as_pointer_value(),
+        )
+    }
+
+    fn regex_arg_pointer(&self, args: &[Expr], index: usize) -> Option<PointerValue<'ctx>> {
+        let Expr::RegexLit { pattern, flags } = args.get(index)? else {
+            return None;
+        };
+        let pattern = rsts_core::validators::regex_runtime_pattern(pattern, flags).ok()?;
+        Some(
+            self.builder
+                .build_global_string_ptr(&pattern, "validator.regex_arg")
                 .unwrap()
                 .as_pointer_value(),
         )

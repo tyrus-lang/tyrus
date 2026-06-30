@@ -1,7 +1,6 @@
 //! Completion items, snippets, and member completion helpers.
 
 use super::*;
-use logos::Logos;
 use rsts_core::ast::{Expr, ValidatorDecorator};
 use rsts_core::doc_comments::{
     declaration_doc_anchor, doc_comment_before_decl, extract_doc_comments,
@@ -27,9 +26,7 @@ pub(super) fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
 /// the member names. Works on source that does not fully parse (e.g. while the
 /// user is mid-typing `EnumName.`), unlike symbol-based resolution.
 fn enum_member_names(source: &str, name: &str) -> Option<Vec<String>> {
-    let tokens: Vec<Token> = Token::lexer(source)
-        .filter_map(|token| token.ok())
-        .collect();
+    let tokens = rsts_core::lexer::lex(source).unwrap_or_default();
     let mut index = 0;
     while index < tokens.len() {
         let is_enum_header = matches!(&tokens[index], Token::Enum)
@@ -323,10 +320,7 @@ pub(super) fn inferred_type_hints(
     source: &str,
     analysis: &DocumentAnalysis,
 ) -> Vec<(usize, String)> {
-    let tokens: Vec<(Token, std::ops::Range<usize>)> = Token::lexer(source)
-        .spanned()
-        .filter_map(|(result, range)| result.ok().map(|token| (token, range)))
-        .collect();
+    let tokens = rsts_core::lexer::lex_spanned(source).unwrap_or_default();
     let mut hints = Vec::new();
     for window in tokens.windows(3) {
         let [(keyword, _), (name, name_range), (eq, _)] = window else {
@@ -359,10 +353,7 @@ pub(super) fn validator_hover_at(
     source: &str,
     offset: usize,
 ) -> Option<(std::ops::Range<usize>, String)> {
-    let tokens: Vec<(Token, std::ops::Range<usize>)> = Token::lexer(source)
-        .spanned()
-        .filter_map(|(result, range)| result.ok().map(|token| (token, range)))
-        .collect();
+    let tokens = rsts_core::lexer::lex_spanned(source).unwrap_or_default();
     for (index, (token, range)) in tokens.iter().enumerate() {
         if !matches!(token, Token::AtSign) {
             continue;
@@ -475,7 +466,7 @@ fn parse_validator_hover_arg(
 
 fn declared_type_completion_items(source: &str) -> Vec<CompletionItem> {
     let docs = extract_doc_comments(source);
-    let tokens = match Token::lexer(source).collect::<std::result::Result<Vec<_>, _>>() {
+    let tokens = match rsts_core::lexer::lex(source) {
         Ok(tokens) => tokens,
         Err(_) => return Vec::new(),
     };
@@ -803,10 +794,7 @@ pub(super) fn object_literal_context(
     source: &str,
     offset: usize,
 ) -> Option<(String, std::collections::HashSet<String>)> {
-    let tokens: Vec<(Token, std::ops::Range<usize>)> = Token::lexer(source)
-        .spanned()
-        .filter_map(|(result, range)| result.ok().map(|token| (token, range)))
-        .collect();
+    let tokens = rsts_core::lexer::lex_spanned(source).unwrap_or_default();
 
     // The enclosing `{` is the last one still open at the cursor.
     let mut open_braces: Vec<usize> = Vec::new();

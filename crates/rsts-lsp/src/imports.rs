@@ -1,7 +1,6 @@
 //! Auto-import source resolution and text edit construction.
 
 use super::*;
-use logos::Logos;
 use rsts_core::lexer::Token;
 
 /// One `import { … } from "…";` statement found by a token scan.
@@ -17,10 +16,7 @@ pub(super) struct ExistingImport {
 /// rest of the file is mid-edit and does not parse — the case where relying on
 /// the AST would miss them and produce a duplicate import.
 pub(super) fn scan_imports(source: &str) -> Vec<ExistingImport> {
-    let tokens: Vec<(Token, std::ops::Range<usize>)> = Token::lexer(source)
-        .spanned()
-        .filter_map(|(result, range)| result.ok().map(|token| (token, range)))
-        .collect();
+    let tokens = rsts_core::lexer::lex_spanned(source).unwrap_or_default();
     let mut imports = Vec::new();
     let mut index = 0;
     while index < tokens.len() {

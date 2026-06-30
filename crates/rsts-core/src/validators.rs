@@ -45,6 +45,7 @@ enum ArgKind {
     Number,
     Integer,
     String,
+    Regex,
     Primitive,
     Array,
 }
@@ -62,6 +63,7 @@ const NUMBER_NUMBER: &[ArgKind] = &[ArgKind::Number, ArgKind::Number];
 const INTEGER: &[ArgKind] = &[ArgKind::Integer];
 const INTEGER_STRING: &[ArgKind] = &[ArgKind::Integer, ArgKind::String];
 const STRING: &[ArgKind] = &[ArgKind::String];
+const REGEX: &[ArgKind] = &[ArgKind::Regex];
 const PRIMITIVE: &[ArgKind] = &[ArgKind::Primitive];
 const ARRAY: &[ArgKind] = &[ArgKind::Array];
 
@@ -309,7 +311,7 @@ const VALIDATORS: &[ValidatorSpec] = &[
     ValidatorSpec {
         name: "regex",
         target: ValidatorTarget::String,
-        required_args: STRING,
+        required_args: REGEX,
         optional_args: STRING,
     },
     ValidatorSpec {
@@ -794,6 +796,9 @@ fn validator_default_message(decorator: &ValidatorDecorator) -> String {
 fn validator_arg_display(expr: &Expr) -> String {
     match expr {
         Expr::StrLit(value) => format!("\"{}\"", value.escape_default()),
+        Expr::RegexLit { pattern, flags } => {
+            format!("/{}/{}", pattern.replace('/', "\\/"), flags)
+        }
         Expr::IntLit(value) => value.to_string(),
         Expr::FloatLit(value) => value.to_string(),
         Expr::BoolLit(value) => value.to_string(),
@@ -1367,12 +1372,18 @@ fn validate_regex_pattern(decorator: &ValidatorDecorator) -> Option<String> {
     if decorator.name != "regex" {
         return None;
     }
-    let pattern = string_arg_value(&decorator.args, 0)?;
-    regex::Regex::new(pattern).err().map(|error| {
-        format!(
-            "`@regex` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
-        )
-    })
+    let Expr::RegexLit { pattern, flags } = decorator.args.first()? else {
+        return None;
+    };
+    regex_runtime_pattern(pattern, flags)
+        .and_then(|pattern| {
+            regex::Regex::new(&pattern).map_err(|error| {
+                format!(
+                    "`@regex` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
+                )
+            })
+        })
+        .err()
 }
 
 fn arg_matches(kind: ArgKind, arg: &Expr) -> bool {
@@ -1380,6 +1391,7 @@ fn arg_matches(kind: ArgKind, arg: &Expr) -> bool {
         ArgKind::Number => matches!(arg, Expr::IntLit(_) | Expr::FloatLit(_)),
         ArgKind::Integer => matches!(arg, Expr::IntLit(_)),
         ArgKind::String => matches!(arg, Expr::StrLit(_)),
+        ArgKind::Regex => matches!(arg, Expr::RegexLit { .. }),
         ArgKind::Primitive => matches!(
             arg,
             Expr::IntLit(_) | Expr::FloatLit(_) | Expr::StrLit(_) | Expr::BoolLit(_) | Expr::Null
@@ -1393,8 +1405,32 @@ fn arg_kind_label(kind: ArgKind) -> &'static str {
         ArgKind::Number => "a numeric literal",
         ArgKind::Integer => "an integer literal",
         ArgKind::String => "a string literal",
+        ArgKind::Regex => "a regular expression literal",
         ArgKind::Primitive => "a primitive literal",
         ArgKind::Array => "an array literal",
+    }
+}
+
+pub fn regex_runtime_pattern(pattern: &str, flags: &str) -> Result<String, String> {
+    let mut normalized_flags = String::new();
+    for flag in flags.chars() {
+        match flag {
+            'i' | 'm' | 's' | 'x' => {
+                if !normalized_flags.contains(flag) {
+                    normalized_flags.push(flag);
+                }
+            }
+            other => {
+                return Err(format!(
+                    "`@regex` flag `{other}` is not supported; supported flags are `i`, `m`, `s`, and `x`"
+                ));
+            }
+        }
+    }
+    if normalized_flags.is_empty() {
+        Ok(pattern.to_string())
+    } else {
+        Ok(format!("(?{normalized_flags}){pattern}"))
     }
 }
 
@@ -1428,6 +1464,7 @@ fn arg_kind_signature(kind: ArgKind, optional: bool) -> String {
         ArgKind::Number => "number",
         ArgKind::Integer => "integer",
         ArgKind::String => "string",
+        ArgKind::Regex => "RegExp",
         ArgKind::Primitive => "primitive",
         ArgKind::Array => "array",
     };

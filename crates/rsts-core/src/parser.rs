@@ -1,6 +1,5 @@
 use crate::ast::*;
 use crate::lexer::Token;
-use logos::Logos;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -323,7 +322,9 @@ impl Parser {
             }
             Some(Token::Ident(name)) => {
                 let name = name.clone();
-                if self
+                if name == "RegExp" {
+                    Ok(Type::Regex)
+                } else if self
                     .type_parameter_scopes
                     .iter()
                     .rev()
@@ -1407,6 +1408,16 @@ impl Parser {
                     unreachable!()
                 }
             }
+            Some(Token::RegexLit(_)) => {
+                if let Some(Token::RegexLit(literal)) = self.advance().cloned() {
+                    Ok(Expr::RegexLit {
+                        pattern: literal.pattern,
+                        flags: literal.flags,
+                    })
+                } else {
+                    unreachable!()
+                }
+            }
             Some(Token::TemplateLit(_)) => {
                 if let Some(Token::TemplateLit(source)) = self.advance().cloned() {
                     self.parse_template_literal(&source)
@@ -1680,8 +1691,7 @@ impl Parser {
             }
 
             let expression_source = &source[expr_start..i - 1];
-            let tokens = Token::lexer(expression_source)
-                .collect::<Result<Vec<_>, _>>()
+            let tokens = crate::lexer::lex(expression_source)
                 .map_err(|_| "Invalid token in template interpolation".to_string())?;
             let mut parser = Parser::new(tokens);
             let expression = parser.parse_expr()?;
@@ -2278,6 +2288,10 @@ impl Parser {
     fn parse_literal_expr(&mut self) -> Result<Expr, String> {
         match self.advance() {
             Some(Token::StringLit(s)) => Ok(Expr::StrLit(s.clone())),
+            Some(Token::RegexLit(literal)) => Ok(Expr::RegexLit {
+                pattern: literal.pattern.clone(),
+                flags: literal.flags.clone(),
+            }),
             Some(Token::IntLit(n)) => Ok(Expr::IntLit(*n)),
             Some(Token::FloatLit(f)) => Ok(Expr::FloatLit(*f)),
             Some(Token::True) => Ok(Expr::BoolLit(true)),

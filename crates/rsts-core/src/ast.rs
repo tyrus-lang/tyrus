@@ -13,6 +13,7 @@ pub enum Type {
     F64,
     F128,
     Bool,
+    Regex,
     Str,
     Void,
     Named(String),
@@ -80,6 +81,7 @@ impl std::fmt::Display for Type {
             Type::F64 => write!(f, "f64"),
             Type::F128 => write!(f, "f128"),
             Type::Bool => write!(f, "boolean"),
+            Type::Regex => write!(f, "RegExp"),
             Type::Str => write!(f, "string"),
             Type::Void => write!(f, "void"),
             Type::Named(name) => write!(f, "{name}"),
@@ -160,6 +162,9 @@ pub fn expr_display(expr: &Expr) -> String {
     match expr {
         Expr::Typeof(inner) => format!("typeof {}", expr_display(inner)),
         Expr::StrLit(s) => format!("\"{}\"", s),
+        Expr::RegexLit { pattern, flags } => {
+            format!("/{}/{}", pattern.replace('/', "\\/"), flags)
+        }
         Expr::IntLit(n) => n.to_string(),
         Expr::FloatLit(n) => format!("{n}"),
         Expr::BoolLit(true) => "true".to_string(),
@@ -204,6 +209,7 @@ impl Type {
             | Type::F64
             | Type::F128
             | Type::Bool
+            | Type::Regex
             | Type::Function { .. }
             | Type::Never => true,
             // A tuple is Copy when all of its elements are Copy, mirroring Rust:
@@ -304,6 +310,10 @@ pub enum BinOp {
 pub enum Expr {
     // Literals
     StrLit(String),
+    RegexLit {
+        pattern: String,
+        flags: String,
+    },
     TemplateLit(Vec<TemplatePart>),
     IntLit(i64),
     FloatLit(f64),

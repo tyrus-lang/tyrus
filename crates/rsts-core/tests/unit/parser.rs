@@ -2,7 +2,7 @@ use super::*;
 use logos::Logos;
 
 fn parse(source: &str) -> Program {
-    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let tokens = crate::lexer::lex(source).unwrap();
     Parser::new(tokens).parse_program().unwrap()
 }
 
@@ -23,6 +23,20 @@ fn explicit_annotation_is_preserved() {
         panic!("expected variable declaration");
     };
     assert!(matches!(ty, Type::I64));
+}
+
+#[test]
+fn parses_regular_expression_literals() {
+    let program = parse("const slugPattern: RegExp = /^[a-z0-9-]+$/i;");
+    let Item::Stmt(Stmt::VarDecl { ty, value, .. }) = &program.items[0] else {
+        panic!("expected variable declaration");
+    };
+    assert!(matches!(ty, Type::Regex));
+    assert!(matches!(
+        value,
+        Some(Expr::RegexLit { pattern, flags })
+            if pattern == "^[a-z0-9-]+$" && flags == "i"
+    ));
 }
 
 #[test]

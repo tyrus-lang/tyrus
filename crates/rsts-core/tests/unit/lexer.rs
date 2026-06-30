@@ -14,6 +14,31 @@ fn accepts_single_and_double_quoted_strings() {
 }
 
 #[test]
+fn tokenizes_regular_expression_literals() {
+    let tokens = crate::lexer::lex(r"/^[a-z0-9-]+$/i").unwrap();
+    assert_eq!(
+        tokens,
+        vec![Token::RegexLit(crate::lexer::RegexLiteral {
+            pattern: "^[a-z0-9-]+$".to_string(),
+            flags: "i".to_string(),
+        })]
+    );
+}
+
+#[test]
+fn keeps_spaced_slash_as_division_operator() {
+    let tokens = crate::lexer::lex("a / b").unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Token::Ident("a".to_string()),
+            Token::Slash,
+            Token::Ident("b".to_string()),
+        ]
+    );
+}
+
+#[test]
 fn tokenizes_logical_assignment_operators() {
     let tokens = Token::lexer("&&= ||= ??=")
         .collect::<Result<Vec<_>, _>>()

@@ -366,6 +366,7 @@ impl Printer {
             Type::F64 => self.push("f64"),
             Type::F128 => self.push("f128"),
             Type::Bool => self.push("boolean"),
+            Type::Regex => self.push("RegExp"),
             Type::Str => self.push("string"),
             Type::Void => self.push("void"),
             Type::Named(name) | Type::Generic(name) => self.push(name),
@@ -1035,6 +1036,12 @@ impl Printer {
     fn print_expr(&mut self, expr: &Expr) {
         match expr {
             Expr::StrLit(s) => self.print_str_lit(s),
+            Expr::RegexLit { pattern, flags } => {
+                self.push("/");
+                self.push(&pattern.replace('/', "\\/"));
+                self.push("/");
+                self.push(flags);
+            }
             Expr::TemplateLit(parts) => self.print_template_lit(parts),
             Expr::IntLit(n) => self.push(&n.to_string()),
             Expr::FloatLit(n) => {
@@ -1670,6 +1677,7 @@ fn needs_parens_right(expr: &Expr, parent_prec: u8, right_assoc: bool) -> bool {
 fn expr_inline_len(expr: &Expr) -> usize {
     match expr {
         Expr::StrLit(s) => s.len() + 2,
+        Expr::RegexLit { pattern, flags } => pattern.len() + flags.len() + 2,
         Expr::TemplateLit(parts) => {
             let inner: usize = parts
                 .iter()
@@ -1802,6 +1810,7 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::F64 => 3,
         Type::F128 => 4,
         Type::Bool => 7,
+        Type::Regex => 6,
         Type::Str => 6,
         Type::Void => 4,
         Type::Named(s) | Type::Generic(s) => s.len(),

@@ -191,6 +191,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn lit_underlying_type(&self, expr: &Box<Expr>) -> Type {
         match expr.as_ref() {
             Expr::StrLit(_) => Type::Str,
+            Expr::RegexLit { .. } => Type::Regex,
             Expr::IntLit(_) => Type::I32,
             Expr::FloatLit(_) => Type::F64,
             Expr::BoolLit(_) => Type::Bool,
@@ -348,6 +349,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn type_string_for_variant(variant: &Type) -> &'static str {
         match transparent_codegen_type(variant) {
             Type::Str => "string",
+            Type::Regex => "object",
             Type::Bool => "boolean",
             Type::I32 => "i32",
             Type::I64 => "i64",
@@ -523,7 +525,7 @@ impl<'ctx> Codegen<'ctx> {
                     false,
                 )
                 .into(),
-            Type::Str | Type::Optional(_) | Type::Generic(_) => self
+            Type::Str | Type::Regex | Type::Optional(_) | Type::Generic(_) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
@@ -584,7 +586,12 @@ impl<'ctx> Codegen<'ctx> {
         match transparent_codegen_type(&self.resolve_type(ty)) {
             Type::Bool => (1, 1),
             Type::I32 | Type::U32 | Type::F32 => (4, 4),
-            Type::I64 | Type::U64 | Type::Str | Type::Optional(_) | Type::Generic(_) => (8, 8),
+            Type::I64
+            | Type::U64
+            | Type::Str
+            | Type::Regex
+            | Type::Optional(_)
+            | Type::Generic(_) => (8, 8),
             Type::I128 | Type::U128 | Type::F128 => (16, 16),
             Type::F64 => (8, 8),
             Type::Array(_) | Type::Function { .. } | Type::GenericFunction { .. } => (24, 8),

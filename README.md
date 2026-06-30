@@ -1204,7 +1204,7 @@ interface StringRules {
     @includes("@")
     account: string;
 
-    @regex("^[a-z0-9-]+$")
+    @regex(/^[a-z0-9-]+$/)
     path: string;
 }
 ```
@@ -1222,11 +1222,14 @@ interface StringRules {
 | `@startsWith(string)` | string | `value must start with <string>` |
 | `@endsWith(string)` | string | `value must end with <string>` |
 | `@includes(string)` | string | `value must include <string>` |
-| `@regex(string, string?)` | string | `value must match <pattern>` |
+| `@regex(RegExp, string?)` | string | `value must match <pattern>` |
 
-`@regex(pattern)` uses native validation with predictable performance.
-Common JavaScript-style regular expression constructs are supported, including
-anchors, character classes, groups, alternation, and quantifiers. Look-ahead,
+`@regex(/pattern/flags)` uses the native Rust `regex` crate with predictable
+performance. Regex literals are part of the rsts language and use
+TypeScript-style `/pattern/flags` syntax; their type is `RegExp`. Supported
+flags are `i`, `m`, `s`, and `x`; unsupported JavaScript flags are rejected by the compiler. Common
+JavaScript-style regular expression constructs are supported, including anchors,
+character classes, groups, alternation, and quantifiers. Look-ahead,
 look-behind, and backreferences are intentionally not supported.
 
 #### String format validators
