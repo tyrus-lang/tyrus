@@ -101,23 +101,23 @@ fn validates_validator_decorators() {
     );
     assert_error(
         "interface UserInput { @doesNotExist() name: string; }",
-        "unknown-validator",
+        "validator-decorations-unknown",
     );
     assert_error(
         "interface UserInput { @min(3) name: string; }",
-        "invalid-validator-target",
+        "validator-decorations-invalid-target",
     );
     assert_error(
         "interface UserInput { @minLength(\"3\") name: string; }",
-        "invalid-validator-argument",
+        "validator-decorations-invalid-argument",
     );
     assert_error(
         "interface UserInput { @regex(\"(?=admin).*\") name: string; }",
-        "invalid-validator-argument",
+        "validator-decorations-invalid-argument",
     );
     assert_error(
         "interface UserInput { @body name: string; }",
-        "invalid-validator-target",
+        "validator-decorations-invalid-target",
     );
 }
 
@@ -130,7 +130,7 @@ fn validates_decorated_call_arguments_when_literal() {
         };
         console.log(divideWithMessage(12, 0));
         "#,
-        "validator-failed",
+        "validator-decorations-failed",
     );
     assert_eq!(
         diagnostics(
@@ -156,7 +156,7 @@ fn validates_optional_validator() {
     // It is rejected on a non-nullable target, like `@notNull`.
     assert_error(
         "interface Bad { @optional() name: string; }",
-        "invalid-validator-target",
+        "validator-decorations-invalid-target",
     );
 }
 
@@ -165,7 +165,7 @@ fn validates_port_validator() {
     // A port literal outside 1..=65535 fails statically.
     assert_error(
         "interface Env { @port() PORT: i32; } const e: Env = { PORT: 70000 };",
-        "validator-failed",
+        "validator-decorations-failed",
     );
     // A valid port literal passes.
     assert_eq!(
@@ -175,7 +175,26 @@ fn validates_port_validator() {
     // `@port` requires a numeric target.
     assert_error(
         "interface Env { @port() PORT: string; }",
-        "invalid-validator-target",
+        "validator-decorations-invalid-target",
+    );
+}
+
+#[test]
+fn flags_repeated_bound_validators_as_redundant() {
+    // Two `@min` on the same field: the looser one is redundant.
+    assert_warning(
+        "interface F { @min(1) @min(5) pageSize: i32; }",
+        "validator-decorations-redundant",
+    );
+    // Same for an upper bound on string length.
+    assert_warning(
+        "interface F { @maxLength(80) @maxLength(120) name: string; }",
+        "validator-decorations-redundant",
+    );
+    // A single bound is fine.
+    assert_eq!(
+        diagnostics("interface F { @min(5) pageSize: i32; }"),
+        Vec::<CheckDiagnostic>::new()
     );
 }
 
@@ -183,19 +202,19 @@ fn validates_port_validator() {
 fn validates_validator_redundancy_and_contradictions() {
     assert_warning(
         "interface UserInput { @email() @email(\"invalid e-mail\") email: string; }",
-        "redundant-validator",
+        "validator-decorations-redundant",
     );
     assert_error(
         "interface UserInput { @min(10) @max(5) limit: i32; }",
-        "contradictory-validator",
+        "validator-decorations-contradictory",
     );
     assert_error(
         "interface UserInput { @minLength(10) @maxLength(5) name: string; }",
-        "contradictory-validator",
+        "validator-decorations-contradictory",
     );
     assert_error(
         "interface UserInput { @equal(1) @notEqual(1) value: i32; }",
-        "contradictory-validator",
+        "validator-decorations-contradictory",
     );
 }
 
@@ -235,11 +254,13 @@ fn validates_decorated_object_literal_values_when_literal() {
     assert!(
         default_message_diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "validator-failed"
-                && diagnostic.message.contains("@min(5)")
-                && diagnostic
-                    .message
-                    .contains("value must be greater than or equal to 5")),
+            .any(
+                |diagnostic| diagnostic.code == "validator-decorations-failed"
+                    && diagnostic.message.contains("@min(5)")
+                    && diagnostic
+                        .message
+                        .contains("value must be greater than or equal to 5")
+            ),
         "expected validator label in default message, got {default_message_diagnostics:#?}"
     );
     let diagnostics = diagnostics(
@@ -255,11 +276,11 @@ fn validates_decorated_object_literal_values_when_literal() {
         "#,
     );
     assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == "validator-failed"
+        diagnostics.iter().any(
+            |diagnostic| diagnostic.code == "validator-decorations-failed"
                 && diagnostic.message.contains("@min(5")
-                && diagnostic.message.contains("limit must be at least 5")),
+                && diagnostic.message.contains("limit must be at least 5")
+        ),
         "expected custom validator message, got {diagnostics:#?}"
     );
 }
@@ -302,7 +323,7 @@ fn validates_decorated_inline_object_literal_values() {
             query: "",
         };
         "#,
-        "validator-failed",
+        "validator-decorations-failed",
     );
 }
 
@@ -320,7 +341,7 @@ fn validates_decorated_object_literal_arguments_when_literal() {
             tags: ["a", "b", "c"],
         });
         "#,
-        "validator-failed",
+        "validator-decorations-failed",
     );
 }
 

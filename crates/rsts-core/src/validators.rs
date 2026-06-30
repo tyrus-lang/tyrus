@@ -484,7 +484,7 @@ pub fn validate_decorator(
 ) -> Vec<ValidatorDiagnostic> {
     let Some(spec) = find_spec(&decorator.name) else {
         return vec![ValidatorDiagnostic {
-            code: "unknown-validator",
+            code: "validator-decorations-unknown",
             severity: ValidatorDiagnosticSeverity::Error,
             message: format!("unknown validator `@{}`", decorator.name),
             subject: Some(format!("@{}", decorator.name)),
@@ -497,7 +497,7 @@ pub fn validate_decorator(
     let mut diagnostics = Vec::new();
     if !target_matches(spec.target, target_type, target_kind) {
         diagnostics.push(ValidatorDiagnostic {
-            code: "invalid-validator-target",
+            code: "validator-decorations-invalid-target",
             severity: ValidatorDiagnosticSeverity::Error,
             message: format!(
                 "`@{}` cannot be used with `{}`",
@@ -509,7 +509,7 @@ pub fn validate_decorator(
     }
     if let Some(message) = validate_args(spec, &decorator.args) {
         diagnostics.push(ValidatorDiagnostic {
-            code: "invalid-validator-argument",
+            code: "validator-decorations-invalid-argument",
             severity: ValidatorDiagnosticSeverity::Error,
             message,
             subject: Some(format!("@{}", decorator.name)),
@@ -517,7 +517,7 @@ pub fn validate_decorator(
         });
     } else if let Some(message) = validate_regex_pattern(decorator) {
         diagnostics.push(ValidatorDiagnostic {
-            code: "invalid-validator-argument",
+            code: "validator-decorations-invalid-argument",
             severity: ValidatorDiagnosticSeverity::Error,
             message,
             subject: Some(format!("@{}", decorator.name)),
@@ -539,6 +539,11 @@ pub fn validate_decorator_set(decorators: &[ValidatorDecorator]) -> Vec<Validato
         if validate_args(spec, &decorator.args).is_some() {
             continue;
         }
+        // Inequality bounds (min/max/…) are handled by `validate_repeated_bounds`,
+        // which also catches repeats with different limits (e.g. `@min(1) @min(5)`).
+        if is_bound_validator(&decorator.name) {
+            continue;
+        }
         if decorators[..index].iter().any(|previous| {
             same_validator_key(previous, decorator)
                 && find_spec(&previous.name).is_some_and(|previous_spec| {
@@ -546,18 +551,26 @@ pub fn validate_decorator_set(decorators: &[ValidatorDecorator]) -> Vec<Validato
                 })
         }) {
             diagnostics.push(ValidatorDiagnostic {
-                code: "redundant-validator",
+                code: "validator-decorations-redundant",
                 severity: ValidatorDiagnosticSeverity::Warning,
                 message: format!(
                     "`@{}` is redundant because the same validator is already applied",
                     decorator.name
                 ),
-                subject: Some(format!("@{}#{}", decorator.name, index + 1)),
+                subject: Some(format!(
+                    "@{}#{}",
+                    decorator.name,
+                    decorators[..=index]
+                        .iter()
+                        .filter(|other| other.name == decorator.name)
+                        .count()
+                )),
                 help: Some("remove the repeated validator from this target".to_string()),
             });
         }
     }
 
+    diagnostics.extend(validate_repeated_bounds(decorators));
     diagnostics.extend(validate_numeric_bounds(decorators));
     diagnostics.extend(validate_length_bounds(
         decorators,
@@ -822,6 +835,71 @@ fn primary_args<'a>(spec: &ValidatorSpec, args: &'a [Expr]) -> &'a [Expr] {
     &args[..end]
 }
 
+/// Single-value inequality bounds: repeating one of these is always redundant
+/// because only the strictest limit takes effect.
+fn is_bound_validator(name: &str) -> bool {
+    matches!(
+        name,
+        "min" | "max" | "minLength" | "maxLength" | "minItems" | "maxItems"
+    )
+}
+
+/// Flag a repeated inequality bound (`@min(1) @min(5)`, `@maxLength(80) @maxLength(120)`):
+/// only the strictest limit applies, so the looser repeats are redundant.
+fn validate_repeated_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorDiagnostic> {
+    const LOWER: &[&str] = &["min", "minLength", "minItems"];
+    const UPPER: &[&str] = &["max", "maxLength", "maxItems"];
+    let mut diagnostics = Vec::new();
+    for name in LOWER.iter().chain(UPPER.iter()) {
+        let is_upper = UPPER.contains(name);
+        // Track the per-name occurrence (matching how the analyzer counts the
+        // `@name` tokens) and collect the valid numeric limits.
+        let mut occurrence = 0;
+        let mut entries: Vec<(usize, f64)> = Vec::new();
+        for decorator in decorators.iter().filter(|d| d.name == *name) {
+            occurrence += 1;
+            let valid =
+                find_spec(name).is_some_and(|spec| validate_args(spec, &decorator.args).is_none());
+            if valid {
+                if let Some(value) = numeric_arg_value(&decorator.args, 0) {
+                    entries.push((occurrence, value));
+                }
+            }
+        }
+        if entries.len() < 2 {
+            continue;
+        }
+        // The binding limit is the strictest value; ties keep the first.
+        let binding = entries.iter().copied().reduce(|best, current| {
+            let stricter = if is_upper {
+                current.1 < best.1
+            } else {
+                current.1 > best.1
+            };
+            if stricter {
+                current
+            } else {
+                best
+            }
+        });
+        let Some((binding_occurrence, _)) = binding else {
+            continue;
+        };
+        for (occurrence, _) in entries.iter().filter(|(o, _)| *o != binding_occurrence) {
+            diagnostics.push(ValidatorDiagnostic {
+                code: "validator-decorations-redundant",
+                severity: ValidatorDiagnosticSeverity::Warning,
+                message: format!(
+                    "`@{name}` is redundant because another `@{name}` already applies a stricter bound"
+                ),
+                subject: Some(format!("@{name}#{occurrence}")),
+                help: Some("keep only the strictest bound".to_string()),
+            });
+        }
+    }
+    diagnostics
+}
+
 fn validate_numeric_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorDiagnostic> {
     let mut diagnostics = Vec::new();
     let min = numeric_arg(decorators, "min", 0)
@@ -963,7 +1041,7 @@ fn validate_equal_not_equal(decorators: &[ValidatorDecorator]) -> Vec<ValidatorD
 
 fn contradiction(subject: &'static str, message: String) -> ValidatorDiagnostic {
     ValidatorDiagnostic {
-        code: "contradictory-validator",
+        code: "validator-decorations-contradictory",
         severity: ValidatorDiagnosticSeverity::Error,
         message,
         subject: Some(format!("@{subject}")),

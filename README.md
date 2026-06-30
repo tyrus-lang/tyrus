@@ -1000,7 +1000,7 @@ Validation runs in two places:
 - **Compile time:** when the compiler can see a literal value, such as a typed
   object literal or a literal argument passed to a decorated function parameter,
   it validates the value during semantic analysis and emits
-  `error[validator-failed]`.
+  `error[validator-decorations-failed]`.
 - **Runtime:** when the value is dynamic, codegen emits checks for decorated
   parameters, object literals, and object updates. A failed runtime validation
   prints a validation error and stops the process.
@@ -1048,9 +1048,9 @@ Default messages are stable and are used by diagnostics, hover, and runtime
 validation output unless a custom message is provided.
 
 Invalid decorators produce stable diagnostics such as
-`unknown-validator`, `invalid-validator-target`, and
-`invalid-validator-argument`. Repeated or incompatible validators on the same
-target produce `redundant-validator` warnings and `contradictory-validator`
+`validator-decorations-unknown`, `validator-decorations-invalid-target`, and
+`validator-decorations-invalid-argument`. Repeated or incompatible validators on the same
+target produce `validator-decorations-redundant` warnings and `validator-decorations-contradictory`
 errors.
 
 Compile-time validation example:
@@ -1062,7 +1062,7 @@ interface ProductFilter {
 }
 
 const filter: ProductFilter = {
-    limit: 3, // error[validator-failed]: `@min(5)` failed for `limit`: value must be greater than or equal to 5
+    limit: 3, // error[validator-decorations-failed]: `@min(5)` failed for `limit`: value must be greater than or equal to 5
 };
 ```
 

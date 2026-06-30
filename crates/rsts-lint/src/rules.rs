@@ -29,7 +29,7 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
         "no-unnecessary-allocation" => no_unnecessary_allocation(ctx),
         "no-uninitialized-variable" => no_uninitialized_variable(ctx),
         "no-string-concat-in-loop" => no_string_concat_in_loop(ctx),
-        "validator-failed" => validator_failed(ctx),
+        "validator-decorations-failed" => validator_failed(ctx),
         _ => Vec::new(),
     }
 }
@@ -191,7 +191,7 @@ fn validator_failed(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     ctx.analysis
         .diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == "validator-failed")
+        .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
         .map(|diagnostic| RuleDiagnostic {
             range: diagnostic.range.clone(),
             message: diagnostic.message.clone(),

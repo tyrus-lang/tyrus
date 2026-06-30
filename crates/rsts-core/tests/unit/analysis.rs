@@ -16,6 +16,26 @@ fn reports_unused_import_and_unknown_function() {
 }
 
 #[test]
+fn validator_diagnostic_anchors_to_the_offending_field() {
+    // The same validator appears on two fields; the error on the second field
+    // must mark the second `@email`, not the first occurrence in the file.
+    let source = "interface A {\n    @email()\n    a: string;\n}\n\n\
+                  interface B {\n    @email()\n    code: i32;\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "validator-decorations-invalid-target")
+        .expect("expected an invalid-target diagnostic");
+    let second_email = source.rfind("@email").unwrap();
+    assert_eq!(
+        diagnostic.range.start, second_email,
+        "diagnostic should anchor to the second `@email`, got {:?}",
+        diagnostic.range
+    );
+}
+
+#[test]
 fn exposes_types_for_hover() {
     let source = "const greet = (name: &string): void => { console.log(name); };";
     let analysis = analyze(source);
@@ -684,7 +704,7 @@ fn validator_diagnostics_point_at_decorator() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "invalid-validator-target")
+        .find(|diagnostic| diagnostic.code == "validator-decorations-invalid-target")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     assert_eq!(&source[diagnostic.range.clone()], "@min");
 }
@@ -696,7 +716,7 @@ fn repeated_validator_warning_points_at_repeated_decorator() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "redundant-validator")
+        .find(|diagnostic| diagnostic.code == "validator-decorations-redundant")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.rfind("@email").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "@email".len());
@@ -718,7 +738,7 @@ fn validator_failed_diagnostic_points_at_object_literal_field() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "validator-failed")
+        .find(|diagnostic| diagnostic.code == "validator-decorations-failed")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.rfind("pageSize").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "pageSize".len());

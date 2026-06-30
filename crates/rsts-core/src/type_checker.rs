@@ -1,6 +1,6 @@
 use crate::ast::{
     resolve_enum, BinOp, Expr, Field, Item, MatchPattern, Param, ParamPattern, Program,
-    ResolvedEnum, Stmt, TemplatePart, Type,
+    ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
 };
 use crate::validators::{
     validate_decorator, validate_decorator_set, validate_literal_value, validator_display,
@@ -3586,7 +3586,7 @@ impl TypeChecker {
                 if let Some(message) = validate_literal_value(decorator, value) {
                     let validator = validator_display(decorator);
                     self.diagnostics.push(CheckDiagnostic {
-                        code: "validator-failed",
+                        code: "validator-decorations-failed",
                         severity: CheckSeverity::Error,
                         message: format!("`{validator}` failed for `{}`: {message}", field.name),
                         subject: Some(field.name.clone()),
@@ -3616,7 +3616,7 @@ impl TypeChecker {
                 if let Some(message) = validate_literal_value(decorator, arg) {
                     let validator = validator_display(decorator);
                     self.diagnostics.push(CheckDiagnostic {
-                        code: "validator-failed",
+                        code: "validator-decorations-failed",
                         severity: CheckSeverity::Error,
                         message: format!("`{validator}` failed for `{param_name}`: {message}"),
                         subject: Some(format!("call-arg:{callee}:{index}")),
@@ -3644,31 +3644,60 @@ impl TypeChecker {
 
     fn validate_field_decorators(&mut self, fields: &[Field]) {
         for field in fields {
-            for decorator in &field.decorators {
-                for diagnostic in
-                    validate_decorator(decorator, &field.ty, ValidatorTargetKind::Field)
-                {
-                    self.push_validator_diagnostic(diagnostic);
-                }
-            }
-            for diagnostic in validate_decorator_set(&field.decorators) {
-                self.push_validator_diagnostic(diagnostic);
-            }
+            self.validate_decorators_for_target(
+                &field.name,
+                &field.decorators,
+                &field.ty,
+                ValidatorTargetKind::Field,
+            );
         }
     }
 
     fn validate_param_decorators(&mut self, params: &[Param]) {
         for param in params {
-            for decorator in &param.decorators {
-                for diagnostic in
-                    validate_decorator(decorator, &param.ty, ValidatorTargetKind::Parameter)
-                {
-                    self.push_validator_diagnostic(diagnostic);
-                }
-            }
-            for diagnostic in validate_decorator_set(&param.decorators) {
+            let name = param
+                .pattern
+                .binding_names()
+                .first()
+                .copied()
+                .unwrap_or("parameter")
+                .to_string();
+            self.validate_decorators_for_target(
+                &name,
+                &param.decorators,
+                &param.ty,
+                ValidatorTargetKind::Parameter,
+            );
+        }
+    }
+
+    /// Validate every decorator on a single target, scoping each diagnostic's
+    /// `subject` to the target name (and the validator's occurrence within it) so
+    /// the analyzer can anchor the squiggle to the precise decorator rather than
+    /// the first one with the same name elsewhere in the file.
+    fn validate_decorators_for_target(
+        &mut self,
+        target: &str,
+        decorators: &[ValidatorDecorator],
+        ty: &Type,
+        kind: ValidatorTargetKind,
+    ) {
+        for (index, decorator) in decorators.iter().enumerate() {
+            let occurrence = decorators[..=index]
+                .iter()
+                .filter(|other| other.name == decorator.name)
+                .count();
+            for mut diagnostic in validate_decorator(decorator, ty, kind) {
+                diagnostic.subject =
+                    Some(format!("{target}\u{1f}@{}#{occurrence}", decorator.name));
                 self.push_validator_diagnostic(diagnostic);
             }
+        }
+        for mut diagnostic in validate_decorator_set(decorators) {
+            if let Some(subject) = diagnostic.subject.take() {
+                diagnostic.subject = Some(format!("{target}\u{1f}{subject}"));
+            }
+            self.push_validator_diagnostic(diagnostic);
         }
     }
 

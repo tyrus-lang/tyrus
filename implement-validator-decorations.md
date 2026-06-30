@@ -172,23 +172,23 @@ ArgumentList       ::= Expression ("," Expression)*
 ### Type Checker e Regras Semânticas
 
 - [X] Validar a compatibilidade do decorator com o tipo estático do alvo.
-- [X] Emitir `error[invalid-validator-target]` quando um validator for aplicado
+- [X] Emitir `error[validator-decorations-invalid-target]` quando um validator for aplicado
       a um tipo incompatível, por exemplo `@min` em `string`.
 - [X] Validar tipos e quantidade de argumentos de cada validator.
-- [X] Emitir `error[invalid-validator-argument]` para argumentos inválidos.
-- [X] Emitir `error[unknown-validator]` para validators inexistentes.
+- [X] Emitir `error[validator-decorations-invalid-argument]` para argumentos inválidos.
+- [X] Emitir `error[validator-decorations-unknown]` para validators inexistentes.
 - [ ] Normalizar a lista de decorators para que a ordem não altere o resultado.
 - [X] Detectar contradições, como `@min(10)` combinado com `@max(5)`.
-- [X] Emitir `error[contradictory-validator]` para regras incompatíveis.
+- [X] Emitir `error[validator-decorations-contradictory]` para regras incompatíveis.
 - [X] Validar em tempo de compilação valores literais de object literals
       checados contra tipos decorados.
 - [X] Validar em tempo de compilação argumentos literais passados para
       parâmetros decorados.
-- [X] Emitir `error[validator-failed]` quando um literal violar um validator
+- [X] Emitir `error[validator-decorations-failed]` quando um literal violar um validator
       avaliável estaticamente.
 - [ ] Fazer o `rsts-lint` emitir warnings para validators redundantes, como
       `@min(1)` combinado com `@min(0)`.
-- [X] Emitir `warning[redundant-validator]` para regras redundantes.
+- [X] Emitir `warning[validator-decorations-redundant]` para regras redundantes.
 - [ ] Converter validators em fatos semânticos para narrowing quando a relação
       for objetiva.
 

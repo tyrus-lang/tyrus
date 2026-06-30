@@ -27,7 +27,7 @@ const rules = {
   "prefer-const": { default: "warn" },
   "prefer-nullish-coalescing": { default: "info" },
   "use-caught-error": { default: "warn" },
-  "validator-failed": { default: "error" },
+  "validator-decorations-failed": { default: "error" },
 };
 
 const schema = JSON.parse(readFileSync("schemas/rsts-lint.schema.json", "utf8"));

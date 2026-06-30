@@ -6,7 +6,7 @@ use rsts_core::doc_comments::DocComment;
 #[test]
 fn validator_failed_is_not_duplicated_between_analysis_and_lint() {
     // A literal argument violating a parameter validator is reported by the
-    // compiler analysis AND re-surfaced by the `validator-failed` lint rule. The
+    // compiler analysis AND re-surfaced by the `validator-decorations-failed` lint rule. The
     // editor must show it once: the analysis copy is dropped (lint-owned) and
     // only the lint copy is published.
     let source = "const divide = (a: i32, @notEqual(0) b: i32): i32 => a / b;\n\
@@ -20,19 +20,19 @@ fn validator_failed_is_not_duplicated_between_analysis_and_lint() {
             .count()
     };
     // The analysis produces it once...
-    assert_eq!(count("validator-failed"), 1);
+    assert_eq!(count("validator-decorations-failed"), 1);
     // ...but it is filtered from the editor's analysis set (lint owns it)...
     let from_analysis = analysis
         .diagnostics
         .iter()
         .filter(|diagnostic| !is_lint_owned_analysis_diagnostic(diagnostic))
-        .filter(|diagnostic| diagnostic.code == "validator-failed")
+        .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
         .count();
     assert_eq!(from_analysis, 0);
     // ...and lint reports it exactly once, so the editor shows a single copy.
     let from_lint = rsts_lint::lint_source(source, &rsts_lint::LintConfig::default())
         .iter()
-        .filter(|diagnostic| diagnostic.code == "validator-failed")
+        .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
         .count();
     assert_eq!(from_lint, 1);
 }

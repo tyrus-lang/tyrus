@@ -428,11 +428,11 @@ pub fn analyze_with_imports(
         let mut help = Vec::new();
         if matches!(
             diagnostic.code,
-            "unknown-validator"
-                | "invalid-validator-target"
-                | "invalid-validator-argument"
-                | "contradictory-validator"
-                | "redundant-validator"
+            "validator-decorations-unknown"
+                | "validator-decorations-invalid-target"
+                | "validator-decorations-invalid-argument"
+                | "validator-decorations-contradictory"
+                | "validator-decorations-redundant"
         ) {
             if let Some(precise) = locate_validator(
                 diagnostic.subject.as_deref(),
@@ -442,7 +442,7 @@ pub fn analyze_with_imports(
                 range = precise;
             }
         }
-        if diagnostic.code == "validator-failed" {
+        if diagnostic.code == "validator-decorations-failed" {
             if let Some(precise) = locate_call_argument(
                 diagnostic.subject.as_deref(),
                 &tokens,
@@ -1680,11 +1680,63 @@ fn locate_validator(
     tokens: &[SpannedToken],
     used: &mut Vec<Range<usize>>,
 ) -> Option<Range<usize>> {
-    let raw_name = subject?.strip_prefix('@')?;
+    // Subjects are scoped to their target as `field\u{1f}@name#occurrence`, so a
+    // validator is anchored inside that field's own decorator block rather than
+    // the first `@name` anywhere in the file. The `field\u{1f}` prefix is
+    // optional for backward compatibility (then the search is global).
+    let subject = subject?;
+    let (target, validator) = match subject.split_once('\u{1f}') {
+        Some((target, validator)) => (Some(target), validator),
+        None => (None, subject),
+    };
+    let raw_name = validator.strip_prefix('@')?;
     let (name, occurrence) = raw_name
         .split_once('#')
         .map(|(name, occurrence)| (name, occurrence.parse::<usize>().ok()))
         .unwrap_or((raw_name, None));
+
+    let Some(target) = target else {
+        return find_validator_in_block(name, occurrence, tokens, used);
+    };
+
+    // Each field-ident candidate (`name :`) owns the decorator block that
+    // immediately precedes it, bounded by the previous structural token.
+    for (field_index, token) in tokens.iter().enumerate() {
+        if !matches!(&token.token, Token::Ident(value) if value == target) {
+            continue;
+        }
+        if !matches!(
+            tokens.get(field_index + 1).map(|token| &token.token),
+            Some(Token::Colon)
+        ) {
+            continue;
+        }
+        let block_start = tokens[..field_index]
+            .iter()
+            .rposition(|token| {
+                matches!(
+                    token.token,
+                    Token::Semicolon | Token::LBrace | Token::RBrace | Token::Comma
+                )
+            })
+            .map_or(0, |position| position + 1);
+        if let Some(range) =
+            find_validator_in_block(name, occurrence, &tokens[block_start..field_index], used)
+        {
+            return Some(range);
+        }
+    }
+    None
+}
+
+/// Find the `occurrence`-th `@name` decorator within a slice of tokens, skipping
+/// ranges already consumed by another diagnostic.
+fn find_validator_in_block(
+    name: &str,
+    occurrence: Option<usize>,
+    tokens: &[SpannedToken],
+    used: &mut Vec<Range<usize>>,
+) -> Option<Range<usize>> {
     let mut seen = 0;
     for (index, token) in tokens.iter().enumerate() {
         if !matches!(token.token, Token::AtSign) {

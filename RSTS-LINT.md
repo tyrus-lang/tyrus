@@ -91,7 +91,7 @@ Example:
 - [`prefer-const`](#prefer-const)
 - [`prefer-nullish-coalescing`](#prefer-nullish-coalescing)
 - [`use-caught-error`](#use-caught-error)
-- [`validator-failed`](#validator-failed)
+- [`validator-decorations-failed`](#validator-decorations-failed)
 
 ---
 
@@ -637,7 +637,7 @@ try {
 }
 ```
 
-## `validator-failed`
+## `validator-decorations-failed`
 
 Surfaces compile-time Validator Decoration failures for literal values.
 

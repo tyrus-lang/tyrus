@@ -135,7 +135,7 @@
       "default": "warn",
       "description": "Detects a caught error that is never used."
     },
-    "validator-failed": {
+    "validator-decorations-failed": {
       "$ref": "#/$defs/severity",
       "default": "error",
       "description": "Surfaces compile-time Validator Decoration failures for literal values."

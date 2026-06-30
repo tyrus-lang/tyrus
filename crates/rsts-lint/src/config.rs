@@ -279,7 +279,7 @@ pub static RULES: &[RuleMeta] = &[
         description: "Detects a caught error that is never used. Rename it to `_error` to mark it intentionally ignored.",
     },
     RuleMeta {
-        name: "validator-failed",
+        name: "validator-decorations-failed",
         default: Severity::Error,
         category: Category::Correctness,
         fixable: false,

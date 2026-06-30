@@ -241,7 +241,7 @@ const main = (): void => {
 };
 "#;
     let diagnostics = lint_source(source, &LintConfig::default());
-    let failures = codes(&diagnostics, "validator-failed");
+    let failures = codes(&diagnostics, "validator-decorations-failed");
     assert_eq!(failures.len(), 1);
     assert!(failures[0]
         .message
