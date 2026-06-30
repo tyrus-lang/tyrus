@@ -2537,6 +2537,12 @@ impl TypeChecker {
                 "substring" => (1, 2, Type::Str),
                 "trim" | "trimStart" | "trimEnd" => (0, 0, Type::Str),
                 "toLowerCase" | "toUpperCase" => (0, 0, Type::Str),
+                "match" => (
+                    1,
+                    1,
+                    Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),
+                ),
+                "search" => (1, 1, Type::I32),
                 "split" => (1, 1, Type::Array(Box::new(Type::Str))),
                 "matchAll" => (
                     1,
@@ -2625,8 +2631,25 @@ impl TypeChecker {
                     let actual = self.check_expr(arg);
                     let expected = match method {
                         "includes" | "startsWith" | "endsWith" => Some(Type::Str),
-                        "split" => Some(Type::Str),
-                        "replace" => Some(Type::Str),
+                        "match" | "search" => Some(Type::Regex),
+                        "split" => {
+                            if self.is_assignable(&Type::Regex, &actual) {
+                                None
+                            } else {
+                                Some(Type::Str)
+                            }
+                        }
+                        "replace" => {
+                            if index == 0 {
+                                if self.is_assignable(&Type::Regex, &actual) {
+                                    None
+                                } else {
+                                    Some(Type::Str)
+                                }
+                            } else {
+                                Some(Type::Str)
+                            }
+                        }
                         "matchAll" => Some(Type::Regex),
                         "concat" => Some(Type::Str),
                         "padStart" | "padEnd" => {

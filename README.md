@@ -1454,6 +1454,64 @@ console.log(Role.Admin); // prints: admin
 const name: string = Role.Admin as string; // explicit cast to use as a string
 ```
 
+### RegExp
+
+RegExp literals use TypeScript-style `/pattern/flags` syntax. The supported flags
+are `i` (case-insensitive), `m` (multi-line), `s` (dot-all), and `x`
+(extended/free-spacing). The `g` flag is intentionally not supported — global
+matching is done explicitly via `execAll()` / `matchAll()`:
+
+```typescript
+const regex: RegExp = /hello world/i;
+const literal: RegExp = /^[a-z0-9-]+$/;
+```
+
+#### Properties
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `source` | `string` | The pattern text |
+| `flags` | `string` | The active flags string |
+| `ignoreCase` | `boolean` | `i` flag is set |
+| `multiline` | `boolean` | `m` flag is set |
+| `dotAll` | `boolean` | `s` flag is set |
+| `global` | `boolean` | Always `false` (g is not supported) |
+| `sticky` | `boolean` | Always `false` |
+| `unicode` | `boolean` | Always `false` |
+| `hasIndices` | `boolean` | Always `false` |
+| `lastIndex` | `i32` | Always `0` (immutable — no global state) |
+
+#### Methods — `RegExp`
+
+| Signature | Returns | Description |
+|-----------|---------|-------------|
+| `test(str: string)` | `boolean` | Whether the pattern matches anywhere in `str` |
+| `exec(str: string)` | `string[]?` | First match as `[fullMatch, ...captures]`, or `null` if none |
+| `execAll(str: string)` | `string[][]?` | All non-overlapping matches as an array of match arrays, or `null` if none |
+| `toString()` | `string` | String representation of the regex pattern |
+
+#### Methods — `String` with `RegExp`
+
+| Signature | Returns | Description |
+|-----------|---------|-------------|
+| `.match(re: RegExp)` | `string[]?` | First match (same as `re.exec(str)`) |
+| `.matchAll(re: RegExp)` | `string[][]?` | All non-overlapping matches (same as `re.execAll(str)`) |
+| `.search(re: RegExp)` | `i32` | Start position of the first match, or `-1` if none |
+| `.replace(re: RegExp, replacement: string)` | `string` | Replace first occurrence only (no `g` flag) |
+| `.split(re: RegExp)` | `string[]` | Split the string at every match |
+
+`replace` and `split` also accept a `string` as the first argument (falling back
+to the literal string runtime).
+
+#### Design notes
+
+- The `g` flag is intentionally omitted. Global matching is an explicit method
+  call (`execAll` / `matchAll`), avoiding implicit stateful `lastIndex` mutation.
+- Regex patterns are compiled at compile time where possible (literals) and at
+  runtime otherwise (variables).
+- Runtime helpers use the Rust `regex` crate. Look-around assertions and
+  backreferences are not supported.
+
 ### Arrays
 
 Arrays use TypeScript syntax with a native `{ data, length, capacity }` layout:

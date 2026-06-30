@@ -113,6 +113,17 @@ pub unsafe extern "C" fn rsts_string_ends_with(s: *const c_char, search: *const 
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn rsts_string_search_regex(s: *const c_char, pattern: *const c_char) -> i32 {
+    let (Ok(text), Ok(pattern)) = (text(s), text(pattern)) else {
+        return -1;
+    };
+    let Ok(regex) = regex::Regex::new(&pattern) else {
+        return -1;
+    };
+    regex.find(&text).map(|m| m.start() as i32).unwrap_or(-1)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn rsts_string_matches_regex(
     s: *const c_char,
     pattern: *const c_char,
@@ -248,6 +259,63 @@ pub unsafe extern "C" fn rsts_regex_exec_all(
         capacity: match_count as i64,
     };
     match_count as i64
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_regex_replace(
+    pattern: *const c_char,
+    input: *const c_char,
+    replacement: *const c_char,
+) -> *mut c_char {
+    let (Ok(pattern), Ok(input), Ok(replacement)) = (text(pattern), text(input), text(replacement))
+    else {
+        return std::ptr::null_mut();
+    };
+    let Ok(regex) = regex::Regex::new(&pattern) else {
+        return std::ptr::null_mut();
+    };
+    alloc_string(&regex.replace(&input, &replacement))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_regex_split(
+    pattern: *const c_char,
+    input: *const c_char,
+    out_array: *mut RstsArray,
+) {
+    let set_empty = |arr: *mut RstsArray| {
+        if !arr.is_null() {
+            unsafe {
+                (*arr).data = std::ptr::null_mut();
+                (*arr).length = 0;
+                (*arr).capacity = 0;
+            }
+        }
+    };
+    let (Ok(pattern), Ok(input)) = (text(pattern), text(input)) else {
+        return set_empty(out_array);
+    };
+    let Ok(regex) = regex::Regex::new(&pattern) else {
+        return set_empty(out_array);
+    };
+    let parts: Vec<&str> = regex.split(&input).collect();
+    let count = parts.len();
+    if count == 0 {
+        return set_empty(out_array);
+    }
+    let mut data: Vec<*const c_char> = Vec::with_capacity(count);
+    for part in parts {
+        data.push(alloc_string(part) as *const c_char);
+    }
+    let ptr = data.as_mut_ptr();
+    let len = data.len() as i64;
+    let cap = data.capacity() as i64;
+    std::mem::forget(data);
+    unsafe {
+        (*out_array).data = ptr as *mut u8;
+        (*out_array).length = len;
+        (*out_array).capacity = cap;
+    }
 }
 
 /// Parse a compiled regex pattern `(?imsx)pattern` into (source, flags).
@@ -815,6 +883,72 @@ mod tests {
         let result = unsafe { rsts_regex_exec_all(pattern.as_ptr(), input.as_ptr(), &mut out) };
         assert_eq!(result, 0);
         assert_eq!(out.length, 0);
+    }
+
+    #[test]
+    fn regex_replaces_first_match() {
+        let pattern = cstr(r"\d+");
+        let input = cstr("abc123def456");
+        let replacement = cstr("X");
+        let result =
+            unsafe { rsts_regex_replace(pattern.as_ptr(), input.as_ptr(), replacement.as_ptr()) };
+        let s = unsafe { CStr::from_ptr(result).to_str().unwrap() };
+        assert_eq!(s, "abcXdef456");
+        unsafe {
+            let _ = CString::from_raw(result);
+        };
+    }
+
+    #[test]
+    fn regex_replaces_no_match_returns_original() {
+        let pattern = cstr(r"\d+");
+        let input = cstr("abcdef");
+        let replacement = cstr("X");
+        let result =
+            unsafe { rsts_regex_replace(pattern.as_ptr(), input.as_ptr(), replacement.as_ptr()) };
+        let s = unsafe { CStr::from_ptr(result).to_str().unwrap() };
+        assert_eq!(s, "abcdef");
+        unsafe {
+            let _ = CString::from_raw(result);
+        };
+    }
+
+    #[test]
+    fn regex_search_returns_first_match_position() {
+        let pattern = cstr(r"\d+");
+        let input = cstr("abc123def");
+        let result = unsafe { rsts_string_search_regex(input.as_ptr(), pattern.as_ptr()) };
+        assert_eq!(result, 3);
+    }
+
+    #[test]
+    fn regex_search_no_match_returns_negative_one() {
+        let pattern = cstr(r"\d+");
+        let input = cstr("abcdef");
+        let result = unsafe { rsts_string_search_regex(input.as_ptr(), pattern.as_ptr()) };
+        assert_eq!(result, -1);
+    }
+
+    #[test]
+    fn regex_splits_by_pattern() {
+        let pattern = cstr(r"\s+");
+        let input = cstr("hello   world  foo");
+        let mut out = RstsArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        unsafe { rsts_regex_split(pattern.as_ptr(), input.as_ptr(), &mut out) };
+        assert_eq!(out.length, 3);
+        unsafe {
+            let ptrs = out.data as *const *const c_char;
+            let s0 = CStr::from_ptr(*ptrs).to_str().unwrap();
+            assert_eq!(s0, "hello");
+            let s1 = CStr::from_ptr(*ptrs.add(1)).to_str().unwrap();
+            assert_eq!(s1, "world");
+            let s2 = CStr::from_ptr(*ptrs.add(2)).to_str().unwrap();
+            assert_eq!(s2, "foo");
+        }
     }
 
     #[test]

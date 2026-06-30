@@ -2406,6 +2406,8 @@ impl<'ctx> Codegen<'ctx> {
                         "charCodeAt" => Some(Type::I32),
                         "indexOf" | "lastIndexOf" => Some(Type::I64),
                         "includes" | "startsWith" | "endsWith" => Some(Type::Bool),
+                        "match" => Some(Type::Optional(Box::new(Type::Array(Box::new(Type::Str))))),
+                        "search" => Some(Type::I32),
                         "slice" | "substring" => Some(Type::Str),
                         "trim" | "trimStart" | "trimEnd" => Some(Type::Str),
                         "toLowerCase" | "toUpperCase" => Some(Type::Str),
