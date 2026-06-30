@@ -138,17 +138,31 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             "toString" => {
-                let Expr::RegexLit { pattern, flags } = object else {
-                    return Err(
-                        "error: RegExp.toString() requires a regex literal receiver".to_string()
-                    );
-                };
-                let text = format!("/{}/{}", pattern, flags);
-                let global = self
+                // Compile-time for direct regex literals.
+                if let Expr::RegexLit { pattern, flags } = object {
+                    let text = format!("/{}/{}", pattern, flags);
+                    let global = self
+                        .builder
+                        .build_global_string_ptr(&text, "regex.to_string")
+                        .unwrap();
+                    return Ok(global.as_pointer_value().into());
+                }
+                // Runtime for variables.
+                let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+                let fn_val = self.declare_libc_fn(
+                    "rsts_regex_to_string",
+                    &[ptr_type.into()],
+                    Some(ptr_type.into()),
+                );
+                let regex_ptr = self.emit_expr(object)?.into_pointer_value();
+                let result = self
                     .builder
-                    .build_global_string_ptr(&text, "regex.to_string")
+                    .build_call(fn_val, &[regex_ptr.into()], "regex_to_string")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
                     .unwrap();
-                Ok(global.as_pointer_value().into())
+                Ok(result)
             }
 
             _ => Err(format!("error: unknown RegExp method `{method}`")),

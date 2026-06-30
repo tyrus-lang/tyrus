@@ -215,6 +215,15 @@ pub unsafe extern "C" fn rsts_regex_get_flags(pattern: *const c_char) -> *mut c_
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn rsts_regex_to_string(pattern: *const c_char) -> *mut c_char {
+    let Ok(pattern) = text(pattern) else {
+        return alloc_string("/(?:)/");
+    };
+    let (source, flags) = parse_regex_compiled(&pattern);
+    alloc_string(&format!("/{source}/{flags}"))
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn rsts_regex_has_flag(pattern: *const c_char, flag_byte: i64) -> i64 {
     let Ok(pattern) = text(pattern) else {
         return 0;
