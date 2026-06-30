@@ -127,6 +127,67 @@ pub unsafe extern "C" fn rsts_string_matches_regex(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn rsts_regex_exec(
+    pattern: *const c_char,
+    input: *const c_char,
+    out: *mut RstsArray,
+) -> i64 {
+    let (Ok(pattern), Ok(input)) = (text(pattern), text(input)) else {
+        return 0;
+    };
+    let Ok(regex) = regex::Regex::new(&pattern) else {
+        return 0;
+    };
+    let Some(captures) = regex.captures(&input) else {
+        return 0;
+    };
+    let Some(out) = out.as_mut() else {
+        return 0;
+    };
+    let count = captures.len();
+    let element_size = std::mem::size_of::<*const c_char>();
+    let bytes = count.checked_mul(element_size).unwrap_or(0);
+    let data = if bytes > 0 {
+        let ptr = alloc_raw(bytes);
+        if ptr.is_null() {
+            return 0;
+        }
+        ptr
+    } else {
+        std::ptr::null_mut()
+    };
+    let strings: Vec<CString> = captures
+        .iter()
+        .map(|m| {
+            m.map_or(CString::new("").unwrap(), |m| {
+                CString::new(m.as_str()).unwrap()
+            })
+        })
+        .collect();
+    let ptrs: Vec<*const c_char> = strings.iter().map(|s| s.as_ptr()).collect();
+    if count > 0 {
+        std::ptr::copy_nonoverlapping(ptrs.as_ptr(), data.cast(), count);
+        std::mem::forget(strings);
+    }
+    *out = RstsArray {
+        data,
+        length: count as i64,
+        capacity: count as i64,
+    };
+    1
+}
+
+fn alloc_raw(size: usize) -> *mut u8 {
+    unsafe {
+        let ptr = std::alloc::alloc(std::alloc::Layout::from_size_align(size, 1).unwrap());
+        if ptr.is_null() {
+            std::alloc::handle_alloc_error(std::alloc::Layout::from_size_align(size, 1).unwrap());
+        }
+        ptr
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn rsts_string_len(s: *const c_char) -> i64 {
     let Ok(text) = text(s) else {
         return -1;

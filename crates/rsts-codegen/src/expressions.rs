@@ -2415,6 +2415,24 @@ impl<'ctx> Codegen<'ctx> {
                         }
                     });
                 }
+                if let Type::Regex = transparent_codegen_type(&object_type) {
+                    let result = match method.as_str() {
+                        "test" => Some(Type::Bool),
+                        "exec" => Some(Type::Optional(Box::new(Type::Array(Box::new(Type::Str))))),
+                        "toString" => Some(Type::Str),
+                        _ => None,
+                    };
+                    return result.map(|ty| {
+                        if optional {
+                            match ty {
+                                Type::Optional(_) => ty,
+                                other => Type::Optional(Box::new(other)),
+                            }
+                        } else {
+                            ty
+                        }
+                    });
+                }
                 let Type::Array(element) = object_type else {
                     return None;
                 };

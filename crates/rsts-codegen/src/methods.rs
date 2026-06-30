@@ -3,6 +3,158 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    pub(super) fn emit_regex_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        match method {
+            "test" => {
+                let input = self.emit_expr(&args[0])?.into_pointer_value();
+                let pattern = self.emit_expr(object)?.into_pointer_value();
+                let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+                let i64_type = self.context.i64_type();
+                let function = self.declare_libc_fn(
+                    "rsts_string_matches_regex",
+                    &[ptr_type.into(), ptr_type.into()],
+                    Some(i64_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(function, &[input.into(), pattern.into()], "regex.test")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                let is_true = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::NE,
+                        result,
+                        i64_type.const_int(0, false),
+                        "regex.test",
+                    )
+                    .unwrap();
+                Ok(is_true.into())
+            }
+
+            "exec" => {
+                let pattern = self.emit_expr(object)?.into_pointer_value();
+                let input = self.emit_expr(&args[0])?.into_pointer_value();
+                let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+                let i64_type = self.context.i64_type();
+
+                let array_type = self.llvm_type(&Type::Array(Box::new(Type::Str)));
+                let out_slot = self
+                    .builder
+                    .build_alloca(array_type, "regex.exec_out")
+                    .unwrap();
+
+                let function = self.declare_libc_fn(
+                    "rsts_regex_exec",
+                    &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+                    Some(i64_type.into()),
+                );
+                let matched = self
+                    .builder
+                    .build_call(
+                        function,
+                        &[pattern.into(), input.into(), out_slot.into()],
+                        "regex.exec",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+
+                // If matched != 0, heap-allocate array and store; else null.
+                let fn_val = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|b| b.get_parent())
+                    .ok_or("internal: regex.exec outside function")?;
+                let present = self
+                    .context
+                    .append_basic_block(fn_val, "regex.exec_present");
+                let absent = self.context.append_basic_block(fn_val, "regex.exec_absent");
+                let merge = self.context.append_basic_block(fn_val, "regex.exec_merge");
+
+                let is_zero = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        matched,
+                        i64_type.const_int(0, false),
+                        "regex.exec_matched",
+                    )
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(is_zero, absent, present)
+                    .unwrap();
+
+                self.builder.position_at_end(absent);
+                let null_ptr = ptr_type.const_null();
+                self.builder.build_unconditional_branch(merge).unwrap();
+                let absent_block = self.builder.get_insert_block().unwrap();
+
+                self.builder.position_at_end(present);
+                let array_val = self
+                    .builder
+                    .build_load(array_type, out_slot, "regex.exec_array")
+                    .unwrap();
+                let size = array_type
+                    .size_of()
+                    .ok_or("error: regex exec array has no native size")?;
+                let malloc = self.declare_libc_fn(
+                    "malloc",
+                    &[self.context.i64_type().into()],
+                    Some(ptr_type.into()),
+                );
+                let storage = self
+                    .builder
+                    .build_call(malloc, &[size.into()], "regex.exec_storage")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value();
+                self.builder.build_store(storage, array_val).unwrap();
+                self.builder.build_unconditional_branch(merge).unwrap();
+                let present_block = self.builder.get_insert_block().unwrap();
+
+                self.builder.position_at_end(merge);
+                let phi = self
+                    .builder
+                    .build_phi(ptr_type, "regex.exec_result")
+                    .unwrap();
+                phi.add_incoming(&[
+                    (&null_ptr, absent_block),
+                    (&(storage as PointerValue<'ctx>), present_block),
+                ]);
+                Ok(phi.as_basic_value())
+            }
+
+            "toString" => {
+                let Expr::RegexLit { pattern, flags } = object else {
+                    return Err(
+                        "error: RegExp.toString() requires a regex literal receiver".to_string()
+                    );
+                };
+                let text = format!("/{}/{}", pattern, flags);
+                let global = self
+                    .builder
+                    .build_global_string_ptr(&text, "regex.to_string")
+                    .unwrap();
+                Ok(global.as_pointer_value().into())
+            }
+
+            _ => Err(format!("error: unknown RegExp method `{method}`")),
+        }
+    }
+
     pub(super) fn emit_optional_method_call(
         &mut self,
         object: &Expr,
@@ -140,6 +292,10 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_http_router_method(object, method, args);
         }
 
+        if matches!(self.expr_type_hint(object), Some(Type::Regex)) {
+            return self.emit_regex_method(object, method, args);
+        }
+
         Err(format!("error: unknown method call `{object:?}.{method}`"))
     }
 
@@ -259,7 +415,9 @@ impl<'ctx> Codegen<'ctx> {
     fn emit_print_value(&self, val: BasicValueEnum<'ctx>, hint: &Type) {
         let puts = self.declare_puts();
         let printf = self.declare_printf();
-        if matches!(hint, Type::Bool) {
+        if matches!(hint, Type::Regex) {
+            self.builder.build_call(puts, &[val.into()], "").unwrap();
+        } else if matches!(hint, Type::Bool) {
             let true_value = self
                 .builder
                 .build_global_string_ptr("true", "bool.true")

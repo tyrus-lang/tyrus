@@ -2622,6 +2622,46 @@ impl TypeChecker {
             }
             return optional_value_type(ValueType::Known(return_type), optional_receiver);
         }
+        if let ValueType::Known(Type::Regex) = &object_ty {
+            let (minimum, maximum, return_type) = match method {
+                "test" => (1, 1, Type::Bool),
+                "exec" => (
+                    1,
+                    1,
+                    Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),
+                ),
+                "toString" => (0, 0, Type::Str),
+                _ => {
+                    self.error(
+                        "E0599",
+                        format!("no method named `{method}` for type `RegExp`"),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return ValueType::Error;
+                }
+            };
+            if args.len() < minimum || args.len() > maximum {
+                self.error(
+                    "E0061",
+                    format!("method `{method}` expects {minimum} to {maximum} argument(s), but {} were provided", args.len()),
+                    Some(method),
+                );
+            }
+            for (_index, arg) in args.iter().enumerate() {
+                let actual = self.check_expr(arg);
+                let expected = match method {
+                    "test" | "exec" => Some(Type::Str),
+                    _ => None,
+                };
+                if let Some(expected) = expected {
+                    self.require_assignable(&expected, &actual, method, "E0308");
+                }
+            }
+            return optional_value_type(ValueType::Known(return_type), optional_receiver);
+        }
         if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpRouter") {
             let handler = Type::Function {
                 params: vec![Type::Ref(Box::new(Type::Named("HttpRequest".to_string())))],
@@ -4353,7 +4393,7 @@ fn is_console_value(ty: &ValueType) -> bool {
     matches!(ty, ValueType::Unknown | ValueType::Error)
         || is_numeric(ty)
         || is_string(ty)
-        || matches!(ty, ValueType::Known(known) if matches!(transparent_type(known), Type::Bool))
+        || matches!(ty, ValueType::Known(known) if matches!(transparent_type(known), Type::Regex | Type::Bool))
         || matches!(
             ty,
             ValueType::Known(known)
