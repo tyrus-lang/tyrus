@@ -167,7 +167,7 @@ ArgumentList       ::= Expression ("," Expression)*
 
 - [X] Permitir múltiplos decorators no mesmo alvo.
 - [X] Localizar ranges precisos do decorator para diagnósticos e LSP.
-- [ ] Preservar ranges explícitos de cada argumento na AST.
+- [X] Preservar ranges explícitos de cada argumento na AST.
 
 ### Type Checker e Regras Semânticas
 

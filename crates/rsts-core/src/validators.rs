@@ -1249,6 +1249,7 @@ mod tests {
         let decorator = ValidatorDecorator {
             name: "email".to_string(),
             args: Vec::new(),
+            argument_ranges: Vec::new(),
         };
         assert_eq!(
             validator_message(&decorator).as_deref(),
@@ -1261,6 +1262,7 @@ mod tests {
         let decorator = ValidatorDecorator {
             name: "min".to_string(),
             args: vec![Expr::IntLit(5)],
+            argument_ranges: Vec::new(),
         };
         assert_eq!(
             validator_message(&decorator).as_deref(),
@@ -1270,6 +1272,7 @@ mod tests {
         let decorator = ValidatorDecorator {
             name: "range".to_string(),
             args: vec![Expr::IntLit(1), Expr::IntLit(10)],
+            argument_ranges: Vec::new(),
         };
         assert_eq!(
             validator_message(&decorator).as_deref(),
@@ -1285,6 +1288,7 @@ mod tests {
                 Expr::IntLit(3),
                 Expr::StrLit("name must have at least 3 characters".to_string()),
             ],
+            argument_ranges: Vec::new(),
         };
         assert_eq!(
             validator_message(&decorator).as_deref(),
@@ -1297,6 +1301,7 @@ mod tests {
         let decorator = ValidatorDecorator {
             name: "minLength".to_string(),
             args: vec![Expr::StrLit("3".to_string())],
+            argument_ranges: Vec::new(),
         };
         assert_eq!(validator_message(&decorator), None);
     }

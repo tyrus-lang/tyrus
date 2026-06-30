@@ -2,17 +2,25 @@ use crate::ast::*;
 use crate::lexer::Token;
 use logos::Logos;
 use std::collections::HashSet;
+use std::ops::Range;
 
 pub struct Parser {
     tokens: Vec<Token>,
+    token_ranges: Vec<Range<usize>>,
     pos: usize,
     type_parameter_scopes: Vec<HashSet<String>>,
 }
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
+        let token_ranges = (0..tokens.len()).map(|index| index..index).collect();
+        Self::new_with_ranges(tokens, token_ranges)
+    }
+
+    pub fn new_with_ranges(tokens: Vec<Token>, token_ranges: Vec<Range<usize>>) -> Self {
         Self {
             tokens,
+            token_ranges,
             pos: 0,
             type_parameter_scopes: Vec::new(),
         }
@@ -36,6 +44,27 @@ impl Parser {
         let t = self.tokens.get(self.pos);
         self.pos += 1;
         t
+    }
+
+    fn token_start(&self, index: usize) -> usize {
+        self.token_ranges
+            .get(index)
+            .map(|range| range.start)
+            .unwrap_or(index)
+    }
+
+    fn token_end(&self, index: usize) -> usize {
+        self.token_ranges
+            .get(index)
+            .map(|range| range.end)
+            .unwrap_or(index)
+    }
+
+    fn previous_token_end(&self) -> usize {
+        self.pos
+            .checked_sub(1)
+            .map(|index| self.token_end(index))
+            .unwrap_or(0)
     }
 
     fn expect(&mut self, expected: &Token) -> Result<(), String> {
@@ -211,13 +240,17 @@ impl Parser {
                     ))
                 }
             };
-            let args = if matches!(self.peek(), Some(Token::LParen)) {
+            let (args, argument_ranges) = if matches!(self.peek(), Some(Token::LParen)) {
                 self.advance();
-                self.parse_args()?
+                self.parse_args_with_ranges()?
             } else {
-                Vec::new()
+                (Vec::new(), Vec::new())
             };
-            decorators.push(ValidatorDecorator { name, args });
+            decorators.push(ValidatorDecorator {
+                name,
+                args,
+                argument_ranges,
+            });
         }
         Ok(decorators)
     }
@@ -1776,9 +1809,15 @@ impl Parser {
     }
 
     fn parse_args(&mut self) -> Result<Vec<Expr>, String> {
+        Ok(self.parse_args_with_ranges()?.0)
+    }
+
+    fn parse_args_with_ranges(&mut self) -> Result<(Vec<Expr>, Vec<Range<usize>>), String> {
         let mut args = vec![];
+        let mut argument_ranges = vec![];
 
         while !matches!(self.peek(), Some(Token::RParen) | None) {
+            let argument_start = self.token_start(self.pos);
             if matches!(self.peek(), Some(Token::Ellipsis)) {
                 self.advance();
                 let spread_expr = self.parse_expr()?;
@@ -1786,13 +1825,14 @@ impl Parser {
             } else {
                 args.push(self.parse_expr()?);
             }
+            argument_ranges.push(argument_start..self.previous_token_end());
             if matches!(self.peek(), Some(Token::Comma)) {
                 self.advance();
             }
         }
 
         self.expect(&Token::RParen)?;
-        Ok(args)
+        Ok((args, argument_ranges))
     }
 
     // ── Destructuring ─────────────────────────────────────────────────────────

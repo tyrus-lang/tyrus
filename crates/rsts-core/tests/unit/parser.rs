@@ -88,6 +88,37 @@ fn parses_validator_decorators_on_fields_and_parameters() {
 }
 
 #[test]
+fn preserves_validator_decorator_argument_ranges() {
+    let source = r#"
+        interface ProductFilter {
+            @range(5, 100, "page size is out of range")
+            pageSize: i32;
+        }
+    "#;
+    let spanned = Token::lexer(source)
+        .spanned()
+        .filter_map(|(token, range)| token.ok().map(|token| (token, range)))
+        .collect::<Vec<_>>();
+    let tokens = spanned.iter().map(|(token, _)| token.clone()).collect();
+    let ranges = spanned.iter().map(|(_, range)| range.clone()).collect();
+    let program = Parser::new_with_ranges(tokens, ranges)
+        .parse_program()
+        .unwrap();
+    let Item::InterfaceDecl { fields, .. } = &program.items[0] else {
+        panic!("expected interface declaration");
+    };
+    let decorator = &fields[0].decorators[0];
+
+    assert_eq!(decorator.argument_ranges.len(), 3);
+    assert_eq!(&source[decorator.argument_ranges[0].clone()], "5");
+    assert_eq!(&source[decorator.argument_ranges[1].clone()], "100");
+    assert_eq!(
+        &source[decorator.argument_ranges[2].clone()],
+        "\"page size is out of range\""
+    );
+}
+
+#[test]
 fn parses_in_keyword_as_validator_name_after_at_sign() {
     let program = parse(
         r#"

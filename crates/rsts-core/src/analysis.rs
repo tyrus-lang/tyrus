@@ -229,7 +229,8 @@ pub fn analyze_with_imports(
         .collect::<Vec<_>>();
 
     let parser_tokens = tokens.iter().map(|token| token.token.clone()).collect();
-    let mut parser = Parser::new(parser_tokens);
+    let parser_ranges = tokens.iter().map(|token| token.range.clone()).collect();
+    let mut parser = Parser::new_with_ranges(parser_tokens, parser_ranges);
     let program = match parser.parse_program() {
         Ok(program) => program,
         Err(message) => {

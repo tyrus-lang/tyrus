@@ -399,6 +399,7 @@ fn validator_decorator_from_tokens(
     at_index: usize,
 ) -> Option<ValidatorDecorator> {
     let mut args = Vec::new();
+    let mut argument_ranges = Vec::new();
     if !matches!(
         tokens.get(at_index + 2).map(|(token, _)| token),
         Some(Token::LParen)
@@ -406,6 +407,7 @@ fn validator_decorator_from_tokens(
         return Some(ValidatorDecorator {
             name: name.to_string(),
             args,
+            argument_ranges,
         });
     }
     let mut index = at_index + 3;
@@ -413,7 +415,13 @@ fn validator_decorator_from_tokens(
         tokens.get(index).map(|(token, _)| token),
         Some(Token::RParen)
     ) {
+        let start = tokens.get(index)?.1.start;
         args.push(parse_validator_hover_arg(tokens, &mut index)?);
+        let end = tokens
+            .get(index.saturating_sub(1))
+            .map(|(_, range)| range.end)
+            .unwrap_or(start);
+        argument_ranges.push(start..end);
         match tokens.get(index).map(|(token, _)| token) {
             Some(Token::Comma) => index += 1,
             Some(Token::RParen) => {}
@@ -423,6 +431,7 @@ fn validator_decorator_from_tokens(
     Some(ValidatorDecorator {
         name: name.to_string(),
         args,
+        argument_ranges,
     })
 }
 

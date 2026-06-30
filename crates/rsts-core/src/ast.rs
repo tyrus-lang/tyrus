@@ -63,6 +63,7 @@ pub struct TypeParam {
 pub struct ValidatorDecorator {
     pub name: String,
     pub args: Vec<Expr>,
+    pub argument_ranges: Vec<Range<usize>>,
 }
 
 impl std::fmt::Display for Type {
@@ -859,3 +860,4 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
         diagnostics,
     )
 }
+use std::ops::Range;
