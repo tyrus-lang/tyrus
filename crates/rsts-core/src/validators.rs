@@ -795,7 +795,7 @@ fn validator_default_message(decorator: &ValidatorDecorator) -> String {
 
 fn validator_arg_display(expr: &Expr) -> String {
     match expr {
-        Expr::StrLit(value) => format!("\"{}\"", value.escape_default()),
+        Expr::StrLit(value) => format!("\"{}\"", display_string_literal(value)),
         Expr::RegexLit { pattern, flags } => {
             format!("/{}/{}", pattern.replace('/', "\\/"), flags)
         }
@@ -814,6 +814,21 @@ fn validator_arg_display(expr: &Expr) -> String {
         Expr::Neg(inner) => format!("-{}", validator_arg_display(inner)),
         _ => expr_display(expr),
     }
+}
+
+fn display_string_literal(value: &str) -> String {
+    value
+        .chars()
+        .flat_map(|character| match character {
+            '\n' => "\\n".chars().collect::<Vec<_>>(),
+            '\r' => "\\r".chars().collect::<Vec<_>>(),
+            '\t' => "\\t".chars().collect::<Vec<_>>(),
+            '\0' => "\\0".chars().collect::<Vec<_>>(),
+            '\\' => "\\\\".chars().collect::<Vec<_>>(),
+            '"' => "\\\"".chars().collect::<Vec<_>>(),
+            other => vec![other],
+        })
+        .collect()
 }
 
 fn validator_insert_text(spec: &ValidatorSpec) -> String {

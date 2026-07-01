@@ -354,7 +354,7 @@ fn validates_decorated_object_literal_values_when_literal() {
             ),
         "expected validator label in default message, got {default_message_diagnostics:#?}"
     );
-    let diagnostics = diagnostics(
+    let custom_message_diagnostics = diagnostics(
         r#"
         interface ProductFilter {
             @min(5, "limit must be at least 5")
@@ -367,12 +367,59 @@ fn validates_decorated_object_literal_values_when_literal() {
         "#,
     );
     assert!(
+        custom_message_diagnostics
+            .iter()
+            .any(
+                |diagnostic| diagnostic.code == "validator-decorations-failed"
+                    && diagnostic.message.contains("@min(5")
+                    && diagnostic.message.contains("limit must be at least 5")
+            ),
+        "expected custom validator message, got {custom_message_diagnostics:#?}"
+    );
+    let unicode_message_diagnostics = diagnostics(
+        r#"
+        interface ProductFilter {
+            @min(5, "Valor m\u{ed}nimo permitido \u{e9} 5")
+            limit: i32;
+        }
+
+        const filter: ProductFilter = {
+            limit: 3,
+        };
+        "#,
+    );
+    assert!(
+        unicode_message_diagnostics
+            .iter()
+            .any(
+                |diagnostic| diagnostic.code == "validator-decorations-failed"
+                    && diagnostic.message.contains("Valor mínimo permitido é 5")
+                    && !diagnostic.message.contains("\\u{")
+            ),
+        "expected decoded unicode validator message, got {unicode_message_diagnostics:#?}"
+    );
+}
+
+#[test]
+fn validates_decorated_inferred_object_literal_values() {
+    let diagnostics = diagnostics(
+        r#"
+        interface ProductFilter {
+            @min(5, "limit must be at least 5")
+            limit: i32;
+        }
+
+        const filter = {
+            limit: 3,
+        };
+        "#,
+    );
+    assert!(
         diagnostics.iter().any(
             |diagnostic| diagnostic.code == "validator-decorations-failed"
-                && diagnostic.message.contains("@min(5")
                 && diagnostic.message.contains("limit must be at least 5")
         ),
-        "expected custom validator message, got {diagnostics:#?}"
+        "expected validator error for inferred interface object, got {diagnostics:#?}"
     );
 }
 

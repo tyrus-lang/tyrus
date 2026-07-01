@@ -12,6 +12,13 @@ pub(super) struct InterfaceInfo {
     pub documentation: Option<DocComment>,
 }
 
+pub(super) struct ObjectInterfaceCandidate {
+    pub(super) name: String,
+    pub(super) fields: Vec<Field>,
+    pub(super) exported: bool,
+    pub(super) uri: Url,
+}
+
 impl Backend {
     pub(super) fn new(client: Client) -> Self {
         Self {
@@ -53,6 +60,8 @@ impl Backend {
             );
             analysis.diagnostics.extend(import_diagnostics);
         }
+        self.add_object_interface_match_hints(uri, source, &mut analysis)
+            .await;
         analysis
     }
 
@@ -252,6 +261,92 @@ impl Backend {
         exports
     }
 
+    async fn add_object_interface_match_hints(
+        &self,
+        uri: &Url,
+        source: &str,
+        analysis: &mut DocumentAnalysis,
+    ) {
+        let Ok(current_path) = uri.to_file_path() else {
+            return;
+        };
+        let matches_by_fields = self.object_interface_candidates(uri).await;
+        for diagnostic in &mut analysis.diagnostics {
+            if diagnostic.code != "E0310"
+                || !diagnostic
+                    .message
+                    .contains("requires an explicit interface annotation")
+            {
+                continue;
+            }
+            let Some(actual_fields) = anonymous_object_binding_fields(source, diagnostic) else {
+                continue;
+            };
+            let matches = matches_by_fields
+                .iter()
+                .filter(|candidate| exact_interface_match(&candidate.fields, &actual_fields))
+                .collect::<Vec<_>>();
+            if matches.is_empty() {
+                continue;
+            }
+            let help = object_interface_help(&matches, &current_path);
+            let Some(help) = help else { continue };
+            if !diagnostic.help.contains(&help) {
+                diagnostic.help.push(help);
+            }
+        }
+    }
+
+    async fn object_interface_candidates(
+        &self,
+        current_uri: &Url,
+    ) -> Vec<ObjectInterfaceCandidate> {
+        let mut candidates = Vec::new();
+        let Some(root) = self.workspace_root.read().await.clone() else {
+            return candidates;
+        };
+        let documents = self.documents.read().await.clone();
+        let mut files = Vec::new();
+        collect_rsts_files(&root, &mut files);
+        for uri in documents.keys() {
+            if let Ok(path) = uri.to_file_path() {
+                if !files.contains(&path) {
+                    files.push(path);
+                }
+            }
+        }
+        for path in files {
+            let Ok(uri) = Url::from_file_path(&path) else {
+                continue;
+            };
+            if &uri == current_uri {
+                continue;
+            }
+            let source = documents
+                .get(&uri)
+                .cloned()
+                .or_else(|| fs::read_to_string(&path).ok());
+            let Some(source) = source else { continue };
+            let analysis = analyze(&source);
+            for symbol in analysis
+                .symbols
+                .into_iter()
+                .filter(|symbol| symbol.kind == SymbolKind::Interface)
+            {
+                let Some(Type::Object(fields)) = symbol.semantic_type else {
+                    continue;
+                };
+                candidates.push(ObjectInterfaceCandidate {
+                    name: symbol.name,
+                    fields,
+                    exported: symbol.exported,
+                    uri: uri.clone(),
+                });
+            }
+        }
+        candidates
+    }
+
     /// Resolve an interface symbol (declared locally or imported) to its name,
     /// fields, definition link, and doc-comment. Returns `None` when the symbol
     /// is not an interface. Shared by hover and completion so both agree.
@@ -430,6 +525,194 @@ impl Backend {
                     .collect()
             })
     }
+}
+
+pub(super) fn anonymous_object_binding_fields(
+    source: &str,
+    diagnostic: &AnalysisDiagnostic,
+) -> Option<Vec<Field>> {
+    let name = source.get(diagnostic.range.clone())?;
+    let tokens = rsts_core::lexer::lex(source).ok()?;
+    let program = Parser::new(tokens).parse_program().ok()?;
+    find_object_binding_fields_in_items(&program.items, name)
+}
+
+fn find_object_binding_fields_in_items(items: &[Item], name: &str) -> Option<Vec<Field>> {
+    for item in items {
+        match item {
+            Item::Stmt(statement) => {
+                if let Some(fields) = find_object_binding_fields_in_stmt(statement, name) {
+                    return Some(fields);
+                }
+            }
+            Item::FnDecl { body, .. } => {
+                if let Some(fields) = find_object_binding_fields_in_stmts(body, name) {
+                    return Some(fields);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn find_object_binding_fields_in_stmts(statements: &[Stmt], name: &str) -> Option<Vec<Field>> {
+    for statement in statements {
+        if let Some(fields) = find_object_binding_fields_in_stmt(statement, name) {
+            return Some(fields);
+        }
+    }
+    None
+}
+
+fn find_object_binding_fields_in_stmt(statement: &Stmt, name: &str) -> Option<Vec<Field>> {
+    match statement {
+        Stmt::VarDecl {
+            name: binding,
+            ty,
+            value: Some(Expr::ObjectLit(fields)),
+            ..
+        } if binding == name && matches!(ty, Type::Infer) => infer_object_literal_fields(fields),
+        Stmt::While { body, .. }
+        | Stmt::DoWhile { body, .. }
+        | Stmt::ForOf { body, .. }
+        | Stmt::ForIn { body, .. }
+        | Stmt::For { body, .. } => find_object_binding_fields_in_stmts(body, name),
+        Stmt::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => find_object_binding_fields_in_stmts(try_body, name)
+            .or_else(|| find_object_binding_fields_in_stmts(catch_body, name))
+            .or_else(|| {
+                finally_body
+                    .as_deref()
+                    .and_then(|body| find_object_binding_fields_in_stmts(body, name))
+            }),
+        Stmt::Switch { cases, default, .. } => cases
+            .iter()
+            .find_map(|case| find_object_binding_fields_in_stmts(&case.body, name))
+            .or_else(|| {
+                default
+                    .as_deref()
+                    .and_then(|body| find_object_binding_fields_in_stmts(body, name))
+            }),
+        Stmt::Match { arms, default, .. } => arms
+            .iter()
+            .find_map(|arm| find_object_binding_fields_in_stmts(&arm.body, name))
+            .or_else(|| {
+                default
+                    .as_deref()
+                    .and_then(|body| find_object_binding_fields_in_stmts(body, name))
+            }),
+        _ => None,
+    }
+}
+
+fn infer_object_literal_fields(fields: &[(String, Expr)]) -> Option<Vec<Field>> {
+    fields
+        .iter()
+        .map(|(name, value)| {
+            infer_literal_type(value).map(|ty| Field {
+                name: name.clone(),
+                ty,
+                readonly: false,
+                optional: false,
+                decorators: Vec::new(),
+            })
+        })
+        .collect()
+}
+
+fn infer_literal_type(expr: &Expr) -> Option<Type> {
+    match expr {
+        Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
+        Expr::RegexLit { .. } => Some(Type::Regex),
+        Expr::BoolLit(_) => Some(Type::Bool),
+        Expr::IntLit(value) => {
+            if *value < i128::from(i32::MIN) || *value > i128::from(i32::MAX) {
+                Some(Type::I64)
+            } else {
+                Some(Type::I32)
+            }
+        }
+        Expr::FloatLit(_) => Some(Type::F64),
+        Expr::ArrayLit(values) => {
+            let mut inferred = values
+                .iter()
+                .filter_map(|value| match value {
+                    Expr::Spread(_) => None,
+                    other => infer_literal_type(other),
+                })
+                .collect::<Vec<_>>();
+            if inferred.is_empty() {
+                return None;
+            }
+            let first = inferred.remove(0);
+            inferred
+                .iter()
+                .all(|ty| ty == &first)
+                .then(|| Type::Array(Box::new(first)))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn exact_interface_match(expected_fields: &[Field], actual_fields: &[Field]) -> bool {
+    expected_fields.len() == actual_fields.len()
+        && expected_fields.iter().all(|expected| {
+            !expected.optional
+                && !expected.readonly
+                && actual_fields
+                    .iter()
+                    .find(|actual| actual.name == expected.name)
+                    .is_some_and(|actual| {
+                        !actual.optional && !actual.readonly && actual.ty == expected.ty
+                    })
+        })
+        && actual_fields.iter().all(|actual| {
+            expected_fields
+                .iter()
+                .any(|expected| expected.name == actual.name)
+        })
+}
+
+pub(super) fn object_interface_help(
+    matches: &[&ObjectInterfaceCandidate],
+    current_path: &Path,
+) -> Option<String> {
+    let exported = matches
+        .iter()
+        .copied()
+        .filter(|candidate| candidate.exported)
+        .collect::<Vec<_>>();
+    if exported.len() == 1 {
+        let candidate = exported[0];
+        let module = import_source_for_export(Some(current_path), &candidate.uri)?;
+        return Some(format!(
+            "import `{{ {} }}` from `{}` or annotate the binding as `: {}`",
+            candidate.name, module, candidate.name
+        ));
+    }
+    if exported.len() > 1 {
+        return Some(format!(
+            "multiple exported interfaces match this object; add an explicit annotation such as `: {}`",
+            exported[0].name
+        ));
+    }
+    if matches.len() == 1 {
+        let candidate = matches[0];
+        return Some(format!(
+            "interface `{}` in `{}` matches this object but is not exported; add `export` before the interface or annotate with a local interface",
+            candidate.name,
+            candidate.uri.path()
+        ));
+    }
+    (!matches.is_empty()).then(|| {
+        "multiple private interfaces match this object; export the intended interface and add an explicit annotation"
+            .to_string()
+    })
 }
 
 /// Analysis diagnostics that a `rsts-lint` rule re-surfaces. The editor would

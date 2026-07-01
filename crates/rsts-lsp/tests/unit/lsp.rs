@@ -101,6 +101,151 @@ fn auto_import_merges_into_existing_statement() {
 }
 
 #[test]
+fn anonymous_object_diagnostic_finds_literal_fields() {
+    let source = r#"
+        const isAdmin = { a: 1, b: "yes", c: true };
+        console.log(isAdmin);
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0310")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let fields = backend::anonymous_object_binding_fields(source, diagnostic)
+        .expect("anonymous object fields should be recovered");
+    assert_eq!(fields.len(), 3);
+    assert!(backend::exact_interface_match(
+        &[
+            Field {
+                name: "a".to_string(),
+                ty: Type::I32,
+                readonly: false,
+                optional: false,
+                decorators: Vec::new(),
+            },
+            Field {
+                name: "b".to_string(),
+                ty: Type::Str,
+                readonly: false,
+                optional: false,
+                decorators: Vec::new(),
+            },
+            Field {
+                name: "c".to_string(),
+                ty: Type::Bool,
+                readonly: false,
+                optional: false,
+                decorators: Vec::new(),
+            },
+        ],
+        &fields
+    ));
+}
+
+#[test]
+fn object_interface_help_suggests_import_for_exported_match() {
+    let candidate = backend::ObjectInterfaceCandidate {
+        name: "AdminStatus".to_string(),
+        fields: Vec::new(),
+        exported: true,
+        uri: Url::parse("file:///workspace/src/types.rsts").unwrap(),
+    };
+    let help = backend::object_interface_help(&[&candidate], Path::new("/workspace/src/main.rsts"))
+        .expect("exported interface should produce import help");
+    assert!(help.contains("import `{ AdminStatus }` from `./types`"));
+    assert!(help.contains("`: AdminStatus`"));
+
+    let parsed = crate::server::diagnostic_object_import_help(&format!(
+        "object literal `isAdmin` requires an explicit interface annotation; {help}"
+    ))
+    .expect("diagnostic help should be parsed for quick fix");
+    assert_eq!(parsed, ("AdminStatus".to_string(), "./types".to_string()));
+}
+
+#[test]
+fn object_binding_annotation_edit_inserts_type_before_initializer() {
+    let source = "const isAdmin = { a: 1, b: \"yes\", c: true };\n";
+    let binding_end = source.find("isAdmin").unwrap() + "isAdmin".len();
+    let edit = crate::server::object_binding_annotation_edit(source, binding_end, "AdminStatus")
+        .expect("annotation edit should be created");
+    let start = position_to_byte_offset(source, edit.range.start);
+    let end = position_to_byte_offset(source, edit.range.end);
+    let mut fixed = source.to_string();
+    fixed.replace_range(start..end, &edit.new_text);
+    assert_eq!(
+        fixed,
+        "const isAdmin: AdminStatus = { a: 1, b: \"yes\", c: true };\n"
+    );
+}
+
+#[test]
+fn object_interface_help_suggests_export_for_private_match() {
+    let candidate = backend::ObjectInterfaceCandidate {
+        name: "AdminStatus".to_string(),
+        fields: Vec::new(),
+        exported: false,
+        uri: Url::parse("file:///workspace/src/types.rsts").unwrap(),
+    };
+    let help = backend::object_interface_help(&[&candidate], Path::new("/workspace/src/main.rsts"))
+        .expect("private interface should produce export help");
+    assert!(help.contains("interface `AdminStatus`"));
+    assert!(help.contains("is not exported"));
+    assert!(help.contains("add `export`"));
+
+    let parsed = crate::server::diagnostic_object_export_help(&help)
+        .expect("private interface help should be parsed for quick fix");
+    assert_eq!(
+        parsed,
+        (
+            "AdminStatus".to_string(),
+            "/workspace/src/types.rsts".to_string()
+        )
+    );
+}
+
+#[test]
+fn diagnostic_to_lsp_keeps_help_out_of_message() {
+    let source = "const isAdmin = { a: 1 };\n";
+    let diagnostic = AnalysisDiagnostic {
+        code: "E0310".to_string(),
+        range: source.find("isAdmin").unwrap()..source.find("isAdmin").unwrap() + "isAdmin".len(),
+        severity: DiagnosticSeverity::Error,
+        message: "object literal `isAdmin` requires an explicit interface annotation".to_string(),
+        related: Vec::new(),
+        help: vec![
+            "import `{ AdminStatus }` from `./types` or annotate the binding as `: AdminStatus`"
+                .to_string(),
+        ],
+    };
+    let uri = Url::parse("file:///workspace/src/main.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, &diagnostic);
+    assert!(!lsp.message.contains("help:"));
+    let help = lsp
+        .data
+        .as_ref()
+        .and_then(|data| data.get("help"))
+        .and_then(|help| help.as_array())
+        .expect("help should be stored in diagnostic data");
+    assert_eq!(
+        help[0],
+        "import `{ AdminStatus }` from `./types` or annotate the binding as `: AdminStatus`"
+    );
+}
+
+#[test]
+fn export_interface_edit_inserts_export_before_private_interface() {
+    let source = "interface AdminStatus {\n    a: i32;\n}\n";
+    let edit = crate::server::export_interface_edit(source, "AdminStatus")
+        .expect("private interface should produce export edit");
+    let start = position_to_byte_offset(source, edit.range.start);
+    let end = position_to_byte_offset(source, edit.range.end);
+    let mut fixed = source.to_string();
+    fixed.replace_range(start..end, &edit.new_text);
+    assert_eq!(fixed, "export interface AdminStatus {\n    a: i32;\n}\n");
+}
+
+#[test]
 fn inferred_type_hints_only_for_omitted_annotations() {
     let source = concat!(
         "const count = 42;\n",

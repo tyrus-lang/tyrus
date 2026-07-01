@@ -779,6 +779,7 @@ dependencies = [
  "logos",
  "rsts-core",
  "rsts-lint",
+ "serde_json",
  "tokio",
  "tower-lsp",
 ]

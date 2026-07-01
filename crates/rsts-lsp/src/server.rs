@@ -408,32 +408,48 @@ impl LanguageServer for Backend {
         let exports = self.exported_symbols().await;
         let mut actions = Vec::new();
         for diagnostic in params.context.diagnostics {
-            let Some(name) = diagnostic
+            if let Some(name) = diagnostic
                 .message
                 .strip_prefix("use of undeclared identifier `")
                 .and_then(|value| value.strip_suffix('`'))
-            else {
+            {
+                for export in exports.iter().filter(|export| export.name == name) {
+                    let Some(module) = import_source_for_export(Some(&current_path), &export.uri)
+                    else {
+                        continue;
+                    };
+                    push_import_code_action(
+                        &mut actions,
+                        &uri,
+                        &source,
+                        &diagnostic,
+                        name,
+                        &module,
+                    );
+                }
                 continue;
-            };
-            for export in exports.iter().filter(|export| export.name == name) {
-                let Some(module) = import_source_for_export(Some(&current_path), &export.uri)
-                else {
-                    continue;
-                };
-                let Some(edit) = auto_import_edit(&source, &module, name) else {
-                    continue;
-                };
-                actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-                    title: format!("Import `{name}` from `{module}`"),
-                    kind: Some(CodeActionKind::QUICKFIX),
-                    diagnostics: Some(vec![diagnostic.clone()]),
-                    edit: Some(WorkspaceEdit {
-                        changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
-                        ..WorkspaceEdit::default()
-                    }),
-                    is_preferred: Some(true),
-                    ..CodeAction::default()
-                }));
+            }
+            for help in diagnostic_help_strings(&diagnostic) {
+                if let Some((name, module)) = diagnostic_object_import_help(&help) {
+                    push_object_interface_code_action(
+                        &mut actions,
+                        &uri,
+                        &source,
+                        &diagnostic,
+                        &name,
+                        &module,
+                    );
+                } else if let Some((name, path)) = diagnostic_object_export_help(&help) {
+                    push_export_import_and_annotate_code_action(
+                        &mut actions,
+                        &current_path,
+                        &uri,
+                        &source,
+                        &diagnostic,
+                        &name,
+                        &path,
+                    );
+                }
             }
         }
         Ok(Some(actions))
@@ -478,6 +494,195 @@ impl LanguageServer for Backend {
             data: tokens,
         })))
     }
+}
+
+fn push_import_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+    name: &str,
+    module: &str,
+) {
+    let Some(edit) = auto_import_edit(source, module, name) else {
+        return;
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Import `{name}` from `{module}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+fn push_object_interface_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+    interface_name: &str,
+    module: &str,
+) {
+    let binding_start = position_to_byte_offset(source, diagnostic.range.start);
+    let binding_end = position_to_byte_offset(source, diagnostic.range.end);
+    let binding = source.get(binding_start..binding_end);
+    let Some(binding) = binding else {
+        return;
+    };
+    let Some(annotation_edit) = object_binding_annotation_edit(source, binding_end, interface_name)
+    else {
+        return;
+    };
+    let mut current_edits = Vec::new();
+    if let Some(import_edit) = auto_import_edit(source, module, interface_name) {
+        current_edits.push(import_edit);
+    }
+    current_edits.push(annotation_edit);
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Import `{interface_name}` and annotate `{binding}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(uri.clone(), current_edits)])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+fn push_export_import_and_annotate_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    current_path: &Path,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+    interface_name: &str,
+    interface_path: &str,
+) {
+    let target_path = PathBuf::from(interface_path);
+    let Ok(target_uri) = Url::from_file_path(&target_path) else {
+        return;
+    };
+    let Some(module) = import_source_for_export(Some(current_path), &target_uri) else {
+        return;
+    };
+    let Ok(target_source) = fs::read_to_string(&target_path) else {
+        return;
+    };
+    let Some(export_edit) = export_interface_edit(&target_source, interface_name) else {
+        return;
+    };
+    let binding_start = position_to_byte_offset(source, diagnostic.range.start);
+    let binding_end = position_to_byte_offset(source, diagnostic.range.end);
+    let binding = source.get(binding_start..binding_end);
+    let Some(binding) = binding else {
+        return;
+    };
+    let Some(annotation_edit) = object_binding_annotation_edit(source, binding_end, interface_name)
+    else {
+        return;
+    };
+    let mut current_edits = Vec::new();
+    if let Some(import_edit) = auto_import_edit(source, &module, interface_name) {
+        current_edits.push(import_edit);
+    }
+    current_edits.push(annotation_edit);
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Export, import, and annotate `{binding}` as `{interface_name}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([
+                (uri.clone(), current_edits),
+                (target_uri, vec![export_edit]),
+            ])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+pub(super) fn object_binding_annotation_edit(
+    source: &str,
+    binding_end: usize,
+    interface_name: &str,
+) -> Option<TextEdit> {
+    let suffix = source.get(binding_end..)?;
+    let equals_offset = suffix.find('=')?;
+    let between = &suffix[..equals_offset];
+    if between.contains(':') || !between.trim().is_empty() {
+        return None;
+    }
+    Some(TextEdit {
+        range: Range::new(
+            byte_offset_to_position(source, binding_end),
+            byte_offset_to_position(source, binding_end),
+        ),
+        new_text: format!(": {interface_name}"),
+    })
+}
+
+pub(super) fn diagnostic_object_import_help(message: &str) -> Option<(String, String)> {
+    let start = message.find("import `{ ")? + "import `{ ".len();
+    let rest = &message[start..];
+    let name_end = rest.find(" }` from `")?;
+    let name = &rest[..name_end];
+    let module_start = name_end + " }` from `".len();
+    let module_rest = &rest[module_start..];
+    let module_end = module_rest.find('`')?;
+    Some((name.to_string(), module_rest[..module_end].to_string()))
+}
+
+pub(super) fn diagnostic_object_export_help(message: &str) -> Option<(String, String)> {
+    let start = message.find("interface `")? + "interface `".len();
+    let rest = &message[start..];
+    let name_end = rest.find("` in `")?;
+    let name = &rest[..name_end];
+    let path_start = name_end + "` in `".len();
+    let path_rest = &rest[path_start..];
+    let path_end = path_rest.find('`')?;
+    Some((name.to_string(), path_rest[..path_end].to_string()))
+}
+
+fn diagnostic_help_strings(diagnostic: &Diagnostic) -> Vec<String> {
+    diagnostic
+        .data
+        .as_ref()
+        .and_then(|data| data.get("help"))
+        .and_then(|help| help.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(ToString::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn export_interface_edit(source: &str, interface_name: &str) -> Option<TextEdit> {
+    let analysis = analyze(source);
+    let symbol = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.kind == SymbolKind::Interface && symbol.name == interface_name)?;
+    if symbol.exported {
+        return None;
+    }
+    let insert_at = source[..symbol.declaration.start].rfind("interface")?;
+    Some(TextEdit {
+        range: Range::new(
+            byte_offset_to_position(source, insert_at),
+            byte_offset_to_position(source, insert_at),
+        ),
+        new_text: "export ".to_string(),
+    })
 }
 
 pub(crate) fn inferred_type_inlay_hint(source: &str, offset: usize, ty: &str) -> InlayHint {

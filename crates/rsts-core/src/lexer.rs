@@ -14,6 +14,25 @@ fn decode_quoted_string(source: &str) -> String {
             Some('r') => decoded.push('\r'),
             Some('t') => decoded.push('\t'),
             Some('0') => decoded.push('\0'),
+            Some('u') if matches!(chars.clone().next(), Some('{')) => {
+                chars.next();
+                let mut hex = String::new();
+                for character in chars.by_ref() {
+                    if character == '}' {
+                        break;
+                    }
+                    hex.push(character);
+                }
+                if let Ok(codepoint) = u32::from_str_radix(&hex, 16) {
+                    if let Some(character) = char::from_u32(codepoint) {
+                        decoded.push(character);
+                        continue;
+                    }
+                }
+                decoded.push_str("\\u{");
+                decoded.push_str(&hex);
+                decoded.push('}');
+            }
             Some('\\') => decoded.push('\\'),
             Some('\'') => decoded.push('\''),
             Some('"') => decoded.push('"'),

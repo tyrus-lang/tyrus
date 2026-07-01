@@ -505,6 +505,11 @@ impl TypeChecker {
                     };
                     let resolved_ty = self.resolve_declared_type(name, ty, value, &actual);
                     self.require_assignable(&resolved_ty, &actual, name, "E0308");
+                    if matches!(ty, Type::Infer) {
+                        if let Expr::ObjectLit(fields) = value {
+                            self.validate_object_literal_decorators(&resolved_ty, fields);
+                        }
+                    }
                     // The hoisting pass declared this binding with the raw
                     // (possibly `Infer`) annotation; update it in place with the
                     // resolved type so later references see a concrete type.
@@ -704,6 +709,11 @@ impl TypeChecker {
                 };
                 let resolved_ty = self.resolve_declared_type(name, ty, value, &actual);
                 self.require_assignable(&resolved_ty, &actual, name, "E0308");
+                if matches!(ty, Type::Infer) {
+                    if let Expr::ObjectLit(fields) = value {
+                        self.validate_object_literal_decorators(&resolved_ty, fields);
+                    }
+                }
                 let kind = if matches!(actual, ValueType::Known(Type::Function { .. })) {
                     SymbolKind::Function
                 } else {

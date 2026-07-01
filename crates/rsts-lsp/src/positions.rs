@@ -28,6 +28,11 @@ pub(super) fn diagnostic_to_lsp(
         code: Some(NumberOrString::String(diagnostic.code.clone())),
         message: diagnostic.message.clone(),
         related_information: (!related_information.is_empty()).then_some(related_information),
+        data: (!diagnostic.help.is_empty()).then(|| {
+            serde_json::json!({
+                "help": diagnostic.help,
+            })
+        }),
         ..Diagnostic::default()
     }
 }
