@@ -99,7 +99,7 @@ fn infers_integer_literal_boundary_types() {
             const sameMinI128: i128 = minI128;
             const sameMaxI128: i128 = maxI128;
 
-            const firstU128 = 170_141_183_460_469_231_731_687_303_715_884_105_728;
+            const firstU128: u128 = 170_141_183_460_469_231_731_687_303_715_884_105_728;
             const maxU128: u128 = 340_282_366_920_938_463_463_374_607_431_768_211_455;
             const sameFirstU128: u128 = firstU128;
             const sameMaxU128: u128 = maxU128;
@@ -110,6 +110,10 @@ fn infers_integer_literal_boundary_types() {
     assert_error(
         "const tooLargeForI128: i128 = 170_141_183_460_469_231_731_687_303_715_884_105_728;",
         "E0308",
+    );
+    assert_error(
+        "const needsAnnotation = 170_141_183_460_469_231_731_687_303_715_884_105_728;",
+        "E0310",
     );
 }
 

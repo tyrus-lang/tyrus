@@ -29,6 +29,37 @@ fn integer_overflow_diagnostic_uses_literal_range() {
 }
 
 #[test]
+fn negative_integer_overflow_diagnostic_uses_literal_range() {
+    let source = "const tooSmall = -170_141_183_460_469_231_731_687_303_715_884_105_729;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0002")
+        .expect("expected negative integer overflow parse diagnostic");
+    let literal = "170_141_183_460_469_231_731_687_303_715_884_105_729";
+    let start = source.find(literal).unwrap();
+    assert_eq!(diagnostic.range, start..start + literal.len());
+    assert_eq!(diagnostic.message, "integer literal does not fit in i128");
+}
+
+#[test]
+fn wide_unsigned_inference_diagnostic_uses_declaration_range() {
+    let source = r#"
+        const maxI128 = 170_141_183_460_469_231_731_687_303_715_884_105_728;
+        console.log(maxI128);
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0310")
+        .expect("expected unsigned inference diagnostic");
+    let declaration = source.find("maxI128").unwrap();
+    assert_eq!(diagnostic.range, declaration..declaration + "maxI128".len());
+}
+
+#[test]
 fn huge_float_diagnostic_uses_literal_range() {
     let source = "const float64 = 10000000000000000000000000000000000000.000000000;\n";
     let analysis = analyze(source);

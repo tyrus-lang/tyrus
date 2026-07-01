@@ -1287,6 +1287,8 @@ impl Parser {
                     self.advance();
                     return Ok(Expr::IntLit(i128::MIN));
                 }
+                self.advance();
+                return Err("integer literal does not fit in i128".to_string());
             }
             self.advance();
             let expr = self.parse_unary()?;

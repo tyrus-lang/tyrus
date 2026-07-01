@@ -2547,6 +2547,9 @@ impl<'ctx> Codegen<'ctx> {
     /// widen to `i64` and `i128` as needed, object literals become an
     /// anonymous `Type::Object`, and everything else uses `expr_type_hint`.
     pub(super) fn infer_decl_type(&self, value: &Expr) -> Option<Type> {
+        if matches!(value, Expr::UIntLit(_)) {
+            return None;
+        }
         if let Some(literal) = codegen_const_int(value) {
             if literal < i128::from(i64::MIN) || literal > i128::from(i64::MAX) {
                 return Some(Type::I128);

@@ -1401,14 +1401,17 @@ impl TypeChecker {
                     inferred
                 }
                 None => {
-                    self.error(
-                        "E0310",
+                    let message = if matches!(actual, ValueType::UnsignedIntegerLiteral) {
+                        format!(
+                            "cannot infer unsigned type for `{name}`; add an explicit `: u128` annotation"
+                        )
+                    } else {
                         format!(
                             "cannot infer a type for `{name}`; add an explicit `: type` annotation"
-                        ),
-                        Some(name),
-                    );
-                    value_type_to_type(actual).unwrap_or(Type::Unknown)
+                        )
+                    };
+                    self.error_on_declaration("E0310", message, Some(name));
+                    Type::Unknown
                 }
             }
         } else {
@@ -4058,9 +4061,6 @@ fn infer_binding_type(value: &Expr, actual: &ValueType) -> Option<Type> {
             }
         }
     }
-    if matches!(actual, ValueType::UnsignedIntegerLiteral) {
-        return Some(Type::U128);
-    }
     value_type_to_type(actual)
 }
 
@@ -4080,7 +4080,6 @@ fn value_type_to_type(value: &ValueType) -> Option<Type> {
     match value {
         ValueType::Known(ty) => Some(ty.clone()),
         ValueType::IntegerLiteral => Some(Type::I32),
-        ValueType::UnsignedIntegerLiteral => Some(Type::U128),
         ValueType::FloatLiteral => Some(Type::F64),
         ValueType::Null => Some(Type::Optional(Box::new(Type::Never))),
         ValueType::Object(fields) => Some(Type::Object(
@@ -4100,7 +4099,10 @@ fn value_type_to_type(value: &ValueType) -> Option<Type> {
         ValueType::Array(values) => {
             infer_array_element_type(values).map(|ty| Type::Array(Box::new(ty)))
         }
-        ValueType::Union(_) | ValueType::Unknown | ValueType::Error => None,
+        ValueType::Union(_)
+        | ValueType::UnsignedIntegerLiteral
+        | ValueType::Unknown
+        | ValueType::Error => None,
     }
 }
 
@@ -4330,7 +4332,6 @@ fn infer_generic_types(
     let actual = match actual {
         ValueType::Known(ty) => Some(ty.clone()),
         ValueType::IntegerLiteral => Some(Type::I32),
-        ValueType::UnsignedIntegerLiteral => Some(Type::U128),
         ValueType::FloatLiteral => Some(Type::F64),
         _ => None,
     };
@@ -4386,7 +4387,6 @@ fn infer_array_element_type(values: &[ValueType]) -> Option<Type> {
     let first = values.first()?;
     let inferred = match first {
         ValueType::IntegerLiteral => Type::I32,
-        ValueType::UnsignedIntegerLiteral => Type::U128,
         ValueType::FloatLiteral => Type::F64,
         ValueType::Known(ty) => ty.clone(),
         _ => return None,
@@ -4401,14 +4401,15 @@ fn infer_callback_return(values: &[ValueType]) -> Option<Type> {
     let first = values.first()?;
     let inferred = match first {
         ValueType::IntegerLiteral => Type::I32,
-        ValueType::UnsignedIntegerLiteral => Type::U128,
         ValueType::FloatLiteral => Type::F64,
         ValueType::Known(ty) => ty.clone(),
         ValueType::Null => return None,
         ValueType::Array(values) => Type::Array(Box::new(infer_array_element_type(values)?)),
-        ValueType::Unknown | ValueType::Error | ValueType::Object(_) | ValueType::Union(_) => {
-            return None
-        }
+        ValueType::UnsignedIntegerLiteral
+        | ValueType::Unknown
+        | ValueType::Error
+        | ValueType::Object(_)
+        | ValueType::Union(_) => return None,
     };
     values
         .iter()
@@ -4420,10 +4421,10 @@ fn concrete_value_type(value: &ValueType) -> Option<Type> {
     match value {
         ValueType::Known(ty) => Some(ty.clone()),
         ValueType::IntegerLiteral => Some(Type::I32),
-        ValueType::UnsignedIntegerLiteral => Some(Type::U128),
         ValueType::FloatLiteral => Some(Type::F64),
         ValueType::Array(values) => Some(Type::Array(Box::new(infer_array_element_type(values)?))),
         ValueType::Null
+        | ValueType::UnsignedIntegerLiteral
         | ValueType::Unknown
         | ValueType::Error
         | ValueType::Object(_)

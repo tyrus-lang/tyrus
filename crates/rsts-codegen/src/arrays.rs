@@ -53,15 +53,16 @@ impl<'ctx> Codegen<'ctx> {
         let first = values.first()?;
         let inferred = match first {
             Expr::IntLit(_) => Type::I32,
-            Expr::UIntLit(_) => Type::U128,
             Expr::FloatLit(_) => Type::F64,
             _ => self.expr_type_hint(first)?,
         };
+        if matches!(first, Expr::UIntLit(_)) {
+            return None;
+        }
         values
             .iter()
             .all(|value| {
                 matches!(value, Expr::IntLit(_)) && matches!(inferred, Type::I32)
-                    || matches!(value, Expr::UIntLit(_)) && matches!(inferred, Type::U128)
                     || matches!(value, Expr::FloatLit(_)) && matches!(inferred, Type::F64)
                     || self.expr_type_hint(value).as_ref() == Some(&inferred)
             })
