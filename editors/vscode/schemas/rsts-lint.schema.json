@@ -8,7 +8,7 @@
     "exhaustive-match": {
       "$ref": "#/$defs/severity",
       "default": "error",
-      "description": "Requires match over a closed type (enum, union, literal union, bool) to cover every case. Enforced by the compiler (E0004)."
+      "description": "Requires match over a closed type (enum, union, literal union, boolean) to cover every case. Enforced by the compiler (E0004)."
     },
     "no-duplicate-case": {
       "$ref": "#/$defs/severity",
