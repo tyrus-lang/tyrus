@@ -30,6 +30,174 @@ fn has_ascii_digits(value: &str, count: usize) -> bool {
     value.len() == count && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
+fn is_email_text(value: &str) -> bool {
+    if value.is_empty()
+        || value
+            .bytes()
+            .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
+        || value.matches('@').count() != 1
+    {
+        return false;
+    }
+    let (local, domain) = value.split_once('@').unwrap();
+    if local.is_empty()
+        || domain.is_empty()
+        || local.starts_with('.')
+        || local.ends_with('.')
+        || domain.starts_with('.')
+        || domain.ends_with('.')
+        || local.contains("..")
+        || domain.contains("..")
+        || !domain.contains('.')
+    {
+        return false;
+    }
+    if !local.bytes().all(|byte| {
+        byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'%' | b'+' | b'-')
+    }) {
+        return false;
+    }
+    let mut labels = domain.split('.');
+    let Some(tld) = labels.next_back() else {
+        return false;
+    };
+    if tld.len() < 2 {
+        return false;
+    }
+    domain.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    })
+}
+
+fn is_cpf_text(value: &str) -> bool {
+    let Some(digits) = normalize_cpf(value) else {
+        return false;
+    };
+    if digits.windows(2).all(|window| window[0] == window[1]) {
+        return false;
+    }
+    let first = cpf_check_digit(&digits[..9], 10);
+    let second = cpf_check_digit(&digits[..10], 11);
+    digits[9] == first && digits[10] == second
+}
+
+fn normalize_cpf(value: &str) -> Option<Vec<u8>> {
+    let bytes = value.as_bytes();
+    if bytes.len() == 11 && bytes.iter().all(u8::is_ascii_digit) {
+        return Some(bytes.iter().map(|byte| byte - b'0').collect());
+    }
+    if bytes.len() == 14
+        && bytes[3] == b'.'
+        && bytes[7] == b'.'
+        && bytes[11] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| matches!(index, 3 | 7 | 11) || byte.is_ascii_digit())
+    {
+        return Some(
+            bytes
+                .iter()
+                .filter(|byte| byte.is_ascii_digit())
+                .map(|byte| byte - b'0')
+                .collect(),
+        );
+    }
+    None
+}
+
+fn cpf_check_digit(digits: &[u8], first_weight: u8) -> u8 {
+    let sum: u32 = digits
+        .iter()
+        .enumerate()
+        .map(|(index, digit)| u32::from(*digit) * u32::from(first_weight - index as u8))
+        .sum();
+    let remainder = sum % 11;
+    if remainder < 2 {
+        0
+    } else {
+        (11 - remainder) as u8
+    }
+}
+
+fn is_cnpj_text(value: &str) -> bool {
+    let Some(chars) = normalize_cnpj(value) else {
+        return false;
+    };
+    let first = cnpj_check_digit(&chars[..12], &[5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+    let mut second_input = chars[..12].to_vec();
+    second_input.push((first + b'0') as char);
+    let second = cnpj_check_digit(&second_input, &[6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+    cnpj_digit_value(chars[12]) == Some(first) && cnpj_digit_value(chars[13]) == Some(second)
+}
+
+fn normalize_cnpj(value: &str) -> Option<Vec<char>> {
+    let bytes = value.as_bytes();
+    let raw = if bytes.len() == 14 {
+        if !bytes[..12].iter().all(u8::is_ascii_alphanumeric)
+            || !bytes[12..].iter().all(u8::is_ascii_digit)
+        {
+            return None;
+        }
+        value.to_string()
+    } else if bytes.len() == 18
+        && bytes[2] == b'.'
+        && bytes[6] == b'.'
+        && bytes[10] == b'/'
+        && bytes[15] == b'-'
+    {
+        let mut raw = String::with_capacity(14);
+        for (index, byte) in bytes.iter().enumerate() {
+            if matches!(index, 2 | 6 | 10 | 15) {
+                continue;
+            }
+            if raw.len() < 12 {
+                if !byte.is_ascii_alphanumeric() {
+                    return None;
+                }
+            } else if !byte.is_ascii_digit() {
+                return None;
+            }
+            raw.push(*byte as char);
+        }
+        raw
+    } else {
+        return None;
+    };
+    Some(
+        raw.chars()
+            .map(|character| character.to_ascii_uppercase())
+            .collect(),
+    )
+}
+
+fn cnpj_check_digit(chars: &[char], weights: &[u8]) -> u8 {
+    let sum: u32 = chars
+        .iter()
+        .zip(weights)
+        .map(|(character, weight)| u32::from(cnpj_base_value(*character)) * u32::from(*weight))
+        .sum();
+    let remainder = sum % 11;
+    if remainder < 2 {
+        0
+    } else {
+        (11 - remainder) as u8
+    }
+}
+
+fn cnpj_base_value(character: char) -> u8 {
+    character as u8 - b'0'
+}
+
+fn cnpj_digit_value(character: char) -> Option<u8> {
+    character.to_digit(10).map(|value| value as u8)
+}
+
 fn is_hex_digit(byte: u8) -> bool {
     byte.is_ascii_hexdigit()
 }
@@ -472,16 +640,7 @@ pub unsafe extern "C" fn rsts_string_is_email(s: *const c_char) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
-    let Some((local, domain)) = text.split_once('@') else {
-        return 0;
-    };
-    let valid = !local.is_empty()
-        && !domain.is_empty()
-        && domain.contains('.')
-        && !domain.starts_with('.')
-        && !domain.ends_with('.')
-        && !text.chars().any(char::is_whitespace);
-    i64::from(valid)
+    i64::from(is_email_text(&text))
 }
 
 #[no_mangle]
@@ -577,16 +736,7 @@ pub unsafe extern "C" fn rsts_string_is_cpf(s: *const c_char) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
-    let valid = has_ascii_digits(&text, 11)
-        || (text.len() == 14
-            && has_ascii_digits(&text[..3], 3)
-            && &text[3..4] == "."
-            && has_ascii_digits(&text[4..7], 3)
-            && &text[7..8] == "."
-            && has_ascii_digits(&text[8..11], 3)
-            && &text[11..12] == "-"
-            && has_ascii_digits(&text[12..], 2));
-    i64::from(valid)
+    i64::from(is_cpf_text(&text))
 }
 
 #[no_mangle]
@@ -594,18 +744,7 @@ pub unsafe extern "C" fn rsts_string_is_cnpj(s: *const c_char) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
-    let valid = has_ascii_digits(&text, 14)
-        || (text.len() == 18
-            && has_ascii_digits(&text[..2], 2)
-            && &text[2..3] == "."
-            && has_ascii_digits(&text[3..6], 3)
-            && &text[6..7] == "."
-            && has_ascii_digits(&text[7..10], 3)
-            && &text[10..11] == "/"
-            && has_ascii_digits(&text[11..15], 4)
-            && &text[15..16] == "-"
-            && has_ascii_digits(&text[16..], 2));
-    i64::from(valid)
+    i64::from(is_cnpj_text(&text))
 }
 
 #[no_mangle]
@@ -1022,6 +1161,8 @@ mod tests {
     fn validates_string_shape_helpers() {
         let email = cstr("ada@example.com");
         let invalid_email = cstr("ada.example.com");
+        let invalid_email_double_at = cstr("ada@@example.com");
+        let invalid_email_bad_domain = cstr("ada@example..com");
         let url = cstr("https://example.com/docs");
         let invalid_url = cstr("mailto:ada@example.com");
         let slug = cstr("release-2026");
@@ -1031,6 +1172,8 @@ mod tests {
         unsafe {
             assert_eq!(rsts_string_is_email(email.as_ptr()), 1);
             assert_eq!(rsts_string_is_email(invalid_email.as_ptr()), 0);
+            assert_eq!(rsts_string_is_email(invalid_email_double_at.as_ptr()), 0);
+            assert_eq!(rsts_string_is_email(invalid_email_bad_domain.as_ptr()), 0);
             assert_eq!(rsts_string_is_url(url.as_ptr()), 1);
             assert_eq!(rsts_string_is_url(invalid_url.as_ptr()), 0);
             assert_eq!(
@@ -1067,11 +1210,27 @@ mod tests {
     fn validates_localized_format_helpers() {
         let cep = cstr("01001-000");
         let cpf = cstr("123.456.789-09");
+        let cpf_compact = cstr("12345678909");
+        let invalid_cpf_digits = cstr("123.456.789-00");
+        let invalid_cpf_repeated = cstr("111.111.111-11");
         let cnpj = cstr("12.345.678/0001-95");
+        let cnpj_compact = cstr("12345678000195");
+        let alphanumeric_cnpj = cstr("AB.CDE.F12/3456-80");
+        let alphanumeric_cnpj_compact = cstr("ABCDEF12345680");
+        let invalid_cnpj_digits = cstr("AB.CDE.F12/3456-81");
+        let invalid_cnpj_suffix = cstr("AB.CDE.F12/3456-AA");
         unsafe {
             assert_eq!(rsts_string_is_cep(cep.as_ptr()), 1);
             assert_eq!(rsts_string_is_cpf(cpf.as_ptr()), 1);
+            assert_eq!(rsts_string_is_cpf(cpf_compact.as_ptr()), 1);
+            assert_eq!(rsts_string_is_cpf(invalid_cpf_digits.as_ptr()), 0);
+            assert_eq!(rsts_string_is_cpf(invalid_cpf_repeated.as_ptr()), 0);
             assert_eq!(rsts_string_is_cnpj(cnpj.as_ptr()), 1);
+            assert_eq!(rsts_string_is_cnpj(cnpj_compact.as_ptr()), 1);
+            assert_eq!(rsts_string_is_cnpj(alphanumeric_cnpj.as_ptr()), 1);
+            assert_eq!(rsts_string_is_cnpj(alphanumeric_cnpj_compact.as_ptr()), 1);
+            assert_eq!(rsts_string_is_cnpj(invalid_cnpj_digits.as_ptr()), 0);
+            assert_eq!(rsts_string_is_cnpj(invalid_cnpj_suffix.as_ptr()), 0);
         }
     }
 }

@@ -1297,10 +1297,15 @@ interface ContactRules {
 | `@cpf(string?)` | string | `value must be a valid Brazilian CPF` |
 | `@cnpj(string?)` | string | `value must be a valid Brazilian CNPJ` |
 
-`@cep` accepts `00000000` and `00000-000`. `@cpf` accepts `00000000000`
-and `000.000.000-00`. `@cnpj` accepts `00000000000000` and
-`00.000.000/0000-00`. Mathematical check-digit validation for CPF/CNPJ is still
-planned.
+`@email` validates a practical ASCII subset: one `@`, non-empty local part and
+domain, no whitespace or control characters, no consecutive dots, domain labels
+that do not start or end with `-`, and a TLD with at least two characters.
+`@cep` accepts `00000000` and `00000-000`. `@cpf` accepts `00000000000` and
+`000.000.000-00`, rejects repeated digit sequences, and validates both check
+digits. `@cnpj` accepts numeric and alphanumeric CNPJ values in compact
+(`AAAAAAAAAAAA00`) or masked (`AA.AAA.AAA/AAAA-00`) form; the first 12
+characters may be ASCII alphanumeric, while the final 2 characters must be
+numeric check digits.
 
 #### Arrays, equality, and presence
 

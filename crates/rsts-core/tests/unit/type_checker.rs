@@ -473,6 +473,87 @@ fn validates_decorated_inferred_object_literal_values() {
 }
 
 #[test]
+fn validates_format_decorators_on_string_literals() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            interface BrazilianDocuments {
+                @email()
+                email: string;
+
+                @cpf()
+                cpf: string;
+
+                @cnpj()
+                cnpj: string;
+            }
+
+            const documents: BrazilianDocuments = {
+                email: "ada@example.com",
+                cpf: "123.456.789-09",
+                cnpj: "AB.CDE.F12/3456-80",
+            };
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    for source in [
+        r#"
+        interface Input { @email() email: string; }
+        const input: Input = { email: "ada.example.com" };
+        "#,
+        r#"
+        interface Input { @cpf() cpf: string; }
+        const input: Input = { cpf: "123.456.789-00" };
+        "#,
+        r#"
+        interface Input { @cnpj() cnpj: string; }
+        const input: Input = { cnpj: "AB.CDE.F12/3456-AA" };
+        "#,
+        r#"
+        interface Input { @cnpj() cnpj: string; }
+        const input: Input = { cnpj: "AB.CDE.F12/3456-81" };
+        "#,
+    ] {
+        assert_error(source, "validator-decorations-failed");
+    }
+}
+
+#[test]
+fn validates_format_decorators_on_literal_call_arguments() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            const submit = (@email() email: string, @cpf() cpf: string, @cnpj() cnpj: string): void => {};
+            submit("ada@example.com", "123.456.789-09", "AB.CDE.F12/3456-80");
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    assert_error(
+        r#"
+        const submit = (@email() email: string): void => {};
+        submit("ada.example.com");
+        "#,
+        "validator-decorations-failed",
+    );
+    assert_error(
+        r#"
+        const submit = (@cpf() cpf: string): void => {};
+        submit("111.111.111-11");
+        "#,
+        "validator-decorations-failed",
+    );
+    assert_error(
+        r#"
+        const submit = (@cnpj() cnpj: string): void => {};
+        submit("AB.CDE.F12/3456-81");
+        "#,
+        "validator-decorations-failed",
+    );
+}
+
+#[test]
 fn skips_static_validator_diagnostics_for_dynamic_values() {
     assert_eq!(
         diagnostics(

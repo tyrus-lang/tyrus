@@ -1335,14 +1335,24 @@ fn emits_runtime_validator_check_for_string_decorators() {
 
             @email()
             email: string;
+
+            @cpf()
+            cpf: string;
+
+            @cnpj()
+            cnpj: string;
         }
 
         const main = (): void => {
             const name: string = "Ada";
             const email: string = "ada@example.com";
+            const cpf: string = "123.456.789-09";
+            const cnpj: string = "AB.CDE.F12/3456-80";
             const input: SignupInput = {
                 name: name,
                 email: email,
+                cpf: cpf,
+                cnpj: cnpj,
             };
             console.log(input.name);
         };
@@ -1360,11 +1370,19 @@ fn emits_runtime_validator_check_for_string_decorators() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("rsts_string_len"));
     assert!(ir.contains("rsts_string_is_email"));
+    assert!(ir.contains("rsts_string_is_cpf"));
+    assert!(ir.contains("rsts_string_is_cnpj"));
     assert!(ir.contains(
         "rsts validation error: `@minLength(3)` failed for `name`: value must contain at least 3 characters"
     ));
     assert!(ir.contains(
         "rsts validation error: `@email()` failed for `email`: value must be a valid e-mail address"
+    ));
+    assert!(ir.contains(
+        "rsts validation error: `@cpf()` failed for `cpf`: value must be a valid Brazilian CPF"
+    ));
+    assert!(ir.contains(
+        "rsts validation error: `@cnpj()` failed for `cnpj`: value must be a valid Brazilian CNPJ"
     ));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }

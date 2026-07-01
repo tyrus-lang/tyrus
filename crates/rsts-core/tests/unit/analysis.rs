@@ -885,6 +885,26 @@ fn validator_failed_diagnostic_points_at_object_literal_field() {
 }
 
 #[test]
+fn validator_failed_diagnostic_points_at_literal_call_argument() {
+    let source = r#"
+        const submit = (@email() email: string): void => {};
+        submit("ada.example.com");
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("\"ada.example.com\"").unwrap();
+    assert_eq!(
+        diagnostic.range,
+        expected..expected + "\"ada.example.com\"".len()
+    );
+    assert!(diagnostic.message.contains("@email()"));
+}
+
+#[test]
 fn force_unwrap_diagnostic_is_error_with_help() {
     let source = r#"
         const value: string? = "x";

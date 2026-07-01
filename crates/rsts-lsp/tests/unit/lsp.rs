@@ -484,7 +484,7 @@ fn validator_hover_renders_signature_and_description() {
     let source = "interface UserInput { @email(\"invalid e-mail\") email: string; }";
     let offset = source.find("email").unwrap();
     let (_, markdown) = validator_hover_at(source, offset).expect("validator hover");
-    assert!(markdown.contains("Validates an e-mail address string."));
+    assert!(markdown.contains("Validates a practical ASCII e-mail address string."));
     assert!(markdown.contains("@email("));
     assert!(markdown.contains("Default message: `value must be a valid e-mail address`"));
     assert!(markdown.contains("Concrete message: `invalid e-mail`"));
