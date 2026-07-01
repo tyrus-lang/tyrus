@@ -518,8 +518,9 @@ const binary2: i32 = 0B1111;   // 15
 const octal: i32 = 0o77;       // 63
 const octal2: i32 = 0O755;     // 493
 
-// Decimal with underscore separators
+// Decimal with underscore thousands separators
 const big: i32 = 1_000_000;    // 1000000
+// Invalid decimal separators: 1_000_, 10_00, 1_00_0_000
 
 // Scientific notation (decimal float only)
 const sci: f64 = 1.5e10;       // 15000000000

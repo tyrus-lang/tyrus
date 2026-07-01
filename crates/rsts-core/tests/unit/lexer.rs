@@ -165,15 +165,37 @@ fn tokenizes_scientific_notation() {
 
 #[test]
 fn tokenizes_decimal_with_underscores() {
-    let tokens = Token::lexer("1_000 10_00 1_000_000")
+    let tokens = Token::lexer("1_000 10_000 1_000_000")
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     assert_eq!(
         tokens,
         vec![
             Token::IntLit(1000),
-            Token::IntLit(1000),
+            Token::IntLit(10000),
             Token::IntLit(1000000),
         ]
     );
+}
+
+#[test]
+fn rejects_misplaced_decimal_underscores() {
+    for source in ["1_000_", "1_00_0_000", "10_00", "1__000"] {
+        assert!(
+            Token::lexer(source).collect::<Result<Vec<_>, _>>().is_err(),
+            "`{source}` should be rejected as an invalid decimal literal"
+        );
+        assert!(
+            crate::lexer::lex(source).is_err(),
+            "`{source}` should fail through the public lexer"
+        );
+    }
+}
+
+#[test]
+fn reports_invalid_token_range() {
+    let source = "const value = 1_000_;\n";
+    let error = crate::lexer::lex(source).expect_err("invalid separator should fail lexing");
+    let start = source.find("1_000_").unwrap();
+    assert_eq!(error.range, start..start + "1_000_".len());
 }

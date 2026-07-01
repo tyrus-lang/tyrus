@@ -1,6 +1,19 @@
 use super::*;
 
 #[test]
+fn invalid_token_diagnostic_uses_lexer_range() {
+    let source = "const value = 1_000_;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0001")
+        .expect("expected invalid token diagnostic");
+    let start = source.find("1_000_").unwrap();
+    assert_eq!(diagnostic.range, start..start + "1_000_".len());
+}
+
+#[test]
 fn reports_unused_import_and_unknown_function() {
     let analysis = analyze(
         r#"import { readFileSync } from "rsts:fs";

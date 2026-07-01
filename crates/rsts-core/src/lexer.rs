@@ -60,6 +60,20 @@ fn decode_float(s: &str) -> f64 {
     s.parse::<f64>().unwrap_or(0.0)
 }
 
+fn valid_digit_separators(digits: &str, group_size: usize) -> bool {
+    if digits.starts_with('_') || digits.ends_with('_') || digits.contains("__") {
+        return false;
+    }
+    let Some((first, rest)) = digits.split_once('_') else {
+        return true;
+    };
+    !first.is_empty()
+        && first.len() <= group_size
+        && rest
+            .split('_')
+            .all(|group| !group.is_empty() && group.len() == group_size)
+}
+
 fn decode_hex(s: &str) -> i128 {
     let s = s
         .strip_prefix("0x")
@@ -86,6 +100,10 @@ fn decode_octal(s: &str) -> i128 {
 
 fn decode_decimal(s: &str) -> i128 {
     s.replace("_", "").parse::<i128>().unwrap_or(0)
+}
+
+fn decode_grouped_decimal(s: &str) -> Option<i128> {
+    valid_digit_separators(s, 3).then(|| decode_decimal(s))
 }
 
 /// All tokens recognized by the rsts lexer.
@@ -246,7 +264,7 @@ pub enum Token {
     #[regex(r"0[xX][0-9a-fA-F_]+", |lex| decode_hex(lex.slice()))]
     #[regex(r"0[bB][0-1_]+", |lex| decode_binary(lex.slice()))]
     #[regex(r"0[oO][0-7_]+", |lex| decode_octal(lex.slice()))]
-    #[regex(r"[0-9][0-9_]*", |lex| decode_decimal(lex.slice()))]
+    #[regex(r"[0-9][0-9_]*", |lex| decode_grouped_decimal(lex.slice()))]
     IntLit(i128),
 
     #[regex(r#""([^"\\]|\\.)*""#, |lex| decode_quoted_string(lex.slice()))]
@@ -454,14 +472,19 @@ pub enum Token {
     Whitespace,
 }
 
-pub fn lex(source: &str) -> Result<Vec<Token>, ()> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LexError {
+    pub range: Range<usize>,
+}
+
+pub fn lex(source: &str) -> Result<Vec<Token>, LexError> {
     Ok(lex_spanned(source)?
         .into_iter()
         .map(|(token, _)| token)
         .collect())
 }
 
-pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, ()> {
+pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError> {
     let mut lexer = Token::lexer(source).spanned().peekable();
     let mut tokens = Vec::new();
     while let Some((result, range)) = lexer.next() {
@@ -485,16 +508,16 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, ()> {
             }
             Err(_) => {
                 let Some((Token::Slash, slash_range)) = tokens.last().cloned() else {
-                    return Err(());
+                    return Err(LexError { range });
                 };
                 let before_slash = tokens
                     .get(tokens.len().saturating_sub(2))
                     .map(|(token, _)| token);
                 if !can_start_regex_literal(before_slash) {
-                    return Err(());
+                    return Err(LexError { range });
                 }
                 let Some((literal, end)) = scan_regex_literal(source, slash_range.start) else {
-                    return Err(());
+                    return Err(LexError { range });
                 };
                 tokens.pop();
                 tokens.push((Token::RegexLit(literal), slash_range.start..end));

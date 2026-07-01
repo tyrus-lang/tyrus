@@ -214,10 +214,10 @@ pub fn analyze_with_imports(
             .into_iter()
             .map(|(token, range)| SpannedToken { token, range })
             .collect::<Vec<_>>(),
-        Err(_) => {
+        Err(error) => {
             diagnostics.push(AnalysisDiagnostic {
                 code: "E0001".to_string(),
-                range: 0..source.len().min(1),
+                range: error.range,
                 severity: DiagnosticSeverity::Error,
                 message: "invalid token".to_string(),
                 related: Vec::new(),
