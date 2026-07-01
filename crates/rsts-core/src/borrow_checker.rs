@@ -392,6 +392,7 @@ impl BorrowChecker {
             }
             Expr::If { .. } | Expr::ArrowFn { .. } => {}
             Expr::IntLit(_)
+            | Expr::UIntLit(_)
             | Expr::FloatLit(_)
             | Expr::StrLit(_)
             | Expr::RegexLit { .. }
@@ -1212,6 +1213,7 @@ impl BorrowChecker {
             Expr::StrLit(_)
             | Expr::RegexLit { .. }
             | Expr::IntLit(_)
+            | Expr::UIntLit(_)
             | Expr::FloatLit(_)
             | Expr::BoolLit(_)
             | Expr::Null => {}
@@ -1375,6 +1377,7 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
             Expr::StrLit(_)
             | Expr::RegexLit { .. }
             | Expr::IntLit(_)
+            | Expr::UIntLit(_)
             | Expr::FloatLit(_)
             | Expr::BoolLit(_)
             | Expr::Null => {}

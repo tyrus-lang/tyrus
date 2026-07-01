@@ -1226,9 +1226,12 @@ fn array_len(expr: &Expr) -> Option<i64> {
 
 fn primitive_value(expr: &Expr) -> Option<Expr> {
     match expr {
-        Expr::StrLit(_) | Expr::IntLit(_) | Expr::FloatLit(_) | Expr::BoolLit(_) | Expr::Null => {
-            Some(expr.clone())
-        }
+        Expr::StrLit(_)
+        | Expr::IntLit(_)
+        | Expr::UIntLit(_)
+        | Expr::FloatLit(_)
+        | Expr::BoolLit(_)
+        | Expr::Null => Some(expr.clone()),
         Expr::Neg(inner) => match inner.as_ref() {
             Expr::IntLit(value) => Some(Expr::IntLit(-value)),
             Expr::FloatLit(value) => Some(Expr::FloatLit(-value)),

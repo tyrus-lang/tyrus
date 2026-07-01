@@ -881,6 +881,12 @@ impl<'a> NodeSpanCollector<'a> {
                 });
                 start = self.last_start();
             }
+            Expr::UIntLit(value) => {
+                self.seek(|token| {
+                    matches!(token, Token::IntOverflowLit(raw) if raw.parse::<u128>().is_ok_and(|number| number == *value))
+                });
+                start = self.last_start();
+            }
             Expr::FloatLit(value) => {
                 self.seek(|token| matches!(token, Token::FloatLit(number) if number == value));
                 start = self.last_start();
@@ -1145,6 +1151,7 @@ impl<'a> NodeSpanCollector<'a> {
             Expr::StrLit(_)
             | Expr::RegexLit { .. }
             | Expr::IntLit(_)
+            | Expr::UIntLit(_)
             | Expr::FloatLit(_)
             | Expr::BoolLit(_)
             | Expr::Null
@@ -2730,6 +2737,7 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
         Expr::StrLit(_)
         | Expr::RegexLit { .. }
         | Expr::IntLit(_)
+        | Expr::UIntLit(_)
         | Expr::FloatLit(_)
         | Expr::BoolLit(_)
         | Expr::Null

@@ -1448,7 +1448,16 @@ impl Parser {
                 }
             }
             Some(Token::IntOverflowLit(_)) => {
-                Err("integer literal does not fit in i128".to_string())
+                let Some(Token::IntOverflowLit(raw)) = self.peek().cloned() else {
+                    unreachable!();
+                };
+                match raw.parse::<u128>() {
+                    Ok(value) => {
+                        self.advance();
+                        Ok(Expr::UIntLit(value))
+                    }
+                    Err(_) => Err("integer literal does not fit in u128".to_string()),
+                }
             }
             Some(Token::FloatLit(_)) => {
                 if let Some(Token::FloatLit(f)) = self.advance().cloned() {
@@ -2314,9 +2323,10 @@ impl Parser {
                 flags: literal.flags.clone(),
             }),
             Some(Token::IntLit(n)) => Ok(Expr::IntLit(*n)),
-            Some(Token::IntOverflowLit(_)) => {
-                Err("integer literal does not fit in i128".to_string())
-            }
+            Some(Token::IntOverflowLit(raw)) => raw
+                .parse::<u128>()
+                .map(Expr::UIntLit)
+                .map_err(|_| "integer literal does not fit in u128".to_string()),
             Some(Token::FloatLit(f)) => Ok(Expr::FloatLit(*f)),
             Some(Token::FloatOverflowLit) => Err("float literal does not fit in f64".to_string()),
             Some(Token::True) => Ok(Expr::BoolLit(true)),

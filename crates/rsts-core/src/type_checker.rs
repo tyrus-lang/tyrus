@@ -50,6 +50,7 @@ pub struct InferredParameter {
 enum ValueType {
     Known(Type),
     IntegerLiteral,
+    UnsignedIntegerLiteral,
     FloatLiteral,
     Null,
     Unknown,
@@ -72,6 +73,7 @@ impl ValueType {
         match self {
             Self::Known(ty) => ty.to_string(),
             Self::IntegerLiteral => "integer literal".to_string(),
+            Self::UnsignedIntegerLiteral => "unsigned integer literal".to_string(),
             Self::FloatLiteral => "float literal".to_string(),
             Self::Null => "null".to_string(),
             Self::Unknown => "unknown".to_string(),
@@ -1606,6 +1608,7 @@ impl TypeChecker {
             }
             Expr::RegexLit { .. } => ValueType::Known(Type::Regex),
             Expr::IntLit(_) => ValueType::IntegerLiteral,
+            Expr::UIntLit(_) => ValueType::UnsignedIntegerLiteral,
             Expr::FloatLit(_) => ValueType::FloatLiteral,
             Expr::BoolLit(_) => ValueType::Known(Type::Bool),
             Expr::Null => {
@@ -2894,6 +2897,9 @@ impl TypeChecker {
         }
         match (left, right) {
             (ValueType::IntegerLiteral, ValueType::IntegerLiteral) => ValueType::Known(Type::I32),
+            (ValueType::UnsignedIntegerLiteral, ValueType::UnsignedIntegerLiteral) => {
+                ValueType::Known(Type::U128)
+            }
             (ValueType::FloatLiteral, ValueType::FloatLiteral) => ValueType::Known(Type::F64),
             (ValueType::Known(left), ValueType::Known(right))
                 if transparent_type(left) == transparent_type(right) =>
@@ -2905,6 +2911,12 @@ impl TypeChecker {
                 if is_integer_type(transparent_type(ty)) =>
             {
                 ValueType::Known(transparent_type(ty).clone())
+            }
+            (ValueType::Known(ty), ValueType::UnsignedIntegerLiteral)
+            | (ValueType::UnsignedIntegerLiteral, ValueType::Known(ty))
+                if matches!(transparent_type(ty), Type::U128) =>
+            {
+                ValueType::Known(Type::U128)
             }
             (ValueType::Known(ty), ValueType::FloatLiteral)
             | (ValueType::FloatLiteral, ValueType::Known(ty))
@@ -3936,9 +3948,12 @@ fn object_type_fields_assignable(
 
 fn is_const_assertion_value(expr: &Expr) -> bool {
     match expr {
-        Expr::StrLit(_) | Expr::IntLit(_) | Expr::FloatLit(_) | Expr::BoolLit(_) | Expr::Null => {
-            true
-        }
+        Expr::StrLit(_)
+        | Expr::IntLit(_)
+        | Expr::UIntLit(_)
+        | Expr::FloatLit(_)
+        | Expr::BoolLit(_)
+        | Expr::Null => true,
         Expr::ArrayLit(values) => values.iter().all(|value| match value {
             Expr::Spread(inner) => is_const_assertion_value(inner),
             other => is_const_assertion_value(other),
@@ -3952,9 +3967,12 @@ fn is_const_assertion_value(expr: &Expr) -> bool {
 
 fn const_assertion_type(expr: &Expr) -> Type {
     match expr {
-        Expr::StrLit(_) | Expr::IntLit(_) | Expr::FloatLit(_) | Expr::BoolLit(_) | Expr::Null => {
-            Type::Lit(Box::new(expr.clone()))
-        }
+        Expr::StrLit(_)
+        | Expr::IntLit(_)
+        | Expr::UIntLit(_)
+        | Expr::FloatLit(_)
+        | Expr::BoolLit(_)
+        | Expr::Null => Type::Lit(Box::new(expr.clone())),
         Expr::ArrayLit(values) => {
             let element = values
                 .iter()
@@ -3987,6 +4005,7 @@ fn literal_value_type(expr: &Expr) -> ValueType {
         Expr::StrLit(_) => ValueType::Known(Type::Str),
         Expr::RegexLit { .. } => ValueType::Known(Type::Regex),
         Expr::IntLit(_) => ValueType::IntegerLiteral,
+        Expr::UIntLit(_) => ValueType::UnsignedIntegerLiteral,
         Expr::FloatLit(_) => ValueType::FloatLiteral,
         Expr::BoolLit(_) => ValueType::Known(Type::Bool),
         Expr::Null => ValueType::Null,
@@ -4039,6 +4058,9 @@ fn infer_binding_type(value: &Expr, actual: &ValueType) -> Option<Type> {
             }
         }
     }
+    if matches!(actual, ValueType::UnsignedIntegerLiteral) {
+        return Some(Type::U128);
+    }
     value_type_to_type(actual)
 }
 
@@ -4058,6 +4080,7 @@ fn value_type_to_type(value: &ValueType) -> Option<Type> {
     match value {
         ValueType::Known(ty) => Some(ty.clone()),
         ValueType::IntegerLiteral => Some(Type::I32),
+        ValueType::UnsignedIntegerLiteral => Some(Type::U128),
         ValueType::FloatLiteral => Some(Type::F64),
         ValueType::Null => Some(Type::Optional(Box::new(Type::Never))),
         ValueType::Object(fields) => Some(Type::Object(
@@ -4085,6 +4108,7 @@ fn literal_expr_matches(expected: &Expr, actual: &Expr) -> bool {
     match (expected, actual) {
         (Expr::StrLit(expected), Expr::StrLit(actual)) => expected == actual,
         (Expr::IntLit(expected), Expr::IntLit(actual)) => expected == actual,
+        (Expr::UIntLit(expected), Expr::UIntLit(actual)) => expected == actual,
         (Expr::FloatLit(expected), Expr::FloatLit(actual)) => expected == actual,
         (Expr::BoolLit(expected), Expr::BoolLit(actual)) => expected == actual,
         (Expr::Null, Expr::Null) => true,
@@ -4097,6 +4121,7 @@ fn literal_underlying_type(lit_expr: &Expr) -> Option<Type> {
         Expr::StrLit(_) => Some(Type::Str),
         Expr::RegexLit { .. } => Some(Type::Regex),
         Expr::IntLit(_) => Some(Type::I32),
+        Expr::UIntLit(_) => Some(Type::U128),
         Expr::FloatLit(_) => Some(Type::F64),
         Expr::BoolLit(_) => Some(Type::Bool),
         Expr::Null => Some(Type::Never),
@@ -4110,6 +4135,7 @@ fn is_lit_assignable_to(ty: &Type, expected: &Type) -> bool {
             Expr::StrLit(_) => matches!(transparent_type(expected), Type::Str),
             Expr::RegexLit { .. } => matches!(transparent_type(expected), Type::Regex),
             Expr::IntLit(_) => is_integer_type(transparent_type(expected)),
+            Expr::UIntLit(_) => matches!(transparent_type(expected), Type::U128),
             Expr::FloatLit(_) => is_float_type(transparent_type(expected)),
             Expr::BoolLit(_) => matches!(transparent_type(expected), Type::Bool),
             _ => false,
@@ -4127,6 +4153,10 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
         ValueType::IntegerLiteral => {
             !matches!(transparent_type(expected), Type::Lit(_))
                 && is_integer_type(transparent_type(expected))
+        }
+        ValueType::UnsignedIntegerLiteral => {
+            !matches!(transparent_type(expected), Type::Lit(_))
+                && matches!(transparent_type(expected), Type::U128)
         }
         ValueType::FloatLiteral => {
             !matches!(transparent_type(expected), Type::Lit(_))
@@ -4256,9 +4286,10 @@ fn types_overlap(left: &ValueType, right: &ValueType) -> bool {
         (ValueType::Null, ValueType::Known(Type::Optional(_)))
         | (ValueType::Known(Type::Optional(_)), ValueType::Null)
         | (ValueType::Null, ValueType::Null) => true,
-        (ValueType::IntegerLiteral, other) | (other, ValueType::IntegerLiteral) => {
-            is_numeric(other)
-        }
+        (ValueType::IntegerLiteral, other)
+        | (other, ValueType::IntegerLiteral)
+        | (ValueType::UnsignedIntegerLiteral, other)
+        | (other, ValueType::UnsignedIntegerLiteral) => is_numeric(other),
         (ValueType::FloatLiteral, other) | (other, ValueType::FloatLiteral) => is_numeric(other),
         (ValueType::Known(left), ValueType::Known(right)) => {
             if matches!(left, Type::Unknown) || matches!(right, Type::Unknown) {
@@ -4299,6 +4330,7 @@ fn infer_generic_types(
     let actual = match actual {
         ValueType::Known(ty) => Some(ty.clone()),
         ValueType::IntegerLiteral => Some(Type::I32),
+        ValueType::UnsignedIntegerLiteral => Some(Type::U128),
         ValueType::FloatLiteral => Some(Type::F64),
         _ => None,
     };
@@ -4354,6 +4386,7 @@ fn infer_array_element_type(values: &[ValueType]) -> Option<Type> {
     let first = values.first()?;
     let inferred = match first {
         ValueType::IntegerLiteral => Type::I32,
+        ValueType::UnsignedIntegerLiteral => Type::U128,
         ValueType::FloatLiteral => Type::F64,
         ValueType::Known(ty) => ty.clone(),
         _ => return None,
@@ -4368,6 +4401,7 @@ fn infer_callback_return(values: &[ValueType]) -> Option<Type> {
     let first = values.first()?;
     let inferred = match first {
         ValueType::IntegerLiteral => Type::I32,
+        ValueType::UnsignedIntegerLiteral => Type::U128,
         ValueType::FloatLiteral => Type::F64,
         ValueType::Known(ty) => ty.clone(),
         ValueType::Null => return None,
@@ -4386,6 +4420,7 @@ fn concrete_value_type(value: &ValueType) -> Option<Type> {
     match value {
         ValueType::Known(ty) => Some(ty.clone()),
         ValueType::IntegerLiteral => Some(Type::I32),
+        ValueType::UnsignedIntegerLiteral => Some(Type::U128),
         ValueType::FloatLiteral => Some(Type::F64),
         ValueType::Array(values) => Some(Type::Array(Box::new(infer_array_element_type(values)?))),
         ValueType::Null
@@ -4397,14 +4432,18 @@ fn concrete_value_type(value: &ValueType) -> Option<Type> {
 }
 
 fn is_numeric(ty: &ValueType) -> bool {
-    matches!(ty, ValueType::IntegerLiteral | ValueType::FloatLiteral)
-        || matches!(ty, ValueType::Known(known) if is_numeric_type(transparent_type(known)))
+    matches!(
+        ty,
+        ValueType::IntegerLiteral | ValueType::UnsignedIntegerLiteral | ValueType::FloatLiteral
+    ) || matches!(ty, ValueType::Known(known) if is_numeric_type(transparent_type(known)))
         || matches!(ty, ValueType::Unknown | ValueType::Error)
 }
 
 fn is_integer_value(ty: &ValueType) -> bool {
-    matches!(ty, ValueType::IntegerLiteral)
-        || matches!(ty, ValueType::Known(known) if is_integer_type(transparent_type(known)))
+    matches!(
+        ty,
+        ValueType::IntegerLiteral | ValueType::UnsignedIntegerLiteral
+    ) || matches!(ty, ValueType::Known(known) if is_integer_type(transparent_type(known)))
         || matches!(ty, ValueType::Unknown | ValueType::Error)
 }
 
@@ -4782,6 +4821,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         Expr::StrLit(_)
         | Expr::RegexLit { .. }
         | Expr::IntLit(_)
+        | Expr::UIntLit(_)
         | Expr::FloatLit(_)
         | Expr::BoolLit(_)
         | Expr::Null
@@ -5003,9 +5043,10 @@ fn match_variant_literal(variant: &Type, literal: &Expr) -> bool {
         Type::Str => matches!(literal, Expr::StrLit(_)),
         Type::Regex => matches!(literal, Expr::RegexLit { .. }),
         Type::Bool => matches!(literal, Expr::BoolLit(_)),
-        Type::I32 | Type::I64 | Type::I128 | Type::U32 | Type::U64 | Type::U128 => {
+        Type::I32 | Type::I64 | Type::I128 | Type::U32 | Type::U64 => {
             matches!(literal, Expr::IntLit(_))
         }
+        Type::U128 => matches!(literal, Expr::IntLit(_) | Expr::UIntLit(_)),
         Type::F32 | Type::F64 | Type::F128 => matches!(literal, Expr::FloatLit(_)),
         Type::Never => matches!(literal, Expr::Null),
         Type::Optional(_) => matches!(literal, Expr::Null),
@@ -5041,6 +5082,7 @@ fn match_pattern_subject(pattern: &MatchPattern) -> Option<String> {
             .find_map(|field| field.binding.clone().or_else(|| Some(field.key.clone()))),
         MatchPattern::Lit(Expr::StrLit(value)) => Some(value.clone()),
         MatchPattern::Lit(Expr::IntLit(value)) => Some(value.to_string()),
+        MatchPattern::Lit(Expr::UIntLit(value)) => Some(value.to_string()),
         MatchPattern::Lit(Expr::FloatLit(value)) => Some(value.to_string()),
         MatchPattern::Lit(Expr::BoolLit(value)) => Some(value.to_string()),
         MatchPattern::Lit(Expr::Null) => Some("null".to_string()),

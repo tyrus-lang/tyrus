@@ -56,18 +56,18 @@ fn decode_regex_literal(source: &str) -> RegexLiteral {
     }
 }
 
-fn decode_float(s: &str) -> Option<f64> {
-    let value = s.parse::<f64>().ok()?;
+fn decode_float(s: &str) -> Result<f64, ()> {
+    let value = s.parse::<f64>().map_err(|_| ())?;
     if !value.is_finite() {
-        return None;
+        return Err(());
     }
     if !s.contains(['e', 'E']) {
         let integer_digits = s.split('.').next().unwrap_or("").len();
         if integer_digits > 15 {
-            return None;
+            return Err(());
         }
     }
-    Some(value)
+    Ok(value)
 }
 
 fn valid_digit_separators(digits: &str, group_size: usize) -> bool {
@@ -108,20 +108,60 @@ fn decode_octal(s: &str) -> i128 {
     i128::from_str_radix(s.replace("_", "").as_str(), 8).unwrap_or(0)
 }
 
-fn decode_grouped_decimal(s: &str) -> Option<i128> {
+fn decode_grouped_decimal(s: &str) -> Result<i128, ()> {
     if !valid_digit_separators(s, 3) {
-        return None;
+        return Err(());
     }
-    s.replace("_", "").parse::<i128>().ok()
+    s.replace("_", "").parse::<i128>().map_err(|_| ())
 }
 
 fn normalized_decimal_overflow(s: &str) -> Option<String> {
+    if !s
+        .chars()
+        .all(|character| character.is_ascii_digit() || character == '_')
+    {
+        return None;
+    }
     if !valid_digit_separators(s, 3) {
         return None;
     }
     let normalized = s.replace("_", "");
-    let value = normalized.parse::<u128>().ok()?;
-    (value > i128::MAX as u128).then_some(normalized)
+    let i128_max = i128::MAX.to_string();
+    (normalized.len() > i128_max.len()
+        || (normalized.len() == i128_max.len() && normalized > i128_max))
+        .then_some(normalized)
+}
+
+fn trim_source_range(source: &str, range: Range<usize>) -> Option<Range<usize>> {
+    let text = source.get(range.clone())?;
+    let start_offset = text.len() - text.trim_start().len();
+    let end_offset = text.trim_end().len();
+    (start_offset < end_offset).then_some(range.start + start_offset..range.start + end_offset)
+}
+
+fn skipped_numeric_token(
+    source: &str,
+    range: Range<usize>,
+) -> Option<Result<(Token, Range<usize>), LexError>> {
+    let range = trim_source_range(source, range)?;
+    let text = source.get(range.clone())?;
+    if text.starts_with("//") || text.starts_with("/*") {
+        return None;
+    }
+    if text.contains(['.', 'e', 'E']) && is_float_literal_shape(text) {
+        return Some(Ok((Token::FloatOverflowLit, range)));
+    }
+    if let Some(normalized) = normalized_decimal_overflow(text) {
+        return Some(Ok((Token::IntOverflowLit(normalized), range)));
+    }
+    if text.chars().any(|character| character.is_ascii_digit())
+        && text.chars().all(|character| {
+            character.is_ascii_digit() || matches!(character, '_' | '.' | 'e' | 'E' | '+' | '-')
+        })
+    {
+        return Some(Err(LexError { range }));
+    }
+    None
 }
 
 fn is_float_literal_shape(s: &str) -> bool {
@@ -523,7 +563,13 @@ pub fn lex(source: &str) -> Result<Vec<Token>, LexError> {
 pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError> {
     let mut lexer = Token::lexer(source).spanned().peekable();
     let mut tokens = Vec::new();
+    let mut cursor = 0;
     while let Some((result, range)) = lexer.next() {
+        if range.start > cursor {
+            if let Some(skipped) = skipped_numeric_token(source, cursor..range.start) {
+                tokens.push(skipped?);
+            }
+        }
         match result {
             Ok(token) => {
                 if matches!(token, Token::Slash)
@@ -537,24 +583,28 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError>
                         {
                             lexer.next();
                         }
+                        cursor = end;
                         continue;
                     }
                 }
+                cursor = range.end;
                 tokens.push((token, range));
             }
             Err(_) => {
-                if let Some(normalized) = source
-                    .get(range.clone())
-                    .and_then(normalized_decimal_overflow)
-                {
-                    tokens.push((Token::IntOverflowLit(normalized), range));
-                    continue;
-                }
                 if source
                     .get(range.clone())
                     .is_some_and(is_float_literal_shape)
                 {
                     tokens.push((Token::FloatOverflowLit, range));
+                    cursor = tokens.last().map(|(_, range)| range.end).unwrap_or(cursor);
+                    continue;
+                }
+                if let Some(normalized) = source
+                    .get(range.clone())
+                    .and_then(normalized_decimal_overflow)
+                {
+                    tokens.push((Token::IntOverflowLit(normalized), range));
+                    cursor = tokens.last().map(|(_, range)| range.end).unwrap_or(cursor);
                     continue;
                 }
                 let Some((Token::Slash, slash_range)) = tokens.last().cloned() else {
@@ -577,7 +627,13 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError>
                 {
                     lexer.next();
                 }
+                cursor = end;
             }
+        }
+    }
+    if cursor < source.len() {
+        if let Some(skipped) = skipped_numeric_token(source, cursor..source.len()) {
+            tokens.push(skipped?);
         }
     }
     Ok(tokens)

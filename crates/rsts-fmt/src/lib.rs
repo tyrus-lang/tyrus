@@ -397,6 +397,7 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
         Expr::StrLit(_)
         | Expr::RegexLit { .. }
         | Expr::IntLit(_)
+        | Expr::UIntLit(_)
         | Expr::FloatLit(_)
         | Expr::BoolLit(_)
         | Expr::Null => {}

@@ -15,17 +15,17 @@ fn invalid_token_diagnostic_uses_lexer_range() {
 
 #[test]
 fn integer_overflow_diagnostic_uses_literal_range() {
-    let source = "const maxI128a = 170_141_183_460_469_231_731_687_303_715_884_105_728;\n";
+    let source = "const tooLarge = 340_282_366_920_938_463_463_374_607_431_768_211_456;\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
         .iter()
         .find(|diagnostic| diagnostic.code == "E0002")
         .expect("expected integer overflow parse diagnostic");
-    let literal = "170_141_183_460_469_231_731_687_303_715_884_105_728";
+    let literal = "340_282_366_920_938_463_463_374_607_431_768_211_456";
     let start = source.find(literal).unwrap();
     assert_eq!(diagnostic.range, start..start + literal.len());
-    assert_eq!(diagnostic.message, "integer literal does not fit in i128");
+    assert_eq!(diagnostic.message, "integer literal does not fit in u128");
 }
 
 #[test]

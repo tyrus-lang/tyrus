@@ -437,6 +437,7 @@ impl Analyzer {
             Expr::StrLit(_)
             | Expr::RegexLit { .. }
             | Expr::IntLit(_)
+            | Expr::UIntLit(_)
             | Expr::FloatLit(_)
             | Expr::BoolLit(_)
             | Expr::Null => {}

@@ -1189,7 +1189,12 @@ impl<'ctx> Codegen<'ctx> {
     fn is_narrowing_literal(expr: &Expr) -> bool {
         matches!(
             expr,
-            Expr::StrLit(_) | Expr::IntLit(_) | Expr::FloatLit(_) | Expr::BoolLit(_) | Expr::Null
+            Expr::StrLit(_)
+                | Expr::IntLit(_)
+                | Expr::UIntLit(_)
+                | Expr::FloatLit(_)
+                | Expr::BoolLit(_)
+                | Expr::Null
         )
     }
 
@@ -1344,6 +1349,7 @@ impl<'ctx> Codegen<'ctx> {
         match (expected, actual) {
             (Expr::StrLit(expected), Expr::StrLit(actual)) => expected == actual,
             (Expr::IntLit(expected), Expr::IntLit(actual)) => expected == actual,
+            (Expr::UIntLit(expected), Expr::UIntLit(actual)) => expected == actual,
             (Expr::FloatLit(expected), Expr::FloatLit(actual)) => expected == actual,
             (Expr::BoolLit(expected), Expr::BoolLit(actual)) => expected == actual,
             (Expr::Null, Expr::Null) => true,
@@ -2010,6 +2016,7 @@ fn can_codegen_assign_to_variant(expr: &Expr, source: &Type, variant: &Type) -> 
     }
     match expr {
         Expr::IntLit(_) => is_integer_type(variant) || is_float_type(variant),
+        Expr::UIntLit(_) => matches!(variant, Type::U128),
         Expr::FloatLit(_) => is_float_type(variant) || is_integer_type(variant),
         _ => {
             (is_integer_type(source) && (is_integer_type(variant) || is_float_type(variant)))

@@ -23,6 +23,12 @@ impl<'ctx> Codegen<'ctx> {
             .const_int_arbitrary_precision(&[bits as u64, (bits >> 64) as u64])
     }
 
+    fn const_u128_value(&self, value: u128) -> IntValue<'ctx> {
+        self.context
+            .i128_type()
+            .const_int_arbitrary_precision(&[value as u64, (value >> 64) as u64])
+    }
+
     /// Emit a call to the runtime panic helper (`rsts_panic`), which reports the
     /// message on stderr and aborts. Error output must never go to stdout, which
     /// is reserved for the program's normal output. The current block is left
@@ -196,6 +202,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_expr(&mut self, expr: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
         match expr {
             Expr::IntLit(n) => Ok(self.context.i32_type().const_int(*n as u64, true).into()),
+            Expr::UIntLit(n) => Ok(self.const_u128_value(*n).into()),
             Expr::FloatLit(f) => Ok(self.context.f64_type().const_float(*f).into()),
             Expr::BoolLit(b) => Ok(self.context.bool_type().const_int(*b as u64, false).into()),
             Expr::Null => {
@@ -983,6 +990,7 @@ impl<'ctx> Codegen<'ctx> {
                 .const_int(*value as u64, false)
                 .into()),
             (Expr::IntLit(value), Type::U128) => Ok(self.const_i128_value(*value).into()),
+            (Expr::UIntLit(value), Type::U128) => Ok(self.const_u128_value(*value).into()),
             (Expr::FloatLit(value), Type::F32) => {
                 Ok(self.context.f32_type().const_float(*value).into())
             }
@@ -2381,6 +2389,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }),
             Expr::IntLit(_) => Some(Type::I32),
+            Expr::UIntLit(_) => Some(Type::U128),
             Expr::FloatLit(_) => Some(Type::F64),
             Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
             Expr::RegexLit { .. } => Some(Type::Regex),

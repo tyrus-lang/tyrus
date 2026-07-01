@@ -193,6 +193,7 @@ impl<'ctx> Codegen<'ctx> {
             Expr::StrLit(_) => Type::Str,
             Expr::RegexLit { .. } => Type::Regex,
             Expr::IntLit(_) => Type::I32,
+            Expr::UIntLit(_) => Type::U128,
             Expr::FloatLit(_) => Type::F64,
             Expr::BoolLit(_) => Type::Bool,
             Expr::Null => Type::Never,
@@ -1115,6 +1116,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn codegen_expr_type(&self, expression: &Expr) -> Option<Type> {
         match expression {
             Expr::IntLit(_) => Some(Type::I32),
+            Expr::UIntLit(_) => Some(Type::U128),
             Expr::FloatLit(_) => Some(Type::F64),
             _ => self
                 .expr_type_hint(expression)

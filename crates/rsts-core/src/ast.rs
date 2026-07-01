@@ -166,6 +166,7 @@ pub fn expr_display(expr: &Expr) -> String {
             format!("/{}/{}", pattern.replace('/', "\\/"), flags)
         }
         Expr::IntLit(n) => n.to_string(),
+        Expr::UIntLit(n) => n.to_string(),
         Expr::FloatLit(n) => format!("{n}"),
         Expr::BoolLit(true) => "true".to_string(),
         Expr::BoolLit(false) => "false".to_string(),
@@ -180,6 +181,7 @@ pub fn lit_display(expr: &Expr) -> String {
     match expr {
         Expr::StrLit(s) => format!("\"{s}\""),
         Expr::IntLit(n) => n.to_string(),
+        Expr::UIntLit(n) => n.to_string(),
         Expr::FloatLit(n) => {
             let s = format!("{n}");
             if !s.contains('.') {
@@ -316,6 +318,7 @@ pub enum Expr {
     },
     TemplateLit(Vec<TemplatePart>),
     IntLit(i128),
+    UIntLit(u128),
     FloatLit(f64),
     BoolLit(bool),
     Null,

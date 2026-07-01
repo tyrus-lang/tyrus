@@ -57,6 +57,7 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
             const inferredHuge = 3_000_000_000_000_000_000_000;
             const explicitHuge: i128 = inferredHuge;
             const unsigned: u128 = u128.MAX;
+            const unsignedFromLiteral: u128 = 170_141_183_460_469_231_731_687_303_715_884_105_728;
             const smallUnsigned: u32 = 42;
             const unsignedSum: u64 = (smallUnsigned as u64) + 1;
             const wideFloat: f128 = unsignedSum as f128;
@@ -66,6 +67,7 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
             console.log(signedMinLiteral);
             console.log(explicitHuge);
             console.log(unsigned);
+            console.log(unsignedFromLiteral);
             console.log(wideFloat);
             console.log(narrowed);
             console.log(signedNarrow);

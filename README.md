@@ -521,8 +521,10 @@ const octal2: i32 = 0O755;     // 493
 // Decimal with underscore thousands separators
 const big: i32 = 1_000_000;    // 1000000
 // Invalid decimal separators: 1_000_, 10_00, 1_00_0_000
-// Integer overflow is rejected; the one accepted out-of-positive-range form is
-// the negated i128 minimum: -170_141_183_460_469_231_731_687_303_715_884_105_728
+// Positive integer literals up to u128.MAX are accepted. Values beyond i128.MAX
+// infer u128 and require a u128 context when annotated. Integer overflow beyond
+// u128.MAX is rejected; the accepted signed negative boundary is:
+// -170_141_183_460_469_231_731_687_303_715_884_105_728
 
 // Scientific notation (decimal float only)
 const sci: f64 = 1.5e10;       // 15000000000
@@ -580,12 +582,13 @@ counter += 1;
 
 ### Type inference
 
-When a `const` or `let` declaration has an initializer, the type annotation is optional — the compiler infers it from the value. Integer literals infer `i32`, widening to `i64` and then `i128` as needed, float literals infer `f64`, and every other initializer takes its natural type (`string`, `boolean`, arrays, objects, call results, …):
+When a `const` or `let` declaration has an initializer, the type annotation is optional — the compiler infers it from the value. Integer literals infer `i32`, widening to `i64`, `i128`, and then `u128` for positive values beyond `i128.MAX`, float literals infer `f64`, and every other initializer takes its natural type (`string`, `boolean`, arrays, objects, call results, …):
 
 ```typescript
 const count = 42;          // i32
 const big = 5000000000;    // i64 (out of i32 range)
 const huge = 3_000_000_000_000_000_000_000; // i128 (out of i64 range)
+const unsignedHuge = 170_141_183_460_469_231_731_687_303_715_884_105_728; // u128
 const ratio = 3.14;        // f64
 const label = "rsts";      // string
 const active = true;       // boolean

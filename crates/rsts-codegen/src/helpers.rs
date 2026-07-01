@@ -92,6 +92,7 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
             Expr::StrLit(_)
             | Expr::RegexLit { .. }
             | Expr::IntLit(_)
+            | Expr::UIntLit(_)
             | Expr::FloatLit(_)
             | Expr::BoolLit(_)
             | Expr::Null => {}
@@ -382,6 +383,7 @@ pub(super) fn mangle_type(ty: &Type) -> String {
                 Expr::StrLit(_) => Type::Str,
                 Expr::RegexLit { .. } => Type::Regex,
                 Expr::IntLit(_) => Type::I32,
+                Expr::UIntLit(_) => Type::U128,
                 Expr::FloatLit(_) => Type::F64,
                 Expr::BoolLit(_) => Type::Bool,
                 _ => Type::Never,

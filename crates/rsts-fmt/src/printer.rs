@@ -1044,6 +1044,7 @@ impl Printer {
             }
             Expr::TemplateLit(parts) => self.print_template_lit(parts),
             Expr::IntLit(n) => self.push(&n.to_string()),
+            Expr::UIntLit(n) => self.push(&n.to_string()),
             Expr::FloatLit(n) => {
                 let s = format(n);
                 self.push(&s);
@@ -1696,6 +1697,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
                 s.len()
             }
         }
+        Expr::UIntLit(n) => n.to_string().len(),
         Expr::FloatLit(n) => format(n).len(),
         Expr::BoolLit(true) => 4,
         Expr::BoolLit(false) => 5,

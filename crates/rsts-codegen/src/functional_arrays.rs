@@ -164,6 +164,7 @@ impl<'ctx> Codegen<'ctx> {
                 .cloned()
                 .or_else(|| self.expr_type_hint(expression)),
             Expr::IntLit(_) => Some(Type::I32),
+            Expr::UIntLit(_) => Some(Type::U128),
             Expr::FloatLit(_) => Some(Type::F64),
             Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
             Expr::BoolLit(_) | Expr::Not(_) => Some(Type::Bool),
