@@ -55,6 +55,20 @@ fn accepts_regular_expression_literals() {
 }
 
 #[test]
+fn rejects_unsupported_regular_expression_flags_during_type_check() {
+    let diagnostics = diagnostics("const slugPattern: RegExp = /^[a-z0-9-]+$/g;");
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E0309"
+                && diagnostic
+                    .message
+                    .contains("`RegExp` flag `g` is not supported")
+        }),
+        "expected unsupported RegExp flag diagnostic, got {diagnostics:#?}"
+    );
+}
+
+#[test]
 fn infers_integer_literal_widening_to_i64() {
     // A literal outside the i32 range infers i64.
     assert_eq!(

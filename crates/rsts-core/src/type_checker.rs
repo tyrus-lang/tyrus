@@ -3,8 +3,8 @@ use crate::ast::{
     ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
 };
 use crate::validators::{
-    validate_decorator, validate_decorator_set, validate_literal_value, validator_display,
-    ValidatorDiagnosticSeverity, ValidatorTargetKind,
+    regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
+    validate_literal_value, validator_display, ValidatorDiagnosticSeverity, ValidatorTargetKind,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -1677,7 +1677,12 @@ impl TypeChecker {
                 }
                 ValueType::Known(Type::Str)
             }
-            Expr::RegexLit { .. } => ValueType::Known(Type::Regex),
+            Expr::RegexLit { flags, .. } => {
+                if let Err(message) = regex_runtime_pattern_with_context("", flags, "RegExp") {
+                    self.error("E0309", message, None);
+                }
+                ValueType::Known(Type::Regex)
+            }
             Expr::IntLit(value) if *value < 0 => ValueType::NegativeIntegerLiteral,
             Expr::IntLit(_) => ValueType::IntegerLiteral,
             Expr::UIntLit(_) => ValueType::UnsignedIntegerLiteral,

@@ -491,6 +491,11 @@ pub fn analyze_with_imports(
                 help = enriched.help;
             }
         }
+        if diagnostic.code == "E0309" {
+            if let Some(precise) = locate_unsupported_regex_flag(&message, source, &tokens) {
+                range = precise;
+            }
+        }
         if diagnostic.code == "E0428" {
             if let Some(subject) = &diagnostic.subject {
                 if let Some(enriched) = enrich_duplicate_declaration(subject, &range, &symbols) {
@@ -1958,6 +1963,30 @@ fn fallback_diagnostic_range(message: &str, tokens: &[SpannedToken]) -> Range<us
                 .map(|token| token.range.clone())
         })
         .unwrap_or(0..0)
+}
+
+fn locate_unsupported_regex_flag(
+    message: &str,
+    source: &str,
+    tokens: &[SpannedToken],
+) -> Option<Range<usize>> {
+    let flag = message.split('`').nth(3)?.chars().next()?;
+    tokens.iter().find_map(|token| {
+        let Token::RegexLit(literal) = &token.token else {
+            return None;
+        };
+        if !literal.flags.contains(flag) {
+            return None;
+        }
+        let text = source.get(token.range.clone())?;
+        let flags_start = text.rfind('/').map(|index| index + 1)?;
+        let relative = text[flags_start..]
+            .char_indices()
+            .find(|(_, character)| *character == flag)
+            .map(|(index, _)| flags_start + index)?;
+        let start = token.range.start + relative;
+        Some(start..start + flag.len_utf8())
+    })
 }
 
 pub fn render_diagnostic(path: &Path, source: &str, diagnostic: &AnalysisDiagnostic) -> String {

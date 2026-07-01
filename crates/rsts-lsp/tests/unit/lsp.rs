@@ -756,6 +756,36 @@ fn completes_string_members() {
     );
     let trim = items.iter().find(|item| item.label == "trim").unwrap();
     assert_eq!(trim.insert_text.as_deref(), Some("trim()"));
+
+    let match_item = items.iter().find(|item| item.label == "match").unwrap();
+    assert_eq!(
+        match_item.detail.as_deref(),
+        Some("(pattern: RegExp) => string[]?")
+    );
+    assert_eq!(
+        match_item.insert_text.as_deref(),
+        Some("match(${1:pattern})")
+    );
+    let split = items.iter().find(|item| item.label == "split").unwrap();
+    assert_eq!(
+        split.detail.as_deref(),
+        Some("(separator: string | RegExp) => string[]")
+    );
+}
+
+#[test]
+fn completes_regexp_members() {
+    let items = regex_completion_items();
+    let exec = items.iter().find(|item| item.label == "exec").unwrap();
+    assert_eq!(exec.kind, Some(CompletionItemKind::METHOD));
+    assert_eq!(exec.detail.as_deref(), Some("(input: string) => string[]?"));
+    assert_eq!(exec.insert_text.as_deref(), Some("exec(${1:input})"));
+
+    let source = items.iter().find(|item| item.label == "source").unwrap();
+    assert_eq!(source.kind, Some(CompletionItemKind::FIELD));
+    assert_eq!(source.detail.as_deref(), Some("string"));
+    let last_index = items.iter().find(|item| item.label == "lastIndex").unwrap();
+    assert_eq!(last_index.detail.as_deref(), Some("i32"));
 }
 
 #[test]
@@ -772,6 +802,23 @@ fn member_completion_does_not_fall_back_to_globals_for_dangling_dot() {
     assert!(items.iter().any(|item| item.label == "length"));
     assert!(!items.iter().any(|item| item.label == "import"));
     assert!(!items.iter().any(|item| item.label == "i32"));
+}
+
+#[test]
+fn member_completion_offers_regexp_members() {
+    let source = r#"
+        const pattern: RegExp = /rsts/i;
+
+        console.log(pattern.
+    "#;
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+
+    assert!(items.iter().any(|item| item.label == "test"));
+    assert!(items.iter().any(|item| item.label == "exec"));
+    assert!(items.iter().any(|item| item.label == "source"));
+    assert!(items.iter().any(|item| item.label == "lastIndex"));
+    assert!(!items.iter().any(|item| item.label == "charAt"));
 }
 
 #[test]

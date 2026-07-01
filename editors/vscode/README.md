@@ -18,7 +18,7 @@ The extension currently provides:
 - go to definition within the current file and across imported local modules;
 - completion for local symbols, imported symbols, native exports, and function
   call snippets;
-- member completion for arrays, strings, and `HttpRouter`;
+- member completion for arrays, strings, `RegExp`, and `HttpRouter`;
 - keyword, literal, primitive type, native type, interface, and type alias
   completions;
 - syntax highlighting and completions for the full numeric type set:

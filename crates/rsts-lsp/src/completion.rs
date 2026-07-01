@@ -117,6 +117,7 @@ fn member_completion_items_for_type(ty: &Type) -> Option<Vec<CompletionItem>> {
         Type::Named(name) if name == "HttpRouter" => Some(http_router_completion_items()),
         Type::Array(_) => Some(array_completion_items()),
         Type::Str => Some(string_completion_items()),
+        Type::Regex => Some(regex_completion_items()),
         Type::Lit(expr) if matches!(expr.as_ref(), rsts_core::ast::Expr::StrLit(_)) => {
             Some(string_completion_items())
         }
@@ -177,6 +178,7 @@ fn parse_completion_type(source: &str) -> Option<Type> {
         "f64" => Type::F64,
         "f128" => Type::F128,
         "boolean" => Type::Bool,
+        "RegExp" => Type::Regex,
         "string" => Type::Str,
         "void" => Type::Void,
         "unknown" => Type::Unknown,
@@ -710,9 +712,21 @@ pub(super) fn string_completion_items() -> Vec<CompletionItem> {
         ("trimEnd", "() => string", &[][..]),
         ("toLowerCase", "() => string", &[][..]),
         ("toUpperCase", "() => string", &[][..]),
+        ("match", "(pattern: RegExp) => string[]?", &["pattern"][..]),
+        (
+            "matchAll",
+            "(pattern: RegExp) => string[][]?",
+            &["pattern"][..],
+        ),
+        ("search", "(pattern: RegExp) => i32", &["pattern"][..]),
+        (
+            "split",
+            "(separator: string | RegExp) => string[]",
+            &["separator"][..],
+        ),
         (
             "replace",
-            "(search: string, replacement: string) => string",
+            "(search: string | RegExp, replacement: string) => string",
             &["search", "replacement"][..],
         ),
         ("repeat", "(count: i64) => string", &["count"][..]),
@@ -753,6 +767,56 @@ pub(super) fn string_completion_items() -> Vec<CompletionItem> {
         detail: Some("i64".to_string()),
         ..CompletionItem::default()
     });
+    items
+}
+
+pub(super) fn regex_completion_items() -> Vec<CompletionItem> {
+    let mut items = [
+        ("test", "(input: string) => boolean", &["input"][..]),
+        ("exec", "(input: string) => string[]?", &["input"][..]),
+        ("execAll", "(input: string) => string[][]?", &["input"][..]),
+        ("toString", "() => string", &[][..]),
+    ]
+    .into_iter()
+    .map(|(name, detail, parameters)| {
+        let mut item = CompletionItem {
+            label: name.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(detail.to_string()),
+            ..CompletionItem::default()
+        };
+        apply_function_snippet(
+            &mut item,
+            name,
+            &parameters
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect::<Vec<_>>(),
+        );
+        item
+    })
+    .collect::<Vec<_>>();
+    items.extend(
+        [
+            ("source", "string"),
+            ("flags", "string"),
+            ("ignoreCase", "boolean"),
+            ("multiline", "boolean"),
+            ("dotAll", "boolean"),
+            ("global", "boolean"),
+            ("sticky", "boolean"),
+            ("unicode", "boolean"),
+            ("hasIndices", "boolean"),
+            ("lastIndex", "i32"),
+        ]
+        .into_iter()
+        .map(|(label, detail)| CompletionItem {
+            label: label.to_string(),
+            kind: Some(CompletionItemKind::FIELD),
+            detail: Some(detail.to_string()),
+            ..CompletionItem::default()
+        }),
+    );
     items
 }
 

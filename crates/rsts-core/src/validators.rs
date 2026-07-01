@@ -1430,6 +1430,14 @@ fn arg_kind_label(kind: ArgKind) -> &'static str {
 }
 
 pub fn regex_runtime_pattern(pattern: &str, flags: &str) -> Result<String, String> {
+    regex_runtime_pattern_with_context(pattern, flags, "@regex")
+}
+
+pub fn regex_runtime_pattern_with_context(
+    pattern: &str,
+    flags: &str,
+    context: &str,
+) -> Result<String, String> {
     let mut normalized_flags = String::new();
     for flag in flags.chars() {
         match flag {
@@ -1440,7 +1448,7 @@ pub fn regex_runtime_pattern(pattern: &str, flags: &str) -> Result<String, Strin
             }
             other => {
                 return Err(format!(
-                    "`@regex` flag `{other}` is not supported; supported flags are `i`, `m`, `s`, and `x`"
+                    "`{context}` flag `{other}` is not supported; supported flags are `i`, `m`, `s`, and `x`"
                 ));
             }
         }
