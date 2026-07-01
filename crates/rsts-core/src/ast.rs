@@ -315,7 +315,7 @@ pub enum Expr {
         flags: String,
     },
     TemplateLit(Vec<TemplatePart>),
-    IntLit(i64),
+    IntLit(i128),
     FloatLit(f64),
     BoolLit(bool),
     Null,
@@ -713,7 +713,7 @@ pub struct EnumDiagnostic {
 
 #[derive(Debug, Clone, PartialEq)]
 enum EnumLit {
-    Int(i64),
+    Int(i128),
     Str,
     Bool,
     Float,
@@ -772,7 +772,7 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
         let resolved = members
             .iter()
             .enumerate()
-            .map(|(index, member)| (member.name.clone(), Expr::IntLit(index as i64)))
+            .map(|(index, member)| (member.name.clone(), Expr::IntLit(index as i128)))
             .collect();
         return (
             ResolvedEnum {
@@ -846,7 +846,7 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
         } else if matches!(repr_ty, Type::I32) {
             // i32 inference: a value that does not fit suggests a wider type.
             if let EnumLit::Int(n) = kind {
-                if n < i32::MIN as i64 || n > i32::MAX as i64 {
+                if n < i128::from(i32::MIN) || n > i128::from(i32::MAX) {
                     diagnostics.push(EnumDiagnostic {
                         code: "E0705",
                         message: format!(

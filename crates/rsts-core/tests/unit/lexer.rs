@@ -89,6 +89,14 @@ fn tokenizes_full_numeric_type_set() {
 }
 
 #[test]
+fn tokenizes_integer_literals_wider_than_i64() {
+    let tokens = Token::lexer("3_000_000_000_000_000_000_000")
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(tokens, vec![Token::IntLit(3_000_000_000_000_000_000_000)]);
+}
+
+#[test]
 fn decodes_escaped_delimiters_and_control_characters() {
     let source = r#""She said \"hello\"\n" 'It\'s rsts\t!'"#;
     let tokens = Token::lexer(source).collect::<Result<Vec<_>, _>>().unwrap();

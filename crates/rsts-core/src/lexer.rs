@@ -60,32 +60,32 @@ fn decode_float(s: &str) -> f64 {
     s.parse::<f64>().unwrap_or(0.0)
 }
 
-fn decode_hex(s: &str) -> i64 {
+fn decode_hex(s: &str) -> i128 {
     let s = s
         .strip_prefix("0x")
         .or_else(|| s.strip_prefix("0X"))
         .unwrap();
-    i64::from_str_radix(s.replace("_", "").as_str(), 16).unwrap_or(0)
+    i128::from_str_radix(s.replace("_", "").as_str(), 16).unwrap_or(0)
 }
 
-fn decode_binary(s: &str) -> i64 {
+fn decode_binary(s: &str) -> i128 {
     let s = s
         .strip_prefix("0b")
         .or_else(|| s.strip_prefix("0B"))
         .unwrap();
-    i64::from_str_radix(s.replace("_", "").as_str(), 2).unwrap_or(0)
+    i128::from_str_radix(s.replace("_", "").as_str(), 2).unwrap_or(0)
 }
 
-fn decode_octal(s: &str) -> i64 {
+fn decode_octal(s: &str) -> i128 {
     let s = s
         .strip_prefix("0o")
         .or_else(|| s.strip_prefix("0O"))
         .unwrap();
-    i64::from_str_radix(s.replace("_", "").as_str(), 8).unwrap_or(0)
+    i128::from_str_radix(s.replace("_", "").as_str(), 8).unwrap_or(0)
 }
 
-fn decode_decimal(s: &str) -> i64 {
-    s.replace("_", "").parse::<i64>().unwrap_or(0)
+fn decode_decimal(s: &str) -> i128 {
+    s.replace("_", "").parse::<i128>().unwrap_or(0)
 }
 
 /// All tokens recognized by the rsts lexer.
@@ -247,7 +247,7 @@ pub enum Token {
     #[regex(r"0[bB][0-1_]+", |lex| decode_binary(lex.slice()))]
     #[regex(r"0[oO][0-7_]+", |lex| decode_octal(lex.slice()))]
     #[regex(r"[0-9][0-9_]*", |lex| decode_decimal(lex.slice()))]
-    IntLit(i64),
+    IntLit(i128),
 
     #[regex(r#""([^"\\]|\\.)*""#, |lex| decode_quoted_string(lex.slice()))]
     #[regex(r"'([^'\\]|\\.)*'", |lex| decode_quoted_string(lex.slice()))]

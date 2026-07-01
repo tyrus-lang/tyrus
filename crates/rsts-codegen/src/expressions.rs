@@ -3,8 +3,8 @@
 use super::*;
 
 /// Extract a compile-time integer value from a literal or negated literal,
-/// used to widen out-of-`i32`-range initializers to `i64` during inference.
-fn codegen_const_int(expr: &Expr) -> Option<i64> {
+/// used to widen out-of-`i32`-range initializers during inference.
+fn codegen_const_int(expr: &Expr) -> Option<i128> {
     match expr {
         Expr::IntLit(value) => Some(*value),
         Expr::Neg(inner) => match inner.as_ref() {
@@ -16,6 +16,13 @@ fn codegen_const_int(expr: &Expr) -> Option<i64> {
 }
 
 impl<'ctx> Codegen<'ctx> {
+    fn const_i128_value(&self, value: i128) -> IntValue<'ctx> {
+        let bits = value as u128;
+        self.context
+            .i128_type()
+            .const_int_arbitrary_precision(&[bits as u64, (bits >> 64) as u64])
+    }
+
     /// Emit a call to the runtime panic helper (`rsts_panic`), which reports the
     /// message on stderr and aborts. Error output must never go to stdout, which
     /// is reserved for the program's normal output. The current block is left
@@ -964,11 +971,7 @@ impl<'ctx> Codegen<'ctx> {
                 .i64_type()
                 .const_int(*value as u64, true)
                 .into()),
-            (Expr::IntLit(value), Type::I128) => Ok(self
-                .context
-                .i128_type()
-                .const_int(*value as u64, true)
-                .into()),
+            (Expr::IntLit(value), Type::I128) => Ok(self.const_i128_value(*value).into()),
             (Expr::IntLit(value), Type::U32) => Ok(self
                 .context
                 .i32_type()
@@ -979,11 +982,7 @@ impl<'ctx> Codegen<'ctx> {
                 .i64_type()
                 .const_int(*value as u64, false)
                 .into()),
-            (Expr::IntLit(value), Type::U128) => Ok(self
-                .context
-                .i128_type()
-                .const_int(*value as u64, false)
-                .into()),
+            (Expr::IntLit(value), Type::U128) => Ok(self.const_i128_value(*value).into()),
             (Expr::FloatLit(value), Type::F32) => {
                 Ok(self.context.f32_type().const_float(*value).into())
             }
@@ -2536,11 +2535,14 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Infer the declared type of a `const`/`let` initializer written without an
     /// annotation (`Type::Infer`). Mirrors the type checker: integer literals
-    /// widen to `i64` outside the `i32` range, object literals become an
+    /// widen to `i64` and `i128` as needed, object literals become an
     /// anonymous `Type::Object`, and everything else uses `expr_type_hint`.
     pub(super) fn infer_decl_type(&self, value: &Expr) -> Option<Type> {
         if let Some(literal) = codegen_const_int(value) {
-            if literal < i64::from(i32::MIN) || literal > i64::from(i32::MAX) {
+            if literal < i128::from(i64::MIN) || literal > i128::from(i64::MAX) {
+                return Some(Type::I128);
+            }
+            if literal < i128::from(i32::MIN) || literal > i128::from(i32::MAX) {
                 return Some(Type::I64);
             }
         }

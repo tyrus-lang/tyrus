@@ -575,11 +575,12 @@ counter += 1;
 
 ### Type inference
 
-When a `const` or `let` declaration has an initializer, the type annotation is optional — the compiler infers it from the value. Integer literals infer `i32` (widening to `i64` when the value falls outside the `i32` range), float literals infer `f64`, and every other initializer takes its natural type (`string`, `boolean`, arrays, objects, call results, …):
+When a `const` or `let` declaration has an initializer, the type annotation is optional — the compiler infers it from the value. Integer literals infer `i32`, widening to `i64` and then `i128` as needed, float literals infer `f64`, and every other initializer takes its natural type (`string`, `boolean`, arrays, objects, call results, …):
 
 ```typescript
 const count = 42;          // i32
 const big = 5000000000;    // i64 (out of i32 range)
+const huge = 3_000_000_000_000_000_000_000; // i128 (out of i64 range)
 const ratio = 3.14;        // f64
 const label = "rsts";      // string
 const active = true;       // boolean

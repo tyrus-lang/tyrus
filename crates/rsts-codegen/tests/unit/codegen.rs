@@ -53,6 +53,8 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
     let source = r#"
         const main = (): void => {
             const signed: i128 = i128.MAX;
+            const inferredHuge = 3_000_000_000_000_000_000_000;
+            const explicitHuge: i128 = inferredHuge;
             const unsigned: u128 = u128.MAX;
             const smallUnsigned: u32 = 42;
             const unsignedSum: u64 = (smallUnsigned as u64) + 1;
@@ -60,6 +62,7 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
             const narrowed: u32 = wideFloat as u32;
             const signedNarrow: i64 = signed as i64;
             console.log(signed);
+            console.log(explicitHuge);
             console.log(unsigned);
             console.log(wideFloat);
             console.log(narrowed);
@@ -76,6 +79,7 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("i128"));
+    assert!(ir.contains("3000000000000000000000"));
     assert!(ir.contains("uitofp"));
     assert!(ir.contains("fptoui"));
     assert!(ir.contains("add i64"));

@@ -1129,7 +1129,7 @@ impl<'ctx> Codegen<'ctx> {
 
     fn integer_expr(&self, expr: &Expr) -> Option<i64> {
         match expr {
-            Expr::IntLit(value) => Some(*value),
+            Expr::IntLit(value) => i64::try_from(*value).ok(),
             Expr::Neg(inner) => self.integer_expr(inner).map(|value| -value),
             _ => None,
         }

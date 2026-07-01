@@ -1675,7 +1675,7 @@ fn locate_index_access(
             continue;
         };
         let value = if negative { -*literal } else { *literal };
-        if value != index_value {
+        if value != i128::from(index_value) {
             continue;
         }
         let Some(close) = tokens.get(cursor + 1) else {

@@ -4023,16 +4023,18 @@ fn field_value_type(field: &crate::ast::Field) -> Type {
 }
 
 /// Resolve the inferred type of a `const`/`let` initializer written without an
-/// annotation. Integer literals default to `i32`, widening to `i64` when the
-/// value falls outside the `i32` range; float literals default to `f64`. Every
-/// other value uses its natural type (`string`, `boolean`, object, array, or a
-/// known type). Returns `None` when the type cannot be inferred — e.g. an empty
-/// array or an ambiguous union — so the caller can require an explicit
-/// annotation.
+/// annotation. Integer literals default to `i32`, widening to `i64` and then
+/// `i128` as needed; float literals default to `f64`. Every other value uses
+/// its natural type (`string`, `boolean`, object, array, or a known type).
+/// Returns `None` when the type cannot be inferred — e.g. an empty array or an
+/// ambiguous union — so the caller can require an explicit annotation.
 fn infer_binding_type(value: &Expr, actual: &ValueType) -> Option<Type> {
     if matches!(actual, ValueType::IntegerLiteral) {
         if let Some(literal) = const_int_value(value) {
-            if literal < i64::from(i32::MIN) || literal > i64::from(i32::MAX) {
+            if literal < i128::from(i64::MIN) || literal > i128::from(i64::MAX) {
+                return Some(Type::I128);
+            }
+            if literal < i128::from(i32::MIN) || literal > i128::from(i32::MAX) {
                 return Some(Type::I64);
             }
         }
@@ -4041,7 +4043,7 @@ fn infer_binding_type(value: &Expr, actual: &ValueType) -> Option<Type> {
 }
 
 /// Extract a compile-time integer value from a literal or negated literal.
-fn const_int_value(expr: &Expr) -> Option<i64> {
+fn const_int_value(expr: &Expr) -> Option<i128> {
     match expr {
         Expr::IntLit(value) => Some(*value),
         Expr::Neg(inner) => match inner.as_ref() {

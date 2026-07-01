@@ -105,6 +105,7 @@ fn inferred_type_hints_only_for_omitted_annotations() {
     let source = concat!(
         "const count = 42;\n",
         "const big = 5000000000;\n",
+        "const huge = 3_000_000_000_000_000_000_000;\n",
         "const ratio = 3.14;\n",
         "const label = \"rsts\";\n",
         "const active = true;\n",
@@ -122,6 +123,7 @@ fn inferred_type_hints_only_for_omitted_annotations() {
         vec![
             "i32",
             "i64",
+            "i128",
             "f64",
             "string",
             "boolean",

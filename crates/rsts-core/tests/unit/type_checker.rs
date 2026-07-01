@@ -68,6 +68,15 @@ fn infers_integer_literal_widening_to_i64() {
         diagnostics("const small = 42; const ok: i32 = small;"),
         Vec::<CheckDiagnostic>::new()
     );
+    // A literal outside the i64 range infers i128 instead of falling back to i32.
+    assert_eq!(
+        diagnostics("const huge = 3_000_000_000_000_000_000_000; const same: i128 = huge;"),
+        Vec::<CheckDiagnostic>::new()
+    );
+    assert_error(
+        "const huge = 3_000_000_000_000_000_000_000; const small: i64 = huge;",
+        "E0308",
+    );
 }
 
 #[test]
