@@ -9,5 +9,6 @@ description = "Parser and semantic analysis for the rsts programming language."
 [dependencies]
 logos.workspace = true
 regex.workspace = true
+rsts-validators = { path = "../rsts-validators" }
 serde.workspace = true
 serde_json.workspace = true

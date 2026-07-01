@@ -310,7 +310,7 @@ validation_success:
 
 ### 7.2 Fonte Única de Validação de Formato
 
-- [ ] Criar helpers puros compartilháveis para validação de formato em Rust, evitando divergência entre validação estática e runtime.
+- [X] Criar helpers puros compartilháveis para validação de formato em Rust, evitando divergência entre validação estática e runtime.
 - [X] Preferir funções internas sem FFI para a regra de negócio, por exemplo `is_email_text`, `is_cpf_text`, `is_cnpj_text`, `is_cep_text`, `is_e164_text`, `is_uuid_text`, `is_ip_text` e `is_url_text`.
 - [X] Fazer os exports ABI de runtime (`rsts_string_is_*`) apenas converterem `*const c_char` para texto e chamarem esses helpers.
 - [X] Fazer `validate_literal_value` chamar os mesmos helpers quando o valor decorado for uma string literal.

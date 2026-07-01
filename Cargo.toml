@@ -14,6 +14,7 @@ members = [
     "crates/rsts-codegen",
     "crates/rsts-lsp",
     "crates/rsts-runtime",
+    "crates/rsts-validators",
     "crates/rsts-fmt",
     "crates/rsts-lint",
 ]

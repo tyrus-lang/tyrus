@@ -748,6 +748,7 @@ version = "0.1.0"
 dependencies = [
  "logos",
  "regex",
+ "rsts-validators",
  "serde",
  "serde_json",
 ]
@@ -790,10 +791,15 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "regex",
+ "rsts-validators",
  "tokio",
  "tower 0.5.3",
  "tower-http",
 ]
+
+[[package]]
+name = "rsts-validators"
+version = "0.1.0"
 
 [[package]]
 name = "ryu"
