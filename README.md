@@ -1474,10 +1474,9 @@ const name: string = Role.Admin as string; // explicit cast to use as a string
 
 ### RegExp
 
-RegExp literals use TypeScript-style `/pattern/flags` syntax. The supported flags
-are `i` (case-insensitive), `m` (multi-line), `s` (dot-all), and `x`
-(extended/free-spacing). The `g` flag is intentionally not supported — global
-matching is done explicitly via `execAll()` / `matchAll()`:
+`RegExp` is a native rsts type for regular expressions. It keeps the familiar
+TypeScript syntax while using the Rust `regex` crate in the runtime, so matching
+is native, deterministic, and does not depend on JavaScript or Node.js.
 
 ```typescript
 const regex: RegExp = /hello world/i;
@@ -1485,9 +1484,46 @@ const literal: RegExp = /^[a-z0-9-]+$/;
 const dynamic: RegExp = new RegExp("^[a-z0-9-]+$", "i");
 ```
 
-`new RegExp(pattern: string, flags?: string)` accepts string expressions only.
-Literal patterns and flags are validated during type checking; dynamic values are
-validated by the native runtime before use.
+#### Construction
+
+| Syntax | Description |
+|--------|-------------|
+| `/pattern/flags` | RegExp literal with compile-time pattern and flags |
+| `new RegExp(pattern: string)` | Runtime constructor with no flags |
+| `new RegExp(pattern: string, flags: string)` | Runtime constructor with flags |
+
+`new RegExp(...)` accepts string expressions only. Literal constructor arguments
+are validated during type checking; dynamic values are validated by the native
+runtime before use.
+
+```typescript
+const slugLiteral: RegExp = /^[a-z0-9-]+$/i;
+
+const source: string = "^[a-z0-9-]+$";
+const flags: string = "i";
+const slugDynamic: RegExp = new RegExp(source, flags);
+```
+
+#### Flags
+
+| Flag | Property | Description |
+|------|----------|-------------|
+| `i` | `ignoreCase` | Case-insensitive matching |
+| `m` | `multiline` | `^` and `$` match line boundaries |
+| `s` | `dotAll` | `.` also matches newlines |
+| `x` | none | Extended/free-spacing mode |
+
+Unsupported flags are compile-time errors when written literally and runtime
+errors when supplied dynamically:
+
+```typescript
+const invalidLiteral: RegExp = /test/g;          // error E0309
+const invalidDynamic: RegExp = new RegExp("test", "g"); // error E0309
+```
+
+The `g`, `u`, `y`, and `d` flags are intentionally not supported. Global
+matching is explicit through `execAll()` and `matchAll()` instead of implicit
+stateful `lastIndex` mutation.
 
 #### Properties
 
@@ -1504,6 +1540,15 @@ validated by the native runtime before use.
 | `hasIndices` | `boolean` | Always `false` |
 | `lastIndex` | `i32` | Always `0` (immutable — no global state) |
 
+```typescript
+const email: RegExp = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/i;
+
+console.log(email.source);
+console.log(email.flags);
+console.log(email.ignoreCase);
+console.log(email.lastIndex); // 0
+```
+
 #### Methods — `RegExp`
 
 | Signature | Returns | Description |
@@ -1512,6 +1557,43 @@ validated by the native runtime before use.
 | `exec(str: string)` | `string[]?` | First match as `[fullMatch, ...captures]`, or `null` if none |
 | `execAll(str: string)` | `string[][]?` | All non-overlapping matches as an array of match arrays, or `null` if none |
 | `toString()` | `string` | String representation of the regex pattern |
+
+`exec()` returns `string[]?` because matching can fail. The returned array
+contains the full match at index `0`, followed by capture groups.
+
+```typescript
+const email: RegExp = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
+const result: string[]? = email.exec("hello@example.com");
+
+if (result) {
+    console.log(result[0]); // hello@example.com
+    console.log(result[1]); // hello
+    console.log(result[2]); // example
+    console.log(result[3]); // com
+}
+```
+
+For regex literals, rsts tracks the capture count. After an explicit presence
+check, a constant out-of-range index is rejected at compile time:
+
+```typescript
+const result: string[]? = /^([a-z]+)$/.exec("hello");
+
+if (result) {
+    console.log(result[2]); // error E0606: index out of bounds
+}
+```
+
+`execAll()` returns every non-overlapping match:
+
+```typescript
+const words: string[][]? = /\w+/.execAll("hello world");
+
+if (words) {
+    console.log(words[0][0]); // hello
+    console.log(words[1][0]); // world
+}
+```
 
 #### Methods — `String` with `RegExp`
 
@@ -1526,18 +1608,59 @@ validated by the native runtime before use.
 `replace` and `split` also accept a `string` as the first argument (falling back
 to the literal string runtime).
 
-#### Design notes
+```typescript
+const input: string = "hello@example.com";
+const match: string[]? = input.match(/^([a-z]+)@([a-z]+)\.([a-z]{2,})$/);
+const index: i32 = input.search(/@/);
+const masked: string = input.replace(/@.+$/, "@example.test");
+const parts: string[] = input.split(/@/);
 
-- The `g` flag is intentionally omitted. Global matching is an explicit method
-  call (`execAll` / `matchAll`), avoiding implicit stateful `lastIndex` mutation.
-- Regex patterns are compiled at compile time where possible (literals) and at
-  runtime otherwise (variables).
-- `match()` and `exec()` return nullable arrays. After an explicit presence
-  check such as `if (result)`, results produced from regex literals have a
-  statically known length (`1 + capture group count`), so out-of-range constant
-  indices are compile-time errors.
-- Runtime helpers use the Rust `regex` crate. Look-around assertions and
-  backreferences are not supported.
+if (match) {
+    console.log(match[0]);
+}
+
+console.log(index);     // 5
+console.log(masked);    // hello@example.test
+console.log(parts[0]);  // hello
+```
+
+#### Validators
+
+Validator decorations can use `RegExp` literals through `@regex`:
+
+```typescript
+interface UserInput {
+    @regex(/^[a-z0-9-]+$/)
+    slug: string;
+}
+```
+
+The validator runs for compile-time literal validation and for emitted runtime
+checks where required.
+
+#### Diagnostics and Safety
+
+- Unsupported literal flags are reported as `E0309` at the offending flag range.
+- Constructor argument type errors are reported as `E0308`.
+- Invalid literal patterns are reported during type checking.
+- Dynamic constructor inputs are checked by the runtime before the regex is used.
+- `match()` and `exec()` return `string[]?`, so direct indexed access requires
+  narrowing with `if (result)`.
+- Force unwrap (`result!`) is an error-prone escape hatch and is diagnosed by the
+  language tooling; prefer presence checks.
+
+#### Limitations
+
+rsts does not aim to be a byte-for-byte clone of JavaScript `RegExp`. Current
+intentional differences:
+
+- No mutable `lastIndex`.
+- No `g`, `u`, `y`, or `d` flags.
+- No well-known symbol hooks such as `[Symbol.match]`.
+- No `RegExpExecArray` object with `.index`, `.input`, or `.groups`; matches are
+  represented as arrays of strings.
+- Look-around assertions and backreferences are not supported because the runtime
+  uses Rust `regex`.
 
 ### Arrays
 
