@@ -1,6 +1,6 @@
 use super::*;
 use crate::backend::is_lint_owned_analysis_diagnostic;
-use crate::server::is_valid_inlay_argument_range;
+use crate::server::{inferred_type_inlay_hint, is_valid_inlay_argument_range};
 use rsts_core::doc_comments::DocComment;
 
 #[test]
@@ -108,13 +108,28 @@ fn inferred_type_hints_only_for_omitted_annotations() {
         "const ratio = 3.14;\n",
         "const label = \"rsts\";\n",
         "const active = true;\n",
+        "const names = [\"a\"];\n",
+        "const maybeNames = \"a\".match(/(a)/);\n",
+        "const re = /a+/;\n",
         "const annotated: i32 = 7;\n",
     );
     let analysis = analyze(source);
     let hints = inferred_type_hints(source, &analysis);
     let types: Vec<&str> = hints.iter().map(|(_, ty)| ty.as_str()).collect();
     // One hint per inferred binding, in source order, with the right types.
-    assert_eq!(types, vec!["i32", "i64", "f64", "string", "boolean"]);
+    assert_eq!(
+        types,
+        vec![
+            "i32",
+            "i64",
+            "f64",
+            "string",
+            "boolean",
+            "string[]",
+            "string[]?",
+            "RegExp"
+        ]
+    );
     // The explicitly annotated binding gets no hint.
     assert!(!hints.iter().any(|(offset, _)| {
         let prefix = &source[..*offset];
@@ -125,6 +140,20 @@ fn inferred_type_hints_only_for_omitted_annotations() {
     assert!(hints
         .iter()
         .any(|(offset, ty)| *offset == count_offset && ty == "i32"));
+}
+
+#[test]
+fn inferred_type_inlay_hints_keep_space_before_following_tokens() {
+    let source = "const array = [\"a\"];\n";
+    let offset = source.find("array").unwrap() + "array".len();
+    let hint = inferred_type_inlay_hint(source, offset, "string[]");
+
+    match hint.label {
+        InlayHintLabel::String(label) => assert_eq!(label, ": string[]"),
+        other => panic!("expected string inlay hint label, got {other:?}"),
+    }
+    assert_eq!(hint.kind, Some(InlayHintKind::TYPE));
+    assert_eq!(hint.padding_right, Some(true));
 }
 
 #[test]

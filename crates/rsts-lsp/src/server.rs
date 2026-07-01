@@ -392,16 +392,7 @@ impl LanguageServer for Backend {
             if offset < visible_start || offset > visible_end {
                 continue;
             }
-            hints.push(InlayHint {
-                position: byte_offset_to_position(&source, offset),
-                label: InlayHintLabel::String(format!(": {ty}")),
-                kind: Some(InlayHintKind::TYPE),
-                text_edits: None,
-                tooltip: None,
-                padding_left: None,
-                padding_right: None,
-                data: None,
-            });
+            hints.push(inferred_type_inlay_hint(&source, offset, &ty));
         }
         Ok(Some(hints))
     }
@@ -486,6 +477,19 @@ impl LanguageServer for Backend {
             result_id: None,
             data: tokens,
         })))
+    }
+}
+
+pub(crate) fn inferred_type_inlay_hint(source: &str, offset: usize, ty: &str) -> InlayHint {
+    InlayHint {
+        position: byte_offset_to_position(source, offset),
+        label: InlayHintLabel::String(format!(": {ty}")),
+        kind: Some(InlayHintKind::TYPE),
+        text_edits: None,
+        tooltip: None,
+        padding_left: None,
+        padding_right: Some(true),
+        data: None,
     }
 }
 
