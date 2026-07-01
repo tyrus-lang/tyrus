@@ -693,15 +693,6 @@ impl<'ctx> Codegen<'ctx> {
 
     // ── External function declarations ────────────────────────────────────────
 
-    pub(super) fn declare_puts(&self) -> FunctionValue<'ctx> {
-        if let Some(f) = self.module.get_function("puts") {
-            return f;
-        }
-        let i8_ptr = self.context.ptr_type(inkwell::AddressSpace::default());
-        let puts_ty = self.context.i32_type().fn_type(&[i8_ptr.into()], false);
-        self.module.add_function("puts", puts_ty, None)
-    }
-
     pub(super) fn declare_printf(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("printf") {
             return f;

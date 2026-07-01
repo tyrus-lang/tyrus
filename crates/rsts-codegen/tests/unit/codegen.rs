@@ -49,6 +49,35 @@ fn omits_absent_optional_fields_when_printing_a_struct() {
 }
 
 #[test]
+fn console_log_prints_multiple_arguments_on_one_line() {
+    let source = r#"
+        const main = (): void => {
+            const user = { id: 1, name: "Ada", active: true };
+            console.log("user", user);
+        };
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-console-log-{}", std::process::id()));
+    compile(&program, "console_log", output.to_str().unwrap(), false).unwrap();
+
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("console.arg.space"),
+        "expected a separator between console.log arguments"
+    );
+    assert!(
+        ir.contains("obj.open"),
+        "expected anonymous object printing"
+    );
+    assert!(ir.contains("id: "), "expected first object field label");
+    assert!(ir.contains("name: "), "expected string object field label");
+    assert!(ir.contains("active: "), "expected bool object field label");
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_full_numeric_type_set_constants_and_conversions() {
     let source = r#"
         const main = (): void => {
