@@ -124,6 +124,20 @@ fn normalized_decimal_overflow(s: &str) -> Option<String> {
     (value > i128::MAX as u128).then_some(normalized)
 }
 
+fn is_float_literal_shape(s: &str) -> bool {
+    let Some((integer, rest)) = s.split_once('.') else {
+        let Some((integer, exponent)) = s.split_once(['e', 'E']) else {
+            return false;
+        };
+        return !integer.is_empty() && !exponent.is_empty();
+    };
+    !integer.is_empty()
+        && rest
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_ascii_digit())
+}
+
 /// All tokens recognized by the rsts lexer.
 /// Keywords are matched before the generic Ident rule.
 #[derive(Logos, Debug, PartialEq, Clone)]
@@ -278,6 +292,8 @@ pub enum Token {
     #[regex(r"[0-9]+\.[0-9]+(?:[eE][+-]?[0-9]+)?", |lex| decode_float(lex.slice()))]
     #[regex(r"[0-9]+[eE][+-]?[0-9]+", |lex| decode_float(lex.slice()))]
     FloatLit(f64),
+
+    FloatOverflowLit,
 
     #[regex(r"0[xX][0-9a-fA-F_]+", |lex| decode_hex(lex.slice()))]
     #[regex(r"0[bB][0-1_]+", |lex| decode_binary(lex.slice()))]
@@ -532,6 +548,13 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError>
                     .and_then(normalized_decimal_overflow)
                 {
                     tokens.push((Token::IntOverflowLit(normalized), range));
+                    continue;
+                }
+                if source
+                    .get(range.clone())
+                    .is_some_and(is_float_literal_shape)
+                {
+                    tokens.push((Token::FloatOverflowLit, range));
                     continue;
                 }
                 let Some((Token::Slash, slash_range)) = tokens.last().cloned() else {

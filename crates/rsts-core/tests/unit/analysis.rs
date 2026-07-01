@@ -35,11 +35,12 @@ fn huge_float_diagnostic_uses_literal_range() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "E0001")
-        .expect("expected invalid token diagnostic");
+        .find(|diagnostic| diagnostic.code == "E0002")
+        .expect("expected float overflow parse diagnostic");
     let literal = "10000000000000000000000000000000000000.000000000";
     let start = source.find(literal).unwrap();
     assert_eq!(diagnostic.range, start..start + literal.len());
+    assert_eq!(diagnostic.message, "float literal does not fit in f64");
 }
 
 #[test]

@@ -1457,6 +1457,7 @@ impl Parser {
                     unreachable!()
                 }
             }
+            Some(Token::FloatOverflowLit) => Err("float literal does not fit in f64".to_string()),
             Some(Token::True) => {
                 self.advance();
                 Ok(Expr::BoolLit(true))
@@ -2317,6 +2318,7 @@ impl Parser {
                 Err("integer literal does not fit in i128".to_string())
             }
             Some(Token::FloatLit(f)) => Ok(Expr::FloatLit(*f)),
+            Some(Token::FloatOverflowLit) => Err("float literal does not fit in f64".to_string()),
             Some(Token::True) => Ok(Expr::BoolLit(true)),
             Some(Token::False) => Ok(Expr::BoolLit(false)),
             Some(Token::Null) => Ok(Expr::Null),
