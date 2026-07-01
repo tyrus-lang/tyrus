@@ -60,6 +60,24 @@ fn wide_unsigned_inference_diagnostic_uses_declaration_range() {
 }
 
 #[test]
+fn negative_unsigned_initializer_diagnostic_uses_declaration_range() {
+    let source = r#"
+        console.log("test init");
+        const test: u128 = -1;
+        console.log(test);
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .expect("expected negative unsigned initializer diagnostic");
+    let declaration = source.find("test: u128").unwrap();
+    assert_eq!(diagnostic.range, declaration..declaration + "test".len());
+    assert!(diagnostic.message.contains("use `i32`, `i64`, or `i128`"));
+}
+
+#[test]
 fn huge_float_diagnostic_uses_literal_range() {
     let source = "const float64 = 10000000000000000000000000000000000000.000000000;\n";
     let analysis = analyze(source);

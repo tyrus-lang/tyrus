@@ -118,6 +118,17 @@ fn infers_integer_literal_boundary_types() {
 }
 
 #[test]
+fn rejects_negative_literals_for_unsigned_types() {
+    assert_error("const value: u32 = -1;", "E0308");
+    assert_error("const value: u64 = -1;", "E0308");
+    assert_error("const value: u128 = -1;", "E0308");
+    assert_error(
+        "const value: u128 = -170_141_183_460_469_231_731_687_303_715_884_105_728;",
+        "E0308",
+    );
+}
+
+#[test]
 fn rejects_uninferable_initializer() {
     assert_error("const empty = [];", "E0310");
 }
