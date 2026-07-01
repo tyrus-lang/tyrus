@@ -588,6 +588,12 @@ impl Renamer {
                     self.rename_expr(arg);
                 }
             }
+            Expr::NewRegex { pattern, flags } => {
+                self.rename_expr(pattern);
+                if let Some(flags) = flags {
+                    self.rename_expr(flags);
+                }
+            }
             Expr::ArrowFn { params, body, .. } => {
                 self.push_scope();
                 for param in params {

@@ -342,6 +342,12 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
                 collect_expr_names(arg, used);
             }
         }
+        Expr::NewRegex { pattern, flags } => {
+            collect_expr_names(pattern, used);
+            if let Some(flags) = flags {
+                collect_expr_names(flags, used);
+            }
+        }
         Expr::FnCall {
             callee,
             type_args,

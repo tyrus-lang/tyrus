@@ -1042,6 +1042,15 @@ impl Printer {
                 self.push("/");
                 self.push(flags);
             }
+            Expr::NewRegex { pattern, flags } => {
+                self.push("new RegExp(");
+                self.print_expr(pattern);
+                if let Some(flags) = flags {
+                    self.push(", ");
+                    self.print_expr(flags);
+                }
+                self.push(")");
+            }
             Expr::TemplateLit(parts) => self.print_template_lit(parts),
             Expr::IntLit(n) => self.push(&n.to_string()),
             Expr::UIntLit(n) => self.push(&n.to_string()),
@@ -1679,6 +1688,13 @@ fn expr_inline_len(expr: &Expr) -> usize {
     match expr {
         Expr::StrLit(s) => s.len() + 2,
         Expr::RegexLit { pattern, flags } => pattern.len() + flags.len() + 2,
+        Expr::NewRegex { pattern, flags } => {
+            let flags_len = flags
+                .as_ref()
+                .map(|flags| 2 + expr_inline_len(flags))
+                .unwrap_or_default();
+            "new RegExp(".len() + expr_inline_len(pattern) + flags_len + 1
+        }
         Expr::TemplateLit(parts) => {
             let inner: usize = parts
                 .iter()

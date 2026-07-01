@@ -869,6 +869,14 @@ impl<'a> NodeSpanCollector<'a> {
                 });
                 start = self.last_start();
             }
+            Expr::NewRegex { pattern, flags } => {
+                self.seek(|token| matches!(token, Token::New));
+                start = self.last_start();
+                self.expression(pattern);
+                if let Some(flags) = flags {
+                    self.expression(flags);
+                }
+            }
             Expr::TemplateLit(parts) => {
                 self.seek(|token| matches!(token, Token::TemplateLit(_)));
                 start = self.last_start();
@@ -1127,6 +1135,12 @@ impl<'a> NodeSpanCollector<'a> {
             Expr::FnCall { args, .. } => {
                 for arg in args {
                     self.synthetic_expression(arg, range);
+                }
+            }
+            Expr::NewRegex { pattern, flags } => {
+                self.synthetic_expression(pattern, range);
+                if let Some(flags) = flags {
+                    self.synthetic_expression(flags, range);
                 }
             }
             Expr::If {
@@ -1971,22 +1985,87 @@ fn locate_unsupported_regex_flag(
     tokens: &[SpannedToken],
 ) -> Option<Range<usize>> {
     let flag = message.split('`').nth(3)?.chars().next()?;
-    tokens.iter().find_map(|token| {
-        let Token::RegexLit(literal) = &token.token else {
-            return None;
-        };
-        if !literal.flags.contains(flag) {
-            return None;
+    tokens
+        .iter()
+        .find_map(|token| {
+            let Token::RegexLit(literal) = &token.token else {
+                return None;
+            };
+            if !literal.flags.contains(flag) {
+                return None;
+            }
+            let text = source.get(token.range.clone())?;
+            let flags_start = text.rfind('/').map(|index| index + 1)?;
+            let relative = text[flags_start..]
+                .char_indices()
+                .find(|(_, character)| *character == flag)
+                .map(|(index, _)| flags_start + index)?;
+            let start = token.range.start + relative;
+            Some(start..start + flag.len_utf8())
+        })
+        .or_else(|| locate_new_regex_string_flag(flag, source, tokens))
+}
+
+fn locate_new_regex_string_flag(
+    flag: char,
+    source: &str,
+    tokens: &[SpannedToken],
+) -> Option<Range<usize>> {
+    for (index, token) in tokens.iter().enumerate() {
+        if !matches!(token.token, Token::New) {
+            continue;
         }
-        let text = source.get(token.range.clone())?;
-        let flags_start = text.rfind('/').map(|index| index + 1)?;
-        let relative = text[flags_start..]
-            .char_indices()
-            .find(|(_, character)| *character == flag)
-            .map(|(index, _)| flags_start + index)?;
-        let start = token.range.start + relative;
-        Some(start..start + flag.len_utf8())
-    })
+        if !matches!(
+            tokens.get(index + 1).map(|token| &token.token),
+            Some(Token::Ident(name)) if name == "RegExp"
+        ) {
+            continue;
+        }
+        if !matches!(
+            tokens.get(index + 2).map(|token| &token.token),
+            Some(Token::LParen)
+        ) {
+            continue;
+        }
+
+        let mut depth = 0usize;
+        let mut arg_index = 0usize;
+        for token in &tokens[index + 2..] {
+            match &token.token {
+                Token::LParen => depth += 1,
+                Token::RParen => {
+                    if depth == 1 {
+                        break;
+                    }
+                    depth = depth.saturating_sub(1);
+                }
+                Token::Comma if depth == 1 => arg_index += 1,
+                Token::StringLit(value) if depth == 1 && arg_index == 1 => {
+                    if !value.contains(flag) {
+                        continue;
+                    }
+                    return locate_char_in_string_token(flag, source, token);
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+fn locate_char_in_string_token(
+    character: char,
+    source: &str,
+    token: &SpannedToken,
+) -> Option<Range<usize>> {
+    let text = source.get(token.range.clone())?;
+    let body_start = if text.starts_with(['"', '\'']) { 1 } else { 0 };
+    let relative = text[body_start..]
+        .char_indices()
+        .find(|(_, candidate)| *candidate == character)
+        .map(|(index, _)| body_start + index)?;
+    let start = token.range.start + relative;
+    Some(start..start + character.len_utf8())
 }
 
 pub fn render_diagnostic(path: &Path, source: &str, diagnostic: &AnalysisDiagnostic) -> String {
@@ -2746,6 +2825,12 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
         Expr::FnCall { args, .. } => {
             for arg in args {
                 collect_expr(arg, prototypes);
+            }
+        }
+        Expr::NewRegex { pattern, flags } => {
+            collect_expr(pattern, prototypes);
+            if let Some(flags) = flags {
+                collect_expr(flags, prototypes);
             }
         }
         Expr::If {

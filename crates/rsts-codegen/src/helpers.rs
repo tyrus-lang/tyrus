@@ -73,6 +73,12 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                     expression(arg, names);
                 }
             }
+            Expr::NewRegex { pattern, flags } => {
+                expression(pattern, names);
+                if let Some(flags) = flags {
+                    expression(flags, names);
+                }
+            }
             Expr::ArrowFn { .. } => {}
             Expr::If {
                 cond,

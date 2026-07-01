@@ -1306,6 +1306,10 @@ impl Parser {
             return Ok(Expr::BitNot(Box::new(expr)));
         }
 
+        if matches!(self.peek(), Some(Token::New)) {
+            return self.parse_new_expression();
+        }
+
         // &mut name  or  &name
         if matches!(self.peek(), Some(Token::Ampersand)) {
             self.advance();
@@ -1323,6 +1327,34 @@ impl Parser {
         }
 
         self.parse_postfix()
+    }
+
+    fn parse_new_expression(&mut self) -> Result<Expr, String> {
+        self.expect(&Token::New)?;
+        let constructor = match self.advance() {
+            Some(Token::Ident(name)) => name.clone(),
+            other => {
+                return Err(format!(
+                    "Expected constructor name after new, found {other:?}"
+                ))
+            }
+        };
+        if constructor != "RegExp" {
+            return Err(format!("unsupported constructor `new {constructor}`"));
+        }
+        self.expect(&Token::LParen)?;
+        let args = self.parse_args()?;
+        if args.is_empty() || args.len() > 2 {
+            return Err(format!(
+                "new RegExp expects 1 to 2 argument(s), but {} were provided",
+                args.len()
+            ));
+        }
+        let mut args = args.into_iter();
+        Ok(Expr::NewRegex {
+            pattern: Box::new(args.next().unwrap()),
+            flags: args.next().map(Box::new),
+        })
     }
 
     fn parse_postfix(&mut self) -> Result<Expr, String> {

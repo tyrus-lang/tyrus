@@ -824,7 +824,9 @@ fn member_completion_offers_regexp_members() {
 #[test]
 fn completes_keywords_literals_and_types() {
     let keywords = keyword_completion_items();
-    for expected in ["type", "match", "when", "readonly", "of", "null", "true"] {
+    for expected in [
+        "type", "match", "when", "readonly", "of", "new", "null", "true",
+    ] {
         assert!(
             keywords.iter().any(|item| item.label == expected),
             "missing keyword completion `{expected}`"

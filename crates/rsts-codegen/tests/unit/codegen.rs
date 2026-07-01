@@ -912,6 +912,8 @@ fn emits_native_string_methods() {
             const regexSearch: i32 = name.search(/st/);
             const regexReplaced: string = name.replace(/s+/, "S");
             const regexSplit: string[] = name.split(/s/);
+            const constructedRegex: RegExp = new RegExp("RSTS", "i");
+            const constructedRegexMatch: boolean = constructedRegex.test(name);
             const repeated: string = name.repeat(3);
             const padded: string = name.padStart(10, "-");
             const joined: string = name.concat("!", "?");
@@ -930,6 +932,7 @@ fn emits_native_string_methods() {
             }
             console.log(regexSearch);
             console.log(regexReplaced);
+            console.log(constructedRegexMatch);
             console.log(repeated);
             console.log(padded);
             console.log(joined);
@@ -959,6 +962,7 @@ fn emits_native_string_methods() {
         "rsts_string_search_regex",
         "rsts_regex_replace",
         "rsts_regex_split",
+        "rsts_regex_new",
         "rsts_string_repeat",
         "rsts_string_pad_start",
         "rsts_string_concat",

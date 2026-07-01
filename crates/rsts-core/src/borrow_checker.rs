@@ -370,6 +370,12 @@ impl BorrowChecker {
                     self.collect_reference_origins(arg, origins);
                 }
             }
+            Expr::NewRegex { pattern, flags } => {
+                self.collect_reference_origins(pattern, origins);
+                if let Some(flags) = flags {
+                    self.collect_reference_origins(flags, origins);
+                }
+            }
             Expr::MethodCall { object, args, .. }
             | Expr::OptionalMethodCall { object, args, .. } => {
                 self.collect_reference_origins(object, origins);
@@ -1031,6 +1037,13 @@ impl BorrowChecker {
                 }
             }
 
+            Expr::NewRegex { pattern, flags } => {
+                self.check_expr_read(pattern);
+                if let Some(flags) = flags {
+                    self.check_expr_read(flags);
+                }
+            }
+
             Expr::MethodCall {
                 object,
                 method,
@@ -1355,6 +1368,12 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
                 expr_refs(object, names);
                 for arg in args {
                     expr_refs(arg, names);
+                }
+            }
+            Expr::NewRegex { pattern, flags } => {
+                expr_refs(pattern, names);
+                if let Some(flags) = flags {
+                    expr_refs(flags, names);
                 }
             }
             // Nested closures form their own capture boundary — they are opaque here.

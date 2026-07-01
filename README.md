@@ -1482,7 +1482,12 @@ matching is done explicitly via `execAll()` / `matchAll()`:
 ```typescript
 const regex: RegExp = /hello world/i;
 const literal: RegExp = /^[a-z0-9-]+$/;
+const dynamic: RegExp = new RegExp("^[a-z0-9-]+$", "i");
 ```
+
+`new RegExp(pattern: string, flags?: string)` accepts string expressions only.
+Literal patterns and flags are validated during type checking; dynamic values are
+validated by the native runtime before use.
 
 #### Properties
 

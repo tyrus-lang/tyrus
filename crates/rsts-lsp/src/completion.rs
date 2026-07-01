@@ -215,6 +215,7 @@ pub(super) fn keyword_completion_items() -> Vec<CompletionItem> {
         ("export", "export declaration"),
         ("from", "import source"),
         ("as", "import alias"),
+        ("new", "constructor expression"),
         ("null", "null literal"),
         ("true", "boolean literal"),
         ("false", "boolean literal"),

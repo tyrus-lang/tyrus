@@ -6,6 +6,7 @@ use crate::validators::{
     regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
     validate_literal_value, validator_display, ValidatorDiagnosticSeverity, ValidatorTargetKind,
 };
+use regex::Regex;
 use std::collections::{HashMap, HashSet};
 
 mod functional_arrays;
@@ -1683,6 +1684,10 @@ impl TypeChecker {
                 }
                 ValueType::Known(Type::Regex)
             }
+            Expr::NewRegex { pattern, flags } => {
+                self.check_new_regex(pattern, flags.as_deref());
+                ValueType::Known(Type::Regex)
+            }
             Expr::IntLit(value) if *value < 0 => ValueType::NegativeIntegerLiteral,
             Expr::IntLit(_) => ValueType::IntegerLiteral,
             Expr::UIntLit(_) => ValueType::UnsignedIntegerLiteral,
@@ -2201,6 +2206,68 @@ impl TypeChecker {
                 }
                 ValueType::Known(Type::Bool)
             }
+        }
+    }
+
+    fn check_new_regex(&mut self, pattern: &Expr, flags: Option<&Expr>) {
+        let pattern_ty = self.check_expr(pattern);
+        if !self.is_assignable(&Type::Str, &pattern_ty) {
+            self.error(
+                "E0308",
+                format!(
+                    "type mismatch for `new RegExp` pattern: expected `string`, found `{}`",
+                    pattern_ty.display()
+                ),
+                expression_subject(pattern),
+            );
+        }
+
+        let flag_literal = if let Some(flags) = flags {
+            let flags_ty = self.check_expr(flags);
+            if !self.is_assignable(&Type::Str, &flags_ty) {
+                self.error(
+                    "E0308",
+                    format!(
+                        "type mismatch for `new RegExp` flags: expected `string`, found `{}`",
+                        flags_ty.display()
+                    ),
+                    expression_subject(flags),
+                );
+            }
+            match flags {
+                Expr::StrLit(value) => Some(value.as_str()),
+                _ => None,
+            }
+        } else {
+            Some("")
+        };
+
+        let Some(flags) = flag_literal else {
+            return;
+        };
+        let pattern_literal = match pattern {
+            Expr::StrLit(value) => Some(value.as_str()),
+            _ => None,
+        };
+        let Some(pattern_literal) = pattern_literal else {
+            if let Err(message) = regex_runtime_pattern_with_context("", flags, "RegExp") {
+                self.error("E0309", message, None);
+            }
+            return;
+        };
+        match regex_runtime_pattern_with_context(pattern_literal, flags, "RegExp") {
+            Ok(compiled_pattern) => {
+                if let Err(error) = Regex::new(&compiled_pattern) {
+                    self.error(
+                        "E0309",
+                        format!(
+                            "`RegExp` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
+                        ),
+                        expression_subject(pattern),
+                    );
+                }
+            }
+            Err(message) => self.error("E0309", message, None),
         }
     }
 
@@ -4940,6 +5007,12 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
                 .for_each(|(_, value)| walk_expr_mutations(value, names));
         }
         Expr::FnCall { args, .. } => args.iter().for_each(|arg| walk_expr_mutations(arg, names)),
+        Expr::NewRegex { pattern, flags } => {
+            walk_expr_mutations(pattern, names);
+            if let Some(flags) = flags {
+                walk_expr_mutations(flags, names);
+            }
+        }
         Expr::ArrowFn { body, .. } => walk_block_mutations(body, names),
         Expr::If {
             cond,

@@ -20,6 +20,12 @@ fn alloc_string(value: &str) -> *mut c_char {
     CString::new(value).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
+fn panic_message(message: String) -> ! {
+    let message =
+        CString::new(message).unwrap_or_else(|_| CString::new("rsts runtime error").unwrap());
+    unsafe { rsts_panic(message.as_ptr()) }
+}
+
 fn has_ascii_digits(value: &str, count: usize) -> bool {
     value.len() == count && value.bytes().all(|byte| byte.is_ascii_digit())
 }
@@ -316,6 +322,43 @@ pub unsafe extern "C" fn rsts_regex_split(
         (*out_array).length = len;
         (*out_array).capacity = cap;
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_regex_new(
+    pattern: *const c_char,
+    flags: *const c_char,
+) -> *mut c_char {
+    let Ok(pattern) = text(pattern) else {
+        panic_message("new RegExp pattern must be a valid string".to_string());
+    };
+    let Ok(flags) = text(flags) else {
+        panic_message("new RegExp flags must be a valid string".to_string());
+    };
+    let mut normalized_flags = String::new();
+    for flag in flags.chars() {
+        match flag {
+            'i' | 'm' | 's' | 'x' => {
+                if !normalized_flags.contains(flag) {
+                    normalized_flags.push(flag);
+                }
+            }
+            other => panic_message(format!(
+                "`RegExp` flag `{other}` is not supported; supported flags are `i`, `m`, `s`, and `x`"
+            )),
+        }
+    }
+    let compiled = if normalized_flags.is_empty() {
+        pattern
+    } else {
+        format!("(?{normalized_flags}){pattern}")
+    };
+    if let Err(error) = regex::Regex::new(&compiled) {
+        panic_message(format!(
+            "`RegExp` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
+        ));
+    }
+    alloc_string(&compiled)
 }
 
 /// Parse a compiled regex pattern `(?imsx)pattern` into (source, flags).
@@ -949,6 +992,30 @@ mod tests {
             let s2 = CStr::from_ptr(*ptrs.add(2)).to_str().unwrap();
             assert_eq!(s2, "foo");
         }
+    }
+
+    #[test]
+    fn regex_new_compiles_pattern_and_flags() {
+        let pattern = cstr("hello");
+        let flags = cstr("im");
+        let result = unsafe { rsts_regex_new(pattern.as_ptr(), flags.as_ptr()) };
+        let s = unsafe { CStr::from_ptr(result).to_str().unwrap() };
+        assert_eq!(s, "(?im)hello");
+        unsafe {
+            let _ = CString::from_raw(result);
+        };
+    }
+
+    #[test]
+    fn regex_new_deduplicates_flags() {
+        let pattern = cstr("hello");
+        let flags = cstr("iim");
+        let result = unsafe { rsts_regex_new(pattern.as_ptr(), flags.as_ptr()) };
+        let s = unsafe { CStr::from_ptr(result).to_str().unwrap() };
+        assert_eq!(s, "(?im)hello");
+        unsafe {
+            let _ = CString::from_raw(result);
+        };
     }
 
     #[test]

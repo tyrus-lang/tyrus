@@ -40,6 +40,23 @@ fn parses_regular_expression_literals() {
 }
 
 #[test]
+fn parses_regexp_constructor_expression() {
+    let program = parse(r#"const slugPattern: RegExp = new RegExp("^[a-z0-9-]+$", "i");"#);
+    let Item::Stmt(Stmt::VarDecl { ty, value, .. }) = &program.items[0] else {
+        panic!("expected variable declaration");
+    };
+    assert!(matches!(ty, Type::Regex));
+    let Some(Expr::NewRegex { pattern, flags }) = value else {
+        panic!("expected RegExp constructor expression");
+    };
+    assert!(matches!(pattern.as_ref(), Expr::StrLit(value) if value == "^[a-z0-9-]+$"));
+    assert!(matches!(
+        flags.as_deref(),
+        Some(Expr::StrLit(value)) if value == "i"
+    ));
+}
+
+#[test]
 fn deferred_let_without_annotation_is_rejected() {
     let tokens = Token::lexer("let x;").filter_map(Result::ok).collect();
     let error = Parser::new(tokens).parse_program().unwrap_err();

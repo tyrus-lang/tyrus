@@ -347,6 +347,9 @@ pub enum Token {
     #[token("readonly")]
     Readonly,
 
+    #[token("new")]
+    New,
+
     // ── Literals ─────────────────────────────────────────────────────────────
     #[regex(r"[0-9]+\.[0-9]+(?:[eE][+-]?[0-9]+)?", |lex| decode_float(lex.slice()))]
     #[regex(r"[0-9]+[eE][+-]?[0-9]+", |lex| decode_float(lex.slice()))]

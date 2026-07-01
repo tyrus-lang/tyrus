@@ -234,7 +234,7 @@
         { "name": "storage.type.interface.rsts", "match": "\\b(?:interface|type|enum)\\b" },
         { "name": "storage.modifier.rsts", "match": "\\b(?:extends|readonly)\\b" },
         { "name": "storage.modifier.borrow.rsts", "match": "(?<=&)\\bmut\\b" },
-        { "name": "keyword.operator.expression.rsts", "match": "\\btypeof\\b" }
+        { "name": "keyword.operator.expression.rsts", "match": "\\b(?:new|typeof)\\b" }
       ]
     },
     "constants": {

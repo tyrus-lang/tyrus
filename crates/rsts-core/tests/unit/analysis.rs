@@ -126,6 +126,20 @@ fn unsupported_regex_flag_diagnostic_uses_flag_range() {
 }
 
 #[test]
+fn unsupported_regexp_constructor_flag_diagnostic_uses_flag_range() {
+    let source = "const slugPattern = new RegExp(\"^[a-z0-9-]+$\", \"g\");\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0309")
+        .expect("expected unsupported regex flag diagnostic");
+    let start = source.find("\"g\"").unwrap() + 1;
+    assert_eq!(diagnostic.range, start..start + "g".len());
+    assert_eq!(&source[diagnostic.range.clone()], "g");
+}
+
+#[test]
 fn reports_unused_import_and_unknown_function() {
     let analysis = analyze(
         r#"import { readFileSync } from "rsts:fs";

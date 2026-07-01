@@ -165,6 +165,17 @@ pub fn expr_display(expr: &Expr) -> String {
         Expr::RegexLit { pattern, flags } => {
             format!("/{}/{}", pattern.replace('/', "\\/"), flags)
         }
+        Expr::NewRegex { pattern, flags } => {
+            if let Some(flags) = flags {
+                format!(
+                    "new RegExp({}, {})",
+                    expr_display(pattern),
+                    expr_display(flags)
+                )
+            } else {
+                format!("new RegExp({})", expr_display(pattern))
+            }
+        }
         Expr::IntLit(n) => n.to_string(),
         Expr::UIntLit(n) => n.to_string(),
         Expr::FloatLit(n) => format!("{n}"),
@@ -315,6 +326,10 @@ pub enum Expr {
     RegexLit {
         pattern: String,
         flags: String,
+    },
+    NewRegex {
+        pattern: Box<Expr>,
+        flags: Option<Box<Expr>>,
     },
     TemplateLit(Vec<TemplatePart>),
     IntLit(i128),

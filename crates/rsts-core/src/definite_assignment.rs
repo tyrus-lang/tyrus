@@ -423,6 +423,12 @@ impl Analyzer {
                 self.reads(object, assigned, out);
                 args.iter().for_each(|arg| self.reads(arg, assigned, out));
             }
+            Expr::NewRegex { pattern, flags } => {
+                self.reads(pattern, assigned, out);
+                if let Some(flags) = flags {
+                    self.reads(flags, assigned, out);
+                }
+            }
             Expr::In { key, object } => {
                 self.reads(key, assigned, out);
                 self.reads(object, assigned, out);

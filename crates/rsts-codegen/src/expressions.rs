@@ -400,6 +400,33 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(global.as_pointer_value().into())
             }
 
+            Expr::NewRegex { pattern, flags } => {
+                let pattern = self.emit_expr(pattern)?.into_pointer_value();
+                let flags = if let Some(flags) = flags {
+                    self.emit_expr(flags)?.into_pointer_value()
+                } else {
+                    self.builder
+                        .build_global_string_ptr("", "regex_empty_flags")
+                        .unwrap()
+                        .as_pointer_value()
+                };
+                let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+                let function = self.declare_libc_fn(
+                    "rsts_regex_new",
+                    &[ptr_type.into(), ptr_type.into()],
+                    Some(ptr_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(function, &[pattern.into(), flags.into()], "regex_new")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value();
+                Ok(result.into())
+            }
+
             Expr::TemplateLit(parts) => self.emit_template_literal(parts),
 
             Expr::Ident(name) => {
@@ -2415,6 +2442,7 @@ impl<'ctx> Codegen<'ctx> {
             Expr::FloatLit(_) => Some(Type::F64),
             Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
             Expr::RegexLit { .. } => Some(Type::Regex),
+            Expr::NewRegex { .. } => Some(Type::Regex),
             Expr::BoolLit(_) | Expr::Not(_) => Some(Type::Bool),
             Expr::Typeof(_) => Some(Type::Str),
             Expr::FnCall { callee, .. } => self
