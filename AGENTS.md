@@ -7,43 +7,23 @@
 
 ## Idioma do repositório
 
-- Todo conteúdo do repositório deve ser escrito em inglês: código, identificadores,
-  comentários, mensagens, diagnósticos, documentação, exemplos, fixtures, testes e
-  saída de scripts.
-- As únicas exceções são `ROADMAP.md`, este `AGENTS.md` e arquivos cujo nome
-  comece com `implement` e termine com `.md`, que devem permanecer em português.
-- Não introduza textos de interface ou demonstração em português fora dessas
-  exceções.
+- Todo conteúdo do repositório deve ser escrito em inglês: código, identificadores, comentários, mensagens, diagnósticos, documentação, exemplos, fixtures, testes e saída de scripts.
+- As únicas exceções são `ROADMAP.md`, este `AGENTS.md` e os arquivos que estão na pasta `__roadmap__`, que devem permanecer em português.
+- Não introduza textos de interface ou demonstração em português fora dessas exceções.
 
 ## Direção da linguagem
 
-- O rsts combina sintaxe familiar de TypeScript com semântica, segurança e geração
-  de código nativo inspiradas em Rust.
-- Preserve sintaxe TypeScript sempre que ela não comprometer as garantias da
-  linguagem. Exemplos: `T?`, `null`, `??` e narrowing em vez de expor diretamente
-  `Option<T>`, `Some` e `None`.
-- O compilador e o Language Server devem compartilhar a mesma análise semântica.
-  Não duplique regras de tipos ou resolução no cliente do editor.
-- Funcionalidades específicas de editor devem usar LSP sempre que forem aplicáveis
-  a mais de um editor.
-- Use o TypeScript 7 como referência principal para sintaxe, sistema de tipos,
-  biblioteca declarativa e experiência de editor, acompanhando o compilador e o
-  Language Server nativos reescritos em Go (`typescript-go`/`tsgo`). Preserve a
-  semântica moderna compatível com TypeScript sem confundir a implementação do
-  compilador de referência com a implementação nativa do rsts em Rust e LLVM.
-- Trate APIs modernas de JavaScript e ECMAScript, incluindo `Temporal`, como
-  recursos da biblioteca padrão/runtime e não como construções exclusivas do
-  compilador TypeScript. Antes de implementá-las, confirme o estágio e a
-  especificação oficial aplicável; forneça uma implementação nativa em Rust, sem
-  depender de Node.js.
-- Não alegue compatibilidade completa com TypeScript 7 enquanto sintaxe, tipos,
-  runtime ou editor tiverem lacunas. Registre diferenças intencionais, como a
-  imutabilidade profunda de arrays `const`, e mantenha diagnósticos explícitos.
+- O rsts combina sintaxe familiar de TypeScript com semântica, segurança e geração de código nativo inspiradas em Rust.
+- Preserve sintaxe TypeScript sempre que ela não comprometer as garantias da linguagem. Exemplos: `T?`, `null`, `??` e narrowing em vez de expor diretamente `Option<T>`, `Some` e `None`.
+- O compilador e o Language Server devem compartilhar a mesma análise semântica. Não duplique regras de tipos ou resolução no cliente do editor.
+- Funcionalidades específicas de editor devem usar LSP sempre que forem aplicáveis a mais de um editor.
+- Use o TypeScript 7 como referência principal para sintaxe, sistema de tipos, biblioteca declarativa e experiência de editor, acompanhando o compilador e o Language Server nativos reescritos em Go (`typescript-go`/`tsgo`). Preserve a semântica moderna compatível com TypeScript sem confundir a implementação do compilador de referência com a implementação nativa do rsts em Rust e LLVM.
+- Trate APIs modernas de JavaScript e ECMAScript, incluindo `Temporal`, como recursos da biblioteca padrão/runtime e não como construções exclusivas do compilador TypeScript. Antes de implementá-las, confirme o estágio e a especificação oficial aplicável; forneça uma implementação nativa em Rust, sem depender de Node.js.
+- Não alegue compatibilidade completa com TypeScript 7 enquanto sintaxe, tipos, runtime ou editor tiverem lacunas. Registre diferenças intencionais, como a imutabilidade profunda de arrays `const`, e mantenha diagnósticos explícitos.
 
 ## Arquitetura
 
-- `crates/rsts-core`: lexer, parser, AST, análise semântica, tipos, módulos e borrow
-  checker.
+- `crates/rsts-core`: lexer, parser, AST, análise semântica, tipos, módulos e borrow checker.
 - `crates/rsts-codegen`: geração de LLVM IR e código nativo.
 - `crates/rsts-lsp`: implementação independente de editor do Language Server.
 - `editors/vscode`: cliente TypeScript do VS Code, gramática e empacotamento.
