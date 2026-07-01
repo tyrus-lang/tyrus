@@ -10,6 +10,12 @@ pub struct Parser {
     type_parameter_scopes: Vec<HashSet<String>>,
 }
 
+fn is_i128_min_magnitude(value: &str) -> bool {
+    value
+        .parse::<u128>()
+        .is_ok_and(|magnitude| magnitude == i128::MAX as u128 + 1)
+}
+
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
         let token_ranges = (0..tokens.len()).map(|index| index..index).collect();
@@ -1275,6 +1281,13 @@ impl Parser {
         }
 
         if matches!(self.peek(), Some(Token::Minus)) {
+            if let Some(Token::IntOverflowLit(value)) = self.peek2() {
+                if is_i128_min_magnitude(value) {
+                    self.advance();
+                    self.advance();
+                    return Ok(Expr::IntLit(i128::MIN));
+                }
+            }
             self.advance();
             let expr = self.parse_unary()?;
             return Ok(Expr::Neg(Box::new(expr)));
@@ -1433,6 +1446,9 @@ impl Parser {
                 } else {
                     unreachable!()
                 }
+            }
+            Some(Token::IntOverflowLit(_)) => {
+                Err("integer literal does not fit in i128".to_string())
             }
             Some(Token::FloatLit(_)) => {
                 if let Some(Token::FloatLit(f)) = self.advance().cloned() {
@@ -2297,6 +2313,9 @@ impl Parser {
                 flags: literal.flags.clone(),
             }),
             Some(Token::IntLit(n)) => Ok(Expr::IntLit(*n)),
+            Some(Token::IntOverflowLit(_)) => {
+                Err("integer literal does not fit in i128".to_string())
+            }
             Some(Token::FloatLit(f)) => Ok(Expr::FloatLit(*f)),
             Some(Token::True) => Ok(Expr::BoolLit(true)),
             Some(Token::False) => Ok(Expr::BoolLit(false)),

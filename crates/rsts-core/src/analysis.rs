@@ -875,7 +875,10 @@ impl<'a> NodeSpanCollector<'a> {
                 }
             }
             Expr::IntLit(value) => {
-                self.seek(|token| matches!(token, Token::IntLit(number) if number == value));
+                self.seek(|token| {
+                    matches!(token, Token::IntLit(number) if number == value)
+                        || matches!(token, Token::IntOverflowLit(raw) if *value == i128::MIN && raw.parse::<u128>().is_ok_and(|magnitude| magnitude == i128::MAX as u128 + 1))
+                });
                 start = self.last_start();
             }
             Expr::FloatLit(value) => {

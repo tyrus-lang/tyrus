@@ -53,6 +53,7 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
     let source = r#"
         const main = (): void => {
             const signed: i128 = i128.MAX;
+            const signedMinLiteral: i128 = -170_141_183_460_469_231_731_687_303_715_884_105_728;
             const inferredHuge = 3_000_000_000_000_000_000_000;
             const explicitHuge: i128 = inferredHuge;
             const unsigned: u128 = u128.MAX;
@@ -62,6 +63,7 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
             const narrowed: u32 = wideFloat as u32;
             const signedNarrow: i64 = signed as i64;
             console.log(signed);
+            console.log(signedMinLiteral);
             console.log(explicitHuge);
             console.log(unsigned);
             console.log(wideFloat);

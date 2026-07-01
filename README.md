@@ -521,11 +521,15 @@ const octal2: i32 = 0O755;     // 493
 // Decimal with underscore thousands separators
 const big: i32 = 1_000_000;    // 1000000
 // Invalid decimal separators: 1_000_, 10_00, 1_00_0_000
+// Integer overflow is rejected; the one accepted out-of-positive-range form is
+// the negated i128 minimum: -170_141_183_460_469_231_731_687_303_715_884_105_728
 
 // Scientific notation (decimal float only)
 const sci: f64 = 1.5e10;       // 15000000000
 const sci2: f64 = 2.5E-3;      // 0.0025
 const sci3: f64 = 1e5;         // 100000
+// Plain decimal float literals with very large integer parts are rejected
+// instead of being widened to f128 implicitly.
 ```
 
 ### Literal types

@@ -80,6 +80,31 @@ fn infers_integer_literal_widening_to_i64() {
 }
 
 #[test]
+fn infers_integer_literal_boundary_types() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            const minI32 = -2_147_483_648;
+            const maxI32 = 2_147_483_647;
+            const sameMinI32: i32 = minI32;
+            const sameMaxI32: i32 = maxI32;
+
+            const minI64 = -9_223_372_036_854_775_808;
+            const maxI64 = 9_223_372_036_854_775_807;
+            const sameMinI64: i64 = minI64;
+            const sameMaxI64: i64 = maxI64;
+
+            const minI128 = -170_141_183_460_469_231_731_687_303_715_884_105_728;
+            const maxI128 = 170_141_183_460_469_231_731_687_303_715_884_105_727;
+            const sameMinI128: i128 = minI128;
+            const sameMaxI128: i128 = maxI128;
+            "#
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
 fn rejects_uninferable_initializer() {
     assert_error("const empty = [];", "E0310");
 }

@@ -56,8 +56,18 @@ fn decode_regex_literal(source: &str) -> RegexLiteral {
     }
 }
 
-fn decode_float(s: &str) -> f64 {
-    s.parse::<f64>().unwrap_or(0.0)
+fn decode_float(s: &str) -> Option<f64> {
+    let value = s.parse::<f64>().ok()?;
+    if !value.is_finite() {
+        return None;
+    }
+    if !s.contains(['e', 'E']) {
+        let integer_digits = s.split('.').next().unwrap_or("").len();
+        if integer_digits > 15 {
+            return None;
+        }
+    }
+    Some(value)
 }
 
 fn valid_digit_separators(digits: &str, group_size: usize) -> bool {
@@ -98,12 +108,20 @@ fn decode_octal(s: &str) -> i128 {
     i128::from_str_radix(s.replace("_", "").as_str(), 8).unwrap_or(0)
 }
 
-fn decode_decimal(s: &str) -> i128 {
-    s.replace("_", "").parse::<i128>().unwrap_or(0)
+fn decode_grouped_decimal(s: &str) -> Option<i128> {
+    if !valid_digit_separators(s, 3) {
+        return None;
+    }
+    s.replace("_", "").parse::<i128>().ok()
 }
 
-fn decode_grouped_decimal(s: &str) -> Option<i128> {
-    valid_digit_separators(s, 3).then(|| decode_decimal(s))
+fn normalized_decimal_overflow(s: &str) -> Option<String> {
+    if !valid_digit_separators(s, 3) {
+        return None;
+    }
+    let normalized = s.replace("_", "");
+    let value = normalized.parse::<u128>().ok()?;
+    (value > i128::MAX as u128).then_some(normalized)
 }
 
 /// All tokens recognized by the rsts lexer.
@@ -266,6 +284,8 @@ pub enum Token {
     #[regex(r"0[oO][0-7_]+", |lex| decode_octal(lex.slice()))]
     #[regex(r"[0-9][0-9_]*", |lex| decode_grouped_decimal(lex.slice()))]
     IntLit(i128),
+
+    IntOverflowLit(String),
 
     #[regex(r#""([^"\\]|\\.)*""#, |lex| decode_quoted_string(lex.slice()))]
     #[regex(r"'([^'\\]|\\.)*'", |lex| decode_quoted_string(lex.slice()))]
@@ -507,6 +527,13 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError>
                 tokens.push((token, range));
             }
             Err(_) => {
+                if let Some(normalized) = source
+                    .get(range.clone())
+                    .and_then(normalized_decimal_overflow)
+                {
+                    tokens.push((Token::IntOverflowLit(normalized), range));
+                    continue;
+                }
                 let Some((Token::Slash, slash_range)) = tokens.last().cloned() else {
                     return Err(LexError { range });
                 };
