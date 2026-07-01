@@ -191,8 +191,7 @@ ArgumentList       ::= Expression ("," Expression)*
 - [X] Emitir `error[validator-decorations-redundant]` para regras redundantes,
       como `@min(1)` combinado com `@min(5)`, sem permitir desativação via lint.
 - [ ] Converter validators em fatos semânticos para narrowing quando a relação for objetiva.
-- [X] Reaproveitar o fato objetivo `@notEqual(0)` no codegen para evitar checks
-      redundantes de divisão/resto por zero no mesmo parâmetro.
+- [X] Reaproveitar o fato objetivo `@notEqual(0)` no codegen para evitar checks redundantes de divisão/resto por zero no mesmo parâmetro.
 
 ### Codegen e Runtime
 
@@ -298,3 +297,153 @@ validation_success:
 - [X] Implementar exemplo executável em `../hello-rsts`.
 - [X] Atualizar o `README.md` principal quando a superfície da linguagem estiver
       disponível.
+
+## 7. Plano de Fechamento: Validators de Formato e Documentos Brasileiros
+
+> Objetivo imediato: fechar as brechas em que `@email`, `@cpf` e `@cnpj`
+> aceitam valores inválidos, tanto na validação estática de literais quanto nos
+> checks de runtime emitidos pelo codegen. O `@cnpj` deve seguir a nova regra
+> brasileira alfanumérica: os 12 primeiros caracteres podem ser alfanuméricos e
+> os 2 últimos caracteres continuam sendo dígitos verificadores numéricos.
+
+### 7.1 Diagnóstico do Estado Atual
+
+- [ ] Confirmar com testes de regressão que `@email`, `@cpf` e `@cnpj` falham
+      hoje para literais inválidos em object literals tipados e argumentos
+      literais de parâmetros decorados.
+- [ ] Confirmar que `validate_literal_value` em `crates/rsts-core/src/validators.rs`
+      cobre validators numéricos, strings simples, arrays e presença, mas ainda
+      não avalia os validators de formato (`email`, `url`, `uuid`, `ip`, `e164`,
+      `cep`, `cpf`, `cnpj`).
+- [ ] Confirmar que o codegen já emite chamadas runtime para
+      `rsts_string_is_email`, `rsts_string_is_cpf` e `rsts_string_is_cnpj`, então
+      a correção deve focar nos predicados runtime e em reaproveitá-los ou
+      espelhá-los na validação estática.
+
+### 7.2 Fonte Única de Validação de Formato
+
+- [ ] Criar helpers puros compartilháveis para validação de formato em Rust,
+      evitando divergência entre validação estática e runtime.
+- [ ] Preferir funções internas sem FFI para a regra de negócio, por exemplo:
+      `is_email_text`, `is_cpf_text`, `is_cnpj_text`, `is_cep_text`,
+      `is_e164_text`, `is_uuid_text`, `is_ip_text`, `is_url_text`.
+- [ ] Fazer os exports ABI de runtime (`rsts_string_is_*`) apenas converterem
+      `*const c_char` para texto e chamarem esses helpers.
+- [ ] Fazer `validate_literal_value` chamar os mesmos helpers quando o valor
+      decorado for uma string literal.
+- [ ] Manter os diagnósticos existentes (`validator-decorations-failed`) e as
+      mensagens padrão já documentadas, sem criar códigos novos para esta etapa.
+
+### 7.3 `@email`: Regra Mais Estrita
+
+- [ ] Substituir a validação atual, que só verifica presença de `@`, ponto no
+      domínio e ausência de whitespace, por uma regra determinística mais
+      restritiva.
+- [ ] Rejeitar:
+      - string vazia;
+      - mais de um `@`;
+      - local part vazia;
+      - domínio vazio;
+      - espaços ou caracteres de controle;
+      - ponto no começo/fim do local part ou domínio;
+      - pontos consecutivos;
+      - labels de domínio vazias;
+      - labels começando ou terminando com `-`;
+      - domínio sem pelo menos um ponto;
+      - TLD vazio ou com menos de 2 caracteres.
+- [ ] Aceitar o subconjunto prático de e-mail usado pela rsts:
+      - local part ASCII com letras, números e caracteres comuns
+        (`.`, `_`, `%`, `+`, `-`);
+      - domínio ASCII com labels alfanuméricas e `-`.
+- [ ] Documentar explicitamente no README que `@email` valida um subconjunto
+      prático e previsível, não toda a gramática RFC completa.
+
+### 7.4 `@cpf`: Validação Matemática Real
+
+- [ ] Normalizar CPF removendo pontuação aceita (`.` e `-`) e rejeitando qualquer
+      outro caractere.
+- [ ] Aceitar apenas:
+      - `00000000000`;
+      - `000.000.000-00`.
+- [ ] Rejeitar sequências com todos os dígitos iguais, como `00000000000` e
+      `11111111111`.
+- [ ] Implementar cálculo dos dois dígitos verificadores:
+      - primeiro dígito com pesos `10..2`;
+      - segundo dígito com pesos `11..2`;
+      - resto menor que `2` vira `0`; caso contrário `11 - resto`.
+- [ ] Cobrir CPFs válidos conhecidos e inválidos por formato, repetição e dígito
+      verificador errado.
+
+### 7.5 `@cnpj`: Nova Regra Alfanumérica
+
+- [ ] Normalizar CNPJ aceitando formato compacto e mascarado:
+      - compacto novo: `AAAAAAAAAAAA00`, onde os 12 primeiros caracteres são
+        alfanuméricos e os 2 últimos são dígitos;
+      - mascarado novo: `AA.AAA.AAA/AAAA-00`.
+- [ ] Aceitar letras ASCII em maiúsculas e minúsculas nos 12 primeiros
+      caracteres, normalizando para maiúsculas antes do cálculo.
+- [ ] Rejeitar letras ou símbolos nos 2 últimos caracteres.
+- [ ] Rejeitar qualquer caractere fora de `[0-9A-Za-z]` nas 12 primeiras
+      posições após remover máscara.
+- [ ] Implementar cálculo dos dígitos verificadores compatível com CNPJ
+      alfanumérico:
+      - converter cada caractere base pelo valor `ASCII - 48`;
+      - usar os pesos oficiais do CNPJ para os 12 caracteres base;
+      - calcular o primeiro dígito verificador;
+      - calcular o segundo dígito usando os 12 caracteres base mais o primeiro
+        dígito;
+      - manter os dígitos verificadores finais como números de `0` a `9`.
+- [ ] Manter compatibilidade com CNPJs numéricos válidos existentes, pois eles
+      são um subconjunto da nova regra alfanumérica.
+- [ ] Atualizar README e exemplos para mostrar pelo menos:
+      - CNPJ numérico válido;
+      - CNPJ alfanumérico válido;
+      - CNPJ inválido com letra nos dois últimos caracteres;
+      - CNPJ inválido por dígito verificador.
+
+### 7.6 Testes Automatizados
+
+- [ ] Adicionar testes unitários em `crates/rsts-runtime/src/strings.rs` para:
+      - `rsts_string_is_email`;
+      - `rsts_string_is_cpf`;
+      - `rsts_string_is_cnpj`;
+      - casos válidos, inválidos por formato e inválidos por dígito.
+- [ ] Adicionar testes em `crates/rsts-core/tests/unit/type_checker.rs` cobrindo
+      `validator-decorations-failed` para string literals inválidas em:
+      - object literal atribuído a interface decorada;
+      - argumento literal passado para parâmetro decorado.
+- [ ] Adicionar testes em `crates/rsts-core/tests/unit/analysis.rs` garantindo
+      que o range primário do erro aponta para o literal inválido ou para o campo
+      literal correto, seguindo a regra do `AGENTS.md`.
+- [ ] Atualizar testes de codegen em `crates/rsts-codegen/tests/unit/codegen.rs`
+      para garantir que as chamadas ABI continuam sendo emitidas para valores
+      dinâmicos.
+- [ ] Adicionar teste executável no `../hello-rsts` em uma pasta temática de
+      validator decorations, com exemplos válidos para `@email`, `@cpf` e
+      `@cnpj`.
+
+### 7.7 Documentação e Experiência de Editor
+
+- [ ] Atualizar a seção de Validator Decorations no `README.md` com as regras
+      exatas de `@email`, `@cpf` e `@cnpj`.
+- [ ] Atualizar hover/completion dos validators se a descrição atual ficar vaga,
+      especialmente para explicar o CNPJ alfanumérico.
+- [ ] Garantir que a mensagem padrão continue em inglês e que mensagens
+      customizadas com acentos sejam preservadas corretamente no terminal e no
+      LSP.
+- [ ] Confirmar que erros, warnings e infos no editor possuem range preciso para
+      cada novo caso coberto.
+
+### 7.8 Ordem de Implementação Recomendada
+
+1. Adicionar testes de regressão que reproduzem o bug atual.
+2. Extrair helpers puros de validação de formato.
+3. Implementar `@email` mais estrito.
+4. Implementar CPF com dígitos verificadores.
+5. Implementar CNPJ alfanumérico com dígitos verificadores numéricos.
+6. Ligar os helpers em `validate_literal_value`.
+7. Revalidar codegen/runtime para valores dinâmicos.
+8. Atualizar README, hover/completion se necessário e exemplos em `../hello-rsts`.
+9. Executar `cargo fmt --all -- --check`, `cargo test --workspace`,
+   `cargo check --workspace --all-targets`, `npm run check` e `npm run build`
+   quando houver mudança na extensão.
