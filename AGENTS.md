@@ -71,6 +71,8 @@
   extensão.
 - Diagnósticos devem possuir código estável, mensagem em inglês e intervalo de
   origem preciso.
+- Sempre verifique se qualquer `error`, `warning` ou `info` exibido no editor aponta para o range real da origem/causa do diagnóstico. Não use fallback genérico como início do arquivo, linha inteira ou coluna 1 quando houver um token, expressão, declaração ou trecho mais preciso. Mudanças que criem ou alterem diagnósticos devem incluir teste cobrindo o range publicado para o LSP/editor.
+- Ao editar este `AGENTS.md`, mantenha cada item de lista, ou qualquer trecho de texto corrido em uma única linha lógica, sem quebras manuais com espaços de continuação no começo da linha; deixe a quebra visual para o editor.
 - Diagnósticos devem seguir o padrão de experiência do `rustc`: code frame com
   `^^^^` no terminal e no LSP/VS Code, labels relacionados para origem/causa do
   erro e `help:` com sugestão concreta sempre que houver uma correção objetiva.
