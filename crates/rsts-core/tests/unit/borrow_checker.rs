@@ -3,14 +3,6 @@ use crate::lexer::Token;
 use crate::parser::Parser;
 use logos::Logos;
 
-fn warnings_for(source: &str) -> Vec<String> {
-    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
-    let program = Parser::new(tokens).parse_program().unwrap();
-    let mut checker = BorrowChecker::new();
-    assert!(checker.check_program(&program).is_empty());
-    checker.warnings().to_vec()
-}
-
 fn errors_for(source: &str) -> Vec<String> {
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
     let program = Parser::new(tokens).parse_program().unwrap();
@@ -18,17 +10,16 @@ fn errors_for(source: &str) -> Vec<String> {
 }
 
 #[test]
-fn warns_without_null_narrowing() {
-    let warnings = warnings_for("const show = (value: string?): void => { console.log(value!); };");
-    assert_eq!(warnings.len(), 1);
-}
-
-#[test]
-fn assignment_invalidates_optional_presence_tracking() {
-    let warnings = warnings_for(
+fn optional_force_unwrap_is_not_a_borrow_checker_warning() {
+    let tokens = Token::lexer(
         "const show = (mut value: string?): void => { value = \"updated\"; console.log(value!); };",
-    );
-    assert_eq!(warnings.len(), 1);
+    )
+    .filter_map(Result::ok)
+    .collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert!(checker.check_program(&program).is_empty());
+    assert!(checker.warnings().is_empty());
 }
 
 #[test]

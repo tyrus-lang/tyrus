@@ -744,3 +744,25 @@ fn validator_failed_diagnostic_points_at_object_literal_field() {
     assert_eq!(diagnostic.range, expected..expected + "pageSize".len());
     assert!(diagnostic.message.contains("@min(5)"));
 }
+
+#[test]
+fn force_unwrap_diagnostic_is_error_with_help() {
+    let source = r#"
+        const value: string? = "x";
+        const forced: string = value!;
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0716")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("value!").unwrap();
+    assert_eq!(diagnostic.severity, DiagnosticSeverity::Error);
+    assert_eq!(diagnostic.range, expected..expected + "value!".len());
+    assert!(diagnostic.message.contains("forced unwrap"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("if (value)")));
+}

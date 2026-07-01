@@ -723,9 +723,13 @@ const value: string = name ?? "default";
 // Optional chaining
 const size: i32? = name?.length;
 
-// Force unwrap — panics at runtime if null (use with care)
-const forced: string = name!;
+if (name) {
+    const present: string = name;
+}
 ```
+
+Forced unwrap (`name!`) is rejected. Check nullable values explicitly with
+`if (value)` before using them, or provide a fallback with `??`.
 
 `let message: string;` is valid deferred initialization, but `let message = null;` is rejected. Reading a variable before it has a value is rejected at compile time.
 
@@ -1509,6 +1513,10 @@ to the literal string runtime).
   call (`execAll` / `matchAll`), avoiding implicit stateful `lastIndex` mutation.
 - Regex patterns are compiled at compile time where possible (literals) and at
   runtime otherwise (variables).
+- `match()` and `exec()` return nullable arrays. After an explicit presence
+  check such as `if (result)`, results produced from regex literals have a
+  statically known length (`1 + capture group count`), so out-of-range constant
+  indices are compile-time errors.
 - Runtime helpers use the Rust `regex` crate. Look-around assertions and
   backreferences are not supported.
 

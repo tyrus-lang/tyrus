@@ -87,6 +87,19 @@ const main = (): void => {
 }
 
 #[test]
+fn no_force_unwrap_is_enforced_by_compiler_not_lint() {
+    let source = r#"
+const main = (value: string?): void => {
+    console.log(value!);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(diagnostics
+        .iter()
+        .all(|diagnostic| diagnostic.code != "no-force-unwrap"));
+}
+
+#[test]
 fn deferred_let_skips_unused_and_prefer_const() {
     // `let x: T;` (deferred) is owned by the compiler's E0381/E0382 diagnostics,
     // so the linter must not suggest `const` or report it as unused.

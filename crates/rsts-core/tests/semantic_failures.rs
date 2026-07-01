@@ -4,7 +4,7 @@ use rsts_core::parser::Parser;
 use rsts_core::type_checker::{CheckSeverity, TypeChecker};
 
 fn error_codes(source: &str) -> Vec<&'static str> {
-    let tokens = Token::lexer(source).collect::<Result<Vec<_>, _>>().unwrap();
+    let tokens = rsts_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     TypeChecker::new()
         .check_program(&program)
@@ -17,7 +17,7 @@ fn error_codes(source: &str) -> Vec<&'static str> {
 /// Every diagnostic code, regardless of severity (definite-assignment uses a
 /// warning that the build promotes to an error).
 fn all_codes(source: &str) -> Vec<&'static str> {
-    let tokens = Token::lexer(source).collect::<Result<Vec<_>, _>>().unwrap();
+    let tokens = rsts_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     TypeChecker::new()
         .check_program(&program)
@@ -140,6 +140,10 @@ fn rejects_semantically_invalid_programs() {
             "E0618",
         ),
         ("const value: i32 = 1!;", "E0277"),
+        (
+            "const value: string? = \"x\"; const forced: string = value!;",
+            "E0716",
+        ),
         ("const value: string = null;", "unsupported-null-literal"),
         (
             "const main = (): void => { let value: boolean = true; value &&= 1; };",
@@ -182,6 +186,14 @@ fn rejects_semantically_invalid_programs() {
         // Constant index proven out of bounds on a known-length array.
         ("const xs: i32[] = [1, 2, 3]; const x: i32 = xs[3];", "E0606"),
         ("const x: i32 = [1, 2, 3][7];", "E0606"),
+        (
+            r#"const matchResult: string[]? = "hello@example.com".match(/^([a-z]+)@([a-z]+)\.([a-z]{2,})$/); if (matchResult) { console.log(matchResult[4]); }"#,
+            "E0606",
+        ),
+        (
+            r#"const matchResult: string[]? = "hello@example.com".match(/^([a-z]+)@([a-z]+)\.([a-z]{2,})$/); const matchArr: string[] = matchResult!; console.log(matchArr[4]);"#,
+            "E0606",
+        ),
         ("const xs: i32[] = [1, 2, 3]; const x: i32 = xs[-1];", "E0606"),
         ("const xs: i32[] = []; const x: i32 = xs[0];", "E0606"),
         // Length is tracked through straight-line mutations and length-preserving

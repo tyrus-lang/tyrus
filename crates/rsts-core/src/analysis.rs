@@ -469,6 +469,18 @@ pub fn analyze_with_imports(
                 range = precise;
             }
         }
+        if diagnostic.code == "E0716" {
+            if let Some(precise) = locate_force_unwrap(diagnostic.subject.as_deref(), &tokens) {
+                range = precise;
+            }
+            if let Some(name) = diagnostic.subject.as_deref() {
+                help.push(format!(
+                    "check `{name}` before use: `if ({name}) {{ ... }}`"
+                ));
+            } else {
+                help.push("check the optional value against `null` before using it".to_string());
+            }
+        }
         if diagnostic.code == "E0308" {
             if let Some(enriched) =
                 enrich_reference_type_mismatch(&message, &tokens, &symbols, &references)
@@ -1678,6 +1690,27 @@ fn locate_index_access(
         }
         used.push(range.clone());
         return Some(range);
+    }
+    None
+}
+
+fn locate_force_unwrap(subject: Option<&str>, tokens: &[SpannedToken]) -> Option<Range<usize>> {
+    for (position, token) in tokens.iter().enumerate() {
+        if !matches!(token.token, Token::Bang) {
+            continue;
+        }
+        let Some(previous) = position.checked_sub(1).and_then(|index| tokens.get(index)) else {
+            continue;
+        };
+        match (&previous.token, subject) {
+            (Token::Ident(name), Some(subject)) if name == subject => {
+                return Some(previous.range.start..token.range.end);
+            }
+            (Token::RParen | Token::RBracket, None) => {
+                return Some(previous.range.start..token.range.end);
+            }
+            _ => {}
+        }
     }
     None
 }

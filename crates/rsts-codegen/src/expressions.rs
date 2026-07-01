@@ -371,6 +371,22 @@ impl<'ctx> Codegen<'ctx> {
                     .load_var(name)
                     .ok_or_else(|| format!("internal: `{name}` not in codegen scope"))?;
                 let resolved_ty = transparent_codegen_type(&ty);
+                if let Type::Optional(inner) = &ty {
+                    if let Some(concrete) = self.load_concrete_type(name) {
+                        if transparent_codegen_type(&concrete) == transparent_codegen_type(inner) {
+                            let optional_ptr = self
+                                .builder
+                                .build_load(self.llvm_type(&ty), ptr, name)
+                                .unwrap()
+                                .into_pointer_value();
+                            let value = self
+                                .builder
+                                .build_load(self.llvm_type(inner), optional_ptr, name)
+                                .unwrap();
+                            return Ok(value);
+                        }
+                    }
+                }
                 if matches!(resolved_ty, Type::Union(_)) {
                     if let Some(concrete) = self.load_concrete_type(name) {
                         if !matches!(transparent_codegen_type(&concrete), Type::Union(_)) {
@@ -2356,7 +2372,10 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
             Expr::Ident(name) | Expr::Borrow { name, .. } => self.load_var(name).map(|(_, ty)| {
-                if matches!(transparent_codegen_type(&ty), Type::Union(_)) {
+                if matches!(
+                    transparent_codegen_type(&ty),
+                    Type::Union(_) | Type::Optional(_)
+                ) {
                     self.load_concrete_type(name).unwrap_or(ty)
                 } else {
                     ty

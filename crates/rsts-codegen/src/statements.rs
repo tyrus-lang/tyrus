@@ -1002,11 +1002,12 @@ impl<'ctx> Codegen<'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
         let typeof_narrowing = Self::detect_typeof_narrowing(cond);
+        let optional_narrowing = Self::detect_optional_presence_narrowing(cond);
         let discriminant_narrowing = Self::detect_discriminant_narrowing(cond);
         let cond_val = if let Some(narrowing) = &discriminant_narrowing {
             self.emit_discriminant_condition(narrowing)?
         } else {
-            self.emit_expr(cond)?.into_int_value()
+            self.emit_condition_value(cond)?
         };
 
         let then_bb = self.context.append_basic_block(fn_val, "then");
@@ -1022,6 +1023,11 @@ impl<'ctx> Codegen<'ctx> {
         self.push_scope();
         if let Some((name, type_name, type_in_then)) = &typeof_narrowing {
             if let Some(concrete) = self.typeof_branch_type(name, type_name, *type_in_then) {
+                self.store_concrete_type(name, concrete);
+            }
+        }
+        if let Some(name) = &optional_narrowing {
+            if let Some(concrete) = self.optional_present_type(name) {
                 self.store_concrete_type(name, concrete);
             }
         }
@@ -1083,6 +1089,32 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(merge_bb);
         Ok(())
+    }
+
+    fn emit_condition_value(&mut self, cond: &Expr) -> Result<IntValue<'ctx>, String> {
+        let value = self.emit_expr(cond)?;
+        if matches!(self.expr_type_hint(cond), Some(Type::Optional(_))) {
+            return Ok(self
+                .builder
+                .build_is_not_null(value.into_pointer_value(), "optional.is_present")
+                .unwrap());
+        }
+        Ok(value.into_int_value())
+    }
+
+    fn detect_optional_presence_narrowing(cond: &Expr) -> Option<String> {
+        match cond {
+            Expr::Ident(name) => Some(name.clone()),
+            _ => None,
+        }
+    }
+
+    fn optional_present_type(&self, name: &str) -> Option<Type> {
+        let (_, ty) = self.load_var(name)?;
+        match ty {
+            Type::Optional(inner) => Some(*inner),
+            _ => None,
+        }
     }
 
     /// Detect `typeof var === "typename"` / `typeof var !== "typename"` and

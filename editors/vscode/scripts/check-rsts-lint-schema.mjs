@@ -7,7 +7,7 @@ const rules = {
   "no-empty-block": { default: "warn" },
   "no-empty-catch": { default: "warn" },
   "no-floating-enum": { default: "error" },
-  "no-force-unwrap": { default: "warn" },
+  "no-force-unwrap": { default: "error" },
   "no-heterogeneous-enum": { default: "error" },
   "no-implicit-enum-primitive-cast": { default: "error" },
   "no-implicit-heavy-move": { default: "warn" },

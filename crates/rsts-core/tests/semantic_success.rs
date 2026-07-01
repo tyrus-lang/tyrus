@@ -1,10 +1,8 @@
-use logos::Logos;
-use rsts_core::lexer::Token;
 use rsts_core::parser::Parser;
 use rsts_core::type_checker::{CheckSeverity, TypeChecker};
 
 fn assert_well_typed(source: &str) {
-    let tokens = Token::lexer(source).collect::<Result<Vec<_>, _>>().unwrap();
+    let tokens = rsts_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let errors = TypeChecker::new()
         .check_program(&program)
@@ -413,6 +411,11 @@ fn accepts_string_length_and_methods() {
             const lower: string = name.toLowerCase();
             const upper: string = name.toUpperCase();
             const replaced: string = name.replace("r", "R");
+            const regexMatch: string[]? = name.match(/r(st)/);
+            const regexMatchAll: string[][] = name.matchAll(/[rs]/);
+            const regexSearch: i32 = name.search(/st/);
+            const regexReplaced: string = name.replace(/s+/, "S");
+            const regexSplit: string[] = name.split(/s/);
             const repeated: string = name.repeat(3);
             const padded: string = name.padStart(10, "-");
             const paddedEnd: string = name.padEnd(10, "-");
@@ -424,6 +427,12 @@ fn accepts_string_length_and_methods() {
             console.log(lower);
             console.log(upper);
             console.log(replaced);
+            if (regexMatch) {
+                console.log(regexMatch[0]);
+                console.log(regexMatch[1]);
+            }
+            console.log(regexSearch);
+            console.log(regexReplaced);
             console.log(repeated);
             console.log(padded);
             console.log(paddedEnd);

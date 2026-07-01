@@ -198,10 +198,6 @@ impl BorrowChecker {
         self.errors.push(msg.into());
     }
 
-    fn warning(&mut self, msg: impl Into<String>) {
-        self.warnings.push(msg.into());
-    }
-
     pub fn warnings(&self) -> &[String] {
         &self.warnings
     }
@@ -970,17 +966,6 @@ impl BorrowChecker {
 
             Expr::Unwrap(inner) => {
                 self.check_expr_read(inner);
-                // Runtime panic if null — warn at compile time
-                if let Expr::Ident(name) = inner.as_ref() {
-                    let should_warn = self
-                        .lookup(name)
-                        .is_some_and(|v| matches!(&v.ty, Type::Optional(_)) && !v.known_non_null);
-                    if should_warn {
-                        self.warning(format!(
-                            "warning: `{name}!` will panic at runtime if value is null"
-                        ));
-                    }
-                }
             }
 
             Expr::BinOp { left, right, .. } => {

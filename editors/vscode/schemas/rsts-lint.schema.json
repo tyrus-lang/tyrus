@@ -37,8 +37,8 @@
     },
     "no-force-unwrap": {
       "$ref": "#/$defs/severity",
-      "default": "warn",
-      "description": "Warns about forced unwrap (expr!) on optional values."
+      "default": "error",
+      "description": "Forbids forced unwrap (expr!) on optional values. Enforced by the compiler (E0716)."
     },
     "no-heterogeneous-enum": {
       "$ref": "#/$defs/severity",

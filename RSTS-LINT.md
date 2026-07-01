@@ -55,7 +55,7 @@ Example:
   "prefer-const": "warn",
   "no-unreachable-code": "error",
   "no-empty-block": "warn",
-  "no-force-unwrap": "warn",
+  "no-force-unwrap": "error",
   "no-null-literal": "error",
   "exhaustive-match": "error",
   "no-duplicate-case": "error",
@@ -240,11 +240,12 @@ enum Ratio {
 
 ## `no-force-unwrap`
 
-Warns about forced unwrap (`expr!`) on optional values.
+Forbids forced unwrap (`expr!`) on optional values. Enforced by the compiler
+(`E0716`).
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|
-| `warn`  | safety        | no      |
+| `error` | safety        | no      |
 
 **Bad**:
 
@@ -257,7 +258,9 @@ console.log(name!);
 
 ```rsts
 const name: string? = getName();
-console.log(name ?? "anonymous");
+if (name) {
+    console.log(name);
+}
 ```
 
 ---

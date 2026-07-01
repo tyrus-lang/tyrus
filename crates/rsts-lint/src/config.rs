@@ -120,11 +120,11 @@ pub static RULES: &[RuleMeta] = &[
     },
     RuleMeta {
         name: "no-force-unwrap",
-        default: Severity::Warn,
+        default: Severity::Error,
         category: Category::Safety,
         fixable: false,
-        implemented: true,
-        description: "Warns about forced unwrap (`expr!`) on optional values.",
+        implemented: false,
+        description: "Forbids forced unwrap (`expr!`) on optional values. Enforced by the compiler (E0716).",
     },
     RuleMeta {
         name: "no-heterogeneous-enum",

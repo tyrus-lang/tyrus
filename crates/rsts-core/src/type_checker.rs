@@ -1905,18 +1905,28 @@ impl TypeChecker {
                 ValueType::Known(ty) => ValueType::Known(Type::Ref(Box::new(ty))),
                 other => other,
             },
-            Expr::Unwrap(inner) => match self.check_expr(inner) {
-                ValueType::Known(Type::Optional(inner)) => ValueType::Known(*inner),
-                ValueType::Error => ValueType::Error,
-                actual => {
-                    self.error(
-                        "E0277",
-                        format!("cannot unwrap non-optional type `{}`", actual.display()),
-                        expression_subject(inner),
-                    );
-                    ValueType::Error
+            Expr::Unwrap(inner) => {
+                let subject = expression_subject(inner).map(str::to_string);
+                match self.check_expr(inner) {
+                    ValueType::Known(Type::Optional(optional_inner)) => {
+                        self.error(
+                            "E0716",
+                            "forced unwrap of optional value is not allowed".to_string(),
+                            subject.as_deref(),
+                        );
+                        ValueType::Known(*optional_inner)
+                    }
+                    ValueType::Error => ValueType::Error,
+                    actual => {
+                        self.error(
+                            "E0277",
+                            format!("cannot unwrap non-optional type `{}`", actual.display()),
+                            expression_subject(inner),
+                        );
+                        ValueType::Error
+                    }
                 }
-            },
+            }
             Expr::Not(inner) => {
                 let actual = self.check_expr(inner);
                 self.require_bool(&actual, "operand of `!`");
@@ -2049,7 +2059,9 @@ impl TypeChecker {
                 else_block,
             } => {
                 let condition = self.check_expr(cond);
-                self.require_bool(&condition, "if condition");
+                if !is_optional_value(&condition) {
+                    self.require_bool(&condition, "if condition");
+                }
                 let null_narrow = null_narrowing(cond);
                 let typeof_narrow = typeof_narrowing(cond);
                 let discriminant_narrow = discriminant_narrowing(cond);
@@ -3156,25 +3168,40 @@ impl TypeChecker {
     }
 
     /// The length of a binding's initializer when it is statically known: an
-    /// array literal (no spread), or a length-preserving method on another
-    /// known-length array (`xs.toReversed()`, `xs.map(f)`, …).
+    /// array literal (no spread), a regex match with a literal capture shape, a
+    /// force-unwrapped optional array whose inner length is known, or a length-
+    /// preserving method on another known-length array (`xs.toReversed()`,
+    /// `xs.map(f)`, …).
     fn initial_array_len(&self, declared_ty: &Type, value: &Expr) -> Option<usize> {
-        if !matches!(transparent_type(declared_ty), Type::Array(_)) {
+        let declared_ty = transparent_type(declared_ty);
+        let array_declared = match declared_ty {
+            Type::Array(_) => true,
+            Type::Optional(inner) => matches!(transparent_type(inner), Type::Array(_)),
+            _ => false,
+        };
+        if !array_declared {
             return None;
         }
         match value {
             Expr::ArrayLit(items) if !items.iter().any(|item| matches!(item, Expr::Spread(_))) => {
                 Some(items.len())
             }
-            Expr::MethodCall { object, method, .. }
-                if LENGTH_PRESERVING_RESULT_METHODS.contains(&method.as_str()) =>
-            {
-                if let Expr::Ident(receiver) = object.as_ref() {
-                    self.lookup(receiver).and_then(|symbol| symbol.array_len)
+            Expr::Unwrap(inner) => self.known_array_len(inner, &ValueType::Unknown),
+            Expr::MethodCall {
+                object,
+                method,
+                args,
+            } => regex_match_result_len(object, method, args).or_else(|| {
+                if LENGTH_PRESERVING_RESULT_METHODS.contains(&method.as_str()) {
+                    if let Expr::Ident(receiver) = object.as_ref() {
+                        self.lookup(receiver).and_then(|symbol| symbol.array_len)
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }
-            }
+            }),
             _ => None,
         }
     }
@@ -4379,6 +4406,10 @@ fn is_integer_value(ty: &ValueType) -> bool {
         || matches!(ty, ValueType::Unknown | ValueType::Error)
 }
 
+fn is_optional_value(ty: &ValueType) -> bool {
+    matches!(ty, ValueType::Known(Type::Optional(_)))
+}
+
 fn binop_display_name(op: &BinOp) -> &'static str {
     match op {
         BinOp::Add => "+",
@@ -4498,6 +4529,24 @@ fn array_literal_len(declared_ty: &Type, value: &Expr) -> Option<usize> {
         }
         _ => None,
     }
+}
+
+fn regex_match_result_len(object: &Expr, method: &str, args: &[Expr]) -> Option<usize> {
+    match method {
+        "match" => args.first().and_then(regex_literal_capture_len),
+        "exec" => regex_literal_capture_len(object),
+        _ => None,
+    }
+}
+
+fn regex_literal_capture_len(expr: &Expr) -> Option<usize> {
+    let Expr::RegexLit { pattern, flags } = expr else {
+        return None;
+    };
+    let pattern = crate::validators::regex_runtime_pattern(pattern, flags).ok()?;
+    regex::Regex::new(&pattern)
+        .ok()
+        .map(|regex| regex.captures_len())
 }
 
 /// Methods that mutate the receiver in place. Each either changes the length by
@@ -4797,6 +4846,9 @@ fn tuple_index_type(elements: &[Type], index_expr: &Expr, checker: &mut TypeChec
 }
 
 fn null_narrowing(condition: &Expr) -> Option<(String, bool)> {
+    if let Expr::Ident(name) = condition {
+        return Some((name.clone(), true));
+    }
     let Expr::BinOp {
         op, left, right, ..
     } = condition

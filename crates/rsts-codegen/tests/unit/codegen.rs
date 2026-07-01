@@ -648,7 +648,9 @@ fn runtime_safety_aborts_route_through_runtime_panic() {
 }
 
 #[test]
-fn guards_optional_unwrap_at_runtime() {
+fn lowers_optional_unwrap_ast_to_runtime_guard() {
+    // User-written optional force unwrap is rejected by the type checker
+    // (E0716). Keep the backend lowering defensive for malformed or legacy ASTs.
     let source = r#"
         const show = (value?: string): void => {
             console.log(value!);
@@ -862,6 +864,11 @@ fn emits_native_string_methods() {
             const lower: string = name.toLowerCase();
             const upper: string = name.toUpperCase();
             const replaced: string = name.replace("s", "S");
+            const regexMatch: string[]? = name.match(/r(st)/);
+            const regexMatchAll: string[][] = name.matchAll(/[rs]/);
+            const regexSearch: i32 = name.search(/st/);
+            const regexReplaced: string = name.replace(/s+/, "S");
+            const regexSplit: string[] = name.split(/s/);
             const repeated: string = name.repeat(3);
             const padded: string = name.padStart(10, "-");
             const joined: string = name.concat("!", "?");
@@ -874,12 +881,18 @@ fn emits_native_string_methods() {
             console.log(lower);
             console.log(upper);
             console.log(replaced);
+            if (regexMatch) {
+                console.log(regexMatch[0]);
+                console.log(regexMatch[1]);
+            }
+            console.log(regexSearch);
+            console.log(regexReplaced);
             console.log(repeated);
             console.log(padded);
             console.log(joined);
         };
     "#;
-    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let tokens = rsts_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let mut checker = BorrowChecker::new();
     assert_eq!(checker.check_program(&program), Vec::<String>::new());
@@ -898,6 +911,11 @@ fn emits_native_string_methods() {
         "rsts_string_to_lower",
         "rsts_string_to_upper",
         "rsts_string_replace",
+        "rsts_regex_exec",
+        "rsts_regex_exec_all",
+        "rsts_string_search_regex",
+        "rsts_regex_replace",
+        "rsts_regex_split",
         "rsts_string_repeat",
         "rsts_string_pad_start",
         "rsts_string_concat",
