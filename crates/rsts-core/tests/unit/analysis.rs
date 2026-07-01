@@ -60,6 +60,25 @@ fn wide_unsigned_inference_diagnostic_uses_declaration_range() {
 }
 
 #[test]
+fn anonymous_object_inference_diagnostic_uses_declaration_range() {
+    let source = r#"
+        const isAdmin = { a: 1, b: "yes", c: true };
+        console.log(isAdmin);
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0310")
+        .expect("expected anonymous object inference diagnostic");
+    let declaration = source.find("isAdmin").unwrap();
+    assert_eq!(diagnostic.range, declaration..declaration + "isAdmin".len());
+    assert!(diagnostic
+        .message
+        .contains("requires an explicit interface annotation"));
+}
+
+#[test]
 fn negative_unsigned_initializer_diagnostic_uses_declaration_range() {
     let source = r#"
         console.log("test init");

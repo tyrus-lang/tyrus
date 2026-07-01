@@ -196,7 +196,7 @@ fn accepts_ternary_with_nullish_else_branch() {
 }
 
 #[test]
-fn accepts_structurally_typed_objects() {
+fn accepts_interface_typed_objects() {
     assert_well_typed(
         r#"
             interface User {

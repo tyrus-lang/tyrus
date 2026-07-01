@@ -51,6 +51,12 @@ fn omits_absent_optional_fields_when_printing_a_struct() {
 #[test]
 fn console_log_prints_multiple_arguments_on_one_line() {
     let source = r#"
+        interface User {
+            id: i32;
+            name: string;
+            active: boolean;
+        }
+
         const main = (): void => {
             const user = { id: 1, name: "Ada", active: true };
             console.log("user", user);

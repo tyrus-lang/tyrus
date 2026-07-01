@@ -134,6 +134,39 @@ fn rejects_uninferable_initializer() {
 }
 
 #[test]
+fn rejects_anonymous_object_binding_without_annotation() {
+    let diagnostics = diagnostics(r#"const user = { name: "Ada", active: true };"#);
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E0310"
+                && diagnostic
+                    .message
+                    .contains("requires an explicit interface annotation")
+                && diagnostic.subject.as_deref() == Some("user")
+        }),
+        "expected anonymous object inference error at binding name, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn infers_object_binding_from_exact_interface_match() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            interface User {
+                name: string;
+                active: boolean;
+            }
+
+            const user = { name: "Ada", active: true };
+            const same: User = user;
+            "#
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
 fn rejects_invalid_binary_operands() {
     assert_error("const result: boolean = 10 + false;", "E0369");
 }

@@ -582,7 +582,7 @@ counter += 1;
 
 ### Type inference
 
-When a `const` or `let` declaration has an initializer, the type annotation is optional — the compiler infers it from the value. Integer literals infer `i32`, widening to `i64` and then `i128` as needed, float literals infer `f64`, and every other initializer takes its natural type (`string`, `boolean`, arrays, objects, call results, …). Unsigned integer types are never inferred; literals beyond `i128.MAX` require an explicit unsigned annotation such as `: u128`:
+When a `const` or `let` declaration has an initializer, the type annotation is optional for values with an unambiguous named or primitive type. Integer literals infer `i32`, widening to `i64` and then `i128` as needed, float literals infer `f64`, and common initializers take their natural type (`string`, `boolean`, arrays, call results, …). Unsigned integer types are never inferred; literals beyond `i128.MAX` require an explicit unsigned annotation such as `: u128`. Object literals do not create anonymous structural binding types; add an explicit interface annotation, or define a single exact matching interface that the compiler can infer:
 
 ```typescript
 const count = 42;          // i32
@@ -593,10 +593,15 @@ const ratio = 3.14;        // f64
 const label = "rsts";      // string
 const active = true;       // boolean
 const ids = [1, 2, 3];     // i32[]
-const user = { id: 1 };    // { id: i32 }
+
+interface User {
+    id: i32;
+}
+
+const user = { id: 1 };    // User
 ```
 
-The editor renders the inferred type as an inlay hint (`: i32`) after the binding name, so the type stays visible without cluttering the source. An explicit annotation is still required when there is no initializer (`let x: i32;`) or when the type cannot be inferred (e.g. an empty array literal `[]`).
+The editor renders the inferred type as an inlay hint (`: i32`) after the binding name, so the type stays visible without cluttering the source. An explicit annotation is still required when there is no initializer (`let x: i32;`) or when the type cannot be inferred (e.g. an empty array literal `[]`, an object literal without a unique exact interface match, or an ambiguous object literal that matches multiple interfaces).
 
 ### Comments
 

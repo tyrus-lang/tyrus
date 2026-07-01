@@ -15,6 +15,28 @@ fn codegen_const_int(expr: &Expr) -> Option<i128> {
     }
 }
 
+fn exact_codegen_interface_match(expected_fields: &[Field], actual_fields: &[Field]) -> bool {
+    expected_fields.len() == actual_fields.len()
+        && expected_fields.iter().all(|expected| {
+            !expected.optional
+                && !expected.readonly
+                && actual_fields
+                    .iter()
+                    .find(|actual| actual.name == expected.name)
+                    .is_some_and(|actual| {
+                        !actual.optional
+                            && !actual.readonly
+                            && transparent_codegen_type(&actual.ty)
+                                == transparent_codegen_type(&expected.ty)
+                    })
+        })
+        && actual_fields.iter().all(|actual| {
+            expected_fields
+                .iter()
+                .any(|expected| expected.name == actual.name)
+        })
+}
+
 impl<'ctx> Codegen<'ctx> {
     fn const_i128_value(&self, value: i128) -> IntValue<'ctx> {
         let bits = value as u128;
@@ -2544,8 +2566,8 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Infer the declared type of a `const`/`let` initializer written without an
     /// annotation (`Type::Infer`). Mirrors the type checker: integer literals
-    /// widen to `i64` and `i128` as needed, object literals become an
-    /// anonymous `Type::Object`, and everything else uses `expr_type_hint`.
+    /// widen to `i64` and `i128` as needed, object literals require one unique
+    /// exact interface match, and everything else uses `expr_type_hint`.
     pub(super) fn infer_decl_type(&self, value: &Expr) -> Option<Type> {
         if matches!(value, Expr::UIntLit(_)) {
             return None;
@@ -2570,10 +2592,22 @@ impl<'ctx> Codegen<'ctx> {
                         decorators: Vec::new(),
                     });
                 }
-                Some(Type::Object(inferred))
+                self.infer_exact_interface_type(&inferred)
             }
             _ => self.expr_type_hint(value),
         }
+    }
+
+    fn infer_exact_interface_type(&self, actual_fields: &[Field]) -> Option<Type> {
+        let mut matches = self
+            .interfaces
+            .iter()
+            .filter_map(|(name, fields)| {
+                exact_codegen_interface_match(fields, actual_fields).then(|| name.clone())
+            })
+            .collect::<Vec<_>>();
+        matches.sort();
+        (matches.len() == 1).then(|| Type::Named(matches.remove(0)))
     }
 
     /// Resolve the concrete type of a variable binding for code generation,

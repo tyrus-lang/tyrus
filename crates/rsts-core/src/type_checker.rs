@@ -61,6 +61,13 @@ enum ValueType {
     Union(Vec<ValueType>),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ObjectBindingInference {
+    Unique(String),
+    Ambiguous,
+    None,
+}
+
 #[derive(Debug, Clone)]
 struct DiscriminantNarrowing {
     name: String,
@@ -1391,6 +1398,38 @@ impl TypeChecker {
             return Type::Unknown;
         }
         if matches!(ty, Type::Infer) {
+            if let ValueType::Object(_) = actual {
+                match self.infer_named_object_binding_type(actual) {
+                    ObjectBindingInference::Unique(interface_name) => {
+                        let inferred = Type::Named(interface_name);
+                        self.contextual_parameters.push(InferredParameter {
+                            name: name.to_string(),
+                            ty: inferred.clone(),
+                        });
+                        return inferred;
+                    }
+                    ObjectBindingInference::Ambiguous => {
+                        self.error_on_declaration(
+                            "E0310",
+                            format!(
+                                "cannot infer a unique object type for `{name}`; add an explicit interface annotation"
+                            ),
+                            Some(name),
+                        );
+                        return Type::Unknown;
+                    }
+                    ObjectBindingInference::None => {
+                        self.error_on_declaration(
+                            "E0310",
+                            format!(
+                                "object literal `{name}` requires an explicit interface annotation"
+                            ),
+                            Some(name),
+                        );
+                        return Type::Unknown;
+                    }
+                }
+            }
             match infer_binding_type(value, actual) {
                 Some(inferred) => {
                     // Surface the inferred type so the analyzer can fill the
@@ -1421,6 +1460,23 @@ impl TypeChecker {
                 Type::Named(alias) => self.type_aliases.get(alias).cloned().unwrap_or(ty.clone()),
                 _ => ty.clone(),
             }
+        }
+    }
+
+    fn infer_named_object_binding_type(&self, actual: &ValueType) -> ObjectBindingInference {
+        let mut matches = self
+            .interfaces
+            .iter()
+            .filter_map(|(name, fields)| {
+                self.object_fields_exactly_match_interface(fields, actual)
+                    .then(|| name.clone())
+            })
+            .collect::<Vec<_>>();
+        matches.sort();
+        match matches.len() {
+            0 => ObjectBindingInference::None,
+            1 => ObjectBindingInference::Unique(matches.remove(0)),
+            _ => ObjectBindingInference::Ambiguous,
         }
     }
 
@@ -3410,6 +3466,31 @@ impl TypeChecker {
                 .iter()
                 .any(|field| field.name == *actual_name)
         })
+    }
+
+    fn object_fields_exactly_match_interface(
+        &self,
+        expected_fields: &[crate::ast::Field],
+        actual: &ValueType,
+    ) -> bool {
+        let ValueType::Object(actual_fields) = actual else {
+            return false;
+        };
+        expected_fields.len() == actual_fields.len()
+            && expected_fields.iter().all(|field| {
+                !field.optional
+                    && !field.readonly
+                    && actual_fields
+                        .iter()
+                        .find(|(candidate, _)| candidate == &field.name)
+                        .map(|(_, value)| self.is_assignable(&field.ty, value))
+                        .unwrap_or(false)
+            })
+            && actual_fields.iter().all(|(actual_name, _)| {
+                expected_fields
+                    .iter()
+                    .any(|field| field.name == *actual_name)
+            })
     }
 
     fn excess_object_field(&self, expected: &Type, actual: &ValueType) -> Option<String> {
