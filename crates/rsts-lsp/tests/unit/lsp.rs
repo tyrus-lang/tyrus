@@ -1033,3 +1033,88 @@ import { zebra } from "../../zebra/tools";
 sum(1, 2);"#
     );
 }
+
+#[test]
+fn env_schema_diagnostic_maps_to_lsp_range_on_the_env_file() {
+    // A value that violates the declared type is reported against the value
+    // token, so the editor squiggle lands on the `.env` value, not the key.
+    let env_source = "@type(u32)\nPORT=not-a-number\n";
+    let (vars, parse_diagnostics) = rsts_core::env::parse_env_source(env_source);
+    assert!(parse_diagnostics.is_empty());
+    let diagnostics = rsts_core::env::check_env_schema(&vars);
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "env-value-invalid")
+        .expect("expected env-value-invalid");
+    let env_uri = Url::parse("file:///project/.env").unwrap();
+    let lsp = diagnostic_to_lsp(&env_uri, env_source, diagnostic);
+    // `not-a-number` starts on line 1 (0-based) after `PORT=`.
+    assert_eq!(lsp.range.start.line, 1);
+    assert_eq!(lsp.range.start.character, 5);
+    assert_eq!(lsp.range.end.character, 5 + "not-a-number".len() as u32);
+    assert_eq!(
+        lsp.code,
+        Some(NumberOrString::String("env-value-invalid".to_string()))
+    );
+}
+
+#[test]
+fn env_undeclared_variable_publishes_precise_range() {
+    // The typed `process.env` access anchors on the accessed variable token,
+    // even with a later reference to the same identifier in the document.
+    let env_source = "PORT=3000\n";
+    let (vars, _) = rsts_core::env::parse_env_source(env_source);
+    let schema = rsts_core::env::EnvSchema {
+        env_file: ".env".to_string(),
+        file_path: std::path::PathBuf::from("/project/.env"),
+        source: env_source.to_string(),
+        vars,
+    };
+    let source = "const HOST = process.env.HOST;\nconsole.log(HOST);\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            env_schema: Some(&schema),
+            ..AnalyzeContext::default()
+        },
+    );
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "env-undeclared-variable")
+        .expect("expected env-undeclared-variable");
+    let uri = Url::parse("file:///project/src/main.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let start = source.find("process.env.HOST").unwrap() + "process.env.".len();
+    assert_eq!(
+        lsp.range.start.character,
+        "const HOST = process.env.".len() as u32
+    );
+    assert_eq!(lsp.range.start.character as usize, start);
+    assert!(lsp
+        .data
+        .and_then(|data| data.get("help").cloned())
+        .is_some());
+}
+
+#[test]
+fn env_file_missing_diagnostic_anchors_on_the_env_file_value() {
+    let dir = std::env::temp_dir().join(format!("rsts-env-missing-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = "{\n  \"project\": { \"name\": \"x\", \"version\": \"0.1.0\" },\n  \"build\": { \"entry\": \"src/main.rsts\" },\n  \"security\": { \"envFile\": \".env\" }\n}\n";
+    std::fs::write(dir.join("rsts.json"), config).unwrap();
+    let diagnostic =
+        crate::backend::env_file_missing_diagnostic(&dir, "env file `.env` was not found")
+            .expect("expected env-file-missing diagnostic");
+    let value_start = config.find("\".env\"").unwrap() + 1;
+    let before = &config[..value_start];
+    let line = before.matches('\n').count() as u32;
+    let character = (value_start - before.rfind('\n').map(|i| i + 1).unwrap_or(0)) as u32;
+    assert_eq!(diagnostic.range.start.line, line);
+    assert_eq!(diagnostic.range.start.character, character);
+    assert_eq!(
+        diagnostic.code,
+        Some(NumberOrString::String("env-file-missing".to_string()))
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

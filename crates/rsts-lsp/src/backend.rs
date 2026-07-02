@@ -25,6 +25,86 @@ impl Backend {
             client,
             documents: Arc::new(RwLock::new(HashMap::new())),
             workspace_root: Arc::new(RwLock::new(None)),
+            env_state: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    pub(super) async fn env_schema(&self) -> Option<rsts_core::env::EnvSchema> {
+        self.env_state
+            .read()
+            .await
+            .as_ref()
+            .map(|state| state.schema.clone())
+    }
+
+    /// (Re)load the env schema from `security.envFile` in the workspace's
+    /// rsts.json, keep the `.env.example` mirror in sync, and publish the
+    /// schema's own diagnostics against the `.env` document (clearing stale
+    /// ones when the file moves or the setting is removed).
+    pub(super) async fn reload_env(&self) {
+        let previous_uri = self
+            .env_state
+            .read()
+            .await
+            .as_ref()
+            .map(|state| state.env_uri.clone());
+        let root = self.workspace_root.read().await.clone();
+
+        let mut next: Option<EnvState> = None;
+        let mut env_diagnostics: Vec<Diagnostic> = Vec::new();
+        let mut config_diagnostics: Vec<Diagnostic> = Vec::new();
+        let config_uri = root
+            .as_ref()
+            .and_then(|root| Url::from_file_path(root.join("rsts.json")).ok());
+        if let Some(root) = root {
+            if let Ok(config) = rsts_core::project::load_project(&root) {
+                match rsts_core::env::load_env_schema(&root, &config) {
+                    Ok(Some((schema, diagnostics))) => {
+                        if let Err(error) = rsts_core::env::sync_env_example(&schema) {
+                            self.client
+                                .log_message(
+                                    MessageType::WARNING,
+                                    format!("could not write the .env.example mirror: {error}"),
+                                )
+                                .await;
+                        }
+                        if let Ok(env_uri) = Url::from_file_path(&schema.file_path) {
+                            env_diagnostics = diagnostics
+                                .iter()
+                                .map(|diagnostic| {
+                                    diagnostic_to_lsp(&env_uri, &schema.source, diagnostic)
+                                })
+                                .collect();
+                            next = Some(EnvState { schema, env_uri });
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        if let Some(diagnostic) = env_file_missing_diagnostic(&root, &error) {
+                            config_diagnostics.push(diagnostic);
+                        }
+                    }
+                }
+            }
+        }
+
+        let next_uri = next.as_ref().map(|state| state.env_uri.clone());
+        *self.env_state.write().await = next;
+        if let Some(previous) = previous_uri.filter(|previous| Some(previous) != next_uri.as_ref())
+        {
+            self.client
+                .publish_diagnostics(previous, Vec::new(), None)
+                .await;
+        }
+        if let Some(env_uri) = next_uri {
+            self.client
+                .publish_diagnostics(env_uri, env_diagnostics, None)
+                .await;
+        }
+        if let Some(config_uri) = config_uri {
+            self.client
+                .publish_diagnostics(config_uri, config_diagnostics, None)
+                .await;
         }
     }
 
@@ -39,7 +119,14 @@ impl Backend {
     /// known to the type checker (suppresses spurious W0001/E0308 and yields
     /// correct inferred types). Used by diagnostics, hover, and semantic tokens.
     pub(super) async fn analyze_document(&self, uri: &Url, source: &str) -> DocumentAnalysis {
-        let mut analysis = analyze(source);
+        let env_schema = self.env_schema().await;
+        let mut analysis = analyze_with_context(
+            source,
+            AnalyzeContext {
+                env_schema: env_schema.as_ref(),
+                ..AnalyzeContext::default()
+            },
+        );
         let (import_types, import_interfaces, import_type_aliases) =
             self.add_import_diagnostics(uri, &mut analysis).await;
         if !import_types.is_empty()
@@ -52,11 +139,14 @@ impl Backend {
                 .filter(|diagnostic| matches!(diagnostic.code.as_str(), "E0432" | "E0583"))
                 .cloned()
                 .collect::<Vec<_>>();
-            analysis = analyze_with_imports(
+            analysis = analyze_with_context(
                 source,
-                &import_types,
-                &import_interfaces,
-                &import_type_aliases,
+                AnalyzeContext {
+                    import_types: Some(&import_types),
+                    import_interfaces: Some(&import_interfaces),
+                    import_type_aliases: Some(&import_type_aliases),
+                    env_schema: env_schema.as_ref(),
+                },
             );
             analysis.diagnostics.extend(import_diagnostics);
         }
@@ -712,6 +802,32 @@ pub(super) fn object_interface_help(
     (!matches.is_empty()).then(|| {
         "multiple private interfaces match this object; export the intended interface and add an explicit annotation"
             .to_string()
+    })
+}
+
+/// Builds an `env-file-missing` diagnostic anchored on the `envFile` string in
+/// rsts.json when the configured env file cannot be found. Returns `None` when
+/// the JSON cannot be read or the string cannot be located.
+pub(super) fn env_file_missing_diagnostic(root: &Path, message: &str) -> Option<Diagnostic> {
+    let config_path = root.join("rsts.json");
+    let source = fs::read_to_string(&config_path).ok()?;
+    // Anchor on the `"envFile"` value string so the squiggle points at the
+    // offending path rather than the whole file.
+    let key = source.find("\"envFile\"")?;
+    let colon = source[key..].find(':')? + key;
+    let value_start = source[colon + 1..].find('"')? + colon + 2;
+    let value_end = source[value_start..].find('"')? + value_start;
+    Some(Diagnostic {
+        range: byte_range_to_lsp(&source, value_start..value_end),
+        severity: Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR),
+        source: Some("rsts".to_string()),
+        code: Some(NumberOrString::String("env-file-missing".to_string())),
+        message: message.to_string(),
+        related_information: None,
+        data: Some(serde_json::json!({
+            "help": ["create the env file or update `security.envFile` in rsts.json"],
+        })),
+        ..Diagnostic::default()
     })
 }
 

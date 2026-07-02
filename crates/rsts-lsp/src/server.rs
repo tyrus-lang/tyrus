@@ -50,6 +50,7 @@ impl LanguageServer for Backend {
     }
 
     async fn initialized(&self, _: InitializedParams) {
+        self.reload_env().await;
         self.client
             .log_message(MessageType::INFO, "rsts Language Server initialized")
             .await;
@@ -95,7 +96,20 @@ impl LanguageServer for Backend {
             .await;
     }
 
-    async fn did_change_watched_files(&self, _: DidChangeWatchedFilesParams) {
+    async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
+        // A change to the env file or rsts.json can alter the env schema, which
+        // every document analysis depends on, so reload it before re-analyzing.
+        let env_relevant = params.changes.iter().any(|change| {
+            change
+                .uri
+                .path()
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name == "rsts.json" || name.ends_with(".env"))
+        });
+        if env_relevant {
+            self.reload_env().await;
+        }
         let documents = self.documents.read().await.clone();
         for (uri, source) in documents {
             self.publish_analysis(uri, &source, None).await;

@@ -1,8 +1,8 @@
 //! Editor-independent Language Server for rsts.
 
 use rsts_core::analysis::{
-    analyze, analyze_with_imports, resolve_import_path, AnalysisDiagnostic, DiagnosticSeverity,
-    DocumentAnalysis, Symbol, SymbolKind,
+    analyze, analyze_with_context, resolve_import_path, AnalysisDiagnostic, AnalyzeContext,
+    DiagnosticSeverity, DocumentAnalysis, Symbol, SymbolKind,
 };
 use rsts_core::ast::{Expr, Field, Item, Stmt, Type};
 use rsts_core::parser::Parser;
@@ -42,6 +42,15 @@ struct Backend {
     client: Client,
     documents: Arc<RwLock<HashMap<Url, String>>>,
     workspace_root: Arc<RwLock<Option<PathBuf>>>,
+    /// The env schema loaded from `security.envFile` in rsts.json, shared with
+    /// every document analysis so `process.env` typing matches the compiler.
+    env_state: Arc<RwLock<Option<EnvState>>>,
+}
+
+struct EnvState {
+    schema: rsts_core::env::EnvSchema,
+    /// URI of the `.env` file, target of the schema's own diagnostics.
+    env_uri: Url,
 }
 
 /// Starts the Language Server over standard input and output.
