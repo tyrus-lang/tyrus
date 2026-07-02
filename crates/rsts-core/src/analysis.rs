@@ -101,6 +101,9 @@ pub struct CallSite {
     /// `1` when the call is a pipeline receiver (`x |> f(y)`), because the piped
     /// value fills parameter `0`.
     pub arg_offset: usize,
+    /// For a pipeline receiver (`x |> f(y)`), the range of the piped value `x`,
+    /// which fills parameter `0`. `None` for a plain call.
+    pub piped_value: Option<Range<usize>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -630,6 +633,9 @@ struct NodeSpanCollector<'a> {
     /// Set while visiting the receiver of a pipeline (`x |> here`), so the call
     /// records that its explicit arguments start at parameter 1.
     pipe_rhs: bool,
+    /// The range of the piped value (`x` in `x |> f`), attached to the call it
+    /// feeds so parameter `0` can be hinted on it.
+    pending_piped: Option<Range<usize>>,
 }
 
 impl<'a> NodeSpanCollector<'a> {
@@ -642,6 +648,7 @@ impl<'a> NodeSpanCollector<'a> {
             calls: Vec::new(),
             source_len,
             pipe_rhs: false,
+            pending_piped: None,
         }
     }
 
@@ -1046,12 +1053,16 @@ impl<'a> NodeSpanCollector<'a> {
                 self.expression(right);
             }
             Expr::Pipeline { left, right } => {
-                start = self.expression(left).start;
+                let piped = self.expression(left);
+                start = piped.start;
                 // The receiver's explicit args start at parameter 1 (the piped
-                // value fills parameter 0); the call arm reads and clears this.
+                // value fills parameter 0), and the piped value itself is
+                // hinted with parameter 0; the call arm reads and clears both.
                 self.pipe_rhs = true;
+                self.pending_piped = Some(piped);
                 self.expression(right);
                 self.pipe_rhs = false;
+                self.pending_piped = None;
             }
             Expr::Not(inner)
             | Expr::Neg(inner)
@@ -1084,6 +1095,7 @@ impl<'a> NodeSpanCollector<'a> {
             }
             Expr::FnCall { callee, args, .. } => {
                 let arg_offset = usize::from(std::mem::take(&mut self.pipe_rhs));
+                let piped_value = self.pending_piped.take();
                 self.seek(|token| matches!(token, Token::Ident(name) if name == callee));
                 start = self.last_start();
                 let mut arguments = Vec::with_capacity(args.len());
@@ -1094,6 +1106,7 @@ impl<'a> NodeSpanCollector<'a> {
                     callee: callee.clone(),
                     arguments,
                     arg_offset,
+                    piped_value,
                 });
             }
             Expr::MethodCall {

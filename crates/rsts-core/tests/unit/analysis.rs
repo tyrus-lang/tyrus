@@ -1119,8 +1119,15 @@ fn pipeline_call_site_offsets_arguments_by_one() {
         .expect("clamp call site");
     assert_eq!(call.arg_offset, 1);
     assert_eq!(call.arguments.len(), 1);
+    // The piped value `100` fills parameter 0, so it is hinted as `n:`.
+    assert_eq!(
+        call.piped_value
+            .as_ref()
+            .map(|range| &source[range.clone()]),
+        Some("100")
+    );
 
-    // A plain call keeps offset 0.
+    // A plain call keeps offset 0 and has no piped value.
     let plain = analyze("const f = (a: i64): i64 => a;\nconsole.log(f(1));\n");
     let call = plain
         .call_sites
@@ -1128,6 +1135,7 @@ fn pipeline_call_site_offsets_arguments_by_one() {
         .find(|call| call.callee == "f")
         .unwrap();
     assert_eq!(call.arg_offset, 0);
+    assert!(call.piped_value.is_none());
 }
 
 #[test]

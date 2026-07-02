@@ -441,19 +441,10 @@ impl LanguageServer for Backend {
             else {
                 continue;
             };
-            // A pipeline receiver's explicit arguments start after the piped
-            // value, so skip the parameters it already fills.
-            for (argument, parameter) in call
-                .arguments
-                .iter()
-                .zip(parameters.into_iter().skip(call.arg_offset))
-            {
-                if !is_valid_inlay_argument_range(&source, argument, visible_start, visible_end) {
-                    continue;
-                }
+            let mut push_hint = |offset: usize, label: String| {
                 hints.push(InlayHint {
-                    position: byte_offset_to_position(&source, argument.start),
-                    label: InlayHintLabel::String(format!("{parameter}:")),
+                    position: byte_offset_to_position(&source, offset),
+                    label: InlayHintLabel::String(label),
                     kind: Some(InlayHintKind::PARAMETER),
                     text_edits: None,
                     tooltip: None,
@@ -461,6 +452,29 @@ impl LanguageServer for Backend {
                     padding_right: Some(true),
                     data: None,
                 });
+            };
+            // For a pipeline receiver, show the injected value as the first
+            // argument in place: `x |> f(y)` reads as `f(<name>: x, ...)`. The
+            // synthetic hint sits before the first explicit argument.
+            if let (Some(piped), Some(name), Some(first_arg)) = (
+                &call.piped_value,
+                parameters.first(),
+                call.arguments.first(),
+            ) {
+                if is_valid_inlay_argument_range(&source, first_arg, visible_start, visible_end) {
+                    if let Some(text) = source.get(piped.clone()) {
+                        push_hint(first_arg.start, format!("{name}: {text},"));
+                    }
+                }
+            }
+            for (argument, parameter) in call
+                .arguments
+                .iter()
+                .zip(parameters.iter().skip(call.arg_offset))
+            {
+                if is_valid_inlay_argument_range(&source, argument, visible_start, visible_end) {
+                    push_hint(argument.start, format!("{parameter}:"));
+                }
             }
         }
 
