@@ -41,6 +41,10 @@ impl Parser {
         self.tokens.get(self.pos)
     }
 
+    pub(crate) fn is_at_end(&self) -> bool {
+        self.pos >= self.tokens.len()
+    }
+
     fn peek2(&self) -> Option<&Token> {
         self.tokens.get(self.pos + 1)
     }
@@ -232,7 +236,7 @@ impl Parser {
         Ok(Type::Object(fields))
     }
 
-    fn parse_decorators(&mut self) -> Result<Vec<ValidatorDecorator>, String> {
+    pub(crate) fn parse_decorators(&mut self) -> Result<Vec<ValidatorDecorator>, String> {
         let mut decorators = Vec::new();
         while matches!(self.peek(), Some(Token::AtSign)) {
             self.advance();

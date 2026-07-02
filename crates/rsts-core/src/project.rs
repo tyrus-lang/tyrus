@@ -9,6 +9,8 @@ pub struct ProjectConfig {
     pub build: BuildConfig,
     #[serde(default)]
     pub scripts: ScriptsConfig,
+    #[serde(default)]
+    pub security: Option<SecurityConfig>,
 }
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -26,6 +28,12 @@ pub struct BuildConfig {
     pub entry: String,
     #[serde(default)]
     pub optimize: bool,
+}
+
+#[derive(Deserialize, Serialize, Debug, Default)]
+pub struct SecurityConfig {
+    #[serde(rename = "envFile", default)]
+    pub env_file: Option<String>,
 }
 
 pub type ScriptsConfig = HashMap<String, String>;

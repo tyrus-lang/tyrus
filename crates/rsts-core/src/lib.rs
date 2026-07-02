@@ -3,6 +3,7 @@ pub mod ast;
 pub mod borrow_checker;
 pub mod definite_assignment;
 pub mod doc_comments;
+pub mod env;
 pub mod lexer;
 pub mod module_loader;
 pub mod parser;
