@@ -13,6 +13,7 @@ use std::time::Duration;
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, ExposeHeaders};
 
 mod arrays;
+mod cli;
 mod cors;
 mod env;
 mod http;
@@ -23,6 +24,7 @@ mod types;
 mod validation;
 
 pub use arrays::*;
+pub use cli::*;
 pub use cors::*;
 pub use env::*;
 pub use http::*;

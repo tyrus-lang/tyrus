@@ -921,6 +921,21 @@ fn exposes_native_module_signatures() {
         native_import_detail("rsts:http", "createRouter"),
         Some("() => HttpRouter")
     );
+    // rsts:cli prompts resolve to their options-object function signatures.
+    assert_eq!(
+        native_import_type("rsts:cli", "multiselect")
+            .unwrap()
+            .to_string(),
+        "(MultiSelectOptions) => string[]"
+    );
+    assert_eq!(
+        native_import_detail("rsts:cli", "confirm"),
+        Some("(options: ConfirmOptions) => boolean")
+    );
+    assert!(native_import_type("rsts:cli", "missing").is_none());
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "select"));
 }
 
 #[test]

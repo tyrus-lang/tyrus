@@ -33,6 +33,10 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         ("rsts:utils", "styleText") => Some(Type::Named(
             rsts_core::style_text::STYLE_TEXT_MARKER.to_string(),
         )),
+        ("rsts:cli", name) => rsts_core::cli::prompt_builtins()
+            .iter()
+            .find(|builtin| builtin.name == name)
+            .map(rsts_core::cli::prompt_type),
         _ => None,
     }
 }
@@ -50,6 +54,12 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("rsts:utils", "styleText") => {
             Some("styleText(format, text) | styleText.<style>...(text) — ANSI text styling")
         }
+        ("rsts:cli", "input") => Some("(options: InputOptions) => string"),
+        ("rsts:cli", "password") => Some("(options: PasswordOptions) => string"),
+        ("rsts:cli", "confirm") => Some("(options: ConfirmOptions) => boolean"),
+        ("rsts:cli", "select") => Some("(options: SelectOptions) => string"),
+        ("rsts:cli", "multiselect") => Some("(options: MultiSelectOptions) => string[]"),
+        ("rsts:cli", "number") => Some("(options: NumberOptions) => f64"),
         _ => None,
     }
 }
@@ -61,6 +71,9 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("rsts:http", "createRouter") => &[][..],
         ("rsts:http", "serve") => &["port", "handler"][..],
         ("rsts:utils", "styleText") => &[][..],
+        ("rsts:cli", "input" | "password" | "confirm" | "select" | "multiselect" | "number") => {
+            &["options"][..]
+        }
         _ => return None,
     };
     Some(
@@ -81,6 +94,24 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("rsts:http", "createRouter") => Some(format!("const app: HttpRouter = {local}();")),
         ("rsts:http", "serve") => Some(format!("{local}(3000, handler);")),
+        ("rsts:cli", "input") => Some(format!(
+            "const name: string = {local}({{ message: \"Project name?\" }});"
+        )),
+        ("rsts:cli", "password") => Some(format!(
+            "const token: string = {local}({{ message: \"Token?\" }});"
+        )),
+        ("rsts:cli", "confirm") => Some(format!(
+            "const ok: boolean = {local}({{ message: \"Continue?\", default: true }});"
+        )),
+        ("rsts:cli", "select") => Some(format!(
+            "const target: string = {local}({{ message: \"Target?\", choices: [\"script\", \"cli\"] }});"
+        )),
+        ("rsts:cli", "multiselect") => Some(format!(
+            "const features: string[] = {local}({{ message: \"Features?\", choices: [\"a\", \"b\"] }});"
+        )),
+        ("rsts:cli", "number") => Some(format!(
+            "const port: f64 = {local}({{ message: \"Port?\", min: 1.0, max: 65535.0 }});"
+        )),
         _ => None,
     }
 }
@@ -210,6 +241,12 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("rsts:http", "createRouter"),
         ("rsts:http", "serve"),
         ("rsts:utils", "styleText"),
+        ("rsts:cli", "input"),
+        ("rsts:cli", "password"),
+        ("rsts:cli", "confirm"),
+        ("rsts:cli", "select"),
+        ("rsts:cli", "multiselect"),
+        ("rsts:cli", "number"),
     ]
     .into_iter()
     .map(|(module, name)| IndexedExport {

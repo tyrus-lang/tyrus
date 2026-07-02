@@ -736,3 +736,21 @@ fn desugar_pipeline_injects_first_argument() {
     // Non-callable right side is not desugarable.
     assert!(desugar_pipeline(&x, &Expr::IntLit(5)).is_none());
 }
+
+#[test]
+fn object_literal_allows_keyword_property_names() {
+    // Reserved words such as `default`, `type` and `for` are valid property
+    // names in TypeScript and must parse as object-literal keys.
+    let program = parse("const options = { default: 1, type: 2, for: 3 };");
+    let Item::Stmt(Stmt::VarDecl {
+        value: Some(value), ..
+    }) = &program.items[0]
+    else {
+        panic!("expected variable declaration");
+    };
+    let Expr::ObjectLit(fields) = value else {
+        panic!("expected object literal");
+    };
+    let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["default", "type", "for"]);
+}

@@ -125,7 +125,7 @@ source.rsts
 
 **Acronym:** *Lexical Analyzer* — breaks source text into **tokens**, the smallest meaningful units (keywords, identifiers, literals, operators).
 
-Powered by the [logos](https://github.com/maciejhirsz/logos) crate, the lexer scans the source string character by character and emits a flat list of typed tokens. Every keyword (`const`, `let`, `if`, `return`, `interface`, `enum`, `readonly`, `unknown`, `never`, …), literal (`42`, `"hello"`, `3.14`, `` `template` ``), operator (`+`, `===`, `??`, `&`, `|`, …), and symbol (`{`, `(`, `;`, …) is converted to a token. Whitespace and comments are discarded.
+The lexer scans the source string character by character and emits a flat list of typed tokens. Every keyword (`const`, `let`, `if`, `return`, `interface`, `enum`, `readonly`, `unknown`, `never`, …), literal (`42`, `"hello"`, `3.14`, `` `template` ``), operator (`+`, `===`, `??`, `&`, `|`, …), and symbol (`{`, `(`, `;`, …) is converted to a token. Whitespace and comments are discarded.
 
 **Output:** `Vec<Token>` — e.g. `[Const, Ident("x"), Colon, TyI32, Eq, IntLit(42), Semicolon]`
 
@@ -221,7 +221,7 @@ console.log(prefix);  // OK: prefix was borrowed, not moved
 
 **Acronym:** *Code Generator* — translates the typed AST into **LLVM IR** (Low Level Virtual Machine Intermediate Representation).
 
-Powered by [inkwell](https://github.com/TheDan64/inkwell), the safe Rust bindings for LLVM. The codegen:
+Built on safe Rust bindings to LLVM, the codegen:
 
 - Emits LLVM functions, structs, globals, and basic blocks
 - Generates native arithmetic, bitwise, comparison, and logical operations
@@ -263,7 +263,7 @@ The formatter parses the source into an AST and then prints every node back with
 
 **File:** `crates/rsts-core/src/project.rs`
 
-Reads the `rsts.json` manifest file from the project root using `serde_json`. Provides the project name, entry point path, build flags, and dependencies to the CLI and the compiler pipeline.
+Reads the `rsts.json` manifest file from the project root. Provides the project name, entry point path, build flags, and dependencies to the CLI and the compiler pipeline.
 
 ---
 
@@ -286,8 +286,10 @@ The rsts LSP runs `rsts lsp` as a subprocess and communicates with the editor (V
 A static library written in Rust that provides the runtime services the generated code calls into:
 
 - **Console I/O** — `console.log`, `console.error`, `console.warn` backed by Rust's `print!`/`eprintln!`
-- **HTTP routing** — Axum, Hyper, and Tokio for `rsts:http` module (`createRouter`, `app.get`, `app.listen`, etc.)
+- **HTTP routing** — `rsts:http` module (`createRouter`, `app.get`, `app.listen`, etc.) with native async request handling
 - **File system** — `rsts:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
+- **Interactive prompts** — `rsts:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `number`)
+- **Text styling** — `rsts:utils` module (`styleText`) with compile-time ANSI codes
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
 
@@ -1034,13 +1036,32 @@ const banner: string = "Ready" |> styleText.yellow.bold;
 
 All three produce a `string`, so the result composes with `+`, `console.log`, and any string API. The text may be dynamic (`styleText("blue", "Hello " + name)`), but the **styles must be string literals** — a style from a runtime variable is a `styletext-non-literal-style` error, and an unknown style name is `styletext-unknown-style`.
 
-The ANSI codes are computed at compile time (via `anstyle`); at runtime a small helper applies them only when color is enabled, honoring `NO_COLOR`, `FORCE_COLOR`, and whether stdout is a terminal — so piping to a file or `NO_COLOR=1` produces plain text with no escape codes.
+The ANSI codes are computed at compile time; at runtime a small helper applies them only when color is enabled, honoring `NO_COLOR`, `FORCE_COLOR`, and whether stdout is a terminal — so piping to a file or `NO_COLOR=1` produces plain text with no escape codes.
 
 Supported styles mirror Node's `util.inspect.colors`: modifiers (`reset`, `bold`, `dim`, `italic`, `underline`, `doubleunderline`, `blink`, `inverse`, `hidden`, `strikethrough`), foreground colors (`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray`, and the `*Bright` variants), and their `bg*` background counterparts. The pipeline form with a bare string format (`x |> styleText("green")`) is not supported — use an array (`|> styleText(["green"])`) or the chained form (`|> styleText.green`). Nesting resets with `\x1b[0m` (a follow-up may add per-attribute close codes for full nesting parity).
 
+### Interactive prompts (`rsts:cli`)
+
+The native `rsts:cli` module offers `inquirer`-style interactive terminal prompts. Each prompt takes a single **options object** typed by a native interface:
+
+```typescript
+import { input, password, confirm, select, multiselect, number } from "rsts:cli";
+
+const name: string = input({ message: "Project name?", default: "my-app", minLength: 1 });
+const token: string = password({ message: "Access token?", confirm: true });
+const git: boolean = confirm({ message: "Initialize git?", default: true });
+const target: string = select({ message: "Target?", choices: ["script", "cli", "api"], default: "cli" });
+const features: string[] = multiselect({ message: "Features?", choices: ["eslint", "tests", "ci"] });
+const port: f64 = number({ message: "Port?", default: 3000.0, min: 1.0, max: 65535.0 });
+```
+
+The prompts and their return types are: `input`/`password`/`select` → `string`, `confirm` → `boolean`, `multiselect` → `string[]`, `number` → `f64`. Every options object requires a `message`; the rest are optional (`default`, `help`, `placeholder`, `minLength`/`maxLength` for `input`, `choices` for `select`/`multiselect`, `pageSize`, `min`/`max` for `number`). Validation is enforced at the prompt: `number` rejects non-numeric input and out-of-range values and re-asks until valid; `input` enforces the length bounds.
+
+The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keeping **stdout** clean for the program's own `console.log` output — so `answer=$(program)` captures only real output, never the question text. `rsts:cli` is importable from any target, but a prompt needs an interactive terminal: with no TTY (a pipe, a redirect, or CI) the prompt aborts with a clear message on stderr and a non-zero exit, and cancelling a prompt (Ctrl-C) does the same.
+
 ### HTTP server
 
-The native `rsts:http` module provides a method-aware router backed by the Rust HTTP ecosystem. rsts programs use a TypeScript-style API while the native runtime delegates routing and concurrent HTTP connection handling to Axum, Hyper, and Tokio:
+The native `rsts:http` module provides a method-aware router. rsts programs use a TypeScript-style API while the native runtime handles routing and concurrent HTTP connections asynchronously:
 
 ```typescript
 import { createRouter } from "rsts:http";
@@ -1067,9 +1088,9 @@ app.fallback(notFoundHandler);
 app.listen(3333);
 ```
 
-`HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace`, and `all`. Every route receives an `HttpRequest` containing `method`, `path`, and `body`. The fallback handler runs only when no registered route and method match. Without a custom fallback, Axum supplies its standard `404 Not Found` response.
+`HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace`, and `all`. Every route receives an `HttpRequest` containing `method`, `path`, and `body`. The fallback handler runs only when no registered route and method match. Without a custom fallback, the runtime supplies a standard `404 Not Found` response.
 
-`cors` installs Tower HTTP's CORS middleware over the complete router. Origins, methods, and header names use typed string arrays. `exposedHeaders` may be empty and `maxAge` uses seconds. Wildcards are accepted as `["*"]`, but cannot be combined with `credentials: true`, in accordance with browser CORS rules. Preflight `OPTIONS` requests are handled by the middleware before route dispatch.
+`cors` installs CORS middleware over the complete router. Origins, methods, and header names use typed string arrays. `exposedHeaders` may be empty and `maxAge` uses seconds. Wildcards are accepted as `["*"]`, but cannot be combined with `credentials: true`, in accordance with browser CORS rules. Preflight `OPTIONS` requests are handled by the middleware before route dispatch.
 
 On successful startup, the server prints a terminal-linkable URL:
 
@@ -1089,7 +1110,7 @@ Run the program and request it with:
 curl -i http://127.0.0.1:3333/health
 ```
 
-The generated executable links the native `rsts-runtime` static library. The runtime validates the port and route paths, limits request bodies to 1 MiB, uses `application/json; charset=utf-8` responses, and calculates transport headers through Hyper. `./scripts/rsts` builds and installs the compiler and this runtime together.
+The generated executable links the native `rsts-runtime` static library. The runtime validates the port and route paths, limits request bodies to 1 MiB, uses `application/json; charset=utf-8` responses, and calculates transport headers natively. `./scripts/rsts` builds and installs the compiler and this runtime together.
 
 ### Interfaces, types, and objects
 
@@ -1369,7 +1390,7 @@ interface StringRules {
 | `@includes(string)` | string | `value must include <string>` |
 | `@regex(RegExp, string?)` | string | `value must match <pattern>` |
 
-`@regex(/pattern/flags)` uses the native Rust `regex` crate with predictable performance. Regex literals are part of the rsts language and use TypeScript-style `/pattern/flags` syntax; their type is `RegExp`. Supported flags are `i`, `m`, `s`, and `x`; unsupported JavaScript flags are rejected by the compiler. Common JavaScript-style regular expression constructs are supported, including anchors, character classes, groups, alternation, and quantifiers. Look-ahead, look-behind, and backreferences are intentionally not supported.
+`@regex(/pattern/flags)` uses a native regular expression engine with predictable performance. Regex literals are part of the rsts language and use TypeScript-style `/pattern/flags` syntax; their type is `RegExp`. Supported flags are `i`, `m`, `s`, and `x`; unsupported JavaScript flags are rejected by the compiler. Common JavaScript-style regular expression constructs are supported, including anchors, character classes, groups, alternation, and quantifiers. Look-ahead, look-behind, and backreferences are intentionally not supported.
 
 #### String format validators
 
@@ -1574,7 +1595,7 @@ const name: string = Role.Admin as string; // explicit cast to use as a string
 
 ### RegExp
 
-`RegExp` is a native rsts type for regular expressions. It keeps the familiar TypeScript syntax while using the Rust `regex` crate in the runtime, so matching is native, deterministic, and does not depend on JavaScript or Node.js.
+`RegExp` is a native rsts type for regular expressions. It keeps the familiar TypeScript syntax while using a native regular expression engine in the runtime, so matching is native, deterministic, and does not depend on JavaScript or Node.js.
 
 ```typescript
 const regex: RegExp = /hello world/i;
@@ -2327,16 +2348,6 @@ These are intentional differences where rsts chose a different path from TypeScr
 | Borrow checker | ❌ | ✅ | **✅** |
 | Compiled via | tsc → JS | LLVM | **LLVM** |
 | Type annotations | optional | required | **required** |
-
----
-
-## Compiler dependencies
-
-| Crate | Purpose |
-|-------|---------|
-| `logos` | Fast lexer via procedural macros |
-| `serde` + `serde_json` | Deserialize `rsts.json` |
-| `inkwell` | Safe LLVM bindings (LLVM IR generation) |
 
 ---
 

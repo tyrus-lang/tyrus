@@ -656,6 +656,9 @@ impl<'ctx> Codegen<'ctx> {
                     "__rsts_http_createRouter" => return self.emit_http_router_new(args),
                     _ => {}
                 }
+                if let Some(result) = self.emit_cli_prompt(callee, args) {
+                    return result;
+                }
                 let generic_call = if self.generic_fns.contains_key(callee) {
                     Some(self.specialize_generic_function(callee, type_args, args)?)
                 } else {
@@ -2532,10 +2535,8 @@ impl<'ctx> Codegen<'ctx> {
             Expr::NewRegex { .. } => Some(Type::Regex),
             Expr::BoolLit(_) | Expr::Not(_) => Some(Type::Bool),
             Expr::Typeof(_) => Some(Type::Str),
-            Expr::FnCall { callee, .. } => self
-                .fn_signatures
-                .get(callee)
-                .map(|(_, ret)| ret.clone())
+            Expr::FnCall { callee, .. } => crate::cli::cli_prompt_return_type(callee)
+                .or_else(|| self.fn_signatures.get(callee).map(|(_, ret)| ret.clone()))
                 .or_else(|| {
                     self.load_var(callee).and_then(|(_, ty)| match ty {
                         Type::Function { ret, .. } => Some(*ret),

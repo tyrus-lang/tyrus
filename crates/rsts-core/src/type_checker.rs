@@ -304,6 +304,10 @@ impl TypeChecker {
                 },
             ],
         );
+        for interface in crate::cli::option_interfaces() {
+            self.interfaces
+                .insert(interface.name.to_string(), interface.fields);
+        }
         for (name, fields) in import_interfaces {
             self.interfaces
                 .entry(name.clone())

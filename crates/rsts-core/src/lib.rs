@@ -1,6 +1,7 @@
 pub mod analysis;
 pub mod ast;
 pub mod borrow_checker;
+pub mod cli;
 pub mod definite_assignment;
 pub mod doc_comments;
 pub mod env;

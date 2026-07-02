@@ -21,6 +21,10 @@ pub struct ProjectInfo {
     pub authors: Vec<String>,
     #[serde(default)]
     pub description: String,
+    /// The project template `rsts new` scaffolded from (`script`, `cli`, `api`).
+    /// Optional and informational for now; reserved for target-aware tooling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Debug)]

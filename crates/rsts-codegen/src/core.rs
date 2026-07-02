@@ -101,6 +101,10 @@ impl<'ctx> Codegen<'ctx> {
                 ],
             ),
         ]);
+        let mut interfaces = interfaces;
+        for interface in rsts_core::cli::option_interfaces() {
+            interfaces.insert(interface.name.to_string(), interface.fields);
+        }
         Self {
             context,
             module,

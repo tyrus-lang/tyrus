@@ -89,11 +89,29 @@ fn utils_builtins() -> HashMap<String, ExportInfo> {
     )])
 }
 
+fn cli_builtins() -> HashMap<String, ExportInfo> {
+    crate::cli::prompt_builtins()
+        .iter()
+        .map(|builtin| {
+            (
+                builtin.name.to_string(),
+                ExportInfo {
+                    target: builtin.target.to_string(),
+                    ty: crate::cli::prompt_type(builtin),
+                    interface_fields: None,
+                    type_alias_ty: None,
+                },
+            )
+        })
+        .collect()
+}
+
 fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
     match source {
         "rsts:fs" => Some(fs_builtins()),
         "rsts:http" => Some(http_builtins()),
         "rsts:utils" => Some(utils_builtins()),
+        "rsts:cli" => Some(cli_builtins()),
         _ => None,
     }
 }

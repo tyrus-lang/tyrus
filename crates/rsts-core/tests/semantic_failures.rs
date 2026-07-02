@@ -14,6 +14,48 @@ fn error_codes(source: &str) -> Vec<&'static str> {
         .collect()
 }
 
+fn cli_error_codes(body: &str) -> Vec<&'static str> {
+    let source = format!(
+        "import {{ input, password, confirm, select, multiselect, number }} from \"rsts:cli\";\n{body}"
+    );
+    let tokens = rsts_core::lexer::lex(&source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let imports: std::collections::HashMap<String, rsts_core::ast::Type> =
+        rsts_core::cli::prompt_builtins()
+            .iter()
+            .map(|builtin| {
+                (
+                    builtin.name.to_string(),
+                    rsts_core::cli::prompt_type(builtin),
+                )
+            })
+            .collect();
+    TypeChecker::new()
+        .check_program_with_imports(&program, &imports)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .map(|diagnostic| diagnostic.code)
+        .collect()
+}
+
+#[test]
+fn rejects_cli_prompt_wrong_return_binding() {
+    // `select` returns a string, not a number.
+    let codes = cli_error_codes(
+        "const port: f64 = select({ message: \"m\", choices: [\"a\"] });\nconsole.log(port);",
+    );
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}
+
+#[test]
+fn rejects_cli_prompt_wrong_option_field_type() {
+    // `pageSize` must be an integer, not a string.
+    let codes = cli_error_codes(
+        "const t: string = select({ message: \"m\", choices: [\"a\"], pageSize: \"big\" });\nconsole.log(t);",
+    );
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}
+
 /// Every diagnostic code, regardless of severity (definite-assignment uses a
 /// warning that the build promotes to an error).
 fn all_codes(source: &str) -> Vec<&'static str> {

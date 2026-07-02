@@ -359,6 +359,11 @@ impl LanguageServer for Backend {
                     item.kind = Some(CompletionItemKind::FUNCTION);
                     item.insert_text = Some("styleText($0)".to_string());
                     item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+                } else if symbol.import_source.as_deref() == Some("rsts:cli") {
+                    // Prompts take an options object; land the cursor inside it.
+                    item.kind = Some(CompletionItemKind::FUNCTION);
+                    item.insert_text = Some(format!("{}({{ $0 }})", symbol.name));
+                    item.insert_text_format = Some(InsertTextFormat::SNIPPET);
                 } else if let Some(parameters) = self
                     .call_parameter_names(&uri, &analysis, &symbol.name)
                     .await

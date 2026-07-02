@@ -24,6 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 mod arrays;
+mod cli;
 mod core;
 mod env;
 mod expressions;

@@ -2098,6 +2098,41 @@ fn pipeline_desugars_to_nested_calls() {
 }
 
 #[test]
+fn cli_prompts_lower_to_runtime_calls() {
+    // The module loader rewrites imported names to their `__rsts_cli_*` targets;
+    // the IR test invokes the targets directly (as the fs/http tests do).
+    let source = r#"
+        const main = (): void => {
+            const name: string = __rsts_cli_input({ message: "Name?", default: "app" });
+            const secret: string = __rsts_cli_password({ message: "Token?", confirm: true });
+            const git: boolean = __rsts_cli_confirm({ message: "Init git?", default: true });
+            const target: string = __rsts_cli_select({ message: "Target?", choices: ["script", "cli"] });
+            const features: string[] = __rsts_cli_multiselect({ message: "Features?", choices: ["a", "b"] });
+            const port: f64 = __rsts_cli_number({ message: "Port?", min: 1.0, max: 65535.0 });
+            console.log(name);
+            console.log(secret);
+            console.log(target);
+            console.log(git);
+            console.log(features[0]);
+            console.log(port > 0.0);
+        };
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-cli-{}", std::process::id()));
+    compile(&program, "cli", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("call ptr @__rsts_cli_input"));
+    assert!(ir.contains("call ptr @__rsts_cli_password"));
+    assert!(ir.contains("call i1 @__rsts_cli_confirm"));
+    assert!(ir.contains("call ptr @__rsts_cli_select"));
+    // multiselect returns via a void call taking an out-parameter.
+    assert!(ir.contains("call void @__rsts_cli_multiselect"));
+    assert!(ir.contains("call double @__rsts_cli_number"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
 fn style_text_lowers_to_rsts_style_with_compile_time_ansi() {
     let source = r#"
         import { styleText } from "rsts:utils";

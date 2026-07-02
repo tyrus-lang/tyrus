@@ -1,0 +1,161 @@
+//! Shared definitions for the `rsts:cli` interactive-prompt builtins.
+//!
+//! This is the single source of truth for the prompt option interfaces and the
+//! prompt function signatures, consumed by the type checker (semantic seeding),
+//! the code generator (LLVM struct layout) and the module loader (import
+//! resolution). Keeping it here prevents the definitions from drifting apart.
+
+use crate::ast::{Field, Type};
+
+/// A prompt option interface: its name and its fields, in declaration order.
+/// The field order is significant: it is the C-ABI struct layout the runtime
+/// relies on, so runtime structs in `rsts-runtime/src/cli.rs` must match it.
+pub struct OptionInterface {
+    pub name: &'static str,
+    pub fields: Vec<Field>,
+}
+
+/// A prompt builtin: the imported name, the runtime symbol it lowers to, its
+/// single options-interface parameter and its return type.
+pub struct PromptBuiltin {
+    pub name: &'static str,
+    pub target: &'static str,
+    pub options: &'static str,
+    pub ret: Type,
+}
+
+fn required(name: &str, ty: Type) -> Field {
+    Field {
+        name: name.to_string(),
+        ty,
+        readonly: false,
+        optional: false,
+        decorators: Vec::new(),
+    }
+}
+
+fn optional(name: &str, ty: Type) -> Field {
+    Field {
+        name: name.to_string(),
+        ty,
+        readonly: false,
+        optional: true,
+        decorators: Vec::new(),
+    }
+}
+
+fn string_array() -> Type {
+    Type::Array(Box::new(Type::Str))
+}
+
+/// The option interfaces for every prompt, seeded globally like `CorsOptions`.
+pub fn option_interfaces() -> Vec<OptionInterface> {
+    vec![
+        OptionInterface {
+            name: "InputOptions",
+            fields: vec![
+                required("message", Type::Str),
+                optional("default", Type::Str),
+                optional("placeholder", Type::Str),
+                optional("help", Type::Str),
+                optional("minLength", Type::I32),
+                optional("maxLength", Type::I32),
+            ],
+        },
+        OptionInterface {
+            name: "PasswordOptions",
+            fields: vec![
+                required("message", Type::Str),
+                optional("help", Type::Str),
+                optional("confirm", Type::Bool),
+            ],
+        },
+        OptionInterface {
+            name: "ConfirmOptions",
+            fields: vec![
+                required("message", Type::Str),
+                optional("default", Type::Bool),
+                optional("help", Type::Str),
+            ],
+        },
+        OptionInterface {
+            name: "SelectOptions",
+            fields: vec![
+                required("message", Type::Str),
+                required("choices", string_array()),
+                optional("default", Type::Str),
+                optional("help", Type::Str),
+                optional("pageSize", Type::I32),
+            ],
+        },
+        OptionInterface {
+            name: "MultiSelectOptions",
+            fields: vec![
+                required("message", Type::Str),
+                required("choices", string_array()),
+                optional("help", Type::Str),
+                optional("pageSize", Type::I32),
+            ],
+        },
+        OptionInterface {
+            name: "NumberOptions",
+            fields: vec![
+                required("message", Type::Str),
+                optional("default", Type::F64),
+                optional("min", Type::F64),
+                optional("max", Type::F64),
+                optional("help", Type::Str),
+            ],
+        },
+    ]
+}
+
+/// The prompt functions exported by `rsts:cli`.
+pub fn prompt_builtins() -> Vec<PromptBuiltin> {
+    vec![
+        PromptBuiltin {
+            name: "input",
+            target: "__rsts_cli_input",
+            options: "InputOptions",
+            ret: Type::Str,
+        },
+        PromptBuiltin {
+            name: "password",
+            target: "__rsts_cli_password",
+            options: "PasswordOptions",
+            ret: Type::Str,
+        },
+        PromptBuiltin {
+            name: "confirm",
+            target: "__rsts_cli_confirm",
+            options: "ConfirmOptions",
+            ret: Type::Bool,
+        },
+        PromptBuiltin {
+            name: "select",
+            target: "__rsts_cli_select",
+            options: "SelectOptions",
+            ret: Type::Str,
+        },
+        PromptBuiltin {
+            name: "multiselect",
+            target: "__rsts_cli_multiselect",
+            options: "MultiSelectOptions",
+            ret: string_array(),
+        },
+        PromptBuiltin {
+            name: "number",
+            target: "__rsts_cli_number",
+            options: "NumberOptions",
+            ret: Type::F64,
+        },
+    ]
+}
+
+/// The function type of a prompt builtin: `(options: <Options>) => <ret>`.
+pub fn prompt_type(builtin: &PromptBuiltin) -> Type {
+    Type::Function {
+        params: vec![Type::Named(builtin.options.to_string())],
+        ret: Box::new(builtin.ret.clone()),
+    }
+}

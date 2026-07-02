@@ -906,6 +906,73 @@ fn accepts_pipeline_to_console_log() {
     );
 }
 
+fn cli_imports() -> std::collections::HashMap<String, rsts_core::ast::Type> {
+    rsts_core::cli::prompt_builtins()
+        .iter()
+        .map(|builtin| {
+            (
+                builtin.name.to_string(),
+                rsts_core::cli::prompt_type(builtin),
+            )
+        })
+        .collect()
+}
+
+fn assert_well_typed_with_cli(body: &str) {
+    let source = format!(
+        "import {{ input, password, confirm, select, multiselect, number }} from \"rsts:cli\";\n{body}"
+    );
+    let tokens = rsts_core::lexer::lex(&source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let errors = TypeChecker::new()
+        .check_program_with_imports(&program, &cli_imports())
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
+fn accepts_cli_prompts_with_option_objects() {
+    assert_well_typed_with_cli(
+        r#"
+            const name: string = input({ message: "Project name?", default: "app" });
+            const secret: string = password({ message: "Token?", confirm: true });
+            const git: boolean = confirm({ message: "Init git?", default: true });
+            const target: string = select({
+                message: "Target?",
+                choices: ["script", "cli"],
+                default: "cli",
+            });
+            const features: string[] = multiselect({
+                message: "Features?",
+                choices: ["eslint", "tests"],
+                pageSize: 10,
+            });
+            const port: f64 = number({ message: "Port?", default: 3000.0, min: 1.0, max: 65535.0 });
+            const validPort: boolean = port > 0.0;
+            console.log(name);
+            console.log(secret);
+            console.log(target);
+            console.log(features[0]);
+            console.log(git);
+            console.log(validPort);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_cli_prompts_with_only_required_fields() {
+    assert_well_typed_with_cli(
+        r#"
+            const name: string = input({ message: "Name?" });
+            const target: string = select({ message: "Target?", choices: ["a", "b"] });
+            console.log(name);
+            console.log(target);
+        "#,
+    );
+}
+
 fn assert_well_typed_with_style_text(body: &str) {
     let source = format!("import {{ styleText }} from \"rsts:utils\";\n{body}");
     let tokens = rsts_core::lexer::lex(&source).unwrap();

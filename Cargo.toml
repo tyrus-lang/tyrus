@@ -28,6 +28,7 @@ repository = "https://github.com/titenq/rsts"
 
 [workspace.dependencies]
 anstyle = "1"
+inquire = "0.7"
 inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm17-0"] }
 logos = "0.14"
 serde = { version = "1", features = ["derive"] }
@@ -50,6 +51,7 @@ rsts-fmt = { path = "crates/rsts-fmt" }
 rsts-lint = { path = "crates/rsts-lint" }
 rsts-lsp = { path = "crates/rsts-lsp" }
 rsts-runtime = { path = "crates/rsts-runtime" }
+inquire.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

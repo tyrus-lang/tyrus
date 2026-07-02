@@ -40,6 +40,10 @@
 - Mensagens de erro, falha de validação e abort do programa gerado devem ser
   escritas em **stderr** e encerrar o processo com status diferente de zero.
   Reserve o stdout exclusivamente para a saída normal do programa (`console.log`).
+  O stderr também carrega a "chrome" de interação com o terminal (UI de prompts
+  interativos, progress), não apenas erros/warnings: é dado de interface, não a
+  saída de dados do programa. Assim o stdout permanece limpo para captura em pipe
+  (`x=$(programa)`), seguindo a convenção de `git`/`npm`/`cargo`.
   Todo abort de runtime deve passar por um helper de runtime: checagens de
   segurança inseridas pelo compilador (overflow, divisão por zero, range de
   narrowing, unwrap de `null`, expoente negativo) usam `rsts_panic`; falhas de

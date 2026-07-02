@@ -1,5 +1,6 @@
 use std::env;
 use std::fs;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process;
 
@@ -15,7 +16,8 @@ fn usage() -> ! {
         r#"rsts — TypeScript syntax, Rust semantics
 
 Usage:
-  rsts new <name>          Create a new rsts project
+  rsts new [name] [--target script|cli|api]
+                           Create a new rsts project (prompts for name/target when omitted)
   rsts info                Show project metadata
    rsts build [--release]  Compile the project in the current directory
    rsts run [--release]    Compile and run the project
@@ -40,11 +42,12 @@ fn main() {
 
     match args.get(1).map(|s| s.as_str()) {
         Some("new") => {
-            let name = args.get(2).unwrap_or_else(|| {
-                eprintln!("error: missing project name\nUsage: rsts new <name>");
-                process::exit(1);
-            });
-            cmd_new(name);
+            let target_arg = args
+                .windows(2)
+                .find(|w| w[0] == "--target")
+                .map(|w| w[1].clone());
+            let name_arg = args.get(2).filter(|arg| !arg.starts_with('-')).cloned();
+            cmd_new(name_arg.as_deref(), target_arg.as_deref());
         }
         Some("build") => {
             let dir = env::current_dir().unwrap();
@@ -119,7 +122,86 @@ fn cmd_info(dir: &Path) {
 
 // ── rsts new ──────────────────────────────────────────────────────────────────
 
-fn cmd_new(name: &str) {
+/// The scaffolding template `rsts new` generates.
+#[derive(Clone, Copy)]
+enum Target {
+    Script,
+    Cli,
+    Api,
+}
+
+impl Target {
+    fn as_str(self) -> &'static str {
+        match self {
+            Target::Script => "script",
+            Target::Cli => "cli",
+            Target::Api => "api",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Target> {
+        match value {
+            "script" => Some(Target::Script),
+            "cli" => Some(Target::Cli),
+            "api" => Some(Target::Api),
+            _ => None,
+        }
+    }
+}
+
+/// Resolves the project name from the argument, or prompts for it interactively.
+fn resolve_project_name(name_arg: Option<&str>) -> String {
+    if let Some(name) = name_arg {
+        return name.to_string();
+    }
+    if !std::io::stdin().is_terminal() {
+        eprintln!("error: missing project name\nUsage: rsts new <name> [--target script|cli|api]");
+        process::exit(1);
+    }
+    inquire::Text::new("Project name?")
+        .with_validator(|input: &str| {
+            if input.trim().is_empty() {
+                Ok(inquire::validator::Validation::Invalid(
+                    "the project name cannot be empty".into(),
+                ))
+            } else {
+                Ok(inquire::validator::Validation::Valid)
+            }
+        })
+        .prompt()
+        .unwrap_or_else(|_| {
+            eprintln!("error: project creation cancelled");
+            process::exit(1);
+        })
+}
+
+/// Resolves the target from the argument, or prompts for it interactively.
+fn resolve_target(target_arg: Option<&str>) -> Target {
+    if let Some(target) = target_arg {
+        return Target::parse(target).unwrap_or_else(|| {
+            eprintln!("error: unknown target `{target}` (expected script, cli or api)");
+            process::exit(1);
+        });
+    }
+    if !std::io::stdin().is_terminal() {
+        return Target::Script;
+    }
+    let choice = inquire::Select::new("Target?", vec!["script", "cli", "api"])
+        .with_help_message(
+            "script: a plain program · cli: interactive prompts · api: an HTTP server",
+        )
+        .prompt()
+        .unwrap_or_else(|_| {
+            eprintln!("error: project creation cancelled");
+            process::exit(1);
+        });
+    Target::parse(choice).unwrap_or(Target::Script)
+}
+
+fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
+    let name = resolve_project_name(name_arg);
+    let name = name.trim();
+    let target = resolve_target(target_arg);
     let root = Path::new(name);
 
     if root.exists() {
@@ -136,7 +218,8 @@ fn cmd_new(name: &str) {
             "name": name,
             "version": "0.1.0",
             "authors": [],
-            "description": ""
+            "description": "",
+            "target": target.as_str()
         },
         "build": {
             "entry": "src/main.rsts",
@@ -184,19 +267,8 @@ fn cmd_new(name: &str) {
     )
     .unwrap();
 
-    // src/main.rsts
-    fs::write(
-        root.join("src/main.rsts"),
-        concat!(
-            "// Welcome to rsts!\n",
-            "// TypeScript syntax, Rust semantics.\n",
-            "\n",
-            "const environment: string = process.env.RSTS_ENV;\n",
-            "console.log(\"hello, rsts!\");\n",
-            "console.log(environment);\n",
-        ),
-    )
-    .unwrap();
+    // src/ — the entry point (and any extra folders) vary by target.
+    write_target_sources(root, target);
 
     // .gitignore — ignore every env file (`.env`, `.env.test`, ...) but keep
     // the committable `.env*.example` mirrors.
@@ -206,11 +278,96 @@ fn cmd_new(name: &str) {
     )
     .unwrap();
 
-    println!("  Created project `{name}`");
+    println!("  Created project `{name}` ({} target)", target.as_str());
     println!();
     println!("  Get started:");
     println!("    cd {name}");
     println!("    rsts run");
+}
+
+/// Writes the target-specific sources under `src/`.
+fn write_target_sources(root: &Path, target: Target) {
+    match target {
+        Target::Script => {
+            fs::write(
+                root.join("src/main.rsts"),
+                concat!(
+                    "// Welcome to rsts!\n",
+                    "// TypeScript syntax, Rust semantics.\n",
+                    "\n",
+                    "const environment: string = process.env.RSTS_ENV;\n",
+                    "console.log(\"hello, rsts!\");\n",
+                    "console.log(environment);\n",
+                ),
+            )
+            .unwrap();
+        }
+        Target::Cli => {
+            // A ready-to-run prompts folder, pre-filled with an options-object
+            // example the user can extend.
+            fs::create_dir_all(root.join("src/prompts")).unwrap();
+            fs::write(
+                root.join("src/prompts/setup.rsts"),
+                concat!(
+                    "import { input, select, confirm } from \"rsts:cli\";\n",
+                    "\n",
+                    "// Interactive setup flow. Each prompt takes an options object;\n",
+                    "// the prompt UI renders on stderr, so stdout stays clean.\n",
+                    "export const runSetup = (): void => {\n",
+                    "    const name: string = input({\n",
+                    "        message: \"Project name?\",\n",
+                    "        default: \"my-app\",\n",
+                    "        minLength: 1,\n",
+                    "    });\n",
+                    "    const target: string = select({\n",
+                    "        message: \"Which target?\",\n",
+                    "        choices: [\"script\", \"cli\", \"api\"],\n",
+                    "        default: \"cli\",\n",
+                    "    });\n",
+                    "    const git: boolean = confirm({\n",
+                    "        message: \"Initialize a git repository?\",\n",
+                    "        default: true,\n",
+                    "    });\n",
+                    "    console.log(\"name:\");\n",
+                    "    console.log(name);\n",
+                    "    console.log(\"target:\");\n",
+                    "    console.log(target);\n",
+                    "    console.log(\"git:\");\n",
+                    "    console.log(git);\n",
+                    "};\n",
+                ),
+            )
+            .unwrap();
+            fs::write(
+                root.join("src/main.rsts"),
+                concat!(
+                    "import { runSetup } from \"./prompts/setup\";\n",
+                    "\n",
+                    "const main = (): void => {\n",
+                    "    runSetup();\n",
+                    "};\n",
+                ),
+            )
+            .unwrap();
+        }
+        Target::Api => {
+            fs::write(
+                root.join("src/main.rsts"),
+                concat!(
+                    "import { createRouter } from \"rsts:http\";\n",
+                    "\n",
+                    "const health = (request: &HttpRequest): HttpResponse => {\n",
+                    "    return { status: 200, body: '{ \"status\": \"ok\" }' };\n",
+                    "};\n",
+                    "\n",
+                    "const app: HttpRouter = createRouter();\n",
+                    "app.get(\"/health\", health);\n",
+                    "app.listen(3000);\n",
+                ),
+            )
+            .unwrap();
+        }
+    }
 }
 
 // ── rsts fmt ─────────────────────────────────────────────────────────────────
@@ -659,4 +816,47 @@ fn find_clang() -> String {
         }
     }
     "clang".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn target_parses_known_values_and_round_trips() {
+        assert!(matches!(Target::parse("script"), Some(Target::Script)));
+        assert!(matches!(Target::parse("cli"), Some(Target::Cli)));
+        assert!(matches!(Target::parse("api"), Some(Target::Api)));
+        assert!(Target::parse("web").is_none());
+        assert_eq!(Target::Cli.as_str(), "cli");
+    }
+
+    #[test]
+    fn cli_target_scaffolds_a_prompts_folder() {
+        let root = std::env::temp_dir().join(format!("rsts-new-cli-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src")).unwrap();
+        write_target_sources(&root, Target::Cli);
+
+        let setup = fs::read_to_string(root.join("src/prompts/setup.rsts")).unwrap();
+        assert!(setup.contains("from \"rsts:cli\""));
+        assert!(setup.contains("export const runSetup"));
+        let main = fs::read_to_string(root.join("src/main.rsts")).unwrap();
+        assert!(main.contains("runSetup"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn api_target_scaffolds_an_http_server() {
+        let root = std::env::temp_dir().join(format!("rsts-new-api-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src")).unwrap();
+        write_target_sources(&root, Target::Api);
+
+        let main = fs::read_to_string(root.join("src/main.rsts")).unwrap();
+        assert!(main.contains("from \"rsts:http\""));
+        assert!(main.contains("createRouter"));
+        assert!(!root.join("src/prompts").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

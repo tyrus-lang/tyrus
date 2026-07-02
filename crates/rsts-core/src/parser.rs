@@ -16,6 +16,66 @@ fn is_i128_min_magnitude(value: &str) -> bool {
         .is_ok_and(|magnitude| magnitude == i128::MAX as u128 + 1)
 }
 
+/// A reserved word usable as an object-literal property name. TypeScript allows
+/// any keyword there (`{ default: 1, type: "x" }`); this maps the keyword token
+/// back to its lexeme so such names parse.
+fn keyword_as_name(token: &Token) -> Option<&'static str> {
+    Some(match token {
+        Token::Const => "const",
+        Token::Let => "let",
+        Token::If => "if",
+        Token::Else => "else",
+        Token::Return => "return",
+        Token::While => "while",
+        Token::For => "for",
+        Token::Of => "of",
+        Token::In => "in",
+        Token::Break => "break",
+        Token::Continue => "continue",
+        Token::Do => "do",
+        Token::Switch => "switch",
+        Token::Throw => "throw",
+        Token::Try => "try",
+        Token::Catch => "catch",
+        Token::Finally => "finally",
+        Token::Function => "function",
+        Token::Async => "async",
+        Token::Typeof => "typeof",
+        Token::Case => "case",
+        Token::Default => "default",
+        Token::Match => "match",
+        Token::When => "when",
+        Token::Import => "import",
+        Token::Export => "export",
+        Token::Interface => "interface",
+        Token::Enum => "enum",
+        Token::Type => "type",
+        Token::From => "from",
+        Token::As => "as",
+        Token::Extends => "extends",
+        Token::Null => "null",
+        Token::TyI32 => "i32",
+        Token::TyI64 => "i64",
+        Token::TyI128 => "i128",
+        Token::TyU32 => "u32",
+        Token::TyU64 => "u64",
+        Token::TyU128 => "u128",
+        Token::TyF32 => "f32",
+        Token::TyF64 => "f64",
+        Token::TyF128 => "f128",
+        Token::TyBool => "boolean",
+        Token::TyString => "string",
+        Token::TyVoid => "void",
+        Token::TyUnknown => "unknown",
+        Token::TyNever => "never",
+        Token::Readonly => "readonly",
+        Token::New => "new",
+        Token::True => "true",
+        Token::False => "false",
+        _ => return None,
+    })
+}
+
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
         let token_ranges = (0..tokens.len()).map(|index| index..index).collect();
@@ -1573,6 +1633,9 @@ impl Parser {
                     while !matches!(self.peek(), Some(Token::RBrace) | None) {
                         let name = match self.advance() {
                             Some(Token::Ident(name)) => name.clone(),
+                            Some(token) if keyword_as_name(token).is_some() => {
+                                keyword_as_name(token).unwrap().to_string()
+                            }
                             other => return Err(format!("Expected object field, found {other:?}")),
                         };
                         self.expect(&Token::Colon)?;
@@ -1594,6 +1657,9 @@ impl Parser {
                 while !matches!(self.peek(), Some(Token::RBrace) | None) {
                     let name = match self.advance() {
                         Some(Token::Ident(name)) => name.clone(),
+                        Some(token) if keyword_as_name(token).is_some() => {
+                            keyword_as_name(token).unwrap().to_string()
+                        }
                         other => return Err(format!("Expected object field, found {other:?}")),
                     };
                     self.expect(&Token::Colon)?;
