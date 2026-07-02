@@ -61,6 +61,71 @@ fn enum_member_names(source: &str, name: &str) -> Option<Vec<String>> {
     None
 }
 
+/// Completion items for `styleText` style names, offered on a `styleText.…`
+/// chain (`styleText.` or `styleText.green.`) or inside its format argument
+/// (`styleText(["…"])` / `styleText("…")`). Returns `None` outside that context.
+pub(super) fn style_text_completion_items(
+    source: &str,
+    offset: usize,
+) -> Option<Vec<CompletionItem>> {
+    if !in_style_text_style_context(source, offset) {
+        return None;
+    }
+    Some(
+        rsts_core::style_text::STYLE_NAMES
+            .iter()
+            .enumerate()
+            .map(|(index, name)| CompletionItem {
+                label: name.to_string(),
+                kind: Some(CompletionItemKind::ENUM_MEMBER),
+                detail: Some("text style".to_string()),
+                sort_text: Some(format!("0_style_{index:03}")),
+                ..CompletionItem::default()
+            })
+            .collect(),
+    )
+}
+
+fn in_style_text_style_context(source: &str, offset: usize) -> bool {
+    let Some(prefix) = source.get(..offset) else {
+        return false;
+    };
+    // Chalk chain: `styleText` or `styleText.a.b` then `.`, plus a partial word.
+    let without_partial = prefix.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    if let Some(chain) = without_partial.strip_suffix('.') {
+        let chain = trailing_dotted_chain(chain);
+        if chain == "styleText" || chain.starts_with("styleText.") {
+            return true;
+        }
+    }
+    // Format argument: typing the first argument of `styleText(...)`.
+    if let Some((_, rest)) = prefix.rsplit_once("styleText(") {
+        let rest = rest.trim_start();
+        // `styleText("gr…` — a bare string format (quote open, no comma yet).
+        let in_string_format = rest.starts_with(['"', '\''])
+            && !rest.contains(',')
+            && rest.matches(['"', '\'']).count() % 2 == 1;
+        // `styleText(["red", "gr…` — inside the still-open array literal.
+        let in_array_format = rest.starts_with('[') && !rest.contains(']');
+        if in_string_format || in_array_format {
+            return true;
+        }
+    }
+    false
+}
+
+/// The trailing maximal `name(.name)*` run at the end of `text`.
+fn trailing_dotted_chain(text: &str) -> &str {
+    let start = text
+        .char_indices()
+        .rev()
+        .find(|(_, character)| {
+            !(character.is_ascii_alphanumeric() || *character == '_' || *character == '.')
+        })
+        .map_or(0, |(index, character)| index + character.len_utf8());
+    &text[start..]
+}
+
 pub(super) fn member_completion_receiver(source: &str, offset: usize) -> Option<String> {
     let prefix = source.get(..offset)?.trim_end();
     let receiver = prefix

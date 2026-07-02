@@ -128,6 +128,55 @@ pub fn ansi_open(styles: &[String]) -> Result<String, String> {
 
 pub const ANSI_RESET: &str = "\x1b[0m";
 
+/// The canonical style names offered by editor completion, in display order:
+/// modifiers, foreground colors, then background colors.
+pub const STYLE_NAMES: &[&str] = &[
+    "reset",
+    "bold",
+    "dim",
+    "italic",
+    "underline",
+    "doubleunderline",
+    "blink",
+    "inverse",
+    "hidden",
+    "strikethrough",
+    "black",
+    "red",
+    "green",
+    "yellow",
+    "blue",
+    "magenta",
+    "cyan",
+    "white",
+    "gray",
+    "blackBright",
+    "redBright",
+    "greenBright",
+    "yellowBright",
+    "blueBright",
+    "magentaBright",
+    "cyanBright",
+    "whiteBright",
+    "bgBlack",
+    "bgRed",
+    "bgGreen",
+    "bgYellow",
+    "bgBlue",
+    "bgMagenta",
+    "bgCyan",
+    "bgWhite",
+    "bgGray",
+    "bgBlackBright",
+    "bgRedBright",
+    "bgGreenBright",
+    "bgYellowBright",
+    "bgBlueBright",
+    "bgMagentaBright",
+    "bgCyanBright",
+    "bgWhiteBright",
+];
+
 pub fn is_known_style(name: &str) -> bool {
     apply(Style::new(), name).is_some()
 }
@@ -211,6 +260,13 @@ mod tests {
                 "expected styled, got a different form (has form: {})",
                 other.is_some()
             ),
+        }
+    }
+
+    #[test]
+    fn every_completion_name_is_a_known_style() {
+        for name in STYLE_NAMES {
+            assert!(is_known_style(name), "`{name}` should be a known style");
         }
     }
 

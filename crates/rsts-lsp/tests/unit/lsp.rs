@@ -1177,3 +1177,28 @@ fn env_export_quick_fix_comments_every_raw_decorator() {
     assert!(lines.contains(&0) && lines.contains(&4));
     assert!(!lines.contains(&3));
 }
+
+#[test]
+fn style_text_completion_offers_all_styles() {
+    use crate::completion::style_text_completion_items;
+    // Chalk chain.
+    let src = "const a = styleText.";
+    let items = style_text_completion_items(src, src.len()).expect("styles after styleText.");
+    let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+    assert!(labels.contains(&"green") && labels.contains(&"bold") && labels.contains(&"bgRed"));
+    // Deeper chain.
+    let src2 = "const a = styleText.green.";
+    assert!(style_text_completion_items(src2, src2.len()).is_some());
+    // Inside array format.
+    let src3 = "const a = styleText([\"bold\", \"";
+    assert!(style_text_completion_items(src3, src3.len()).is_some());
+    // Inside string format.
+    let src4 = "const a = styleText(\"";
+    assert!(style_text_completion_items(src4, src4.len()).is_some());
+    // NOT on the text argument.
+    let src5 = "const a = styleText(\"green\", \"";
+    assert!(style_text_completion_items(src5, src5.len()).is_none());
+    // NOT unrelated member.
+    let src6 = "const a = foo.";
+    assert!(style_text_completion_items(src6, src6.len()).is_none());
+}

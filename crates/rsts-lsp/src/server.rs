@@ -312,6 +312,11 @@ impl LanguageServer for Backend {
         if let Some(items) = validator_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
+        // Offer `styleText` style names before the generic member completion,
+        // so `styleText.` and its format argument suggest colors/modifiers.
+        if let Some(items) = style_text_completion_items(&source, offset) {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
         if let Some(items) = member_completion_items(&source, offset, &analysis) {
             return Ok(Some(CompletionResponse::Array(items)));
         }

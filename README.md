@@ -1022,7 +1022,7 @@ import { styleText } from "rsts:utils";
 
 // Node.js syntax: one style as a string, or several in an array (styles first, text last).
 console.log(styleText("green", "✔ Success"));
-console.log(styleText(["bold", "red", "bgBlack"], " ✖ Error "));
+console.log(styleText(["bold", "red", "bgBlack"], "✖ Error "));
 
 // Chalk syntax: chained style properties.
 console.log(styleText.cyan.underline("Connected"));

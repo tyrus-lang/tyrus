@@ -3595,6 +3595,17 @@ impl TypeChecker {
             .any(|scope| scope.contains_key(name))
     }
 
+    /// Marks a symbol as used (recognized builtins like `styleText` bypass the
+    /// normal read path, so this keeps the unused-import check accurate).
+    fn mark_used(&mut self, name: &str) {
+        for scope in self.scopes.iter_mut().rev() {
+            if let Some(symbol) = scope.get_mut(name) {
+                symbol.used = true;
+                return;
+            }
+        }
+    }
+
     /// Whether `name` resolves to the imported (non-shadowed) `styleText`.
     fn is_style_text_ident(&self, name: &str) -> bool {
         name == "styleText"
@@ -3619,6 +3630,7 @@ impl TypeChecker {
                 crate::style_text::is_incomplete_style_text(expr, &is_style_text)
             };
             if incomplete {
+                self.mark_used("styleText");
                 self.error(
                     "styletext-incomplete",
                     "`styleText` must be called with the text to style".to_string(),
@@ -3628,6 +3640,8 @@ impl TypeChecker {
             }
             return None;
         };
+        // A recognized `styleText` use counts as using the import.
+        self.mark_used("styleText");
         match form {
             crate::style_text::StyleTextForm::Styled { styles, text } => {
                 for style in &styles {
