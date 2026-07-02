@@ -300,6 +300,8 @@ The runtime exposes a stable C ABI that the generated LLVM code links against at
 ```
 my-project/
 ├── rsts.json          # project manifest
+├── .env               # typed environment variables (git-ignored)
+├── .env.example       # mirror with values cleared (safe to commit)
 ├── .gitignore
 ├── src/
 │   └── main.rsts      # entry point (required)
@@ -324,9 +326,82 @@ my-project/
     "entry": "src/main.rsts",
     "optimize": false
   },
+  "security": {
+    "envFile": ".env"
+  },
   "dependencies": {}
 }
 ```
+
+The optional `security.envFile` points at a `.env` file whose variables are
+statically typed and validated. See [Environment variables](#environment-variables).
+
+---
+
+## Environment variables
+
+When `rsts.json` sets `security.envFile`, the compiler reads that `.env` file
+and makes its variables available through `process.env` with static typing —
+no loader code, and secrets are never embedded in the binary.
+
+### The `.env` file
+
+The file keeps the standard `KEY=VALUE` format. Keys and values are split at
+the **first** `=`, so values may contain further `=` characters. Variables can
+be annotated with the `.env`-only `@type(T, message?)` decorator plus any of
+the existing [Validator Decorations](#validator-decorations). Decorators may be
+written raw or inside `#` comments, so the file stays a valid `.env` for other
+tooling.
+
+```dotenv
+@type(string, "RSTS_ENV is required")
+RSTS_ENV=development
+
+@type(u32, "PORT must be a positive number")
+@min(1024, "use safe ports above 1024")
+# @max(49151, "ports above 49151 are ephemeral")
+PORT=3000
+
+SECRET=key=with=multiple=equals
+```
+
+`@type` accepts `string` (the default when omitted), `boolean`, `i32`, `i64`,
+`u32`, `u64`, `f32`, and `f64`. A variable without `@type` is a `string`.
+
+### Consuming variables
+
+`process.env.<NAME>` is typed from the declaration, and destructuring works too:
+
+```typescript
+const environment = process.env.RSTS_ENV; // string
+const port = process.env.PORT;             // u32
+
+const { RSTS_ENV, PORT } = process.env;
+
+console.log(`[${environment}] listening on ${port}`);
+```
+
+Accessing a variable that is not declared in the `.env` file is a compile-time
+error (`env-undeclared-variable`), as is using `process` as anything other than
+`process.env` (`env-invalid-process-use`) or reading `process.env` without a
+configured `envFile` (`env-not-configured`).
+
+### Resolution and validation
+
+Values resolve at runtime: the real process environment wins, and the `.env`
+file is the fallback. At startup the runtime validates every declared variable
+(presence, `@type`, and each validator). A failure is written to `stderr` and
+aborts with a non-zero exit status, so `PORT=80 my-app` fails before any user
+code runs while `PORT=9999 my-app` overrides the file. The literal values
+present in the `.env` file are also checked at compile time
+(`env-value-invalid`).
+
+### The `.env.example` mirror
+
+On build (and in the editor) rsts keeps a `<envFile>.example` next to the env
+file: the same lines, order, and decorators, with values cleared after `=`. It
+is safe to commit; add the real `.env` to `.gitignore` (the `rsts new`
+boilerplate does both).
 
 ---
 

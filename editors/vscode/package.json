@@ -71,6 +71,10 @@
     },
     "jsonValidation": [
       {
+        "fileMatch": "rsts.json",
+        "url": "./schemas/rsts.schema.json"
+      },
+      {
         "fileMatch": "rsts-fmt.json",
         "url": "./schemas/rsts-fmt.schema.json"
       },

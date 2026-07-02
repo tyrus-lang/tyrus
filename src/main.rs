@@ -145,6 +145,9 @@ fn cmd_new(name: &str) {
         "scripts": {
             "fmt": "rsts fmt"
         },
+        "security": {
+            "envFile": ".env"
+        },
         "dependencies": {}
     });
 
@@ -153,6 +156,17 @@ fn cmd_new(name: &str) {
         serde_json::to_string_pretty(&config).unwrap() + "\n",
     )
     .unwrap();
+
+    // .env — typed environment variables exposed through `process.env`.
+    let env = concat!(
+        "# Environment variables for this project.\n",
+        "# They are typed and validated at startup; read them via `process.env`.\n",
+        "@type(string, \"APP_ENV is required\")\n",
+        "APP_ENV=development\n",
+    );
+    fs::write(root.join(".env"), env).unwrap();
+    // .env.example — the mirror with values cleared, safe to commit.
+    fs::write(root.join(".env.example"), rsts_env::render_env_example(env)).unwrap();
 
     // rsts-fmt.json
     fs::write(
@@ -175,13 +189,15 @@ fn cmd_new(name: &str) {
             "// Welcome to rsts!\n",
             "// TypeScript syntax, Rust semantics.\n",
             "\n",
+            "const environment: string = process.env.APP_ENV;\n",
             "console.log(\"hello, rsts!\");\n",
+            "console.log(environment);\n",
         ),
     )
     .unwrap();
 
-    // .gitignore
-    fs::write(root.join(".gitignore"), "target/\n").unwrap();
+    // .gitignore — keep secrets out of version control; commit `.env.example`.
+    fs::write(root.join(".gitignore"), "target/\n.env\n").unwrap();
 
     println!("  Created project `{name}`");
     println!();

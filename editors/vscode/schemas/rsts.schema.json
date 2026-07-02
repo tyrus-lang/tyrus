@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "rsts Project Configuration",
+  "description": "Configuration schema for an rsts project (rsts.json).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["project", "build"],
+  "properties": {
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "description": "Project metadata.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The project name."
+        },
+        "version": {
+          "type": "string",
+          "description": "The project version."
+        },
+        "authors": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The project authors."
+        },
+        "description": {
+          "type": "string",
+          "description": "A short description of the project."
+        }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entry"],
+      "description": "Build configuration.",
+      "properties": {
+        "entry": {
+          "type": "string",
+          "description": "The entry point source file, relative to the project root."
+        },
+        "optimize": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to compile with optimizations by default."
+        }
+      }
+    },
+    "scripts": {
+      "type": "object",
+      "description": "Named scripts runnable through the rsts CLI.",
+      "additionalProperties": { "type": "string" }
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Security-related settings.",
+      "properties": {
+        "envFile": {
+          "type": "string",
+          "description": "Path to the .env file, relative to the project root. When set, its variables are typed and validated, exposed through `process.env`, and a `.env.example` mirror is kept in sync."
+        }
+      }
+    },
+    "dependencies": {
+      "type": "object",
+      "description": "Project dependencies.",
+      "additionalProperties": true
+    }
+  }
+}
