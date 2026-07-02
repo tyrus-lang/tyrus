@@ -143,14 +143,11 @@ pub unsafe extern "C" fn rsts_env_require(
     let mut state = state()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let value = match std::env::var(&name).ok() {
-        Some(value) => {
-            // Cache the winning value so getters observe the same resolution.
-            state.raw.insert(name.clone(), value.clone());
-            Some(value)
-        }
-        None => state.raw.get(&name).cloned(),
-    };
+    let value = resolve(&name, &state.raw);
+    if let Some(resolved) = &value {
+        // Cache the winning value so getters observe the same resolution.
+        state.raw.insert(name.clone(), resolved.clone());
+    }
     let parsed = value
         .as_deref()
         .filter(|value| !value.is_empty() || type_code == ENV_TYPE_STRING)
