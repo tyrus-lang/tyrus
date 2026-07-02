@@ -39,6 +39,10 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                 expression(left, names);
                 expression(right, names);
             }
+            Expr::Pipeline { left, right } => {
+                expression(left, names);
+                expression(right, names);
+            }
             Expr::Not(value)
             | Expr::Neg(value)
             | Expr::BitNot(value)

@@ -1,6 +1,6 @@
 use crate::ast::{
-    resolve_enum, BinOp, Expr, Field, Item, MatchPattern, Param, ParamPattern, Program,
-    ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
+    desugar_pipeline, resolve_enum, BinOp, Expr, Field, Item, MatchPattern, Param, ParamPattern,
+    Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
 };
 use crate::validators::{
     regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
@@ -2205,6 +2205,21 @@ impl TypeChecker {
                 ValueType::Known(Type::Str)
             }
             Expr::BinOp { op, left, right } => self.check_binary(op, left, right),
+            // `left |> right` is pure sugar: type-check the desugared call so
+            // argument/return checking is reused. A non-callable right side is
+            // a dedicated error.
+            Expr::Pipeline { left, right } => match desugar_pipeline(left, right) {
+                Some(call) => self.check_expr(&call),
+                None => {
+                    self.error(
+                        "pipe-not-callable",
+                        "the right side of `|>` must be a function".to_string(),
+                        expression_subject(right),
+                    );
+                    self.check_expr(left);
+                    ValueType::Error
+                }
+            },
             Expr::FnCall {
                 callee,
                 type_args,
@@ -5140,6 +5155,10 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
             names.insert(name.clone());
         }
         Expr::BinOp { left, right, .. } => {
+            walk_expr_mutations(left, names);
+            walk_expr_mutations(right, names);
+        }
+        Expr::Pipeline { left, right } => {
             walk_expr_mutations(left, names);
             walk_expr_mutations(right, names);
         }

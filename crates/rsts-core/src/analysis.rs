@@ -1037,6 +1037,10 @@ impl<'a> NodeSpanCollector<'a> {
                 start = self.expression(left).start;
                 self.expression(right);
             }
+            Expr::Pipeline { left, right } => {
+                start = self.expression(left).start;
+                self.expression(right);
+            }
             Expr::Not(inner)
             | Expr::Neg(inner)
             | Expr::BitNot(inner)
@@ -1162,6 +1166,10 @@ impl<'a> NodeSpanCollector<'a> {
                 self.synthetic_expression(index, range);
             }
             Expr::BinOp { left, right, .. } => {
+                self.synthetic_expression(left, range);
+                self.synthetic_expression(right, range);
+            }
+            Expr::Pipeline { left, right } => {
                 self.synthetic_expression(left, range);
                 self.synthetic_expression(right, range);
             }
@@ -2908,6 +2916,10 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
             collect_statements(body, prototypes);
         }
         Expr::BinOp { left, right, .. } => {
+            collect_expr(left, prototypes);
+            collect_expr(right, prototypes);
+        }
+        Expr::Pipeline { left, right } => {
             collect_expr(left, prototypes);
             collect_expr(right, prototypes);
         }

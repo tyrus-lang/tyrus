@@ -879,3 +879,29 @@ fn accepts_user_declared_process_variable_shadowing_the_namespace() {
         "#,
     );
 }
+
+#[test]
+fn accepts_pipeline_operator() {
+    assert_well_typed(
+        r#"
+            const double = (n: i64): i64 => n * 2;
+            const add = (a: i64, b: i64): i64 => a + b;
+            const result: i64 = 5 |> double |> double;
+            const summed: i64 = 3 |> add(4);
+            console.log(result);
+            console.log(summed);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_pipeline_to_console_log() {
+    assert_well_typed(
+        r#"
+            const shout = (message: string): string => message + "!";
+            const main = (): void => {
+                "hi" |> shout |> console.log;
+            };
+        "#,
+    );
+}

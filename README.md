@@ -2042,6 +2042,29 @@ const grade: string = score >= 90 ? "A" : score >= 80 ? "B" : "C";
 
 The condition must evaluate to `boolean` and both branches must have the same type. Ternary associates right-to-left for chaining.
 
+### Pipeline operator (`|>`)
+
+The pipeline operator composes functions top-to-bottom: `left |> right` injects the value on the left as the **first argument** of the call on the right. It is pure compile-time sugar — the compiler desugars it to a normal call, so there is no runtime cost.
+
+```typescript
+const double = (n: i64): i64 => n * 2;
+const increment = (n: i64): i64 => n + 1;
+
+// Reads top-to-bottom: double(5) -> increment -> double
+const result: i64 = 5 |> double |> increment |> double; // 22
+```
+
+The right side can be a bare function, a method, or an existing call; when it already has arguments, the piped value is inserted first:
+
+```typescript
+const clamp = (n: i64, max: i64): i64 => (n > max ? max : n);
+
+const bounded: i64 = 100 |> clamp(50); // clamp(100, 50) => 50
+"hello" |> console.log;                // console.log("hello")
+```
+
+The operator is left-associative and binds looser than arithmetic, so `a + b |> f` is `(a + b) |> f`. Its right side must be callable — a non-callable target (e.g. `x |> 5`) is a `pipe-not-callable` error. The type checker verifies the piped value against the function's first parameter and the whole expression takes the function's return type. The formatter preserves `|>` verbatim.
+
 ### Scoping
 
 Variables are scoped to their enclosing block `{ }`. Accessing a variable outside its scope is a compile-time error:

@@ -1019,6 +1019,24 @@ impl Parser {
         self.parse_ternary()
     }
 
+    fn parse_pipe(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_null_coalesce()?;
+
+        // `left |> right`, left-associative. The right side is a call
+        // expression (identifier, member, or call); the desugar into a real
+        // call happens later, in the semantic passes.
+        while matches!(self.peek(), Some(Token::PipeOperator)) {
+            self.advance();
+            let right = self.parse_postfix()?;
+            left = Expr::Pipeline {
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(left)
+    }
+
     fn parse_null_coalesce(&mut self) -> Result<Expr, String> {
         let mut left = self.parse_or()?;
 
@@ -1036,7 +1054,7 @@ impl Parser {
     }
 
     fn parse_ternary(&mut self) -> Result<Expr, String> {
-        let expr = self.parse_null_coalesce()?;
+        let expr = self.parse_pipe()?;
         if matches!(self.peek(), Some(Token::Question)) {
             self.advance();
             let then_expr = self.parse_expr()?;

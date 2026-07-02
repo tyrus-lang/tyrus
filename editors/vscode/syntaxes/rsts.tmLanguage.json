@@ -241,6 +241,7 @@
     "operators": {
       "patterns": [
         { "name": "storage.type.function.arrow.rsts", "match": "=>" },
+        { "name": "keyword.operator.pipeline.rsts", "match": "\\|>" },
         { "name": "keyword.operator.spread.rsts", "match": "\\.\\.\\." },
         { "name": "keyword.operator.increment.rsts", "match": "\\+\\+|--" },
         { "name": "keyword.operator.assignment.compound.rsts", "match": ">>>=|<<=|>>=|&&=|\\|\\|=|\\?\\?=|\\*\\*=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=" },

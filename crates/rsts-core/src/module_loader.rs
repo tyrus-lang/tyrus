@@ -564,6 +564,10 @@ impl Renamer {
                 self.rename_expr(left);
                 self.rename_expr(right);
             }
+            Expr::Pipeline { left, right } => {
+                self.rename_expr(left);
+                self.rename_expr(right);
+            }
             Expr::Not(inner)
             | Expr::Neg(inner)
             | Expr::BitNot(inner)

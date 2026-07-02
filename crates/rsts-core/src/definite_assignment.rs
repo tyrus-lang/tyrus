@@ -390,6 +390,10 @@ impl Analyzer {
                 self.reads(left, assigned, out);
                 self.reads(right, assigned, out);
             }
+            Expr::Pipeline { left, right } => {
+                self.reads(left, assigned, out);
+                self.reads(right, assigned, out);
+            }
             Expr::FieldAccess { object, .. } => self.reads(object, assigned, out),
             Expr::IndexAccess { object, index } => {
                 self.reads(object, assigned, out);

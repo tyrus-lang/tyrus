@@ -433,6 +433,12 @@ pub enum Token {
     #[token("|=")]
     PipeEq,
 
+    // Pipeline operator: `left |> right` injects `left` as the first argument
+    // of the call on the right. Longer than `|`, `||`, `|=`; logos picks it by
+    // maximal munch.
+    #[token("|>")]
+    PipeOperator,
+
     #[token("^=")]
     CaretEq,
 

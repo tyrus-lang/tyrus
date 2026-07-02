@@ -312,6 +312,10 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
             collect_expr_names(left, used);
             collect_expr_names(right, used);
         }
+        Expr::Pipeline { left, right } => {
+            collect_expr_names(left, used);
+            collect_expr_names(right, used);
+        }
         Expr::Not(inner)
         | Expr::Neg(inner)
         | Expr::BitNot(inner)

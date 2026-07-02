@@ -359,3 +359,19 @@ fn flags_process_env_index_access() {
     );
     assert_eq!(codes, ["env-index-access"]);
 }
+
+#[test]
+fn flags_non_callable_pipeline_target() {
+    assert_eq!(
+        error_codes("const r = 5 |> 10;\nconsole.log(r);"),
+        ["pipe-not-callable"]
+    );
+}
+
+#[test]
+fn flags_pipeline_argument_type_mismatch() {
+    // The piped value must match the function's first parameter.
+    let codes =
+        error_codes("const f = (s: string): void => {};\nconst main = (): void => { 5 |> f; };");
+    assert!(codes.contains(&"E0308"), "expected E0308, got {codes:?}");
+}

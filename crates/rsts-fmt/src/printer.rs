@@ -1085,6 +1085,13 @@ impl Printer {
             Expr::BinOp { op, left, right } => {
                 self.print_binop(op, left, right);
             }
+            // The pipeline operator is preserved verbatim (it is only desugared
+            // by the semantic passes, never by the formatter).
+            Expr::Pipeline { left, right } => {
+                self.print_expr(left);
+                self.push(" |> ");
+                self.print_expr(right);
+            }
             Expr::Not(inner) => {
                 self.push("!");
                 self.print_expr(inner);
@@ -1753,6 +1760,10 @@ fn expr_inline_len(expr: &Expr) -> usize {
             let op_str = binop_str(op);
             expr_inline_len(left) + 1 + op_str.len() + 1 + expr_inline_len(right)
         }
+        Expr::Pipeline { left, right } => {
+            // ` |> ` is four characters.
+            expr_inline_len(left) + 4 + expr_inline_len(right)
+        }
         Expr::Not(inner) => 1 + expr_inline_len(inner),
         Expr::Neg(inner) => 1 + expr_inline_len(inner),
         Expr::BitNot(inner) => 1 + expr_inline_len(inner),
@@ -2320,6 +2331,16 @@ const printUser = (user: User): void => {
         assert_eq!(
             result,
             "import { readFileSync } from \"rsts:fs\";\n\nimport { add } from \"./math\";\n\nconst result: i32 = add(1, 2);\nconsole.log(readFileSync(\"test\"));\n"
+        );
+    }
+
+    #[test]
+    fn preserves_pipeline_operator() {
+        // The formatter keeps `|>` verbatim; it must not desugar to `f(x)`.
+        assert_eq!(fmt("const r=x|>a|>b;"), "const r = x |> a |> b;\n");
+        assert_eq!(
+            fmt("const r=value|>style([1,2]);"),
+            "const r = value |> style([1, 2]);\n"
         );
     }
 }

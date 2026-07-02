@@ -358,6 +358,13 @@ impl BorrowChecker {
                 self.collect_reference_origins(left, origins);
                 self.collect_reference_origins(right, origins);
             }
+            Expr::Pipeline { left, right } => match desugar_pipeline(left, right) {
+                Some(call) => self.collect_reference_origins(&call, origins),
+                None => {
+                    self.collect_reference_origins(left, origins);
+                    self.collect_reference_origins(right, origins);
+                }
+            },
             Expr::TemplateLit(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(expr) = part {
@@ -988,6 +995,14 @@ impl BorrowChecker {
                 self.check_expr_read(right);
             }
 
+            Expr::Pipeline { left, right } => match desugar_pipeline(left, right) {
+                Some(call) => self.check_expr_read(&call),
+                None => {
+                    self.check_expr_read(left);
+                    self.check_expr_read(right);
+                }
+            },
+
             Expr::Not(inner)
             | Expr::Neg(inner)
             | Expr::BitNot(inner)
@@ -1341,6 +1356,10 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
                 expr_refs(index, names);
             }
             Expr::BinOp { left, right, .. } => {
+                expr_refs(left, names);
+                expr_refs(right, names);
+            }
+            Expr::Pipeline { left, right } => {
                 expr_refs(left, names);
                 expr_refs(right, names);
             }

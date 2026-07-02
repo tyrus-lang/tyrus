@@ -649,3 +649,90 @@ fn parses_const_assertions() {
         matches!(value, Some(Expr::ConstAssert(inner)) if matches!(inner.as_ref(), Expr::ObjectLit(fields) if fields.len() == 2))
     );
 }
+
+#[test]
+fn pipe_operator_is_left_associative() {
+    let program = parse("const r = x |> a |> b;");
+    let Item::Stmt(Stmt::VarDecl {
+        value: Some(value), ..
+    }) = &program.items[0]
+    else {
+        panic!("expected variable declaration");
+    };
+    // (x |> a) |> b
+    let Expr::Pipeline { left, right } = value else {
+        panic!("expected pipeline, got {value:?}");
+    };
+    assert!(matches!(right.as_ref(), Expr::Ident(name) if name == "b"));
+    assert!(matches!(left.as_ref(), Expr::Pipeline { .. }));
+}
+
+#[test]
+fn pipe_operator_binds_looser_than_arithmetic() {
+    // `a + b |> f` parses as `(a + b) |> f`.
+    let program = parse("const r = a + b |> f;");
+    let Item::Stmt(Stmt::VarDecl {
+        value: Some(value), ..
+    }) = &program.items[0]
+    else {
+        panic!("expected variable declaration");
+    };
+    let Expr::Pipeline { left, right } = value else {
+        panic!("expected pipeline");
+    };
+    assert!(matches!(left.as_ref(), Expr::BinOp { .. }));
+    assert!(matches!(right.as_ref(), Expr::Ident(name) if name == "f"));
+}
+
+#[test]
+fn pipe_operator_right_can_be_a_call() {
+    let program = parse("const r = x |> style([1, 2]);");
+    let Item::Stmt(Stmt::VarDecl {
+        value: Some(value), ..
+    }) = &program.items[0]
+    else {
+        panic!("expected variable declaration");
+    };
+    let Expr::Pipeline { right, .. } = value else {
+        panic!("expected pipeline");
+    };
+    assert!(matches!(right.as_ref(), Expr::FnCall { callee, .. } if callee == "style"));
+}
+
+#[test]
+fn desugar_pipeline_injects_first_argument() {
+    use crate::ast::desugar_pipeline;
+    let x = Expr::Ident("x".to_string());
+    // x |> f  ->  f(x)
+    let call = desugar_pipeline(&x, &Expr::Ident("f".to_string())).unwrap();
+    let Expr::FnCall { callee, args, .. } = &call else {
+        panic!("expected FnCall");
+    };
+    assert_eq!(callee, "f");
+    assert_eq!(args.len(), 1);
+    assert!(matches!(&args[0], Expr::Ident(name) if name == "x"));
+    // x |> a.b  ->  a.b(x)
+    let member = Expr::FieldAccess {
+        object: Box::new(Expr::Ident("a".to_string())),
+        field: "b".to_string(),
+    };
+    let method = desugar_pipeline(&x, &member).unwrap();
+    assert!(
+        matches!(&method, Expr::MethodCall { method, args, .. } if method == "b" && args.len() == 1)
+    );
+    // x |> f(y)  ->  f(x, y): x is injected at index 0
+    let existing = Expr::FnCall {
+        callee: "f".to_string(),
+        type_args: Vec::new(),
+        args: vec![Expr::Ident("y".to_string())],
+    };
+    let injected = desugar_pipeline(&x, &existing).unwrap();
+    let Expr::FnCall { args, .. } = &injected else {
+        panic!("expected FnCall");
+    };
+    assert_eq!(args.len(), 2);
+    assert!(matches!(&args[0], Expr::Ident(name) if name == "x"));
+    assert!(matches!(&args[1], Expr::Ident(name) if name == "y"));
+    // Non-callable right side is not desugarable.
+    assert!(desugar_pipeline(&x, &Expr::IntLit(5)).is_none());
+}

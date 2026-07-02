@@ -183,7 +183,67 @@ pub fn expr_display(expr: &Expr) -> String {
         Expr::BoolLit(false) => "false".to_string(),
         Expr::Null => "null".to_string(),
         Expr::Ident(name) => name.clone(),
+        Expr::Pipeline { left, right } => {
+            format!("{} |> {}", expr_display(left), expr_display(right))
+        }
         _ => "<expr>".to_string(),
+    }
+}
+
+/// Desugars `left |> right` into the equivalent call, injecting `left` as the
+/// first argument of the call on the right. Returns `None` when the right side
+/// is not callable (identifier, member access, or an existing call).
+pub fn desugar_pipeline(left: &Expr, right: &Expr) -> Option<Expr> {
+    let inject_first = |args: &[Expr]| {
+        let mut injected = Vec::with_capacity(args.len() + 1);
+        injected.push(left.clone());
+        injected.extend(args.iter().cloned());
+        injected
+    };
+    match right {
+        // x |> f  ->  f(x)
+        Expr::Ident(name) => Some(Expr::FnCall {
+            callee: name.clone(),
+            type_args: Vec::new(),
+            args: vec![left.clone()],
+        }),
+        // x |> a.b  ->  a.b(x)
+        Expr::FieldAccess { object, field } => Some(Expr::MethodCall {
+            object: object.clone(),
+            method: field.clone(),
+            args: vec![left.clone()],
+        }),
+        // x |> f(y)  ->  f(x, y)
+        Expr::FnCall {
+            callee,
+            type_args,
+            args,
+        } => Some(Expr::FnCall {
+            callee: callee.clone(),
+            type_args: type_args.clone(),
+            args: inject_first(args),
+        }),
+        // x |> a.b(y)  ->  a.b(x, y)
+        Expr::MethodCall {
+            object,
+            method,
+            args,
+        } => Some(Expr::MethodCall {
+            object: object.clone(),
+            method: method.clone(),
+            args: inject_first(args),
+        }),
+        // x |> a?.b(y)  ->  a?.b(x, y)
+        Expr::OptionalMethodCall {
+            object,
+            method,
+            args,
+        } => Some(Expr::OptionalMethodCall {
+            object: object.clone(),
+            method: method.clone(),
+            args: inject_first(args),
+        }),
+        _ => None,
     }
 }
 
@@ -358,6 +418,13 @@ pub enum Expr {
     // Binary operation: left op right
     BinOp {
         op: BinOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+
+    // Pipeline: left |> right. Pure sugar, desugared to a call by the semantic
+    // passes (`desugar_pipeline`); the formatter keeps it as `left |> right`.
+    Pipeline {
         left: Box<Expr>,
         right: Box<Expr>,
     },

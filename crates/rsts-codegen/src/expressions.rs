@@ -472,6 +472,14 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             Expr::BinOp { op, left, right } => self.emit_binop(op, left, right),
+            // Pure sugar: emit the desugared call. The checker already rejected
+            // a non-callable right side.
+            Expr::Pipeline { left, right } => {
+                let call = rsts_core::ast::desugar_pipeline(left, right).ok_or_else(|| {
+                    "error: the right side of `|>` must be a function".to_string()
+                })?;
+                self.emit_expr(&call)
+            }
 
             Expr::Not(inner) => {
                 let val = self.emit_expr(inner)?;
@@ -2467,6 +2475,10 @@ impl<'ctx> Codegen<'ctx> {
             Expr::BinOp { left, right, .. } => self
                 .expr_type_hint(left)
                 .or_else(|| self.expr_type_hint(right)),
+            Expr::Pipeline { left, right } => {
+                let call = rsts_core::ast::desugar_pipeline(left, right)?;
+                self.expr_type_hint(&call)
+            }
             Expr::Unwrap(inner) => self.expr_type_hint(inner).map(|ty| match ty {
                 Type::Optional(inner) => *inner,
                 other => other,

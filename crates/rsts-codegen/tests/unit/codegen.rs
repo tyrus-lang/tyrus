@@ -2077,3 +2077,22 @@ fn env_destructuring_reads_each_variable_through_getters() {
     assert!(ir.contains("call i64 @rsts_env_get_u64"));
     assert!(ir.contains("call ptr @rsts_env_get_str"));
 }
+
+#[test]
+fn pipeline_desugars_to_nested_calls() {
+    let source = r#"
+        const double = (n: i64): i64 => n * 2;
+        const main = (): void => {
+            const value: i64 = 5 |> double |> double;
+            console.log(value);
+        };
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-pipe-{}", std::process::id()));
+    compile(&program, "pipe", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // `5 |> double |> double` lowers to two calls to `double`.
+    assert_eq!(ir.matches("call i64 @double").count(), 2);
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
