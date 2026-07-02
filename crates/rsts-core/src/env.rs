@@ -160,8 +160,10 @@ enum LineKind {
     Blank,
     Comment,
     /// A decorator line; `content_start` is the offset of the first `@`.
+    /// `commented` is true when the line is a `# @...` (shell-safe) form.
     Decorators {
         content_start: usize,
+        commented: bool,
     },
     Assignment {
         eq_index: usize,
@@ -182,13 +184,17 @@ fn classify_line(body: &str) -> LineKind {
         let rest_trimmed = rest.trim_start();
         if rest_trimmed.starts_with('@') {
             let content_start = indent + 1 + (rest.len() - rest_trimmed.len());
-            return LineKind::Decorators { content_start };
+            return LineKind::Decorators {
+                content_start,
+                commented: true,
+            };
         }
         return LineKind::Comment;
     }
     if trimmed.starts_with('@') {
         return LineKind::Decorators {
             content_start: indent,
+            commented: false,
         };
     }
     match body.find('=') {
@@ -218,7 +224,13 @@ pub fn parse_env_source(source: &str) -> (Vec<EnvVarDecl>, Vec<AnalysisDiagnosti
         let (body, _) = split_line_terminator(line);
         match classify_line(body) {
             LineKind::Blank | LineKind::Comment => {}
-            LineKind::Decorators { content_start } => {
+            LineKind::Decorators {
+                content_start,
+                commented,
+            } => {
+                if !commented {
+                    pending.has_raw_decorator = true;
+                }
                 parse_decorator_line(
                     &body[content_start..],
                     offset + content_start,
@@ -317,6 +329,8 @@ struct PendingDecorators {
     decorator_ranges: Vec<Range<usize>>,
     declared_type: Option<(Type, Range<usize>)>,
     type_message: Option<String>,
+    /// Whether any decorator on this variable is written raw (not `#`-commented).
+    has_raw_decorator: bool,
 }
 
 impl PendingDecorators {
@@ -349,8 +363,18 @@ fn parse_assignment_line(
         Some(eq_index) => &body[..eq_index],
         None => body,
     };
-    let key = key_part.trim();
-    let key_start = line_offset + (key_part.len() - key_part.trim_start().len());
+    // Accept an optional `export` prefix (shell convention). Its range is kept
+    // so a raw-decorator warning can anchor on the `export` keyword.
+    let stripped = rsts_validators::env_strip_export(key_part);
+    let used_export = !std::ptr::eq(stripped, key_part.trim_start());
+    let export_range = used_export.then(|| {
+        let export_start = line_offset + (key_part.len() - key_part.trim_start().len());
+        export_start..export_start + "export".len()
+    });
+    let key = stripped.trim();
+    // `key` is a subslice of `body`, so its byte offset recovers the range even
+    // after stripping `export`.
+    let key_start = line_offset + (key.as_ptr() as usize - body.as_ptr() as usize);
     let name_range = key_start..key_start + key.len();
 
     if key.is_empty() || !is_valid_env_name(key) {
@@ -364,6 +388,22 @@ fn parse_assignment_line(
             ),
         ));
         return;
+    }
+
+    // `export` is meant for shell-sourced files, where raw decorators would be
+    // syntax errors; require the shell-safe `#`-commented form.
+    if used_export && taken.has_raw_decorator {
+        diagnostics.push(env_error(
+            "env-export-raw-decorator",
+            export_range.clone().unwrap_or_else(|| name_range.clone()),
+            format!(
+                "`{key}` uses `export`, so its validator decorations must be commented"
+            ),
+            Some(
+                "prefix each decorator with `# ` (e.g. `# @type(u32)`) so the file stays shell-sourceable"
+                    .to_string(),
+            ),
+        ));
     }
 
     let (raw_value, value_range) = match eq_index {

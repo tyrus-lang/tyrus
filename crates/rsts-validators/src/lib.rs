@@ -191,6 +191,19 @@ pub enum EnvRefError {
     Cyclic(String),
 }
 
+/// Strips an optional leading `export ` keyword (shell convention) from a
+/// `.env` key. Returns a subslice of the input, so callers can recover byte
+/// offsets. `export` must be followed by whitespace (or be the whole token).
+pub fn env_strip_export(key: &str) -> &str {
+    let trimmed = key.trim_start();
+    if let Some(rest) = trimmed.strip_prefix("export") {
+        if rest.is_empty() || rest.starts_with([' ', '\t']) {
+            return rest.trim_start();
+        }
+    }
+    trimmed
+}
+
 /// Strips matching surrounding quotes from a raw `.env` value and returns the
 /// logical value together with whether `${VAR}` interpolation applies to it.
 ///

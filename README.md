@@ -374,7 +374,11 @@ tooling. Parsing rules:
   cyclic references are errors.
 - **Comments and blank lines** (`# ...`) are ignored.
 - **No inline comments.** A `#` after a value is part of the value.
-- **No `export` prefix.** `export KEY=value` is rejected; write `KEY=value`.
+- **An `export` prefix is accepted** (`export KEY=value`) for files that are
+  also sourced by a shell. Because a shell would choke on raw decorator lines,
+  a variable declared with `export` must keep its decorations commented
+  (`# @type(...)`); a raw decorator on an `export`ed variable is an
+  `env-export-raw-decorator` error.
 
 Each variable is annotated with Validator Decorations: the `.env`-only
 `@type(T, message?)` plus any of the existing
@@ -443,6 +447,7 @@ console.log(`[${environment}] listening on ${port}`);
 | `env-unknown-type` | `@type` names a type that is not supported |
 | `env-undefined-reference` | `${VAR}` references a variable not declared in the file |
 | `env-cyclic-reference` | `${VAR}` references form a cycle |
+| `env-export-raw-decorator` | an `export`ed variable has a raw (non-commented) decorator |
 | `env-index-access` | `process.env` is indexed (`process.env["X"]`) instead of member access |
 | `env-syntax` | a malformed line, decorator, or duplicate/orphan declaration |
 | `env-duplicate-variable` | the same variable is declared twice |

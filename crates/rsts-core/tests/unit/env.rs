@@ -362,3 +362,32 @@ fn interpolated_value_is_validated_against_the_type() {
     let diagnostics = check_env_schema(&vars);
     assert!(diagnostics.iter().any(|d| d.code == "env-value-invalid"));
 }
+
+#[test]
+fn accepts_export_prefix_with_commented_decorators() {
+    let source = "# @type(u32)\n# @port()\nexport PORT=3000\n";
+    let vars = parse_ok(source);
+    assert_eq!(vars.len(), 1);
+    assert_eq!(vars[0].name, "PORT");
+    assert_eq!(vars[0].raw_value, "3000");
+    // The name range covers `PORT`, not the `export` keyword.
+    assert_eq!(&source[vars[0].name_range.clone()], "PORT");
+    assert!(check_env_schema(&vars).is_empty());
+}
+
+#[test]
+fn export_with_raw_decorators_is_an_error() {
+    let source = "@type(u32)\n@port()\nexport PORT=3000\n";
+    let diagnostics = parse_errors(source);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code, "env-export-raw-decorator");
+    assert_eq!(&source[diagnostics[0].range.clone()], "export");
+    assert!(diagnostics[0].help.iter().any(|help| help.contains("# ")));
+}
+
+#[test]
+fn raw_decorators_are_fine_without_export() {
+    let vars = parse_ok("@type(u32)\n@port()\nPORT=3000\n");
+    assert_eq!(vars[0].name, "PORT");
+    assert!(check_env_schema(&vars).is_empty());
+}

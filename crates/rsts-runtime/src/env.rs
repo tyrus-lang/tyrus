@@ -61,7 +61,7 @@ fn parse_env_file(content: &str) -> HashMap<String, String> {
         let Some(eq_index) = line.find('=') else {
             continue;
         };
-        let key = line[..eq_index].trim();
+        let key = rsts_validators::env_strip_export(&line[..eq_index]);
         // First declaration wins for duplicate keys.
         if key.is_empty() || !seen.insert(key.to_string()) {
             continue;
@@ -339,5 +339,12 @@ mod tests {
         assert_eq!(parse_typed("0.5", ENV_TYPE_F64), Some(Parsed::F64(0.5)));
         assert_eq!(parse_typed("abc", ENV_TYPE_F64), None);
         assert_eq!(parse_typed("anything", ENV_TYPE_STRING), Some(Parsed::Str));
+    }
+
+    #[test]
+    fn strips_export_prefix() {
+        let values = parse_env_file("export HOST=localhost\nexport PORT=3000\n");
+        assert_eq!(values.get("HOST").map(String::as_str), Some("localhost"));
+        assert_eq!(values.get("PORT").map(String::as_str), Some("3000"));
     }
 }

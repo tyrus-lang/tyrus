@@ -81,7 +81,7 @@
 - Hover e completion de funções devem exibir nomes e tipos dos parâmetros quando
   disponíveis.
 - Nunca execute `git commit`, `git push` ou qualquer comando que crie ou altere commits. Apenas sugira a mensagem de commit em texto e deixe o commit inteiramente a cargo do usuário, mesmo que a tarefa pareça concluída.
-- Quando sugerir mensagens de commit, use Conventional Commits com o prefixo apropriado (`feat:`, `fix:`, `docs:`, `test:`, `refactor:` ou `chore:`), porém sem escopo e apenas com a mensagem curta em uma única linha, sem corpo. Exemplo: `feat: adiciona realce de sintaxe para .env`.
+- Quando sugerir mensagens de commit, escreva-as sempre em inglês (são conteúdo do repositório), usando Conventional Commits com o prefixo apropriado (`feat:`, `fix:`, `docs:`, `test:`, `refactor:` ou `chore:`), porém sem escopo e apenas com a mensagem curta em uma única linha, sem corpo. Exemplo: `feat: add .env syntax highlighting`.
 - Preserve alterações existentes do usuário e não modifique arquivos fora do
   escopo da tarefa.
 - Nunca edite ou modifique um `.gitignore` existente. A única exceção é o comando `rsts new`, que cria o `.gitignore` inicial de um projeto novo; nenhum outro fluxo (build, LSP, etc.) deve tocar no `.gitignore`.
