@@ -362,9 +362,9 @@ tooling. Parsing rules:
 - **Key/value split at the first `=`.** Everything after the first `=` is the
   value, so secrets may contain further `=` characters
   (`SECRET=key=with=multiple=equals` is one value).
-- **A bare `KEY` with no `=`** is a declaration with an empty value, equivalent
-  to `KEY=`. Its value must come from the real environment at startup — handy
-  for secrets you never want to write in the file.
+- **A value is required.** A bare `KEY` or an empty `KEY=` is an
+  `env-missing-value` error — declaring a type without a value has no meaning.
+  Keep secrets in the (git-ignored) `.env`; the real environment overrides it.
 - **Comments and blank lines** (`# ...`) are ignored.
 - **No inline comments.** A `#` after a value is part of the value.
 
@@ -374,24 +374,28 @@ Each variable is annotated with Validator Decorations: the `.env`-only
 `@regex`, ...) that are compatible with the declared type.
 
 ```dotenv
-@type(string, "RSTS_ENV is required")
+@type(string)
+@in(["development", "production", "test", "staging"])
 RSTS_ENV=development
 
-@type(u32, "PORT must be a positive number")
-@min(1024, "use safe ports above 1024")
-@max(49151, "ports above 49151 are ephemeral")
+@type(u32)
+@port("PORT must be a registered port between 1024 and 49151")
 PORT=3000
 
 @type(string)
 SECRET=key=with=multiple=equals
 ```
 
+`@port` accepts registered ports `1024..=49151` — above the privileged range
+(`< 1024`) and below the ephemeral range (`> 49151`).
+
 #### `@type` is required
 
 Every variable must declare a `@type` so the compiler can give it a concrete
 static type; a variable without one is an `env-missing-type` error. `@type`
 accepts `string`, `boolean`, `i32`, `i64`, `u32`, `u64`, `f32`, and `f64`. The
-optional second argument is the message shown when the value fails to parse.
+optional second argument is a custom message shown when the value fails to
+parse; when it is omitted, rsts uses a built-in English message.
 
 #### Raw or commented decorators
 
@@ -427,6 +431,7 @@ console.log(`[${environment}] listening on ${port}`);
 | Code | When |
 | --- | --- |
 | `env-missing-type` | a variable has no `@type` declaration |
+| `env-missing-value` | a variable has no value (bare `KEY` or empty `KEY=`) |
 | `env-unknown-type` | `@type` names a type that is not supported |
 | `env-syntax` | a malformed line, decorator, or duplicate/orphan declaration |
 | `env-duplicate-variable` | the same variable is declared twice |
@@ -453,7 +458,7 @@ and each validator — before any user code runs. A failure is written to
 
 ```console
 $ PORT=80 my-app
-rsts validation error: `@min(1024, "use safe ports above 1024")` failed for `PORT`: use safe ports above 1024
+rsts validation error: `@port("PORT must be a registered port between 1024 and 49151")` failed for `PORT`: PORT must be a registered port between 1024 and 49151
 $ echo $?
 1
 
@@ -1254,7 +1259,7 @@ interface NumericRules {
 | `@powerOfTwo(string?)` | numeric | `value must be a power of two` |
 | `@integer(string?)` | numeric | `value must be an integer` |
 | `@safeInteger(string?)` | numeric | `value must be a safe integer` |
-| `@port(string?)` | numeric | `value must be a valid port number` |
+| `@port(string?)` | numeric | `value must be a registered port between 1024 and 49151` |
 
 #### String validators
 

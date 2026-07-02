@@ -43,6 +43,19 @@
           ".rsts"
         ],
         "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "rsts-env",
+        "aliases": [
+          "rsts .env"
+        ],
+        "filenames": [
+          ".env"
+        ],
+        "filenamePatterns": [
+          ".env.*"
+        ],
+        "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
@@ -50,6 +63,11 @@
         "language": "rsts",
         "scopeName": "source.rsts",
         "path": "./syntaxes/rsts.tmLanguage.json"
+      },
+      {
+        "language": "rsts-env",
+        "scopeName": "source.rsts-env",
+        "path": "./syntaxes/rsts-env.tmLanguage.json"
       }
     ],
     "configuration": {

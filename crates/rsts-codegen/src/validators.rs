@@ -824,8 +824,10 @@ impl<'ctx> Codegen<'ctx> {
             }),
             "integer" | "safeInteger" => Some(self.context.bool_type().const_zero()),
             "port" => {
-                let min = value.get_type().const_int(1, signed);
-                let max = value.get_type().const_int(65_535, signed);
+                // Registered ports: above the privileged range (< 1024) and
+                // below the ephemeral range (> 49151).
+                let min = value.get_type().const_int(1024, signed);
+                let max = value.get_type().const_int(49_151, signed);
                 let below = self
                     .builder
                     .build_int_compare(

@@ -574,10 +574,10 @@ fn is_valid_env_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Compile-time validation of the schema: decorator/type compatibility and
-/// the literal values present in the file. Empty values are not validated —
-/// presence is enforced at program startup, where the real environment can
-/// still provide the value.
+/// Compile-time validation of the schema: every variable needs a `@type` and a
+/// value, decorators must be compatible with the type, and each literal value
+/// must satisfy `@type` and its validators. The real environment can still
+/// override the file value at runtime.
 pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
     let mut diagnostics = Vec::new();
     for var in vars {
@@ -609,7 +609,15 @@ pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
             diagnostics.push(from_validator_diagnostic(diagnostic, range));
         }
 
+        // Every variable must carry a value in the `.env` file; a bare `KEY`
+        // or `KEY=` is flagged (anchored on the variable name).
         if var.raw_value.is_empty() {
+            diagnostics.push(env_error(
+                "env-missing-value",
+                var.name_range.clone(),
+                format!("environment variable `{}` has no value", var.name),
+                Some(format!("assign a value, e.g. `{}=...`", var.name)),
+            ));
             continue;
         }
         let Some(value) = parse_env_value(&var.raw_value, &var.declared_type) else {

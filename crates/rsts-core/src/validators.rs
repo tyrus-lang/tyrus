@@ -432,7 +432,7 @@ pub fn validate_literal_value(decorator: &ValidatorDecorator, value: &Expr) -> O
         "powerOfTwo" => {
             integer_value(value).map(|actual| actual > 0 && (actual & (actual - 1)) == 0)
         }
-        "port" => integer_value(value).map(|actual| (1..=65_535).contains(&actual)),
+        "port" => integer_value(value).map(|actual| (1024..=49_151).contains(&actual)),
         "minLength" => string_len(value)
             .zip(integer_arg_value(&decorator.args, 0))
             .map(|(actual, min)| actual >= min),
@@ -680,7 +680,7 @@ fn validator_description(name: &str) -> &'static str {
         "notIn" => "Requires a value not to be included in a literal array.",
         "notNull" => "Requires an optional value to be non-null.",
         "optional" => "Marks a nullable `T?` value as explicitly optional; absence is allowed at external boundaries (counterpart of `@required`).",
-        "port" => "Requires a numeric value to be a valid TCP/UDP port.",
+        "port" => "Requires a numeric value to be a registered port between 1024 and 49151 (above the privileged range, below the ephemeral range).",
         "positive" => "Requires a numeric value to be greater than zero.",
         "powerOfTwo" => "Requires a numeric value to be a power of two.",
         "range" => "Requires a numeric value to be inside the inclusive range.",
@@ -733,7 +733,7 @@ fn validator_default_message_text(name: &str) -> &'static str {
         "notIn" => "value must not be one of the disallowed values",
         "notNull" => "value must not be null",
         "optional" => "value is optional",
-        "port" => "value must be a valid port number",
+        "port" => "value must be a registered port between 1024 and 49151",
         "positive" => "value must be positive",
         "powerOfTwo" => "value must be a power of two",
         "range" => "value must be inside the allowed range",

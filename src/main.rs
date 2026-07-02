@@ -159,10 +159,11 @@ fn cmd_new(name: &str) {
 
     // .env — typed environment variables exposed through `process.env`.
     let env = concat!(
-        "# Every variable needs a `@type`. Decorators may be raw (`@type(u32)`)\n",
-        "# or commented (`# @type(u32)`); use the commented form when the .env is\n",
-        "# also consumed by another loader, e.g. Docker.\n",
+        "# Every variable needs a `@type` and a value. Decorators may be raw\n",
+        "# (`@type(u32)`) or commented (`# @type(u32)`); use the commented form\n",
+        "# when the .env is also consumed by another loader, e.g. Docker.\n",
         "@type(string)\n",
+        "@in([\"development\", \"production\", \"test\", \"staging\"])\n",
         "RSTS_ENV=development\n",
     );
     fs::write(root.join(".env"), env).unwrap();

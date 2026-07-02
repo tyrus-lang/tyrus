@@ -1286,7 +1286,7 @@ fn emits_runtime_validator_check_for_port_decorator() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("validator.port"));
     assert!(ir.contains(
-        "rsts validation error: `@port()` failed for `p`: value must be a valid port number"
+        "rsts validation error: `@port()` failed for `p`: value must be a registered port between 1024 and 49151"
     ));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }

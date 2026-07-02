@@ -72,10 +72,15 @@ fn variables_without_type_default_to_string() {
 }
 
 #[test]
-fn empty_values_are_allowed() {
-    let vars = parse_ok("@type(string)\nTOKEN=\n");
+fn empty_value_is_an_error() {
+    let source = "@type(string)\nTOKEN=\n";
+    let (vars, parse_diagnostics) = parse_env_source(source);
+    assert!(parse_diagnostics.is_empty());
     assert_eq!(vars[0].raw_value, "");
-    assert!(check_env_schema(&vars).is_empty());
+    let diagnostics = check_env_schema(&vars);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code, "env-missing-value");
+    assert_eq!(&source[diagnostics[0].range.clone()], "TOKEN");
 }
 
 #[test]
@@ -275,16 +280,19 @@ fn parses_boolean_and_float_values() {
 }
 
 #[test]
-fn accepts_a_bare_key_without_equals() {
+fn bare_key_without_equals_requires_a_value() {
     let source = "@type(string)\nGOOGLE_SECRET_KEY\n";
     let (vars, diagnostics) = parse_env_source(source);
+    // Parsing recognizes the declaration, so `process.env` stays typed, but the
+    // missing value is reported by the schema check.
     assert!(diagnostics.is_empty(), "unexpected: {diagnostics:?}");
     assert_eq!(vars.len(), 1);
     assert_eq!(vars[0].name, "GOOGLE_SECRET_KEY");
     assert_eq!(vars[0].raw_value, "");
-    assert!(matches!(vars[0].declared_type, Type::Str));
-    // A bare key has no literal value, so nothing is validated at compile time.
-    assert!(check_env_schema(&vars).is_empty());
+    let diagnostics = check_env_schema(&vars);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code, "env-missing-value");
+    assert_eq!(&source[diagnostics[0].range.clone()], "GOOGLE_SECRET_KEY");
 }
 
 #[test]

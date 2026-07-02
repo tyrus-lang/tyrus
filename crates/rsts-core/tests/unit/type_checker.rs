@@ -302,16 +302,24 @@ fn validates_optional_validator() {
 
 #[test]
 fn validates_port_validator() {
-    // A port literal outside 1..=65535 fails statically.
-    assert_error(
-        "interface Env { @port() PORT: i32; } const e: Env = { PORT: 70000 };",
-        "validator-decorations-failed",
-    );
-    // A valid port literal passes.
-    assert_eq!(
-        diagnostics("interface Env { @port() PORT: i32; } const e: Env = { PORT: 8080 };"),
-        Vec::<CheckDiagnostic>::new()
-    );
+    // `@port` accepts only registered ports 1024..=49151. Privileged (< 1024)
+    // and ephemeral (> 49151) ports fail statically.
+    for port in ["80", "1023", "49152", "70000"] {
+        assert_error(
+            &format!("interface Env {{ @port() PORT: i32; }} const e: Env = {{ PORT: {port} }};"),
+            "validator-decorations-failed",
+        );
+    }
+    // Values inside the range (including the boundaries) pass.
+    for port in ["1024", "8080", "49151"] {
+        assert_eq!(
+            diagnostics(&format!(
+                "interface Env {{ @port() PORT: i32; }} const e: Env = {{ PORT: {port} }};"
+            )),
+            Vec::<CheckDiagnostic>::new(),
+            "expected `{port}` to be a valid port"
+        );
+    }
     // `@port` requires a numeric target.
     assert_error(
         "interface Env { @port() PORT: string; }",

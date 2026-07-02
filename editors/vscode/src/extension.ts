@@ -24,10 +24,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const clientOptions: LanguageClientOptions = {
     documentSelector: [
       { scheme: "file", language: "rsts" },
-      // Env files are not an rsts language, but the server provides typed
-      // diagnostics and `@` decorator completion for them.
-      { scheme: "file", pattern: "**/.env" },
-      { scheme: "file", pattern: "**/.env.*" },
+      // Env files use their own language for highlighting; the server also
+      // provides typed diagnostics and `@` decorator completion for them.
+      { scheme: "file", language: "rsts-env" },
     ],
     synchronize: {
       // Watch rsts sources plus env files and project config, so the server
