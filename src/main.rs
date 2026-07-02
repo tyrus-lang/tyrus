@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use rsts_codegen as codegen;
-use rsts_core::{module_loader, project};
+use rsts_core::{analysis, env as rsts_env, module_loader, project};
 use rsts_fmt;
 use rsts_lint;
 
@@ -505,8 +505,38 @@ fn cmd_build(dir: &Path, release: bool) -> PathBuf {
         project_name, config.project.version
     );
 
-    // 2. Resolve, parse and bundle the entry point and all of its modules.
-    let program = module_loader::load_program(&entry).unwrap_or_else(|e| {
+    // 2. Load and validate the env schema configured in rsts.json, keeping the
+    //    `.env.example` mirror in sync with the readable env file.
+    let env_schema = rsts_env::load_env_schema(dir, &config).unwrap_or_else(|e| {
+        eprintln!("error: {e}");
+        process::exit(1);
+    });
+    let env_schema = match env_schema {
+        Some((schema, diagnostics)) => {
+            if let Err(e) = rsts_env::sync_env_example(&schema) {
+                eprintln!(
+                    "warning: could not write `{}`: {e}",
+                    rsts_env::example_path(&schema.file_path).display()
+                );
+            }
+            if !diagnostics.is_empty() {
+                let rendered = diagnostics
+                    .iter()
+                    .map(|diagnostic| {
+                        analysis::render_diagnostic(&schema.file_path, &schema.source, diagnostic)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                eprintln!("{rendered}");
+                process::exit(1);
+            }
+            Some(schema)
+        }
+        None => None,
+    };
+
+    // 3. Resolve, parse and bundle the entry point and all of its modules.
+    let program = module_loader::load_program(&entry, env_schema.as_ref()).unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(1);
     });

@@ -1,5 +1,8 @@
-use crate::analysis::{analyze_with_imports, render_diagnostic, DiagnosticSeverity};
+use crate::analysis::{
+    analyze_with_context, render_diagnostic, AnalyzeContext, DiagnosticSeverity,
+};
 use crate::ast::*;
+use crate::env::EnvSchema;
 use crate::parser::Parser;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -79,11 +82,14 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
     }
 }
 
-pub fn load_program(entry: &Path) -> Result<Program, String> {
+pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Program, String> {
     let entry = entry
         .canonicalize()
         .map_err(|error| format!("error: could not resolve `{}`: {error}", entry.display()))?;
-    let mut loader = ModuleLoader::default();
+    let mut loader = ModuleLoader {
+        env_schema,
+        ..ModuleLoader::default()
+    };
     loader.resolve_module(&entry, true)?;
     Ok(Program {
         imports: Vec::new(),
@@ -93,11 +99,13 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
 }
 
 #[derive(Default)]
-struct ModuleLoader {
+struct ModuleLoader<'a> {
     cache: HashMap<PathBuf, HashMap<String, ExportInfo>>,
     visiting: Vec<PathBuf>,
     items: Vec<Item>,
     next_module_id: usize,
+    /// Any module may read `process.env`, so the schema applies to all of them.
+    env_schema: Option<&'a EnvSchema>,
 }
 
 #[derive(Debug, Clone)]
@@ -108,7 +116,7 @@ struct ExportInfo {
     type_alias_ty: Option<Type>,
 }
 
-impl ModuleLoader {
+impl ModuleLoader<'_> {
     fn resolve_module(
         &mut self,
         path: &Path,
@@ -181,11 +189,14 @@ impl ModuleLoader {
             }
         }
 
-        let analysis = analyze_with_imports(
+        let analysis = analyze_with_context(
             &source,
-            &import_types,
-            &import_interfaces,
-            &import_type_aliases,
+            AnalyzeContext {
+                import_types: Some(&import_types),
+                import_interfaces: Some(&import_interfaces),
+                import_type_aliases: Some(&import_type_aliases),
+                env_schema: self.env_schema,
+            },
         );
         let errors = analysis
             .diagnostics

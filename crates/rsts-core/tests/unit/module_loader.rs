@@ -21,7 +21,7 @@ fn resolves_local_and_native_named_imports() {
     )
     .unwrap();
 
-    let program = load_program(&root.join("main.rsts")).unwrap();
+    let program = load_program(&root.join("main.rsts"), None).unwrap();
     assert!(program.imports.is_empty());
     assert!(program.exports.is_empty());
     assert!(matches!(
@@ -64,7 +64,7 @@ fn resolves_native_http_router_import() {
     )
     .unwrap();
 
-    let program = load_program(&root.join("main.rsts")).unwrap();
+    let program = load_program(&root.join("main.rsts"), None).unwrap();
     assert!(program.items.iter().any(|item| matches!(
         item,
         Item::Stmt(Stmt::VarDecl {
@@ -91,7 +91,7 @@ fn rejects_circular_imports() {
     )
     .unwrap();
 
-    let error = load_program(&root.join("a.rsts")).unwrap_err();
+    let error = load_program(&root.join("a.rsts"), None).unwrap_err();
     assert!(error.contains("circular module import"));
     fs::remove_dir_all(root).unwrap();
 }
@@ -112,7 +112,7 @@ fn rejects_invalid_arguments_across_modules_with_source_location() {
     )
     .unwrap();
 
-    let error = load_program(&root.join("main.rsts")).unwrap_err();
+    let error = load_program(&root.join("main.rsts"), None).unwrap_err();
     assert!(error.contains("error[E0308]"));
     assert!(error.contains("main.rsts:2:1"));
     fs::remove_dir_all(root).unwrap();

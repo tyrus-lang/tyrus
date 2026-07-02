@@ -126,6 +126,29 @@ pub fn render_env_example(source: &str) -> String {
     output
 }
 
+/// The path of the `.env.example` mirror next to the env file.
+pub fn example_path(env_path: &Path) -> PathBuf {
+    let mut name = env_path
+        .file_name()
+        .map(|name| name.to_os_string())
+        .unwrap_or_default();
+    name.push(".example");
+    env_path.with_file_name(name)
+}
+
+/// Writes the `.env.example` mirror of the schema's env file. The file is
+/// only touched when its content differs, so file watchers do not loop.
+/// Returns whether the mirror was (re)written.
+pub fn sync_env_example(schema: &EnvSchema) -> std::io::Result<bool> {
+    let example = render_env_example(&schema.source);
+    let path = example_path(&schema.file_path);
+    if matches!(fs::read_to_string(&path), Ok(current) if current == example) {
+        return Ok(false);
+    }
+    fs::write(&path, example)?;
+    Ok(true)
+}
+
 enum LineKind {
     Blank,
     Comment,
