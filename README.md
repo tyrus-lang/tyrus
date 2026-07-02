@@ -483,9 +483,18 @@ compile time (`env-value-invalid`), so a bad default is caught during the build.
 
 On build (and in the editor) rsts keeps a `<envFile>.example` next to the env
 file: the same lines, order, and decorators, with values cleared after `=`. It
-is safe to commit; add the real `.env` to `.gitignore`. The `rsts new`
-boilerplate scaffolds `.env`, `.env.example`, the `security.envFile` setting,
-and the `.gitignore` entry for you.
+is safe to commit. The `rsts new` boilerplate scaffolds `.env`, `.env.example`,
+the `security.envFile` setting, and a `.gitignore` that ignores every env file
+while keeping the `.env*.example` mirrors versioned:
+
+```gitignore
+.env
+.env.*
+!.env*.example
+```
+
+So switching `security.envFile` to another name (e.g. `.env.test`) needs no
+`.gitignore` change — the file stays ignored and its mirror stays committable.
 
 ---
 

@@ -198,8 +198,13 @@ fn cmd_new(name: &str) {
     )
     .unwrap();
 
-    // .gitignore — keep secrets out of version control; commit `.env.example`.
-    fs::write(root.join(".gitignore"), "target/\n.env\n").unwrap();
+    // .gitignore — ignore every env file (`.env`, `.env.test`, ...) but keep
+    // the committable `.env*.example` mirrors.
+    fs::write(
+        root.join(".gitignore"),
+        "target/\n.env\n.env.*\n!.env*.example\n",
+    )
+    .unwrap();
 
     println!("  Created project `{name}`");
     println!();

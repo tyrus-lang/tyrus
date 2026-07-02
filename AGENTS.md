@@ -84,6 +84,7 @@
 - Quando sugerir mensagens de commit, use Conventional Commits com o prefixo apropriado (`feat:`, `fix:`, `docs:`, `test:`, `refactor:` ou `chore:`), porém sem escopo e apenas com a mensagem curta em uma única linha, sem corpo. Exemplo: `feat: adiciona realce de sintaxe para .env`.
 - Preserve alterações existentes do usuário e não modifique arquivos fora do
   escopo da tarefa.
+- Nunca edite ou modifique um `.gitignore` existente. A única exceção é o comando `rsts new`, que cria o `.gitignore` inicial de um projeto novo; nenhum outro fluxo (build, LSP, etc.) deve tocar no `.gitignore`.
 
 ## Configuração do formatador (`rsts-fmt`)
 
