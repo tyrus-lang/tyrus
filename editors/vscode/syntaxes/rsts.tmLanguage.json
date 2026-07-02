@@ -202,11 +202,6 @@
             { "name": "keyword.operator.type.rsts", "match": "[|&]" },
             { "name": "keyword.operator.optional.rsts", "match": "\\?" }
           ]
-        },
-        {
-          "name": "entity.name.type.generic.rsts",
-          "match": "(<|,)\\s*([A-Z][A-Za-z0-9_]*)(?=\\s*(?:extends|,|>))",
-          "captures": { "2": { "name": "entity.name.type.generic.rsts" } }
         }
       ]
     },

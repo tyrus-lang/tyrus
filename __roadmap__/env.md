@@ -15,15 +15,18 @@ JSON
 O contrato tipado e validado direto nas regras do rsts.
 
 Snippet de código
-@type(string, "O estágio do rsts_env é obrigatório")
+@type(string, "A variável de ambiente RSTS_ENV é obrigatória")
 RSTS_ENV=development
 
-@type(u32, "A porta precisa ser um número")
+@type(u32, "A porta precisa ser um número positivo")
 @min(1024, "Use portas seguras acima de 1024")
+@max(49151, "Portas acima de 49151 são efêmeras")
 PORT=3000
 
 SECRET=chave=com=multiplos=iguais
+
 3. O Código Fonte (main.rsts)
+
 O código final do usuário, 100% livre de códigos de carregamento como loadEnvFile. Apenas consumo puro e tipado.
 
 TypeScript

@@ -80,6 +80,7 @@
   atualizar testes cobrindo range primário, related information e help.
 - Hover e completion de funções devem exibir nomes e tipos dos parâmetros quando
   disponíveis.
+- Nunca execute `git commit`, `git push` ou qualquer comando que crie ou altere commits. Apenas sugira a mensagem de commit em texto e deixe o commit inteiramente a cargo do usuário, mesmo que a tarefa pareça concluída.
 - Quando sugerir mensagens de commit, use Conventional Commits, incluindo o
   prefixo apropriado antes da mensagem, como `feat:`, `fix:`, `docs:`,
   `test:`, `refactor:` ou `chore:`.

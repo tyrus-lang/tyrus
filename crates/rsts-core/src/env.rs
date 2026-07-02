@@ -163,6 +163,9 @@ enum LineKind {
     Assignment {
         eq_index: usize,
     },
+    /// A bare `KEY` line with no `=`, equivalent to `KEY=` (empty value; the
+    /// value is expected from the real environment at startup).
+    BareKey,
     Invalid,
 }
 
@@ -187,6 +190,7 @@ fn classify_line(body: &str) -> LineKind {
     }
     match body.find('=') {
         Some(eq_index) => LineKind::Assignment { eq_index },
+        None if is_valid_env_name(trimmed.trim_end()) => LineKind::BareKey,
         None => LineKind::Invalid,
     }
 }
@@ -222,7 +226,17 @@ pub fn parse_env_source(source: &str) -> (Vec<EnvVarDecl>, Vec<AnalysisDiagnosti
             LineKind::Assignment { eq_index } => {
                 parse_assignment_line(
                     body,
-                    eq_index,
+                    Some(eq_index),
+                    offset,
+                    &mut pending,
+                    &mut vars,
+                    &mut diagnostics,
+                );
+            }
+            LineKind::BareKey => {
+                parse_assignment_line(
+                    body,
+                    None,
                     offset,
                     &mut pending,
                     &mut vars,
@@ -281,16 +295,21 @@ impl PendingDecorators {
     }
 }
 
+/// Parses a `KEY=VALUE` line (`eq_index = Some`) or a bare `KEY` line
+/// (`eq_index = None`, equivalent to `KEY=`).
 fn parse_assignment_line(
     body: &str,
-    eq_index: usize,
+    eq_index: Option<usize>,
     line_offset: usize,
     pending: &mut PendingDecorators,
     vars: &mut Vec<EnvVarDecl>,
     diagnostics: &mut Vec<AnalysisDiagnostic>,
 ) {
     let taken = std::mem::take(pending);
-    let key_part = &body[..eq_index];
+    let key_part = match eq_index {
+        Some(eq_index) => &body[..eq_index],
+        None => body,
+    };
     let key = key_part.trim();
     let key_start = line_offset + (key_part.len() - key_part.trim_start().len());
     let name_range = key_start..key_start + key.len();
@@ -308,11 +327,19 @@ fn parse_assignment_line(
         return;
     }
 
-    let value_part = &body[eq_index + 1..];
-    let raw_value = value_part.trim();
-    let value_start =
-        line_offset + eq_index + 1 + (value_part.len() - value_part.trim_start().len());
-    let value_range = value_start..value_start + raw_value.len();
+    let (raw_value, value_range) = match eq_index {
+        Some(eq_index) => {
+            let value_part = &body[eq_index + 1..];
+            let raw_value = value_part.trim();
+            let value_start =
+                line_offset + eq_index + 1 + (value_part.len() - value_part.trim_start().len());
+            (raw_value, value_start..value_start + raw_value.len())
+        }
+        None => {
+            // A bare key has an empty value anchored at the end of the name.
+            ("", name_range.end..name_range.end)
+        }
+    };
 
     if let Some(previous) = vars.iter().find(|var| var.name == key) {
         diagnostics.push(AnalysisDiagnostic {

@@ -89,11 +89,12 @@ impl Backend {
     }
 
     /// Re-publish analysis for every open `.rsts` document (used after the env
-    /// schema changes).
+    /// schema changes). Non-rsts documents (`.env`, `.env.example`, ...) are
+    /// never analyzed as rsts source.
     pub(super) async fn reanalyze_open_documents(&self) {
         let documents = self.documents.read().await.clone();
         for (uri, source) in documents {
-            if self.is_env_document(&uri).await {
+            if !is_rsts_uri(&uri) {
                 continue;
             }
             self.publish_analysis(uri, &source, None).await;

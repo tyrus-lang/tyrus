@@ -273,3 +273,23 @@ fn parses_boolean_and_float_values() {
         Some(Expr::IntLit(4294967295))
     ));
 }
+
+#[test]
+fn accepts_a_bare_key_without_equals() {
+    let source = "@type(string)\nGOOGLE_SECRET_KEY\n";
+    let (vars, diagnostics) = parse_env_source(source);
+    assert!(diagnostics.is_empty(), "unexpected: {diagnostics:?}");
+    assert_eq!(vars.len(), 1);
+    assert_eq!(vars[0].name, "GOOGLE_SECRET_KEY");
+    assert_eq!(vars[0].raw_value, "");
+    assert!(matches!(vars[0].declared_type, Type::Str));
+    // A bare key has no literal value, so nothing is validated at compile time.
+    assert!(check_env_schema(&vars).is_empty());
+}
+
+#[test]
+fn bare_key_is_preserved_in_the_env_example() {
+    let source = "@type(string)\nGOOGLE_SECRET_KEY\n\n@type(u32)\nPORT=3000\n";
+    let expected = "@type(string)\nGOOGLE_SECRET_KEY\n\n@type(u32)\nPORT=\n";
+    assert_eq!(render_env_example(source), expected);
+}

@@ -1138,3 +1138,18 @@ fn env_completion_offers_type_and_validators() {
 fn env_completion_absent_without_an_at_prefix() {
     assert!(crate::completion::env_completion_items("PORT=3000\n", 4).is_none());
 }
+
+#[test]
+fn env_completion_suggests_type_names_inside_type_decorator() {
+    let source = "@type(\nPORT=3000\n";
+    let offset = source.find("@type(").unwrap() + "@type(".len();
+    let items = crate::completion::env_completion_items(source, offset)
+        .expect("expected type-name completions inside @type(");
+    let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+    assert!(labels.contains(&"string"));
+    assert!(labels.contains(&"u32"));
+    assert!(labels.contains(&"boolean"));
+    // Not validator/decorator entries here.
+    assert!(!labels.contains(&"type"));
+    assert!(!labels.contains(&"min"));
+}

@@ -280,9 +280,30 @@ pub(super) fn validator_completion_items(
     )
 }
 
-/// Completion items for a `@` prefix inside a `.env` file: the env-only `@type`
-/// plus every Validator Decoration.
+/// The env variable types offered inside `@type(...)`, in a stable order.
+const ENV_TYPE_COMPLETIONS: &[&str] = &[
+    "string", "boolean", "i32", "i64", "u32", "u64", "f32", "f64",
+];
+
+/// Completion items for a `.env` file: inside `@type(...)` the supported type
+/// names; at a bare `@` prefix the env-only `@type` plus every Validator
+/// Decoration.
 pub(super) fn env_completion_items(source: &str, offset: usize) -> Option<Vec<CompletionItem>> {
+    if env_type_argument_prefix(source, offset) {
+        return Some(
+            ENV_TYPE_COMPLETIONS
+                .iter()
+                .enumerate()
+                .map(|(index, name)| CompletionItem {
+                    label: name.to_string(),
+                    kind: Some(CompletionItemKind::TYPE_PARAMETER),
+                    detail: Some("env variable type".to_string()),
+                    sort_text: Some(format!("0_type_{index:02}")),
+                    ..CompletionItem::default()
+                })
+                .collect(),
+        );
+    }
     validator_completion_prefix(source, offset)?;
     let mut items = vec![CompletionItem {
         label: "type".to_string(),
@@ -299,6 +320,22 @@ pub(super) fn env_completion_items(source: &str, offset: usize) -> Option<Vec<Co
     }];
     items.extend(validator_infos().into_iter().map(validator_completion_item));
     Some(items)
+}
+
+/// Whether the cursor is inside the first argument of `@type(...)` on the
+/// current line (i.e. typing the type name).
+fn env_type_argument_prefix(source: &str, offset: usize) -> bool {
+    let Some(prefix) = source.get(..offset) else {
+        return false;
+    };
+    let line_start = prefix.rfind('\n').map(|index| index + 1).unwrap_or(0);
+    let line = &prefix[line_start..];
+    let Some(paren) = line.rfind('(') else {
+        return false;
+    };
+    // The `(` must belong to `@type`, and the cursor must still be in the first
+    // argument (no `,` or `)` typed yet).
+    line[..paren].trim_end().ends_with("@type") && !line[paren + 1..].contains([',', ')'])
 }
 
 fn validator_completion_prefix(source: &str, offset: usize) -> Option<&str> {

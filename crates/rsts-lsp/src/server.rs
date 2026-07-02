@@ -134,9 +134,9 @@ impl LanguageServer for Backend {
         }
         let documents = self.documents.read().await.clone();
         for (uri, source) in documents {
-            // The env document is refreshed by `reload_env`; analyzing it as
-            // rsts source would produce garbage diagnostics.
-            if self.is_env_document(&uri).await {
+            // Only rsts sources are analyzed; the env document is refreshed by
+            // `reload_env`, and other files (`.env.example`) are not rsts.
+            if !is_rsts_uri(&uri) {
                 continue;
             }
             self.publish_analysis(uri, &source, None).await;

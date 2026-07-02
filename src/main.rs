@@ -159,16 +159,11 @@ fn cmd_new(name: &str) {
 
     // .env — typed environment variables exposed through `process.env`.
     let env = concat!(
-        "# Environment variables for this project.\n",
-        "# They are typed and validated at startup; read them via `process.env`.\n",
-        "#\n",
-        "# Every variable needs a `@type` declaration so rsts can infer its type.\n",
-        "# Validator Decorations (`@type`, `@min`, `@email`, ...) may be written\n",
-        "# raw (`@type(u32)`) or inside a comment (`# @type(u32)`). Use the\n",
-        "# commented form when the same .env is consumed by other tools (Docker,\n",
-        "# docker-compose, dotenv), so it stays a valid plain .env file.\n",
-        "@type(string, \"APP_ENV is required\")\n",
-        "APP_ENV=development\n",
+        "# Every variable needs a `@type`. Decorators may be raw (`@type(u32)`)\n",
+        "# or commented (`# @type(u32)`); use the commented form when the .env is\n",
+        "# also consumed by another loader, e.g. Docker.\n",
+        "@type(string)\n",
+        "RSTS_ENV=development\n",
     );
     fs::write(root.join(".env"), env).unwrap();
     // .env.example — the mirror with values cleared, safe to commit.
@@ -195,7 +190,7 @@ fn cmd_new(name: &str) {
             "// Welcome to rsts!\n",
             "// TypeScript syntax, Rust semantics.\n",
             "\n",
-            "const environment: string = process.env.APP_ENV;\n",
+            "const environment: string = process.env.RSTS_ENV;\n",
             "console.log(\"hello, rsts!\");\n",
             "console.log(environment);\n",
         ),

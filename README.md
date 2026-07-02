@@ -362,6 +362,9 @@ tooling. Parsing rules:
 - **Key/value split at the first `=`.** Everything after the first `=` is the
   value, so secrets may contain further `=` characters
   (`SECRET=key=with=multiple=equals` is one value).
+- **A bare `KEY` with no `=`** is a declaration with an empty value, equivalent
+  to `KEY=`. Its value must come from the real environment at startup — handy
+  for secrets you never want to write in the file.
 - **Comments and blank lines** (`# ...`) are ignored.
 - **No inline comments.** A `#` after a value is part of the value.
 
