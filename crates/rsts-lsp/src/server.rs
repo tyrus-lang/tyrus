@@ -66,6 +66,16 @@ impl LanguageServer for Backend {
             .write()
             .await
             .insert(document.uri.clone(), document.text.clone());
+        if self.is_env_document(&document.uri).await {
+            self.reload_env_from_buffer(&document.uri, &document.text)
+                .await;
+            return;
+        }
+        // A non-rsts, non-configured document (e.g. `.env.example`) gets no
+        // analysis.
+        if !is_rsts_uri(&document.uri) {
+            return;
+        }
         self.publish_analysis(document.uri, &document.text, Some(document.version))
             .await;
     }
@@ -78,6 +88,14 @@ impl LanguageServer for Backend {
             .write()
             .await
             .insert(params.text_document.uri.clone(), change.text.clone());
+        if self.is_env_document(&params.text_document.uri).await {
+            self.reload_env_from_buffer(&params.text_document.uri, &change.text)
+                .await;
+            return;
+        }
+        if !is_rsts_uri(&params.text_document.uri) {
+            return;
+        }
         self.publish_analysis(
             params.text_document.uri,
             &change.text,
@@ -91,6 +109,13 @@ impl LanguageServer for Backend {
             .write()
             .await
             .remove(&params.text_document.uri);
+        // Closing the env document keeps its on-disk diagnostics; reload from
+        // disk instead of clearing them.
+        if self.is_env_document(&params.text_document.uri).await {
+            self.reload_env().await;
+            self.reanalyze_open_documents().await;
+            return;
+        }
         self.client
             .publish_diagnostics(params.text_document.uri, Vec::new(), None)
             .await;
@@ -100,18 +125,20 @@ impl LanguageServer for Backend {
         // A change to the env file or rsts.json can alter the env schema, which
         // every document analysis depends on, so reload it before re-analyzing.
         let env_relevant = params.changes.iter().any(|change| {
-            change
-                .uri
-                .path()
-                .rsplit('/')
-                .next()
-                .is_some_and(|name| name == "rsts.json" || name.ends_with(".env"))
+            change.uri.path().rsplit('/').next().is_some_and(|name| {
+                name == "rsts.json" || name == ".env" || name.starts_with(".env.")
+            })
         });
         if env_relevant {
             self.reload_env().await;
         }
         let documents = self.documents.read().await.clone();
         for (uri, source) in documents {
+            // The env document is refreshed by `reload_env`; analyzing it as
+            // rsts source would produce garbage diagnostics.
+            if self.is_env_document(&uri).await {
+                continue;
+            }
             self.publish_analysis(uri, &source, None).await;
         }
     }
@@ -122,6 +149,21 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let offset = position_to_byte_offset(&source, text_document.position);
+        // In a `.env` document, only decorator hovers apply.
+        if self.is_env_document(&text_document.text_document.uri).await {
+            return Ok(
+                validator_hover_at(&source, offset).map(|(range, markdown)| Hover {
+                    contents: HoverContents::Markup(MarkupContent {
+                        kind: MarkupKind::Markdown,
+                        value: markdown,
+                    }),
+                    range: Some(byte_range_to_lsp(&source, range)),
+                }),
+            );
+        }
+        if !is_rsts_uri(&text_document.text_document.uri) {
+            return Ok(None);
+        }
         let analysis = self
             .analyze_document(&text_document.text_document.uri, &source)
             .await;
@@ -229,6 +271,9 @@ impl LanguageServer for Backend {
     ) -> Result<Option<GotoDefinitionResponse>> {
         let text_document = params.text_document_position_params;
         let uri = text_document.text_document.uri;
+        if !is_rsts_uri(&uri) {
+            return Ok(None);
+        }
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
         };
@@ -253,6 +298,15 @@ impl LanguageServer for Backend {
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
         };
+        // A `.env` document only offers `@` decorator completions; it is not
+        // rsts source, so skip the rsts analysis path entirely.
+        if self.is_env_document(&uri).await {
+            let offset = position_to_byte_offset(&source, params.text_document_position.position);
+            return Ok(env_completion_items(&source, offset).map(CompletionResponse::Array));
+        }
+        if !is_rsts_uri(&uri) {
+            return Ok(None);
+        }
         let analysis = analyze(&source);
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
         if let Some(items) = validator_completion_items(&source, offset) {
@@ -369,6 +423,9 @@ impl LanguageServer for Backend {
 
     async fn inlay_hint(&self, params: InlayHintParams) -> Result<Option<Vec<InlayHint>>> {
         let uri = params.text_document.uri;
+        if !is_rsts_uri(&uri) {
+            return Ok(None);
+        }
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
         };
@@ -413,6 +470,9 @@ impl LanguageServer for Backend {
 
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
         let uri = params.text_document.uri;
+        if !is_rsts_uri(&uri) {
+            return Ok(None);
+        }
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
         };
@@ -474,6 +534,9 @@ impl LanguageServer for Backend {
         params: SemanticTokensParams,
     ) -> Result<Option<SemanticTokensResult>> {
         let uri = params.text_document.uri;
+        if !is_rsts_uri(&uri) {
+            return Ok(None);
+        }
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
         };

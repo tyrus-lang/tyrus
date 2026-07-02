@@ -280,6 +280,27 @@ pub(super) fn validator_completion_items(
     )
 }
 
+/// Completion items for a `@` prefix inside a `.env` file: the env-only `@type`
+/// plus every Validator Decoration.
+pub(super) fn env_completion_items(source: &str, offset: usize) -> Option<Vec<CompletionItem>> {
+    validator_completion_prefix(source, offset)?;
+    let mut items = vec![CompletionItem {
+        label: "type".to_string(),
+        kind: Some(CompletionItemKind::FUNCTION),
+        detail: Some("@type(T, message?)".to_string()),
+        documentation: Some(Documentation::MarkupContent(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: "Declares the static type of the environment variable. Required for every variable.\n\nAccepts `string`, `boolean`, `i32`, `i64`, `u32`, `u64`, `f32`, `f64`.".to_string(),
+        })),
+        insert_text: Some("type(${1:string})".to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some("0_validator_@type".to_string()),
+        ..CompletionItem::default()
+    }];
+    items.extend(validator_infos().into_iter().map(validator_completion_item));
+    Some(items)
+}
+
 fn validator_completion_prefix(source: &str, offset: usize) -> Option<&str> {
     let prefix = source.get(..offset)?;
     let at = prefix.rfind('@')?;

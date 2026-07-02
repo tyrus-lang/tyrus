@@ -44,13 +44,30 @@ struct Backend {
     workspace_root: Arc<RwLock<Option<PathBuf>>>,
     /// The env schema loaded from `security.envFile` in rsts.json, shared with
     /// every document analysis so `process.env` typing matches the compiler.
+    /// `None` when no schema is available (unconfigured or the file is missing).
     env_state: Arc<RwLock<Option<EnvState>>>,
+    /// The configured env file, tracked regardless of whether it currently
+    /// exists or parses, so the editor recognizes it as an env document.
+    env_config: Arc<RwLock<Option<EnvConfig>>>,
 }
 
 struct EnvState {
     schema: rsts_core::env::EnvSchema,
     /// URI of the `.env` file, target of the schema's own diagnostics.
     env_uri: Url,
+}
+
+#[derive(Clone)]
+struct EnvConfig {
+    /// The `security.envFile` value from rsts.json (e.g. `.env`).
+    env_file: String,
+    /// The resolved URI of the configured env file.
+    uri: Url,
+}
+
+/// Whether a URI points at an rsts source file (by extension).
+fn is_rsts_uri(uri: &Url) -> bool {
+    uri.path().ends_with(".rsts")
 }
 
 /// Starts the Language Server over standard input and output.

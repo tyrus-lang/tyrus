@@ -1118,3 +1118,23 @@ fn env_file_missing_diagnostic_anchors_on_the_env_file_value() {
     );
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn env_completion_offers_type_and_validators() {
+    // At an `@` prefix on a decorator line, `.env` completion offers the
+    // env-only `@type` plus the standard validators.
+    let source = "@t\nPORT=3000\n";
+    let offset = source.find("@t").unwrap() + "@t".len();
+    let items = crate::completion::env_completion_items(source, offset)
+        .expect("expected env completions at an `@` prefix");
+    assert!(items.iter().any(|item| item.label == "type"));
+    assert!(items.iter().any(|item| item.label == "min"));
+    assert!(items.iter().any(|item| item.label == "email"));
+    let type_item = items.iter().find(|item| item.label == "type").unwrap();
+    assert_eq!(type_item.insert_text.as_deref(), Some("type(${1:string})"));
+}
+
+#[test]
+fn env_completion_absent_without_an_at_prefix() {
+    assert!(crate::completion::env_completion_items("PORT=3000\n", 4).is_none());
+}

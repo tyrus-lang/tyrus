@@ -26,6 +26,7 @@ impl Backend {
             documents: Arc::new(RwLock::new(HashMap::new())),
             workspace_root: Arc::new(RwLock::new(None)),
             env_state: Arc::new(RwLock::new(None)),
+            env_config: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -35,6 +36,68 @@ impl Backend {
             .await
             .as_ref()
             .map(|state| state.schema.clone())
+    }
+
+    /// Whether `uri` is the env file configured in rsts.json.
+    pub(super) async fn is_env_document(&self, uri: &Url) -> bool {
+        self.env_config
+            .read()
+            .await
+            .as_ref()
+            .is_some_and(|config| &config.uri == uri)
+    }
+
+    /// Handle an edit to the configured env document: re-parse the live buffer,
+    /// publish the env file's own diagnostics, refresh the shared schema so open
+    /// `.rsts` documents re-type `process.env`, and keep the `.env.example`
+    /// mirror in sync. Falls back to disk-based reload when the buffer is gone.
+    pub(super) async fn reload_env_from_buffer(&self, uri: &Url, source: &str) {
+        let Some(config) = self.env_config.read().await.clone() else {
+            return;
+        };
+        let (vars, mut diagnostics) = rsts_core::env::parse_env_source(source);
+        diagnostics.extend(rsts_core::env::check_env_schema(&vars));
+        let Ok(file_path) = uri.to_file_path() else {
+            return;
+        };
+        let schema = rsts_core::env::EnvSchema {
+            env_file: config.env_file.clone(),
+            file_path,
+            source: source.to_string(),
+            vars,
+        };
+        if let Err(error) = rsts_core::env::sync_env_example(&schema) {
+            self.client
+                .log_message(
+                    MessageType::WARNING,
+                    format!("could not write the .env.example mirror: {error}"),
+                )
+                .await;
+        }
+        let lsp_diagnostics = diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic_to_lsp(uri, source, diagnostic))
+            .collect::<Vec<_>>();
+        *self.env_state.write().await = Some(EnvState {
+            schema,
+            env_uri: uri.clone(),
+        });
+        self.client
+            .publish_diagnostics(uri.clone(), lsp_diagnostics, None)
+            .await;
+        self.reanalyze_open_documents().await;
+    }
+
+    /// Re-publish analysis for every open `.rsts` document (used after the env
+    /// schema changes).
+    pub(super) async fn reanalyze_open_documents(&self) {
+        let documents = self.documents.read().await.clone();
+        for (uri, source) in documents {
+            if self.is_env_document(&uri).await {
+                continue;
+            }
+            self.publish_analysis(uri, &source, None).await;
+        }
     }
 
     /// (Re)load the env schema from `security.envFile` in the workspace's
@@ -51,6 +114,7 @@ impl Backend {
         let root = self.workspace_root.read().await.clone();
 
         let mut next: Option<EnvState> = None;
+        let mut env_config: Option<EnvConfig> = None;
         let mut env_diagnostics: Vec<Diagnostic> = Vec::new();
         let mut config_diagnostics: Vec<Diagnostic> = Vec::new();
         let config_uri = root
@@ -58,6 +122,20 @@ impl Backend {
             .and_then(|root| Url::from_file_path(root.join("rsts.json")).ok());
         if let Some(root) = root {
             if let Ok(config) = rsts_core::project::load_project(&root) {
+                // Track the configured env file even when it is missing, so the
+                // editor still treats it as an env document.
+                if let Some(env_file) = config
+                    .security
+                    .as_ref()
+                    .and_then(|security| security.env_file.as_deref())
+                {
+                    if let Ok(uri) = Url::from_file_path(root.join(env_file)) {
+                        env_config = Some(EnvConfig {
+                            env_file: env_file.to_string(),
+                            uri,
+                        });
+                    }
+                }
                 match rsts_core::env::load_env_schema(&root, &config) {
                     Ok(Some((schema, diagnostics))) => {
                         if let Err(error) = rsts_core::env::sync_env_example(&schema) {
@@ -90,6 +168,7 @@ impl Backend {
 
         let next_uri = next.as_ref().map(|state| state.env_uri.clone());
         *self.env_state.write().await = next;
+        *self.env_config.write().await = env_config;
         if let Some(previous) = previous_uri.filter(|previous| Some(previous) != next_uri.as_ref())
         {
             self.client

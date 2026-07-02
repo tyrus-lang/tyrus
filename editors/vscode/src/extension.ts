@@ -22,12 +22,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     },
   };
   const clientOptions: LanguageClientOptions = {
-    documentSelector: [{ scheme: "file", language: "rsts" }],
+    documentSelector: [
+      { scheme: "file", language: "rsts" },
+      // Env files are not an rsts language, but the server provides typed
+      // diagnostics and `@` decorator completion for them.
+      { scheme: "file", pattern: "**/.env" },
+      { scheme: "file", pattern: "**/.env.*" },
+    ],
     synchronize: {
-      // Watch rsts sources plus the env file and project config, so the server
+      // Watch rsts sources plus env files and project config, so the server
       // reloads the env schema and re-analyzes when any of them changes.
       fileEvents: vscode.workspace.createFileSystemWatcher(
-        "**/{*.rsts,.env,rsts.json}",
+        "**/{*.rsts,.env,.env.*,rsts.json}",
       ),
     },
     outputChannelName: "rsts Language Server",
