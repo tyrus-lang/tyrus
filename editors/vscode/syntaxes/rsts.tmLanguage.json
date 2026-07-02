@@ -207,7 +207,7 @@
     },
     "builtins": {
       "patterns": [
-        { "name": "variable.other.object.rsts", "match": "\\bconsole\\b" },
+        { "name": "variable.other.object.rsts", "match": "\\b(?:console|styleText)\\b" },
         { "name": "entity.name.function.rsts", "match": "(?<=\\.)\\b(?:log|error|warn)\\b" }
       ]
     },

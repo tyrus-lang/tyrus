@@ -221,7 +221,69 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(ok_block);
     }
 
+    /// Recognizes a `styleText` use and lowers it to `rsts_style(open, text,
+    /// close)`, resolving the ANSI open sequence at compile time. Returns `None`
+    /// when `expr` is not a `styleText` expression.
+    fn emit_style_text(&mut self, expr: &Expr) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let form = {
+            let is_style_text = |name: &str| name == "styleText" && self.load_var(name).is_none();
+            rsts_core::style_text::as_style_text(expr, &is_style_text)
+        }?;
+        match form {
+            rsts_core::style_text::StyleTextForm::Styled { styles, text } => {
+                Some(self.emit_style_text_call(&styles, text))
+            }
+            _ => Some(Err(
+                "internal: malformed styleText reached codegen".to_string()
+            )),
+        }
+    }
+
+    fn emit_style_text_call(
+        &mut self,
+        styles: &[String],
+        text: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let open = rsts_core::style_text::ansi_open(styles)
+            .map_err(|name| format!("internal: unknown text style `{name}`"))?;
+        let text_value = self.emit_expr(text)?;
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let open_ptr = self
+            .builder
+            .build_global_string_ptr(&open, "style.open")
+            .unwrap();
+        let close_ptr = self
+            .builder
+            .build_global_string_ptr(rsts_core::style_text::ANSI_RESET, "style.close")
+            .unwrap();
+        let style_fn = self.declare_libc_fn(
+            "rsts_style",
+            &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        Ok(self
+            .builder
+            .build_call(
+                style_fn,
+                &[
+                    open_ptr.as_pointer_value().into(),
+                    text_value.into(),
+                    close_ptr.as_pointer_value().into(),
+                ],
+                "styled",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap())
+    }
+
     pub(super) fn emit_expr(&mut self, expr: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
+        // `styleText(...)` in any of its syntaxes lowers to `rsts_style(open,
+        // text, close)` with the ANSI sequences resolved at compile time.
+        if let Some(styled) = self.emit_style_text(expr) {
+            return styled;
+        }
         match expr {
             Expr::IntLit(n) => Ok(self.context.i32_type().const_int(*n as u64, true).into()),
             Expr::UIntLit(n) => Ok(self.const_u128_value(*n).into()),
@@ -2374,6 +2436,14 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn expr_type_hint(&self, expr: &Expr) -> Option<Type> {
+        // Every `styleText` syntax produces a `string`.
+        let is_style_text = |name: &str| name == "styleText" && self.load_var(name).is_none();
+        if matches!(
+            rsts_core::style_text::as_style_text(expr, &is_style_text),
+            Some(rsts_core::style_text::StyleTextForm::Styled { .. })
+        ) {
+            return Some(Type::Str);
+        }
         match expr {
             Expr::ObjectLit(_) => None,
             Expr::ObjectUpdate { base, .. } => self.expr_type_hint(base),

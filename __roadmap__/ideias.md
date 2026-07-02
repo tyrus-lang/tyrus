@@ -494,3 +494,4 @@ $ rsts deploy --hot-swap ./dist/meu-app.bin
 -> [rsts] Roteando novas requisições HTTP para a nova versão.
 -> [rsts] Drenando conexões antigas ativas (3 restantes)...
 -> [rsts] Hot-Swap concluído com sucesso! Zero pacotes perdidos. No downtime.
+\

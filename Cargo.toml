@@ -27,6 +27,7 @@ license = "MIT"
 repository = "https://github.com/titenq/rsts"
 
 [workspace.dependencies]
+anstyle = "1"
 inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm17-0"] }
 logos = "0.14"
 serde = { version = "1", features = ["derive"] }

@@ -8,5 +8,6 @@ pub mod lexer;
 pub mod module_loader;
 pub mod parser;
 pub mod project;
+pub mod style_text;
 pub mod type_checker;
 pub mod validators;

@@ -28,6 +28,11 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             ],
             ret: Box::new(Type::Void),
         }),
+        // `styleText` is polymorphic (three syntaxes), so it carries the marker
+        // type the analyzer recognizes rather than a plain function signature.
+        ("rsts:utils", "styleText") => Some(Type::Named(
+            rsts_core::style_text::STYLE_TEXT_MARKER.to_string(),
+        )),
         _ => None,
     }
 }
@@ -42,6 +47,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("rsts:http", "serve") => {
             Some("(port: i32, handler: (request: &HttpRequest) => HttpResponse) => void")
         }
+        ("rsts:utils", "styleText") => {
+            Some("styleText(format, text) | styleText.<style>...(text) — ANSI text styling")
+        }
         _ => None,
     }
 }
@@ -52,6 +60,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("rsts:fs", "writeFileSync") => &["path", "data", "encoding"][..],
         ("rsts:http", "createRouter") => &[][..],
         ("rsts:http", "serve") => &["port", "handler"][..],
+        ("rsts:utils", "styleText") => &[][..],
         _ => return None,
     };
     Some(
@@ -200,6 +209,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("rsts:fs", "writeFileSync"),
         ("rsts:http", "createRouter"),
         ("rsts:http", "serve"),
+        ("rsts:utils", "styleText"),
     ]
     .into_iter()
     .map(|(module, name)| IndexedExport {

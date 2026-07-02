@@ -74,10 +74,26 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
     ])
 }
 
+fn utils_builtins() -> HashMap<String, ExportInfo> {
+    HashMap::from([(
+        "styleText".to_string(),
+        ExportInfo {
+            // `styleText` is polymorphic (three syntaxes) and resolved by shape
+            // in the type checker and codegen, so it carries a marker type and
+            // has no ordinary function signature.
+            target: "styleText".to_string(),
+            ty: Type::Named(crate::style_text::STYLE_TEXT_MARKER.to_string()),
+            interface_fields: None,
+            type_alias_ty: None,
+        },
+    )])
+}
+
 fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
     match source {
         "rsts:fs" => Some(fs_builtins()),
         "rsts:http" => Some(http_builtins()),
+        "rsts:utils" => Some(utils_builtins()),
         _ => None,
     }
 }

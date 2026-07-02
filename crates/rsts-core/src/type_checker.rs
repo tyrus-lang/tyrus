@@ -1747,6 +1747,11 @@ impl TypeChecker {
     }
 
     fn check_expr_inner(&mut self, expr: &Expr) -> ValueType {
+        // `styleText(...)` and `styleText.a.b(...)` are recognized by shape and
+        // always produce a `string`; intercept before the generic call paths.
+        if let Some(styled) = self.check_style_text(expr) {
+            return styled;
+        }
         match expr {
             Expr::StrLit(_) | Expr::TemplateLit(_) => {
                 if let Expr::TemplateLit(parts) = expr {
@@ -3588,6 +3593,84 @@ impl TypeChecker {
             .iter()
             .rev()
             .any(|scope| scope.contains_key(name))
+    }
+
+    /// Whether `name` resolves to the imported (non-shadowed) `styleText`.
+    fn is_style_text_ident(&self, name: &str) -> bool {
+        name == "styleText"
+            && matches!(
+                self.lookup(name).map(|symbol| &symbol.ty),
+                Some(ValueType::Known(Type::Named(marker)))
+                    if marker == crate::style_text::STYLE_TEXT_MARKER
+            )
+    }
+
+    /// Type-checks a `styleText` use (any of the three syntaxes), producing
+    /// `string`. Returns `None` when `expr` is not a `styleText` expression.
+    fn check_style_text(&mut self, expr: &Expr) -> Option<ValueType> {
+        let form = {
+            let is_style_text = |name: &str| self.is_style_text_ident(name);
+            crate::style_text::as_style_text(expr, &is_style_text)
+        };
+        let Some(form) = form else {
+            // A bare `styleText` or an unfinished chain must be called.
+            let incomplete = {
+                let is_style_text = |name: &str| self.is_style_text_ident(name);
+                crate::style_text::is_incomplete_style_text(expr, &is_style_text)
+            };
+            if incomplete {
+                self.error(
+                    "styletext-incomplete",
+                    "`styleText` must be called with the text to style".to_string(),
+                    None,
+                );
+                return Some(ValueType::Error);
+            }
+            return None;
+        };
+        match form {
+            crate::style_text::StyleTextForm::Styled { styles, text } => {
+                for style in &styles {
+                    if !crate::style_text::is_known_style(style) {
+                        self.error(
+                            "styletext-unknown-style",
+                            format!("unknown text style `{style}`"),
+                            Some(style),
+                        );
+                    }
+                }
+                let text_ty = self.check_expr(text);
+                if !matches!(transparent_value_type(&text_ty), Some(Type::Str))
+                    && !matches!(text_ty, ValueType::Error | ValueType::Unknown)
+                {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "`styleText` text must be a `string`, found `{}`",
+                            text_ty.display()
+                        ),
+                        expression_subject(text),
+                    );
+                }
+                Some(ValueType::Known(Type::Str))
+            }
+            crate::style_text::StyleTextForm::Arity => {
+                self.error(
+                    "styletext-arity",
+                    "`styleText` takes a format and the text to style".to_string(),
+                    None,
+                );
+                Some(ValueType::Error)
+            }
+            crate::style_text::StyleTextForm::NonLiteralStyle => {
+                self.error(
+                    "styletext-non-literal-style",
+                    "`styleText` styles must be string literals".to_string(),
+                    None,
+                );
+                Some(ValueType::Error)
+            }
+        }
     }
 
     /// Whether an expression is the `process.env` namespace access (and

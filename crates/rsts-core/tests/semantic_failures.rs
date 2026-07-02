@@ -375,3 +375,52 @@ fn flags_pipeline_argument_type_mismatch() {
         error_codes("const f = (s: string): void => {};\nconst main = (): void => { 5 |> f; };");
     assert!(codes.contains(&"E0308"), "expected E0308, got {codes:?}");
 }
+
+fn style_text_error_codes(body: &str) -> Vec<&'static str> {
+    let source = format!("import {{ styleText }} from \"rsts:utils\";\n{body}");
+    let tokens = rsts_core::lexer::lex(&source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut imports = std::collections::HashMap::new();
+    imports.insert(
+        "styleText".to_string(),
+        rsts_core::ast::Type::Named("__StyleText".to_string()),
+    );
+    TypeChecker::new()
+        .check_program_with_imports(&program, &imports)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .map(|diagnostic| diagnostic.code)
+        .collect()
+}
+
+#[test]
+fn flags_unknown_style() {
+    assert_eq!(
+        style_text_error_codes("const a: string = styleText(\"nope\", \"hi\");\nconsole.log(a);"),
+        ["styletext-unknown-style"]
+    );
+}
+
+#[test]
+fn flags_non_literal_style() {
+    let codes = style_text_error_codes(
+        "const fmt: string = \"green\";\nconst a: string = styleText(fmt, \"hi\");\nconsole.log(a);",
+    );
+    assert!(
+        codes.contains(&"styletext-non-literal-style"),
+        "got {codes:?}"
+    );
+}
+
+#[test]
+fn flags_incomplete_style_text() {
+    let codes = style_text_error_codes("const a = styleText.green;\nconsole.log(a);");
+    assert!(codes.contains(&"styletext-incomplete"), "got {codes:?}");
+}
+
+#[test]
+fn flags_non_string_style_text_target() {
+    let codes =
+        style_text_error_codes("const a: string = styleText(\"green\", 42);\nconsole.log(a);");
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}

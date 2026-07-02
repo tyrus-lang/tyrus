@@ -2096,3 +2096,24 @@ fn pipeline_desugars_to_nested_calls() {
     assert_eq!(ir.matches("call i64 @double").count(), 2);
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn style_text_lowers_to_rsts_style_with_compile_time_ansi() {
+    let source = r#"
+        import { styleText } from "rsts:utils";
+        const main = (): void => {
+            console.log(styleText(["bold", "red"], "hi"));
+            console.log(styleText.green("ok"));
+        };
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-styletext-{}", std::process::id()));
+    compile(&program, "styletext", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // Two styleText uses -> two rsts_style calls.
+    assert_eq!(ir.matches("call ptr @rsts_style").count(), 2);
+    // The ANSI open sequences are baked in as constants (bold+red = 1m;31m).
+    assert!(ir.contains("1B") || ir.contains("\\1B") || ir.contains("[1m"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}

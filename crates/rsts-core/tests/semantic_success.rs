@@ -905,3 +905,49 @@ fn accepts_pipeline_to_console_log() {
         "#,
     );
 }
+
+fn assert_well_typed_with_style_text(body: &str) {
+    let source = format!("import {{ styleText }} from \"rsts:utils\";\n{body}");
+    let tokens = rsts_core::lexer::lex(&source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut imports = std::collections::HashMap::new();
+    imports.insert(
+        "styleText".to_string(),
+        rsts_core::ast::Type::Named("__StyleText".to_string()),
+    );
+    let errors = TypeChecker::new()
+        .check_program_with_imports(&program, &imports)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
+fn accepts_style_text_three_syntaxes() {
+    assert_well_typed_with_style_text(
+        r#"
+            const a: string = styleText("green", "hi");
+            const b: string = styleText(["bold", "red"], "hi");
+            const c: string = styleText.cyan.underline("hi");
+            const d: string = "hi" |> styleText.yellow.bold;
+            const e: string = "hi" |> styleText(["magenta", "italic"]);
+            console.log(a);
+            console.log(b);
+            console.log(c);
+            console.log(d);
+            console.log(e);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_style_text_with_dynamic_text() {
+    assert_well_typed_with_style_text(
+        r#"
+            const name: string = "world";
+            const greeting: string = styleText("blue", "hello " + name);
+            console.log(greeting);
+        "#,
+    );
+}

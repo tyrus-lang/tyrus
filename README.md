@@ -1013,6 +1013,31 @@ console.log(message);
 
 `writeFileSync` also accepts `"utf8"` or `"utf-8"` as an optional third argument. File errors terminate the program with a non-zero exit status.
 
+### Text styling (`styleText`)
+
+The native `rsts:utils` module exports `styleText`, which wraps text in ANSI escape sequences. It is polymorphic and accepts three syntaxes, all resolved by the compiler to the same result:
+
+```typescript
+import { styleText } from "rsts:utils";
+
+// Node.js syntax: one style as a string, or several in an array (styles first, text last).
+console.log(styleText("green", "✔ Success"));
+console.log(styleText(["bold", "red", "bgBlack"], " ✖ Error "));
+
+// Chalk syntax: chained style properties.
+console.log(styleText.cyan.underline("Connected"));
+
+// Pipeline syntax: the left value becomes the styled text.
+const banner: string = "Ready" |> styleText.yellow.bold;
+"Migrating..." |> styleText(["cyan", "italic"]) |> console.log;
+```
+
+All three produce a `string`, so the result composes with `+`, `console.log`, and any string API. The text may be dynamic (`styleText("blue", "Hello " + name)`), but the **styles must be string literals** — a style from a runtime variable is a `styletext-non-literal-style` error, and an unknown style name is `styletext-unknown-style`.
+
+The ANSI codes are computed at compile time (via `anstyle`); at runtime a small helper applies them only when color is enabled, honoring `NO_COLOR`, `FORCE_COLOR`, and whether stdout is a terminal — so piping to a file or `NO_COLOR=1` produces plain text with no escape codes.
+
+Supported styles mirror Node's `util.inspect.colors`: modifiers (`reset`, `bold`, `dim`, `italic`, `underline`, `doubleunderline`, `blink`, `inverse`, `hidden`, `strikethrough`), foreground colors (`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray`, and the `*Bright` variants), and their `bg*` background counterparts. The pipeline form with a bare string format (`x |> styleText("green")`) is not supported — use an array (`|> styleText(["green"])`) or the chained form (`|> styleText.green`). Nesting resets with `\x1b[0m` (a follow-up may add per-attribute close codes for full nesting parity).
+
 ### HTTP server
 
 The native `rsts:http` module provides a method-aware router backed by the Rust HTTP ecosystem. rsts programs use a TypeScript-style API while the native runtime delegates routing and concurrent HTTP connection handling to Axum, Hyper, and Tokio:

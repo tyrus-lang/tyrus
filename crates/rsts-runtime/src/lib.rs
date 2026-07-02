@@ -18,6 +18,7 @@ mod env;
 mod http;
 mod panic;
 mod strings;
+mod style;
 mod types;
 mod validation;
 
@@ -27,6 +28,7 @@ pub use env::*;
 pub use http::*;
 pub use panic::*;
 pub use strings::*;
+pub use style::*;
 pub use types::*;
 pub use validation::*;
 
