@@ -2048,6 +2048,19 @@ impl TypeChecker {
                 }
             }
             Expr::IndexAccess { object, index } => {
+                // `process.env["X"]` is not supported; guide to member access.
+                if self.is_process_env(object) {
+                    let suggestion = match index.as_ref() {
+                        Expr::StrLit(name) => format!("process.env.{name}"),
+                        _ => "process.env.<NAME>".to_string(),
+                    };
+                    self.error(
+                        "env-index-access",
+                        format!("`process.env` cannot be indexed; use `{suggestion}`"),
+                        None,
+                    );
+                    return ValueType::Error;
+                }
                 let object_ty = self.check_expr(object);
                 let index_ty = self.check_expr(index);
                 if !matches!(index_ty, ValueType::IntegerLiteral)

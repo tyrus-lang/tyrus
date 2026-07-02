@@ -180,6 +180,138 @@ fn cnpj_digit_value(character: char) -> Option<u8> {
     character.to_digit(10).map(|value| value as u8)
 }
 
+// ── .env value processing (shared by semantic analysis and the runtime) ──────
+
+/// The result of resolving a `${VAR}` reference chain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EnvRefError {
+    /// A referenced variable is not declared in the file.
+    Undefined(String),
+    /// A reference cycle was detected (names one variable involved).
+    Cyclic(String),
+}
+
+/// Strips matching surrounding quotes from a raw `.env` value and returns the
+/// logical value together with whether `${VAR}` interpolation applies to it.
+///
+/// - `"value"` → escapes (`\n`, `\t`, `\r`, `\\`, `\"`) are processed;
+///   interpolation applies.
+/// - `'value'` → kept literally; interpolation does not apply.
+/// - unquoted → kept as-is; interpolation applies.
+pub fn env_unquote(raw: &str) -> (String, bool) {
+    let bytes = raw.as_bytes();
+    if bytes.len() >= 2 {
+        let (first, last) = (bytes[0], bytes[bytes.len() - 1]);
+        if first == b'"' && last == b'"' {
+            return (env_unescape(&raw[1..raw.len() - 1]), true);
+        }
+        if first == b'\'' && last == b'\'' {
+            return (raw[1..raw.len() - 1].to_string(), false);
+        }
+    }
+    (raw.to_string(), true)
+}
+
+fn env_unescape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(character) = chars.next() {
+        if character != '\\' {
+            out.push(character);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some('\\') => out.push('\\'),
+            Some('"') => out.push('"'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// Resolves `${VAR}` references across all entries. Each entry is
+/// `(name, unquoted_value, interpolatable)` in file order. Returns, in the same
+/// order, the fully expanded value for each entry or the reference error that
+/// prevented it. References always resolve against the file's own values.
+pub fn env_resolve(entries: &[(String, String, bool)]) -> Vec<Result<String, EnvRefError>> {
+    let index: std::collections::HashMap<&str, usize> = entries
+        .iter()
+        .enumerate()
+        .map(|(position, (name, _, _))| (name.as_str(), position))
+        .collect();
+    let mut cache: Vec<Option<Result<String, EnvRefError>>> = vec![None; entries.len()];
+    (0..entries.len())
+        .map(|position| env_resolve_one(position, entries, &index, &mut cache, &mut Vec::new()))
+        .collect()
+}
+
+fn env_resolve_one(
+    position: usize,
+    entries: &[(String, String, bool)],
+    index: &std::collections::HashMap<&str, usize>,
+    cache: &mut Vec<Option<Result<String, EnvRefError>>>,
+    stack: &mut Vec<usize>,
+) -> Result<String, EnvRefError> {
+    if let Some(cached) = &cache[position] {
+        return cached.clone();
+    }
+    if stack.contains(&position) {
+        return Err(EnvRefError::Cyclic(entries[position].0.clone()));
+    }
+    let (_, value, interpolatable) = &entries[position];
+    if !*interpolatable || !value.contains("${") {
+        let resolved = Ok(value.clone());
+        cache[position] = Some(resolved.clone());
+        return resolved;
+    }
+    stack.push(position);
+    let mut out = String::new();
+    let mut error = None;
+    let bytes = value.as_bytes();
+    let mut cursor = 0;
+    while cursor < value.len() {
+        if bytes[cursor] == b'$' && bytes.get(cursor + 1) == Some(&b'{') {
+            if let Some(relative) = value[cursor + 2..].find('}') {
+                let name = value[cursor + 2..cursor + 2 + relative].to_string();
+                match index.get(name.as_str()) {
+                    Some(&referenced) => {
+                        match env_resolve_one(referenced, entries, index, cache, stack) {
+                            Ok(resolved) => out.push_str(&resolved),
+                            Err(reference_error) => {
+                                error = Some(reference_error);
+                                break;
+                            }
+                        }
+                    }
+                    None => {
+                        error = Some(EnvRefError::Undefined(name));
+                        break;
+                    }
+                }
+                cursor += 2 + relative + 1;
+                continue;
+            }
+        }
+        let character = value[cursor..].chars().next().unwrap();
+        out.push(character);
+        cursor += character.len_utf8();
+    }
+    stack.pop();
+    let resolved = match error {
+        Some(reference_error) => Err(reference_error),
+        None => Ok(out),
+    };
+    cache[position] = Some(resolved.clone());
+    resolved
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +350,69 @@ mod tests {
         assert!(is_cnpj("ABCDEF12345680"));
         assert!(!is_cnpj("AB.CDE.F12/3456-81"));
         assert!(!is_cnpj("AB.CDE.F12/3456-AA"));
+    }
+
+    #[test]
+    fn env_unquote_strips_matching_quotes() {
+        assert_eq!(env_unquote("plain"), ("plain".to_string(), true));
+        assert_eq!(
+            env_unquote("\"hello world\""),
+            ("hello world".to_string(), true)
+        );
+        assert_eq!(
+            env_unquote("'literal ${A}'"),
+            ("literal ${A}".to_string(), false)
+        );
+        // Double quotes process escapes.
+        assert_eq!(env_unquote("\"a\\nb\""), ("a\nb".to_string(), true));
+        // A lone quote is not a wrapper.
+        assert_eq!(
+            env_unquote("\"unterminated"),
+            ("\"unterminated".to_string(), true)
+        );
+    }
+
+    #[test]
+    fn env_resolve_expands_references_and_chains() {
+        let entries = vec![
+            ("HOST".to_string(), "localhost".to_string(), true),
+            ("PORT".to_string(), "3000".to_string(), true),
+            (
+                "URL".to_string(),
+                "http://${HOST}:${PORT}".to_string(),
+                true,
+            ),
+            ("ALIAS".to_string(), "${URL}/api".to_string(), true),
+        ];
+        let resolved = env_resolve(&entries);
+        assert_eq!(resolved[2], Ok("http://localhost:3000".to_string()));
+        assert_eq!(resolved[3], Ok("http://localhost:3000/api".to_string()));
+    }
+
+    #[test]
+    fn env_resolve_reports_undefined_and_cycles() {
+        let undefined = vec![("A".to_string(), "${MISSING}".to_string(), true)];
+        assert_eq!(
+            env_resolve(&undefined)[0],
+            Err(EnvRefError::Undefined("MISSING".to_string()))
+        );
+
+        let cyclic = vec![
+            ("A".to_string(), "${B}".to_string(), true),
+            ("B".to_string(), "${A}".to_string(), true),
+        ];
+        let resolved = env_resolve(&cyclic);
+        assert!(matches!(resolved[0], Err(EnvRefError::Cyclic(_))));
+        assert!(matches!(resolved[1], Err(EnvRefError::Cyclic(_))));
+    }
+
+    #[test]
+    fn env_resolve_does_not_interpolate_single_quoted() {
+        let entries = vec![
+            ("A".to_string(), "x".to_string(), true),
+            ("B".to_string(), "${A}".to_string(), false),
+        ];
+        // B is single-quoted (not interpolatable): kept literally.
+        assert_eq!(env_resolve(&entries)[1], Ok("${A}".to_string()));
     }
 }

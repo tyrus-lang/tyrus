@@ -350,3 +350,12 @@ fn flags_process_env_type_mismatch() {
     );
     assert_eq!(codes, ["E0308"]);
 }
+
+#[test]
+fn flags_process_env_index_access() {
+    let codes = error_codes_with_env(
+        "@type(string)\nKEY=v\n",
+        "const x = process.env[\"KEY\"];\nconsole.log(x);",
+    );
+    assert_eq!(codes, ["env-index-access"]);
+}

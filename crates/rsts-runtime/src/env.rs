@@ -46,10 +46,13 @@ fn state() -> &'static Mutex<EnvState> {
     ENV.get_or_init(Mutex::default)
 }
 
-/// Parses `.env` file content into raw values: `KEY=VALUE` lines split at the
-/// first `=`; blank lines, `#` comments, and decorator lines are ignored.
+/// Parses `.env` file content into resolved values: `KEY=VALUE` lines split at
+/// the first `=`; blank lines, `#` comments, and decorator lines are ignored.
+/// Surrounding quotes are stripped and `${VAR}` references are expanded against
+/// the file's own values, matching the compiler's analysis.
 fn parse_env_file(content: &str) -> HashMap<String, String> {
-    let mut values = HashMap::new();
+    let mut entries: Vec<(String, String, bool)> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for line in content.lines() {
         let trimmed = line.trim_start();
         if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('@') {
@@ -59,14 +62,18 @@ fn parse_env_file(content: &str) -> HashMap<String, String> {
             continue;
         };
         let key = line[..eq_index].trim();
-        if key.is_empty() {
+        // First declaration wins for duplicate keys.
+        if key.is_empty() || !seen.insert(key.to_string()) {
             continue;
         }
-        values
-            .entry(key.to_string())
-            .or_insert_with(|| line[eq_index + 1..].trim().to_string());
+        let (value, interpolatable) = rsts_validators::env_unquote(line[eq_index + 1..].trim());
+        entries.push((key.to_string(), value, interpolatable));
     }
-    values
+    entries
+        .iter()
+        .zip(rsts_validators::env_resolve(&entries))
+        .map(|((name, raw, _), resolved)| (name.clone(), resolved.unwrap_or_else(|_| raw.clone())))
+        .collect()
 }
 
 /// The real process environment takes precedence over the file values.
@@ -283,6 +290,20 @@ mod tests {
     fn first_declaration_wins_within_the_file() {
         let values = parse_env_file("PORT=3000\nPORT=4000\n");
         assert_eq!(values.get("PORT").map(String::as_str), Some("3000"));
+    }
+
+    #[test]
+    fn strips_quotes_and_expands_interpolation() {
+        let values = parse_env_file(
+            "HOST=\"localhost\"\nPORT=3000\nURL=http://${HOST}:${PORT}/api\nLITERAL='${HOST}'\n",
+        );
+        assert_eq!(values.get("HOST").map(String::as_str), Some("localhost"));
+        assert_eq!(
+            values.get("URL").map(String::as_str),
+            Some("http://localhost:3000/api")
+        );
+        // Single-quoted values are literal.
+        assert_eq!(values.get("LITERAL").map(String::as_str), Some("${HOST}"));
     }
 
     #[test]

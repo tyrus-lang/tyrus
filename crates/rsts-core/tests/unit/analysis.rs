@@ -1084,3 +1084,24 @@ fn destructure_bindings_expose_their_resolved_type() {
         .expect("RSTS_ENV binding");
     assert_eq!(env.ty, "string");
 }
+
+#[test]
+fn env_index_access_anchors_on_process_env() {
+    let schema = env_schema_fixture("@type(string)\nKEY=v\n");
+    let source = "const x = process.env[\"KEY\"];\nconsole.log(x);\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            env_schema: Some(&schema),
+            ..AnalyzeContext::default()
+        },
+    );
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "env-index-access")
+        .expect("expected env-index-access");
+    let start = source.find("process.env").unwrap();
+    assert_eq!(diagnostic.range, start..start + "process.env".len());
+    assert!(diagnostic.message.contains("process.env.KEY"));
+}

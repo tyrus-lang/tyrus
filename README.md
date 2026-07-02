@@ -365,8 +365,16 @@ tooling. Parsing rules:
 - **A value is required.** A bare `KEY` or an empty `KEY=` is an
   `env-missing-value` error — declaring a type without a value has no meaning.
   Keep secrets in the (git-ignored) `.env`; the real environment overrides it.
+- **Quotes are optional and stripped.** `KEY="value"` and `KEY='value'` both
+  yield `value`. Double quotes process escapes (`\n`, `\t`, `\r`, `\\`, `\"`);
+  single quotes are literal.
+- **`${VAR}` interpolation.** A value may reference another variable in the same
+  file: `URL=http://${HOST}:${PORT}/api`. References always resolve against the
+  file's own values. Single-quoted values are not interpolated. Undefined or
+  cyclic references are errors.
 - **Comments and blank lines** (`# ...`) are ignored.
 - **No inline comments.** A `#` after a value is part of the value.
+- **No `export` prefix.** `export KEY=value` is rejected; write `KEY=value`.
 
 Each variable is annotated with Validator Decorations: the `.env`-only
 `@type(T, message?)` plus any of the existing
@@ -433,6 +441,9 @@ console.log(`[${environment}] listening on ${port}`);
 | `env-missing-type` | a variable has no `@type` declaration |
 | `env-missing-value` | a variable has no value (bare `KEY` or empty `KEY=`) |
 | `env-unknown-type` | `@type` names a type that is not supported |
+| `env-undefined-reference` | `${VAR}` references a variable not declared in the file |
+| `env-cyclic-reference` | `${VAR}` references form a cycle |
+| `env-index-access` | `process.env` is indexed (`process.env["X"]`) instead of member access |
 | `env-syntax` | a malformed line, decorator, or duplicate/orphan declaration |
 | `env-duplicate-variable` | the same variable is declared twice |
 | `env-value-invalid` | the value in the `.env` file violates `@type` or a validator |

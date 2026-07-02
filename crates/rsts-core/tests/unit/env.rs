@@ -301,3 +301,64 @@ fn bare_key_is_preserved_in_the_env_example() {
     let expected = "@type(string)\nGOOGLE_SECRET_KEY\n\n@type(u32)\nPORT=\n";
     assert_eq!(render_env_example(source), expected);
 }
+
+#[test]
+fn strips_surrounding_quotes_from_values() {
+    let vars = parse_ok("@type(string)\nA=\"hello world\"\n@type(string)\nB='literal'\n");
+    assert_eq!(vars[0].raw_value, "hello world");
+    assert_eq!(vars[1].raw_value, "literal");
+    // The value range still covers the quoted source.
+    let source = "@type(string)\nA=\"hello world\"\n";
+    let (v, _) = parse_env_source(source);
+    assert_eq!(&source[v[0].value_range.clone()], "\"hello world\"");
+}
+
+#[test]
+fn double_quotes_process_escapes_single_quotes_do_not() {
+    let vars = parse_ok("@type(string)\nA=\"a\\nb\"\n@type(string)\nB='a\\nb'\n");
+    assert_eq!(vars[0].raw_value, "a\nb");
+    assert_eq!(vars[1].raw_value, "a\\nb");
+}
+
+#[test]
+fn expands_variable_interpolation() {
+    let vars = parse_ok(
+        "@type(string)\nHOST=localhost\n@type(u32)\nPORT=3000\n@type(string)\nURL=http://${HOST}:${PORT}/api\n",
+    );
+    assert_eq!(vars[2].raw_value, "http://localhost:3000/api");
+    // The interpolated value is validated: it satisfies its type.
+    assert!(check_env_schema(&vars).is_empty());
+}
+
+#[test]
+fn single_quoted_values_are_not_interpolated() {
+    let vars = parse_ok("@type(string)\nA=x\n@type(string)\nB='${A}'\n");
+    assert_eq!(vars[1].raw_value, "${A}");
+}
+
+#[test]
+fn reports_undefined_interpolation_reference() {
+    let source = "@type(string)\nURL=${MISSING}/api\n";
+    let diagnostics = parse_errors(source);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code, "env-undefined-reference");
+    assert_eq!(&source[diagnostics[0].range.clone()], "${MISSING}/api");
+    assert!(diagnostics[0].message.contains("MISSING"));
+}
+
+#[test]
+fn reports_cyclic_interpolation() {
+    let source = "@type(string)\nA=${B}\n@type(string)\nB=${A}\n";
+    let diagnostics = parse_errors(source);
+    assert!(diagnostics.iter().all(|d| d.code == "env-cyclic-reference"));
+    assert_eq!(diagnostics.len(), 2);
+}
+
+#[test]
+fn interpolated_value_is_validated_against_the_type() {
+    // ${A} expands to a non-numeric value, so the u32 type fails.
+    let source = "@type(string)\nA=abc\n@type(u32)\nPORT=${A}\n";
+    let (vars, _) = parse_env_source(source);
+    let diagnostics = check_env_schema(&vars);
+    assert!(diagnostics.iter().any(|d| d.code == "env-value-invalid"));
+}

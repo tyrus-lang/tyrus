@@ -536,7 +536,10 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         }
         if matches!(
             diagnostic.code,
-            "env-undeclared-variable" | "env-not-configured" | "env-invalid-process-use"
+            "env-undeclared-variable"
+                | "env-not-configured"
+                | "env-invalid-process-use"
+                | "env-index-access"
         ) {
             if let Some(precise) = locate_process_env(
                 diagnostic.code,
@@ -1759,8 +1762,9 @@ fn locate_process_env(
                     && is_ident(index + 4, name))
                 .then(|| tokens[index + 4].range.clone())
             }),
-            "env-not-configured" => (is_dot(index + 1) && is_ident(index + 2, "env"))
-                .then(|| token.range.start..tokens[index + 2].range.end),
+            "env-not-configured" | "env-index-access" => (is_dot(index + 1)
+                && is_ident(index + 2, "env"))
+            .then(|| token.range.start..tokens[index + 2].range.end),
             "env-invalid-process-use" => match subject {
                 Some(field) => (is_dot(index + 1) && is_ident(index + 2, field))
                     .then(|| token.range.start..tokens[index + 2].range.end),

@@ -35,6 +35,7 @@ pub const ENV_TYPE_NAMES: &[(&str, Type)] = &[
 pub struct EnvVarDecl {
     pub name: String,
     pub name_range: Range<usize>,
+    /// The logical value: quotes stripped and `${VAR}` references expanded.
     pub raw_value: String,
     pub value_range: Range<usize>,
     pub declared_type: Type,
@@ -44,6 +45,8 @@ pub struct EnvVarDecl {
     pub decorators: Vec<ValidatorDecorator>,
     /// Ranges of `decorators`, index-aligned.
     pub decorator_ranges: Vec<Range<usize>>,
+    /// Whether `${VAR}` interpolation applies (false for single-quoted values).
+    pub interpolatable: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -269,7 +272,43 @@ pub fn parse_env_source(source: &str) -> (Vec<EnvVarDecl>, Vec<AnalysisDiagnosti
         ));
     }
 
+    resolve_interpolation(&mut vars, &mut diagnostics);
     (vars, diagnostics)
+}
+
+/// Expands `${VAR}` references in every variable's value (in place) and reports
+/// undefined or cyclic references.
+fn resolve_interpolation(vars: &mut [EnvVarDecl], diagnostics: &mut Vec<AnalysisDiagnostic>) {
+    let entries: Vec<(String, String, bool)> = vars
+        .iter()
+        .map(|var| (var.name.clone(), var.raw_value.clone(), var.interpolatable))
+        .collect();
+    for (var, resolved) in vars.iter_mut().zip(rsts_validators::env_resolve(&entries)) {
+        match resolved {
+            Ok(value) => var.raw_value = value,
+            Err(rsts_validators::EnvRefError::Undefined(name)) => {
+                diagnostics.push(env_error(
+                    "env-undefined-reference",
+                    var.value_range.clone(),
+                    format!(
+                        "`{}` references undefined environment variable `{name}`",
+                        var.name
+                    ),
+                    Some(format!(
+                        "declare `{name}` in this env file or remove `${{{name}}}`"
+                    )),
+                ));
+            }
+            Err(rsts_validators::EnvRefError::Cyclic(_)) => {
+                diagnostics.push(env_error(
+                    "env-cyclic-reference",
+                    var.value_range.clone(),
+                    format!("`{}` is part of a `${{...}}` reference cycle", var.name),
+                    Some("break the cycle so the value can be resolved".to_string()),
+                ));
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -360,16 +399,20 @@ fn parse_assignment_line(
         Some((ty, range)) => (ty, Some(range)),
         None => (Type::Str, None),
     };
+    // Strip surrounding quotes; `${VAR}` interpolation is resolved once every
+    // variable is known (see `resolve_interpolation`).
+    let (value, interpolatable) = rsts_validators::env_unquote(raw_value);
     vars.push(EnvVarDecl {
         name: key.to_string(),
         name_range,
-        raw_value: raw_value.to_string(),
+        raw_value: value,
         value_range,
         declared_type,
         type_message: taken.type_message,
         type_range,
         decorators: taken.decorators,
         decorator_ranges: taken.decorator_ranges,
+        interpolatable,
     });
 }
 
