@@ -1105,3 +1105,43 @@ fn env_index_access_anchors_on_process_env() {
     assert_eq!(diagnostic.range, start..start + "process.env".len());
     assert!(diagnostic.message.contains("process.env.KEY"));
 }
+
+#[test]
+fn pipeline_call_site_offsets_arguments_by_one() {
+    // `100 |> clamp(50)` fills `clamp`'s first parameter with the piped value,
+    // so the explicit `50` maps to the second parameter.
+    let source = "const clamp = (n: i64, max: i64): i64 => n;\nconst r: i64 = 100 |> clamp(50);\nconsole.log(r);\n";
+    let analysis = analyze(source);
+    let call = analysis
+        .call_sites
+        .iter()
+        .find(|call| call.callee == "clamp")
+        .expect("clamp call site");
+    assert_eq!(call.arg_offset, 1);
+    assert_eq!(call.arguments.len(), 1);
+
+    // A plain call keeps offset 0.
+    let plain = analyze("const f = (a: i64): i64 => a;\nconsole.log(f(1));\n");
+    let call = plain
+        .call_sites
+        .iter()
+        .find(|call| call.callee == "f")
+        .unwrap();
+    assert_eq!(call.arg_offset, 0);
+}
+
+#[test]
+fn every_parameter_declaration_is_a_symbol_for_highlighting() {
+    // The editor colors parameter declarations from these symbols (the grammar
+    // only reaches the first parameter), so every parameter must be present.
+    let source = "const clamp = (n: i64, max: i64): i64 => n + max;\nconsole.log(clamp(1, 2));\n";
+    let analysis = analyze(source);
+    let params: Vec<&str> = analysis
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.kind == SymbolKind::Parameter)
+        .map(|symbol| &source[symbol.declaration.clone()])
+        .collect();
+    assert!(params.contains(&"n"));
+    assert!(params.contains(&"max"));
+}

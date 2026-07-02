@@ -441,7 +441,13 @@ impl LanguageServer for Backend {
             else {
                 continue;
             };
-            for (argument, parameter) in call.arguments.iter().zip(parameters) {
+            // A pipeline receiver's explicit arguments start after the piped
+            // value, so skip the parameters it already fills.
+            for (argument, parameter) in call
+                .arguments
+                .iter()
+                .zip(parameters.into_iter().skip(call.arg_offset))
+            {
                 if !is_valid_inlay_argument_range(&source, argument, visible_start, visible_end) {
                     continue;
                 }
@@ -553,9 +559,19 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let analysis = analyze(&source);
-        let refs = analysis.parameter_refs(&source);
-        let mut sorted = refs;
-        sorted.sort_by_key(|r| r.start);
+        // Highlight parameter uses (in the body) and their declarations (in the
+        // signature) — the grammar only colors the first parameter, so the
+        // declarations are surfaced here for every one.
+        let mut sorted = analysis.parameter_refs(&source);
+        sorted.extend(
+            analysis
+                .symbols
+                .iter()
+                .filter(|symbol| symbol.kind == SymbolKind::Parameter)
+                .map(|symbol| symbol.declaration.clone()),
+        );
+        sorted.sort_by_key(|range| range.start);
+        sorted.dedup();
         let mut tokens = Vec::new();
         let mut prev_line = 0u32;
         let mut prev_char = 0u32;
