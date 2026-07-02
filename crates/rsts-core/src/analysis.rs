@@ -448,6 +448,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let mut call_argument_sites_used: Vec<Range<usize>> = Vec::new();
     let mut validator_sites_used: Vec<Range<usize>> = Vec::new();
     let mut process_env_sites_used: Vec<Range<usize>> = Vec::new();
+    let mut style_text_sites_used: Vec<Range<usize>> = Vec::new();
     for diagnostic in check_result.diagnostics {
         let mut range = diagnostic
             .subject
@@ -539,6 +540,19 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 if let Some(enriched) = enrich_duplicate_declaration(subject, &range, &symbols) {
                     related = enriched.related;
                 }
+            }
+        }
+        if matches!(
+            diagnostic.code,
+            "styletext-arity" | "styletext-non-literal-style" | "styletext-incomplete"
+        ) {
+            if let Some(precise) = locate_style_text(
+                diagnostic.code,
+                diagnostic.subject.as_deref(),
+                &tokens,
+                &mut style_text_sites_used,
+            ) {
+                range = precise;
             }
         }
         if matches!(
@@ -2042,6 +2056,161 @@ fn locate_call_argument(
         }
         used.push(range.clone());
         return Some(range);
+    }
+    None
+}
+
+/// The token-level shape of one `styleText` occurrence, reconstructed from the
+/// source (the AST has no spans). `piped` records a preceding `|>`, which the
+/// desugaring turns into an extra leading argument.
+struct StyleTextShape {
+    range: Range<usize>,
+    is_chain: bool,
+    piped: bool,
+    called: bool,
+    arg_count: usize,
+    first_arg_is_literal: bool,
+}
+
+impl StyleTextShape {
+    /// Semantic argument count after pipeline desugaring injects the piped value.
+    fn semantic_args(&self) -> usize {
+        self.arg_count + usize::from(self.piped)
+    }
+
+    /// Whether this occurrence matches the diagnostic `code` the type checker
+    /// emitted, so the right call is anchored when several are present.
+    fn matches(&self, code: &str) -> bool {
+        match code {
+            // Uninvoked `styleText` / chain that is not piped into either.
+            "styletext-incomplete" => !self.called && !self.piped,
+            // Wrong number of arguments for the recognized form.
+            "styletext-arity" => {
+                let expected = if self.is_chain { 1 } else { 2 };
+                (self.called || self.piped) && self.semantic_args() != expected
+            }
+            // A Node-form call whose format argument is not a string/array literal.
+            "styletext-non-literal-style" => {
+                !self.is_chain && self.semantic_args() == 2 && !self.first_arg_is_literal
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Reconstructs the shape of the `styleText` occurrence whose identifier is at
+/// `index`, or `None` if it is not a use (e.g. the import specifier).
+fn style_text_shape(tokens: &[SpannedToken], index: usize) -> Option<StyleTextShape> {
+    // Only a call or a chain is a use; skip the import specifier and any bare
+    // mention (e.g. inside `{ styleText }`), unless it is a piped bare target.
+    let piped = index
+        .checked_sub(1)
+        .and_then(|prev| tokens.get(prev))
+        .is_some_and(|token| matches!(token.token, Token::PipeOperator));
+    let next = tokens.get(index + 1).map(|token| &token.token);
+    if !piped && !matches!(next, Some(Token::LParen) | Some(Token::Dot)) {
+        return None;
+    }
+    let start = tokens[index].range.start;
+    // Walk past any `.a.b` chain to reach the call's `(` (if present).
+    let mut cursor = index + 1;
+    let mut is_chain = false;
+    while matches!(
+        tokens.get(cursor).map(|token| &token.token),
+        Some(Token::Dot) | Some(Token::Ident(_))
+    ) {
+        if matches!(tokens[cursor].token, Token::Dot) {
+            is_chain = true;
+        }
+        cursor += 1;
+    }
+    let (called, arg_count, first_arg_is_literal, end) =
+        if matches!(tokens.get(cursor).map(|t| &t.token), Some(Token::LParen)) {
+            // `depth` counts every bracket kind so a comma inside an array/object
+            // argument is not mistaken for an argument separator.
+            // The first token of the first argument decides literal-ness.
+            let first_arg_is_literal = matches!(
+                tokens.get(cursor + 1).map(|token| &token.token),
+                Some(Token::StringLit(_)) | Some(Token::LBracket)
+            );
+            let mut depth = 0_i32;
+            let mut close = None;
+            let mut arg_count = 0usize;
+            let mut seen_token = false;
+            for token in tokens.iter().skip(cursor) {
+                match &token.token {
+                    Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+                    Token::RParen if depth == 1 => {
+                        if seen_token {
+                            arg_count += 1;
+                        }
+                        close = Some(token.range.end);
+                        break;
+                    }
+                    Token::RParen | Token::RBracket | Token::RBrace => depth -= 1,
+                    Token::Comma if depth == 1 => {
+                        arg_count += 1;
+                        continue;
+                    }
+                    _ => {}
+                }
+                if depth >= 1 && !matches!(token.token, Token::LParen if depth == 1) {
+                    seen_token = true;
+                }
+            }
+            (
+                true,
+                arg_count,
+                first_arg_is_literal,
+                close.unwrap_or(tokens[cursor].range.end),
+            )
+        } else {
+            // Bare `styleText` or an uncalled `styleText.a.b` chain.
+            let end = tokens
+                .get(cursor.saturating_sub(1))
+                .map(|token| token.range.end)
+                .unwrap_or(tokens[index].range.end);
+            (false, 0, false, end)
+        };
+    Some(StyleTextShape {
+        range: start..end,
+        is_chain,
+        piped,
+        called,
+        arg_count,
+        first_arg_is_literal,
+    })
+}
+
+/// Anchors a `styleText` diagnostic on the whole call/chain expression, from the
+/// `styleText` identifier to the matching close paren of its argument list. The
+/// occurrence is chosen by matching its token-level shape to the diagnostic
+/// `code`, so with several calls the erroring one is picked; each diagnostic
+/// consumes a distinct occurrence.
+fn locate_style_text(
+    code: &str,
+    subject: Option<&str>,
+    tokens: &[SpannedToken],
+    used: &mut Vec<Range<usize>>,
+) -> Option<Range<usize>> {
+    if subject? != "styleText" {
+        return None;
+    }
+    for (index, token) in tokens.iter().enumerate() {
+        if !matches!(&token.token, Token::Ident(name) if name == "styleText") {
+            continue;
+        }
+        let Some(shape) = style_text_shape(tokens, index) else {
+            continue;
+        };
+        if !shape.matches(code) {
+            continue;
+        }
+        if used.iter().any(|used| *used == shape.range) {
+            continue;
+        }
+        used.push(shape.range.clone());
+        return Some(shape.range);
     }
     None
 }

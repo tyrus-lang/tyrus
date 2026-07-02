@@ -3634,7 +3634,7 @@ impl TypeChecker {
                 self.error(
                     "styletext-incomplete",
                     "`styleText` must be called with the text to style".to_string(),
-                    None,
+                    Some("styleText"),
                 );
                 return Some(ValueType::Error);
             }
@@ -3672,7 +3672,7 @@ impl TypeChecker {
                 self.error(
                     "styletext-arity",
                     "`styleText` takes a format and the text to style".to_string(),
-                    None,
+                    Some("styleText"),
                 );
                 Some(ValueType::Error)
             }
@@ -3680,7 +3680,7 @@ impl TypeChecker {
                 self.error(
                     "styletext-non-literal-style",
                     "`styleText` styles must be string literals".to_string(),
-                    None,
+                    Some("styleText"),
                 );
                 Some(ValueType::Error)
             }

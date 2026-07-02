@@ -1179,6 +1179,89 @@ fn env_export_quick_fix_comments_every_raw_decorator() {
 }
 
 #[test]
+fn style_text_arity_error_points_at_the_call() {
+    // Missing the text argument: the error must anchor on the `styleText(...)`
+    // call, not fall back to line 1 column 1. A later reference to `text` guards
+    // against the range drifting to the last use of the identifier.
+    // Earlier valid calls must not steal the range: a plain Node call, a valid
+    // array-format call (whose inner commas must not inflate the arg count) and a
+    // valid pipeline all precede the single malformed call on the last line.
+    let source = "import { styleText } from \"rsts:utils\";\n\
+                  const ok = styleText(\"bold\", \"hi\");\n\
+                  const arr = styleText([\"bold\", \"white\", \"bgRed\"], \" CRITICAL \");\n\
+                  const piped: string = \"data\" |> styleText([\"cyan\"]);\n\
+                  const text = styleText([\"yellow\", \"bold\", \"blink\"]);\n\
+                  console.log(ok);\n\
+                  console.log(arr);\n\
+                  console.log(piped);\n\
+                  console.log(text);\n";
+    let mut import_types = std::collections::HashMap::new();
+    import_types.insert(
+        "styleText".to_string(),
+        Type::Named("__StyleText".to_string()),
+    );
+    let analysis = rsts_core::analysis::analyze_with_imports(
+        source,
+        &import_types,
+        &std::collections::HashMap::new(),
+        &std::collections::HashMap::new(),
+    );
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "styletext-arity")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let slice = &source[diagnostic.range.clone()];
+    assert_eq!(slice, "styleText([\"yellow\", \"bold\", \"blink\"])");
+}
+
+#[test]
+fn style_text_non_literal_and_incomplete_pick_the_erroring_call() {
+    let mut import_types = std::collections::HashMap::new();
+    import_types.insert(
+        "styleText".to_string(),
+        Type::Named("__StyleText".to_string()),
+    );
+    let empty_interfaces = std::collections::HashMap::new();
+    let empty_aliases = std::collections::HashMap::new();
+    let range_of = |source: &str, code: &str| -> String {
+        let analysis = rsts_core::analysis::analyze_with_imports(
+            source,
+            &import_types,
+            &empty_interfaces,
+            &empty_aliases,
+        );
+        let diagnostic = analysis
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == code)
+            .unwrap_or_else(|| panic!("no {code} in: {:#?}", analysis.diagnostics));
+        source[diagnostic.range.clone()].to_string()
+    };
+    // A valid call precedes the one with a non-literal format argument.
+    let non_literal = "import { styleText } from \"rsts:utils\";\n\
+                       const fmt: string = \"green\";\n\
+                       const ok = styleText(\"bold\", \"hi\");\n\
+                       const bad = styleText(fmt, \"hi\");\n\
+                       console.log(ok);\n\
+                       console.log(bad);\n";
+    assert_eq!(
+        range_of(non_literal, "styletext-non-literal-style"),
+        "styleText(fmt, \"hi\")"
+    );
+    // A valid chain call precedes the uninvoked (incomplete) chain.
+    let incomplete = "import { styleText } from \"rsts:utils\";\n\
+                      const ok = styleText.green(\"hi\");\n\
+                      const bad = styleText.red.bold;\n\
+                      console.log(ok);\n\
+                      console.log(bad);\n";
+    assert_eq!(
+        range_of(incomplete, "styletext-incomplete"),
+        "styleText.red.bold"
+    );
+}
+
+#[test]
 fn style_text_completion_offers_all_styles() {
     use crate::completion::style_text_completion_items;
     let inserts = |source: &str| -> Vec<String> {
