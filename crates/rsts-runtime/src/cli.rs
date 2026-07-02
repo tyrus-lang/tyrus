@@ -12,7 +12,9 @@
 
 use super::*;
 use inquire::validator::Validation;
-use inquire::{Confirm, CustomType, InquireError, MultiSelect, Password, Select, Text};
+use inquire::{
+    Confirm, CustomType, InquireError, MultiSelect, Password, PasswordDisplayMode, Select, Text,
+};
 use std::io::IsTerminal;
 
 #[repr(C)]
@@ -186,7 +188,9 @@ pub unsafe extern "C" fn __rsts_cli_password(options: *const PasswordOpts) -> *m
     let help = optional_text(options.help);
     let confirm = read_opt(options.confirm).unwrap_or(false);
 
-    let mut prompt = Password::new(&message);
+    // Mask input with `*` so the cursor tracks typing; hidden mode leaves the
+    // cursor parked on the prompt prefix, which reads as broken.
+    let mut prompt = Password::new(&message).with_display_mode(PasswordDisplayMode::Masked);
     if !confirm {
         prompt = prompt.without_confirmation();
     }
