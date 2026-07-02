@@ -22,7 +22,12 @@ impl LanguageServer for Backend {
                 definition_provider: Some(OneOf::Left(true)),
                 completion_provider: Some(CompletionOptions {
                     resolve_provider: Some(false),
-                    trigger_characters: Some(vec![".".to_string(), "@".to_string()]),
+                    trigger_characters: Some(vec![
+                        ".".to_string(),
+                        "@".to_string(),
+                        "(".to_string(),
+                        "\"".to_string(),
+                    ]),
                     ..CompletionOptions::default()
                 }),
                 inlay_hint_provider: Some(OneOf::Left(true)),
@@ -317,6 +322,11 @@ impl LanguageServer for Backend {
         if let Some(items) = style_text_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
+        // Inside any other string literal, suggest nothing (avoids flooding the
+        // string with symbol completions when `"` triggers completion).
+        if in_string_literal(&source, offset) {
+            return Ok(None);
+        }
         if let Some(items) = member_completion_items(&source, offset, &analysis) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
@@ -341,7 +351,15 @@ impl LanguageServer for Backend {
         for symbol in &analysis.symbols {
             let mut item = symbol_completion_item(symbol);
             if symbol.kind == SymbolKind::Import {
-                if let Some(parameters) = self
+                if symbol.import_source.as_deref() == Some("rsts:utils")
+                    && symbol.name == "styleText"
+                {
+                    // Polymorphic builtin: land the cursor inside the parens so
+                    // the format can be typed straight away.
+                    item.kind = Some(CompletionItemKind::FUNCTION);
+                    item.insert_text = Some("styleText($0)".to_string());
+                    item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+                } else if let Some(parameters) = self
                     .call_parameter_names(&uri, &analysis, &symbol.name)
                     .await
                 {

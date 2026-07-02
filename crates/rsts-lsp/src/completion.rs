@@ -68,50 +68,91 @@ pub(super) fn style_text_completion_items(
     source: &str,
     offset: usize,
 ) -> Option<Vec<CompletionItem>> {
-    if !in_style_text_style_context(source, offset) {
-        return None;
-    }
+    let needs_quotes = style_text_style_context(source, offset)?;
     Some(
         rsts_core::style_text::STYLE_NAMES
             .iter()
             .enumerate()
-            .map(|(index, name)| CompletionItem {
-                label: name.to_string(),
-                kind: Some(CompletionItemKind::ENUM_MEMBER),
-                detail: Some("text style".to_string()),
-                sort_text: Some(format!("0_style_{index:03}")),
-                ..CompletionItem::default()
+            .map(|(index, name)| {
+                // In a format position without an open quote, insert the style
+                // already quoted (styles are strings); on a Chalk chain or
+                // inside a quote, insert the bare name.
+                let insert = if needs_quotes {
+                    format!("\"{name}\"")
+                } else {
+                    name.to_string()
+                };
+                CompletionItem {
+                    label: name.to_string(),
+                    kind: Some(CompletionItemKind::ENUM_MEMBER),
+                    detail: Some("text style".to_string()),
+                    insert_text: Some(insert),
+                    sort_text: Some(format!("0_style_{index:03}")),
+                    ..CompletionItem::default()
+                }
             })
             .collect(),
     )
 }
 
-fn in_style_text_style_context(source: &str, offset: usize) -> bool {
-    let Some(prefix) = source.get(..offset) else {
-        return false;
-    };
+/// Whether the cursor is in a `styleText` style position, and whether the
+/// inserted name needs surrounding quotes (`Some(true)`) or is a bare
+/// identifier (`Some(false)`). `None` means it is not a style position.
+fn style_text_style_context(source: &str, offset: usize) -> Option<bool> {
+    let prefix = source.get(..offset)?;
     // Chalk chain: `styleText` or `styleText.a.b` then `.`, plus a partial word.
     let without_partial = prefix.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
     if let Some(chain) = without_partial.strip_suffix('.') {
         let chain = trailing_dotted_chain(chain);
         if chain == "styleText" || chain.starts_with("styleText.") {
-            return true;
+            return Some(false); // bare identifier
         }
     }
-    // Format argument: typing the first argument of `styleText(...)`.
-    if let Some((_, rest)) = prefix.rsplit_once("styleText(") {
-        let rest = rest.trim_start();
-        // `styleText("gr…` — a bare string format (quote open, no comma yet).
-        let in_string_format = rest.starts_with(['"', '\''])
-            && !rest.contains(',')
-            && rest.matches(['"', '\'']).count() % 2 == 1;
-        // `styleText(["red", "gr…` — inside the still-open array literal.
-        let in_array_format = rest.starts_with('[') && !rest.contains(']');
-        if in_string_format || in_array_format {
-            return true;
+    // Format argument of `styleText(...)`.
+    let (_, rest) = prefix.rsplit_once("styleText(")?;
+    let odd_quotes = rest.matches(['"', '\'']).count() % 2 == 1;
+    if rest.trim_start().starts_with('[') {
+        // Inside the array literal until it is closed.
+        if rest.contains(']') {
+            return None;
+        }
+        return Some(!odd_quotes); // in a quote -> bare; otherwise -> quote it
+    }
+    // A single string format: a comma means we already moved on to the text.
+    if rest.contains(',') {
+        return None;
+    }
+    if odd_quotes {
+        return Some(false); // inside the format string
+    }
+    // Right after `(` (no quote yet): offer quoted styles.
+    rest.trim_start().is_empty().then_some(true)
+}
+
+/// Whether the cursor sits inside an (unterminated) string literal on its line.
+pub(super) fn in_string_literal(source: &str, offset: usize) -> bool {
+    let Some(prefix) = source.get(..offset) else {
+        return false;
+    };
+    let line = prefix.rsplit('\n').next().unwrap_or(prefix);
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for character in line.chars() {
+        match quote {
+            Some(open) => {
+                if escaped {
+                    escaped = false;
+                } else if character == '\\' {
+                    escaped = true;
+                } else if character == open {
+                    quote = None;
+                }
+            }
+            None if character == '"' || character == '\'' => quote = Some(character),
+            None => {}
         }
     }
-    false
+    quote.is_some()
 }
 
 /// The trailing maximal `name(.name)*` run at the end of `text`.
