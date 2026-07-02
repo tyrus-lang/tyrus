@@ -1153,3 +1153,27 @@ fn env_completion_suggests_type_names_inside_type_decorator() {
     assert!(!labels.contains(&"type"));
     assert!(!labels.contains(&"min"));
 }
+
+#[test]
+fn env_export_quick_fix_comments_every_raw_decorator() {
+    use crate::server::comment_all_raw_decorators_action;
+    // Raw decorators on two different variables; one decorator already
+    // commented. The fix comments every raw decorator in the whole file.
+    let source = "@type(string)\nHOST=localhost\n\n# @type(u32)\n@port()\nexport PORT=3000\n";
+    let uri = Url::parse("file:///project/.env").unwrap();
+    let action =
+        comment_all_raw_decorators_action(&uri, source, Vec::new()).expect("expected a quick fix");
+    assert_eq!(action.kind, Some(CodeActionKind::QUICKFIX));
+    let edits = action
+        .edit
+        .and_then(|edit| edit.changes)
+        .and_then(|mut changes| changes.remove(&uri))
+        .expect("expected edits for the .env");
+    assert!(edits.iter().all(|edit| edit.new_text == "# "));
+    let lines: Vec<u32> = edits.iter().map(|edit| edit.range.start.line).collect();
+    // Line 0 (`@type(string)` on HOST) and line 4 (`@port()` on PORT) are raw;
+    // line 3 (`# @type(u32)`) is already commented and is left alone.
+    assert_eq!(edits.len(), 2);
+    assert!(lines.contains(&0) && lines.contains(&4));
+    assert!(!lines.contains(&3));
+}

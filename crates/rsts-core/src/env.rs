@@ -204,6 +204,19 @@ fn classify_line(body: &str) -> LineKind {
     }
 }
 
+/// Whether any assignment line carries an `export` prefix.
+fn source_uses_export(source: &str) -> bool {
+    source.lines().any(|line| {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('@') {
+            return false;
+        }
+        trimmed
+            .strip_prefix("export")
+            .is_some_and(|rest| rest.starts_with([' ', '\t']))
+    })
+}
+
 fn split_line_terminator(line: &str) -> (&str, &str) {
     if let Some(body) = line.strip_suffix("\r\n") {
         return (body, "\r\n");
@@ -219,6 +232,9 @@ pub fn parse_env_source(source: &str) -> (Vec<EnvVarDecl>, Vec<AnalysisDiagnosti
     let mut diagnostics = Vec::new();
     let mut pending = PendingDecorators::default();
     let mut offset = 0;
+    // If any variable uses `export`, the whole file is meant to be sourced by a
+    // shell, so every raw (non-commented) decorator anywhere would break it.
+    let uses_export = source_uses_export(source);
 
     for line in source.split_inclusive('\n') {
         let (body, _) = split_line_terminator(line);
@@ -228,8 +244,19 @@ pub fn parse_env_source(source: &str) -> (Vec<EnvVarDecl>, Vec<AnalysisDiagnosti
                 content_start,
                 commented,
             } => {
-                if !commented {
-                    pending.has_raw_decorator = true;
+                if !commented && uses_export {
+                    let content = &body[content_start..];
+                    let end = content_start + content.trim_end().len();
+                    diagnostics.push(env_error(
+                        "env-export-raw-decorator",
+                        offset + content_start..offset + end,
+                        "a raw validator decoration breaks a shell-sourced env file (it uses `export`)"
+                            .to_string(),
+                        Some(
+                            "comment it with `# ` (e.g. `# @type(u32)`) so the file stays shell-sourceable"
+                                .to_string(),
+                        ),
+                    ));
                 }
                 parse_decorator_line(
                     &body[content_start..],
@@ -329,8 +356,6 @@ struct PendingDecorators {
     decorator_ranges: Vec<Range<usize>>,
     declared_type: Option<(Type, Range<usize>)>,
     type_message: Option<String>,
-    /// Whether any decorator on this variable is written raw (not `#`-commented).
-    has_raw_decorator: bool,
 }
 
 impl PendingDecorators {
@@ -363,17 +388,9 @@ fn parse_assignment_line(
         Some(eq_index) => &body[..eq_index],
         None => body,
     };
-    // Accept an optional `export` prefix (shell convention). Its range is kept
-    // so a raw-decorator warning can anchor on the `export` keyword.
-    let stripped = rsts_validators::env_strip_export(key_part);
-    let used_export = !std::ptr::eq(stripped, key_part.trim_start());
-    let export_range = used_export.then(|| {
-        let export_start = line_offset + (key_part.len() - key_part.trim_start().len());
-        export_start..export_start + "export".len()
-    });
-    let key = stripped.trim();
-    // `key` is a subslice of `body`, so its byte offset recovers the range even
-    // after stripping `export`.
+    // Accept an optional `export` prefix (shell convention); the key is a
+    // subslice of `body`, so its byte offset recovers the range.
+    let key = rsts_validators::env_strip_export(key_part).trim();
     let key_start = line_offset + (key.as_ptr() as usize - body.as_ptr() as usize);
     let name_range = key_start..key_start + key.len();
 
@@ -388,22 +405,6 @@ fn parse_assignment_line(
             ),
         ));
         return;
-    }
-
-    // `export` is meant for shell-sourced files, where raw decorators would be
-    // syntax errors; require the shell-safe `#`-commented form.
-    if used_export && taken.has_raw_decorator {
-        diagnostics.push(env_error(
-            "env-export-raw-decorator",
-            export_range.clone().unwrap_or_else(|| name_range.clone()),
-            format!(
-                "`{key}` uses `export`, so its validator decorations must be commented"
-            ),
-            Some(
-                "prefix each decorator with `# ` (e.g. `# @type(u32)`) so the file stays shell-sourceable"
-                    .to_string(),
-            ),
-        ));
     }
 
     let (raw_value, value_range) = match eq_index {

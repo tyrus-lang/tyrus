@@ -470,6 +470,18 @@ impl LanguageServer for Backend {
 
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
         let uri = params.text_document.uri;
+        // Env documents get their own quick fixes (e.g. commenting decorators
+        // on an `export`ed variable).
+        if self.is_env_document(&uri).await {
+            let Some(source) = self.source(&uri).await else {
+                return Ok(None);
+            };
+            return Ok(Some(env_code_actions(
+                &uri,
+                &source,
+                &params.context.diagnostics,
+            )));
+        }
         if !is_rsts_uri(&uri) {
             return Ok(None);
         }
@@ -571,6 +583,70 @@ impl LanguageServer for Backend {
             data: tokens,
         })))
     }
+}
+
+/// Quick fixes for the configured `.env` document.
+fn env_code_actions(
+    uri: &Url,
+    source: &str,
+    diagnostics: &[Diagnostic],
+) -> Vec<CodeActionOrCommand> {
+    let export_diagnostics: Vec<Diagnostic> = diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            matches!(
+                &diagnostic.code,
+                Some(NumberOrString::String(code)) if code == "env-export-raw-decorator"
+            )
+        })
+        .cloned()
+        .collect();
+    if export_diagnostics.is_empty() {
+        return Vec::new();
+    }
+    // A shell-sourced file (`export`) breaks on ANY raw decorator, so a single
+    // fix comments every raw decorator in the file.
+    match comment_all_raw_decorators_action(uri, source, export_diagnostics) {
+        Some(action) => vec![CodeActionOrCommand::CodeAction(action)],
+        None => Vec::new(),
+    }
+}
+
+/// Builds a quick fix that prefixes every raw (non-commented) decorator in the
+/// file with `# `, so an `export`ed `.env` stays shell-sourceable.
+pub(super) fn comment_all_raw_decorators_action(
+    uri: &Url,
+    source: &str,
+    diagnostics: Vec<Diagnostic>,
+) -> Option<CodeAction> {
+    let mut edits = Vec::new();
+    for (index, line) in source.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('@') {
+            let column = (line.len() - trimmed.len()) as u32; // byte offset of `@` (ASCII indent)
+            edits.push(TextEdit {
+                range: Range::new(
+                    Position::new(index as u32, column),
+                    Position::new(index as u32, column),
+                ),
+                new_text: "# ".to_string(),
+            });
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    Some(CodeAction {
+        title: "Comment all validator decorations for `export`".to_string(),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(diagnostics),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(uri.clone(), edits)])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    })
 }
 
 fn push_import_code_action(

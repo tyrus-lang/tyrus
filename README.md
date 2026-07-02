@@ -375,10 +375,11 @@ tooling. Parsing rules:
 - **Comments and blank lines** (`# ...`) are ignored.
 - **No inline comments.** A `#` after a value is part of the value.
 - **An `export` prefix is accepted** (`export KEY=value`) for files that are
-  also sourced by a shell. Because a shell would choke on raw decorator lines,
-  a variable declared with `export` must keep its decorations commented
-  (`# @type(...)`); a raw decorator on an `export`ed variable is an
-  `env-export-raw-decorator` error.
+  also sourced by a shell. When any variable uses `export`, the whole file is
+  meant to be shell-sourced, so **every** validator decoration must be
+  commented (`# @type(...)`) — a raw decorator anywhere in such a file would
+  break the shell and is an `env-export-raw-decorator` error (with a quick fix
+  that comments them all).
 
 Each variable is annotated with Validator Decorations: the `.env`-only
 `@type(T, message?)` plus any of the existing
@@ -447,7 +448,7 @@ console.log(`[${environment}] listening on ${port}`);
 | `env-unknown-type` | `@type` names a type that is not supported |
 | `env-undefined-reference` | `${VAR}` references a variable not declared in the file |
 | `env-cyclic-reference` | `${VAR}` references form a cycle |
-| `env-export-raw-decorator` | an `export`ed variable has a raw (non-commented) decorator |
+| `env-export-raw-decorator` | the file uses `export` and has a raw (non-commented) decorator |
 | `env-index-access` | `process.env` is indexed (`process.env["X"]`) instead of member access |
 | `env-syntax` | a malformed line, decorator, or duplicate/orphan declaration |
 | `env-duplicate-variable` | the same variable is declared twice |

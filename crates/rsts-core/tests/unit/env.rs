@@ -376,12 +376,19 @@ fn accepts_export_prefix_with_commented_decorators() {
 }
 
 #[test]
-fn export_with_raw_decorators_is_an_error() {
-    let source = "@type(u32)\n@port()\nexport PORT=3000\n";
+fn export_flags_every_raw_decorator_in_the_file() {
+    // `export` on PORT makes the file shell-sourced, so every raw decorator —
+    // including HOST's, which has no `export` of its own — is flagged.
+    let source = "@type(string)\nHOST=localhost\n\n@type(u32)\n@port()\nexport PORT=3000\n";
     let diagnostics = parse_errors(source);
-    assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-export-raw-decorator");
-    assert_eq!(&source[diagnostics[0].range.clone()], "export");
+    assert_eq!(diagnostics.len(), 3);
+    assert!(diagnostics
+        .iter()
+        .all(|diagnostic| diagnostic.code == "env-export-raw-decorator"));
+    // Each diagnostic anchors on its own decorator.
+    assert_eq!(&source[diagnostics[0].range.clone()], "@type(string)");
+    assert_eq!(&source[diagnostics[1].range.clone()], "@type(u32)");
+    assert_eq!(&source[diagnostics[2].range.clone()], "@port()");
     assert!(diagnostics[0].help.iter().any(|help| help.contains("# ")));
 }
 
