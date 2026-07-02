@@ -554,6 +554,22 @@ fn is_valid_env_name(name: &str) -> bool {
 pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
     let mut diagnostics = Vec::new();
     for var in vars {
+        // `@type` is required so the compiler can give every variable a static
+        // type; it is anchored on the variable name.
+        if var.type_range.is_none() {
+            diagnostics.push(env_error(
+                "env-missing-type",
+                var.name_range.clone(),
+                format!(
+                    "environment variable `{}` is missing a `@type` declaration",
+                    var.name
+                ),
+                Some(format!(
+                    "add a `@type` decorator above `{}`, e.g. `@type(string)`",
+                    var.name
+                )),
+            ));
+        }
         for (decorator, range) in var.decorators.iter().zip(&var.decorator_ranges) {
             for diagnostic in
                 validate_decorator(decorator, &var.declared_type, ValidatorTargetKind::Field)

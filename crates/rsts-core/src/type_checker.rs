@@ -892,6 +892,10 @@ impl TypeChecker {
                                 );
                                 binding_type
                             };
+                            self.contextual_parameters.push(InferredParameter {
+                                name: binding.name.clone(),
+                                ty: resolved.clone(),
+                            });
                             self.declare(
                                 &binding.name,
                                 Symbol {
@@ -941,6 +945,12 @@ impl TypeChecker {
                                 );
                                 binding_type
                             };
+                            if !matches!(resolved, Type::Void) {
+                                self.contextual_parameters.push(InferredParameter {
+                                    name: binding.name.clone(),
+                                    ty: resolved.clone(),
+                                });
+                            }
                             self.declare(
                                 &binding.name,
                                 Symbol {
@@ -962,7 +972,9 @@ impl TypeChecker {
                                 .map(field_value_type);
                             let Some(field_type) = field_type else {
                                 if from_process_env {
-                                    self.error(
+                                    // Anchor on the binding in the destructuring
+                                    // pattern, not a later use of the same name.
+                                    self.error_on_declaration(
                                         "env-undeclared-variable",
                                         format!(
                                             "environment variable `{}` is not declared in the env file",
@@ -1004,6 +1016,12 @@ impl TypeChecker {
                                 );
                                 binding_type
                             };
+                            // Record the resolved type so an omitted annotation
+                            // is surfaced (hover/inlay) instead of `<inferred>`.
+                            self.contextual_parameters.push(InferredParameter {
+                                name: binding.name.clone(),
+                                ty: resolved.clone(),
+                            });
                             self.declare(
                                 &binding.name,
                                 Symbol {

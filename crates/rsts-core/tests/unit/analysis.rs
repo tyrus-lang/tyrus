@@ -1037,3 +1037,50 @@ fn invalid_process_use_diagnostic_anchors_on_the_access() {
     let start = source.find("process;").unwrap();
     assert_eq!(diagnostic.range, start..start + "process".len());
 }
+
+#[test]
+fn undeclared_env_variable_in_destructure_anchors_on_the_binding() {
+    let schema = env_schema_fixture("@type(u32)\nPORT=3000\n");
+    // A later `console.log(HOST)` must not steal the range from the binding.
+    let source = "const { PORT, HOST } = process.env;\nconsole.log(PORT);\nconsole.log(HOST);\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            env_schema: Some(&schema),
+            ..AnalyzeContext::default()
+        },
+    );
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "env-undeclared-variable")
+        .expect("expected env-undeclared-variable");
+    let binding = source.find("HOST").unwrap();
+    assert_eq!(diagnostic.range, binding..binding + "HOST".len());
+}
+
+#[test]
+fn destructure_bindings_expose_their_resolved_type() {
+    let schema = env_schema_fixture("@type(u32)\nPORT=3000\n@type(string)\nRSTS_ENV=dev\n");
+    let source =
+        "const { PORT, RSTS_ENV } = process.env;\nconsole.log(PORT);\nconsole.log(RSTS_ENV);\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            env_schema: Some(&schema),
+            ..AnalyzeContext::default()
+        },
+    );
+    let port = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == "PORT" && symbol.kind == SymbolKind::Variable)
+        .expect("PORT binding");
+    assert_eq!(port.ty, "u32");
+    let env = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == "RSTS_ENV" && symbol.kind == SymbolKind::Variable)
+        .expect("RSTS_ENV binding");
+    assert_eq!(env.ty, "string");
+}

@@ -73,9 +73,21 @@ fn variables_without_type_default_to_string() {
 
 #[test]
 fn empty_values_are_allowed() {
-    let vars = parse_ok("TOKEN=\n");
+    let vars = parse_ok("@type(string)\nTOKEN=\n");
     assert_eq!(vars[0].raw_value, "");
     assert!(check_env_schema(&vars).is_empty());
+}
+
+#[test]
+fn requires_a_type_declaration() {
+    let source = "SECRET=abc\n";
+    let (vars, parse_diagnostics) = parse_env_source(source);
+    assert!(parse_diagnostics.is_empty());
+    let diagnostics = check_env_schema(&vars);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code, "env-missing-type");
+    assert_eq!(&source[diagnostics[0].range.clone()], "SECRET");
+    assert!(!diagnostics[0].help.is_empty());
 }
 
 #[test]
@@ -177,7 +189,7 @@ fn checks_value_against_validator_decorators() {
 
 #[test]
 fn string_validators_apply_to_string_variables() {
-    let (vars, _) = parse_env_source("@email\nCONTACT=not-an-email\n");
+    let (vars, _) = parse_env_source("@type(string)\n@email\nCONTACT=not-an-email\n");
     let diagnostics = check_env_schema(&vars);
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics[0].code, "env-value-invalid");
@@ -195,7 +207,7 @@ fn reports_validator_incompatible_with_declared_type() {
 
 #[test]
 fn reports_unknown_validator() {
-    let source = "@bogus(1)\nPORT=3000\n";
+    let source = "@type(u32)\n@bogus(1)\nPORT=3000\n";
     let (vars, _) = parse_env_source(source);
     let diagnostics = check_env_schema(&vars);
     assert_eq!(diagnostics.len(), 1);

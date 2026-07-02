@@ -341,17 +341,34 @@ statically typed and validated. See [Environment variables](#environment-variabl
 ## Environment variables
 
 When `rsts.json` sets `security.envFile`, the compiler reads that `.env` file
-and makes its variables available through `process.env` with static typing —
-no loader code, and secrets are never embedded in the binary.
+and exposes its variables through `process.env` with full static typing — no
+loader code, and secrets are never embedded in the binary. The compiler and the
+Language Server share the same analysis, so the editor and the terminal report
+identical diagnostics.
+
+```json
+{
+  "security": {
+    "envFile": ".env"
+  }
+}
+```
 
 ### The `.env` file
 
-The file keeps the standard `KEY=VALUE` format. Keys and values are split at
-the **first** `=`, so values may contain further `=` characters. Variables can
-be annotated with the `.env`-only `@type(T, message?)` decorator plus any of
-the existing [Validator Decorations](#validator-decorations). Decorators may be
-written raw or inside `#` comments, so the file stays a valid `.env` for other
-tooling.
+The file keeps the standard `KEY=VALUE` format, so it remains readable by other
+tooling. Parsing rules:
+
+- **Key/value split at the first `=`.** Everything after the first `=` is the
+  value, so secrets may contain further `=` characters
+  (`SECRET=key=with=multiple=equals` is one value).
+- **Comments and blank lines** (`# ...`) are ignored.
+- **No inline comments.** A `#` after a value is part of the value.
+
+Each variable is annotated with Validator Decorations: the `.env`-only
+`@type(T, message?)` plus any of the existing
+[Validator Decorations](#validator-decorations) (`@min`, `@max`, `@email`,
+`@regex`, ...) that are compatible with the declared type.
 
 ```dotenv
 @type(string, "RSTS_ENV is required")
@@ -359,18 +376,39 @@ RSTS_ENV=development
 
 @type(u32, "PORT must be a positive number")
 @min(1024, "use safe ports above 1024")
-# @max(49151, "ports above 49151 are ephemeral")
+@max(49151, "ports above 49151 are ephemeral")
 PORT=3000
 
+@type(string)
 SECRET=key=with=multiple=equals
 ```
 
-`@type` accepts `string` (the default when omitted), `boolean`, `i32`, `i64`,
-`u32`, `u64`, `f32`, and `f64`. A variable without `@type` is a `string`.
+#### `@type` is required
+
+Every variable must declare a `@type` so the compiler can give it a concrete
+static type; a variable without one is an `env-missing-type` error. `@type`
+accepts `string`, `boolean`, `i32`, `i64`, `u32`, `u64`, `f32`, and `f64`. The
+optional second argument is the message shown when the value fails to parse.
+
+#### Raw or commented decorators
+
+Decorators may be written raw (`@type(u32)`) or inside a comment
+(`# @type(u32)`). Both forms are equivalent to rsts. Use the **commented** form
+when the same `.env` is also consumed by other services — Docker,
+`docker-compose`, `dotenv`, and most `.env` loaders reject non-`KEY=VALUE`
+lines, so the leading `#` keeps the file a valid plain `.env` everywhere while
+rsts still reads the decorators.
+
+```dotenv
+# @type(u32)
+# @min(1024)
+PORT=3000
+```
 
 ### Consuming variables
 
-`process.env.<NAME>` is typed from the declaration, and destructuring works too:
+`process.env.<NAME>` is typed from the declaration; destructuring works too, and
+each binding keeps the declared type on hover:
 
 ```typescript
 const environment = process.env.RSTS_ENV; // string
@@ -381,27 +419,54 @@ const { RSTS_ENV, PORT } = process.env;
 console.log(`[${environment}] listening on ${port}`);
 ```
 
-Accessing a variable that is not declared in the `.env` file is a compile-time
-error (`env-undeclared-variable`), as is using `process` as anything other than
-`process.env` (`env-invalid-process-use`) or reading `process.env` without a
-configured `envFile` (`env-not-configured`).
+### Diagnostics
 
-### Resolution and validation
+| Code | When |
+| --- | --- |
+| `env-missing-type` | a variable has no `@type` declaration |
+| `env-unknown-type` | `@type` names a type that is not supported |
+| `env-syntax` | a malformed line, decorator, or duplicate/orphan declaration |
+| `env-duplicate-variable` | the same variable is declared twice |
+| `env-value-invalid` | the value in the `.env` file violates `@type` or a validator |
+| `env-undeclared-variable` | `process.env.X` / destructured `X` is not declared in the `.env` file |
+| `env-not-configured` | `process.env` is used but `security.envFile` is not set |
+| `env-invalid-process-use` | `process` is used as anything other than `process.env` |
+| `env-file-missing` | the configured `envFile` does not exist |
 
-Values resolve at runtime: the real process environment wins, and the `.env`
-file is the fallback. At startup the runtime validates every declared variable
-(presence, `@type`, and each validator). A failure is written to `stderr` and
-aborts with a non-zero exit status, so `PORT=80 my-app` fails before any user
-code runs while `PORT=9999 my-app` overrides the file. The literal values
-present in the `.env` file are also checked at compile time
-(`env-value-invalid`).
+Undeclared-variable errors anchor on the access itself (the member or the
+destructuring binding), even when the same name is used again later.
+
+### Resolution and validation at runtime
+
+Values resolve at runtime, so the same binary works across environments without
+recompiling:
+
+1. The **real process environment** wins.
+2. The **`.env` file** is the fallback.
+
+At startup the runtime validates every declared variable — presence, `@type`,
+and each validator — before any user code runs. A failure is written to
+`stderr` and aborts with a non-zero exit status:
+
+```console
+$ PORT=80 my-app
+rsts validation error: `@min(1024, "use safe ports above 1024")` failed for `PORT`: use safe ports above 1024
+$ echo $?
+1
+
+$ PORT=9999 my-app   # overrides the .env value
+```
+
+The literal values present in the `.env` file are additionally checked at
+compile time (`env-value-invalid`), so a bad default is caught during the build.
 
 ### The `.env.example` mirror
 
 On build (and in the editor) rsts keeps a `<envFile>.example` next to the env
 file: the same lines, order, and decorators, with values cleared after `=`. It
-is safe to commit; add the real `.env` to `.gitignore` (the `rsts new`
-boilerplate does both).
+is safe to commit; add the real `.env` to `.gitignore`. The `rsts new`
+boilerplate scaffolds `.env`, `.env.example`, the `security.envFile` setting,
+and the `.gitignore` entry for you.
 
 ---
 

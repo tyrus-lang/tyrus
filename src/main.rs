@@ -161,6 +161,12 @@ fn cmd_new(name: &str) {
     let env = concat!(
         "# Environment variables for this project.\n",
         "# They are typed and validated at startup; read them via `process.env`.\n",
+        "#\n",
+        "# Every variable needs a `@type` declaration so rsts can infer its type.\n",
+        "# Validator Decorations (`@type`, `@min`, `@email`, ...) may be written\n",
+        "# raw (`@type(u32)`) or inside a comment (`# @type(u32)`). Use the\n",
+        "# commented form when the same .env is consumed by other tools (Docker,\n",
+        "# docker-compose, dotenv), so it stays a valid plain .env file.\n",
         "@type(string, \"APP_ENV is required\")\n",
         "APP_ENV=development\n",
     );
