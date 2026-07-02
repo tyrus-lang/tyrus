@@ -149,6 +149,10 @@ pub struct TypeChecker {
     /// is a nested closure whose mutations of a captured array run at an unknown
     /// time, so length tracking is volatile there too.
     fn_depth: usize,
+    /// The `process.env` object fields from the `.env` schema configured in
+    /// rsts.json. `None` means no `security.envFile` is configured, which makes
+    /// any `process.env` access an error.
+    env_fields: Option<Vec<Field>>,
 }
 
 impl Default for TypeChecker {
@@ -174,7 +178,12 @@ impl TypeChecker {
             try_catch_type: Vec::new(),
             branch_depth: 0,
             fn_depth: 0,
+            env_fields: None,
         }
+    }
+
+    pub fn set_env_schema(&mut self, fields: Vec<Field>) {
+        self.env_fields = Some(fields);
     }
 
     pub fn check_program(self, program: &Program) -> Vec<CheckDiagnostic> {
@@ -920,6 +929,69 @@ impl TypeChecker {
                                     Some(&binding.name),
                                 );
                             }
+                            let binding_type = binding.ty.clone();
+                            let resolved = if matches!(binding_type, Type::Infer) {
+                                field_type
+                            } else {
+                                self.require_assignable(
+                                    &binding_type,
+                                    &ValueType::known(&field_type),
+                                    &binding.name,
+                                    "E0308",
+                                );
+                                binding_type
+                            };
+                            self.declare(
+                                &binding.name,
+                                Symbol {
+                                    ty: ValueType::known(&resolved),
+                                    mutable: *mutable,
+                                    kind: SymbolKind::Variable,
+                                    used: false,
+                                    array_len: None,
+                                },
+                            );
+                        }
+                    }
+                    ValueType::Known(Type::Object(fields)) => {
+                        let from_process_env = self.is_process_env(value);
+                        for binding in bindings {
+                            let field_type = fields
+                                .iter()
+                                .find(|candidate| candidate.name == binding.name)
+                                .map(field_value_type);
+                            let Some(field_type) = field_type else {
+                                if from_process_env {
+                                    self.error(
+                                        "env-undeclared-variable",
+                                        format!(
+                                            "environment variable `{}` is not declared in the env file",
+                                            binding.name
+                                        ),
+                                        Some(&binding.name),
+                                    );
+                                } else {
+                                    self.error(
+                                        "E0425",
+                                        format!(
+                                            "cannot destructure field `{}` from object type",
+                                            binding.name
+                                        ),
+                                        Some(&binding.name),
+                                    );
+                                }
+                                self.declare(
+                                    &binding.name,
+                                    Symbol {
+                                        ty: ValueType::Unknown,
+                                        mutable: *mutable,
+                                        kind: SymbolKind::Variable,
+                                        used: false,
+                                        array_len: None,
+                                    },
+                                );
+                                continue;
+                            };
                             let binding_type = binding.ty.clone();
                             let resolved = if matches!(binding_type, Type::Infer) {
                                 field_type
@@ -1790,6 +1862,52 @@ impl TypeChecker {
             }
             Expr::Ident(name) => self.read_symbol(name),
             Expr::FieldAccess { object, field } => {
+                // `process` is the compiler-provided environment namespace
+                // unless a user declaration shadows it.
+                if matches!(object.as_ref(), Expr::Ident(name) if name == "process")
+                    && !self.has_symbol("process")
+                {
+                    if field != "env" {
+                        self.error(
+                            "env-invalid-process-use",
+                            format!("`process` has no member `{field}`; only `process.env` is available"),
+                            Some(field),
+                        );
+                        return ValueType::Error;
+                    }
+                    return match &self.env_fields {
+                        Some(fields) => ValueType::Known(Type::Object(fields.clone())),
+                        None => {
+                            self.error(
+                                "env-not-configured",
+                                "`process.env` requires an env file configured in rsts.json under `security.envFile`"
+                                    .to_string(),
+                                None,
+                            );
+                            ValueType::Error
+                        }
+                    };
+                }
+                if self.is_process_env(object) {
+                    let object_ty = self.check_expr(object);
+                    if let ValueType::Known(Type::Object(fields)) = &object_ty {
+                        if let Some(field_ty) = fields
+                            .iter()
+                            .find(|candidate| candidate.name == *field)
+                            .map(field_value_type)
+                        {
+                            return ValueType::Known(field_ty);
+                        }
+                        self.error(
+                            "env-undeclared-variable",
+                            format!(
+                                "environment variable `{field}` is not declared in the env file"
+                            ),
+                            Some(field),
+                        );
+                    }
+                    return ValueType::Error;
+                }
                 if let Expr::Ident(type_name) = object.as_ref() {
                     if let Some(ty) = numeric_constant_type(type_name, field) {
                         return ValueType::Known(ty);
@@ -3419,12 +3537,38 @@ impl TypeChecker {
         );
     }
 
+    fn has_symbol(&self, name: &str) -> bool {
+        self.scopes
+            .iter()
+            .rev()
+            .any(|scope| scope.contains_key(name))
+    }
+
+    /// Whether an expression is the `process.env` namespace access (and
+    /// `process` is not shadowed by a user declaration).
+    fn is_process_env(&self, expr: &Expr) -> bool {
+        matches!(
+            expr,
+            Expr::FieldAccess { object, field }
+                if field == "env"
+                    && matches!(object.as_ref(), Expr::Ident(name) if name == "process")
+        ) && !self.has_symbol("process")
+    }
+
     fn read_symbol(&mut self, name: &str) -> ValueType {
         for scope in self.scopes.iter_mut().rev() {
             if let Some(symbol) = scope.get_mut(name) {
                 symbol.used = true;
                 return symbol.ty.clone();
             }
+        }
+        if name == "process" {
+            self.error(
+                "env-invalid-process-use",
+                "`process` cannot be used as a value; only `process.env` is available".to_string(),
+                None,
+            );
+            return ValueType::Error;
         }
         if let Some(ty) = native_function_type(name) {
             return ValueType::Known(ty);

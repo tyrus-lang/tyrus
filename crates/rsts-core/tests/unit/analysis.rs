@@ -925,3 +925,114 @@ fn force_unwrap_diagnostic_is_error_with_help() {
         .iter()
         .any(|help| help.contains("if (value)")));
 }
+
+fn env_schema_fixture(env_source: &str) -> crate::env::EnvSchema {
+    let (vars, diagnostics) = crate::env::parse_env_source(env_source);
+    assert!(
+        diagnostics.is_empty(),
+        "invalid env fixture: {diagnostics:?}"
+    );
+    crate::env::EnvSchema {
+        file_path: std::path::PathBuf::from(".env"),
+        source: env_source.to_string(),
+        vars,
+    }
+}
+
+#[test]
+fn process_env_access_is_clean_with_configured_schema() {
+    let schema = env_schema_fixture("@type(u32)\nPORT=3000\n");
+    let source = "const port: u32 = process.env.PORT;\nconsole.log(port);\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            env_schema: Some(&schema),
+            ..AnalyzeContext::default()
+        },
+    );
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn undeclared_env_variable_diagnostic_anchors_on_the_variable_token() {
+    let schema = env_schema_fixture("PORT=3000\n");
+    // A later reference to the same identifier must not steal the range.
+    let source = "const HOST = process.env.HOST;\nconsole.log(HOST);\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            env_schema: Some(&schema),
+            ..AnalyzeContext::default()
+        },
+    );
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "env-undeclared-variable")
+        .expect("expected env-undeclared-variable");
+    let start = source.find("process.env.HOST").unwrap() + "process.env.".len();
+    assert_eq!(diagnostic.range, start..start + "HOST".len());
+    assert!(diagnostic.help.iter().any(|help| help.contains(".env")));
+}
+
+#[test]
+fn repeated_undeclared_env_accesses_claim_distinct_ranges() {
+    let schema = env_schema_fixture("PORT=3000\n");
+    let source = "const a = process.env.HOST;\nconst b = process.env.HOST;\nconsole.log(a);\nconsole.log(b);\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            env_schema: Some(&schema),
+            ..AnalyzeContext::default()
+        },
+    );
+    let ranges: Vec<_> = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "env-undeclared-variable")
+        .map(|diagnostic| diagnostic.range.clone())
+        .collect();
+    assert_eq!(ranges.len(), 2);
+    assert_ne!(ranges[0], ranges[1]);
+}
+
+#[test]
+fn env_not_configured_diagnostic_anchors_on_process_env() {
+    let source = "const port = process.env.PORT;\nconsole.log(port);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "env-not-configured")
+        .expect("expected env-not-configured");
+    let start = source.find("process.env").unwrap();
+    assert_eq!(diagnostic.range, start..start + "process.env".len());
+    assert!(diagnostic.help.iter().any(|help| help.contains("security")));
+}
+
+#[test]
+fn invalid_process_use_diagnostic_anchors_on_the_access() {
+    let source = "const id = process.pid;\nconsole.log(id);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "env-invalid-process-use")
+        .expect("expected env-invalid-process-use");
+    let start = source.find("process.pid").unwrap();
+    assert_eq!(diagnostic.range, start..start + "process.pid".len());
+
+    let source = "const p = process;\nconsole.log(p);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "env-invalid-process-use")
+        .expect("expected env-invalid-process-use");
+    let start = source.find("process;").unwrap();
+    assert_eq!(diagnostic.range, start..start + "process".len());
+}

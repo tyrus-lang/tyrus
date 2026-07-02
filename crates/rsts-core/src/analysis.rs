@@ -198,8 +198,16 @@ struct SymbolPrototype {
     kind: SymbolKind,
 }
 
+#[derive(Default, Clone, Copy)]
+pub struct AnalyzeContext<'a> {
+    pub import_types: Option<&'a HashMap<String, Type>>,
+    pub import_interfaces: Option<&'a HashMap<String, Vec<Field>>>,
+    pub import_type_aliases: Option<&'a HashMap<String, Type>>,
+    pub env_schema: Option<&'a crate::env::EnvSchema>,
+}
+
 pub fn analyze(source: &str) -> DocumentAnalysis {
-    analyze_with_imports(source, &HashMap::new(), &HashMap::new(), &HashMap::new())
+    analyze_with_context(source, AnalyzeContext::default())
 }
 
 pub fn analyze_with_imports(
@@ -208,6 +216,24 @@ pub fn analyze_with_imports(
     import_interfaces: &HashMap<String, Vec<Field>>,
     import_type_aliases: &HashMap<String, Type>,
 ) -> DocumentAnalysis {
+    analyze_with_context(
+        source,
+        AnalyzeContext {
+            import_types: Some(import_types),
+            import_interfaces: Some(import_interfaces),
+            import_type_aliases: Some(import_type_aliases),
+            env_schema: None,
+        },
+    )
+}
+
+pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAnalysis {
+    let empty_types = HashMap::new();
+    let empty_interfaces = HashMap::new();
+    let empty_aliases = HashMap::new();
+    let import_types = context.import_types.unwrap_or(&empty_types);
+    let import_interfaces = context.import_interfaces.unwrap_or(&empty_interfaces);
+    let import_type_aliases = context.import_type_aliases.unwrap_or(&empty_aliases);
     let mut diagnostics = Vec::new();
     let tokens = match crate::lexer::lex_spanned(source) {
         Ok(tokens) => tokens
@@ -374,7 +400,11 @@ pub fn analyze_with_imports(
             .map(|symbol| symbol.declaration.clone());
     }
 
-    let check_result = TypeChecker::new().analyze_program_with_imports(
+    let mut checker = TypeChecker::new();
+    if let Some(schema) = context.env_schema {
+        checker.set_env_schema(schema.object_type());
+    }
+    let check_result = checker.analyze_program_with_imports(
         &program,
         import_types,
         import_interfaces,
@@ -410,6 +440,7 @@ pub fn analyze_with_imports(
     let mut object_field_sites_used: Vec<Range<usize>> = Vec::new();
     let mut call_argument_sites_used: Vec<Range<usize>> = Vec::new();
     let mut validator_sites_used: Vec<Range<usize>> = Vec::new();
+    let mut process_env_sites_used: Vec<Range<usize>> = Vec::new();
     for diagnostic in check_result.diagnostics {
         let mut range = diagnostic
             .subject
@@ -500,6 +531,40 @@ pub fn analyze_with_imports(
             if let Some(subject) = &diagnostic.subject {
                 if let Some(enriched) = enrich_duplicate_declaration(subject, &range, &symbols) {
                     related = enriched.related;
+                }
+            }
+        }
+        if matches!(
+            diagnostic.code,
+            "env-undeclared-variable" | "env-not-configured" | "env-invalid-process-use"
+        ) {
+            if let Some(precise) = locate_process_env(
+                diagnostic.code,
+                diagnostic.subject.as_deref(),
+                &tokens,
+                &mut process_env_sites_used,
+            ) {
+                range = precise;
+            }
+            let env_file = context
+                .env_schema
+                .map(|schema| schema.file_path.display().to_string());
+            match diagnostic.code {
+                "env-undeclared-variable" => {
+                    if let Some(name) = diagnostic.subject.as_deref() {
+                        let env_file = env_file.as_deref().unwrap_or(".env");
+                        help.push(format!(
+                            "declare `{name}` in `{env_file}` or remove this access"
+                        ));
+                    }
+                }
+                "env-not-configured" => {
+                    help.push(
+                        "add `\"security\": { \"envFile\": \".env\" }` to rsts.json".to_string(),
+                    );
+                }
+                _ => {
+                    help.push("access environment variables with `process.env.<NAME>`".to_string());
                 }
             }
         }
@@ -1658,6 +1723,60 @@ fn find_borrowed_initializer_range(
 
 fn token_text(token: &SpannedToken, text: &str) -> bool {
     token.range.end.saturating_sub(token.range.start) == text.len()
+}
+
+/// Find the precise span of a `process.env` diagnostic in the token stream.
+/// `env-undeclared-variable` anchors on the accessed variable token of
+/// `process.env.<subject>`; `env-not-configured` anchors on `process.env`;
+/// `env-invalid-process-use` anchors on `process.<subject>` (or on a bare
+/// `process` when there is no subject). Sites already in `used` are skipped,
+/// so the N-th diagnostic claims the N-th matching access in source order.
+fn locate_process_env(
+    code: &str,
+    subject: Option<&str>,
+    tokens: &[SpannedToken],
+    used: &mut Vec<Range<usize>>,
+) -> Option<Range<usize>> {
+    let is_ident = |index: usize, name: &str| {
+        tokens
+            .get(index)
+            .is_some_and(|token| matches!(&token.token, Token::Ident(value) if value == name))
+    };
+    let is_dot = |index: usize| {
+        tokens
+            .get(index)
+            .is_some_and(|token| token.token == Token::Dot)
+    };
+    for (index, token) in tokens.iter().enumerate() {
+        if !matches!(&token.token, Token::Ident(name) if name == "process") {
+            continue;
+        }
+        let candidate = match code {
+            "env-undeclared-variable" => subject.and_then(|name| {
+                (is_dot(index + 1)
+                    && is_ident(index + 2, "env")
+                    && is_dot(index + 3)
+                    && is_ident(index + 4, name))
+                .then(|| tokens[index + 4].range.clone())
+            }),
+            "env-not-configured" => (is_dot(index + 1) && is_ident(index + 2, "env"))
+                .then(|| token.range.start..tokens[index + 2].range.end),
+            "env-invalid-process-use" => match subject {
+                Some(field) => (is_dot(index + 1) && is_ident(index + 2, field))
+                    .then(|| token.range.start..tokens[index + 2].range.end),
+                None => (!is_dot(index + 1)).then(|| token.range.clone()),
+            },
+            _ => None,
+        };
+        if let Some(range) = candidate {
+            if used.contains(&range) {
+                continue;
+            }
+            used.push(range.clone());
+            return Some(range);
+        }
+    }
+    None
 }
 
 /// Find the precise span of a constant out-of-bounds access for an `E0606`

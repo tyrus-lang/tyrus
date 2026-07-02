@@ -283,3 +283,69 @@ fn rejects_semantically_invalid_programs() {
         );
     }
 }
+
+fn error_codes_with_env(env_source: &str, source: &str) -> Vec<&'static str> {
+    let (vars, diagnostics) = rsts_core::env::parse_env_source(env_source);
+    assert!(
+        diagnostics.is_empty(),
+        "invalid env fixture: {diagnostics:?}"
+    );
+    let fields = rsts_core::env::EnvSchema {
+        file_path: std::path::PathBuf::from(".env"),
+        source: env_source.to_string(),
+        vars,
+    }
+    .object_type();
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = TypeChecker::new();
+    checker.set_env_schema(fields);
+    checker
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .map(|diagnostic| diagnostic.code)
+        .collect()
+}
+
+#[test]
+fn flags_undeclared_process_env_variable() {
+    let codes = error_codes_with_env(
+        "PORT=3000\n",
+        "const host: string = process.env.HOST;\nconsole.log(host);",
+    );
+    assert_eq!(codes, ["env-undeclared-variable"]);
+}
+
+#[test]
+fn flags_undeclared_process_env_destructuring() {
+    let codes = error_codes_with_env(
+        "PORT=3000\n",
+        "const { HOST } = process.env;\nconsole.log(HOST);",
+    );
+    assert_eq!(codes, ["env-undeclared-variable"]);
+}
+
+#[test]
+fn flags_process_env_without_configured_env_file() {
+    let codes = error_codes("const port = process.env.PORT;\nconsole.log(port);");
+    assert_eq!(codes, ["env-not-configured"]);
+}
+
+#[test]
+fn flags_invalid_process_use() {
+    let codes = error_codes("const id = process.pid;\nconsole.log(id);");
+    assert_eq!(codes, ["env-invalid-process-use"]);
+
+    let codes = error_codes("console.log(process);");
+    assert!(codes.contains(&"env-invalid-process-use"));
+}
+
+#[test]
+fn flags_process_env_type_mismatch() {
+    let codes = error_codes_with_env(
+        "@type(u32)\nPORT=3000\n",
+        "const port: string = process.env.PORT;\nconsole.log(port);",
+    );
+    assert_eq!(codes, ["E0308"]);
+}

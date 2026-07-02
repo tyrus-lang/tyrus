@@ -908,6 +908,14 @@ impl BorrowChecker {
                 ) {
                     return;
                 }
+                // `process.env` is a compiler-provided namespace, not a
+                // variable in the user's lexical scope (unless shadowed).
+                if matches!(
+                    object.as_ref(),
+                    Expr::Ident(name) if name == "process" && self.lookup(name).is_none()
+                ) {
+                    return;
+                }
                 self.check_expr_read(object);
             }
             Expr::IndexAccess { object, index } => {

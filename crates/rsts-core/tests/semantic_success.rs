@@ -811,3 +811,70 @@ fn accepts_destructure_param_with_mut() {
         "#,
     );
 }
+
+fn env_fields(env_source: &str) -> Vec<rsts_core::ast::Field> {
+    let (vars, diagnostics) = rsts_core::env::parse_env_source(env_source);
+    assert!(
+        diagnostics.is_empty(),
+        "invalid env fixture: {diagnostics:?}"
+    );
+    rsts_core::env::EnvSchema {
+        file_path: std::path::PathBuf::from(".env"),
+        source: env_source.to_string(),
+        vars,
+    }
+    .object_type()
+}
+
+fn assert_well_typed_with_env(env_source: &str, source: &str) {
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = TypeChecker::new();
+    checker.set_env_schema(env_fields(env_source));
+    let errors = checker
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
+fn accepts_typed_process_env_access() {
+    assert_well_typed_with_env(
+        "@type(u32)\nPORT=3000\nRSTS_ENV=development\n",
+        r#"
+            const environment: string = process.env.RSTS_ENV;
+            const port: u32 = process.env.PORT;
+            const doubled: u32 = port * 2;
+            console.log(environment);
+            console.log(doubled);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_process_env_destructuring() {
+    assert_well_typed_with_env(
+        "@type(u32)\nPORT=3000\nRSTS_ENV=development\n",
+        r#"
+            const { RSTS_ENV, PORT } = process.env;
+            const port: u32 = PORT;
+            const environment: string = RSTS_ENV;
+            console.log(environment);
+            console.log(port);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_user_declared_process_variable_shadowing_the_namespace() {
+    assert_well_typed(
+        r#"
+            interface Job { env: string; }
+            const process: Job = { env: "batch" };
+            const label: string = process.env;
+            console.log(label);
+        "#,
+    );
+}
