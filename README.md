@@ -188,8 +188,7 @@ Walks the AST and enforces Rust-style ownership and borrowing rules at compile t
 
 ##### Closure capture semantics
 
-Closures use TypeScript arrow-function syntax with no explicit capture annotations.
-The compiler infers the correct capture strategy from the usage context:
+Closures use TypeScript arrow-function syntax with no explicit capture annotations. The compiler infers the correct capture strategy from the usage context:
 
 | Context | Strategy | Outer binding after |
 |---------|----------|---------------------|
@@ -264,8 +263,7 @@ The formatter parses the source into an AST and then prints every node back with
 
 **File:** `crates/rsts-core/src/project.rs`
 
-Reads the `rsts.json` manifest file from the project root using `serde_json`.
-Provides the project name, entry point path, build flags, and dependencies to the CLI and the compiler pipeline.
+Reads the `rsts.json` manifest file from the project root using `serde_json`. Provides the project name, entry point path, build flags, and dependencies to the CLI and the compiler pipeline.
 
 ---
 
@@ -275,8 +273,7 @@ Provides the project name, entry point path, build flags, and dependencies to th
 
 **Acronym:** *Language Server Protocol* — a standard protocol (JSON-RPC over stdio) that enables editor features like diagnostics, hover, completion, go-to definition, and inlay hints.
 
-The rsts LSP runs `rsts lsp` as a subprocess and communicates with the editor (VS Code, Neovim, Emacs, etc.) via stdin/stdout. It reuses the same semantic analysis from `rsts-core`, re-parsing and re-analyzing the source on each edit.
-There is no separate LSP-specific type checker — the compiler analysis is the single source of truth.
+The rsts LSP runs `rsts lsp` as a subprocess and communicates with the editor (VS Code, Neovim, Emacs, etc.) via stdin/stdout. It reuses the same semantic analysis from `rsts-core`, re-parsing and re-analyzing the source on each edit. There is no separate LSP-specific type checker — the compiler analysis is the single source of truth.
 
 **Features:** syntax errors, type errors, borrow-check errors, hover with symbol types, go-to-definition (within a file and across modules), completion with function-call snippets and parameter placeholders, inlay hints for callback parameter names, automatic import edits and Quick Fix actions.
 
@@ -449,8 +446,7 @@ Compiler and editor updates are intentionally separate. To update both:
 ./scripts/code
 ```
 
-For extension development, open `editors/vscode` in VS Code and press `F5`.
-The `rsts` executable must be available in `PATH`; alternatively configure `rsts.server.path` with an absolute path.
+For extension development, open `editors/vscode` in VS Code and press `F5`. The `rsts` executable must be available in `PATH`; alternatively configure `rsts.server.path` with an absolute path.
 
 **Format on save** — open user settings (`Ctrl+Shift+P` → "Preferences: Open User Settings (JSON)") and add:
 
@@ -623,9 +619,7 @@ const path: string = "https://example.com/api";
 const marker: string = "/* not a comment */";
 ```
 
-The VS Code extension provides syntax highlighting and editor commands for `//`, `/* ... */`, and documentation comments `/** ... */`. Documentation comments are parsed by the Language Server and shown in hover and completion.
-Supported tags include `@param`, `@returns`, `@deprecated`, and `@example`.
-Structured doc generation is planned for a future release.
+The VS Code extension provides syntax highlighting and editor commands for `//`, `/* ... */`, and documentation comments `/** ... */`. Documentation comments are parsed by the Language Server and shown in hover and completion. Supported tags include `@param`, `@returns`, `@deprecated`, and `@example`. Structured doc generation is planned for a future release.
 
 ### Ownership and move semantics
 
@@ -719,8 +713,7 @@ Rules enforced at compile time:
 
 ### Nullable types (`T?`)
 
-`rsts` has no `undefined`, and the `null` keyword is rejected in user code.
-Nullable values use `T?`; absence is produced by optional fields, optional, parameters, and external boundaries:
+`rsts` has no `undefined`, and the `null` keyword is rejected in user code. Nullable values use `T?`; absence is produced by optional fields, optional, parameters, and external boundaries:
 
 ```typescript
 interface Profile {
@@ -742,8 +735,7 @@ if (name) {
 }
 ```
 
-Forced unwrap (`name!`) is rejected. Check nullable values explicitly with
-`if (value)` before using them, or provide a fallback with `??`.
+Forced unwrap (`name!`) is rejected. Check nullable values explicitly with `if (value)` before using them, or provide a fallback with `??`.
 
 `let message: string;` is valid deferred initialization, but `let message = null;` is rejected. Reading a variable before it has a value is rejected at compile time.
 
@@ -845,15 +837,11 @@ const message: string = readFileSync("message.txt", "utf8");
 console.log(message);
 ```
 
-`writeFileSync` also accepts `"utf8"` or `"utf-8"` as an optional third
-argument. File errors terminate the program with a non-zero exit status.
+`writeFileSync` also accepts `"utf8"` or `"utf-8"` as an optional third argument. File errors terminate the program with a non-zero exit status.
 
 ### HTTP server
 
-The native `rsts:http` module provides a method-aware router backed by the Rust
-HTTP ecosystem. rsts programs use a TypeScript-style API while the native
-runtime delegates routing and concurrent HTTP connection handling to Axum,
-Hyper, and Tokio:
+The native `rsts:http` module provides a method-aware router backed by the Rust HTTP ecosystem. rsts programs use a TypeScript-style API while the native runtime delegates routing and concurrent HTTP connection handling to Axum, Hyper, and Tokio:
 
 ```typescript
 import { createRouter } from "rsts:http";
@@ -880,18 +868,9 @@ app.fallback(notFoundHandler);
 app.listen(3333);
 ```
 
-`HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`,
-`options`, `connect`, `trace`, and `all`. Every route receives an `HttpRequest`
-containing `method`, `path`, and `body`. The fallback handler runs only when no
-registered route and method match. Without a custom fallback, Axum supplies its
-standard `404 Not Found` response.
+`HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace`, and `all`. Every route receives an `HttpRequest` containing `method`, `path`, and `body`. The fallback handler runs only when no registered route and method match. Without a custom fallback, Axum supplies its standard `404 Not Found` response.
 
-`cors` installs Tower HTTP's CORS middleware over the complete router. Origins,
-methods, and header names use typed string arrays. `exposedHeaders` may be empty
-and `maxAge` uses seconds. Wildcards are accepted as `["*"]`, but cannot
-be combined with `credentials: true`, in accordance with browser CORS rules.
-Preflight `OPTIONS` requests are handled by the middleware before route
-dispatch.
+`cors` installs Tower HTTP's CORS middleware over the complete router. Origins, methods, and header names use typed string arrays. `exposedHeaders` may be empty and `maxAge` uses seconds. Wildcards are accepted as `["*"]`, but cannot be combined with `credentials: true`, in accordance with browser CORS rules. Preflight `OPTIONS` requests are handled by the middleware before route dispatch.
 
 On successful startup, the server prints a terminal-linkable URL:
 
@@ -911,17 +890,11 @@ Run the program and request it with:
 curl -i http://127.0.0.1:3333/health
 ```
 
-The generated executable links the native `rsts-runtime` static library. The
-runtime validates the port and route paths, limits request bodies to 1 MiB,
-uses `application/json; charset=utf-8` responses, and calculates transport
-headers through Hyper. `./scripts/rsts` builds and installs the compiler and
-this runtime together.
+The generated executable links the native `rsts-runtime` static library. The runtime validates the port and route paths, limits request bodies to 1 MiB, uses `application/json; charset=utf-8` responses, and calculates transport headers through Hyper. `./scripts/rsts` builds and installs the compiler and this runtime together.
 
 ### Interfaces, types, and objects
 
-rsts uses TypeScript-style `interface` declarations as native nominal structs.
-Object literals and field access keep familiar TypeScript syntax, while the
-compiler gives each interface a stable LLVM struct layout:
+rsts uses TypeScript-style `interface` declarations as native nominal structs. Object literals and field access keep familiar TypeScript syntax, while the compiler gives each interface a stable LLVM struct layout:
 
 ```typescript
 interface User {
@@ -945,10 +918,7 @@ const renamed: User = {
 };
 ```
 
-Unlike TypeScript interfaces, rsts interfaces are concrete native product types,
-not erased structural-only contracts. TypeScript accepts assignment or function
-arguments structurally when the required fields are present; rsts treats each
-interface name as a distinct native struct type:
+Unlike TypeScript interfaces, rsts interfaces are concrete native product types, not erased structural-only contracts. TypeScript accepts assignment or function arguments structurally when the required fields are present; rsts treats each interface name as a distinct native struct type:
 
 ```typescript
 interface SummaryUser {
@@ -973,18 +943,9 @@ const summary: SummaryUser = { id: complete.id };
 printId(summary);
 ```
 
-Fields can be marked `readonly` to prevent reassignment after initialization or
-with `?` to make them optional. Reading an optional field produces `T?`, so the
-value must be handled with the same null-safety rules as any other optional
-value. Object literals are checked for missing, extra, and incorrectly typed
-fields, and `{ ...object, key: value }` creates an immutable update with the
-same interface layout as the source object. Field-level validation metadata is
-covered separately in [Validator Decorations](#validator-decorations).
+Fields can be marked `readonly` to prevent reassignment after initialization or with `?` to make them optional. Reading an optional field produces `T?`, so the value must be handled with the same null-safety rules as any other optional value. Object literals are checked for missing, extra, and incorrectly typed fields, and `{ ...object, key: value }` creates an immutable update with the same interface layout as the source object. Field-level validation metadata is covered separately in [Validator Decorations](#validator-decorations).
 
-A named object type can also be declared with a `type` alias. The two forms are
-equivalent — they produce the same native struct layout and nominal type — so
-use whichever reads better. The formatter preserves the form you write rather
-than rewriting one into the other:
+A named object type can also be declared with a `type` alias. The two forms are equivalent — they produce the same native struct layout and nominal type — so use whichever reads better. The formatter preserves the form you write rather than rewriting one into the other:
 
 ```typescript
 // These two declarations are equivalent:
@@ -1014,12 +975,9 @@ Validator Decorations are native validation annotations for rsts. They can be at
 Validation runs in two places:
 
 - **Compile time:** when the compiler can see a literal value, such as a typed
-  object literal or a literal argument passed to a decorated function parameter,
-  it validates the value during semantic analysis and emits
-  `error[validator-decorations-failed]`.
+  object literal or a literal argument passed to a decorated function parameter,   it validates the value during semantic analysis and emits   `error[validator-decorations-failed]`.
 - **Runtime:** when the value is dynamic, codegen emits checks for decorated
-  parameters, object literals, and object updates. A failed runtime validation
-  prints a validation error and stops the process.
+  parameters, object literals, and object updates. A failed runtime validation   prints a validation error and stops the process.
 
 ```typescript
 interface UserInput {
@@ -1046,9 +1004,7 @@ const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 const safeDivide = (a: f64, @notEqual(0, "division by zero is not allowed") b: f64): f64 => a / b;
 ```
 
-Decorators can be written with no custom message, in which case rsts uses the
-validator's default message, or with a final string argument that overrides that
-message:
+Decorators can be written with no custom message, in which case rsts uses the validator's default message, or with a final string argument that overrides that message:
 
 ```typescript
 interface ContactInput {
@@ -1060,14 +1016,9 @@ interface ContactInput {
 }
 ```
 
-Default messages are stable and are used by diagnostics, hover, and runtime
-validation output unless a custom message is provided.
+Default messages are stable and are used by diagnostics, hover, and runtime validation output unless a custom message is provided.
 
-Invalid decorators produce stable diagnostics such as
-`validator-decorations-unknown`, `validator-decorations-invalid-target`, and
-`validator-decorations-invalid-argument`. Repeated or incompatible validators on the same
-target produce `validator-decorations-redundant` and `validator-decorations-contradictory`
-errors.
+Invalid decorators produce stable diagnostics such as `validator-decorations-unknown`, `validator-decorations-invalid-target`, and `validator-decorations-invalid-argument`. Repeated or incompatible validators on the same target produce `validator-decorations-redundant` and `validator-decorations-contradictory` errors.
 
 Compile-time validation example:
 
@@ -1097,34 +1048,13 @@ const buildFilter = (pageSize: i32): ProductFilter => {
 const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 ```
 
-For named interfaces with Validator Decorations, codegen emits a hidden native
-validator function named `rsts_validate_<InterfaceName>` and calls it from typed
-object literals and object updates. The generated function centralizes the
-field checks while still aborting through the standard validation panic path.
-Decorated function parameters are also centralized in hidden native validators
-named `rsts_validate_param_<function>_<parameter>_<type>`, so parameter checks
-share the same generated-function path instead of being duplicated inline in the
-function body.
+For named interfaces with Validator Decorations, codegen emits a hidden native validator function named `rsts_validate_<InterfaceName>` and calls it from typed object literals and object updates. The generated function centralizes the field checks while still aborting through the standard validation panic path. Decorated function parameters are also centralized in hidden native validators named `rsts_validate_param_<function>_<parameter>_<type>`, so parameter checks share the same generated-function path instead of being duplicated inline in the function body.
 
-Before codegen emits runtime checks, rsts normalizes the decorator list. Exact
-duplicates are emitted once, and repeated bounds keep only the strictest useful
-constraint, such as `@min(5)` over `@min(1)`. Semantic facts from validators are
-also reused when they are objective: for example, `@notEqual(0)` on a numeric
-parameter lets codegen avoid a redundant integer division-by-zero check for that
-same parameter.
+Before codegen emits runtime checks, rsts normalizes the decorator list. Exact duplicates are emitted once, and repeated bounds keep only the strictest useful constraint, such as `@min(5)` over `@min(1)`. Semantic facts from validators are also reused when they are objective: for example, `@notEqual(0)` on a numeric parameter lets codegen avoid a redundant integer division-by-zero check for that same parameter.
 
-Implicit Validator Decorations currently use the aborting validation path:
-failed runtime checks call `rsts_panic_validation`, print the validation error
-to stderr, and stop the process. The runtime also defines the ABI foundation for
-structured validation errors (`RstsValidationIssue` and `RstsValidationError`),
-which is reserved for future explicit validation APIs and external boundaries
-that should return an error value instead of aborting.
+Implicit Validator Decorations currently use the aborting validation path: failed runtime checks call `rsts_panic_validation`, print the validation error to stderr, and stop the process. The runtime also defines the ABI foundation for structured validation errors (`RstsValidationIssue` and `RstsValidationError`), which is reserved for future explicit validation APIs and external boundaries that should return an error value instead of aborting.
 
-The current runtime implementation covers numeric validators, direct string
-validators, `@regex`, common string format validators, array length validators,
-array uniqueness for primitive and string arrays, membership validators for
-primitive and string values, and optional presence validators. HTTP payload
-validation and `.env` validation are still being implemented.
+The current runtime implementation covers numeric validators, direct string validators, `@regex`, common string format validators, array length validators, array uniqueness for primitive and string arrays, membership validators for primitive and string values, and optional presence validators. HTTP payload validation and `.env` validation are still being implemented.
 
 #### Numeric validators
 
@@ -1240,13 +1170,7 @@ interface StringRules {
 | `@includes(string)` | string | `value must include <string>` |
 | `@regex(RegExp, string?)` | string | `value must match <pattern>` |
 
-`@regex(/pattern/flags)` uses the native Rust `regex` crate with predictable
-performance. Regex literals are part of the rsts language and use
-TypeScript-style `/pattern/flags` syntax; their type is `RegExp`. Supported
-flags are `i`, `m`, `s`, and `x`; unsupported JavaScript flags are rejected by the compiler. Common
-JavaScript-style regular expression constructs are supported, including anchors,
-character classes, groups, alternation, and quantifiers. Look-ahead,
-look-behind, and backreferences are intentionally not supported.
+`@regex(/pattern/flags)` uses the native Rust `regex` crate with predictable performance. Regex literals are part of the rsts language and use TypeScript-style `/pattern/flags` syntax; their type is `RegExp`. Supported flags are `i`, `m`, `s`, and `x`; unsupported JavaScript flags are rejected by the compiler. Common JavaScript-style regular expression constructs are supported, including anchors, character classes, groups, alternation, and quantifiers. Look-ahead, look-behind, and backreferences are intentionally not supported.
 
 #### String format validators
 
@@ -1297,15 +1221,7 @@ interface ContactRules {
 | `@cpf(string?)` | string | `value must be a valid Brazilian CPF` |
 | `@cnpj(string?)` | string | `value must be a valid Brazilian CNPJ` |
 
-`@email` validates a practical ASCII subset: one `@`, non-empty local part and
-domain, no whitespace or control characters, no consecutive dots, domain labels
-that do not start or end with `-`, and a TLD with at least two characters.
-`@cep` accepts `00000000` and `00000-000`. `@cpf` accepts `00000000000` and
-`000.000.000-00`, rejects repeated digit sequences, and validates both check
-digits. `@cnpj` accepts numeric and alphanumeric CNPJ values in compact
-(`AAAAAAAAAAAA00`) or masked (`AA.AAA.AAA/AAAA-00`) form; the first 12
-characters may be ASCII alphanumeric, while the final 2 characters must be
-numeric check digits.
+`@email` validates a practical ASCII subset: one `@`, non-empty local part and domain, no whitespace or control characters, no consecutive dots, domain labels that do not start or end with `-`, and a TLD with at least two characters. `@cep` accepts `00000000` and `00000-000`. `@cpf` accepts `00000000000` and `000.000.000-00`, rejects repeated digit sequences, and validates both check digits. `@cnpj` accepts numeric and alphanumeric CNPJ values in compact (`AAAAAAAAAAAA00`) or masked (`AA.AAA.AAA/AAAA-00`) form; the first 12 characters may be ASCII alphanumeric, while the final 2 characters must be numeric check digits.
 
 #### Arrays, equality, and presence
 
@@ -1375,17 +1291,9 @@ interface SearchRules {
 | `@optional()` | optional | `value is optional` |
 | `@required(string?)` | any | `value is required` |
 
-Array length validators (`@minItems`, `@maxItems`, `@lengthItems`, and
-`@notEmptyItems`) run both in compile-time literal validation and in runtime
-checks for dynamic values. Optional presence validators (`@notNull` and
-`@required`) also emit runtime checks when the stored value is optional. Runtime
-checks for `@in` and `@notIn` support primitive and string values. Runtime
-checks for `@unique` support arrays of primitive values, strings, tuples, object
-types, and named interfaces whose fields also support structural equality.
+Array length validators (`@minItems`, `@maxItems`, `@lengthItems`, and `@notEmptyItems`) run both in compile-time literal validation and in runtime checks for dynamic values. Optional presence validators (`@notNull` and `@required`) also emit runtime checks when the stored value is optional. Runtime checks for `@in` and `@notIn` support primitive and string values. Runtime checks for `@unique` support arrays of primitive values, strings, tuples, object types, and named interfaces whose fields also support structural equality.
 
-`@optional()` is metadata for nullable `T?` values at external boundaries. It is
-the counterpart of `@required()` and never aborts by itself; it does not make the
-`null` literal a valid way to populate an object field.
+`@optional()` is metadata for nullable `T?` values at external boundaries. It is the counterpart of `@required()` and never aborts by itself; it does not make the `null` literal a valid way to populate an object field.
 
 #### HTTP boundary marker
 
@@ -1399,22 +1307,15 @@ const createUser = (@body() input: UserInput): void => {
 | --- | --- | --- |
 | `@body()` | parameter | `request body is invalid` |
 
-`@body()` is metadata for HTTP handler boundaries. Structured HTTP `400 Bad
-Request` validation responses are still being implemented.
+`@body()` is metadata for HTTP handler boundaries. Structured HTTP `400 Bad Request` validation responses are still being implemented.
 
-The Language Server offers validator autocomplete after `@` and hover
-documentation with each validator signature, default message, and concrete
-message when the decorator arguments are known.
+The Language Server offers validator autocomplete after `@` and hover documentation with each validator signature, default message, and concrete message when the decorator arguments are known.
 
 ### Enums
 
-rsts uses TypeScript-style `enum` declarations, but lowers them like the modern
-`const` + `as const` pattern: each member becomes a native constant and the
-enum name is a closed nominal type. There is no runtime object — members are
-compiled directly to their underlying value.
+rsts uses TypeScript-style `enum` declarations, but lowers them like the modern `const` + `as const` pattern: each member becomes a native constant and the enum name is a closed nominal type. There is no runtime object — members are compiled directly to their underlying value.
 
-A nominal enum has no explicit values; members receive automatic `i32`
-discriminants and never convert implicitly to an integer:
+A nominal enum has no explicit values; members receive automatic `i32` discriminants and never convert implicitly to an integer:
 
 ```typescript
 enum Status {
@@ -1426,8 +1327,7 @@ enum Status {
 const state: Status = Status.Pending;
 ```
 
-A primitive enum infers its representation from the member values — `i32` for
-integers, `string` for strings, and `boolean` for booleans:
+A primitive enum infers its representation from the member values — `i32` for integers, `string` for strings, and `boolean` for booleans:
 
 ```typescript
 enum HttpStatus {
@@ -1446,8 +1346,7 @@ enum FeatureFlag {
 }
 ```
 
-The representation can also be declared explicitly. The allowed types are
-`i32`, `i64`, `i128`, `string`, and `boolean` (floats are not allowed):
+The representation can also be declared explicitly. The allowed types are `i32`, `i64`, `i128`, `string`, and `boolean` (floats are not allowed):
 
 ```typescript
 enum Permission: i64 {
@@ -1465,12 +1364,9 @@ Enums are validated for safety:
 - Float values are rejected (`E0701`).
 - An inferred `i32` value that does not fit suggests `i64` or `i128` (`E0705`).
 - There is no implicit conversion from an enum to its underlying primitive. An
-  enum is **not** assignable to its representation type, so `const s: string =
-  Role.Admin;` is an error — unwrap it with an explicit `as` cast
-  (`const s: string = Role.Admin as string;`).
+  enum is **not** assignable to its representation type, so `const s: string =   Role.Admin;` is an error — unwrap it with an explicit `as` cast   (`const s: string = Role.Admin as string;`).
 
-`console.log` prints an enum directly by its underlying value, just like
-TypeScript, so no cast is needed for output:
+`console.log` prints an enum directly by its underlying value, just like TypeScript, so no cast is needed for output:
 
 ```typescript
 console.log(Role.Admin); // prints: admin
@@ -1479,9 +1375,7 @@ const name: string = Role.Admin as string; // explicit cast to use as a string
 
 ### RegExp
 
-`RegExp` is a native rsts type for regular expressions. It keeps the familiar
-TypeScript syntax while using the Rust `regex` crate in the runtime, so matching
-is native, deterministic, and does not depend on JavaScript or Node.js.
+`RegExp` is a native rsts type for regular expressions. It keeps the familiar TypeScript syntax while using the Rust `regex` crate in the runtime, so matching is native, deterministic, and does not depend on JavaScript or Node.js.
 
 ```typescript
 const regex: RegExp = /hello world/i;
@@ -1497,9 +1391,7 @@ const dynamic: RegExp = new RegExp("^[a-z0-9-]+$", "i");
 | `new RegExp(pattern: string)` | Runtime constructor with no flags |
 | `new RegExp(pattern: string, flags: string)` | Runtime constructor with flags |
 
-`new RegExp(...)` accepts string expressions only. Literal constructor arguments
-are validated during type checking; dynamic values are validated by the native
-runtime before use.
+`new RegExp(...)` accepts string expressions only. Literal constructor arguments are validated during type checking; dynamic values are validated by the native runtime before use.
 
 ```typescript
 const slugLiteral: RegExp = /^[a-z0-9-]+$/i;
@@ -1518,17 +1410,14 @@ const slugDynamic: RegExp = new RegExp(source, flags);
 | `s` | `dotAll` | `.` also matches newlines |
 | `x` | none | Extended/free-spacing mode |
 
-Unsupported flags are compile-time errors when written literally and runtime
-errors when supplied dynamically:
+Unsupported flags are compile-time errors when written literally and runtime errors when supplied dynamically:
 
 ```typescript
 const invalidLiteral: RegExp = /test/g;          // error E0309
 const invalidDynamic: RegExp = new RegExp("test", "g"); // error E0309
 ```
 
-The `g`, `u`, `y`, and `d` flags are intentionally not supported. Global
-matching is explicit through `execAll()` and `matchAll()` instead of implicit
-stateful `lastIndex` mutation.
+The `g`, `u`, `y`, and `d` flags are intentionally not supported. Global matching is explicit through `execAll()` and `matchAll()` instead of implicit stateful `lastIndex` mutation.
 
 #### Properties
 
@@ -1563,8 +1452,7 @@ console.log(email.lastIndex); // 0
 | `execAll(str: string)` | `string[][]?` | All non-overlapping matches as an array of match arrays, or `null` if none |
 | `toString()` | `string` | String representation of the regex pattern |
 
-`exec()` returns `string[]?` because matching can fail. The returned array
-contains the full match at index `0`, followed by capture groups.
+`exec()` returns `string[]?` because matching can fail. The returned array contains the full match at index `0`, followed by capture groups.
 
 ```typescript
 const email: RegExp = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
@@ -1578,8 +1466,7 @@ if (result) {
 }
 ```
 
-For regex literals, rsts tracks the capture count. After an explicit presence
-check, a constant out-of-range index is rejected at compile time:
+For regex literals, rsts tracks the capture count. After an explicit presence check, a constant out-of-range index is rejected at compile time:
 
 ```typescript
 const result: string[]? = /^([a-z]+)$/.exec("hello");
@@ -1610,8 +1497,7 @@ if (words) {
 | `.replace(re: RegExp, replacement: string)` | `string` | Replace first occurrence only (no `g` flag) |
 | `.split(re: RegExp)` | `string[]` | Split the string at every match |
 
-`replace` and `split` also accept a `string` as the first argument (falling back
-to the literal string runtime).
+`replace` and `split` also accept a `string` as the first argument (falling back to the literal string runtime).
 
 ```typescript
 const input: string = "hello@example.com";
@@ -1640,8 +1526,7 @@ interface UserInput {
 }
 ```
 
-The validator runs for compile-time literal validation and for emitted runtime
-checks where required.
+The validator runs for compile-time literal validation and for emitted runtime checks where required.
 
 #### Diagnostics and Safety
 
@@ -1656,8 +1541,7 @@ checks where required.
 
 #### Limitations
 
-rsts does not aim to be a byte-for-byte clone of JavaScript `RegExp`. Current
-intentional differences:
+rsts does not aim to be a byte-for-byte clone of JavaScript `RegExp`. Current intentional differences:
 
 - No mutable `lastIndex`.
 - No `g`, `u`, `y`, or `d` flags.
@@ -1689,19 +1573,11 @@ const words: string[] = ["native", "Rust", "arrays"];
 console.log(words.join(" "));
 ```
 
-Both `T[]` and `Array<T>` are accepted. Elements are checked against the
-declared type, empty literals require contextual typing, and every indexed read
-or write performs a runtime bounds check. Element writes require a `let` array.
+Both `T[]` and `Array<T>` are accepted. Elements are checked against the declared type, empty literals require contextual typing, and every indexed read or write performs a runtime bounds check. Element writes require a `let` array.
 
-The native backend implements `push`, `unshift`, `reverse`, `includes`,
-`indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`,
-`toReversed`, `with`, `join`, `map`, `filter`, `some`, `every`, `find`,
-`findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`,
-`sort`, `toSorted`, `flat`, and `flatMap`. Mutating methods require a `let`
-receiver.
+The native backend implements `push`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `map`, `filter`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sort`, `toSorted`, `flat`, and `flatMap`. Mutating methods require a `let` receiver.
 
-Functional methods contextually infer callback parameter and return types. A
-callback may consume any prefix of the `(value, index, array)` parameter list:
+Functional methods contextually infer callback parameter and return types. A callback may consume any prefix of the `(value, index, array)` parameter list:
 
 ```typescript
 const values: i32[] = [1, 2, 3, 4];
@@ -1712,35 +1588,17 @@ const found: i32? = selected.find(value => value === 8);
 const expanded: i32[] = values.flatMap(value => [value, value * 10]);
 ```
 
-Callbacks execute synchronously through a typed native closure ABI. Temporary
-callback environments are released when the method finishes, while closure
-values supplied through variables retain ownership of their environments.
-`reduce` and `reduceRight` reject an empty array without an initial value at
-runtime. `find` and `findLast` return `T?`; index variants return `-1` when no
-element matches.
+Callbacks execute synchronously through a typed native closure ABI. Temporary callback environments are released when the method finishes, while closure values supplied through variables retain ownership of their environments. `reduce` and `reduceRight` reject an empty array without an initial value at runtime. `find` and `findLast` return `T?`; index variants return `-1` when no element matches.
 
-`sort` mutates a `let` array, while `toSorted` returns a copy. Default sorting
-supports native numeric, boolean, and string arrays; other element types require
-a comparator. `flat` accepts a non-negative integer literal depth so its native
-result type is known at compile time. This is an intentional difference from
-JavaScript's dynamically typed depth expressions.
+`sort` mutates a `let` array, while `toSorted` returns a copy. Default sorting supports native numeric, boolean, and string arrays; other element types require a comparator. `flat` accepts a non-negative integer literal depth so its native result type is known at compile time. This is an intentional difference from JavaScript's dynamically typed depth expressions.
 
-`length` follows the TypeScript API. `capacity` is a read-only rsts extension
-that exposes the reserved native storage used by the Rust-backed array. The
-internal data pointer is deliberately not accessible from safe rsts code.
+`length` follows the TypeScript API. `capacity` is a read-only rsts extension that exposes the reserved native storage used by the Rust-backed array. The internal data pointer is deliberately not accessible from safe rsts code.
 
-Array capacity cannot currently be assigned or reserved explicitly. A literal
-starts with capacity equal to its element count, so `[10, 20, 30]` has length
-and capacity `3`; an empty literal starts with capacity `0`. Mutating operations
-grow capacity automatically when length would exceed it. The growth factor is
-an implementation detail and programs must not depend on its exact value.
+Array capacity cannot currently be assigned or reserved explicitly. A literal starts with capacity equal to its element count, so `[10, 20, 30]` has length and capacity `3`; an empty literal starts with capacity `0`. Mutating operations grow capacity automatically when length would exceed it. The growth factor is an implementation detail and programs must not depend on its exact value.
 
 ### Tuples
 
-Tuples use TypeScript-style `[T, U]` type syntax and fixed-length array literal
-syntax. They compile to native LLVM structs (`{ T, U, … }`) and support
-heterogeneous elements, constant index access, destructuring, nesting, and use
-as function parameters and return types:
+Tuples use TypeScript-style `[T, U]` type syntax and fixed-length array literal syntax. They compile to native LLVM structs (`{ T, U, … }`) and support heterogeneous elements, constant index access, destructuring, nesting, and use as function parameters and return types:
 
 ```typescript
 const point: [f64, f64] = [3.0, 4.0];
@@ -1757,10 +1615,7 @@ const lengthSquared = (point: [f64, f64]): f64 => {
 };
 ```
 
-Tuple indexes must be integer literals so the compiler can prove the access is
-within bounds at compile time; an out-of-range index is a compile error
-(`E2493`), and a non-literal index is rejected because each position has its own
-type.
+Tuple indexes must be integer literals so the compiler can prove the access is within bounds at compile time; an out-of-range index is a compile error (`E2493`), and a non-literal index is rejected because each position has its own type.
 
 `console.log` prints a tuple as `[1, "one"]`:
 
@@ -1770,18 +1625,14 @@ console.log(pair); // [1, "one"]
 
 #### Ownership, mutation, and borrowing
 
-Tuples follow the same Rust-inspired ownership rules as the rest of the
-language:
+Tuples follow the same Rust-inspired ownership rules as the rest of the language:
 
 - A tuple is **Copy when all of its elements are Copy** (e.g. `[i32, i32]`),
-  mirroring Rust's `(i32, i32)`. A tuple that contains a non-Copy type such as
-  `string` **moves** on assignment and cannot be used afterwards.
+  mirroring Rust's `(i32, i32)`. A tuple that contains a non-Copy type such as   `string` **moves** on assignment and cannot be used afterwards.
 - Declare the tuple with `let` to assign into a position by index. The element
-  type is checked (`E0308`); assigning into a `const` tuple is rejected
-  (`E0384`).
+  type is checked (`E0308`); assigning into a `const` tuple is rejected   (`E0384`).
 - A Copy tuple is passed to a function by value (copied), so no borrow is
-  needed. A tuple can still be borrowed with `&` and indexed through the
-  reference (auto-deref, like Rust) — useful to avoid moving a non-Copy tuple.
+  needed. A tuple can still be borrowed with `&` and indexed through the   reference (auto-deref, like Rust) — useful to avoid moving a non-Copy tuple.
 
 ```typescript
 let pair: [i32, string] = [1, "a"];
@@ -1806,9 +1657,7 @@ console.log(sum(coords)); // 7 — passed by value (Copy)
 
 ### Closures
 
-Function values use a native closure representation containing a function
-pointer and an environment pointer. Copy values referenced from an outer scope
-are captured by value:
+Function values use a native closure representation containing a function pointer and an environment pointer. Copy values referenced from an outer scope are captured by value:
 
 ```typescript
 const factor: i32 = 3;
@@ -1819,17 +1668,11 @@ const transform: (i32) => i32 =
 console.log(transform(10)); // 32
 ```
 
-The compiler analyzes referenced names, allocates a typed native environment,
-emits an environment-aware LLVM function, and passes the environment through
-indirect calls. Synchronous functional-array callbacks may capture lexical
-values without transferring ownership of the captured resource. Capture
-ownership for escaping non-Copy closures and escaping-borrow lifetime validation
-remain prerequisites for unrestricted closures.
+The compiler analyzes referenced names, allocates a typed native environment, emits an environment-aware LLVM function, and passes the environment through indirect calls. Synchronous functional-array callbacks may capture lexical values without transferring ownership of the captured resource. Capture ownership for escaping non-Copy closures and escaping-borrow lifetime validation remain prerequisites for unrestricted closures.
 
 ### Generics
 
-Named functions support TypeScript-style type parameters, explicit type
-arguments, local inference from arguments, and `extends` constraints:
+Named functions support TypeScript-style type parameters, explicit type arguments, local inference from arguments, and `extends` constraints:
 
 ```typescript
 const identity = <T>(value: T): T => value;
@@ -1840,21 +1683,13 @@ const message: string = identity("rsts");
 const constrained: string = first("native");
 ```
 
-Generics use native monomorphization. The compiler infers or validates each
-concrete type combination and emits one LLVM function specialization per unique
-combination; no runtime type metadata or dynamic dispatch is added. Generic
-substitution is recursive through arrays, references, optionals, and function
-types.
+Generics use native monomorphization. The compiler infers or validates each concrete type combination and emits one LLVM function specialization per unique combination; no runtime type metadata or dynamic dispatch is added. Generic substitution is recursive through arrays, references, optionals, and function types.
 
-Generic function values and trait-style bounds remain pending. Contextual
-callback inference and generic collection methods are supported by native
-arrays. The remaining gaps prevent the current subset
-from being described as full TypeScript generic compatibility.
+Generic function values and trait-style bounds remain pending. Contextual callback inference and generic collection methods are supported by native arrays. The remaining gaps prevent the current subset from being described as full TypeScript generic compatibility.
 
 ### Modules
 
-Local modules use named imports and declaration exports. Relative imports may
-include the `.rsts` extension or omit it:
+Local modules use named imports and declaration exports. Relative imports may include the `.rsts` extension or omit it:
 
 ```typescript
 // math.rsts
@@ -1870,22 +1705,15 @@ const result: i32 = add(40, multiplier);
 console.log(result);
 ```
 
-Imports are resolved recursively at compile time. Circular imports, duplicate
-names and imports of non-exported symbols are compilation errors. Native
-standard-library modules use the `rsts:` prefix. Default imports, namespace
-imports, reexports and external packages are not supported yet.
+Imports are resolved recursively at compile time. Circular imports, duplicate names and imports of non-exported symbols are compilation errors. Native standard-library modules use the `rsts:` prefix. Default imports, namespace imports, reexports and external packages are not supported yet.
 
 ### Error handling
 
-rsts uses TypeScript's `throw` / `try` / `catch` / `finally` syntax. Error
-propagation is **stack-unwinding-free**: the compiler converts each `try` block
-into a stack-allocated flag and value slot checked after the body exits, so the
-happy path carries zero overhead.
+rsts uses TypeScript's `throw` / `try` / `catch` / `finally` syntax. Error propagation is **stack-unwinding-free**: the compiler converts each `try` block into a stack-allocated flag and value slot checked after the body exits, so the happy path carries zero overhead.
 
 #### `throw`
 
-`throw` accepts any typed value. The thrown type is inferred from the
-expression and verified against the enclosing `catch` clause at compile time.
+`throw` accepts any typed value. The thrown type is inferred from the expression and verified against the enclosing `catch` clause at compile time.
 
 ```typescript
 const divide = (a: f64, b: f64): f64 => {
@@ -1898,8 +1726,7 @@ const divide = (a: f64, b: f64): f64 => {
 
 #### `try / catch`
 
-The catch clause must declare an explicit type annotation. The compiler emits
-a type error (`E0308`) when the thrown type is not assignable to the catch type.
+The catch clause must declare an explicit type annotation. The compiler emits a type error (`E0308`) when the thrown type is not assignable to the catch type.
 
 ```typescript
 try {
@@ -1912,8 +1739,7 @@ try {
 
 #### `try / catch / finally`
 
-The `finally` block runs unconditionally after the try body exits. It is emitted
-into both exit paths (error and success) at the LLVM level.
+The `finally` block runs unconditionally after the try body exits. It is emitted into both exit paths (error and success) at the LLVM level.
 
 ```typescript
 try {
@@ -1927,8 +1753,7 @@ try {
 
 #### Nested `try` blocks
 
-Inner `throw` statements are caught by the innermost enclosing `catch`. Each
-try block maintains its own independent catch frame on the stack.
+Inner `throw` statements are caught by the innermost enclosing `catch`. Each try block maintains its own independent catch frame on the stack.
 
 ```typescript
 try {
@@ -2097,9 +1922,7 @@ const b: i32[] = [...a, 4, 5];  // [1, 2, 3, 4, 5]
 
 ### Union types
 
-`rsts` supports **union types** via `type` aliases with `|` syntax. Each variant
-is an inline object. All variants are merged into a flat LLVM struct at compile
-time; fields not present in a given variant default to zero values:
+`rsts` supports **union types** via `type` aliases with `|` syntax. Each variant is an inline object. All variants are merged into a flat LLVM struct at compile time; fields not present in a given variant default to zero values:
 
 ```typescript
 type ID =
@@ -2110,15 +1933,9 @@ const userID: ID = { kind: "numeric", value: 42 };
 const productID: ID = { kind: "sku", label: "RSTS-001" };
 ```
 
-Union types are checked at compile time: assignment succeeds if the provided
-fields are a subset of the merged variant fields. Unused fields are filled with
-zero values (empty/absent storage for pointer-backed values, 0 for numbers,
-false for booleans).
+Union types are checked at compile time: assignment succeeds if the provided fields are a subset of the merged variant fields. Unused fields are filled with zero values (empty/absent storage for pointer-backed values, 0 for numbers, false for booleans).
 
-Tagged unions narrow through literal discriminant checks. The compiler tracks
-both positive and negative branches, including unions with more than two
-variants, so each branch exposes the fields that remain valid for the narrowed
-variant set:
+Tagged unions narrow through literal discriminant checks. The compiler tracks both positive and negative branches, including unions with more than two variants, so each branch exposes the fields that remain valid for the narrowed variant set:
 
 ```typescript
 type Shape =
@@ -2140,11 +1957,9 @@ const printShape = (shape: Shape): void => {
 
 ### Pattern Match (`match`)
 
-> ⚠️ **TypeScript divergence**: `match` and `when` are reserved keywords in
-> rsts. TypeScript has no native pattern matching syntax.
+> ⚠️ **TypeScript divergence**: `match` and `when` are reserved keywords in rsts. TypeScript has no native pattern matching syntax.
 
-Pattern matching destructures and matches values using `when`/`=>` arms.
-Combined with union types, it mirrors the expressiveness of Rust enums:
+Pattern matching destructures and matches values using `when`/`=>` arms. Combined with union types, it mirrors the expressiveness of Rust enums:
 
 ```typescript
 // Discriminated union (equivalent to a Rust enum)
@@ -2186,17 +2001,11 @@ Supported patterns:
 - `when ({ key: "literal", key2 }) =>` — object destructure with literal field matching and bindings
 - `when [a, b, ...rest] =>` — parsed, but currently rejected with a semantic diagnostic until array-pattern codegen is implemented
 
-The compiler narrows the matched variant and exposes only the fields present in
-that variant as typed bindings in the arm body and guard.
-For union subjects, `match` must cover every variant unless it has a wildcard
-or default arm. Arms that cannot be reached are reported as warnings.
+The compiler narrows the matched variant and exposes only the fields present in that variant as typed bindings in the arm body and guard. For union subjects, `match` must cover every variant unless it has a wildcard or default arm. Arms that cannot be reached are reported as warnings.
 
 ### Type Assertions (`as`)
 
-Type assertions use the `as` keyword to explicitly tell the compiler that a
-value should be treated as a different type. This is a compile-time-only
-construct — no runtime check is performed in release builds, though debug
-builds may validate the conversion.
+Type assertions use the `as` keyword to explicitly tell the compiler that a value should be treated as a different type. This is a compile-time-only construct — no runtime check is performed in release builds, though debug builds may validate the conversion.
 
 ```typescript
 const value: i32 = 42;
@@ -2206,37 +2015,28 @@ const truncated: u32 = 256 as u32;
 const promoted: i128 = truncated as i128;
 ```
 
-Numeric conversions between `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`,
-`f64`, and `f128` follow LLVM truncation, extension, signedness, and float/int
-conversion rules:
+Numeric conversions between `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, and `f128` follow LLVM truncation, extension, signedness, and float/int conversion rules:
 
-- **Signed to signed**: Extension preserves sign; truncation discards high bits
-  (wrapping semantics for unsigned types)
-- **Integer to float**: Converts to nearest representable float, with truncation
-  if the float type cannot represent the integer exactly
+- **Signed to signed**: Extension preserves sign; truncation discards high bits (wrapping semantics for unsigned types)
+- **Integer to float**: Converts to nearest representable float, with truncation if the float type cannot represent the integer exactly
 - **Float to integer**: Truncates toward zero (fractional part is discarded)
-- **Unsigned wrapping**: Converting a large `u64`/`u128` to a smaller `u32` uses
-  modular arithmetic (high bits wrap around)
+- **Unsigned wrapping**: Converting a large `u64`/`u128` to a smaller `u32` uses modular arithmetic (high bits wrap around)
 
 ```typescript
-const big: i64 = i32.MAX as i64;      // extension: preserves value
+const big: i64 = i32.MAX as i64;       // extension: preserves value
 const small: i32 = big as i32;         // truncation: wraps if overflow
 const float: f64 = 42 as f64;          // conversion
 const back: i32 = float as i32;        // truncates toward zero
 const wrapped: u32 = u64.MAX as u32;   // wrapping: high bits discarded
 ```
 
-Debug builds may validate conversions that would overflow or lose precision;
-release builds use LLVM's native conversion semantics without checks.
+Debug builds may validate conversions that would overflow or lose precision; release builds use LLVM's native conversion semantics without checks.
 
-Non-primitive assertions (object types, arrays) pass through as identity. This is
-equivalent to TypeScript's `value as Type` syntax.
+Non-primitive assertions (object types, arrays) pass through as identity. This is equivalent to TypeScript's `value as Type` syntax.
 
 ### `typeof` Operator
 
-The `typeof` operator returns a string describing the rsts type of a value.
-Primitive numeric types keep their native names, so `i32`, `u64`, and `f128`
-are distinct results instead of collapsing to JavaScript's `"number"`:
+The `typeof` operator returns a string describing the rsts type of a value. Primitive numeric types keep their native names, so `i32`, `u64`, and `f128` are distinct results instead of collapsing to JavaScript's `"number"`:
 
 ```typescript
 const t1: string = typeof 42;       // "i32"
@@ -2252,8 +2052,7 @@ type T = typeof 42;
 const x: T = 100;   // T is i32
 ```
 
-**Narrowing** — `typeof` comparisons in `if` conditions narrow the flow type
-of the variable:
+**Narrowing** — `typeof` comparisons in `if` conditions narrow the flow type of the variable:
 
 ```typescript
 const value: string | i32 = 42;
@@ -2262,8 +2061,7 @@ if (typeof value === "i32") {
 }
 ```
 
-At runtime, `typeof` on a union reads the union tag and returns the native type
-name of the active variant.
+At runtime, `typeof` on a union reads the union tag and returns the native type name of the active variant.
 
 ---
 
