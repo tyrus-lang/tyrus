@@ -14,6 +14,7 @@ use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, 
 
 mod arrays;
 mod cors;
+mod env;
 mod http;
 mod panic;
 mod strings;
@@ -22,6 +23,7 @@ mod validation;
 
 pub use arrays::*;
 pub use cors::*;
+pub use env::*;
 pub use http::*;
 pub use panic::*;
 pub use strings::*;

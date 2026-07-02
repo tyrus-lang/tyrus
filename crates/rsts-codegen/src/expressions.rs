@@ -280,6 +280,12 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_array_literal(values, &element)
             }
             Expr::FieldAccess { object, field } => {
+                if self.is_process_env(object) {
+                    let ty = self.env_declared_type(field).ok_or_else(|| {
+                        format!("internal: env variable `{field}` missing from the env schema")
+                    })?;
+                    return self.emit_env_get(field, &ty);
+                }
                 if let Expr::Ident(type_name) = object.as_ref() {
                     if let Some(value) = self.emit_numeric_constant(type_name, field) {
                         return Ok(value);
@@ -2367,6 +2373,9 @@ impl<'ctx> Codegen<'ctx> {
                 .infer_array_literal_type(values)
                 .map(|element| Type::Array(Box::new(element))),
             Expr::FieldAccess { object, field } => {
+                if self.is_process_env(object) {
+                    return self.env_declared_type(field);
+                }
                 if let Expr::Ident(type_name) = object.as_ref() {
                     if let Some(ty) = numeric_constant_type(type_name, field) {
                         return Some(ty);

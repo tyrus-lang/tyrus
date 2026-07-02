@@ -819,6 +819,7 @@ fn env_fields(env_source: &str) -> Vec<rsts_core::ast::Field> {
         "invalid env fixture: {diagnostics:?}"
     );
     rsts_core::env::EnvSchema {
+        env_file: ".env".to_string(),
         file_path: std::path::PathBuf::from(".env"),
         source: env_source.to_string(),
         vars,

@@ -19,11 +19,13 @@ use inkwell::values::{
 };
 use inkwell::IntPredicate;
 use rsts_core::ast::*;
+use rsts_core::env::EnvSchema;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 mod arrays;
 mod core;
+mod env;
 mod expressions;
 mod filesystem;
 mod functional_arrays;
@@ -70,6 +72,25 @@ pub struct Codegen<'ctx> {
     /// Whether the binary is compiled with optimizations (release).
     /// When false (debug), runtime checks for overflow and narrowing casts are added.
     optimized: bool,
+    /// Startup work for the env schema (init + per-variable validation).
+    /// `take`n by the first `main` block, so it is emitted exactly once.
+    env_startup: Option<EnvStartup>,
+    /// Declared type of each env variable, for `process.env.<NAME>` lowering.
+    env_var_types: HashMap<String, Type>,
+}
+
+struct EnvStartup {
+    /// The `security.envFile` path, resolved by the binary relative to its
+    /// working directory.
+    file: String,
+    vars: Vec<EnvStartupVar>,
+}
+
+struct EnvStartupVar {
+    name: String,
+    ty: Type,
+    message: Option<String>,
+    decorators: Vec<ValidatorDecorator>,
 }
 
 #[derive(Clone)]
@@ -87,8 +108,24 @@ pub fn compile(
     output_path: &str,
     optimize: bool,
 ) -> Result<(), String> {
+    compile_with_env(program, project_name, output_path, optimize, None)
+}
+
+/// Compiles a checked rsts program to LLVM IR with an env schema: the
+/// generated `main` loads the env file, validates every declared variable, and
+/// `process.env.<NAME>` accesses lower to typed runtime getters.
+pub fn compile_with_env(
+    program: &Program,
+    project_name: &str,
+    output_path: &str,
+    optimize: bool,
+    env_schema: Option<&EnvSchema>,
+) -> Result<(), String> {
     let context = Context::create();
-    let codegen = Codegen::new(&context, project_name, optimize);
+    let mut codegen = Codegen::new(&context, project_name, optimize);
+    if let Some(schema) = env_schema {
+        codegen.set_env_schema(schema);
+    }
     codegen.compile(program, output_path)
 }
 

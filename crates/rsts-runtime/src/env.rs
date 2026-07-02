@@ -1,0 +1,325 @@
+//! Environment variable loading for generated rsts programs.
+//!
+//! `rsts_env_init` loads the `.env` file configured in rsts.json at process
+//! startup; values from the real process environment take precedence over the
+//! file, which acts as a fallback. `rsts_env_require` then validates presence
+//! and type of every declared variable exactly once, caching the parsed value,
+//! so the typed getters are cheap lookups. Failures abort through the
+//! validation panic path (stderr + non-zero exit status).
+
+use super::panic::abort_with;
+use std::collections::HashMap;
+use std::ffi::{c_char, CStr, CString};
+use std::sync::{Mutex, OnceLock};
+
+/// Type codes shared with codegen (`rsts-codegen` emits the matching constant
+/// for each `@type` in the env schema).
+pub const ENV_TYPE_STRING: u32 = 0;
+pub const ENV_TYPE_BOOL: u32 = 1;
+pub const ENV_TYPE_I32: u32 = 2;
+pub const ENV_TYPE_I64: u32 = 3;
+pub const ENV_TYPE_U32: u32 = 4;
+pub const ENV_TYPE_U64: u32 = 5;
+pub const ENV_TYPE_F32: u32 = 6;
+pub const ENV_TYPE_F64: u32 = 7;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Parsed {
+    Str,
+    Bool(bool),
+    I64(i64),
+    U64(u64),
+    F64(f64),
+}
+
+#[derive(Default)]
+struct EnvState {
+    /// Merged raw values: the real process environment wins over the file.
+    raw: HashMap<String, String>,
+    /// Values parsed and validated by `rsts_env_require`.
+    parsed: HashMap<String, Parsed>,
+}
+
+static ENV: OnceLock<Mutex<EnvState>> = OnceLock::new();
+
+fn state() -> &'static Mutex<EnvState> {
+    ENV.get_or_init(Mutex::default)
+}
+
+/// Parses `.env` file content into raw values: `KEY=VALUE` lines split at the
+/// first `=`; blank lines, `#` comments, and decorator lines are ignored.
+fn parse_env_file(content: &str) -> HashMap<String, String> {
+    let mut values = HashMap::new();
+    for line in content.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('@') {
+            continue;
+        }
+        let Some(eq_index) = line.find('=') else {
+            continue;
+        };
+        let key = line[..eq_index].trim();
+        if key.is_empty() {
+            continue;
+        }
+        values
+            .entry(key.to_string())
+            .or_insert_with(|| line[eq_index + 1..].trim().to_string());
+    }
+    values
+}
+
+/// The real process environment takes precedence over the file values.
+fn resolve(name: &str, file_values: &HashMap<String, String>) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .or_else(|| file_values.get(name).cloned())
+}
+
+fn parse_typed(value: &str, type_code: u32) -> Option<Parsed> {
+    match type_code {
+        ENV_TYPE_STRING => Some(Parsed::Str),
+        ENV_TYPE_BOOL => match value {
+            "true" => Some(Parsed::Bool(true)),
+            "false" => Some(Parsed::Bool(false)),
+            _ => None,
+        },
+        ENV_TYPE_I32 => value.parse::<i32>().ok().map(|v| Parsed::I64(v as i64)),
+        ENV_TYPE_I64 => value.parse::<i64>().ok().map(Parsed::I64),
+        ENV_TYPE_U32 => value.parse::<u32>().ok().map(|v| Parsed::U64(v as u64)),
+        ENV_TYPE_U64 => value.parse::<u64>().ok().map(Parsed::U64),
+        ENV_TYPE_F32 => value.parse::<f32>().ok().map(|v| Parsed::F64(v as f64)),
+        ENV_TYPE_F64 => value.parse::<f64>().ok().map(Parsed::F64),
+        _ => None,
+    }
+}
+
+unsafe fn text_or_abort(value: *const c_char, what: &str) -> String {
+    if value.is_null() {
+        abort_with(
+            std::ptr::null(),
+            &format!("rsts runtime error: null {what}"),
+        );
+    }
+    CStr::from_ptr(value).to_string_lossy().into_owned()
+}
+
+/// Load the env file at `path` (resolved relative to the working directory)
+/// and merge it under the real process environment. A missing file is not an
+/// error: the real environment may provide every declared variable, and
+/// `rsts_env_require` enforces presence per variable.
+///
+/// # Safety
+///
+/// `path` must be a valid NUL-terminated C string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_env_init(path: *const c_char) {
+    let path = text_or_abort(path, "env file path");
+    let file_values = std::fs::read_to_string(&path)
+        .map(|content| parse_env_file(&content))
+        .unwrap_or_default();
+    let mut state = state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    state.raw = file_values;
+}
+
+/// Require the presence of `name` (real environment first, env file as
+/// fallback) and validate that its value parses as `type_code`, caching the
+/// parsed value for the typed getters. Aborts with `message` through the
+/// validation panic path on failure.
+///
+/// # Safety
+///
+/// `name` and `message` must be valid NUL-terminated C string pointers
+/// (`message` may be null for the default message).
+#[no_mangle]
+pub unsafe extern "C" fn rsts_env_require(
+    name: *const c_char,
+    type_code: u32,
+    message: *const c_char,
+) {
+    let name = text_or_abort(name, "env variable name");
+    let mut state = state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let value = match std::env::var(&name).ok() {
+        Some(value) => {
+            // Cache the winning value so getters observe the same resolution.
+            state.raw.insert(name.clone(), value.clone());
+            Some(value)
+        }
+        None => state.raw.get(&name).cloned(),
+    };
+    let parsed = value
+        .as_deref()
+        .filter(|value| !value.is_empty() || type_code == ENV_TYPE_STRING)
+        .and_then(|value| parse_typed(value, type_code));
+    match parsed {
+        Some(parsed) => {
+            state.parsed.insert(name, parsed);
+        }
+        None => {
+            drop(state);
+            abort_with(message, "rsts validation error")
+        }
+    }
+}
+
+fn raw_value(name: *const c_char) -> String {
+    let name = unsafe { text_or_abort(name, "env variable name") };
+    let state = state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match state.raw.get(&name) {
+        Some(value) => value.clone(),
+        None => {
+            drop(state);
+            let message = CString::new(format!(
+                "rsts runtime error: environment variable `{name}` was not loaded"
+            ))
+            .unwrap();
+            unsafe { abort_with(message.as_ptr(), "rsts runtime error") }
+        }
+    }
+}
+
+fn parsed_value(name: *const c_char) -> Parsed {
+    let name_text = unsafe { text_or_abort(name, "env variable name") };
+    let state = state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match state.parsed.get(&name_text) {
+        Some(parsed) => *parsed,
+        None => {
+            drop(state);
+            let message = CString::new(format!(
+                "rsts runtime error: environment variable `{name_text}` was not validated at startup"
+            ))
+            .unwrap();
+            unsafe { abort_with(message.as_ptr(), "rsts runtime error") }
+        }
+    }
+}
+
+/// Return the string value of `name` as a heap C string owned by the caller.
+///
+/// # Safety
+///
+/// `name` must be a valid NUL-terminated C string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_env_get_str(name: *const c_char) -> *mut c_char {
+    let value = raw_value(name);
+    CString::new(value).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// Return the signed integer value of `name` (also used for `i32`).
+///
+/// # Safety
+///
+/// `name` must be a valid NUL-terminated C string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_env_get_i64(name: *const c_char) -> i64 {
+    match parsed_value(name) {
+        Parsed::I64(value) => value,
+        Parsed::U64(value) => value as i64,
+        _ => 0,
+    }
+}
+
+/// Return the unsigned integer value of `name` (also used for `u32`).
+///
+/// # Safety
+///
+/// `name` must be a valid NUL-terminated C string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_env_get_u64(name: *const c_char) -> u64 {
+    match parsed_value(name) {
+        Parsed::U64(value) => value,
+        Parsed::I64(value) => value as u64,
+        _ => 0,
+    }
+}
+
+/// Return the float value of `name` (also used for `f32`).
+///
+/// # Safety
+///
+/// `name` must be a valid NUL-terminated C string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_env_get_f64(name: *const c_char) -> f64 {
+    match parsed_value(name) {
+        Parsed::F64(value) => value,
+        _ => 0.0,
+    }
+}
+
+/// Return the boolean value of `name`.
+///
+/// # Safety
+///
+/// `name` must be a valid NUL-terminated C string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_env_get_bool(name: *const c_char) -> bool {
+    matches!(parsed_value(name), Parsed::Bool(true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_env_file_lines() {
+        let values = parse_env_file(
+            "# comment\n@type(u32)\nPORT=3000\nSECRET=key=with=equals\nEMPTY=\n\nbroken line\n",
+        );
+        assert_eq!(values.get("PORT").map(String::as_str), Some("3000"));
+        assert_eq!(
+            values.get("SECRET").map(String::as_str),
+            Some("key=with=equals")
+        );
+        assert_eq!(values.get("EMPTY").map(String::as_str), Some(""));
+        assert_eq!(values.len(), 3);
+    }
+
+    #[test]
+    fn first_declaration_wins_within_the_file() {
+        let values = parse_env_file("PORT=3000\nPORT=4000\n");
+        assert_eq!(values.get("PORT").map(String::as_str), Some("3000"));
+    }
+
+    #[test]
+    fn real_environment_wins_over_file_values() {
+        let mut file_values = HashMap::new();
+        file_values.insert("RSTS_TEST_ENV_PRECEDENCE".to_string(), "file".to_string());
+        std::env::set_var("RSTS_TEST_ENV_PRECEDENCE", "real");
+        assert_eq!(
+            resolve("RSTS_TEST_ENV_PRECEDENCE", &file_values).as_deref(),
+            Some("real")
+        );
+        std::env::remove_var("RSTS_TEST_ENV_PRECEDENCE");
+        assert_eq!(
+            resolve("RSTS_TEST_ENV_PRECEDENCE", &file_values).as_deref(),
+            Some("file")
+        );
+        assert_eq!(resolve("RSTS_TEST_ENV_MISSING", &file_values), None);
+    }
+
+    #[test]
+    fn parses_typed_values_with_range_checks() {
+        assert_eq!(parse_typed("3000", ENV_TYPE_U32), Some(Parsed::U64(3000)));
+        assert_eq!(parse_typed("4294967296", ENV_TYPE_U32), None);
+        assert_eq!(
+            parse_typed("4294967296", ENV_TYPE_U64),
+            Some(Parsed::U64(4294967296))
+        );
+        assert_eq!(parse_typed("-1", ENV_TYPE_U32), None);
+        assert_eq!(parse_typed("-5", ENV_TYPE_I32), Some(Parsed::I64(-5)));
+        assert_eq!(parse_typed("2147483648", ENV_TYPE_I32), None);
+        assert_eq!(parse_typed("true", ENV_TYPE_BOOL), Some(Parsed::Bool(true)));
+        assert_eq!(parse_typed("yes", ENV_TYPE_BOOL), None);
+        assert_eq!(parse_typed("0.5", ENV_TYPE_F64), Some(Parsed::F64(0.5)));
+        assert_eq!(parse_typed("abc", ENV_TYPE_F64), None);
+        assert_eq!(parse_typed("anything", ENV_TYPE_STRING), Some(Parsed::Str));
+    }
+}

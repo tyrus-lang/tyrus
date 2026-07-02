@@ -352,6 +352,25 @@ impl<'ctx> Codegen<'ctx> {
                 bindings,
                 value,
             } => {
+                // `process.env` has no runtime object; each binding reads its
+                // variable directly through the typed getters.
+                if self.is_process_env(value) {
+                    for binding in bindings {
+                        let ty = self.env_declared_type(&binding.name).ok_or_else(|| {
+                            format!(
+                                "internal: env variable `{}` missing from the env schema",
+                                binding.name
+                            )
+                        })?;
+                        let value = self.emit_env_get(&binding.name, &ty)?;
+                        let resolved_ty = self.resolve_type(&ty);
+                        let llvm_ty = self.llvm_type(&resolved_ty);
+                        let alloca = self.builder.build_alloca(llvm_ty, &binding.name).unwrap();
+                        self.builder.build_store(alloca, value).unwrap();
+                        self.store_var(&binding.name, alloca, resolved_ty);
+                    }
+                    return Ok(());
+                }
                 let object_type = self
                     .expr_type_hint(value)
                     .ok_or_else(|| "error: cannot infer object type for destructure".to_string())?;

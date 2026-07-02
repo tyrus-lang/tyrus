@@ -121,7 +121,30 @@ impl<'ctx> Codegen<'ctx> {
             arrow_fn_count: 0,
             loop_stack: Vec::new(),
             optimized: optimize,
+            env_startup: None,
+            env_var_types: HashMap::new(),
         }
+    }
+
+    pub fn set_env_schema(&mut self, schema: &rsts_core::env::EnvSchema) {
+        self.env_var_types = schema
+            .vars
+            .iter()
+            .map(|var| (var.name.clone(), var.declared_type.clone()))
+            .collect();
+        self.env_startup = Some(super::EnvStartup {
+            file: schema.env_file.clone(),
+            vars: schema
+                .vars
+                .iter()
+                .map(|var| super::EnvStartupVar {
+                    name: var.name.clone(),
+                    ty: var.declared_type.clone(),
+                    message: var.type_message.clone(),
+                    decorators: var.decorators.clone(),
+                })
+                .collect(),
+        });
     }
 
     // ── Scope helpers ─────────────────────────────────────────────────────────
@@ -1148,6 +1171,8 @@ impl<'ctx> Codegen<'ctx> {
                         let entry = self.context.append_basic_block(fn_val, "entry");
                         self.builder.position_at_end(entry);
                     }
+                    // Env loading and validation run before any user code.
+                    self.emit_env_startup()?;
                 } else {
                     let entry = self.context.append_basic_block(fn_val, "entry");
                     self.builder.position_at_end(entry);
@@ -1467,6 +1492,10 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.position_at_end(entry);
             f
         };
+        // Env loading and validation run before any user code. The emission
+        // consumes the pending startup work, so it happens exactly once, on
+        // the first block of `main`.
+        self.emit_env_startup()?;
         Ok(main_fn)
     }
 

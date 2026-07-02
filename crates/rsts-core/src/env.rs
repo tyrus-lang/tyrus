@@ -48,6 +48,9 @@ pub struct EnvVarDecl {
 
 #[derive(Debug, Clone)]
 pub struct EnvSchema {
+    /// The `security.envFile` value as configured in rsts.json. Generated
+    /// binaries resolve it relative to their working directory at startup.
+    pub env_file: String,
     pub file_path: PathBuf,
     pub source: String,
     pub vars: Vec<EnvVarDecl>,
@@ -101,6 +104,7 @@ pub fn load_env_schema(
     diagnostics.extend(check_env_schema(&vars));
     Ok(Some((
         EnvSchema {
+            env_file: env_file.to_string(),
             file_path,
             source,
             vars,

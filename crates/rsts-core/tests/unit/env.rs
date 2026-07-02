@@ -229,6 +229,7 @@ fn env_example_preserves_crlf_and_missing_final_newline() {
 fn object_type_exposes_declared_variables_as_readonly_fields() {
     let (vars, _) = parse_env_source("@type(u32)\nPORT=3000\nRSTS_ENV=development\n");
     let schema = EnvSchema {
+        env_file: ".env".to_string(),
         file_path: std::path::PathBuf::from(".env"),
         source: String::new(),
         vars,

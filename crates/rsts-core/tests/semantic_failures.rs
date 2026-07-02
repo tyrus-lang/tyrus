@@ -291,6 +291,7 @@ fn error_codes_with_env(env_source: &str, source: &str) -> Vec<&'static str> {
         "invalid env fixture: {diagnostics:?}"
     );
     let fields = rsts_core::env::EnvSchema {
+        env_file: ".env".to_string(),
         file_path: std::path::PathBuf::from(".env"),
         source: env_source.to_string(),
         vars,

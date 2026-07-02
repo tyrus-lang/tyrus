@@ -1989,3 +1989,91 @@ fn explicit_main_call_is_rejected_cleanly() {
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
 }
+
+fn env_schema_for_ir(env_source: &str) -> rsts_core::env::EnvSchema {
+    let (vars, diagnostics) = rsts_core::env::parse_env_source(env_source);
+    assert!(
+        diagnostics.is_empty(),
+        "invalid env fixture: {diagnostics:?}"
+    );
+    rsts_core::env::EnvSchema {
+        env_file: ".env".to_string(),
+        file_path: std::path::PathBuf::from(".env"),
+        source: env_source.to_string(),
+        vars,
+    }
+}
+
+fn compile_with_env_to_ir(name: &str, env_source: &str, source: &str) -> String {
+    let schema = env_schema_for_ir(env_source);
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-{name}-{}", std::process::id()));
+    compile_with_env(
+        &program,
+        name,
+        output.to_str().unwrap(),
+        false,
+        Some(&schema),
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    std::fs::remove_file(ir_path).unwrap();
+    ir
+}
+
+#[test]
+fn env_startup_runs_before_user_code_in_generated_main() {
+    let ir = compile_with_env_to_ir(
+        "env_startup",
+        "@type(u32)\n@min(1024)\nPORT=3000\nRSTS_ENV=development\n",
+        r#"
+            const port: u32 = process.env.PORT;
+            console.log(port);
+        "#,
+    );
+    let init = ir.find("call void @rsts_env_init").expect("env init call");
+    let require = ir
+        .find("call void @rsts_env_require")
+        .expect("env require call");
+    let user_read = ir.find("call i64 @rsts_env_get_u64").expect("typed getter");
+    assert!(init < require);
+    assert!(require < user_read);
+    // The extra `@min` decorator validates through the shared panic path.
+    assert!(ir.contains("rsts_panic_validation"));
+    // Both declared variables are required at startup.
+    assert_eq!(ir.matches("call void @rsts_env_require").count(), 2);
+}
+
+#[test]
+fn env_startup_runs_inside_an_explicit_main() {
+    let ir = compile_with_env_to_ir(
+        "env_explicit_main",
+        "@type(boolean)\nDEBUG=true\n",
+        r#"
+            const main = (): void => {
+                const debug: boolean = process.env.DEBUG;
+                console.log(debug);
+            };
+        "#,
+    );
+    assert!(ir.contains("call void @rsts_env_init"));
+    assert!(ir.contains("call void @rsts_env_require"));
+    assert!(ir.contains("call i1 @rsts_env_get_bool"));
+}
+
+#[test]
+fn env_destructuring_reads_each_variable_through_getters() {
+    let ir = compile_with_env_to_ir(
+        "env_destructure",
+        "@type(u32)\nPORT=3000\nHOST=localhost\n",
+        r#"
+            const { PORT, HOST } = process.env;
+            console.log(HOST);
+            console.log(PORT);
+        "#,
+    );
+    assert!(ir.contains("call i64 @rsts_env_get_u64"));
+    assert!(ir.contains("call ptr @rsts_env_get_str"));
+}

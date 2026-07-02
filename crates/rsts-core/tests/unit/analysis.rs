@@ -933,6 +933,7 @@ fn env_schema_fixture(env_source: &str) -> crate::env::EnvSchema {
         "invalid env fixture: {diagnostics:?}"
     );
     crate::env::EnvSchema {
+        env_file: ".env".to_string(),
         file_path: std::path::PathBuf::from(".env"),
         source: env_source.to_string(),
         vars,
