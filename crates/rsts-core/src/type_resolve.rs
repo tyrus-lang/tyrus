@@ -155,8 +155,20 @@ impl GenericDefs {
                     })
                     .collect(),
             ),
-            // A bare name that names a generic type used without arguments.
+            Type::Conditional {
+                check,
+                bound,
+                then,
+                otherwise,
+            } => self.resolve_conditional(check, bound, then, otherwise, diags, depth),
+            // A non-generic type alias expands to its body; interfaces stay
+            // nominal (they keep their name and by-name field layout).
             Type::Named(name) => {
+                if let Some(def) = self.aliases.get(name) {
+                    if def.type_params.is_empty() {
+                        return self.resolve_depth(&def.body, diags, depth + 1);
+                    }
+                }
                 if let Some(arity) = self.arity(name) {
                     if arity > 0 {
                         diags.push(ResolveDiag {
@@ -187,14 +199,10 @@ impl GenericDefs {
             "Pick" => return self.pick_omit(name, &args, diags, true),
             "Omit" => return self.pick_omit(name, &args, diags, false),
             "Record" => return self.record(&args, diags),
-            // `Exclude`/`Extract`/`ReturnType`/`Parameters` are lowered by the
-            // conditional-type phase; leave them untouched for now.
-            _ if UTILITY_NAMES.contains(&name) => {
-                return Type::Apply {
-                    name: name.to_string(),
-                    args,
-                }
-            }
+            "Exclude" => return self.exclude_extract(name, &args, diags, false),
+            "Extract" => return self.exclude_extract(name, &args, diags, true),
+            "ReturnType" => return self.return_type(&args, diags),
+            "Parameters" => return self.parameters(&args, diags),
             _ => {}
         }
         let Some(expected) = self.arity(name) else {
@@ -369,6 +377,174 @@ impl GenericDefs {
         Type::Unknown
     }
 
+    /// Evaluates `check extends bound ? then : otherwise`, distributing over a
+    /// union `check` (as TypeScript does) and binding `infer` variables.
+    fn resolve_conditional(
+        &self,
+        check: &Type,
+        bound: &Type,
+        then: &Type,
+        otherwise: &Type,
+        diags: &mut Vec<ResolveDiag>,
+        depth: usize,
+    ) -> Type {
+        let check = self.resolve_depth(check, diags, depth + 1);
+        // Distribute the conditional across each member of a union check.
+        if let Type::Union(members) = &check {
+            let branches = members
+                .iter()
+                .map(|member| {
+                    self.resolve_conditional_one(member, bound, then, otherwise, diags, depth)
+                })
+                .collect();
+            return union_from(branches);
+        }
+        self.resolve_conditional_one(&check, bound, then, otherwise, diags, depth)
+    }
+
+    fn resolve_conditional_one(
+        &self,
+        check: &Type,
+        bound: &Type,
+        then: &Type,
+        otherwise: &Type,
+        diags: &mut Vec<ResolveDiag>,
+        depth: usize,
+    ) -> Type {
+        // The bound keeps its `infer` variables but resolves everything else.
+        let bound = self.resolve_depth(bound, diags, depth + 1);
+        let mut bindings = HashMap::new();
+        if self.type_extends(check, &bound, &mut bindings) {
+            let then = substitute(then, &bindings);
+            self.resolve_depth(&then, diags, depth + 1)
+        } else {
+            self.resolve_depth(otherwise, diags, depth + 1)
+        }
+    }
+
+    /// Whether `check` is assignable to `bound`, binding any `infer` variable in
+    /// `bound` to the matching part of `check`. A structural subset sufficient
+    /// for conditional types and the built-in utilities.
+    fn type_extends(
+        &self,
+        check: &Type,
+        bound: &Type,
+        bindings: &mut HashMap<String, Type>,
+    ) -> bool {
+        match bound {
+            Type::InferVar(name) => {
+                bindings.insert(name.clone(), check.clone());
+                true
+            }
+            Type::Unknown => true,
+            Type::Function {
+                params: bound_params,
+                ret: bound_ret,
+            } => match self.as_function(check) {
+                Some((check_params, check_ret)) => {
+                    for (c, b) in check_params.iter().zip(bound_params) {
+                        self.type_extends(c, b, bindings);
+                    }
+                    self.type_extends(&check_ret, bound_ret, bindings)
+                }
+                None => false,
+            },
+            Type::Union(variants) => variants
+                .iter()
+                .any(|variant| self.type_extends(check, variant, bindings)),
+            _ => self.simple_extends(check, bound),
+        }
+    }
+
+    /// A structural "extends" for non-inferring bounds: identity, a literal
+    /// extending its primitive, and `never`.
+    fn simple_extends(&self, check: &Type, bound: &Type) -> bool {
+        if check == bound {
+            return true;
+        }
+        match (check, bound) {
+            (Type::Never, _) => true,
+            (_, Type::Unknown) => true,
+            (Type::Lit(lit), primitive) => literal_underlying(lit).as_ref() == Some(primitive),
+            _ => false,
+        }
+    }
+
+    /// The parameter and return types of a function type, resolving a
+    /// non-generic alias that names one.
+    fn as_function(&self, ty: &Type) -> Option<(Vec<Type>, Type)> {
+        match ty {
+            Type::Function { params, ret } => Some((params.clone(), (**ret).clone())),
+            Type::Named(name) => {
+                let def = self.aliases.get(name)?;
+                if def.type_params.is_empty() {
+                    self.as_function(&def.body)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// `Exclude<T, U>` removes members of the union `T` assignable to `U`;
+    /// `Extract<T, U>` keeps them.
+    fn exclude_extract(
+        &self,
+        name: &str,
+        args: &[Type],
+        diags: &mut Vec<ResolveDiag>,
+        keep: bool,
+    ) -> Type {
+        if !self.check_utility_arity(name, args, 2, diags) {
+            return Type::Unknown;
+        }
+        let members = match &args[0] {
+            Type::Union(variants) => variants.clone(),
+            other => vec![other.clone()],
+        };
+        let kept = members
+            .into_iter()
+            .filter(|member| {
+                let mut bindings = HashMap::new();
+                self.type_extends(member, &args[1], &mut bindings) == keep
+            })
+            .collect();
+        union_from(kept)
+    }
+
+    /// `ReturnType<T>` where `T` is a function type is its return type.
+    fn return_type(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
+        if !self.check_utility_arity("ReturnType", args, 1, diags) {
+            return Type::Unknown;
+        }
+        match self.as_function(&args[0]) {
+            Some((_, ret)) => ret,
+            None => self.utility_non_function("ReturnType", &args[0], diags),
+        }
+    }
+
+    /// `Parameters<T>` where `T` is a function type is the tuple of its
+    /// parameter types.
+    fn parameters(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
+        if !self.check_utility_arity("Parameters", args, 1, diags) {
+            return Type::Unknown;
+        }
+        match self.as_function(&args[0]) {
+            Some((params, _)) => Type::Tuple(params),
+            None => self.utility_non_function("Parameters", &args[0], diags),
+        }
+    }
+
+    fn utility_non_function(&self, name: &str, arg: &Type, diags: &mut Vec<ResolveDiag>) -> Type {
+        diags.push(ResolveDiag {
+            code: "utility-non-function",
+            message: format!("`{name}` requires a function type, found `{arg}`"),
+            subject: None,
+        });
+        Type::Never
+    }
+
     fn resolve_keyof(&self, inner: &Type, diags: &mut Vec<ResolveDiag>) -> Type {
         let fields = match inner {
             Type::Object(fields) => Some(fields.clone()),
@@ -482,6 +658,39 @@ fn literal_key_names(ty: &Type) -> Option<Vec<String>> {
     }
 }
 
+/// The underlying primitive of a literal expression (`"x"` → `string`).
+fn literal_underlying(lit: &Expr) -> Option<Type> {
+    match lit {
+        Expr::StrLit(_) => Some(Type::Str),
+        Expr::BoolLit(_) => Some(Type::Bool),
+        Expr::IntLit(_) => Some(Type::I32),
+        Expr::FloatLit(_) => Some(Type::F64),
+        _ => None,
+    }
+}
+
+/// Builds a union from `members`, flattening nested unions, dropping `never`,
+/// and de-duplicating; collapses to a single type or `never` when possible.
+fn union_from(members: Vec<Type>) -> Type {
+    let mut result: Vec<Type> = Vec::new();
+    let push = |ty: Type, result: &mut Vec<Type>| {
+        if !matches!(ty, Type::Never) && !result.contains(&ty) {
+            result.push(ty);
+        }
+    };
+    for member in members {
+        match member {
+            Type::Union(inner) => inner.into_iter().for_each(|ty| push(ty, &mut result)),
+            other => push(other, &mut result),
+        }
+    }
+    match result.len() {
+        0 => Type::Never,
+        1 => result.pop().unwrap(),
+        _ => Type::Union(result),
+    }
+}
+
 /// Binds type parameters to arguments positionally.
 fn bind(type_params: &[TypeParam], args: &[Type]) -> HashMap<String, Type> {
     type_params
@@ -518,7 +727,12 @@ pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
         return ty.clone();
     }
     match ty {
-        Type::Generic(name) => map.get(name).cloned().unwrap_or_else(|| ty.clone()),
+        // Generic parameters and `infer` variables are substituted the same way;
+        // a `Named` reference is only replaced when it is a bound name (an
+        // inference variable used in the true branch, e.g. `? R`).
+        Type::Generic(name) | Type::Named(name) | Type::InferVar(name) => {
+            map.get(name).cloned().unwrap_or_else(|| ty.clone())
+        }
         Type::Array(inner) => Type::Array(Box::new(substitute(inner, map))),
         Type::Readonly(inner) => Type::Readonly(Box::new(substitute(inner, map))),
         Type::Ref(inner) => Type::Ref(Box::new(substitute(inner, map))),
@@ -1049,5 +1263,61 @@ mod tests {
         let mut diags = Vec::new();
         defs.resolve(&apply("Partial", vec![Type::I32]), &mut diags);
         assert!(diags.iter().any(|d| d.code == "utility-non-object"));
+    }
+
+    #[test]
+    fn resolves_conditional_infer_and_function_utilities() {
+        let (defs, _) = defs(
+            "type Fn = (i32) => string;\ntype Ret<T> = T extends (i32) => infer R ? R : never;",
+        );
+        let apply = |name: &str, args: Vec<Type>| Type::Apply {
+            name: name.into(),
+            args,
+        };
+        let lit = |s: &str| Type::Lit(Box::new(Expr::StrLit(s.into())));
+        let fn_alias = || Type::Named("Fn".into());
+
+        // ReturnType<Fn> -> string; Parameters<Fn> -> [i32].
+        assert_eq!(
+            resolve_ok(&defs, &apply("ReturnType", vec![fn_alias()])),
+            Type::Str
+        );
+        assert_eq!(
+            resolve_ok(&defs, &apply("Parameters", vec![fn_alias()])),
+            Type::Tuple(vec![Type::I32])
+        );
+
+        // User conditional with `infer` (same shape as ReturnType).
+        assert_eq!(
+            resolve_ok(&defs, &apply("Ret", vec![fn_alias()])),
+            Type::Str
+        );
+
+        // Exclude / Extract over a literal union.
+        let abc = Type::Union(vec![lit("a"), lit("b"), lit("c")]);
+        assert_eq!(
+            resolve_ok(&defs, &apply("Exclude", vec![abc.clone(), lit("b")])),
+            Type::Union(vec![lit("a"), lit("c")])
+        );
+        assert_eq!(
+            resolve_ok(
+                &defs,
+                &apply("Extract", vec![abc, Type::Union(vec![lit("b"), lit("z")])])
+            ),
+            lit("b")
+        );
+
+        // A conditional distributes over a union check.
+        // `("a" | "b") extends string ? 1 : 0` -> 1 (both are strings).
+        let cond = Type::Conditional {
+            check: Box::new(Type::Union(vec![lit("a"), lit("b")])),
+            bound: Box::new(Type::Str),
+            then: Box::new(Type::Lit(Box::new(Expr::IntLit(1)))),
+            otherwise: Box::new(Type::Lit(Box::new(Expr::IntLit(0)))),
+        };
+        assert_eq!(
+            resolve_ok(&defs, &cond),
+            Type::Lit(Box::new(Expr::IntLit(1)))
+        );
     }
 }

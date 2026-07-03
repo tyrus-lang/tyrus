@@ -112,16 +112,26 @@ utilitário a um `Type::Object(fields)` concreto.
 
 ## Fase 3 — Condicionais + `infer` + utilitários de função/união
 
-- [ ] Avaliar `T extends U ? X : Y`: relação de atribuibilidade estrutural +
-      distribuição sobre uniões (como no TS).
-- [ ] `infer R`: casar padrão e ligar `R` (ex.: `(...args) => infer R`).
-- [ ] Álgebra de união de literais: normalização, igualdade literal, dedup.
-- [ ] Prelúdio (na própria linguagem, tipos built-in):
-      - [ ] `ReturnType<T>` = `T extends (...a) => infer R ? R : never` (T via `typeof fn`).
-      - [ ] `Parameters<T>` = `T extends (...a: infer P) => any ? P : never` (tupla).
-      - [ ] `Exclude<T, U>` = `T extends U ? never : T`.
-      - [ ] `Extract<T, U>` = `T extends U ? T : never`.
-- [ ] Testes: cada utilitário + condicionais/infer do usuário.
+- [x] Avaliar `T extends U ? X : Y` (`resolve_conditional`): relação estrutural
+      (`type_extends`/`simple_extends`) + **distribuição sobre uniões** no check.
+- [x] `infer R`: ligado ao casar o `bound` (ex.: função `(i32) => infer R` liga
+      `R` ao tipo de retorno); substituído no ramo verdadeiro.
+- [x] Álgebra de união de literais: `union_from` (flatten, dedup, remove `never`,
+      colapsa para tipo único/`never`).
+- [x] Utilitários (implementados diretamente sobre o motor de condicional/infer):
+      - [x] `ReturnType<T>` — tipo de retorno de um tipo função (ou alias de função).
+      - [x] `Parameters<T>` — tupla dos parâmetros.
+      - [x] `Exclude<T, U>` — remove membros de `T` atribuíveis a `U`.
+      - [x] `Extract<T, U>` — mantém membros atribuíveis a `U`.
+- [x] Aliases não-genéricos passam a **expandir** para o corpo no resolvedor (ex.:
+      `type Colors = "a" | "b"` vira a união para distribuição); interfaces seguem
+      nominais.
+- [x] Testes: unit (condicional/infer/ReturnType/Parameters/Exclude/Extract),
+      semânticos e exemplo executável no hello-rsts. Verificado end-to-end.
+- Diagnóstico novo: `utility-non-function` (ReturnType/Parameters de não-função).
+- Limitação conhecida: `ReturnType<typeof fn>` com `typeof` requer o tipo função
+  via um alias (`type Fn = (...) => R`); `typeof` puro na aplicação depende de
+  resolver o `typeof` antes (integração futura checker/normalize).
 
 ## Fase 4 — Runtime Map (`Record<string, T>` dinâmico)
 
@@ -195,10 +205,22 @@ Tipos utilitários embutidos que derivam um novo tipo de objeto a partir de outr
   tipo `T` (`Record<"active" | "admin", boolean>`). (`Record<string, T>` dinâmico
   vem na Fase 4.)
 
+## Já documentar (Fase 3 — implementado)
+
+- **Tipos condicionais** — `type IsText<T> = T extends string ? boolean : i32`.
+  Escolhe um tipo conforme `T` ser atribuível a `U`; distribui sobre uniões.
+- **`infer`** — captura parte de um tipo dentro do `extends`
+  (`T extends (i32) => infer R ? R : never` liga `R` ao retorno).
+- **`ReturnType<T>`** — o tipo de retorno de um tipo função (`ReturnType<Fn>`).
+- **`Parameters<T>`** — a tupla dos parâmetros de um tipo função.
+- **`Exclude<T, U>`** — remove de `T` os membros atribuíveis a `U`
+  (`Exclude<"a" | "b" | "c", "b">` = `"a" | "c"`).
+- **`Extract<T, U>`** — mantém só os membros de `T` atribuíveis a `U`.
+- Nota de uso: para `ReturnType`/`Parameters`, informe o tipo função via um alias
+  (`type Fn = (i32) => string`).
+
 ## Documentar nas próximas fases (preencher conforme implementar)
 
-- Fase 3: condicionais `T extends U ? X : Y`, `infer`, e os utilitários definidos
-  em prelúdio (`ReturnType`, `Parameters`, `Exclude`, `Extract`).
 - Fase 4: `Record<string, T>` dinâmico (Map) — criação, `m["k"]` (retorna `T?`),
   `m["k"] = v`, `size`/`has`/`delete`/`keys`, iteração.
 - Recursos de sintaxe a mencionar: função-tipo com parâmetro nomeado

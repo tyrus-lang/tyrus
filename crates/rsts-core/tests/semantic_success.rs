@@ -1160,3 +1160,28 @@ fn accepts_structural_utility_types() {
         "#,
     );
 }
+
+#[test]
+fn accepts_conditional_and_function_utility_types() {
+    assert_well_typed(
+        r#"
+            type Fn = (i32) => string;
+            type Result = ReturnType<Fn>;
+            type Args = Parameters<Fn>;
+            type Colors = "red" | "green" | "blue";
+            type Safe = Exclude<Colors, "red">;
+            type IsString<T> = T extends string ? boolean : i32;
+            type FromString = IsString<string>;
+            const run = (): void => {
+                const r: Result = "hello";
+                const a: Args = [42];
+                const c: Safe = "green";
+                const flag: FromString = true;
+                console.log(r);
+                console.log(a[0]);
+                console.log(c);
+                console.log(flag);
+            };
+        "#,
+    );
+}
