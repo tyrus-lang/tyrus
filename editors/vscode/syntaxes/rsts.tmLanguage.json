@@ -11,6 +11,9 @@
     { "include": "#builtins" },
     { "include": "#decorators" },
     { "include": "#object-property-keyword" },
+    { "include": "#type-declaration" },
+    { "include": "#type-operators" },
+    { "include": "#extends-clause" },
     { "include": "#keywords" },
     { "include": "#generic-parameters" },
     { "include": "#types" },
@@ -153,14 +156,17 @@
       "patterns": [
         {
           "name": "meta.type.parameters.rsts",
-          "begin": "<(?=\\s*(?:[A-Z][A-Za-z0-9_]*|i32|i64|i128|u32|u64|u128|f32|f64|f128|boolean|string|RegExp|unknown|never)(?:\\s+extends\\b|\\s*[,>]))",
+          "begin": "<(?=\\s*(?:\"[^\"\\r\\n]*\"|[A-Z][A-Za-z0-9_]*|i32|i64|i128|u32|u64|u128|f32|f64|f128|boolean|string|RegExp|unknown|never)(?:\\s+extends\\b|\\s*[,>|]))",
           "beginCaptures": { "0": { "name": "punctuation.definition.typeparameters.begin.rsts" } },
           "end": ">",
           "endCaptures": { "0": { "name": "punctuation.definition.typeparameters.end.rsts" } },
           "patterns": [
+            { "include": "#strings" },
             { "include": "#types" },
             { "name": "storage.modifier.rsts", "match": "\\bextends\\b" },
+            { "name": "keyword.operator.expression.rsts", "match": "\\b(?:keyof|infer)\\b" },
             { "name": "entity.name.type.generic.rsts", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },
+            { "name": "keyword.operator.type.rsts", "match": "[|&]" },
             { "name": "punctuation.separator.type.parameter.rsts", "match": "," }
           ]
         }
@@ -222,9 +228,43 @@
         }
       ]
     },
+    "type-declaration": {
+      "comment": "The name introduced by `interface`/`type`/`enum` is a type entity.",
+      "match": "\\b(interface|type|enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "storage.type.interface.rsts" },
+        "2": { "name": "entity.name.type.rsts" }
+      }
+    },
+    "type-operators": {
+      "patterns": [
+        {
+          "comment": "`keyof T` / `infer R`: the operator plus the type name it applies to.",
+          "match": "\\b(keyof|infer)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.operator.expression.rsts" },
+            "2": { "name": "entity.name.type.rsts" }
+          }
+        },
+        { "name": "keyword.operator.expression.rsts", "match": "\\b(?:keyof|infer)\\b" }
+      ]
+    },
+    "extends-clause": {
+      "comment": "Interface supertypes and conditional-type bounds after `extends`.",
+      "begin": "\\bextends\\b",
+      "beginCaptures": { "0": { "name": "storage.modifier.rsts" } },
+      "end": "(?=[{?])",
+      "patterns": [
+        { "include": "#types" },
+        { "include": "#strings" },
+        { "name": "entity.name.type.rsts", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b" },
+        { "name": "punctuation.separator.type.rsts", "match": "," }
+      ]
+    },
     "types": {
       "patterns": [
         { "name": "storage.type.rsts", "match": "\\b(?:i32|i64|i128|u32|u64|u128|f32|f64|f128|boolean|string|RegExp|void|unknown|never)\\b" },
+        { "comment": "Built-in utility types, colored like the primitive types.", "name": "storage.type.rsts", "match": "\\b(?:Partial|Required|Readonly|Pick|Omit|Record|Exclude|Extract|ReturnType|Parameters)\\b" },
         { "name": "support.type.rsts", "match": "\\b(?:InputOptions|PasswordOptions|ConfirmOptions|SelectOptions|MultiSelectOptions|NumberOptions)\\b" }
       ]
     },
