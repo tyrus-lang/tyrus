@@ -1183,3 +1183,17 @@ fn keyword_object_key_keeps_later_hover_ranges_aligned() {
     assert_eq!(info.ty, "i32");
     assert_eq!(&source[info.range.clone()], "port");
 }
+
+#[test]
+fn generic_unknown_type_diagnostic_anchors_to_the_type_name() {
+    // The `Missing` in the annotation must carry the diagnostic, even with a
+    // later reference to `value`.
+    let source = "const run = (): void => {\n    const value: Missing<i32> = 0;\n    console.log(value);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "generic-unknown-type")
+        .expect("expected an unknown-generic diagnostic");
+    assert_eq!(&source[diagnostic.range.clone()], "Missing");
+}

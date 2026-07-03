@@ -1640,9 +1640,29 @@ impl TypeChecker {
     }
 
     fn check_expr_as(&mut self, expr: &Expr, expected: &Type) -> ValueType {
-        if let Type::Lit(expected_lit) = expected {
+        // Resolve an alias name (e.g. `Keys = keyof T` → a literal union) so a
+        // literal expression can be matched against the literal type it names.
+        let resolved = match expected {
+            Type::Named(name) => self
+                .type_aliases
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| expected.clone()),
+            _ => expected.clone(),
+        };
+        if let Type::Lit(expected_lit) = transparent_type(&resolved) {
             if literal_expr_matches(expected_lit, expr) {
-                return ValueType::Known(expected.clone());
+                return ValueType::Known(resolved.clone());
+            }
+        }
+        // A literal expression matching a member of a literal union is typed as
+        // the union, so `const c: "a" | "b" = "a"` (and `keyof T` results) assign.
+        if let Type::Union(variants) = transparent_type(&resolved) {
+            if variants
+                .iter()
+                .any(|variant| matches!(variant, Type::Lit(lit) if literal_expr_matches(lit, expr)))
+            {
+                return ValueType::Known(resolved.clone());
             }
         }
         self.check_expr_with_expected(expr, Some(expected))

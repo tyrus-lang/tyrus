@@ -1120,3 +1120,20 @@ fn accepts_generic_alias_application() {
         "#,
     );
 }
+
+#[test]
+fn accepts_literal_union_and_keyof_values() {
+    assert_well_typed(
+        r#"
+            interface User { name: string; age: i32; }
+            type Choice = "a" | "b";
+            type Keys = keyof User;
+            const run = (): void => {
+                const c: Choice = "a";
+                const k: Keys = "name";
+                console.log(c);
+                console.log(k);
+            };
+        "#,
+    );
+}

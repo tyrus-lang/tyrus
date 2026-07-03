@@ -807,8 +807,13 @@ impl<'ctx> Codegen<'ctx> {
     // ── Entry point ───────────────────────────────────────────────────────────
 
     pub fn compile(mut self, program: &Program, output: &str) -> Result<(), String> {
-        // Generic definitions used to merge interface inheritance and resolve
-        // `keyof`/generic applications consistently with the type checker.
+        // Resolve generic applications and `keyof` in every annotation up front,
+        // matching the type checker, so the backend only sees concrete types.
+        let mut program = program.clone();
+        rsts_core::type_resolve::normalize_program(&mut program);
+        let program = &program;
+        // Generic definitions used to merge interface inheritance consistently
+        // with the type checker.
         let generic_defs = rsts_core::type_resolve::GenericDefs::collect(program);
         for item in &program.items {
             if let Item::InterfaceDecl {

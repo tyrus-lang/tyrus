@@ -72,27 +72,23 @@ usado pelo checker e pelo codegen para manter a resolução idêntica.
 
 - [x] Ambiente de type params + **substituição** de tipos (`substitute`) recursiva.
 - [x] Resolver `Type::Apply` de genéricos do usuário (`Box<i32>` → instancia os
-      campos/corpo). Wired em corpo de type alias no checker e codegen; verificado
-      end-to-end (`type IntBox = Box<i32>` roda). Falta normalizar `Apply` em
-      anotação direta (`const b: Box<i32>` sem alias) — precisa do walker de AST.
-- [x] `keyof T` → união de literais string das chaves de `T`. Resolvido correto;
-      o *uso* da união literal em atribuição esbarra numa limitação **pré-existente**
-      (literal `"x"` tipado como `string`, não atribuível a `"x" | "y"`) — separada
-      do resolvedor.
+      campos/corpo). Walker `normalize_program` resolve `Apply`/`keyof` em **toda**
+      anotação (var/param/retorno/campo/corpo de alias/`as`/type args). Rodado no
+      analyze (checker) e no `compile` (codegen). Verificado end-to-end: `const b:
+      Box<i32>`, `Pair<i32, string>`, retorno de função genérico.
+- [x] `keyof T` → união de literais string das chaves. Verificado usável para
+      valores (`const k: keyof User = "name"`).
 - [x] Herança de interface: mescla campos dos supertipos (com detecção de
-      conflito) — end-to-end no checker e codegen, testado (`Admin extends User,
-      Timestamps`).
-- [x] Diagnósticos do resolvedor: `generic-arity`, `generic-unknown-type`,
-      `generic-missing-arguments`, `keyof-non-object`, `interface-field-conflict`,
-      `interface-extends-non-interface`, ciclo. Faltam ranges precisos (locators no
-      analysis.rs) para os de anotação direta.
-- [x] Testes: unit do resolvedor (substitute/Apply/keyof/herança/diagnósticos) +
-      semânticos (herança, alias genérico, conflito).
-
-Pendências para fechar 100% da Fase 1: (a) walker `normalize_program` para
-`Apply`/`keyof` em **qualquer** anotação (não só corpo de alias); (b) ranges
-precisos dos diagnósticos de anotação; (c) atribuibilidade de união literal
-(pré-existente, habilita `keyof` para valores).
+      conflito) — end-to-end no checker e codegen.
+- [x] Diagnósticos do resolvedor com **range preciso** (via subject → nome do
+      tipo): `generic-arity`, `generic-unknown-type`, `generic-missing-arguments`,
+      `keyof-non-object`, `interface-field-conflict`, `interface-extends-non-interface`.
+- [x] **Atribuibilidade de união literal** (`const c: "a" | "b" = "a"`): um literal
+      que casa uma variante da união é tipado como a união (resolve alias antes) —
+      habilita `keyof` para valores. Era limitação pré-existente, agora corrigida.
+- [x] Testes: unit do resolvedor (substitute/Apply/keyof/herança/diagnósticos),
+      semânticos (herança, alias genérico, aplicação direta, união literal/keyof,
+      conflito) e range (`generic-unknown-type` aponta o nome do tipo).
 
 ## Fase 2 — Mapped types + utilitários estruturais
 

@@ -263,7 +263,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let parser_tokens = tokens.iter().map(|token| token.token.clone()).collect();
     let parser_ranges = tokens.iter().map(|token| token.range.clone()).collect();
     let mut parser = Parser::new_with_ranges(parser_tokens, parser_ranges);
-    let program = match parser.parse_program() {
+    let mut program = match parser.parse_program() {
         Ok(program) => program,
         Err(message) => {
             let range = tokens
@@ -284,6 +284,10 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             };
         }
     };
+
+    // Resolve generic applications and `keyof` in every type annotation to a
+    // concrete type before analysis, so the rest of the pipeline never sees them.
+    let resolve_diagnostics = crate::type_resolve::normalize_program(&mut program);
 
     let mut prototypes: HashMap<String, VecDeque<SymbolPrototype>> = HashMap::new();
     let (node_spans, call_sites) = NodeSpanCollector::new(&tokens, source.len()).collect(&program);
@@ -411,12 +415,25 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     if let Some(schema) = context.env_schema {
         checker.set_env_schema(schema.object_type());
     }
-    let check_result = checker.analyze_program_with_imports(
+    let mut check_result = checker.analyze_program_with_imports(
         &program,
         import_types,
         import_interfaces,
         import_type_aliases,
     );
+    // Type-resolution diagnostics share the checker's subject-based range
+    // resolution below, so anchor them to the offending type name.
+    for diagnostic in resolve_diagnostics {
+        check_result
+            .diagnostics
+            .push(crate::type_checker::CheckDiagnostic {
+                code: diagnostic.code,
+                severity: crate::type_checker::CheckSeverity::Error,
+                message: diagnostic.message,
+                subject: diagnostic.subject,
+                prefer_declaration: false,
+            });
+    }
     // Apply contextually inferred types (callback parameters and destructuring
     // bindings) to symbols left as `Infer` by the purely syntactic collection.
     let contextual_parameters = &check_result.contextual_parameters;

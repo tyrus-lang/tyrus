@@ -3,7 +3,7 @@
 //! interface inheritance (`interface B extends A`) are lowered to concrete
 //! structural types. Conditional types and `infer` are handled in a later phase.
 
-use crate::ast::{Expr, Field, Item, Program, Type, TypeParam};
+use crate::ast::{Expr, Field, Item, Param, Program, Stmt, TemplatePart, Type, TypeParam};
 use std::collections::HashMap;
 
 /// The built-in utility type names, resolved by the mapped-type/conditional
@@ -381,6 +381,306 @@ pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
             otherwise: Box::new(substitute(otherwise, map)),
         },
         _ => ty.clone(),
+    }
+}
+
+/// Resolves every generic application and `keyof` in every type annotation of
+/// `program` in place (variable declarations, parameters, returns, fields, alias
+/// bodies, `as` assertions, `<...>` call type arguments, …). Returns the
+/// diagnostics collected. Interface inheritance is merged separately, at
+/// registration, because it changes field lookup by name rather than a type.
+pub fn normalize_program(program: &mut Program) -> Vec<ResolveDiag> {
+    let defs = GenericDefs::collect(program);
+    let mut diags = Vec::new();
+    for item in &mut program.items {
+        normalize_item(item, &defs, &mut diags);
+    }
+    diags
+}
+
+fn resolve_in_place(ty: &mut Type, defs: &GenericDefs, diags: &mut Vec<ResolveDiag>) {
+    *ty = defs.resolve(ty, diags);
+}
+
+fn normalize_type_params(
+    params: &mut [TypeParam],
+    defs: &GenericDefs,
+    diags: &mut Vec<ResolveDiag>,
+) {
+    for param in params {
+        if let Some(constraint) = &mut param.constraint {
+            resolve_in_place(constraint, defs, diags);
+        }
+    }
+}
+
+fn normalize_params(params: &mut [Param], defs: &GenericDefs, diags: &mut Vec<ResolveDiag>) {
+    for param in params {
+        resolve_in_place(&mut param.ty, defs, diags);
+        if let Some(default) = &mut param.default_value {
+            normalize_expr(default, defs, diags);
+        }
+    }
+}
+
+fn normalize_block(body: &mut [Stmt], defs: &GenericDefs, diags: &mut Vec<ResolveDiag>) {
+    for stmt in body {
+        normalize_stmt(stmt, defs, diags);
+    }
+}
+
+fn normalize_item(item: &mut Item, defs: &GenericDefs, diags: &mut Vec<ResolveDiag>) {
+    match item {
+        Item::InterfaceDecl {
+            type_params,
+            extends,
+            fields,
+            ..
+        } => {
+            normalize_type_params(type_params, defs, diags);
+            for supertype in extends.iter_mut() {
+                resolve_in_place(supertype, defs, diags);
+            }
+            for field in fields {
+                resolve_in_place(&mut field.ty, defs, diags);
+            }
+        }
+        Item::TypeAlias {
+            type_params, ty, ..
+        } => {
+            normalize_type_params(type_params, defs, diags);
+            resolve_in_place(ty, defs, diags);
+        }
+        Item::EnumDecl { repr, .. } => resolve_in_place(repr, defs, diags),
+        Item::FnDecl {
+            type_params,
+            params,
+            ret_type,
+            body,
+            ..
+        } => {
+            normalize_type_params(type_params, defs, diags);
+            normalize_params(params, defs, diags);
+            resolve_in_place(ret_type, defs, diags);
+            normalize_block(body, defs, diags);
+        }
+        Item::Stmt(stmt) => normalize_stmt(stmt, defs, diags),
+    }
+}
+
+fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDiag>) {
+    match stmt {
+        Stmt::VarDecl { ty, value, .. } => {
+            resolve_in_place(ty, defs, diags);
+            if let Some(value) = value {
+                normalize_expr(value, defs, diags);
+            }
+        }
+        Stmt::ArrayDestructure {
+            bindings, value, ..
+        }
+        | Stmt::ObjectDestructure {
+            bindings, value, ..
+        } => {
+            for binding in bindings {
+                resolve_in_place(&mut binding.ty, defs, diags);
+            }
+            normalize_expr(value, defs, diags);
+        }
+        Stmt::Assign { value, .. } => normalize_expr(value, defs, diags),
+        Stmt::IndexAssign { index, value, .. } => {
+            normalize_expr(index, defs, diags);
+            normalize_expr(value, defs, diags);
+        }
+        Stmt::Return(Some(expr)) | Stmt::Throw(expr) | Stmt::Expr(expr) => {
+            normalize_expr(expr, defs, diags)
+        }
+        Stmt::Return(None) | Stmt::Break | Stmt::Continue => {}
+        Stmt::TryCatch {
+            try_body,
+            catch_type,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            normalize_block(try_body, defs, diags);
+            resolve_in_place(catch_type, defs, diags);
+            normalize_block(catch_body, defs, diags);
+            if let Some(finally_body) = finally_body {
+                normalize_block(finally_body, defs, diags);
+            }
+        }
+        Stmt::While { cond, body } | Stmt::DoWhile { body, cond } => {
+            normalize_expr(cond, defs, diags);
+            normalize_block(body, defs, diags);
+        }
+        Stmt::For {
+            init,
+            cond,
+            update,
+            body,
+        } => {
+            normalize_stmt(init, defs, diags);
+            normalize_expr(cond, defs, diags);
+            normalize_stmt(update, defs, diags);
+            normalize_block(body, defs, diags);
+        }
+        Stmt::ForOf { iterable, body, .. } => {
+            normalize_expr(iterable, defs, diags);
+            normalize_block(body, defs, diags);
+        }
+        Stmt::ForIn { object, body, .. } => {
+            normalize_expr(object, defs, diags);
+            normalize_block(body, defs, diags);
+        }
+        Stmt::Switch {
+            expr,
+            cases,
+            default,
+        } => {
+            normalize_expr(expr, defs, diags);
+            for case in cases {
+                normalize_expr(&mut case.value, defs, diags);
+                normalize_block(&mut case.body, defs, diags);
+            }
+            if let Some(default) = default {
+                normalize_block(default, defs, diags);
+            }
+        }
+        Stmt::Match {
+            expr,
+            arms,
+            default,
+        } => {
+            normalize_expr(expr, defs, diags);
+            for arm in arms {
+                if let Some(guard) = &mut arm.guard {
+                    normalize_expr(guard, defs, diags);
+                }
+                normalize_block(&mut arm.body, defs, diags);
+            }
+            if let Some(default) = default {
+                normalize_block(default, defs, diags);
+            }
+        }
+    }
+}
+
+fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDiag>) {
+    match expr {
+        Expr::TypeAssert { value, ty } => {
+            resolve_in_place(ty, defs, diags);
+            normalize_expr(value, defs, diags);
+        }
+        Expr::FnCall {
+            type_args, args, ..
+        } => {
+            for ty in type_args {
+                resolve_in_place(ty, defs, diags);
+            }
+            for arg in args {
+                normalize_expr(arg, defs, diags);
+            }
+        }
+        Expr::ArrowFn {
+            type_params,
+            params,
+            ret_type,
+            body,
+        } => {
+            normalize_type_params(type_params, defs, diags);
+            normalize_params(params, defs, diags);
+            resolve_in_place(ret_type, defs, diags);
+            normalize_block(body, defs, diags);
+        }
+        Expr::ObjectLit(fields) => {
+            for (_, value) in fields {
+                normalize_expr(value, defs, diags);
+            }
+        }
+        Expr::ObjectUpdate { base, fields } => {
+            normalize_expr(base, defs, diags);
+            for (_, value) in fields {
+                normalize_expr(value, defs, diags);
+            }
+        }
+        Expr::ArrayLit(values) => {
+            for value in values {
+                normalize_expr(value, defs, diags);
+            }
+        }
+        Expr::TemplateLit(parts) => {
+            for part in parts {
+                if let TemplatePart::Expr(expr) = part {
+                    normalize_expr(expr, defs, diags);
+                }
+            }
+        }
+        Expr::MethodCall { object, args, .. } | Expr::OptionalMethodCall { object, args, .. } => {
+            normalize_expr(object, defs, diags);
+            for arg in args {
+                normalize_expr(arg, defs, diags);
+            }
+        }
+        Expr::FieldAccess { object, .. } => normalize_expr(object, defs, diags),
+        Expr::IndexAccess { object, index } => {
+            normalize_expr(object, defs, diags);
+            normalize_expr(index, defs, diags);
+        }
+        Expr::BinOp { left, right, .. } | Expr::Pipeline { left, right } => {
+            normalize_expr(left, defs, diags);
+            normalize_expr(right, defs, diags);
+        }
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            normalize_expr(cond, defs, diags);
+            normalize_expr(then_expr, defs, diags);
+            normalize_expr(else_expr, defs, diags);
+        }
+        Expr::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            normalize_expr(cond, defs, diags);
+            normalize_block(then_block, defs, diags);
+            if let Some(else_block) = else_block {
+                normalize_block(else_block, defs, diags);
+            }
+        }
+        Expr::In { key, object } => {
+            normalize_expr(key, defs, diags);
+            normalize_expr(object, defs, diags);
+        }
+        Expr::NewRegex { pattern, flags } => {
+            normalize_expr(pattern, defs, diags);
+            if let Some(flags) = flags {
+                normalize_expr(flags, defs, diags);
+            }
+        }
+        Expr::Not(inner)
+        | Expr::Neg(inner)
+        | Expr::BitNot(inner)
+        | Expr::PrefixIncr(inner)
+        | Expr::PrefixDecr(inner)
+        | Expr::PostfixIncr(inner)
+        | Expr::PostfixDecr(inner)
+        | Expr::Unwrap(inner)
+        | Expr::Typeof(inner)
+        | Expr::Spread(inner)
+        | Expr::ConstAssert(inner) => normalize_expr(inner, defs, diags),
+        Expr::StrLit(_)
+        | Expr::RegexLit { .. }
+        | Expr::IntLit(_)
+        | Expr::UIntLit(_)
+        | Expr::FloatLit(_)
+        | Expr::BoolLit(_)
+        | Expr::Null
+        | Expr::Ident(_)
+        | Expr::Borrow { .. } => {}
     }
 }
 
