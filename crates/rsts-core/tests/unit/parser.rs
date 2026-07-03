@@ -754,3 +754,23 @@ fn object_literal_allows_keyword_property_names() {
     let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["default", "type", "for"]);
 }
+
+#[test]
+fn function_type_parameters_may_be_named() {
+    // `(x: i32) => i32` (named) and `(i32) => i32` (unnamed) both parse to the
+    // same function type; parameter names are documentary and discarded.
+    let program =
+        parse("interface H { onClick: (x: i32) => i32; combine: (a: i32, b?: i32) => i32; }");
+    let Item::InterfaceDecl { fields, .. } = &program.items[0] else {
+        panic!("expected interface");
+    };
+    assert!(matches!(
+        &fields[0].ty,
+        Type::Function { params, ret }
+            if params.as_slice() == [Type::I32] && **ret == Type::I32
+    ));
+    assert!(matches!(
+        &fields[1].ty,
+        Type::Function { params, .. } if params.as_slice() == [Type::I32, Type::I32]
+    ));
+}

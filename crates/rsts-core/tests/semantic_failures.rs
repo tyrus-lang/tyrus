@@ -505,3 +505,17 @@ fn flags_non_string_figlet_target() {
     let codes = figlet_error_codes("const a: string = figlet(42, \"small\");\nconsole.log(a);");
     assert!(codes.contains(&"E0308"), "got {codes:?}");
 }
+
+#[test]
+fn rejects_calling_non_function_field_and_bad_args() {
+    // Calling a non-function field as a method is still E0599.
+    let codes = error_codes(
+        "interface H { label: string; }\nconst run = (h: H): void => { console.log(h.label(1)); };",
+    );
+    assert!(codes.contains(&"E0599"), "got {codes:?}");
+    // Wrong argument type to a function-typed field is E0308.
+    let codes = error_codes(
+        "interface H { f: (x: i32) => i32; }\nconst run = (h: H): void => { console.log(h.f(\"x\")); };",
+    );
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}

@@ -411,7 +411,37 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_regex_method(object, method, args);
         }
 
+        // A function-typed field is callable directly (`obj.onClick(x)`): load
+        // the field's function value and call it indirectly.
+        if let Some((params, ret)) = self.method_field_signature(object, method) {
+            let closure = self.emit_expr(&Expr::FieldAccess {
+                object: Box::new(object.clone()),
+                field: method.to_string(),
+            })?;
+            let mut arg_values = Vec::with_capacity(args.len());
+            for arg in args {
+                arg_values.push(self.emit_expr(arg)?);
+            }
+            let result = self.emit_closure_call(closure, &params, &ret, &arg_values)?;
+            return Ok(result.unwrap_or_else(|| self.context.i32_type().const_zero().into()));
+        }
+
         Err(format!("error: unknown method call `{object:?}.{method}`"))
+    }
+
+    /// The signature of an interface/object field named `method` whose type is a
+    /// function, so `obj.method(args)` can be lowered to an indirect call.
+    fn method_field_signature(&self, object: &Expr, method: &str) -> Option<(Vec<Type>, Type)> {
+        let object_ty = self.resolve_type(&self.expr_type_hint(object)?);
+        let fields = match object_ty {
+            Type::Named(name) => self.interfaces.get(&name)?.clone(),
+            Type::Object(fields) => fields,
+            _ => return None,
+        };
+        match &fields.iter().find(|field| field.name == method)?.ty {
+            Type::Function { params, ret } => Some((params.clone(), (**ret).clone())),
+            _ => None,
+        }
     }
 
     pub(super) fn emit_console_log(

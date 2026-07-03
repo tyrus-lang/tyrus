@@ -1068,3 +1068,23 @@ fn accepts_style_text_with_dynamic_text() {
         "#,
     );
 }
+
+#[test]
+fn accepts_calling_function_typed_interface_field() {
+    assert_well_typed(
+        r#"
+            interface Handlers {
+                onClick: (x: i32) => i32;
+                combine: (a: i32, b: i32) => i32;
+                label: string;
+            }
+            const run = (h: Handlers): void => {
+                const clicked: i32 = h.onClick(5);
+                const sum: i32 = h.combine(3, 4);
+                console.log(clicked);
+                console.log(sum);
+                console.log(h.label);
+            };
+        "#,
+    );
+}

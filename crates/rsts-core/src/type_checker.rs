@@ -3100,6 +3100,40 @@ impl TypeChecker {
             }
             return ValueType::Known(Type::Void);
         }
+        // A field whose type is a function may be called directly
+        // (`obj.onClick(x)`), not only through an intermediate variable.
+        let function_field = match &object_ty {
+            ValueType::Known(Type::Named(name)) => self
+                .interfaces
+                .get(name)
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::Object(fields)) => fields
+                .iter()
+                .find(|field| field.name == method)
+                .map(|field| field.ty.clone()),
+            _ => None,
+        };
+        if let Some(Type::Function { params, ret }) = function_field {
+            if args.len() != params.len() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`{method}` expects {} argument(s), but {} were provided",
+                        params.len(),
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for (index, arg) in args.iter().enumerate() {
+                let actual = self.check_expr(arg);
+                if let Some(expected) = params.get(index) {
+                    self.require_assignable(expected, &actual, method, "E0308");
+                }
+            }
+            return optional_value_type(ValueType::Known(*ret), optional_receiver);
+        }
         for arg in args {
             self.check_expr(arg);
         }

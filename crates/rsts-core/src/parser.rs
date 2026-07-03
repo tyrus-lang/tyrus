@@ -162,11 +162,30 @@ impl Parser {
             return Ok(Type::Readonly(Box::new(inner)));
         }
 
-        // (T1, T2) => Ret
+        // (T1, T2) => Ret — parameters may be named (`(x: i32) => i32`), matching
+        // TypeScript; the names are documentary and only the types are kept.
         if matches!(self.peek(), Some(Token::LParen)) {
             self.advance();
             let mut params = Vec::new();
             while !matches!(self.peek(), Some(Token::RParen) | None) {
+                // Optional rest marker: `(...args: i32[]) => void`.
+                if matches!(self.peek(), Some(Token::Ellipsis)) {
+                    self.advance();
+                }
+                // Optional parameter name: `name:` or `name?:`. Requires the
+                // colon so an optional type name like `(Foo?) => R` is not
+                // mistaken for a named parameter.
+                let named = matches!(self.peek(), Some(Token::Ident(_)))
+                    && (matches!(self.peek2(), Some(Token::Colon))
+                        || (matches!(self.peek2(), Some(Token::Question))
+                            && matches!(self.tokens.get(self.pos + 2), Some(Token::Colon))));
+                if named {
+                    self.advance(); // parameter name
+                    if matches!(self.peek(), Some(Token::Question)) {
+                        self.advance();
+                    }
+                    self.expect(&Token::Colon)?;
+                }
                 params.push(self.parse_type()?);
                 if matches!(self.peek(), Some(Token::Comma)) {
                     self.advance();
