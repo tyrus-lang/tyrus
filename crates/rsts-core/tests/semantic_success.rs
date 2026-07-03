@@ -920,7 +920,7 @@ fn cli_imports() -> std::collections::HashMap<String, rsts_core::ast::Type> {
 
 fn assert_well_typed_with_cli(body: &str) {
     let source = format!(
-        "import {{ input, password, confirm, select, multiselect, number }} from \"rsts:cli\";\n{body}"
+        "import {{ input, password, confirm, select, multiselect, number, integer }} from \"rsts:cli\";\n{body}"
     );
     let tokens = rsts_core::lexer::lex(&source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
@@ -936,9 +936,24 @@ fn assert_well_typed_with_cli(body: &str) {
 fn accepts_cli_prompts_with_option_objects() {
     assert_well_typed_with_cli(
         r#"
-            const name: string = input({ message: "Project name?", default: "app" });
-            const secret: string = password({ message: "Token?", confirm: true });
-            const git: boolean = confirm({ message: "Init git?", default: true });
+            const name: string = input({
+                message: "Project name?",
+                default: "app",
+                pattern: /^[a-z][a-z0-9-]*$/,
+                patternMessage: "lowercase, start with a letter",
+            });
+            const secret: string = password({
+                message: "Token?",
+                confirm: true,
+                confirmMessage: "Confirm token",
+                pattern: /.{8,}/,
+            });
+            const git: boolean = confirm({
+                message: "Init git?",
+                default: true,
+                yes: "Yes",
+                no: "No",
+            });
             const target: string = select({
                 message: "Target?",
                 choices: ["script", "cli"],
@@ -948,14 +963,18 @@ fn accepts_cli_prompts_with_option_objects() {
                 message: "Features?",
                 choices: ["eslint", "tests"],
                 pageSize: 10,
+                required: true,
             });
-            const port: f64 = number({ message: "Port?", default: 3000.0, min: 1.0, max: 65535.0 });
-            const validPort: boolean = port > 0.0;
+            const ratio: f64 = number({ message: "Ratio?", default: 1.5, min: 0.0, max: 10.0 });
+            const port: i64 = integer({ message: "Port?", default: 3000, min: 1, max: 65535 });
+            const validPort: boolean = port > 0;
             console.log(name);
             console.log(secret);
             console.log(target);
             console.log(features[0]);
             console.log(git);
+            console.log(ratio);
+            console.log(port);
             console.log(validPort);
         "#,
     );

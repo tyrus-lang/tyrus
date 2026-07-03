@@ -2108,13 +2108,15 @@ fn cli_prompts_lower_to_runtime_calls() {
             const git: boolean = __rsts_cli_confirm({ message: "Init git?", default: true });
             const target: string = __rsts_cli_select({ message: "Target?", choices: ["script", "cli"] });
             const features: string[] = __rsts_cli_multiselect({ message: "Features?", choices: ["a", "b"] });
-            const port: f64 = __rsts_cli_number({ message: "Port?", min: 1.0, max: 65535.0 });
+            const ratio: f64 = __rsts_cli_number({ message: "Ratio?", min: 1.0, max: 65535.0 });
+            const port: i64 = __rsts_cli_integer({ message: "Port?", default: 3000, min: 1, max: 65535 });
             console.log(name);
             console.log(secret);
             console.log(target);
             console.log(git);
             console.log(features[0]);
-            console.log(port > 0.0);
+            console.log(ratio > 0.0);
+            console.log(port);
         };
     "#;
     let tokens = rsts_core::lexer::lex(source).unwrap();
@@ -2129,6 +2131,7 @@ fn cli_prompts_lower_to_runtime_calls() {
     // multiselect returns via a void call taking an out-parameter.
     assert!(ir.contains("call void @__rsts_cli_multiselect"));
     assert!(ir.contains("call double @__rsts_cli_number"));
+    assert!(ir.contains("call i64 @__rsts_cli_integer"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 

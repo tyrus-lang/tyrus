@@ -1153,3 +1153,19 @@ fn every_parameter_declaration_is_a_symbol_for_highlighting() {
     assert!(params.contains(&"n"));
     assert!(params.contains(&"max"));
 }
+
+#[test]
+fn keyword_object_key_keeps_later_hover_ranges_aligned() {
+    // A reserved word used as an object key (`default`) must not desync the
+    // node-span cursor; otherwise every later expression's type is misattributed
+    // (e.g. hovering the `=` or a later name would report the object field type).
+    let source = "const config = { default: 1 };\nconst port: i32 = 42;\nconsole.log(port);\n";
+    let analysis = analyze(source);
+    // The `port` reference inside `console.log(port)` must still resolve to i32.
+    let offset = source.rfind("port").unwrap();
+    let info = analysis
+        .type_at(offset)
+        .expect("hover should resolve for the later `port` reference");
+    assert_eq!(info.ty, "i32");
+    assert_eq!(&source[info.range.clone()], "port");
+}

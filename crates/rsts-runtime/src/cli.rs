@@ -12,41 +12,52 @@
 
 use super::*;
 use inquire::validator::Validation;
-use inquire::{
-    Confirm, CustomType, InquireError, MultiSelect, Password, PasswordDisplayMode, Select, Text,
-};
+use inquire::{CustomType, InquireError, MultiSelect, Password, PasswordDisplayMode, Select, Text};
 use std::io::IsTerminal;
+
+// Field-layout note: a required `string` is a single `*const c_char`, but an
+// optional `string?` is *boxed* by the code generator — `Optional(Str)` wraps an
+// already-pointer `Str`, yielding a pointer-to-pointer (`OptStr`). Optional
+// scalars box a value, so they stay single pointers (`*const i32`, etc.).
+type OptStr = *const *const c_char;
 
 #[repr(C)]
 pub struct InputOpts {
     message: *const c_char,
-    default: *const c_char,
-    placeholder: *const c_char,
-    help: *const c_char,
+    default: OptStr,
+    placeholder: OptStr,
+    help: OptStr,
     min_length: *const i32,
     max_length: *const i32,
+    pattern: OptStr,
+    pattern_message: OptStr,
 }
 
 #[repr(C)]
 pub struct PasswordOpts {
     message: *const c_char,
-    help: *const c_char,
+    help: OptStr,
     confirm: *const bool,
+    confirm_message: OptStr,
+    pattern: OptStr,
+    pattern_message: OptStr,
 }
 
 #[repr(C)]
 pub struct ConfirmOpts {
     message: *const c_char,
     default: *const bool,
-    help: *const c_char,
+    help: OptStr,
+    yes: OptStr,
+    no: OptStr,
 }
 
 #[repr(C)]
 pub struct SelectOpts {
     message: *const c_char,
     choices: RstsStringArray,
-    default: *const c_char,
-    help: *const c_char,
+    default: OptStr,
+    help: OptStr,
     page_size: *const i32,
 }
 
@@ -54,8 +65,9 @@ pub struct SelectOpts {
 pub struct MultiSelectOpts {
     message: *const c_char,
     choices: RstsStringArray,
-    help: *const c_char,
+    help: OptStr,
     page_size: *const i32,
+    required: *const bool,
 }
 
 #[repr(C)]
@@ -64,7 +76,16 @@ pub struct NumberOpts {
     default: *const f64,
     min: *const f64,
     max: *const f64,
-    help: *const c_char,
+    help: OptStr,
+}
+
+#[repr(C)]
+pub struct IntegerOpts {
+    message: *const c_char,
+    default: *const i64,
+    min: *const i64,
+    max: *const i64,
+    help: OptStr,
 }
 
 fn cli_panic(message: String) -> ! {
@@ -101,8 +122,14 @@ fn required_text(value: *const c_char, prompt: &str) -> String {
     text(value).unwrap_or_else(|_| cli_panic(format!("error: `{prompt}` requires a `message`")))
 }
 
-fn optional_text(value: *const c_char) -> Option<String> {
-    text(value).ok()
+/// Reads an optional `string?` field. It is boxed (pointer-to-pointer): null at
+/// the outer level means the field was omitted; otherwise dereference once to
+/// reach the C string.
+unsafe fn optional_text(value: OptStr) -> Option<String> {
+    if value.is_null() {
+        return None;
+    }
+    text(*value).ok()
 }
 
 /// Reads an optional scalar behind a possibly-null pointer.
@@ -128,6 +155,30 @@ fn choices(array: &RstsStringArray) -> Vec<String> {
 
 fn alloc(value: &str) -> *mut c_char {
     CString::new(value).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// Builds a validator from an optional `pattern` (a normalized RegExp string,
+/// already validated at compile time) and its custom message. `None` when no
+/// pattern is set. The prompt re-asks until the input matches.
+unsafe fn pattern_validator(
+    pattern: OptStr,
+    pattern_message: OptStr,
+    prompt: &str,
+) -> Option<impl Fn(&str) -> Result<Validation, inquire::CustomUserError> + Clone> {
+    let pattern = optional_text(pattern)?;
+    let regex = regex::Regex::new(&pattern).unwrap_or_else(|_| {
+        cli_panic(format!(
+            "error: `{prompt}` pattern is not a valid regular expression"
+        ))
+    });
+    let message = optional_text(pattern_message).unwrap_or_else(|| "invalid format".to_string());
+    Some(move |input: &str| {
+        if regex.is_match(input) {
+            Ok(Validation::Valid)
+        } else {
+            Ok(Validation::Invalid(message.clone().into()))
+        }
+    })
 }
 
 /// # Safety
@@ -175,6 +226,9 @@ pub unsafe extern "C" fn __rsts_cli_input(options: *const InputOpts) -> *mut c_c
             }
         });
     }
+    if let Some(validator) = pattern_validator(options.pattern, options.pattern_message, "input") {
+        prompt = prompt.with_validator(validator);
+    }
     alloc(&finish(prompt.prompt(), "input"))
 }
 
@@ -187,37 +241,52 @@ pub unsafe extern "C" fn __rsts_cli_password(options: *const PasswordOpts) -> *m
     let message = required_text(options.message, "password");
     let help = optional_text(options.help);
     let confirm = read_opt(options.confirm).unwrap_or(false);
+    let confirm_message = optional_text(options.confirm_message);
 
     // Mask input with `*` so the cursor tracks typing; hidden mode leaves the
     // cursor parked on the prompt prefix, which reads as broken.
     let mut prompt = Password::new(&message).with_display_mode(PasswordDisplayMode::Masked);
-    if !confirm {
+    if confirm {
+        if let Some(confirm_message) = confirm_message.as_deref() {
+            prompt = prompt.with_custom_confirmation_message(confirm_message);
+        }
+    } else {
         prompt = prompt.without_confirmation();
     }
     if let Some(help) = help.as_deref() {
         prompt = prompt.with_help_message(help);
+    }
+    if let Some(validator) = pattern_validator(options.pattern, options.pattern_message, "password")
+    {
+        prompt = prompt.with_validator(validator);
     }
     alloc(&finish(prompt.prompt(), "password"))
 }
 
 /// # Safety
 /// `options` must point to a valid `ConfirmOpts`.
+///
+/// Rendered as an arrow-navigable two-option selection (Yes/No, or the custom
+/// `yes`/`no` labels). Returns `true` when the affirmative option is chosen.
 #[no_mangle]
 pub unsafe extern "C" fn __rsts_cli_confirm(options: *const ConfirmOpts) -> bool {
     require_tty("confirm");
     let options = &*options;
     let message = required_text(options.message, "confirm");
-    let default = read_opt(options.default);
+    let default = read_opt(options.default).unwrap_or(true);
     let help = optional_text(options.help);
+    let yes = optional_text(options.yes).unwrap_or_else(|| "Yes".to_string());
+    let no = optional_text(options.no).unwrap_or_else(|| "No".to_string());
 
-    let mut prompt = Confirm::new(&message);
-    if let Some(default) = default {
-        prompt = prompt.with_default(default);
-    }
+    // The affirmative option is first, so `default == true` starts the cursor on
+    // it (index 0) and `false` on the negative option (index 1).
+    let choices = vec![yes.clone(), no];
+    let mut prompt =
+        Select::new(&message, choices).with_starting_cursor(if default { 0 } else { 1 });
     if let Some(help) = help.as_deref() {
         prompt = prompt.with_help_message(help);
     }
-    finish(prompt.prompt(), "confirm")
+    finish(prompt.prompt(), "confirm") == yes
 }
 
 /// # Safety
@@ -260,6 +329,7 @@ pub unsafe extern "C" fn __rsts_cli_multiselect(
     let items = choices(&options.choices);
     let help = optional_text(options.help);
     let page_size = read_opt(options.page_size).map(|value| value.max(1) as usize);
+    let required = read_opt(options.required).unwrap_or(false);
 
     let mut prompt = MultiSelect::new(&message, items);
     if let Some(page_size) = page_size {
@@ -267,6 +337,16 @@ pub unsafe extern "C" fn __rsts_cli_multiselect(
     }
     if let Some(help) = help.as_deref() {
         prompt = prompt.with_help_message(help);
+    }
+    if required {
+        prompt =
+            prompt.with_validator(|selected: &[inquire::list_option::ListOption<&String>]| {
+                if selected.is_empty() {
+                    Ok(Validation::Invalid("select at least one option".into()))
+                } else {
+                    Ok(Validation::Valid)
+                }
+            });
     }
     let selected = finish(prompt.prompt(), "multiselect");
 
@@ -323,4 +403,65 @@ pub unsafe extern "C" fn __rsts_cli_number(options: *const NumberOpts) -> f64 {
         });
     }
     finish(prompt.prompt(), "number")
+}
+
+/// # Safety
+/// `options` must point to a valid `IntegerOpts`.
+#[no_mangle]
+pub unsafe extern "C" fn __rsts_cli_integer(options: *const IntegerOpts) -> i64 {
+    require_tty("integer");
+    let options = &*options;
+    let message = required_text(options.message, "integer");
+    let default = read_opt(options.default);
+    let min = read_opt(options.min);
+    let max = read_opt(options.max);
+    let help = optional_text(options.help);
+
+    let mut prompt =
+        CustomType::<i64>::new(&message).with_error_message("please enter a whole number");
+    if let Some(default) = default {
+        prompt = prompt.with_default(default);
+    }
+    if let Some(help) = help.as_deref() {
+        prompt = prompt.with_help_message(help);
+    }
+    if min.is_some() || max.is_some() {
+        prompt = prompt.with_validator(move |value: &i64| {
+            if let Some(min) = min {
+                if *value < min {
+                    return Ok(Validation::Invalid(
+                        format!("must be at least {min}").into(),
+                    ));
+                }
+            }
+            if let Some(max) = max {
+                if *value > max {
+                    return Ok(Validation::Invalid(format!("must be at most {max}").into()));
+                }
+            }
+            Ok(Validation::Valid)
+        });
+    }
+    finish(prompt.prompt(), "integer")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_text_dereferences_boxed_strings() {
+        // Optional `string?` fields are boxed by codegen: the struct holds a
+        // pointer to the string pointer. A single-pointer read (the previous bug)
+        // would treat the address bytes as text and drop the value.
+        let owned = CString::new("Confirm password").unwrap();
+        let inner: *const c_char = owned.as_ptr();
+        let boxed: OptStr = &inner as *const *const c_char;
+        assert_eq!(
+            unsafe { optional_text(boxed) },
+            Some("Confirm password".to_string())
+        );
+        // An omitted optional is a null outer pointer.
+        assert_eq!(unsafe { optional_text(std::ptr::null()) }, None);
+    }
 }

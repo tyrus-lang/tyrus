@@ -19,7 +19,7 @@ fn is_i128_min_magnitude(value: &str) -> bool {
 /// A reserved word usable as an object-literal property name. TypeScript allows
 /// any keyword there (`{ default: 1, type: "x" }`); this maps the keyword token
 /// back to its lexeme so such names parse.
-fn keyword_as_name(token: &Token) -> Option<&'static str> {
+pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
     Some(match token {
         Token::Const => "const",
         Token::Let => "let",

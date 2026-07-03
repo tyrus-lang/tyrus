@@ -288,7 +288,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Console I/O** — `console.log`, `console.error`, `console.warn` backed by Rust's `print!`/`eprintln!`
 - **HTTP routing** — `rsts:http` module (`createRouter`, `app.get`, `app.listen`, etc.) with native async request handling
 - **File system** — `rsts:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
-- **Interactive prompts** — `rsts:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `number`)
+- **Interactive prompts** — `rsts:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text styling** — `rsts:utils` module (`styleText`) with compile-time ANSI codes
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
@@ -1045,17 +1045,20 @@ Supported styles mirror Node's `util.inspect.colors`: modifiers (`reset`, `bold`
 The native `rsts:cli` module offers `inquirer`-style interactive terminal prompts. Each prompt takes a single **options object** typed by a native interface:
 
 ```typescript
-import { input, password, confirm, select, multiselect, number } from "rsts:cli";
+import { input, password, confirm, select, multiselect, number, integer } from "rsts:cli";
 
-const name: string = input({ message: "Project name?", default: "my-app", minLength: 1 });
-const token: string = password({ message: "Access token?", confirm: true });
-const git: boolean = confirm({ message: "Initialize git?", default: true });
+const name: string = input({ message: "Project name?", default: "my-app", minLength: 1, pattern: /^[a-z][a-z0-9-]*$/, patternMessage: "lowercase, start with a letter" });
+const token: string = password({ message: "Access token?", confirm: true, confirmMessage: "Confirm token" });
+const git: boolean = confirm({ message: "Initialize git?", default: true, yes: "Yes", no: "No" });
 const target: string = select({ message: "Target?", choices: ["script", "cli", "api"], default: "cli" });
-const features: string[] = multiselect({ message: "Features?", choices: ["eslint", "tests", "ci"] });
-const port: f64 = number({ message: "Port?", default: 3000.0, min: 1.0, max: 65535.0 });
+const features: string[] = multiselect({ message: "Features?", choices: ["eslint", "tests", "ci"], required: true });
+const port: i64 = integer({ message: "Port?", default: 3000, min: 1, max: 65535 });
+const ratio: f64 = number({ message: "Ratio?", default: 1.5 });
 ```
 
-The prompts and their return types are: `input`/`password`/`select` → `string`, `confirm` → `boolean`, `multiselect` → `string[]`, `number` → `f64`. Every options object requires a `message`; the rest are optional (`default`, `help`, `placeholder`, `minLength`/`maxLength` for `input`, `choices` for `select`/`multiselect`, `pageSize`, `min`/`max` for `number`). Validation is enforced at the prompt: `number` rejects non-numeric input and out-of-range values and re-asks until valid; `input` enforces the length bounds.
+The prompts and their return types are: `input`/`password`/`select` → `string`, `confirm` → `boolean`, `multiselect` → `string[]`, `integer` → `i64`, `number` → `f64`. Every options object requires a `message`; the rest are optional (`default`, `help`, `placeholder`, `minLength`/`maxLength`, `pattern`/`patternMessage` for `input`, `choices` for `select`/`multiselect`, `pageSize`, `min`/`max` for `integer`/`number`, `confirm`/`confirmMessage` for `password`, `yes`/`no` labels for `confirm`, `required` for `multiselect`). Validation is enforced at the prompt: `integer`/`number` reject non-numeric input and out-of-range values and re-ask until valid; `input` enforces the length bounds; `pattern` (a `RegExp`) requires the answer to match, showing `patternMessage` otherwise; `multiselect` with `required: true` needs at least one selection.
+
+`confirm` renders as an arrow-navigable Yes/No selection (relabel with `yes`/`no`, e.g. `yes: "Sim", no: "Não"`); `default: true` starts the cursor on the affirmative option. `password` masks input with `*`, and `confirm: true` asks a second time to verify (customizable with `confirmMessage`).
 
 The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keeping **stdout** clean for the program's own `console.log` output — so `answer=$(program)` captures only real output, never the question text. `rsts:cli` is importable from any target, but a prompt needs an interactive terminal: with no TTY (a pipe, a redirect, or CI) the prompt aborts with a clear message on stderr and a non-zero exit, and cancelling a prompt (Ctrl-C) does the same.
 

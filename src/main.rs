@@ -150,8 +150,31 @@ impl Target {
 }
 
 /// Resolves the project name from the argument, or prompts for it interactively.
+/// Validates a project name: non-empty, made of letters, digits, `-` or `_`, and
+/// not starting with a digit (so it is a usable directory and identifier).
+fn validate_project_name(name: &str) -> Result<(), &'static str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("the project name cannot be empty");
+    }
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        return Err("the project name cannot start with a digit");
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err("the project name may only contain letters, digits, `-` and `_`");
+    }
+    Ok(())
+}
+
 fn resolve_project_name(name_arg: Option<&str>) -> String {
     if let Some(name) = name_arg {
+        if let Err(reason) = validate_project_name(name) {
+            eprintln!("error: {reason}");
+            process::exit(1);
+        }
         return name.to_string();
     }
     if !std::io::stdin().is_terminal() {
@@ -159,14 +182,9 @@ fn resolve_project_name(name_arg: Option<&str>) -> String {
         process::exit(1);
     }
     inquire::Text::new("Project name?")
-        .with_validator(|input: &str| {
-            if input.trim().is_empty() {
-                Ok(inquire::validator::Validation::Invalid(
-                    "the project name cannot be empty".into(),
-                ))
-            } else {
-                Ok(inquire::validator::Validation::Valid)
-            }
+        .with_validator(|input: &str| match validate_project_name(input) {
+            Ok(()) => Ok(inquire::validator::Validation::Valid),
+            Err(reason) => Ok(inquire::validator::Validation::Invalid(reason.into())),
         })
         .prompt()
         .unwrap_or_else(|_| {
@@ -187,6 +205,7 @@ fn resolve_target(target_arg: Option<&str>) -> Target {
         return Target::Script;
     }
     let choice = inquire::Select::new("Target?", vec!["script", "cli", "api"])
+        .with_starting_cursor(1) // default to `cli`
         .with_help_message(
             "script: a plain program · cli: interactive prompts · api: an HTTP server",
         )
@@ -309,7 +328,7 @@ fn write_target_sources(root: &Path, target: Target) {
             fs::write(
                 root.join("src/prompts/setup.rsts"),
                 concat!(
-                    "import { input, select, confirm } from \"rsts:cli\";\n",
+                    "import { input, select, multiselect, confirm, integer } from \"rsts:cli\";\n",
                     "\n",
                     "// Interactive setup flow. Each prompt takes an options object;\n",
                     "// the prompt UI renders on stderr, so stdout stays clean.\n",
@@ -324,6 +343,17 @@ fn write_target_sources(root: &Path, target: Target) {
                     "        choices: [\"script\", \"cli\", \"api\"],\n",
                     "        default: \"cli\",\n",
                     "    });\n",
+                    "    const features: string[] = multiselect({\n",
+                    "        message: \"Enable which features?\",\n",
+                    "        choices: [\"rsts-lint\", \"tests\", \"ci\"],\n",
+                    "        required: true,\n",
+                    "    });\n",
+                    "    const port: i64 = integer({\n",
+                    "        message: \"Port?\",\n",
+                    "        default: 3000,\n",
+                    "        min: 1,\n",
+                    "        max: 65535,\n",
+                    "    });\n",
                     "    const git: boolean = confirm({\n",
                     "        message: \"Initialize a git repository?\",\n",
                     "        default: true,\n",
@@ -332,6 +362,10 @@ fn write_target_sources(root: &Path, target: Target) {
                     "    console.log(name);\n",
                     "    console.log(\"target:\");\n",
                     "    console.log(target);\n",
+                    "    console.log(\"features:\");\n",
+                    "    console.log(features);\n",
+                    "    console.log(\"port:\");\n",
+                    "    console.log(port);\n",
                     "    console.log(\"git:\");\n",
                     "    console.log(git);\n",
                     "};\n",
@@ -829,6 +863,18 @@ mod tests {
         assert!(matches!(Target::parse("api"), Some(Target::Api)));
         assert!(Target::parse("web").is_none());
         assert_eq!(Target::Cli.as_str(), "cli");
+    }
+
+    #[test]
+    fn project_name_rejects_leading_digit_and_invalid_chars() {
+        assert!(validate_project_name("my-app").is_ok());
+        assert!(validate_project_name("app5").is_ok()); // digits allowed, just not first
+        assert!(validate_project_name("app_2").is_ok());
+        assert!(validate_project_name("123app").is_err());
+        assert!(validate_project_name("5").is_err());
+        assert!(validate_project_name("").is_err());
+        assert!(validate_project_name("has space").is_err());
+        assert!(validate_project_name("with/slash").is_err());
     }
 
     #[test]

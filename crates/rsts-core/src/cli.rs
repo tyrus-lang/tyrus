@@ -60,6 +60,8 @@ pub fn option_interfaces() -> Vec<OptionInterface> {
                 optional("help", Type::Str),
                 optional("minLength", Type::I32),
                 optional("maxLength", Type::I32),
+                optional("pattern", Type::Regex),
+                optional("patternMessage", Type::Str),
             ],
         },
         OptionInterface {
@@ -68,6 +70,9 @@ pub fn option_interfaces() -> Vec<OptionInterface> {
                 required("message", Type::Str),
                 optional("help", Type::Str),
                 optional("confirm", Type::Bool),
+                optional("confirmMessage", Type::Str),
+                optional("pattern", Type::Regex),
+                optional("patternMessage", Type::Str),
             ],
         },
         OptionInterface {
@@ -76,6 +81,8 @@ pub fn option_interfaces() -> Vec<OptionInterface> {
                 required("message", Type::Str),
                 optional("default", Type::Bool),
                 optional("help", Type::Str),
+                optional("yes", Type::Str),
+                optional("no", Type::Str),
             ],
         },
         OptionInterface {
@@ -95,6 +102,7 @@ pub fn option_interfaces() -> Vec<OptionInterface> {
                 required("choices", string_array()),
                 optional("help", Type::Str),
                 optional("pageSize", Type::I32),
+                optional("required", Type::Bool),
             ],
         },
         OptionInterface {
@@ -104,6 +112,16 @@ pub fn option_interfaces() -> Vec<OptionInterface> {
                 optional("default", Type::F64),
                 optional("min", Type::F64),
                 optional("max", Type::F64),
+                optional("help", Type::Str),
+            ],
+        },
+        OptionInterface {
+            name: "IntegerOptions",
+            fields: vec![
+                required("message", Type::Str),
+                optional("default", Type::I64),
+                optional("min", Type::I64),
+                optional("max", Type::I64),
                 optional("help", Type::Str),
             ],
         },
@@ -148,6 +166,12 @@ pub fn prompt_builtins() -> Vec<PromptBuiltin> {
             target: "__rsts_cli_number",
             options: "NumberOptions",
             ret: Type::F64,
+        },
+        PromptBuiltin {
+            name: "integer",
+            target: "__rsts_cli_integer",
+            options: "IntegerOptions",
+            ret: Type::I64,
         },
     ]
 }

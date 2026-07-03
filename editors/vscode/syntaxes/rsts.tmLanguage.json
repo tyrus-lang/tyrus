@@ -10,6 +10,7 @@
     { "include": "#numbers" },
     { "include": "#builtins" },
     { "include": "#decorators" },
+    { "include": "#object-property-keyword" },
     { "include": "#keywords" },
     { "include": "#generic-parameters" },
     { "include": "#types" },
@@ -142,7 +143,8 @@
           "captures": { "1": { "name": "variable.parameter.rsts" } }
         },
         {
-          "match": "(?<=\\()\\s*(?:\\.\\.\\.\\s*)?(\\{[^}]*\\}|\\[[^\\]]*\\])(?:\\?)?(?=\\s*(?::|=|,))",
+          "comment": "Destructured parameters contain bare identifiers; a value array/object argument (e.g. styleText([\"a\"], ...)) must not match.",
+          "match": "(?<=\\()\\s*(?:\\.\\.\\.\\s*)?(\\{\\s*(?:[A-Za-z_][A-Za-z0-9_,\\s]*)?\\}|\\[\\s*(?:[A-Za-z_][A-Za-z0-9_,\\s]*)?\\])(?:\\?)?(?=\\s*(?::|=|,))",
           "captures": { "1": { "name": "variable.parameter.destructured.rsts" } }
         }
       ]
@@ -168,7 +170,7 @@
       "patterns": [
         {
           "name": "meta.type.annotation.rsts",
-          "begin": ":(?!\\s*(?:true|false|null)\\b)(?=\\s*(?:&\\s*(?:mut\\s+)?|\\{|\\(|[A-Za-z_][A-Za-z0-9_]*)(?:\\s*(?:<|\\[\\]|\\?|=>|[,)=;={]))?)",
+          "begin": ":(?!\\s*(?:true|false|null)\\b)(?=\\s*(?:&\\s*(?:mut\\s+)?|\\{|\\(|[A-Za-z_][A-Za-z0-9_]*\\b(?!\\s*[.(]))(?:\\s*(?:<|\\[\\]|\\?|=>|[,)=;={]))?)",
           "beginCaptures": { "0": { "name": "keyword.control.type.annotation.rsts" } },
           "end": "(?=\\s*(?:[,)=;{]|=>|=))",
           "patterns": [
@@ -209,6 +211,15 @@
       "patterns": [
         { "name": "variable.other.object.rsts", "match": "\\b(?:console|styleText)\\b" },
         { "name": "entity.name.function.rsts", "match": "(?<=\\.)\\b(?:log|error|warn)\\b" }
+      ]
+    },
+    "object-property-keyword": {
+      "patterns": [
+        {
+          "comment": "A reserved word used as an object-literal property key (e.g. `default:`) is a property, not a keyword.",
+          "name": "variable.other.property.rsts",
+          "match": "\\b(?:const|let|if|else|return|while|for|of|in|break|continue|do|switch|throw|try|catch|finally|function|async|typeof|case|default|match|when|import|export|interface|enum|type|from|as|extends|null|i32|i64|i128|u32|u64|u128|f32|f64|f128|boolean|string|void|unknown|never|readonly|new|true|false)\\b(?=\\s*:)"
+        }
       ]
     },
     "types": {

@@ -10,6 +10,7 @@ pub(super) fn cli_prompt_return_type(callee: &str) -> Option<Type> {
         "__rsts_cli_input" | "__rsts_cli_password" | "__rsts_cli_select" => Type::Str,
         "__rsts_cli_confirm" => Type::Bool,
         "__rsts_cli_number" => Type::F64,
+        "__rsts_cli_integer" => Type::I64,
         "__rsts_cli_multiselect" => Type::Array(Box::new(Type::Str)),
         _ => return None,
     })
@@ -23,6 +24,8 @@ enum PromptReturn {
     Bool,
     /// A double (`number`).
     Number,
+    /// A 64-bit signed integer (`integer`).
+    Integer,
     /// A `string[]` written to an out-parameter (`multiselect`).
     StringArray,
 }
@@ -41,6 +44,7 @@ impl<'ctx> Codegen<'ctx> {
             "__rsts_cli_select" => ("SelectOptions", PromptReturn::Str),
             "__rsts_cli_multiselect" => ("MultiSelectOptions", PromptReturn::StringArray),
             "__rsts_cli_number" => ("NumberOptions", PromptReturn::Number),
+            "__rsts_cli_integer" => ("IntegerOptions", PromptReturn::Integer),
             _ => return None,
         };
         Some(self.emit_cli_prompt_inner(callee, options_interface, ret, args))
@@ -93,6 +97,18 @@ impl<'ctx> Codegen<'ctx> {
                 let f64_type = self.context.f64_type();
                 let function =
                     self.declare_libc_fn(callee, &[ptr_type.into()], Some(f64_type.into()));
+                Ok(self
+                    .builder
+                    .build_call(function, &[options_slot.into()], "cli_prompt")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap())
+            }
+            PromptReturn::Integer => {
+                let i64_type = self.context.i64_type();
+                let function =
+                    self.declare_libc_fn(callee, &[ptr_type.into()], Some(i64_type.into()));
                 Ok(self
                     .builder
                     .build_call(function, &[options_slot.into()], "cli_prompt")

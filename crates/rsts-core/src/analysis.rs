@@ -637,6 +637,15 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     }
 }
 
+/// Whether `token` is the object-literal key named `name` — either a plain
+/// identifier or a reserved word used as a property name (`default`, `type`, …).
+/// Missing the keyword case desyncs the token cursor and misaligns every later
+/// expression range.
+fn object_key_matches(token: &Token, name: &str) -> bool {
+    matches!(token, Token::Ident(field) if field == name)
+        || crate::parser::keyword_as_name(token) == Some(name)
+}
+
 struct NodeSpanCollector<'a> {
     tokens: &'a [SpannedToken],
     cursor: usize,
@@ -1016,7 +1025,7 @@ impl<'a> NodeSpanCollector<'a> {
                 start = self.last_start();
                 for (name, value) in fields {
                     let key_start = self.current_start();
-                    self.seek(|token| matches!(token, Token::Ident(field) if field == name));
+                    self.seek(|token| object_key_matches(token, name));
                     let value_range = self.expression(value);
                     // Extend the value's expression node back to its key so hovering
                     // the property name reports the field value type, not the object.
@@ -1033,7 +1042,7 @@ impl<'a> NodeSpanCollector<'a> {
                 start = self.last_start();
                 self.expression(base);
                 for (name, value) in fields {
-                    self.seek(|token| matches!(token, Token::Ident(field) if field == name));
+                    self.seek(|token| object_key_matches(token, name));
                     self.expression(value);
                 }
                 self.seek(|token| matches!(token, Token::RBrace));
