@@ -1228,6 +1228,42 @@ type Key = string | number;
 
 See [Union types](#union-types) for how unions are checked and narrowed.
 
+### Utility types (compile-time)
+
+rsts has a structural type system resolved entirely by the compiler — no runtime code is emitted. The following building blocks are available:
+
+| Type | What it does | How to use |
+|------|--------------|------------|
+| `interface Name<T> { … }` / `type Name<A, B> = …` | Generic interfaces and aliases parameterized by other types. | Apply with type arguments: `Box<i32>`, `Pair<i32, string>`. Nested applications work (`Record<string, Array<i32>>`). |
+| `interface B extends A, C { … }` | Interface inheritance — `B` gains every field of its supertypes. | Conflicting inherited field types are a compile error. |
+| `keyof T` | The union of an object type's property names as string literal types. | `keyof User` is `"name" \| "age"`. |
+| `"a" \| "b"` (literal unions) | A value restricted to specific literal values. | A literal matching a variant is assignable: `const c: "a" \| "b" = "a"`. |
+
+```typescript
+interface Box<T> {
+    value: T;
+}
+type Pair<A, B> = [A, B];
+
+interface User {
+    name: string;
+    age: i32;
+}
+interface Timestamps {
+    createdAt: i64;
+}
+interface Admin extends User, Timestamps {
+    role: string;
+}
+
+const boxed: Box<i32> = { value: 7 };            // generic application
+const pair: Pair<i32, string> = [1, "one"];
+const admin: Admin = { name: "Ada", age: 36, createdAt: 100, role: "root" };
+
+type UserKey = keyof User;                        // "name" | "age"
+const key: UserKey = "name";
+```
+
 ### Validator Decorations
 
 Validator Decorations are native validation annotations for rsts. They can be attached to `interface` fields, object type fields, and function parameters. The compiler parses them as first-class metadata and checks that each validator exists, is used on a compatible type, and receives literal arguments of the expected kind.
