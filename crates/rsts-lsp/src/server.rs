@@ -333,6 +333,7 @@ impl LanguageServer for Backend {
         if let Some(items) = member_completion_items(&source, offset, &analysis) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
+        let terminate_function_statement = completion_starts_statement(&source, offset);
         // Inside `const x: Account = { ▌ }`, offer only the object type's fields
         // (interface or `type` alias to an object), local or imported.
         if let Some((type_name, existing)) = object_literal_context(&source, offset) {
@@ -378,8 +379,33 @@ impl LanguageServer for Backend {
                     .await
                 {
                     item.kind = Some(CompletionItemKind::FUNCTION);
-                    apply_function_snippet(&mut item, &symbol.name, &parameters);
+                    apply_function_snippet_with_terminator(
+                        &mut item,
+                        &symbol.name,
+                        &parameters,
+                        terminate_function_statement,
+                    );
                 }
+            } else if symbol.kind == SymbolKind::Function {
+                let parameters = symbol
+                    .parameters
+                    .iter()
+                    .map(|parameter| {
+                        parameter
+                            .pattern
+                            .binding_names()
+                            .first()
+                            .copied()
+                            .unwrap_or("param")
+                            .to_string()
+                    })
+                    .collect::<Vec<_>>();
+                apply_function_snippet_with_terminator(
+                    &mut item,
+                    &symbol.name,
+                    &parameters,
+                    terminate_function_statement,
+                );
             }
             // For an interface (local or imported), show its full declaration in
             // the completion detail panel and offer a snippet that builds a value
@@ -451,7 +477,12 @@ impl LanguageServer for Backend {
                 sort_text: Some(format!("1_{}", export.name)),
                 ..CompletionItem::default()
             };
-            apply_function_snippet(&mut item, &export.name, &export.parameters);
+            apply_function_snippet_with_terminator(
+                &mut item,
+                &export.name,
+                &export.parameters,
+                terminate_function_statement,
+            );
             items.push(item);
         }
 

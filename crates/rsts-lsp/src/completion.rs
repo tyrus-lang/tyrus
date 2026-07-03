@@ -257,6 +257,9 @@ pub(super) fn member_completion_items(
     analysis: &DocumentAnalysis,
 ) -> Option<Vec<CompletionItem>> {
     let receiver = member_completion_receiver(source, offset)?;
+    if receiver == "console" {
+        return Some(console_completion_items());
+    }
     // `EnumName.` completes with the enum's members. Resolve the members from a
     // token scan rather than the analyzed symbols: while the user is typing
     // `EnumName.` the source does not parse, so no symbols are produced.
@@ -303,6 +306,24 @@ pub(super) fn array_static_completion_items() -> Vec<CompletionItem> {
         insert_text_format: Some(InsertTextFormat::SNIPPET),
         ..CompletionItem::default()
     }]
+}
+
+pub(super) fn console_completion_items() -> Vec<CompletionItem> {
+    [
+        ("log", "write to stdout", "log($0);"),
+        ("error", "write to stderr", "error($0);"),
+        ("warn", "write a warning to stderr", "warn($0);"),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail.to_string()),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        ..CompletionItem::default()
+    })
+    .collect()
 }
 
 fn member_completion_items_for_type(ty: &Type) -> Option<Vec<CompletionItem>> {
@@ -382,46 +403,138 @@ fn parse_completion_type(source: &str) -> Option<Type> {
 }
 
 pub(super) fn keyword_completion_items() -> Vec<CompletionItem> {
-    [
-        ("const", "immutable declaration"),
-        ("let", "mutable declaration"),
-        ("if", "conditional"),
-        ("else", "conditional branch"),
-        ("while", "loop"),
-        ("for", "loop"),
-        ("of", "for...of iterator keyword"),
-        ("do", "post-condition loop"),
-        ("break", "exit the current loop"),
-        ("continue", "continue the current loop"),
-        ("switch", "switch statement"),
-        ("case", "switch case"),
-        ("default", "switch default case"),
-        ("match", "pattern match statement"),
-        ("when", "match arm"),
-        ("return", "return from function"),
-        ("interface", "structural object type"),
-        ("type", "type alias"),
-        ("enum", "enumeration of named constants"),
-        ("readonly", "readonly object field"),
-        ("extends", "generic constraint"),
-        ("import", "import named exports"),
-        ("export", "export declaration"),
-        ("from", "import source"),
-        ("as", "import alias"),
-        ("new", "constructor expression"),
-        ("null", "null literal"),
-        ("true", "boolean literal"),
-        ("false", "boolean literal"),
-        ("console.log", "write to stdout"),
-    ]
-    .into_iter()
-    .map(|(label, detail)| CompletionItem {
+    let mut items = vec![
+        snippet_completion_item(
+            "if",
+            "conditional block",
+            "if (${1:condition}) {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "ifelse",
+            "conditional block with else",
+            "if (${1:condition}) {\n    ${2}\n} else {\n    $0\n}",
+        ),
+        snippet_completion_item("else", "conditional branch", "else {\n    $0\n}"),
+        snippet_completion_item(
+            "while",
+            "while loop",
+            "while (${1:condition}) {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "for",
+            "for loop",
+            "for (let ${1:i}: i32 = 0; ${1:i} < ${2:count}; ${1:i}++) {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "forof",
+            "for...of loop",
+            "for (const ${1:item} of ${2:items}) {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "do",
+            "do...while loop",
+            "do {\n    $0\n} while (${1:condition});",
+        ),
+        snippet_completion_item(
+            "switch",
+            "switch statement",
+            "switch (${1:value}) {\n    case ${2:match}:\n        $0\n        break;\n    default:\n        break;\n}",
+        ),
+        snippet_completion_item(
+            "match",
+            "pattern match statement",
+            "match (${1:value}) {\n    when ${2:pattern} => {\n        $0\n    }\n}",
+        ),
+        snippet_completion_item(
+            "try",
+            "try/catch block",
+            "try {\n    ${1}\n} catch (${2:error}: unknown) {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "trycatch",
+            "try/catch block",
+            "try {\n    ${1}\n} catch (${2:error}: unknown) {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "tryfinally",
+            "try/catch/finally block",
+            "try {\n    ${1}\n} catch (${2:error}: unknown) {\n    ${3}\n} finally {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "interface",
+            "structural object type",
+            "interface ${1:Name} {\n    $0\n}",
+        ),
+        snippet_completion_item("type", "type alias", "type ${1:Name} = ${2:Type};$0"),
+        snippet_completion_item("enum", "enumeration", "enum ${1:Name} {\n    $0\n}"),
+        snippet_completion_item(
+            "import",
+            "import named exports",
+            "import { ${1:name} } from \"${2:module}\";$0",
+        ),
+        snippet_completion_item("export", "export declaration", "export $0"),
+        function_completion_item("console.log", "write to stdout", "console.log($0);"),
+        function_completion_item("console.error", "write to stderr", "console.error($0);"),
+        function_completion_item("console.warn", "write a warning to stderr", "console.warn($0);"),
+    ];
+
+    items.extend(
+        [
+            ("const", "immutable declaration"),
+            ("let", "mutable declaration"),
+            ("of", "for...of iterator keyword"),
+            ("case", "switch case"),
+            ("default", "switch default case"),
+            ("when", "match arm"),
+            ("return", "return from function"),
+            ("break", "exit the current loop"),
+            ("continue", "continue the current loop"),
+            ("readonly", "readonly object field"),
+            ("extends", "generic constraint"),
+            ("from", "import source"),
+            ("as", "import alias"),
+            ("new", "constructor expression"),
+            ("null", "null literal"),
+            ("true", "boolean literal"),
+            ("false", "boolean literal"),
+        ]
+        .into_iter()
+        .map(|(label, detail)| keyword_completion_item(label, detail)),
+    );
+    items
+}
+
+fn keyword_completion_item(label: &str, detail: &str) -> CompletionItem {
+    CompletionItem {
         label: label.to_string(),
         kind: Some(CompletionItemKind::KEYWORD),
         detail: Some(detail.to_string()),
         ..CompletionItem::default()
-    })
-    .collect()
+    }
+}
+
+fn snippet_completion_item(label: &str, detail: &str, insert_text: &str) -> CompletionItem {
+    CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::SNIPPET),
+        detail: Some(detail.to_string()),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_snippet_{label}")),
+        ..CompletionItem::default()
+    }
+}
+
+fn function_completion_item(label: &str, detail: &str, insert_text: &str) -> CompletionItem {
+    CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::FUNCTION),
+        detail: Some(detail.to_string()),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_function_{label}")),
+        ..CompletionItem::default()
+    }
 }
 
 pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
@@ -1255,6 +1368,15 @@ pub(super) fn interface_object_snippet_item(name: &str, fields: &[Field]) -> Com
 }
 
 pub(super) fn apply_function_snippet(item: &mut CompletionItem, name: &str, parameters: &[String]) {
+    apply_function_snippet_with_terminator(item, name, parameters, false);
+}
+
+pub(super) fn apply_function_snippet_with_terminator(
+    item: &mut CompletionItem,
+    name: &str,
+    parameters: &[String],
+    terminate_statement: bool,
+) {
     if !matches!(
         item.kind,
         Some(CompletionItemKind::FUNCTION | CompletionItemKind::METHOD)
@@ -1267,8 +1389,30 @@ pub(super) fn apply_function_snippet(item: &mut CompletionItem, name: &str, para
         .map(|(index, parameter)| format!("${{{}:{parameter}}}", index + 1))
         .collect::<Vec<_>>()
         .join(", ");
-    item.insert_text = Some(format!("{name}({arguments})"));
+    let suffix = if terminate_statement { ";$0" } else { "" };
+    item.insert_text = Some(format!("{name}({arguments}){suffix}"));
     item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+}
+
+pub(super) fn completion_starts_statement(source: &str, offset: usize) -> bool {
+    let Some(prefix) = source.get(..offset) else {
+        return false;
+    };
+    let before_candidate = prefix.trim_end_matches(|character: char| {
+        character.is_ascii_alphanumeric() || character == '_' || character == '.'
+    });
+    let current_line = before_candidate
+        .rsplit('\n')
+        .next()
+        .unwrap_or(before_candidate);
+    if current_line.trim().is_empty() {
+        return true;
+    }
+    let before = before_candidate.trim_end();
+    before
+        .chars()
+        .next_back()
+        .is_some_and(|character| matches!(character, ';' | '{' | '}'))
 }
 
 #[cfg(test)]

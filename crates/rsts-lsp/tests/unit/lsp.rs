@@ -722,6 +722,17 @@ fn completes_http_router_methods() {
 }
 
 #[test]
+fn completes_console_methods_as_statement_snippets() {
+    let source = "console.";
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+    let log = items.iter().find(|item| item.label == "log").unwrap();
+    assert_eq!(log.kind, Some(CompletionItemKind::METHOD));
+    assert_eq!(log.insert_text.as_deref(), Some("log($0);"));
+    assert_eq!(log.insert_text_format, Some(InsertTextFormat::SNIPPET));
+}
+
+#[test]
 fn completes_array_methods() {
     let items = array_completion_items();
     assert_eq!(items.len(), 30);
@@ -844,13 +855,32 @@ fn member_completion_offers_regexp_members() {
 fn completes_keywords_literals_and_types() {
     let keywords = keyword_completion_items();
     for expected in [
-        "type", "match", "when", "readonly", "of", "new", "null", "true",
+        "type", "match", "ifelse", "forof", "trycatch", "when", "readonly", "of", "new", "null",
+        "true",
     ] {
         assert!(
             keywords.iter().any(|item| item.label == expected),
             "missing keyword completion `{expected}`"
         );
     }
+    let if_item = keywords.iter().find(|item| item.label == "if").unwrap();
+    assert_eq!(if_item.kind, Some(CompletionItemKind::SNIPPET));
+    assert_eq!(
+        if_item.insert_text.as_deref(),
+        Some("if (${1:condition}) {\n    $0\n}")
+    );
+    let ifelse = keywords.iter().find(|item| item.label == "ifelse").unwrap();
+    assert_eq!(ifelse.kind, Some(CompletionItemKind::SNIPPET));
+    assert!(ifelse
+        .insert_text
+        .as_deref()
+        .is_some_and(|text| text.contains("} else {")));
+    let console = keywords
+        .iter()
+        .find(|item| item.label == "console.log")
+        .unwrap();
+    assert_eq!(console.kind, Some(CompletionItemKind::FUNCTION));
+    assert_eq!(console.insert_text.as_deref(), Some("console.log($0);"));
 
     let source = r#"
         interface User { name: string; }
@@ -1028,6 +1058,37 @@ fn inserts_function_calls_as_snippets() {
         native.insert_text.as_deref(),
         Some("writeFileSync(${1:path}, ${2:data}, ${3:encoding})")
     );
+
+    apply_function_snippet_with_terminator(
+        &mut native,
+        "writeFileSync",
+        &native_parameter_names("rsts:fs", "writeFileSync").unwrap(),
+        true,
+    );
+    assert_eq!(
+        native.insert_text.as_deref(),
+        Some("writeFileSync(${1:path}, ${2:data}, ${3:encoding});$0")
+    );
+}
+
+#[test]
+fn detects_statement_completion_context() {
+    assert!(completion_starts_statement(
+        "const main = (): void => {\n    run",
+        "const main = (): void => {\n    run".len()
+    ));
+    assert!(completion_starts_statement(
+        "foo();\nrun",
+        "foo();\nrun".len()
+    ));
+    assert!(!completion_starts_statement(
+        "const result = run",
+        "const result = run".len()
+    ));
+    assert!(!completion_starts_statement(
+        "return run",
+        "return run".len()
+    ));
 }
 
 #[test]
