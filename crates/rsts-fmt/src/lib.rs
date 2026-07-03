@@ -424,7 +424,8 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
         | Expr::UIntLit(_)
         | Expr::FloatLit(_)
         | Expr::BoolLit(_)
-        | Expr::Null => {}
+        | Expr::Null
+        | Expr::Topic => {}
     }
 }
 
@@ -578,7 +579,37 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
         }
     }
 
-    // Pass 2: prefix matching (first 2 whitespace tokens) for code lines
+    // Pass 2: pipeline-chain expansion matching. A single source line such as
+    // `x |> a |> b` may format as multiple lines, so match the collapsed
+    // formatted chain while anchoring to the first formatted line.
+    for (orig_idx, orig_norm) in &orig_code {
+        if orig_to_fmt[*orig_idx].is_some() || !orig_norm.contains("|>") {
+            continue;
+        }
+        for (fmt_idx, fmt_norm) in &fmt_code {
+            if used_fmt[*fmt_idx] {
+                continue;
+            }
+            let mut combined = fmt_norm.clone();
+            let mut next = *fmt_idx + 1;
+            while next < fmt_lines.len() {
+                let trimmed = fmt_lines[next].trim();
+                if !trimmed.starts_with("|>") {
+                    break;
+                }
+                combined.push(' ');
+                combined.push_str(&normalize(trimmed));
+                next += 1;
+            }
+            if combined == *orig_norm {
+                orig_to_fmt[*orig_idx] = Some(*fmt_idx);
+                used_fmt[*fmt_idx] = true;
+                break;
+            }
+        }
+    }
+
+    // Pass 3: prefix matching (first 2 whitespace tokens) for code lines
     // whose content changed structurally (e.g. arrow header rewritten from
     // `=> expr;` to `=> {`).  This fixes comment anchors on lines whose
     // normalized text no longer matches anything in the formatted output.
@@ -603,7 +634,7 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
         }
     }
 
-    // Pass 3: prefix-of-normalized matching for expansion (single-line →
+    // Pass 4: prefix-of-normalized matching for expansion (single-line →
     // multi-line).  When a line like `foo("long...")` expands to
     // `foo(\n    "long..."\n)`, the formatted first line `foo(` will be a
     // prefix of the original normalized text.  This ensures blank-line
@@ -706,6 +737,7 @@ fn reinsert_comments(
         if let Some(fmt_line) = orig_to_fmt.get(anchor_line).copied().flatten() {
             for (is_trailing, text) in comments {
                 if *is_trailing {
+                    let fmt_line = trailing_comment_line(&fmt_lines, fmt_line);
                     trailing_for_fmt
                         .entry(fmt_line)
                         .or_default()
@@ -822,6 +854,16 @@ fn reinsert_comments(
         out.push('\n');
     }
     out
+}
+
+fn trailing_comment_line(fmt_lines: &[&str], fmt_line: usize) -> usize {
+    let mut end = fmt_line;
+    let mut next = fmt_line + 1;
+    while next < fmt_lines.len() && fmt_lines[next].trim_start().starts_with("|>") {
+        end = next;
+        next += 1;
+    }
+    end
 }
 
 /// Preserve original blank lines when there are no comments to reinsert.

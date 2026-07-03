@@ -1119,6 +1119,7 @@ impl Printer {
             Expr::BoolLit(true) => self.push("true"),
             Expr::BoolLit(false) => self.push("false"),
             Expr::Null => self.push("null"),
+            Expr::Topic => self.push("%"),
             Expr::ObjectLit(fields) => {
                 self.print_object_lit(fields);
             }
@@ -1146,9 +1147,7 @@ impl Printer {
             // The pipeline operator is preserved verbatim (it is only desugared
             // by the semantic passes, never by the formatter).
             Expr::Pipeline { left, right } => {
-                self.print_expr(left);
-                self.push(" |> ");
-                self.print_expr(right);
+                self.print_pipeline(left, right);
             }
             Expr::Not(inner) => {
                 self.push("!");
@@ -1328,6 +1327,28 @@ impl Printer {
                 }
             }
         }
+    }
+
+    fn print_pipeline(&mut self, left: &Expr, right: &Expr) {
+        let mut parts = Vec::new();
+        collect_pipeline_parts(left, &mut parts);
+        parts.push(right);
+
+        if parts.len() <= 2 {
+            self.print_expr(left);
+            self.push(" |> ");
+            self.print_expr(right);
+            return;
+        }
+
+        self.print_expr(parts[0]);
+        self.indent += 1;
+        for part in parts.iter().skip(1) {
+            self.newline();
+            self.push("|> ");
+            self.print_expr(part);
+        }
+        self.indent -= 1;
     }
 
     fn print_match_pattern(&mut self, pattern: &MatchPattern) {
@@ -1749,6 +1770,15 @@ fn needs_parens_right(expr: &Expr, parent_prec: u8, right_assoc: bool) -> bool {
     }
 }
 
+fn collect_pipeline_parts<'a>(expr: &'a Expr, parts: &mut Vec<&'a Expr>) {
+    if let Expr::Pipeline { left, right } = expr {
+        collect_pipeline_parts(left, parts);
+        parts.push(right);
+    } else {
+        parts.push(expr);
+    }
+}
+
 fn expr_inline_len(expr: &Expr) -> usize {
     match expr {
         Expr::StrLit(s) => s.len() + 2,
@@ -1783,6 +1813,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         Expr::BoolLit(true) => 4,
         Expr::BoolLit(false) => 5,
         Expr::Null => 4,
+        Expr::Topic => 1,
         Expr::ObjectLit(fields) => {
             if fields.is_empty() {
                 return 2;
@@ -2416,7 +2447,7 @@ const printUser = (user: User): void => {
         let result = crate::format_source(source, &Config::default());
         assert_eq!(
             result,
-            "import { clamp, double, increment, range } from \"./pipe/examples\";\n\nconst result = 5 |> double |> increment |> double;\nconst ranged = 100 |> range(50);\nconst clamped = 80 |> clamp(30, 100);\n"
+            "import { clamp, double, increment, range } from \"./pipe/examples\";\n\nconst result = 5\n    |> double\n    |> increment\n    |> double;\nconst ranged = 100 |> range(50);\nconst clamped = 80 |> clamp(30, 100);\n"
         );
     }
 
@@ -2445,7 +2476,10 @@ const main = (): void => {
             r#"import { clamp, double, increment, range } from "./pipe/examples";
 
 const main = (): void => {
-    const result = 5 |> double |> increment |> double;
+    const result = 5
+        |> double
+        |> increment
+        |> double;
     console.log(result);  // 22
 
     const ranged = 100 |> range(50);
@@ -2454,7 +2488,9 @@ const main = (): void => {
     const clamped = 80 |> clamp(30, 100);
     console.log(clamped);  // 80
 
-    42 |> double |> console.log;  // 84
+    42
+        |> double
+        |> console.log;  // 84
 };
 "#
         );
@@ -2464,10 +2500,17 @@ const main = (): void => {
     #[test]
     fn preserves_pipeline_operator() {
         // The formatter keeps `|>` verbatim; it must not desugar to `f(x)`.
-        assert_eq!(fmt("const r=x|>a|>b;"), "const r = x |> a |> b;\n");
+        assert_eq!(
+            fmt("const r=x|>a|>b;"),
+            "const r = x\n    |> a\n    |> b;\n"
+        );
         assert_eq!(
             fmt("const r=value|>style([1,2]);"),
             "const r = value |> style([1, 2]);\n"
+        );
+        assert_eq!(
+            fmt("const r=value|>style(%)|>console.log;"),
+            "const r = value\n    |> style(%)\n    |> console.log;\n"
         );
     }
 }

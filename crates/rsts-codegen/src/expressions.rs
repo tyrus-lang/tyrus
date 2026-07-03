@@ -617,14 +617,27 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             Expr::BinOp { op, left, right } => self.emit_binop(op, left, right),
-            // Pure sugar: emit the desugared call. The checker already rejected
-            // a non-callable right side.
             Expr::Pipeline { left, right } => {
-                let call = rsts_core::ast::desugar_pipeline(left, right).ok_or_else(|| {
-                    "error: the right side of `|>` must be a function".to_string()
-                })?;
-                self.emit_expr(&call)
+                if rsts_core::ast::contains_outer_topic(right) {
+                    let value = self.emit_expr(left)?;
+                    let ty = self.expr_type_hint(left).unwrap_or(Type::Unknown);
+                    self.topic_values.push((value, ty));
+                    let result = self.emit_expr(right);
+                    self.topic_values.pop();
+                    result
+                } else {
+                    let call = rsts_core::ast::desugar_pipeline(left, right).ok_or_else(|| {
+                        "error: the right side of `|>` must be a function or contain `%`"
+                            .to_string()
+                    })?;
+                    self.emit_expr(&call)
+                }
             }
+            Expr::Topic => self
+                .topic_values
+                .last()
+                .map(|(value, _)| *value)
+                .ok_or_else(|| "error: `%` can only be used on the right side of `|>`".to_string()),
 
             Expr::Not(inner) => {
                 let val = self.emit_expr(inner)?;
@@ -2656,9 +2669,14 @@ impl<'ctx> Codegen<'ctx> {
                 .expr_type_hint(left)
                 .or_else(|| self.expr_type_hint(right)),
             Expr::Pipeline { left, right } => {
-                let call = rsts_core::ast::desugar_pipeline(left, right)?;
-                self.expr_type_hint(&call)
+                if rsts_core::ast::contains_outer_topic(right) {
+                    self.expr_type_hint(right)
+                } else {
+                    let call = rsts_core::ast::desugar_pipeline(left, right)?;
+                    self.expr_type_hint(&call)
+                }
             }
+            Expr::Topic => self.topic_values.last().map(|(_, ty)| ty.clone()),
             Expr::Unwrap(inner) => self.expr_type_hint(inner).map(|ty| match ty {
                 Type::Optional(inner) => *inner,
                 other => other,

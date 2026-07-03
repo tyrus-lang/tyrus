@@ -691,7 +691,8 @@ impl Renamer {
             | Expr::UIntLit(_)
             | Expr::FloatLit(_)
             | Expr::BoolLit(_)
-            | Expr::Null => {}
+            | Expr::Null
+            | Expr::Topic => {}
         }
     }
 

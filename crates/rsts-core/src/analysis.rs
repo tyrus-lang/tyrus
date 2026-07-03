@@ -1096,6 +1096,10 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
                 start = self.last_start();
             }
+            Expr::Topic => {
+                self.seek(|token| matches!(token, Token::Percent));
+                start = self.last_start();
+            }
             Expr::FieldAccess { object, field } => {
                 start = self.expression(object).start;
                 self.seek(|token| matches!(token, Token::Ident(name) if name == field));
@@ -1338,6 +1342,7 @@ impl<'a> NodeSpanCollector<'a> {
             | Expr::BoolLit(_)
             | Expr::Null
             | Expr::Ident(_)
+            | Expr::Topic
             | Expr::Borrow { .. } => {}
         }
         self.record(AstNodeKind::Expression, range.clone());
@@ -3320,6 +3325,7 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
         | Expr::BoolLit(_)
         | Expr::Null
         | Expr::Ident(_)
+        | Expr::Topic
         | Expr::Borrow { .. } => {}
     }
 }

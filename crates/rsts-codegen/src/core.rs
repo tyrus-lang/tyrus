@@ -127,6 +127,7 @@ impl<'ctx> Codegen<'ctx> {
             optimized: optimize,
             env_startup: None,
             env_var_types: HashMap::new(),
+            topic_values: Vec::new(),
         }
     }
 

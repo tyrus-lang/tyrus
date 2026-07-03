@@ -215,6 +215,7 @@ pub fn expr_display(expr: &Expr) -> String {
         Expr::BoolLit(false) => "false".to_string(),
         Expr::Null => "null".to_string(),
         Expr::Ident(name) => name.clone(),
+        Expr::Topic => "%".to_string(),
         Expr::Pipeline { left, right } => {
             format!("{} |> {}", expr_display(left), expr_display(right))
         }
@@ -222,9 +223,149 @@ pub fn expr_display(expr: &Expr) -> String {
     }
 }
 
-/// Desugars `left |> right` into the equivalent call, injecting `left` as the
-/// first argument of the call on the right. Returns `None` when the right side
-/// is not callable (identifier, member access, or an existing call).
+/// Returns true when `expr` contains a topic reference (`%`) that belongs to the
+/// current pipeline body. Nested pipelines bind their own topic, so their body
+/// is intentionally not searched for an outer topic.
+pub fn contains_outer_topic(expr: &Expr) -> bool {
+    match expr {
+        Expr::Topic => true,
+        Expr::Pipeline { .. } => false,
+        Expr::NewRegex { pattern, flags } => {
+            contains_outer_topic(pattern) || flags.as_deref().is_some_and(contains_outer_topic)
+        }
+        Expr::TemplateLit(parts) => parts.iter().any(|part| match part {
+            TemplatePart::Text(_) => false,
+            TemplatePart::Expr(expr) => contains_outer_topic(expr),
+        }),
+        Expr::ObjectLit(fields) => fields.iter().any(|(_, value)| contains_outer_topic(value)),
+        Expr::ObjectUpdate { base, fields } => {
+            contains_outer_topic(base)
+                || fields.iter().any(|(_, value)| contains_outer_topic(value))
+        }
+        Expr::ArrayLit(values) => values.iter().any(contains_outer_topic),
+        Expr::FieldAccess { object, .. } => contains_outer_topic(object),
+        Expr::IndexAccess { object, index } => {
+            contains_outer_topic(object) || contains_outer_topic(index)
+        }
+        Expr::BinOp { left, right, .. }
+        | Expr::In {
+            key: left,
+            object: right,
+        } => contains_outer_topic(left) || contains_outer_topic(right),
+        Expr::Not(inner)
+        | Expr::Neg(inner)
+        | Expr::BitNot(inner)
+        | Expr::PrefixIncr(inner)
+        | Expr::PrefixDecr(inner)
+        | Expr::PostfixIncr(inner)
+        | Expr::PostfixDecr(inner)
+        | Expr::Unwrap(inner)
+        | Expr::Typeof(inner)
+        | Expr::Spread(inner)
+        | Expr::TypeAssert { value: inner, .. }
+        | Expr::ConstAssert(inner) => contains_outer_topic(inner),
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            contains_outer_topic(cond)
+                || contains_outer_topic(then_expr)
+                || contains_outer_topic(else_expr)
+        }
+        Expr::OptionalMethodCall { object, args, .. } | Expr::MethodCall { object, args, .. } => {
+            contains_outer_topic(object) || args.iter().any(contains_outer_topic)
+        }
+        Expr::FnCall { args, .. } => args.iter().any(contains_outer_topic),
+        Expr::ArrowFn { .. } => false,
+        Expr::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            contains_outer_topic(cond)
+                || then_block.iter().any(stmt_contains_outer_topic)
+                || else_block
+                    .as_ref()
+                    .is_some_and(|block| block.iter().any(stmt_contains_outer_topic))
+        }
+        Expr::StrLit(_)
+        | Expr::RegexLit { .. }
+        | Expr::IntLit(_)
+        | Expr::UIntLit(_)
+        | Expr::FloatLit(_)
+        | Expr::BoolLit(_)
+        | Expr::Null
+        | Expr::Ident(_)
+        | Expr::Borrow { .. } => false,
+    }
+}
+
+fn stmt_contains_outer_topic(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::VarDecl { value, .. } => value.as_ref().is_some_and(contains_outer_topic),
+        Stmt::ArrayDestructure { value, .. }
+        | Stmt::ObjectDestructure { value, .. }
+        | Stmt::Assign { value, .. }
+        | Stmt::Throw(value)
+        | Stmt::Expr(value) => contains_outer_topic(value),
+        Stmt::IndexAssign { index, value, .. } => {
+            contains_outer_topic(index) || contains_outer_topic(value)
+        }
+        Stmt::Return(value) => value.as_ref().is_some_and(contains_outer_topic),
+        Stmt::While { cond, body } | Stmt::DoWhile { body, cond } => {
+            contains_outer_topic(cond) || body.iter().any(stmt_contains_outer_topic)
+        }
+        Stmt::For {
+            init,
+            cond,
+            update,
+            body,
+        } => {
+            stmt_contains_outer_topic(init)
+                || contains_outer_topic(cond)
+                || stmt_contains_outer_topic(update)
+                || body.iter().any(stmt_contains_outer_topic)
+        }
+        Stmt::ForOf { iterable, body, .. } => {
+            contains_outer_topic(iterable) || body.iter().any(stmt_contains_outer_topic)
+        }
+        Stmt::ForIn { object, body, .. } => {
+            contains_outer_topic(object) || body.iter().any(stmt_contains_outer_topic)
+        }
+        Stmt::Switch { expr, cases, .. } => {
+            contains_outer_topic(expr)
+                || cases.iter().any(|case| {
+                    contains_outer_topic(&case.value)
+                        || case.body.iter().any(stmt_contains_outer_topic)
+                })
+        }
+        Stmt::Match { expr, arms, .. } => {
+            contains_outer_topic(expr)
+                || arms.iter().any(|arm| {
+                    arm.guard.as_ref().is_some_and(contains_outer_topic)
+                        || arm.body.iter().any(stmt_contains_outer_topic)
+                })
+        }
+        Stmt::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            try_body.iter().any(stmt_contains_outer_topic)
+                || catch_body.iter().any(stmt_contains_outer_topic)
+                || finally_body
+                    .as_ref()
+                    .is_some_and(|block| block.iter().any(stmt_contains_outer_topic))
+        }
+        Stmt::Break | Stmt::Continue => false,
+    }
+}
+
+/// Desugars `left |> right` into the equivalent fallback call, injecting `left`
+/// as the first argument of the call on the right. Returns `None` when the right
+/// side is not callable (identifier, member access, or an existing call).
 pub fn desugar_pipeline(left: &Expr, right: &Expr) -> Option<Expr> {
     let inject_first = |args: &[Expr]| {
         let mut injected = Vec::with_capacity(args.len() + 1);
@@ -438,6 +579,8 @@ pub enum Expr {
 
     // Variable reference
     Ident(String),
+    /// Pipeline topic reference: `%` inside the right side of `|>`.
+    Topic,
     FieldAccess {
         object: Box<Expr>,
         field: String,

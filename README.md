@@ -2166,7 +2166,7 @@ The condition must evaluate to `boolean` and both branches must have the same ty
 
 ### Pipeline operator (`|>`)
 
-The pipeline operator composes functions top-to-bottom: `left |> right` injects the value on the left as the **first argument** of the call on the right. It is pure compile-time sugar — the compiler desugars it to a normal call, so there is no runtime cost.
+The pipeline operator composes functions top-to-bottom. Without a topic token, `left |> right` injects the value on the left as the **first argument** of the call on the right. With the topic token `%`, the value on the left is inserted exactly where `%` appears. Both forms are pure compile-time sugar, so there is no runtime pipeline object or dispatch cost.
 
 ```typescript
 const double = (n: i64): i64 => n * 2;
@@ -2182,10 +2182,20 @@ The right side can be a bare function, a method, or an existing call; when it al
 const clamp = (n: i64, max: i64): i64 => (n > max ? max : n);
 
 const bounded: i64 = 100 |> clamp(50); // clamp(100, 50) => 50
+const explicit: i64 = 100 |> clamp(%, 50);
 "hello" |> console.log;                // console.log("hello")
 ```
 
-The operator is left-associative and binds looser than arithmetic, so `a + b |> f` is `(a + b) |> f`. Its right side must be callable — a non-callable target (e.g. `x |> 5`) is a `pipe-not-callable` error. The type checker verifies the piped value against the function's first parameter and the whole expression takes the function's return type. The formatter preserves `|>` verbatim.
+Pipe chains may mix implicit and topic-token steps:
+
+```typescript
+const value: i64 = 5
+    |> double
+    |> clamp(%, 50)
+    |> increment;
+```
+
+The operator is left-associative and binds looser than arithmetic, so `a + b |> f` is `(a + b) |> f`. In implicit mode, the right side must be callable; a non-callable target (e.g. `x |> 5`) is a `pipe-not-callable` error. In topic mode, `%` is only valid on the right side of a pipe, and nested pipeline topics do not leak into the outer pipe. The type checker verifies the piped value at the effective argument position and the whole expression takes the right side's return type. The formatter preserves `|>` verbatim and prints chains with more than one pipe line-by-line.
 
 ### Scoping
 

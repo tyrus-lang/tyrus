@@ -358,13 +358,20 @@ impl BorrowChecker {
                 self.collect_reference_origins(left, origins);
                 self.collect_reference_origins(right, origins);
             }
-            Expr::Pipeline { left, right } => match desugar_pipeline(left, right) {
-                Some(call) => self.collect_reference_origins(&call, origins),
-                None => {
+            Expr::Pipeline { left, right } => {
+                if contains_outer_topic(right) {
                     self.collect_reference_origins(left, origins);
                     self.collect_reference_origins(right, origins);
+                } else {
+                    match desugar_pipeline(left, right) {
+                        Some(call) => self.collect_reference_origins(&call, origins),
+                        None => {
+                            self.collect_reference_origins(left, origins);
+                            self.collect_reference_origins(right, origins);
+                        }
+                    }
                 }
-            },
+            }
             Expr::TemplateLit(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(expr) = part {
@@ -410,7 +417,8 @@ impl BorrowChecker {
             | Expr::StrLit(_)
             | Expr::RegexLit { .. }
             | Expr::BoolLit(_)
-            | Expr::Null => {}
+            | Expr::Null
+            | Expr::Topic => {}
         }
     }
 
@@ -995,13 +1003,20 @@ impl BorrowChecker {
                 self.check_expr_read(right);
             }
 
-            Expr::Pipeline { left, right } => match desugar_pipeline(left, right) {
-                Some(call) => self.check_expr_read(&call),
-                None => {
+            Expr::Pipeline { left, right } => {
+                if contains_outer_topic(right) {
                     self.check_expr_read(left);
                     self.check_expr_read(right);
+                } else {
+                    match desugar_pipeline(left, right) {
+                        Some(call) => self.check_expr_read(&call),
+                        None => {
+                            self.check_expr_read(left);
+                            self.check_expr_read(right);
+                        }
+                    }
                 }
-            },
+            }
 
             Expr::Not(inner)
             | Expr::Neg(inner)
@@ -1256,7 +1271,8 @@ impl BorrowChecker {
             | Expr::UIntLit(_)
             | Expr::FloatLit(_)
             | Expr::BoolLit(_)
-            | Expr::Null => {}
+            | Expr::Null
+            | Expr::Topic => {}
         }
     }
 
@@ -1430,7 +1446,8 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
             | Expr::UIntLit(_)
             | Expr::FloatLit(_)
             | Expr::BoolLit(_)
-            | Expr::Null => {}
+            | Expr::Null
+            | Expr::Topic => {}
         }
     }
 

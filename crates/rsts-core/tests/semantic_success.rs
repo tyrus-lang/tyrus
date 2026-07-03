@@ -890,8 +890,10 @@ fn accepts_pipeline_operator() {
             const add = (a: i64, b: i64): i64 => a + b;
             const result: i64 = 5 |> double |> double;
             const summed: i64 = 3 |> add(4);
+            const mixed: i64 = 5 |> double |> add(%, 4) |> double;
             console.log(result);
             console.log(summed);
+            console.log(mixed);
         "#,
     );
 }

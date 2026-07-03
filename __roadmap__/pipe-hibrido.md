@@ -1,4 +1,3 @@
-Peço desculpas pelo mal-entendido anterior. Aqui está o plano de implementação completo em texto puríssimo, sem nenhuma formatação Markdown (sem cerquilhas, sem asteriscos, sem traços e sem blocos de código encadeados), pronto para você copiar e colar inteiramente sem quebras visuais.
 ​PLANO DE IMPLEMENTACAO: OPERADOR DE PIPELINE HIBRIDO NO RSTS
 ​Este documento detalha o plano arquitetural a nivel de compilador para atualizar o operador de pipeline (|>) no compilador rsts. O objetivo e evoluir o comportamento atual no estilo F# (argumento implicito na primeira posicao) para um motor hibrido que suporta nativamente a sintaxe do estilo Hack por meio do placeholder % (Topic Token).
 ​ESPECIFICACAO DA SINTAXE PUBLICA (EXEMPLOS EM INGLES)

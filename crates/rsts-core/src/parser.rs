@@ -1729,6 +1729,10 @@ impl Parser {
                 self.advance();
                 Ok(Expr::Null)
             }
+            Some(Token::Percent) => {
+                self.advance();
+                Ok(Expr::Topic)
+            }
 
             Some(Token::Typeof) => {
                 self.advance();

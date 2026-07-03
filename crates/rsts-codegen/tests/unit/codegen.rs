@@ -2166,6 +2166,24 @@ fn pipeline_desugars_to_nested_calls() {
 }
 
 #[test]
+fn topic_pipeline_lowers_to_explicit_topic_expression() {
+    let source = r#"
+        const add = (a: i64, b: i64): i64 => a + b;
+        const main = (): void => {
+            const value: i64 = 5 |> add(10, %) |> add(%, 2);
+            console.log(value);
+        };
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-topic-pipe-{}", std::process::id()));
+    compile(&program, "topic_pipe", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert_eq!(ir.matches("call i64 @add").count(), 2);
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
 fn cli_prompts_lower_to_runtime_calls() {
     // The module loader rewrites imported names to their `__rsts_cli_*` targets;
     // the IR test invokes the targets directly (as the fs/http tests do).

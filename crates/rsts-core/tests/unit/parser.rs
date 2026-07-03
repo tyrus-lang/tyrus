@@ -700,6 +700,24 @@ fn pipe_operator_right_can_be_a_call() {
 }
 
 #[test]
+fn pipe_operator_right_can_use_topic_token() {
+    let program = parse("const r = x |> clamp(0, %, 100);");
+    let Item::Stmt(Stmt::VarDecl {
+        value: Some(value), ..
+    }) = &program.items[0]
+    else {
+        panic!("expected variable declaration");
+    };
+    let Expr::Pipeline { right, .. } = value else {
+        panic!("expected pipeline");
+    };
+    let Expr::FnCall { args, .. } = right.as_ref() else {
+        panic!("expected topic inside call");
+    };
+    assert!(matches!(&args[1], Expr::Topic));
+}
+
+#[test]
 fn desugar_pipeline_injects_first_argument() {
     use crate::ast::desugar_pipeline;
     let x = Expr::Ident("x".to_string());

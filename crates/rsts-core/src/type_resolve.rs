@@ -1068,6 +1068,7 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
         | Expr::FloatLit(_)
         | Expr::BoolLit(_)
         | Expr::Null
+        | Expr::Topic
         | Expr::Ident(_)
         | Expr::Borrow { .. } => {}
     }

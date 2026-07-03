@@ -413,6 +413,32 @@ fn flags_non_callable_pipeline_target() {
 }
 
 #[test]
+fn flags_topic_token_outside_pipeline() {
+    assert_eq!(
+        error_codes("const r = %;\nconsole.log(r);"),
+        ["topic-outside-pipe"]
+    );
+}
+
+#[test]
+fn topic_token_does_not_cross_arrow_function_boundary() {
+    assert_eq!(
+        error_codes(
+            "const apply = (seed: i64, f: (i64) => i64): i64 => f(seed);\nconst r = 5 |> apply(%, (n: i64): i64 => n + %);\nconsole.log(r);"
+        ),
+        ["topic-outside-pipe"]
+    );
+}
+
+#[test]
+fn does_not_treat_nested_pipeline_topic_as_outer_topic() {
+    assert_eq!(
+        error_codes("const f = (n: i64): i64 => n;\nconst r = 1 |> (2 |> f(%));\nconsole.log(r);"),
+        ["pipe-not-callable"]
+    );
+}
+
+#[test]
 fn flags_pipeline_argument_type_mismatch() {
     // The piped value must match the function's first parameter.
     let codes =

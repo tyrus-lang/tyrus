@@ -1,6 +1,6 @@
 use crate::ast::{
-    desugar_pipeline, resolve_enum, BinOp, Expr, Field, Item, MatchPattern, Param, ParamPattern,
-    Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
+    contains_outer_topic, desugar_pipeline, resolve_enum, BinOp, Expr, Field, Item, MatchPattern,
+    Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
 };
 use crate::validators::{
     regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
@@ -156,6 +156,8 @@ pub struct TypeChecker {
     /// rsts.json. `None` means no `security.envFile` is configured, which makes
     /// any `process.env` access an error.
     env_fields: Option<Vec<Field>>,
+    /// Pipeline topic bindings. The innermost value is used by `%`.
+    topic_stack: Vec<ValueType>,
 }
 
 impl Default for TypeChecker {
@@ -183,6 +185,7 @@ impl TypeChecker {
             branch_depth: 0,
             fn_depth: 0,
             env_fields: None,
+            topic_stack: Vec::new(),
         }
     }
 
@@ -1784,7 +1787,9 @@ impl TypeChecker {
         };
 
         self.inferred_returns.push(Vec::new());
+        let outer_topics = std::mem::take(&mut self.topic_stack);
         self.check_function(&resolved_params, &return_type, body);
+        self.topic_stack = outer_topics;
         let inferred = self.inferred_returns.pop().unwrap_or_default();
         let return_type = if matches!(return_type, Type::Infer) {
             infer_callback_return(&inferred).unwrap_or(Type::Void)
@@ -2280,21 +2285,44 @@ impl TypeChecker {
                 ValueType::Known(Type::Str)
             }
             Expr::BinOp { op, left, right } => self.check_binary(op, left, right),
-            // `left |> right` is pure sugar: type-check the desugared call so
-            // argument/return checking is reused. A non-callable right side is
-            // a dedicated error.
-            Expr::Pipeline { left, right } => match desugar_pipeline(left, right) {
-                Some(call) => self.check_expr(&call),
-                None => {
+            // `left |> right` has two modes. If the RHS contains `%`, evaluate
+            // it with `%` bound to the LHS type. Otherwise keep the existing
+            // first-argument injection fallback.
+            Expr::Pipeline { left, right } => {
+                if contains_outer_topic(right) {
+                    let topic = self.check_expr(left);
+                    self.topic_stack.push(topic);
+                    let result = self.check_expr(right);
+                    self.topic_stack.pop();
+                    result
+                } else {
+                    match desugar_pipeline(left, right) {
+                        Some(call) => self.check_expr(&call),
+                        None => {
+                            self.error(
+                                "pipe-not-callable",
+                                "the right side of `|>` must be a function or contain `%`"
+                                    .to_string(),
+                                expression_subject(right),
+                            );
+                            self.check_expr(left);
+                            ValueType::Error
+                        }
+                    }
+                }
+            }
+            Expr::Topic => {
+                if let Some(topic) = self.topic_stack.last() {
+                    topic.clone()
+                } else {
                     self.error(
-                        "pipe-not-callable",
-                        "the right side of `|>` must be a function".to_string(),
-                        expression_subject(right),
+                        "topic-outside-pipe",
+                        "`%` can only be used on the right side of `|>`".to_string(),
+                        Some("%"),
                     );
-                    self.check_expr(left);
                     ValueType::Error
                 }
-            },
+            }
             Expr::FnCall {
                 callee,
                 type_args,
@@ -5551,6 +5579,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         | Expr::FloatLit(_)
         | Expr::BoolLit(_)
         | Expr::Null
+        | Expr::Topic
         | Expr::Ident(_)
         | Expr::Borrow { .. } => {}
     }

@@ -105,7 +105,8 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
             | Expr::UIntLit(_)
             | Expr::FloatLit(_)
             | Expr::BoolLit(_)
-            | Expr::Null => {}
+            | Expr::Null
+            | Expr::Topic => {}
             Expr::Spread(inner) => expression(inner, names),
         }
     }
