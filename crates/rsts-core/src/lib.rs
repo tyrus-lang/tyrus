@@ -12,4 +12,5 @@ pub mod parser;
 pub mod project;
 pub mod style_text;
 pub mod type_checker;
+pub mod type_resolve;
 pub mod validators;

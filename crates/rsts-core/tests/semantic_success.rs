@@ -1090,3 +1090,33 @@ fn accepts_calling_function_typed_interface_field() {
         "#,
     );
 }
+
+#[test]
+fn accepts_interface_inheritance() {
+    assert_well_typed(
+        r#"
+            interface User { name: string; age: i32; }
+            interface Timestamps { createdAt: i64; }
+            interface Admin extends User, Timestamps { role: string; }
+            const run = (a: Admin): void => {
+                console.log(a.name);
+                console.log(a.role);
+                console.log(a.createdAt);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_generic_alias_application() {
+    assert_well_typed(
+        r#"
+            type Box<T> = { value: T; };
+            type IntBox = Box<i32>;
+            const run = (): void => {
+                const b: IntBox = { value: 5 };
+                console.log(b.value);
+            };
+        "#,
+    );
+}

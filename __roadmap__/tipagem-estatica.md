@@ -67,15 +67,32 @@ PLANO DE IMPLEMENTAÇÃO
 
 ## Fase 1 — Resolvedor de tipos genéricos (checker)
 
-- [ ] Ambiente de type params + **substituição** de tipos (`substitute`) recursiva.
-- [ ] Resolver `Type::Apply` de genéricos do usuário (`Box<string>` → instancia
-      os campos com o arg).
-- [ ] `keyof T` → união de literais string das chaves de `T` (interface/objeto).
-- [ ] Herança de interface: mesclar campos dos supertipos (com detecção de
-      conflito de tipo entre campos herdados/próprios).
-- [ ] Diagnósticos: arg genérico com aridade errada, tipo não-genérico aplicado
-      com args, `keyof` de não-objeto, ciclo de herança — código estável + range.
-- [ ] Testes semânticos (success/failure) com ranges publicados.
+Núcleo compartilhado em `crates/rsts-core/src/type_resolve.rs` (`GenericDefs`),
+usado pelo checker e pelo codegen para manter a resolução idêntica.
+
+- [x] Ambiente de type params + **substituição** de tipos (`substitute`) recursiva.
+- [x] Resolver `Type::Apply` de genéricos do usuário (`Box<i32>` → instancia os
+      campos/corpo). Wired em corpo de type alias no checker e codegen; verificado
+      end-to-end (`type IntBox = Box<i32>` roda). Falta normalizar `Apply` em
+      anotação direta (`const b: Box<i32>` sem alias) — precisa do walker de AST.
+- [x] `keyof T` → união de literais string das chaves de `T`. Resolvido correto;
+      o *uso* da união literal em atribuição esbarra numa limitação **pré-existente**
+      (literal `"x"` tipado como `string`, não atribuível a `"x" | "y"`) — separada
+      do resolvedor.
+- [x] Herança de interface: mescla campos dos supertipos (com detecção de
+      conflito) — end-to-end no checker e codegen, testado (`Admin extends User,
+      Timestamps`).
+- [x] Diagnósticos do resolvedor: `generic-arity`, `generic-unknown-type`,
+      `generic-missing-arguments`, `keyof-non-object`, `interface-field-conflict`,
+      `interface-extends-non-interface`, ciclo. Faltam ranges precisos (locators no
+      analysis.rs) para os de anotação direta.
+- [x] Testes: unit do resolvedor (substitute/Apply/keyof/herança/diagnósticos) +
+      semânticos (herança, alias genérico, conflito).
+
+Pendências para fechar 100% da Fase 1: (a) walker `normalize_program` para
+`Apply`/`keyof` em **qualquer** anotação (não só corpo de alias); (b) ranges
+precisos dos diagnósticos de anotação; (c) atribuibilidade de união literal
+(pré-existente, habilita `keyof` para valores).
 
 ## Fase 2 — Mapped types + utilitários estruturais
 

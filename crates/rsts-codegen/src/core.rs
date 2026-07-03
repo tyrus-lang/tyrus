@@ -807,9 +807,26 @@ impl<'ctx> Codegen<'ctx> {
     // ── Entry point ───────────────────────────────────────────────────────────
 
     pub fn compile(mut self, program: &Program, output: &str) -> Result<(), String> {
+        // Generic definitions used to merge interface inheritance and resolve
+        // `keyof`/generic applications consistently with the type checker.
+        let generic_defs = rsts_core::type_resolve::GenericDefs::collect(program);
         for item in &program.items {
-            if let Item::InterfaceDecl { name, fields, .. } = item {
-                self.interfaces.insert(name.clone(), fields.clone());
+            if let Item::InterfaceDecl {
+                name,
+                fields,
+                type_params,
+                ..
+            } = item
+            {
+                let merged = if type_params.is_empty() {
+                    let mut ignored = Vec::new();
+                    generic_defs
+                        .interface_fields(name, &mut ignored)
+                        .unwrap_or_else(|| fields.clone())
+                } else {
+                    fields.clone()
+                };
+                self.interfaces.insert(name.clone(), merged);
             }
             if let Item::EnumDecl {
                 name,
@@ -824,10 +841,19 @@ impl<'ctx> Codegen<'ctx> {
                 name,
                 ty,
                 merged_fields,
-                ..
+                type_params,
             } = item
             {
+                // Resolve generic applications / `keyof` in non-generic alias
+                // bodies to a concrete type (matches the type checker).
+                let ty = if type_params.is_empty() {
+                    let mut ignored = Vec::new();
+                    generic_defs.resolve(ty, &mut ignored)
+                } else {
+                    ty.clone()
+                };
                 self.type_aliases.insert(name.clone(), ty.clone());
+                let ty = &ty;
                 if !merged_fields.is_empty() {
                     self.interfaces.insert(name.clone(), merged_fields.clone());
                 } else if let Type::Union(variants) = ty {

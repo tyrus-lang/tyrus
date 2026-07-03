@@ -135,6 +135,9 @@ pub struct TypeChecker {
     contextual_parameters: Vec<InferredParameter>,
     interfaces: HashMap<String, Vec<crate::ast::Field>>,
     type_aliases: HashMap<String, Type>,
+    /// Generic type definitions (interfaces/aliases), for resolving generic
+    /// applications and `keyof` in type positions.
+    generic_defs: crate::type_resolve::GenericDefs,
     enums: HashMap<String, ResolvedEnum>,
     fn_param_metadata: HashMap<String, Vec<Param>>,
     loop_depth: usize,
@@ -172,6 +175,7 @@ impl TypeChecker {
             contextual_parameters: Vec::new(),
             interfaces: HashMap::new(),
             type_aliases: HashMap::new(),
+            generic_defs: crate::type_resolve::GenericDefs::default(),
             enums: HashMap::new(),
             fn_param_metadata: HashMap::new(),
             loop_depth: 0,
@@ -318,15 +322,37 @@ impl TypeChecker {
                 .entry(name.clone())
                 .or_insert_with(|| ty.clone());
         }
+        self.generic_defs = crate::type_resolve::GenericDefs::collect(program);
         for item in &program.items {
             match item {
-                Item::InterfaceDecl { name, fields, .. } => {
+                Item::InterfaceDecl {
+                    name,
+                    fields,
+                    type_params,
+                    ..
+                } => {
                     self.validate_field_decorators(fields);
-                    if self
-                        .interfaces
-                        .insert(name.clone(), fields.clone())
-                        .is_some()
-                    {
+                    // A non-generic interface is registered with its inheritance-
+                    // merged fields; generic interfaces are resolved on
+                    // application (they have no by-name field layout).
+                    let merged = if type_params.is_empty() {
+                        let mut resolve_diags = Vec::new();
+                        let fields = self
+                            .generic_defs
+                            .interface_fields(name, &mut resolve_diags)
+                            .unwrap_or_else(|| fields.clone());
+                        for diagnostic in resolve_diags {
+                            self.error(
+                                diagnostic.code,
+                                diagnostic.message,
+                                diagnostic.subject.as_deref(),
+                            );
+                        }
+                        fields
+                    } else {
+                        fields.clone()
+                    };
+                    if self.interfaces.insert(name.clone(), merged).is_some() {
                         self.error(
                             "E0428",
                             format!("interface `{name}` is declared more than once"),
@@ -468,9 +494,24 @@ impl TypeChecker {
                 name,
                 ty,
                 merged_fields: _,
-                type_params: _,
+                type_params,
             } => {
                 let resolved_ty = self.resolve_type_query(ty);
+                // Generic aliases are resolved at each application, not by name.
+                let resolved_ty = if type_params.is_empty() {
+                    let mut resolve_diags = Vec::new();
+                    let resolved = self.generic_defs.resolve(&resolved_ty, &mut resolve_diags);
+                    for diagnostic in resolve_diags {
+                        self.error(
+                            diagnostic.code,
+                            diagnostic.message,
+                            diagnostic.subject.as_deref(),
+                        );
+                    }
+                    resolved
+                } else {
+                    resolved_ty
+                };
                 self.type_aliases.insert(name.clone(), resolved_ty.clone());
                 self.declare(
                     name,

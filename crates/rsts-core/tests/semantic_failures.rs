@@ -521,3 +521,12 @@ fn rejects_calling_non_function_field_and_bad_args() {
     );
     assert!(codes.contains(&"E0308"), "got {codes:?}");
 }
+
+#[test]
+fn rejects_conflicting_inherited_fields() {
+    // A.x: i32 and B.x: string conflict when C extends both.
+    let codes = error_codes(
+        "interface A { x: i32; }\ninterface B { x: string; }\ninterface C extends A, B { }\nconst run = (c: C): void => { console.log(c.x); };",
+    );
+    assert!(codes.contains(&"interface-field-conflict"), "got {codes:?}");
+}
