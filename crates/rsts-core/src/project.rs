@@ -38,6 +38,8 @@ pub struct BuildConfig {
 pub struct SecurityConfig {
     #[serde(rename = "envFile", default)]
     pub env_file: Option<String>,
+    #[serde(rename = "envSealed", default)]
+    pub env_sealed: bool,
 }
 
 pub type ScriptsConfig = HashMap<String, String>;
@@ -56,4 +58,22 @@ pub fn load_project(dir: &Path) -> Result<ProjectConfig, String> {
         .map_err(|e| format!("error: could not read rsts.json: {e}"))?;
 
     serde_json::from_str(&content).map_err(|e| format!("error: invalid rsts.json: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_sealed_defaults_to_false_when_missing() {
+        let config: ProjectConfig = serde_json::from_str(
+            r#"{
+                "project": { "name": "app", "version": "0.1.0" },
+                "build": { "entry": "src/main.rsts" },
+                "security": { "envFile": ".env" }
+            }"#,
+        )
+        .unwrap();
+        assert!(!config.security.unwrap().env_sealed);
+    }
 }

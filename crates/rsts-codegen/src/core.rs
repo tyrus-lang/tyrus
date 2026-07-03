@@ -131,13 +131,40 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub fn set_env_schema(&mut self, schema: &rsts_core::env::EnvSchema) {
+        self.set_env_schema_with_init(
+            schema,
+            super::EnvInit::File {
+                path: schema.env_file.clone(),
+            },
+        );
+    }
+
+    pub fn set_sealed_env_schema(
+        &mut self,
+        schema: &rsts_core::env::EnvSchema,
+        sealed: &super::SealedEnvMetadata,
+    ) {
+        self.set_env_schema_with_init(
+            schema,
+            super::EnvInit::Sealed {
+                project_name: sealed.project_name.clone(),
+                fingerprint: sealed.fingerprint.clone(),
+            },
+        );
+    }
+
+    fn set_env_schema_with_init(
+        &mut self,
+        schema: &rsts_core::env::EnvSchema,
+        init: super::EnvInit,
+    ) {
         self.env_var_types = schema
             .vars
             .iter()
             .map(|var| (var.name.clone(), var.declared_type.clone()))
             .collect();
         self.env_startup = Some(super::EnvStartup {
-            file: schema.env_file.clone(),
+            init,
             vars: schema
                 .vars
                 .iter()

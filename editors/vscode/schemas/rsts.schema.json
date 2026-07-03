@@ -61,6 +61,11 @@
         "envFile": {
           "type": "string",
           "description": "Path to the .env file, relative to the project root. When set, its variables are typed and validated, exposed through `process.env`, and a `.env.example` mirror is kept in sync."
+        },
+        "envSealed": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, build encrypts envFile to target/.env.sealed with the project seal key, and the binary loads only the sealed env file next to the executable."
         }
       }
     },

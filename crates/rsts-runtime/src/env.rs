@@ -8,9 +8,18 @@
 //! validation panic path (stderr + non-zero exit status).
 
 use super::panic::abort_with;
+use directories::BaseDirs;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
+use std::io::Read;
+use std::iter;
+use std::str::FromStr;
 use std::sync::{Mutex, OnceLock};
+use zeroize::Zeroize;
+
+const SEALED_HEADER: &str = "RSTS_ENV_SEALED_V1";
+const FINGERPRINT_PREFIX: &str = "fingerprint:";
 
 /// Type codes shared with codegen (`rsts-codegen` emits the matching constant
 /// for each `@type` in the env schema).
@@ -38,6 +47,8 @@ struct EnvState {
     raw: HashMap<String, String>,
     /// Values parsed and validated by `rsts_env_require`.
     parsed: HashMap<String, Parsed>,
+    /// Sealed env mode disables process environment overrides.
+    sealed: bool,
 }
 
 static ENV: OnceLock<Mutex<EnvState>> = OnceLock::new();
@@ -76,11 +87,14 @@ fn parse_env_file(content: &str) -> HashMap<String, String> {
         .collect()
 }
 
-/// The real process environment takes precedence over the file values.
-fn resolve(name: &str, file_values: &HashMap<String, String>) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .or_else(|| file_values.get(name).cloned())
+fn resolve(name: &str, state: &EnvState) -> Option<String> {
+    if state.sealed {
+        state.raw.get(name).cloned()
+    } else {
+        std::env::var(name)
+            .ok()
+            .or_else(|| state.raw.get(name).cloned())
+    }
 }
 
 fn parse_typed(value: &str, type_code: u32) -> Option<Parsed> {
@@ -111,6 +125,13 @@ unsafe fn text_or_abort(value: *const c_char, what: &str) -> String {
     CStr::from_ptr(value).to_string_lossy().into_owned()
 }
 
+fn abort_runtime(message: impl AsRef<str>) -> ! {
+    let message = CString::new(message.as_ref()).unwrap_or_else(|_| {
+        CString::new("rsts runtime error").expect("static message has no NUL byte")
+    });
+    unsafe { abort_with(message.as_ptr(), "rsts runtime error") }
+}
+
 /// Load the env file at `path` (resolved relative to the working directory)
 /// and merge it under the real process environment. A missing file is not an
 /// error: the real environment may provide every declared variable, and
@@ -129,6 +150,31 @@ pub unsafe extern "C" fn rsts_env_init(path: *const c_char) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     state.raw = file_values;
+    state.parsed.clear();
+    state.sealed = false;
+}
+
+/// Load and decrypt `.env.sealed` from the executable directory using the
+/// project-specific private key in the OS configuration directory.
+///
+/// # Safety
+///
+/// `project_name` and `fingerprint` must be valid NUL-terminated C string
+/// pointers.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_env_init_sealed(
+    project_name: *const c_char,
+    fingerprint: *const c_char,
+) {
+    let project_name = text_or_abort(project_name, "project name");
+    let expected_fingerprint = text_or_abort(fingerprint, "sealed env fingerprint");
+    let file_values = load_sealed_env(&project_name, &expected_fingerprint);
+    let mut state = state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    state.raw = file_values;
+    state.parsed.clear();
+    state.sealed = true;
 }
 
 /// Require the presence of `name` (real environment first, env file as
@@ -150,7 +196,7 @@ pub unsafe extern "C" fn rsts_env_require(
     let mut state = state()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let value = resolve(&name, &state.raw);
+    let value = resolve(&name, &state);
     if let Some(resolved) = &value {
         // Cache the winning value so getters observe the same resolution.
         state.raw.insert(name.clone(), resolved.clone());
@@ -268,6 +314,146 @@ pub unsafe extern "C" fn rsts_env_get_bool(name: *const c_char) -> bool {
     matches!(parsed_value(name), Parsed::Bool(true))
 }
 
+fn load_sealed_env(project_name: &str, expected_fingerprint: &str) -> HashMap<String, String> {
+    let sealed_path = sealed_env_path()
+        .unwrap_or_else(|message| abort_runtime(format!("rsts runtime error: {message}")));
+    let sealed = std::fs::read(&sealed_path).unwrap_or_else(|e| {
+        abort_runtime(format!(
+            "rsts runtime error: could not read sealed env file `{}`: {e}",
+            sealed_path.display()
+        ))
+    });
+    let (actual_fingerprint, encrypted) = parse_sealed_env(&sealed).unwrap_or_else(|message| {
+        abort_runtime(format!(
+            "rsts runtime error: invalid sealed env file `{}`: {message}",
+            sealed_path.display()
+        ))
+    });
+    if actual_fingerprint != expected_fingerprint {
+        abort_runtime("rsts runtime error: sealed env fingerprint does not match this binary");
+    }
+
+    let key_path = key_path(project_name)
+        .unwrap_or_else(|message| abort_runtime(format!("rsts runtime error: {message}")));
+    let mut key_text = std::fs::read_to_string(&key_path).unwrap_or_else(|e| {
+        abort_runtime(format!(
+            "rsts runtime error: could not read seal key `{}`: {e}",
+            key_path.display()
+        ))
+    });
+    let identity = age::x25519::Identity::from_str(key_text.trim()).unwrap_or_else(|e| {
+        abort_runtime(format!(
+            "rsts runtime error: could not parse seal key `{}`: {e}",
+            key_path.display()
+        ))
+    });
+    key_text.zeroize();
+    let key_fingerprint = fingerprint(&identity.to_public().to_string());
+    if key_fingerprint != expected_fingerprint {
+        abort_runtime("rsts runtime error: seal key fingerprint does not match this binary");
+    }
+
+    let plaintext = decrypt_sealed_env(encrypted, &identity).unwrap_or_else(|message| {
+        abort_runtime(format!(
+            "rsts runtime error: could not decrypt sealed env: {message}"
+        ))
+    });
+    let mut source = match String::from_utf8(plaintext) {
+        Ok(source) => source,
+        Err(e) => {
+            let mut bytes = e.into_bytes();
+            bytes.zeroize();
+            abort_runtime("rsts runtime error: sealed env is not valid UTF-8");
+        }
+    };
+    let values = parse_env_file(&source);
+    source.zeroize();
+    values
+}
+
+fn sealed_env_path() -> Result<std::path::PathBuf, String> {
+    let executable = std::env::current_exe()
+        .map_err(|e| format!("could not resolve the current executable path: {e}"))?;
+    let directory = executable.parent().ok_or_else(|| {
+        format!(
+            "could not resolve executable directory for `{}`",
+            executable.display()
+        )
+    })?;
+    Ok(directory.join(".env.sealed"))
+}
+
+fn key_path(project_name: &str) -> Result<std::path::PathBuf, String> {
+    let base_dirs = BaseDirs::new()
+        .ok_or_else(|| "could not resolve the user configuration directory".to_string())?;
+    Ok(base_dirs
+        .config_dir()
+        .join("rsts")
+        .join("keys")
+        .join(format!("{}.rsts.key", sanitize_project_name(project_name))))
+}
+
+fn sanitize_project_name(project_name: &str) -> String {
+    let sanitized = project_name
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    if sanitized.is_empty() {
+        "project".to_string()
+    } else {
+        sanitized
+    }
+}
+
+fn parse_sealed_env(sealed: &[u8]) -> Result<(String, &[u8]), String> {
+    let separator = sealed
+        .windows(2)
+        .position(|window| window == b"\n\n")
+        .ok_or_else(|| "missing sealed env header separator".to_string())?;
+    let header = std::str::from_utf8(&sealed[..separator])
+        .map_err(|_| "sealed env header is not valid UTF-8".to_string())?;
+    let mut lines = header.lines();
+    if lines.next() != Some(SEALED_HEADER) {
+        return Err("unsupported sealed env header".to_string());
+    }
+    let fingerprint = lines
+        .next()
+        .and_then(|line| line.strip_prefix(FINGERPRINT_PREFIX))
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "missing sealed env fingerprint".to_string())?;
+    Ok((fingerprint.to_string(), &sealed[separator + 2..]))
+}
+
+fn decrypt_sealed_env(
+    encrypted: &[u8],
+    identity: &age::x25519::Identity,
+) -> Result<Vec<u8>, String> {
+    let decryptor =
+        age::Decryptor::new(encrypted).map_err(|e| format!("invalid age payload: {e}"))?;
+    let mut reader = decryptor
+        .decrypt(iter::once(identity as &dyn age::Identity))
+        .map_err(|e| format!("{e}"))?;
+    let mut decrypted = Vec::new();
+    reader
+        .read_to_end(&mut decrypted)
+        .map_err(|e| format!("could not read decrypted env: {e}"))?;
+    Ok(decrypted)
+}
+
+fn fingerprint(recipient: &str) -> String {
+    hex(&Sha256::digest(recipient.as_bytes()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,17 +496,48 @@ mod tests {
     fn real_environment_wins_over_file_values() {
         let mut file_values = HashMap::new();
         file_values.insert("RSTS_TEST_ENV_PRECEDENCE".to_string(), "file".to_string());
+        let mut state = EnvState {
+            raw: file_values,
+            parsed: HashMap::new(),
+            sealed: false,
+        };
         std::env::set_var("RSTS_TEST_ENV_PRECEDENCE", "real");
         assert_eq!(
-            resolve("RSTS_TEST_ENV_PRECEDENCE", &file_values).as_deref(),
+            resolve("RSTS_TEST_ENV_PRECEDENCE", &state).as_deref(),
             Some("real")
         );
         std::env::remove_var("RSTS_TEST_ENV_PRECEDENCE");
         assert_eq!(
-            resolve("RSTS_TEST_ENV_PRECEDENCE", &file_values).as_deref(),
+            resolve("RSTS_TEST_ENV_PRECEDENCE", &state).as_deref(),
             Some("file")
         );
-        assert_eq!(resolve("RSTS_TEST_ENV_MISSING", &file_values), None);
+        assert_eq!(resolve("RSTS_TEST_ENV_MISSING", &state), None);
+        std::env::set_var("RSTS_TEST_ENV_PRECEDENCE", "real");
+        state.sealed = true;
+        assert_eq!(
+            resolve("RSTS_TEST_ENV_PRECEDENCE", &state).as_deref(),
+            Some("file")
+        );
+        std::env::remove_var("RSTS_TEST_ENV_PRECEDENCE");
+    }
+
+    #[test]
+    fn sealed_env_header_carries_the_expected_fingerprint() {
+        let sealed = b"RSTS_ENV_SEALED_V1\nfingerprint:abc123\n\npayload";
+        let (fingerprint, payload) = parse_sealed_env(sealed).unwrap();
+        assert_eq!(fingerprint, "abc123");
+        assert_eq!(payload, b"payload");
+        assert!(parse_sealed_env(b"wrong\nfingerprint:abc\n\npayload").is_err());
+    }
+
+    #[test]
+    fn fingerprint_is_stable_hex_sha256() {
+        let fingerprint = super::fingerprint("age1example");
+        assert_eq!(fingerprint.len(), 64);
+        assert!(fingerprint
+            .chars()
+            .all(|character| character.is_ascii_hexdigit()));
+        assert_eq!(fingerprint, super::fingerprint("age1example"));
     }
 
     #[test]

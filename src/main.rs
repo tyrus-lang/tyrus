@@ -9,6 +9,8 @@ use rsts_core::{analysis, env as rsts_env, module_loader, project};
 use rsts_fmt;
 use rsts_lint;
 
+mod sealed_env;
+
 // ── CLI ───────────────────────────────────────────────────────────────────────
 
 fn usage() -> ! {
@@ -19,8 +21,10 @@ Usage:
   rsts new [name] [--target script|cli|api]
                            Create a new rsts project (prompts for name/target when omitted)
   rsts info                Show project metadata
-   rsts build [--release]  Compile the project in the current directory
-   rsts run [--release]    Compile and run the project
+   rsts build [--release] [--rotate-seal-key]
+                           Compile the project in the current directory
+   rsts run [--release] [--rotate-seal-key]
+                           Compile and run the project
    rsts fmt [--check] [--stdout] [--init] [--default] [<path>...]
                            Format source files in the project
                            --init adds any missing options to rsts-fmt.json (keeps existing)
@@ -51,7 +55,11 @@ fn main() {
         }
         Some("build") => {
             let dir = env::current_dir().unwrap();
-            cmd_build(&dir, args.iter().any(|arg| arg == "--release"));
+            cmd_build(
+                &dir,
+                args.iter().any(|arg| arg == "--release"),
+                args.iter().any(|arg| arg == "--rotate-seal-key"),
+            );
         }
         Some("info") => {
             let dir = env::current_dir().unwrap();
@@ -59,7 +67,11 @@ fn main() {
         }
         Some("run") => {
             let dir = env::current_dir().unwrap();
-            let binary = cmd_build(&dir, args.iter().any(|arg| arg == "--release"));
+            let binary = cmd_build(
+                &dir,
+                args.iter().any(|arg| arg == "--release"),
+                args.iter().any(|arg| arg == "--rotate-seal-key"),
+            );
             cmd_run(&binary);
         }
         Some("fmt") => {
@@ -248,7 +260,8 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
             "fmt": "rsts fmt"
         },
         "security": {
-            "envFile": ".env"
+            "envFile": ".env",
+            "envSealed": false
         },
         "dependencies": {}
     });
@@ -697,7 +710,7 @@ fn cmd_lint(dir: &Path, args: &[String]) {
 // ── rsts build ────────────────────────────────────────────────────────────────
 
 /// Compiles the project in `dir`. Returns the path to the produced binary.
-fn cmd_build(dir: &Path, release: bool) -> PathBuf {
+fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool) -> PathBuf {
     // 1. Load project config
     let config = project::load_project(dir).unwrap_or_else(|e| {
         eprintln!("{e}");
@@ -749,25 +762,61 @@ fn cmd_build(dir: &Path, release: bool) -> PathBuf {
         None => None,
     };
 
+    let env_sealed = config
+        .security
+        .as_ref()
+        .is_some_and(|security| security.env_sealed);
+
+    if rotate_seal_key && !env_sealed {
+        eprintln!("error: `--rotate-seal-key` requires `security.envSealed` to be true");
+        process::exit(1);
+    }
+
     // 3. Resolve, parse and bundle the entry point and all of its modules.
     let program = module_loader::load_program(&entry, env_schema.as_ref()).unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(1);
     });
 
-    // 3. Codegen → LLVM IR
+    // 4. Prepare build artifacts.
     let target_dir = dir.join("target");
     fs::create_dir_all(&target_dir).unwrap();
+    let sealed_env = if env_sealed {
+        let Some(schema) = env_schema.as_ref() else {
+            eprintln!("error: `security.envSealed` requires `security.envFile` to be configured");
+            process::exit(1);
+        };
+        let sealed =
+            sealed_env::prepare(project_name, &schema.source, &target_dir, rotate_seal_key)
+                .unwrap_or_else(|e| {
+                    eprintln!("error: {e}");
+                    process::exit(1);
+                });
+        eprintln!("  Sealed env → {}", sealed.sealed_path.display());
+        if sealed.generated_key {
+            eprintln!("  Generated seal key → {}", sealed.key_path.display());
+        } else {
+            eprintln!("  Reusing seal key → {}", sealed.key_path.display());
+        }
+        eprintln!("  Public seal key → {}", sealed.public_key_path.display());
+        Some(codegen::SealedEnvMetadata {
+            project_name: project_name.to_string(),
+            fingerprint: sealed.fingerprint,
+        })
+    } else {
+        None
+    };
 
     let ll_stem = target_dir.join(project_name);
     let ll_path = format!("{}.ll", ll_stem.display());
 
-    codegen::compile_with_env(
+    codegen::compile_with_env_options(
         &program,
         project_name,
         &ll_stem.to_string_lossy(),
         optimized,
         env_schema.as_ref(),
+        sealed_env.as_ref(),
     )
     .unwrap_or_else(|e| {
         eprintln!("error[codegen]: {e}");

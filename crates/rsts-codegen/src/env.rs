@@ -44,14 +44,46 @@ impl<'ctx> Codegen<'ctx> {
         let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
 
-        let init_fn = self.declare_libc_fn("rsts_env_init", &[ptr_type.into()], None);
-        let file = self
-            .builder
-            .build_global_string_ptr(&startup.file, "env.file")
-            .unwrap();
-        self.builder
-            .build_call(init_fn, &[file.as_pointer_value().into()], "")
-            .unwrap();
+        match &startup.init {
+            EnvInit::File { path } => {
+                let init_fn = self.declare_libc_fn("rsts_env_init", &[ptr_type.into()], None);
+                let file = self
+                    .builder
+                    .build_global_string_ptr(path, "env.file")
+                    .unwrap();
+                self.builder
+                    .build_call(init_fn, &[file.as_pointer_value().into()], "")
+                    .unwrap();
+            }
+            EnvInit::Sealed {
+                project_name,
+                fingerprint,
+            } => {
+                let init_fn = self.declare_libc_fn(
+                    "rsts_env_init_sealed",
+                    &[ptr_type.into(), ptr_type.into()],
+                    None,
+                );
+                let project = self
+                    .builder
+                    .build_global_string_ptr(project_name, "env.project")
+                    .unwrap();
+                let fingerprint = self
+                    .builder
+                    .build_global_string_ptr(fingerprint, "env.fingerprint")
+                    .unwrap();
+                self.builder
+                    .build_call(
+                        init_fn,
+                        &[
+                            project.as_pointer_value().into(),
+                            fingerprint.as_pointer_value().into(),
+                        ],
+                        "",
+                    )
+                    .unwrap();
+            }
+        }
 
         let require_fn = self.declare_libc_fn(
             "rsts_env_require",

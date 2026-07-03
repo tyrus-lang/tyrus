@@ -10,13 +10,17 @@ description = "Native runtime services for rsts programs."
 crate-type = ["rlib", "staticlib"]
 
 [dependencies]
+age.workspace = true
 axum.workspace = true
+directories.workspace = true
 figlet-rs.workspace = true
 inquire.workspace = true
 regex.workspace = true
 rsts-validators = { path = "../rsts-validators" }
+sha2.workspace = true
 tokio = { workspace = true, features = ["net"] }
 tower-http.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 tower.workspace = true

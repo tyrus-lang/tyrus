@@ -2064,6 +2064,39 @@ fn env_startup_runs_inside_an_explicit_main() {
 }
 
 #[test]
+fn sealed_env_startup_uses_binary_relative_runtime_loader() {
+    let schema = env_schema_for_ir("@type(u32)\nPORT=3000\n");
+    let tokens = rsts_core::lexer::lex(
+        r#"
+            const port: u32 = process.env.PORT;
+            console.log(port);
+        "#,
+    )
+    .unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-env-sealed-{}", std::process::id()));
+    compile_with_env_options(
+        &program,
+        "sealed-app",
+        output.to_str().unwrap(),
+        false,
+        Some(&schema),
+        Some(&SealedEnvMetadata {
+            project_name: "sealed-app".to_string(),
+            fingerprint: "abc123".to_string(),
+        }),
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    std::fs::remove_file(ir_path).unwrap();
+    assert!(ir.contains("call void @rsts_env_init_sealed"));
+    assert!(ir.contains("sealed-app"));
+    assert!(ir.contains("abc123"));
+    assert!(!ir.contains("call void @rsts_env_init("));
+}
+
+#[test]
 fn env_destructuring_reads_each_variable_through_getters() {
     let ir = compile_with_env_to_ir(
         "env_destructure",

@@ -28,6 +28,8 @@ repository = "https://github.com/titenq/rsts"
 
 [workspace.dependencies]
 anstyle = "1"
+age = "0.11"
+directories = "6"
 figlet-rs = "1"
 inquire = "0.7"
 inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm17-0"] }
@@ -35,11 +37,13 @@ logos = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
+sha2 = "0.10"
 tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread", "sync"] }
 axum = "0.8.9"
 tower-lsp = "0.20"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6.11", features = ["cors"] }
+zeroize = "1"
 
 [[bin]]
 name = "rsts"
@@ -52,9 +56,13 @@ rsts-fmt = { path = "crates/rsts-fmt" }
 rsts-lint = { path = "crates/rsts-lint" }
 rsts-lsp = { path = "crates/rsts-lsp" }
 rsts-runtime = { path = "crates/rsts-runtime" }
+age.workspace = true
+directories.workspace = true
 inquire.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
 
 [profile.release]
 opt-level = 3

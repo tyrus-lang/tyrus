@@ -329,7 +329,8 @@ my-project/
     "optimize": false
   },
   "security": {
-    "envFile": ".env"
+    "envFile": ".env",
+    "envSealed": false
   },
   "dependencies": {}
 }
@@ -351,7 +352,8 @@ identical diagnostics.
 ```json
 {
   "security": {
-    "envFile": ".env"
+    "envFile": ".env",
+    "envSealed": false
   }
 }
 ```
@@ -487,6 +489,23 @@ $ PORT=9999 my-app   # overrides the .env value
 The literal values present in the `.env` file are additionally checked at
 compile time (`env-value-invalid`), so a bad default is caught during the build.
 
+### Sealed environment files
+
+Set `security.envSealed` to `true` to produce a deployable encrypted env artifact:
+
+```json
+{
+  "security": {
+    "envFile": ".env",
+    "envSealed": true
+  }
+}
+```
+
+In sealed mode, `rsts build` reads and validates `security.envFile`, encrypts its source with `age`, and writes `target/.env.sealed`. The generated binary no longer loads `.env` at runtime; it requires `.env.sealed` to live in the same directory as the executable. The encrypted file carries a fingerprint, and the binary embeds the expected fingerprint so runtime can reject a sealed env or private key from the wrong project.
+
+Private seal keys are stored outside the project in the operating system's configuration directory, under `rsts/keys/<project>.rsts.key`; the public recipient is written next to it as `<project>.rsts.pub`. Existing keys are reused automatically. Use `rsts build --rotate-seal-key` to generate a new key pair and reseal the env. In sealed mode, real process environment variables do not override `.env.sealed`; the sealed artifact is the mandatory source of runtime values.
+
 ### The `.env.example` mirror
 
 On build (and in the editor) rsts keeps a `<envFile>.example` next to the env
@@ -511,8 +530,10 @@ So switching `security.envFile` to another name (e.g. `.env.test`) needs no
 ```bash
 rsts new <name>    # scaffold a new project
 rsts info          # show name, version, description, and authors
-rsts build         # compile the project in the current directory
-rsts run           # compile and immediately run the binary
+rsts build [--rotate-seal-key]
+                   # compile the project; rotate the sealed-env key when requested
+rsts run [--rotate-seal-key]
+                   # compile and immediately run the binary
 rsts fmt [--check] # format source files (use --check to verify without writing)
 rsts lsp           # start the Language Server over stdio (used by editors)
 rsts --version     # print compiler version

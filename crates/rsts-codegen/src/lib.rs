@@ -81,10 +81,20 @@ pub struct Codegen<'ctx> {
 }
 
 struct EnvStartup {
+    init: EnvInit,
+    vars: Vec<EnvStartupVar>,
+}
+
+enum EnvInit {
     /// The `security.envFile` path, resolved by the binary relative to its
     /// working directory.
-    file: String,
-    vars: Vec<EnvStartupVar>,
+    File { path: String },
+    /// Sealed env startup resolves `.env.sealed` next to the current binary and
+    /// loads the project-specific private key from the OS config directory.
+    Sealed {
+        project_name: String,
+        fingerprint: String,
+    },
 }
 
 struct EnvStartupVar {
@@ -92,6 +102,11 @@ struct EnvStartupVar {
     ty: Type,
     message: Option<String>,
     decorators: Vec<ValidatorDecorator>,
+}
+
+pub struct SealedEnvMetadata {
+    pub project_name: String,
+    pub fingerprint: String,
 }
 
 #[derive(Clone)]
@@ -122,10 +137,32 @@ pub fn compile_with_env(
     optimize: bool,
     env_schema: Option<&EnvSchema>,
 ) -> Result<(), String> {
+    compile_with_env_options(
+        program,
+        project_name,
+        output_path,
+        optimize,
+        env_schema,
+        None,
+    )
+}
+
+pub fn compile_with_env_options(
+    program: &Program,
+    project_name: &str,
+    output_path: &str,
+    optimize: bool,
+    env_schema: Option<&EnvSchema>,
+    sealed_env: Option<&SealedEnvMetadata>,
+) -> Result<(), String> {
     let context = Context::create();
     let mut codegen = Codegen::new(&context, project_name, optimize);
     if let Some(schema) = env_schema {
-        codegen.set_env_schema(schema);
+        if let Some(sealed) = sealed_env {
+            codegen.set_sealed_env_schema(schema, sealed);
+        } else {
+            codegen.set_env_schema(schema);
+        }
     }
     codegen.compile(program, output_path)
 }
