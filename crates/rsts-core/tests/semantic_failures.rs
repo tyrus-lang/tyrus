@@ -530,3 +530,11 @@ fn rejects_conflicting_inherited_fields() {
     );
     assert!(codes.contains(&"interface-field-conflict"), "got {codes:?}");
 }
+
+#[test]
+fn rejects_pick_of_unknown_key() {
+    let codes = error_codes(
+        "interface User { name: string; }\ntype Bad = Pick<User, \"missing\">;\nconst run = (u: Bad): void => { console.log(u); };",
+    );
+    assert!(codes.contains(&"utility-unknown-key"), "got {codes:?}");
+}

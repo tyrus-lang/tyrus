@@ -92,16 +92,23 @@ usado pelo checker e pelo codegen para manter a resolução idêntica.
 
 ## Fase 2 — Mapped types + utilitários estruturais
 
-- [ ] Núcleo de "mapped type": iterar os campos de um objeto aplicando modificador
-      (`?`, `-?`, `readonly`, `-readonly`) e/ou filtro de chaves.
-- [ ] `Partial<T>` (todos `?`), `Required<T>` (remove `?`), `Readonly<T>` (todos
+Resolvidos no mesmo `type_resolve.rs` (checker e codegen), reduzindo cada
+utilitário a um `Type::Object(fields)` concreto.
+
+- [x] Núcleo de "mapped type": reescreve os campos de um objeto (`map_fields`) com
+      o modificador de opcional/readonly, ou filtra por conjunto de chaves.
+- [x] `Partial<T>` (todos `?`), `Required<T>` (remove `?`), `Readonly<T>` (todos
       `readonly`).
-- [ ] `Pick<T, K>` (mantém chaves em `K`), `Omit<T, K>` (remove `K`), com `K`
-      restrito a `keyof T` (valida que as chaves existem).
-- [ ] `Record<K, T>` de **chave literal** → `Object` com essas chaves : `T`.
-- [ ] Resolução canônica para `Type::Object(fields)` idêntica no checker e no
-      codegen (ordem de campos determinística p/ ABI). **Preservar campos-função.**
-- [ ] Testes: cada utilitário, incluindo interface com campo-função preservado.
+- [x] `Pick<T, K>` (mantém chaves em `K`), `Omit<T, K>` (remove `K`); `K` é união
+      de literais string e cada chave é validada contra `T` (`utility-unknown-key`).
+- [x] `Record<K, T>` de **chave literal** → `Object` com essas chaves : `T`
+      (`Record<string, T>` fica para a Fase 4).
+- [x] Resolução canônica para `Type::Object(fields)` idêntica no checker e no
+      codegen (campos clonados → campos-função preservados). Verificado end-to-end.
+- [x] Testes: unit de cada utilitário + erro (`utility-unknown-key`,
+      `utility-non-object`), semânticos, e exemplo executável no hello-rsts.
+- Diagnósticos: `utility-arity`, `utility-non-object`, `utility-key-not-literal`,
+  `utility-unknown-key`.
 
 ## Fase 3 — Condicionais + `infer` + utilitários de função/união
 
@@ -172,10 +179,24 @@ fornecidos pela linguagem.
 - **Uniões de tipos literais** — `type Level = "low" | "medium" | "high"`;
   restringe um valor a um conjunto fixo de literais.
 
+## Já documentar (Fase 2 — implementado)
+
+Tipos utilitários embutidos que derivam um novo tipo de objeto a partir de outro
+(o usuário só aplica; a linguagem fornece):
+
+- **`Partial<T>`** — torna todos os campos de `T` opcionais. Uso: `type Patch =
+  Partial<User>` para objetos de atualização parcial.
+- **`Required<T>`** — torna todos os campos obrigatórios (remove o `?`).
+- **`Readonly<T>`** — torna todos os campos somente-leitura.
+- **`Pick<T, K>`** — mantém só as chaves em `K` (`Pick<User, "name">`). `K` é uma
+  chave ou união de chaves literais.
+- **`Omit<T, K>`** — remove as chaves em `K` (`Omit<User, "email">`).
+- **`Record<K, T>`** com chaves literais — objeto com essas chaves, cada uma do
+  tipo `T` (`Record<"active" | "admin", boolean>`). (`Record<string, T>` dinâmico
+  vem na Fase 4.)
+
 ## Documentar nas próximas fases (preencher conforme implementar)
 
-- Fase 2: `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, K>`, `Omit<T, K>`,
-  `Record<K, T>` de chave literal — cada um com o que faz + exemplo.
 - Fase 3: condicionais `T extends U ? X : Y`, `infer`, e os utilitários definidos
   em prelúdio (`ReturnType`, `Parameters`, `Exclude`, `Extract`).
 - Fase 4: `Record<string, T>` dinâmico (Map) — criação, `m["k"]` (retorna `T?`),

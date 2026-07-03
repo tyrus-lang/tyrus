@@ -179,12 +179,23 @@ impl GenericDefs {
         diags: &mut Vec<ResolveDiag>,
         depth: usize,
     ) -> Type {
-        // Built-in utilities are lowered by later phases.
-        if UTILITY_NAMES.contains(&name) {
-            return Type::Apply {
-                name: name.to_string(),
-                args,
-            };
+        // Built-in mapped-type utilities lower to a concrete object type.
+        match name {
+            "Partial" => return self.map_fields(name, &args, diags, Modifier::Optional),
+            "Required" => return self.map_fields(name, &args, diags, Modifier::Required),
+            "Readonly" => return self.map_fields(name, &args, diags, Modifier::Readonly),
+            "Pick" => return self.pick_omit(name, &args, diags, true),
+            "Omit" => return self.pick_omit(name, &args, diags, false),
+            "Record" => return self.record(&args, diags),
+            // `Exclude`/`Extract`/`ReturnType`/`Parameters` are lowered by the
+            // conditional-type phase; leave them untouched for now.
+            _ if UTILITY_NAMES.contains(&name) => {
+                return Type::Apply {
+                    name: name.to_string(),
+                    args,
+                }
+            }
+            _ => {}
         }
         let Some(expected) = self.arity(name) else {
             diags.push(ResolveDiag {
@@ -216,6 +227,145 @@ impl GenericDefs {
             self.collect_fields_of(def, &map, &mut fields, diags, depth);
             return Type::Object(fields);
         }
+        Type::Unknown
+    }
+
+    /// The fields of an object/interface type, or `None` when it is not one.
+    fn object_fields(&self, ty: &Type, diags: &mut Vec<ResolveDiag>) -> Option<Vec<Field>> {
+        match ty {
+            Type::Object(fields) => Some(fields.clone()),
+            Type::Named(name) => self.interface_fields(name, diags),
+            _ => None,
+        }
+    }
+
+    /// `Partial<T>` / `Required<T>` / `Readonly<T>`: rewrites every field of `T`.
+    fn map_fields(
+        &self,
+        name: &str,
+        args: &[Type],
+        diags: &mut Vec<ResolveDiag>,
+        modifier: Modifier,
+    ) -> Type {
+        if !self.check_utility_arity(name, args, 1, diags) {
+            return Type::Unknown;
+        }
+        let Some(fields) = self.object_fields(&args[0], diags) else {
+            return self.utility_non_object(name, &args[0], diags);
+        };
+        let fields = fields
+            .into_iter()
+            .map(|field| match modifier {
+                Modifier::Optional => Field {
+                    optional: true,
+                    ..field
+                },
+                Modifier::Required => Field {
+                    optional: false,
+                    ..field
+                },
+                Modifier::Readonly => Field {
+                    readonly: true,
+                    ..field
+                },
+            })
+            .collect();
+        Type::Object(fields)
+    }
+
+    /// `Pick<T, K>` keeps the keys in `K`; `Omit<T, K>` removes them.
+    fn pick_omit(
+        &self,
+        name: &str,
+        args: &[Type],
+        diags: &mut Vec<ResolveDiag>,
+        keep: bool,
+    ) -> Type {
+        if !self.check_utility_arity(name, args, 2, diags) {
+            return Type::Unknown;
+        }
+        let Some(fields) = self.object_fields(&args[0], diags) else {
+            return self.utility_non_object(name, &args[0], diags);
+        };
+        let Some(keys) = literal_key_names(&args[1]) else {
+            diags.push(ResolveDiag {
+                code: "utility-key-not-literal",
+                message: format!("the keys of `{name}` must be string literal types"),
+                subject: None,
+            });
+            return Type::Unknown;
+        };
+        // Every named key of `Pick`/`Omit` must exist on the source type.
+        for key in &keys {
+            if !fields.iter().any(|field| &field.name == key) {
+                diags.push(ResolveDiag {
+                    code: "utility-unknown-key",
+                    message: format!("`{key}` is not a property of the type given to `{name}`"),
+                    subject: Some(key.clone()),
+                });
+            }
+        }
+        let fields = fields
+            .into_iter()
+            .filter(|field| keys.contains(&field.name) == keep)
+            .collect();
+        Type::Object(fields)
+    }
+
+    /// `Record<K, T>` with literal keys becomes an object with those keys, each
+    /// typed `T`. A `string`/open key is left for the runtime map phase.
+    fn record(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
+        if !self.check_utility_arity("Record", args, 2, diags) {
+            return Type::Unknown;
+        }
+        let value = &args[1];
+        if let Some(keys) = literal_key_names(&args[0]) {
+            let fields = keys
+                .into_iter()
+                .map(|name| Field {
+                    name,
+                    ty: value.clone(),
+                    readonly: false,
+                    optional: false,
+                    decorators: Vec::new(),
+                })
+                .collect();
+            return Type::Object(fields);
+        }
+        // Open-key `Record<string, T>` is a dynamic map (later phase).
+        Type::Apply {
+            name: "Record".to_string(),
+            args: args.to_vec(),
+        }
+    }
+
+    fn check_utility_arity(
+        &self,
+        name: &str,
+        args: &[Type],
+        expected: usize,
+        diags: &mut Vec<ResolveDiag>,
+    ) -> bool {
+        if args.len() == expected {
+            return true;
+        }
+        diags.push(ResolveDiag {
+            code: "utility-arity",
+            message: format!(
+                "`{name}` expects {expected} type argument(s), but {} were provided",
+                args.len()
+            ),
+            subject: Some(name.to_string()),
+        });
+        false
+    }
+
+    fn utility_non_object(&self, name: &str, arg: &Type, diags: &mut Vec<ResolveDiag>) -> Type {
+        diags.push(ResolveDiag {
+            code: "utility-non-object",
+            message: format!("`{name}` requires an object type, found `{arg}`"),
+            subject: None,
+        });
         Type::Unknown
     }
 
@@ -304,6 +454,31 @@ impl GenericDefs {
                 diags,
             );
         }
+    }
+}
+
+/// The field modifier applied by `Partial`/`Required`/`Readonly`.
+enum Modifier {
+    Optional,
+    Required,
+    Readonly,
+}
+
+/// The literal string keys of a key type: a single `"a"` or a union `"a" | "b"`.
+/// `None` when any member is not a string literal (e.g. `string`).
+fn literal_key_names(ty: &Type) -> Option<Vec<String>> {
+    fn one(ty: &Type) -> Option<String> {
+        match ty {
+            Type::Lit(expr) => match expr.as_ref() {
+                Expr::StrLit(name) => Some(name.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    match ty {
+        Type::Union(variants) => variants.iter().map(one).collect(),
+        other => one(other).map(|name| vec![name]),
     }
 }
 
@@ -800,5 +975,79 @@ mod tests {
         let mut diags = Vec::new();
         defs.interface_fields("C", &mut diags);
         assert!(diags.iter().any(|d| d.code == "interface-field-conflict"));
+    }
+
+    #[test]
+    fn resolves_mapped_and_structural_utilities() {
+        let (defs, _) = defs("interface User { name: string; age?: i32; }");
+        let apply = |name: &str, args: Vec<Type>| Type::Apply {
+            name: name.into(),
+            args,
+        };
+        let user = || Type::Named("User".into());
+        let lit = |s: &str| Type::Lit(Box::new(Expr::StrLit(s.into())));
+
+        // Partial<User> -> all fields optional.
+        let Type::Object(fields) = resolve_ok(&defs, &apply("Partial", vec![user()])) else {
+            panic!()
+        };
+        assert!(fields.iter().all(|f| f.optional));
+        // Required<User> -> no optional fields.
+        let Type::Object(fields) = resolve_ok(&defs, &apply("Required", vec![user()])) else {
+            panic!()
+        };
+        assert!(fields.iter().all(|f| !f.optional));
+        // Readonly<User> -> all readonly.
+        let Type::Object(fields) = resolve_ok(&defs, &apply("Readonly", vec![user()])) else {
+            panic!()
+        };
+        assert!(fields.iter().all(|f| f.readonly));
+        // Pick<User, "name"> -> only name.
+        let Type::Object(fields) = resolve_ok(&defs, &apply("Pick", vec![user(), lit("name")]))
+        else {
+            panic!()
+        };
+        assert_eq!(
+            fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["name"]
+        );
+        // Omit<User, "age"> -> only name.
+        let Type::Object(fields) = resolve_ok(&defs, &apply("Omit", vec![user(), lit("age")]))
+        else {
+            panic!()
+        };
+        assert_eq!(
+            fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["name"]
+        );
+        // Record<"a" | "b", i32> -> { a: i32; b: i32 }.
+        let keys = Type::Union(vec![lit("a"), lit("b")]);
+        let Type::Object(fields) = resolve_ok(&defs, &apply("Record", vec![keys, Type::I32]))
+        else {
+            panic!()
+        };
+        assert_eq!(fields.len(), 2);
+        assert!(fields.iter().all(|f| f.ty == Type::I32));
+    }
+
+    #[test]
+    fn reports_utility_misuse() {
+        let (defs, _) = defs("interface User { name: string; }");
+        let apply = |name: &str, args: Vec<Type>| Type::Apply {
+            name: name.into(),
+            args,
+        };
+        let lit = |s: &str| Type::Lit(Box::new(Expr::StrLit(s.into())));
+        // Pick of an unknown key.
+        let mut diags = Vec::new();
+        defs.resolve(
+            &apply("Pick", vec![Type::Named("User".into()), lit("missing")]),
+            &mut diags,
+        );
+        assert!(diags.iter().any(|d| d.code == "utility-unknown-key"));
+        // Partial of a non-object.
+        let mut diags = Vec::new();
+        defs.resolve(&apply("Partial", vec![Type::I32]), &mut diags);
+        assert!(diags.iter().any(|d| d.code == "utility-non-object"));
     }
 }

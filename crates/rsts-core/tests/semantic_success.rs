@@ -1137,3 +1137,26 @@ fn accepts_literal_union_and_keyof_values() {
         "#,
     );
 }
+
+#[test]
+fn accepts_structural_utility_types() {
+    assert_well_typed(
+        r#"
+            interface User { name: string; age: i32; email: string; }
+            type UserUpdate = Partial<User>;
+            type NameOnly = Pick<User, "name">;
+            type NoEmail = Omit<User, "email">;
+            type Flags = Record<"active" | "admin", boolean>;
+            const run = (): void => {
+                const patch: UserUpdate = { name: "Ada" };
+                const n: NameOnly = { name: "Linus" };
+                const u: NoEmail = { name: "Grace", age: 40 };
+                const f: Flags = { active: true, admin: false };
+                console.log(patch.name ?? "none");
+                console.log(n.name);
+                console.log(u.age);
+                console.log(f.active);
+            };
+        "#,
+    );
+}
