@@ -774,3 +774,79 @@ fn function_type_parameters_may_be_named() {
         Type::Function { params, .. } if params.as_slice() == [Type::I32, Type::I32]
     ));
 }
+
+#[test]
+fn parses_utility_type_forms() {
+    // Generic application, nested generics (>> splitting), keyof, conditional
+    // with infer, all in type position.
+    let program = parse(
+        "type A = Partial<User>;\n\
+         type B = Record<string, Array<i32>>;\n\
+         type C = keyof User;\n\
+         type D = T extends (x: i32) => infer R ? R : never;",
+    );
+    let alias_ty = |index: usize| -> Type {
+        match &program.items[index] {
+            Item::TypeAlias { ty, .. } => ty.clone(),
+            other => panic!("expected type alias, got {other:?}"),
+        }
+    };
+    assert!(matches!(&alias_ty(0), Type::Apply { name, args }
+        if name == "Partial" && args.as_slice() == [Type::Named("User".into())]));
+    // `>>` is split so the nested `Array<i32>` (special-cased to Type::Array) and
+    // the outer `Record<...>` both close.
+    assert!(matches!(&alias_ty(1), Type::Apply { name, args }
+        if name == "Record"
+            && args[0] == Type::Str
+            && matches!(&args[1], Type::Array(el) if **el == Type::I32)));
+    assert!(matches!(&alias_ty(2), Type::KeyOf(inner) if **inner == Type::Named("User".into())));
+    // `T extends (x: i32) => infer R ? R : never`: the `infer R` is the bound
+    // function's return type; the true branch references `R`.
+    assert!(
+        matches!(&alias_ty(3), Type::Conditional { bound, then, otherwise, .. }
+        if matches!(bound.as_ref(), Type::Function { ret, .. } if matches!(ret.as_ref(), Type::InferVar(r) if r == "R"))
+            && **then == Type::Named("R".into())
+            && **otherwise == Type::Never)
+    );
+}
+
+#[test]
+fn parses_generic_interfaces_aliases_and_extends() {
+    let program = parse(
+        "interface Box<T> { value: T; }\n\
+         interface Admin extends User, Timestamps { role: string; }\n\
+         type Pair<A, B> = [A, B];",
+    );
+    // Generic interface: type param T, and the field type is Generic(T).
+    let Item::InterfaceDecl {
+        type_params,
+        fields,
+        extends,
+        ..
+    } = &program.items[0]
+    else {
+        panic!("expected interface");
+    };
+    assert_eq!(type_params.len(), 1);
+    assert_eq!(type_params[0].name, "T");
+    assert!(extends.is_empty());
+    assert!(matches!(&fields[0].ty, Type::Generic(t) if t == "T"));
+    // Interface extends: two supertypes.
+    let Item::InterfaceDecl { extends, .. } = &program.items[1] else {
+        panic!("expected interface");
+    };
+    assert_eq!(
+        extends,
+        &[Type::Named("User".into()), Type::Named("Timestamps".into())]
+    );
+    // Generic type alias.
+    let Item::TypeAlias {
+        type_params, ty, ..
+    } = &program.items[2]
+    else {
+        panic!("expected type alias");
+    };
+    assert_eq!(type_params.len(), 2);
+    assert!(matches!(ty, Type::Tuple(elements)
+        if elements.as_slice() == [Type::Generic("A".into()), Type::Generic("B".into())]));
+}

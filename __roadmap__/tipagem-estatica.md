@@ -48,21 +48,22 @@ PLANO DE IMPLEMENTAÇÃO
 
 ## Fase 0 — Parsing & AST (só sintaxe; sem semântica)
 
-- [ ] `Type::Apply { name: String, args: Vec<Type> }` no AST + parse de
-      `Nome<Arg, ...>` em `parse_base_type` (generalizar o caso `Array<T>`).
-- [ ] `type_params: Vec<TypeParam>` em `Item::InterfaceDecl` e `Item::TypeAlias`
+- [x] `Type::Apply { name: String, args: Vec<Type> }` no AST + parse de
+      `Nome<Arg, ...>` em `parse_base_type` (generalizar o caso `Array<T>`), com
+      split de `>>`/`>>>` para genéricos aninhados.
+- [x] `type_params: Vec<TypeParam>` em `Item::InterfaceDecl` e `Item::TypeAlias`
       + parse de `interface Box<T>` / `type Pair<A, B> = ...`.
-- [ ] `extends` em `Item::InterfaceDecl` (`interface B extends A, C`) — lista de
+- [x] `extends` em `Item::InterfaceDecl` (`interface B extends A, C`) — lista de
       supertipos.
-- [ ] `keyof T` → novo `Type::KeyOf(Box<Type>)`.
-- [ ] Tipos condicionais `T extends U ? X : Y` → `Type::Conditional { check, extends, then, else }`.
-- [ ] `infer R` dentro do ramo `extends` → `Type::Infer(nome)` (placeholder de
-      inferência, distinto do `Type::Infer` contextual atual — renomear o atual se
-      preciso).
-- [ ] `Record<string, T>` / `Map` em posição de tipo → representação
-      (`Type::Apply` de `Record`, resolvido depois; runtime usa `Type::Map`).
-- [ ] Formatter (`rsts-fmt`): imprimir todas as novas formas (apply, type params,
-      extends, keyof, condicional, infer) de forma estável + testes de round-trip.
+- [x] `keyof T` → novo `Type::KeyOf(Box<Type>)`.
+- [x] Tipos condicionais `T extends U ? X : Y` → `Type::Conditional { check, bound, then, otherwise }`.
+- [x] `infer R` dentro do ramo `extends` → `Type::InferVar(nome)` (placeholder de
+      inferência, distinto do `Type::Infer` contextual).
+- [x] `Record<string, T>` em posição de tipo → representação via `Type::Apply` de
+      `Record` (resolvido depois; runtime usa `Type::Map`).
+- [x] Formatter (`rsts-fmt`): apply, keyof, condicional, infer, type params e
+      extends impressos; teste de round-trip/idempotência. `collect_item_names`
+      passou a coletar supertipos/constraints (import não é dropado indevidamente).
 
 ## Fase 1 — Resolvedor de tipos genéricos (checker)
 

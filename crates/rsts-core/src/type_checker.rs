@@ -468,6 +468,7 @@ impl TypeChecker {
                 name,
                 ty,
                 merged_fields: _,
+                type_params: _,
             } => {
                 let resolved_ty = self.resolve_type_query(ty);
                 self.type_aliases.insert(name.clone(), resolved_ty.clone());

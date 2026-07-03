@@ -401,6 +401,13 @@ pub(super) fn mangle_type(ty: &Type) -> String {
             format!("lit_{}", mangle_type(&ut))
         }
         Type::TypeQuery(expr) => format!("typeof_{}", expr_display(expr)),
+        Type::Apply { name, args } => {
+            let args = args.iter().map(mangle_type).collect::<Vec<_>>().join("_");
+            format!("{name}_of_{args}")
+        }
+        Type::KeyOf(inner) => format!("keyof_{}", mangle_type(inner)),
+        Type::Conditional { .. } => "conditional".to_string(),
+        Type::InferVar(name) => format!("infer_{name}"),
     }
 }
 

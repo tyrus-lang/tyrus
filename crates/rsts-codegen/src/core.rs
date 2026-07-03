@@ -603,6 +603,9 @@ impl<'ctx> Codegen<'ctx> {
             Type::Lit(expr) => self.llvm_type(&self.lit_underlying_type(expr)),
             Type::TypeQuery(expr) => self.llvm_type(&self.type_query_underlying_type(expr)),
             Type::Void => unreachable!("void has no value representation"),
+            Type::Apply { .. } | Type::KeyOf(_) | Type::Conditional { .. } | Type::InferVar(_) => {
+                unreachable!("unresolved utility type reached LLVM code generation: {ty}")
+            }
         }
     }
 
@@ -688,6 +691,9 @@ impl<'ctx> Codegen<'ctx> {
             Type::Lit(expr) => self.type_layout(&self.lit_underlying_type(expr)),
             Type::TypeQuery(expr) => self.type_layout(&self.type_query_underlying_type(expr)),
             Type::Infer | Type::Void | Type::Unknown | Type::Never => (0, 1),
+            Type::Apply { .. } | Type::KeyOf(_) | Type::Conditional { .. } | Type::InferVar(_) => {
+                unreachable!("unresolved utility type reached codegen layout")
+            }
         }
     }
 
@@ -818,6 +824,7 @@ impl<'ctx> Codegen<'ctx> {
                 name,
                 ty,
                 merged_fields,
+                ..
             } = item
             {
                 self.type_aliases.insert(name.clone(), ty.clone());

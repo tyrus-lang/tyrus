@@ -156,10 +156,38 @@ impl Parser {
     // ── Type parsing ─────────────────────────────────────────────────────────
 
     fn parse_type(&mut self) -> Result<Type, String> {
+        self.parse_type_flagged(true)
+    }
+
+    /// `allow_optional` is false only while parsing a conditional type's
+    /// `extends` clause, where a trailing `?` opens the conditional's true branch
+    /// instead of marking the bound type optional.
+    fn parse_type_flagged(&mut self, allow_optional: bool) -> Result<Type, String> {
         if matches!(self.peek(), Some(Token::Readonly)) {
             self.advance();
             let inner = self.parse_type()?;
             return Ok(Type::Readonly(Box::new(inner)));
+        }
+
+        // keyof T — the union of a type's property-name literals.
+        if matches!(self.peek(), Some(Token::Ident(name)) if name == "keyof") {
+            self.advance();
+            let inner = self.parse_type()?;
+            return Ok(Type::KeyOf(Box::new(inner)));
+        }
+
+        // infer R — an inference variable inside a conditional's extends clause.
+        if matches!(self.peek(), Some(Token::Ident(name)) if name == "infer") {
+            self.advance();
+            let name = match self.advance() {
+                Some(Token::Ident(variable)) => variable.clone(),
+                other => {
+                    return Err(format!(
+                        "expected an inference variable name after `infer`, found {other:?}"
+                    ))
+                }
+            };
+            return Ok(Type::InferVar(name));
         }
 
         // (T1, T2) => Ret — parameters may be named (`(x: i32) => i32`), matching
@@ -222,7 +250,7 @@ impl Parser {
             self.advance();
             self.expect(&Token::Lt)?;
             let element = self.parse_type()?;
-            self.expect(&Token::Gt)?;
+            self.expect_gt()?;
             Type::Array(Box::new(element))
         } else {
             self.parse_base_type()?
@@ -234,8 +262,8 @@ impl Parser {
             base = Type::Array(Box::new(base));
         }
 
-        // T?
-        if matches!(self.peek(), Some(Token::Question)) {
+        // T?  (skipped in a conditional bound, where `?` is the separator)
+        if allow_optional && matches!(self.peek(), Some(Token::Question)) {
             self.advance();
             base = Type::Optional(Box::new(base));
         }
@@ -260,7 +288,62 @@ impl Parser {
             base = Type::Union(variants);
         }
 
+        // Conditional type: `check extends bound ? then : otherwise`.
+        if matches!(self.peek(), Some(Token::Extends)) {
+            self.advance();
+            let bound = self.parse_type_flagged(false)?;
+            self.expect(&Token::Question)?;
+            let then = self.parse_type()?;
+            self.expect(&Token::Colon)?;
+            let otherwise = self.parse_type()?;
+            base = Type::Conditional {
+                check: Box::new(base),
+                bound: Box::new(bound),
+                then: Box::new(then),
+                otherwise: Box::new(otherwise),
+            };
+        }
+
         Ok(base)
+    }
+
+    /// Consumes a `>` that closes a type-argument list, splitting a `>>` / `>>>`
+    /// token (from nested generics like `Box<Array<T>>`) into its leading `>`.
+    fn expect_gt(&mut self) -> Result<(), String> {
+        match self.peek() {
+            Some(Token::Gt) => {
+                self.advance();
+                Ok(())
+            }
+            Some(Token::Shr) => {
+                self.tokens[self.pos] = Token::Gt;
+                Ok(())
+            }
+            Some(Token::UShr) => {
+                self.tokens[self.pos] = Token::Shr;
+                Ok(())
+            }
+            other => Err(format!("Expected `>`, found {other:?}")),
+        }
+    }
+
+    /// Parses a `<T, U, ...>` type-argument list (the opening `<` included).
+    fn parse_type_arguments(&mut self) -> Result<Vec<Type>, String> {
+        self.expect(&Token::Lt)?;
+        let mut args = Vec::new();
+        while !matches!(
+            self.peek(),
+            Some(Token::Gt) | Some(Token::Shr) | Some(Token::UShr) | None
+        ) {
+            args.push(self.parse_type()?);
+            if matches!(self.peek(), Some(Token::Comma)) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        self.expect_gt()?;
+        Ok(args)
     }
 
     fn parse_tuple_type(&mut self) -> Result<Type, String> {
@@ -411,6 +494,11 @@ impl Parser {
             }
             Some(Token::Ident(name)) => {
                 let name = name.clone();
+                if matches!(self.peek(), Some(Token::Lt)) {
+                    // Generic type application: `Name<Arg, ...>`.
+                    let args = self.parse_type_arguments()?;
+                    return Ok(Type::Apply { name, args });
+                }
                 if name == "RegExp" {
                     Ok(Type::Regex)
                 } else if self
@@ -516,6 +604,9 @@ impl Parser {
                 Some(Token::Ident(name)) => name.clone(),
                 other => return Err(format!("Expected type alias name, found {other:?}")),
             };
+            let type_params = self.parse_type_params()?;
+            self.type_parameter_scopes
+                .push(type_params.iter().map(|param| param.name.clone()).collect());
             self.expect(&Token::Eq)?;
             // Skip leading | for union types: type X = | A | B | C;
             if matches!(self.peek(), Some(Token::Pipe)) {
@@ -523,6 +614,7 @@ impl Parser {
             }
             let ty = self.parse_type()?;
             self.skip_semicolon();
+            self.type_parameter_scopes.pop();
             // Convert inline object types to interface declarations
             match ty {
                 Type::Union(variants) => {
@@ -531,6 +623,7 @@ impl Parser {
                     // variant-only fields as if they existed on every value.
                     return Ok(Item::TypeAlias {
                         name,
+                        type_params,
                         ty: Type::Union(variants),
                         merged_fields: vec![],
                     });
@@ -538,6 +631,8 @@ impl Parser {
                 Type::Object(fields) => {
                     return Ok(Item::InterfaceDecl {
                         name,
+                        type_params,
+                        extends: Vec::new(),
                         fields,
                         from_type_alias: true,
                     });
@@ -545,6 +640,7 @@ impl Parser {
                 other => {
                     return Ok(Item::TypeAlias {
                         name,
+                        type_params,
                         ty: other,
                         merged_fields: vec![],
                     });
@@ -602,6 +698,22 @@ impl Parser {
                 Some(Token::Ident(name)) => name.clone(),
                 other => return Err(format!("Expected interface name, found {other:?}")),
             };
+            let type_params = self.parse_type_params()?;
+            self.type_parameter_scopes
+                .push(type_params.iter().map(|param| param.name.clone()).collect());
+            // extends Super1, Super2, ...
+            let mut extends = Vec::new();
+            if matches!(self.peek(), Some(Token::Extends)) {
+                self.advance();
+                loop {
+                    extends.push(self.parse_type()?);
+                    if matches!(self.peek(), Some(Token::Comma)) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+            }
             self.expect(&Token::LBrace)?;
             let mut fields = Vec::new();
             while !matches!(self.peek(), Some(Token::RBrace) | None) {
@@ -636,8 +748,11 @@ impl Parser {
             }
             self.expect(&Token::RBrace)?;
             self.skip_semicolon();
+            self.type_parameter_scopes.pop();
             return Ok(Item::InterfaceDecl {
                 name,
+                type_params,
+                extends,
                 fields,
                 from_type_alias: false,
             });

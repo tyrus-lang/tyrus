@@ -52,6 +52,22 @@ pub enum Type {
     Lit(Box<Expr>),
     /// Type query — `typeof expr` as a type.
     TypeQuery(Box<Expr>),
+    /// Generic type application: `Name<Arg, ...>` (`Box<i32>`, `Partial<User>`).
+    Apply {
+        name: String,
+        args: Vec<Type>,
+    },
+    /// `keyof T` — the union of a type's property-name string literals.
+    KeyOf(Box<Type>),
+    /// Conditional type: `check extends bound ? then : otherwise`.
+    Conditional {
+        check: Box<Type>,
+        bound: Box<Type>,
+        then: Box<Type>,
+        otherwise: Box<Type>,
+    },
+    /// `infer R` inside a conditional's `extends` clause — an inference variable.
+    InferVar(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -153,6 +169,22 @@ impl std::fmt::Display for Type {
             Type::Never => write!(f, "never"),
             Type::Lit(expr) => write!(f, "{}", lit_display(expr)),
             Type::TypeQuery(expr) => write!(f, "typeof {}", expr_display(expr)),
+            Type::Apply { name, args } => {
+                let args = args
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(f, "{name}<{args}>")
+            }
+            Type::KeyOf(inner) => write!(f, "keyof {inner}"),
+            Type::Conditional {
+                check,
+                bound,
+                then,
+                otherwise,
+            } => write!(f, "{check} extends {bound} ? {then} : {otherwise}"),
+            Type::InferVar(name) => write!(f, "infer {name}"),
         }
     }
 }
@@ -716,6 +748,11 @@ pub enum AssignOp {
 pub enum Item {
     InterfaceDecl {
         name: String,
+        /// Generic parameters: `interface Box<T> { ... }`.
+        type_params: Vec<TypeParam>,
+        /// Supertypes: `interface Admin extends User, Timestamps { ... }`.
+        /// Their fields are merged in by the type checker (Phase 1).
+        extends: Vec<Type>,
         fields: Vec<Field>,
         /// True when written as `type Name = { ... }` (inline object type)
         /// rather than `interface Name { ... }`. Both share the same
@@ -726,6 +763,8 @@ pub enum Item {
     /// type Name = TypeExpr;
     TypeAlias {
         name: String,
+        /// Generic parameters: `type Pair<A, B> = [A, B];`.
+        type_params: Vec<TypeParam>,
         ty: Type,
         /// Merged fields for union types (flat struct representation).
         merged_fields: Vec<Field>,

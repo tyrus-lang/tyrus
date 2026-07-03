@@ -122,7 +122,20 @@ fn sort_imports(program: &mut Program) {
 
 fn collect_item_names(item: &Item, used: &mut BTreeSet<String>) {
     match item {
-        Item::InterfaceDecl { fields, .. } => {
+        Item::InterfaceDecl {
+            type_params,
+            extends,
+            fields,
+            ..
+        } => {
+            for type_param in type_params {
+                if let Some(constraint) = &type_param.constraint {
+                    collect_type_names(constraint, used);
+                }
+            }
+            for supertype in extends {
+                collect_type_names(supertype, used);
+            }
             for field in fields {
                 collect_type_names(&field.ty, used);
             }
@@ -441,7 +454,26 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
             }
         }
         Type::Lit(expr) | Type::TypeQuery(expr) => collect_expr_names(expr, used),
-        Type::Generic(_)
+        Type::Apply { name, args } => {
+            used.insert(name.clone());
+            for arg in args {
+                collect_type_names(arg, used);
+            }
+        }
+        Type::KeyOf(inner) => collect_type_names(inner, used),
+        Type::Conditional {
+            check,
+            bound,
+            then,
+            otherwise,
+        } => {
+            collect_type_names(check, used);
+            collect_type_names(bound, used);
+            collect_type_names(then, used);
+            collect_type_names(otherwise, used);
+        }
+        Type::InferVar(_)
+        | Type::Generic(_)
         | Type::Infer
         | Type::I32
         | Type::I64
@@ -918,4 +950,29 @@ pub fn format_project(dir: &Path) -> Result<Vec<(String, String)>, String> {
     }
 
     Ok(results)
+}
+
+#[cfg(test)]
+mod utility_type_fmt_tests {
+    use super::*;
+    use crate::config::Config;
+
+    fn fmt(source: &str) -> String {
+        format_source(source, &Config::default())
+    }
+
+    #[test]
+    fn formats_generic_and_utility_type_forms() {
+        let out = fmt("type Ret<T> = T extends (x: i32) => infer R ? R : never;\n\
+             interface Admin<T> extends User, Timestamps { role: T; keys: keyof T; }\n\
+             type Cfg = Partial<Pick<User, keyof User>>;\n");
+        // Each new form survives formatting.
+        assert!(out.contains("type Ret<T> ="));
+        assert!(out.contains("T extends (i32) => infer R ? R : never"));
+        assert!(out.contains("interface Admin<T> extends User, Timestamps"));
+        assert!(out.contains("keyof T"));
+        assert!(out.contains("Partial<Pick<User, keyof User>>"));
+        // Formatting is idempotent.
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
 }

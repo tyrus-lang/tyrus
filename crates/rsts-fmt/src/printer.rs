@@ -206,17 +206,20 @@ impl Printer {
         match item {
             Item::InterfaceDecl {
                 name,
+                type_params,
+                extends,
                 fields,
                 from_type_alias,
             } => {
                 if *from_type_alias {
                     self.push("type ");
                     self.push(name);
+                    self.print_type_params(type_params);
                     self.push(" = ");
                     self.print_field_block(fields);
                     self.push(";");
                 } else {
-                    self.print_interface(name, fields);
+                    self.print_interface(name, type_params, extends, fields);
                 }
             }
             Item::EnumDecl {
@@ -250,9 +253,15 @@ impl Printer {
                 self.push("}");
                 self.push(";");
             }
-            Item::TypeAlias { name, ty, .. } => {
+            Item::TypeAlias {
+                name,
+                type_params,
+                ty,
+                ..
+            } => {
                 self.push("type ");
                 self.push(name);
+                self.print_type_params(type_params);
                 self.push(" =");
                 if let Type::Union(variants) = ty {
                     let inline_len = type_inline_len(ty);
@@ -278,9 +287,25 @@ impl Printer {
         }
     }
 
-    fn print_interface(&mut self, name: &str, fields: &[Field]) {
+    fn print_interface(
+        &mut self,
+        name: &str,
+        type_params: &[TypeParam],
+        extends: &[Type],
+        fields: &[Field],
+    ) {
         self.push("interface ");
         self.push(name);
+        self.print_type_params(type_params);
+        if !extends.is_empty() {
+            self.push(" extends ");
+            for (index, supertype) in extends.iter().enumerate() {
+                if index > 0 {
+                    self.push(", ");
+                }
+                self.print_type(supertype);
+            }
+        }
         self.push_space();
         self.print_field_block(fields);
     }
@@ -468,6 +493,39 @@ impl Printer {
             Type::TypeQuery(expr) => {
                 self.push("typeof ");
                 self.print_expr(expr);
+            }
+            Type::Apply { name, args } => {
+                self.push(name);
+                self.push("<");
+                for (index, arg) in args.iter().enumerate() {
+                    if index > 0 {
+                        self.push(", ");
+                    }
+                    self.print_type(arg);
+                }
+                self.push(">");
+            }
+            Type::KeyOf(inner) => {
+                self.push("keyof ");
+                self.print_type(inner);
+            }
+            Type::Conditional {
+                check,
+                bound,
+                then,
+                otherwise,
+            } => {
+                self.print_type(check);
+                self.push(" extends ");
+                self.print_type(bound);
+                self.push(" ? ");
+                self.print_type(then);
+                self.push(" : ");
+                self.print_type(otherwise);
+            }
+            Type::InferVar(name) => {
+                self.push("infer ");
+                self.push(name);
             }
         }
     }
@@ -1884,6 +1942,24 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::Never => 5,
         Type::Lit(expr) => lit_display(expr).len(),
         Type::TypeQuery(expr) => 7 + expr_inline_len(expr),
+        Type::Apply { name, args } => {
+            let inner: usize = args.iter().map(type_inline_len).sum();
+            name.len() + 2 + inner + 2 * args.len().saturating_sub(1)
+        }
+        Type::KeyOf(inner) => 6 + type_inline_len(inner),
+        Type::Conditional {
+            check,
+            bound,
+            then,
+            otherwise,
+        } => {
+            type_inline_len(check)
+                + type_inline_len(bound)
+                + type_inline_len(then)
+                + type_inline_len(otherwise)
+                + 15 // " extends  ?  : "
+        }
+        Type::InferVar(name) => 6 + name.len(),
     }
 }
 
