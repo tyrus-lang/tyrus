@@ -357,6 +357,12 @@ fn declared_receiver_type(source: &str, offset: usize, receiver: &str) -> Option
             continue;
         }
         let after_name = rest[name_end..].trim_start();
+        if after_name
+            .strip_prefix('=')
+            .is_some_and(|initializer| initializer.trim_start().starts_with('['))
+        {
+            return Some(Type::Array(Box::new(Type::Unknown)));
+        }
         let declared = after_name.strip_prefix(':')?.trim_start();
         let type_end = declared
             .char_indices()
@@ -429,6 +435,11 @@ pub(super) fn keyword_completion_items() -> Vec<CompletionItem> {
             "forof",
             "for...of loop",
             "for (const ${1:item} of ${2:items}) {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "forin",
+            "for...in loop",
+            "for (const ${1:key} in ${2:object}) {\n    $0\n}",
         ),
         snippet_completion_item(
             "do",

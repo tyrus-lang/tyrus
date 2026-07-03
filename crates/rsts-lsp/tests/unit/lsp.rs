@@ -764,6 +764,20 @@ fn completes_array_static_methods() {
 }
 
 #[test]
+fn completes_array_methods_for_inferred_array_literals() {
+    let source = "const values = [1, 2, 3];\nvalues.";
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+
+    for expected in ["map", "filter", "reduce", "find"] {
+        assert!(
+            items.iter().any(|item| item.label == expected),
+            "missing array method completion `{expected}`"
+        );
+    }
+}
+
+#[test]
 fn array_static_completion_respects_local_shadowing() {
     let source = "const Array: string = \"local\"; Array.";
     let analysis = analyze(source);
@@ -855,8 +869,8 @@ fn member_completion_offers_regexp_members() {
 fn completes_keywords_literals_and_types() {
     let keywords = keyword_completion_items();
     for expected in [
-        "type", "match", "ifelse", "forof", "trycatch", "when", "readonly", "of", "new", "null",
-        "true",
+        "type", "match", "ifelse", "forof", "forin", "trycatch", "when", "readonly", "of", "new",
+        "null", "true",
     ] {
         assert!(
             keywords.iter().any(|item| item.label == expected),
@@ -875,6 +889,11 @@ fn completes_keywords_literals_and_types() {
         .insert_text
         .as_deref()
         .is_some_and(|text| text.contains("} else {")));
+    let forin = keywords.iter().find(|item| item.label == "forin").unwrap();
+    assert_eq!(
+        forin.insert_text.as_deref(),
+        Some("for (const ${1:key} in ${2:object}) {\n    $0\n}")
+    );
     let console = keywords
         .iter()
         .find(|item| item.label == "console.log")

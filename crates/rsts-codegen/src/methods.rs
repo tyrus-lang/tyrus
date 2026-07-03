@@ -2,6 +2,12 @@
 
 use super::*;
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ConsoleOutput {
+    Stdout,
+    Stderr,
+}
+
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_regex_method(
         &mut self,
@@ -448,15 +454,20 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         args: &[Expr],
         _obj: &str,
-        _method: &str,
+        method: &str,
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        let output = if matches!(method, "error" | "warn") {
+            ConsoleOutput::Stderr
+        } else {
+            ConsoleOutput::Stdout
+        };
         for (index, arg) in args.iter().enumerate() {
             if index > 0 {
-                self.emit_literal(" ", "console.arg.space");
+                self.emit_literal_to(" ", "console.arg.space", output);
             }
             match arg {
                 Expr::StrLit(s) => {
-                    self.emit_literal(s, "console.str");
+                    self.emit_literal_to(s, "console.str", output);
                 }
                 other => {
                     // Resolve enum/alias hints to their underlying representation
@@ -471,21 +482,22 @@ impl<'ctx> Codegen<'ctx> {
                     {
                         if let Expr::Ident(name) = other {
                             if let Some((ptr, _)) = self.load_var(name) {
-                                return self.emit_console_log_union(ptr, variants);
+                                return self.emit_console_log_union(ptr, variants, output);
                             }
                         }
                         // Fall through — either concrete type is known or can't identify
                     }
                     let val = self.emit_expr(other)?;
-                    self.emit_print_value_inline(
+                    self.emit_print_value_inline_to(
                         val,
                         type_hint.as_ref().unwrap_or(&Type::Unknown),
                         false,
+                        output,
                     );
                 }
             }
         }
-        self.emit_literal("\n", "console.newline");
+        self.emit_literal_to("\n", "console.newline", output);
 
         Ok(self.context.i32_type().const_int(0, false).into())
     }
@@ -495,6 +507,7 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         union_ptr: PointerValue<'ctx>,
         variants: &[Type],
+        output: ConsoleOutput,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let tag = self.load_union_tag(variants, union_ptr)?;
         let i8_ty = self.context.i8_type();
@@ -541,7 +554,7 @@ impl<'ctx> Codegen<'ctx> {
 
             // Print this variant
             self.builder.position_at_end(print_bb);
-            self.emit_print_value(
+            self.emit_print_value_inline_to(
                 self.load_union_payload(
                     variants,
                     union_ptr,
@@ -549,6 +562,8 @@ impl<'ctx> Codegen<'ctx> {
                     &format!("log.val.{}", i),
                 )?,
                 &variants[i],
+                false,
+                output,
             );
             self.builder.build_unconditional_branch(merge_bb).unwrap();
 
@@ -559,19 +574,18 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.context.i32_type().const_int(0, false).into())
     }
 
-    /// Print a single value to stdout (inline helper).
-    fn emit_print_value(&self, val: BasicValueEnum<'ctx>, hint: &Type) {
-        self.emit_print_value_inline(val, hint, false);
-        self.emit_literal("\n", "print.newline");
-    }
-
-    fn emit_print_value_inline(&self, val: BasicValueEnum<'ctx>, hint: &Type, quote_strings: bool) {
-        let printf = self.declare_printf();
+    fn emit_print_value_inline_to(
+        &self,
+        val: BasicValueEnum<'ctx>,
+        hint: &Type,
+        quote_strings: bool,
+        output: ConsoleOutput,
+    ) {
         if matches!(hint, Type::Regex) {
             if quote_strings {
-                self.emit_printf("\"%s\"", &[val.into()], "print.regex.quoted");
+                self.emit_printf_to("\"%s\"", &[val.into()], "print.regex.quoted", output);
             } else {
-                self.emit_printf("%s", &[val.into()], "print.regex");
+                self.emit_printf_to("%s", &[val.into()], "print.regex", output);
             }
         } else if matches!(hint, Type::Bool) {
             let true_value = self
@@ -591,7 +605,7 @@ impl<'ctx> Codegen<'ctx> {
                     "bool.text",
                 )
                 .unwrap();
-            self.emit_printf("%s", &[text.into()], "print.bool");
+            self.emit_printf_to("%s", &[text.into()], "print.bool", output);
         } else if val.is_int_value() {
             let int_val = val.into_int_value();
             let bits = int_val.get_type().get_bit_width();
@@ -603,7 +617,7 @@ impl<'ctx> Codegen<'ctx> {
                 (32, true) => ("%u", int_val.into()),
                 (64, true) => ("%llu", int_val.into()),
                 (128, true) => {
-                    let print = self.declare_print_u128();
+                    let print = self.declare_print_u128(output);
                     self.builder
                         .build_call(print, &[int_val.into()], "")
                         .unwrap();
@@ -612,7 +626,7 @@ impl<'ctx> Codegen<'ctx> {
                 (32, false) => ("%d", int_val.into()),
                 (64, false) => ("%lld", int_val.into()),
                 (128, false) => {
-                    let print = self.declare_print_i128();
+                    let print = self.declare_print_i128(output);
                     self.builder
                         .build_call(print, &[int_val.into()], "")
                         .unwrap();
@@ -620,60 +634,57 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 _ => ("%d", int_val.into()),
             };
-            let fmt = self
-                .builder
-                .build_global_string_ptr(fmt_str, "fmt")
-                .unwrap();
-            self.builder
-                .build_call(
-                    printf,
-                    &[fmt.as_pointer_value().into(), display_val.into()],
-                    "",
-                )
-                .unwrap();
+            self.emit_printf_to(fmt_str, &[display_val.into()], "fmt", output);
         } else if val.is_float_value() {
             let float = val.into_float_value();
             if matches!(transparent_codegen_type(hint), Type::F128) {
-                let print = self.declare_print_f128();
+                let print = self.declare_print_f128(output);
                 self.builder.build_call(print, &[float.into()], "").unwrap();
                 return;
             }
             let text = self.emit_format_f64(float);
-            self.emit_printf("%s", &[text.into()], "print.float");
+            self.emit_printf_to("%s", &[text.into()], "print.float", output);
         } else if val.is_struct_value() {
             match transparent_codegen_type(hint).clone() {
                 Type::Named(name) if self.interfaces.contains_key(name.as_str()) => {
-                    self.emit_print_struct(val.into_struct_value(), &name, false);
+                    self.emit_print_struct_to(val.into_struct_value(), &name, false, output);
                 }
                 Type::Object(fields) => {
-                    self.emit_print_object_fields(val.into_struct_value(), &fields, false);
+                    self.emit_print_object_fields_to(
+                        val.into_struct_value(),
+                        &fields,
+                        false,
+                        output,
+                    );
                 }
                 Type::Tuple(elements) => {
-                    self.emit_print_tuple(val.into_struct_value(), &elements, false);
+                    self.emit_print_tuple_to(val.into_struct_value(), &elements, false, output);
                 }
                 Type::Array(element) => {
-                    self.emit_print_array(val.into_struct_value(), &element, false);
+                    self.emit_print_array_to(val.into_struct_value(), &element, false, output);
                 }
                 _ => {}
             }
         } else if val.is_pointer_value() {
             if quote_strings {
-                self.emit_printf("\"%s\"", &[val.into()], "print.ptr.quoted");
+                self.emit_printf_to("\"%s\"", &[val.into()], "print.ptr.quoted", output);
             } else {
-                self.emit_printf("%s", &[val.into()], "print.ptr");
+                self.emit_printf_to("%s", &[val.into()], "print.ptr", output);
             }
         }
     }
 
     /// Print a tuple value as `[e0, e1, ...]`. `newline` appends a trailing
     /// newline (top-level `console.log`); nested tuples pass `false`.
-    fn emit_print_tuple(&self, tuple_val: StructValue<'ctx>, elements: &[Type], newline: bool) {
-        let printf = self.declare_printf();
+    fn emit_print_tuple_to(
+        &self,
+        tuple_val: StructValue<'ctx>,
+        elements: &[Type],
+        newline: bool,
+        output: ConsoleOutput,
+    ) {
         let emit_literal = |text: &str, name: &str| {
-            let ptr = self.builder.build_global_string_ptr(text, name).unwrap();
-            self.builder
-                .build_call(printf, &[ptr.as_pointer_value().into()], "")
-                .unwrap();
+            self.emit_literal_to(text, name, output);
         };
         emit_literal("[", "tuple.open");
         for (index, element) in elements.iter().enumerate() {
@@ -684,7 +695,7 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_extract_value(tuple_val, index as u32, "tuple_element")
                 .unwrap();
-            self.emit_print_scalar_inline(value, element);
+            self.emit_print_scalar_inline_to(value, element, output);
         }
         emit_literal(if newline { "]\n" } else { "]" }, "tuple.close");
     }
@@ -693,13 +704,15 @@ impl<'ctx> Codegen<'ctx> {
     /// (top-level `console.log`); nested arrays pass `false`. The length is only
     /// known at runtime, so this emits a loop. The array is laid out as
     /// `{ data: ptr, length: i64, capacity: i64 }` (see `emit_array_literal`).
-    fn emit_print_array(&self, array_val: StructValue<'ctx>, element: &Type, newline: bool) {
-        let printf = self.declare_printf();
+    fn emit_print_array_to(
+        &self,
+        array_val: StructValue<'ctx>,
+        element: &Type,
+        newline: bool,
+        output: ConsoleOutput,
+    ) {
         let emit_literal = |text: &str, name: &str| {
-            let ptr = self.builder.build_global_string_ptr(text, name).unwrap();
-            self.builder
-                .build_call(printf, &[ptr.as_pointer_value().into()], "")
-                .unwrap();
+            self.emit_literal_to(text, name, output);
         };
 
         let Some(function) = self
@@ -790,7 +803,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_load(element_llvm, slot, "array.print.value")
             .unwrap();
-        self.emit_print_scalar_inline(element_value, element);
+        self.emit_print_scalar_inline_to(element_value, element, output);
         let next = self
             .builder
             .build_int_add(index, i64_type.const_int(1, false), "array.print.next")
@@ -839,39 +852,61 @@ impl<'ctx> Codegen<'ctx> {
             .into_pointer_value()
     }
 
-    fn emit_literal(&self, text: &str, name: &str) {
-        let printf = self.declare_printf();
-        let ptr = self.builder.build_global_string_ptr(text, name).unwrap();
-        self.builder
-            .build_call(printf, &[ptr.as_pointer_value().into()], "")
-            .unwrap();
+    fn emit_literal_to(&self, text: &str, name: &str, output: ConsoleOutput) {
+        self.emit_printf_to(text, &[], name, output);
     }
 
-    fn emit_printf(&self, fmt: &str, args: &[BasicMetadataValueEnum<'ctx>], name: &str) {
-        let printf = self.declare_printf();
+    fn emit_printf_to(
+        &self,
+        fmt: &str,
+        args: &[BasicMetadataValueEnum<'ctx>],
+        name: &str,
+        output: ConsoleOutput,
+    ) {
         let fmt_ptr = self.builder.build_global_string_ptr(fmt, name).unwrap();
-        let mut call_args = Vec::with_capacity(args.len() + 1);
-        call_args.push(fmt_ptr.as_pointer_value().into());
-        call_args.extend_from_slice(args);
-        self.builder.build_call(printf, &call_args, "").unwrap();
+        let mut call_args = Vec::with_capacity(args.len() + 2);
+        match output {
+            ConsoleOutput::Stdout => {
+                call_args.push(fmt_ptr.as_pointer_value().into());
+                call_args.extend_from_slice(args);
+                self.builder
+                    .build_call(self.declare_printf(), &call_args, "")
+                    .unwrap();
+            }
+            ConsoleOutput::Stderr => {
+                call_args.push(self.context.i32_type().const_int(2, false).into());
+                call_args.push(fmt_ptr.as_pointer_value().into());
+                call_args.extend_from_slice(args);
+                self.builder
+                    .build_call(self.declare_dprintf(), &call_args, "")
+                    .unwrap();
+            }
+        }
     }
 
     /// Print an interface/struct value as `{ field: value, ... }`. An optional
     /// field that is absent (`null`) is omitted entirely, matching how an unset
     /// optional property reads in TypeScript — so separators are decided at
     /// runtime via a `printed` flag.
-    fn emit_print_struct(&self, struct_val: StructValue<'ctx>, type_name: &str, newline: bool) {
+    fn emit_print_struct_to(
+        &self,
+        struct_val: StructValue<'ctx>,
+        type_name: &str,
+        newline: bool,
+        output: ConsoleOutput,
+    ) {
         let Some(fields) = self.interfaces.get(type_name).cloned() else {
             return;
         };
-        self.emit_print_object_fields(struct_val, &fields, newline);
+        self.emit_print_object_fields_to(struct_val, &fields, newline, output);
     }
 
-    fn emit_print_object_fields(
+    fn emit_print_object_fields_to(
         &self,
         struct_val: StructValue<'ctx>,
         fields: &[Field],
         newline: bool,
+        output: ConsoleOutput,
     ) {
         let Some(function) = self
             .builder
@@ -886,7 +921,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_store(printed, bool_ty.const_zero())
             .unwrap();
 
-        self.emit_literal("{", "obj.open");
+        self.emit_literal_to("{", "obj.open", output);
         for (index, field) in fields.iter().enumerate() {
             let storage = field_storage_type(field);
             let field_val = self
@@ -903,23 +938,23 @@ impl<'ctx> Codegen<'ctx> {
                     .build_conditional_branch(is_null, cont_bb, print_bb)
                     .unwrap();
                 self.builder.position_at_end(print_bb);
-                self.emit_obj_separator(function, printed);
-                self.emit_literal(&format!("{}: ", field.name), "obj.label");
+                self.emit_obj_separator_to(function, printed, output);
+                self.emit_literal_to(&format!("{}: ", field.name), "obj.label", output);
                 let inner_ty = self.llvm_type(inner);
                 let loaded = self
                     .builder
                     .build_load(inner_ty, ptr, "obj.opt.load")
                     .unwrap();
-                self.emit_print_scalar_inline(loaded, inner);
+                self.emit_print_scalar_inline_to(loaded, inner, output);
                 self.builder
                     .build_store(printed, bool_ty.const_int(1, false))
                     .unwrap();
                 self.builder.build_unconditional_branch(cont_bb).unwrap();
                 self.builder.position_at_end(cont_bb);
             } else {
-                self.emit_obj_separator(function, printed);
-                self.emit_literal(&format!("{}: ", field.name), "obj.label");
-                self.emit_print_scalar_inline(field_val, &storage);
+                self.emit_obj_separator_to(function, printed, output);
+                self.emit_literal_to(&format!("{}: ", field.name), "obj.label", output);
+                self.emit_print_scalar_inline_to(field_val, &storage, output);
                 self.builder
                     .build_store(printed, bool_ty.const_int(1, false))
                     .unwrap();
@@ -940,18 +975,30 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(printed_val, with_space, no_space)
             .unwrap();
         self.builder.position_at_end(with_space);
-        self.emit_literal(if newline { " }\n" } else { " }" }, "obj.close.space.text");
+        self.emit_literal_to(
+            if newline { " }\n" } else { " }" },
+            "obj.close.space.text",
+            output,
+        );
         self.builder.build_unconditional_branch(done).unwrap();
         self.builder.position_at_end(no_space);
-        self.emit_literal(if newline { "}\n" } else { "}" }, "obj.close.empty.text");
+        self.emit_literal_to(
+            if newline { "}\n" } else { "}" },
+            "obj.close.empty.text",
+            output,
+        );
         self.builder.build_unconditional_branch(done).unwrap();
         self.builder.position_at_end(done);
     }
 
     /// Emit the separator before an object field: `", "` when a field was already
     /// printed, otherwise `" "` (the opening space after `{`).
-    fn emit_obj_separator(&self, function: FunctionValue<'ctx>, printed: PointerValue<'ctx>) {
-        let printf = self.declare_printf();
+    fn emit_obj_separator_to(
+        &self,
+        function: FunctionValue<'ctx>,
+        printed: PointerValue<'ctx>,
+        output: ConsoleOutput,
+    ) {
         let bool_ty = self.context.bool_type();
         let printed_val = self
             .builder
@@ -965,10 +1012,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(printed_val, comma_bb, space_bb)
             .unwrap();
         let emit = |text: &str, name: &str| {
-            let ptr = self.builder.build_global_string_ptr(text, name).unwrap();
-            self.builder
-                .build_call(printf, &[ptr.as_pointer_value().into()], "")
-                .unwrap();
+            self.emit_literal_to(text, name, output);
         };
         self.builder.position_at_end(comma_bb);
         emit(", ", "obj.sep.comma.text");
@@ -981,13 +1025,14 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Print a single value without a trailing newline; strings are quoted and
     /// optionals render as `undefined` when absent. Used for object fields.
-    fn emit_print_scalar_inline(&self, val: BasicValueEnum<'ctx>, hint: &Type) {
-        let printf = self.declare_printf();
+    fn emit_print_scalar_inline_to(
+        &self,
+        val: BasicValueEnum<'ctx>,
+        hint: &Type,
+        output: ConsoleOutput,
+    ) {
         let printf_str = |fmt: &str, arg: BasicMetadataValueEnum<'ctx>, name: &str| {
-            let fmt_ptr = self.builder.build_global_string_ptr(fmt, name).unwrap();
-            self.builder
-                .build_call(printf, &[fmt_ptr.as_pointer_value().into(), arg], "")
-                .unwrap();
+            self.emit_printf_to(fmt, &[arg], name, output);
         };
         match transparent_codegen_type(hint) {
             Type::Bool => {
@@ -1039,21 +1084,21 @@ impl<'ctx> Codegen<'ctx> {
                     .builder
                     .build_load(inner_ty, ptr, "obj.opt.load")
                     .unwrap();
-                self.emit_print_scalar_inline(loaded, inner);
+                self.emit_print_scalar_inline_to(loaded, inner, output);
                 self.builder.build_unconditional_branch(cont_bb).unwrap();
                 self.builder.position_at_end(cont_bb);
             }
             Type::Named(name) if self.interfaces.contains_key(name.as_str()) => {
-                self.emit_print_struct(val.into_struct_value(), name, false);
+                self.emit_print_struct_to(val.into_struct_value(), name, false, output);
             }
             Type::Object(fields) => {
-                self.emit_print_object_fields(val.into_struct_value(), fields, false);
+                self.emit_print_object_fields_to(val.into_struct_value(), fields, false, output);
             }
             Type::Tuple(elements) => {
-                self.emit_print_tuple(val.into_struct_value(), elements, false);
+                self.emit_print_tuple_to(val.into_struct_value(), elements, false, output);
             }
             Type::Array(element) => {
-                self.emit_print_array(val.into_struct_value(), element, false);
+                self.emit_print_array_to(val.into_struct_value(), element, false, output);
             }
             hint if val.is_int_value() => {
                 let int_val = val.into_int_value();
@@ -1061,14 +1106,14 @@ impl<'ctx> Codegen<'ctx> {
                 let unsigned = is_unsigned_int_type(hint);
                 let fmt = match (bits, unsigned) {
                     (128, true) => {
-                        let print = self.declare_print_u128();
+                        let print = self.declare_print_u128(output);
                         self.builder
                             .build_call(print, &[int_val.into()], "")
                             .unwrap();
                         return;
                     }
                     (128, false) => {
-                        let print = self.declare_print_i128();
+                        let print = self.declare_print_i128(output);
                         self.builder
                             .build_call(print, &[int_val.into()], "")
                             .unwrap();
@@ -1101,13 +1146,30 @@ impl<'ctx> Codegen<'ctx> {
             .add_function("putchar", i32_type.fn_type(&[i32_type.into()], false), None)
     }
 
-    fn declare_print_i128(&self) -> FunctionValue<'ctx> {
-        if let Some(function) = self.module.get_function("__rsts_print_i128") {
+    fn emit_putchar_to(&self, character: IntValue<'ctx>, output: ConsoleOutput) {
+        match output {
+            ConsoleOutput::Stdout => {
+                self.builder
+                    .build_call(self.declare_putchar(), &[character.into()], "")
+                    .unwrap();
+            }
+            ConsoleOutput::Stderr => {
+                self.emit_printf_to("%c", &[character.into()], "print.char.stderr", output);
+            }
+        }
+    }
+
+    fn declare_print_i128(&self, output: ConsoleOutput) -> FunctionValue<'ctx> {
+        let name = match output {
+            ConsoleOutput::Stdout => "__rsts_print_i128",
+            ConsoleOutput::Stderr => "__rsts_print_i128_stderr",
+        };
+        if let Some(function) = self.module.get_function(name) {
             return function;
         }
         let i128_type = self.context.i128_type();
         let function = self.module.add_function(
-            "__rsts_print_i128",
+            name,
             self.context.void_type().fn_type(&[i128_type.into()], false),
             None,
         );
@@ -1132,14 +1194,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
 
         self.builder.position_at_end(negative);
-        let putchar = self.declare_putchar();
-        self.builder
-            .build_call(
-                putchar,
-                &[self.context.i32_type().const_int('-' as u64, false).into()],
-                "",
-            )
-            .unwrap();
+        self.emit_putchar_to(self.context.i32_type().const_int('-' as u64, false), output);
         let abs = self
             .builder
             .build_int_sub(i128_type.const_zero(), value, "abs_i128")
@@ -1149,7 +1204,11 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(print);
         let magnitude = self.builder.build_phi(i128_type, "magnitude").unwrap();
         magnitude.add_incoming(&[(&value, entry), (&abs, negative)]);
-        self.emit_print_u128_body(function, magnitude.as_basic_value().into_int_value());
+        self.emit_print_u128_body(
+            function,
+            magnitude.as_basic_value().into_int_value(),
+            output,
+        );
 
         if let Some(block) = outer {
             self.builder.position_at_end(block);
@@ -1157,13 +1216,17 @@ impl<'ctx> Codegen<'ctx> {
         function
     }
 
-    fn declare_print_u128(&self) -> FunctionValue<'ctx> {
-        if let Some(function) = self.module.get_function("__rsts_print_u128") {
+    fn declare_print_u128(&self, output: ConsoleOutput) -> FunctionValue<'ctx> {
+        let name = match output {
+            ConsoleOutput::Stdout => "__rsts_print_u128",
+            ConsoleOutput::Stderr => "__rsts_print_u128_stderr",
+        };
+        if let Some(function) = self.module.get_function(name) {
             return function;
         }
         let i128_type = self.context.i128_type();
         let function = self.module.add_function(
-            "__rsts_print_u128",
+            name,
             self.context.void_type().fn_type(&[i128_type.into()], false),
             None,
         );
@@ -1171,21 +1234,25 @@ impl<'ctx> Codegen<'ctx> {
         let outer = self.builder.get_insert_block();
         self.builder.position_at_end(entry);
         let value = function.get_first_param().unwrap().into_int_value();
-        self.emit_print_u128_body(function, value);
+        self.emit_print_u128_body(function, value, output);
         if let Some(block) = outer {
             self.builder.position_at_end(block);
         }
         function
     }
 
-    fn declare_print_f128(&self) -> FunctionValue<'ctx> {
-        if let Some(function) = self.module.get_function("__rsts_print_f128") {
+    fn declare_print_f128(&self, output: ConsoleOutput) -> FunctionValue<'ctx> {
+        let name = match output {
+            ConsoleOutput::Stdout => "__rsts_print_f128",
+            ConsoleOutput::Stderr => "__rsts_print_f128_stderr",
+        };
+        if let Some(function) = self.module.get_function(name) {
             return function;
         }
         let f128_type = self.context.f128_type();
         let i32_type = self.context.i32_type();
         let function = self.module.add_function(
-            "__rsts_print_f128",
+            name,
             self.context.void_type().fn_type(&[f128_type.into()], false),
             None,
         );
@@ -1226,7 +1293,12 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_global_string_ptr("NaN", "f128_nan")
             .unwrap();
-        self.emit_printf("%s", &[nan.as_pointer_value().into()], "f128_nan_fmt");
+        self.emit_printf_to(
+            "%s",
+            &[nan.as_pointer_value().into()],
+            "f128_nan_fmt",
+            output,
+        );
         self.builder.build_return(None).unwrap();
 
         self.builder.position_at_end(negative_block);
@@ -1244,7 +1316,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
 
         self.builder.position_at_end(abs_block);
-        let putchar = self.declare_putchar();
         let negative_value = self
             .builder
             .build_float_sub(f128_type.const_float(-0.0), value, "f128_abs")
@@ -1261,9 +1332,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
 
         self.builder.position_at_end(minus_block);
-        self.builder
-            .build_call(putchar, &[i32_type.const_int('-' as u64, false).into()], "")
-            .unwrap();
+        self.emit_putchar_to(i32_type.const_int('-' as u64, false), output);
         self.builder
             .build_unconditional_branch(after_minus)
             .unwrap();
@@ -1288,7 +1357,12 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_global_string_ptr("inf", "f128_inf")
             .unwrap();
-        self.emit_printf("%s", &[inf.as_pointer_value().into()], "f128_inf_fmt");
+        self.emit_printf_to(
+            "%s",
+            &[inf.as_pointer_value().into()],
+            "f128_inf_fmt",
+            output,
+        );
         self.builder.build_return(None).unwrap();
 
         self.builder.position_at_end(zero_block);
@@ -1310,20 +1384,12 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(is_zero, done, nonzero)
             .unwrap();
         self.builder.position_at_end(done);
-        self.builder
-            .build_call(
-                self.declare_printf(),
-                &[
-                    self.builder
-                        .build_global_string_ptr("%s", "f128_zero_fmt")
-                        .unwrap()
-                        .as_pointer_value()
-                        .into(),
-                    zero_text.as_pointer_value().into(),
-                ],
-                "",
-            )
-            .unwrap();
+        self.emit_printf_to(
+            "%s",
+            &[zero_text.as_pointer_value().into()],
+            "f128_zero_fmt",
+            output,
+        );
         self.builder.build_return(None).unwrap();
 
         self.builder.position_at_end(nonzero);
@@ -1476,9 +1542,7 @@ impl<'ctx> Codegen<'ctx> {
                     "f128_fixed_digit_ascii",
                 )
                 .unwrap();
-            self.builder
-                .build_call(putchar, &[ascii.into()], "")
-                .unwrap();
+            self.emit_putchar_to(ascii, output);
             let is_decimal_position = self
                 .builder
                 .build_int_compare(
@@ -1499,9 +1563,7 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
 
             self.builder.position_at_end(decimal_block);
-            self.builder
-                .build_call(putchar, &[i32_type.const_int('.' as u64, false).into()], "")
-                .unwrap();
+            self.emit_putchar_to(i32_type.const_int('.' as u64, false), output);
             self.builder
                 .build_unconditional_branch(after_decimal)
                 .unwrap();
@@ -1546,13 +1608,9 @@ impl<'ctx> Codegen<'ctx> {
                     "f128_digit_ascii",
                 )
                 .unwrap();
-            self.builder
-                .build_call(putchar, &[ascii.into()], "")
-                .unwrap();
+            self.emit_putchar_to(ascii, output);
             if digit_index == 0 {
-                self.builder
-                    .build_call(putchar, &[i32_type.const_int('.' as u64, false).into()], "")
-                    .unwrap();
+                self.emit_putchar_to(i32_type.const_int('.' as u64, false), output);
             }
             let digit_float = self
                 .builder
@@ -1568,21 +1626,13 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             self.builder.build_store(current, next).unwrap();
         }
-        self.builder
-            .build_call(putchar, &[i32_type.const_int('e' as u64, false).into()], "")
-            .unwrap();
-        let printf = self.declare_printf();
-        let fmt = self
-            .builder
-            .build_global_string_ptr("%+d", "f128_exponent_format")
-            .unwrap();
-        self.builder
-            .build_call(
-                printf,
-                &[fmt.as_pointer_value().into(), exponent_value.into()],
-                "",
-            )
-            .unwrap();
+        self.emit_putchar_to(i32_type.const_int('e' as u64, false), output);
+        self.emit_printf_to(
+            "%+d",
+            &[exponent_value.into()],
+            "f128_exponent_format",
+            output,
+        );
         self.builder.build_return(None).unwrap();
 
         if let Some(block) = outer {
@@ -1591,11 +1641,15 @@ impl<'ctx> Codegen<'ctx> {
         function
     }
 
-    fn emit_print_u128_body(&self, function: FunctionValue<'ctx>, value: IntValue<'ctx>) {
+    fn emit_print_u128_body(
+        &self,
+        function: FunctionValue<'ctx>,
+        value: IntValue<'ctx>,
+        output: ConsoleOutput,
+    ) {
         let i8_type = self.context.i8_type();
         let i32_type = self.context.i32_type();
         let i128_type = self.context.i128_type();
-        let putchar = self.declare_putchar();
         let zero = i128_type.const_zero();
         let ten = i128_type.const_int(10, false);
         let buffer_type = i8_type.array_type(39);
@@ -1628,9 +1682,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
 
         self.builder.position_at_end(zero_block);
-        self.builder
-            .build_call(putchar, &[i32_type.const_int('0' as u64, false).into()], "")
-            .unwrap();
+        self.emit_putchar_to(i32_type.const_int('0' as u64, false), output);
         self.builder.build_return(None).unwrap();
 
         self.builder.position_at_end(loop_block);
@@ -1756,9 +1808,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_int_z_extend(character, i32_type, "u128_output_char_i32")
             .unwrap();
-        self.builder
-            .build_call(putchar, &[character.into()], "")
-            .unwrap();
+        self.emit_putchar_to(character, output);
         let next = self
             .builder
             .build_int_add(cursor, i32_type.const_int(1, false), "u128_output_next")

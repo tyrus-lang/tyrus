@@ -84,6 +84,31 @@ fn console_log_prints_multiple_arguments_on_one_line() {
 }
 
 #[test]
+fn console_error_and_warn_write_to_stderr() {
+    let source = r#"
+        const main = (): void => {
+            console.log("out");
+            console.error("err", 1);
+            console.warn("warn", true);
+        };
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-console-stderr-{}", std::process::id()));
+    compile(&program, "console_stderr", output.to_str().unwrap(), false).unwrap();
+
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("declare i32 @printf(ptr, ...)"));
+    assert!(ir.contains("declare i32 @dprintf(i32, ptr, ...)"));
+    assert!(
+        ir.contains("call i32 (i32, ptr, ...) @dprintf(i32 2"),
+        "expected console.error/console.warn output to target stderr"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_full_numeric_type_set_constants_and_conversions() {
     let source = r#"
         const main = (): void => {
