@@ -151,28 +151,26 @@ usado pelo checker e pelo codegen para manter a resolução idêntica.
 NOTAS PARA O README (acumular por fase; escrever a seção final na Fase 5)
 ================================================================================
 
-Formato de cada entrada no README: **o que é / pra que serve / como usar /
-exemplo**. Exemplos no hello-rsts ficam em `src/utility-types/` (aditivos por
-fase); no README, listagem compacta com um exemplo por item.
+Cada entrada no README diz apenas: **o que é / pra que serve / como usar**, com
+um exemplo curto. Sem detalhes de implementação, sem códigos de diagnóstico e sem
+apontar o arquivo de exemplo executável. Os tipos que o usuário **define** (ex.:
+um genérico `Container<T>`) são só ilustração de "como declarar", não tipos
+embutidos; deixar isso claro para não parecer que `Container`/`Pair` são
+fornecidos pela linguagem.
 
 ## Já documentar (Fase 1 — implementado)
 
-- **Interfaces e type aliases genéricos** (`interface Box<T> { value: T }`,
-  `type Pair<A, B> = [A, B]`) — parametrizam tipos por outros tipos; aplicados com
-  `Box<i32>`, `Pair<i32, string>`. Genéricos aninhados funcionam (`Record<string,
-  Array<i32>>`). Resolvidos em compile-time, sem custo de runtime.
+- **Interfaces e type aliases genéricos** — o usuário declara os seus
+  (`interface Container<T> { value: T }`, `type Pair<A, B> = [A, B]`) e aplica com
+  argumentos de tipo (`Container<i32>`, `Pair<i32, string>`). Genéricos aninhados
+  funcionam.
 - **`keyof T`** — a união dos nomes das chaves de um objeto/interface como tipos
-  literais string (`keyof User` = `"name" | "age"`). Útil para restringir chaves.
+  literais string (`keyof User` = `"name" | "age"`). Serve para restringir a
+  chaves válidas.
 - **`extends` (herança de interface)** — `interface Admin extends User, Timestamps
-  { role: string }` mescla os campos dos supertipos; conflito de tipo entre campos
-  herdados é erro (`interface-field-conflict`).
-- **Uniões de tipos literais** — `type Level = "low" | "medium" | "high"`; um
-  literal que casa uma variante é atribuível à união. Habilita usar `keyof` em
-  valores.
-- Diagnósticos: `generic-arity`, `generic-unknown-type`, `generic-missing-arguments`,
-  `keyof-non-object`, `interface-field-conflict`, `interface-extends-non-interface`.
-- Exemplo executável: `../hello-rsts/src/utility-types/examples.rsts`
-  (`runUtilityTypeExamples`), importado por `src/main.rsts`.
+  { role: string }` reúne os campos dos supertipos.
+- **Uniões de tipos literais** — `type Level = "low" | "medium" | "high"`;
+  restringe um valor a um conjunto fixo de literais.
 
 ## Documentar nas próximas fases (preencher conforme implementar)
 
@@ -180,8 +178,7 @@ fase); no README, listagem compacta com um exemplo por item.
   `Record<K, T>` de chave literal — cada um com o que faz + exemplo.
 - Fase 3: condicionais `T extends U ? X : Y`, `infer`, e os utilitários definidos
   em prelúdio (`ReturnType`, `Parameters`, `Exclude`, `Extract`).
-- Fase 4: `Record<string, T>` dinâmico (tipo Map de runtime) — criação, `m["k"]`
-  (retorna `T?`), `m["k"] = v`, `size`/`has`/`delete`/`keys`, iteração.
-- Observações transversais: `>>`/`>>>` split em genéricos aninhados; função-tipo
-  com parâmetro nomeado (`(x: i32) => i32`); chamada direta de campo-função
-  (`obj.metodo(args)`).
+- Fase 4: `Record<string, T>` dinâmico (Map) — criação, `m["k"]` (retorna `T?`),
+  `m["k"] = v`, `size`/`has`/`delete`/`keys`, iteração.
+- Recursos de sintaxe a mencionar: função-tipo com parâmetro nomeado
+  (`(x: i32) => i32`) e chamada direta de campo-função (`obj.metodo(args)`).

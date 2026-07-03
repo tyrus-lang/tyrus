@@ -1228,19 +1228,19 @@ type Key = string | number;
 
 See [Union types](#union-types) for how unions are checked and narrowed.
 
-### Utility types (compile-time)
+### Type utilities (compile-time)
 
-rsts has a structural type system resolved entirely by the compiler — no runtime code is emitted. The following building blocks are available:
+The type system is structural and resolved entirely by the compiler. These are the type-level tools you can use:
 
-| Type | What it does | How to use |
-|------|--------------|------------|
-| `interface Name<T> { … }` / `type Name<A, B> = …` | Generic interfaces and aliases parameterized by other types. | Apply with type arguments: `Box<i32>`, `Pair<i32, string>`. Nested applications work (`Record<string, Array<i32>>`). |
-| `interface B extends A, C { … }` | Interface inheritance — `B` gains every field of its supertypes. | Conflicting inherited field types are a compile error. |
-| `keyof T` | The union of an object type's property names as string literal types. | `keyof User` is `"name" \| "age"`. |
-| `"a" \| "b"` (literal unions) | A value restricted to specific literal values. | A literal matching a variant is assignable: `const c: "a" \| "b" = "a"`. |
+| Feature | What it is for | How to use |
+|---------|----------------|------------|
+| Generic interfaces and aliases | Define a type parameterized by other types, so one definition serves many concrete types. | Declare `interface Container<T> { value: T; }` or `type Pair<A, B> = [A, B];`, then apply with type arguments: `Container<i32>`, `Pair<i32, string>`. |
+| `interface B extends A, C` | Reuse fields — `B` includes every field of the interfaces it extends. | `interface Admin extends User, Timestamps { role: string; }`. |
+| `keyof T` | Get the property names of an object type as a union of string literals. | `keyof User` is `"name" \| "age"`. |
+| Literal unions (`"a" \| "b"`) | Restrict a value to a fixed set of literals. | `const c: "a" \| "b" = "a";`. |
 
 ```typescript
-interface Box<T> {
+interface Container<T> {
     value: T;
 }
 type Pair<A, B> = [A, B];
@@ -1256,11 +1256,11 @@ interface Admin extends User, Timestamps {
     role: string;
 }
 
-const boxed: Box<i32> = { value: 7 };            // generic application
+const boxed: Container<i32> = { value: 7 };
 const pair: Pair<i32, string> = [1, "one"];
 const admin: Admin = { name: "Ada", age: 36, createdAt: 100, role: "root" };
 
-type UserKey = keyof User;                        // "name" | "age"
+type UserKey = keyof User; // "name" | "age"
 const key: UserKey = "name";
 ```
 
