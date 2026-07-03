@@ -2719,6 +2719,12 @@ impl TypeChecker {
         args: &[Expr],
         optional: bool,
     ) -> ValueType {
+        if !optional
+            && matches!(object, Expr::Ident(name) if name == "Array")
+            && !self.has_symbol("Array")
+        {
+            return self.check_array_static_method(method, args);
+        }
         if matches!(object, Expr::Ident(name) if name == "console") {
             // The analyzer records an expression node for the receiver of every
             // method call (here `console`). It is not type-checked, so emit a
@@ -3244,6 +3250,34 @@ impl TypeChecker {
             },
             _ => None,
         }
+    }
+
+    fn check_array_static_method(&mut self, method: &str, args: &[Expr]) -> ValueType {
+        if method != "isArray" {
+            self.error(
+                "E0599",
+                format!("unknown Array method `{method}`"),
+                Some(method),
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        }
+        if args.len() != 1 {
+            self.error(
+                "E0061",
+                format!(
+                    "method `Array.isArray` expects 1 argument, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        for arg in args {
+            self.check_expr(arg);
+        }
+        ValueType::Known(Type::Bool)
     }
 
     fn numeric_result(

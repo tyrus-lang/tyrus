@@ -273,18 +273,36 @@ pub(super) fn member_completion_items(
                 .collect(),
         );
     }
+    let declared_type = declared_receiver_type(source, offset, &receiver);
+    if receiver == "Array"
+        && !analysis.symbols.iter().any(|symbol| symbol.name == "Array")
+        && declared_type.is_none()
+    {
+        return Some(array_static_completion_items());
+    }
     let receiver_type = analysis
         .symbols
         .iter()
         .find(|symbol| symbol.name == receiver)
         .and_then(|symbol| symbol.semantic_type.clone())
-        .or_else(|| declared_receiver_type(source, offset, &receiver));
+        .or(declared_type);
     Some(
         receiver_type
             .as_ref()
             .and_then(member_completion_items_for_type)
             .unwrap_or_default(),
     )
+}
+
+pub(super) fn array_static_completion_items() -> Vec<CompletionItem> {
+    vec![CompletionItem {
+        label: "isArray".to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some("(value) => boolean".to_string()),
+        insert_text: Some("isArray(${1:value})".to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        ..CompletionItem::default()
+    }]
 }
 
 fn member_completion_items_for_type(ty: &Type) -> Option<Vec<CompletionItem>> {

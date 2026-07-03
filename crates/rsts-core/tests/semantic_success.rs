@@ -330,6 +330,8 @@ fn accepts_typescript_style_array_methods() {
     assert_well_typed(
         r#"
             let values: i32[] = [1, 2, 3];
+            const isArray: boolean = Array.isArray(values);
+            const isNotArray: boolean = Array.isArray("values");
             const pushed: i64 = values.push(4, 5);
             const unshifted: i64 = values.unshift(0);
             const includes: boolean = values.includes(3);

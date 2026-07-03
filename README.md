@@ -1835,7 +1835,7 @@ console.log(words.join(" "));
 
 Both `T[]` and `Array<T>` are accepted. Elements are checked against the declared type, empty literals require contextual typing, and every indexed read or write performs a runtime bounds check. Element writes require a `let` array.
 
-The native backend implements `push`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `map`, `filter`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sort`, `toSorted`, `flat`, and `flatMap`. Mutating methods require a `let` receiver.
+The native backend implements the static `Array.isArray(value)` builtin and the instance methods `push`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `map`, `filter`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sort`, `toSorted`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because rsts values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
 
 Functional methods contextually infer callback parameter and return types. A callback may consume any prefix of the `(value, index, array)` parameter list:
 

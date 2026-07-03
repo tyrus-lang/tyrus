@@ -223,6 +223,8 @@ fn rejects_semantically_invalid_programs() {
         ("const values: i32[] = [1]; values[0] = 2;", "E0384"),
         ("const values: i32[] = [1]; values.push(2);", "E0384"),
         ("let values: i32[] = [1]; const found: boolean = values.includes('1');", "E0308"),
+        ("const value: boolean = Array.isArray();", "E0061"),
+        ("const value: boolean = Array.notArray(\"text\");", "E0599"),
         ("const values: string[] = ['one']; const value: string = values[1.5];", "E0277"),
         ("const value: i32 = 1; const item: i32 = value[0];", "E0608"),
         // Constant index proven out of bounds on a known-length array.

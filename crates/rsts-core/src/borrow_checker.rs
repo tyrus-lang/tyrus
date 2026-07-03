@@ -1081,7 +1081,11 @@ impl BorrowChecker {
             } => {
                 // Built-in namespaces are resolved by codegen and are not
                 // variables in the user's lexical scope.
-                if !matches!(object.as_ref(), Expr::Ident(name) if name == "console") {
+                let builtin_namespace = matches!(object.as_ref(), Expr::Ident(name) if name == "console")
+                    || (method == "isArray"
+                        && matches!(object.as_ref(), Expr::Ident(name) if name == "Array")
+                        && self.lookup("Array").is_none());
+                if !builtin_namespace {
                     self.check_expr_read(object);
                 }
                 // For synchronous array methods the callback argument is non-escaping:

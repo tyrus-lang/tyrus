@@ -784,6 +784,8 @@ fn emits_native_typescript_array_methods() {
     let source = r#"
         const main = (): void => {
             let values: i32[] = [1, 2, 3];
+            console.log(Array.isArray(values));
+            console.log(Array.isArray("values"));
             values.push(4);
             values.unshift(0);
             console.log(values.includes(2));
@@ -813,6 +815,14 @@ fn emits_native_typescript_array_methods() {
     .unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("ptr @bool.true)"),
+        "missing static true result for Array.isArray(array)"
+    );
+    assert!(
+        ir.contains("ptr @bool.false."),
+        "missing static false result for Array.isArray(non-array)"
+    );
     for symbol in [
         "rsts_array_push",
         "rsts_array_unshift",

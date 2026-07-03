@@ -321,6 +321,42 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap())
     }
 
+    fn emit_array_static_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        if !matches!(object, Expr::Ident(name) if name == "Array")
+            || self.load_var("Array").is_some()
+        {
+            return None;
+        }
+        if method != "isArray" {
+            return Some(Err(format!("error: unknown Array method `{method}`")));
+        }
+        let Some(arg) = args.first() else {
+            return Some(Err(
+                "error: method `Array.isArray` expects 1 argument, but 0 were provided".to_string(),
+            ));
+        };
+        if args.len() != 1 {
+            return Some(Err(format!(
+                "error: method `Array.isArray` expects 1 argument, but {} were provided",
+                args.len()
+            )));
+        }
+        let is_array = self
+            .expr_type_hint(arg)
+            .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::Array(_)));
+        Some(self.emit_expr(arg).map(|_| {
+            self.context
+                .bool_type()
+                .const_int(is_array as u64, false)
+                .into()
+        }))
+    }
+
     pub(super) fn emit_expr(&mut self, expr: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
         // `styleText(...)` in any of its syntaxes lowers to `rsts_style(open,
         // text, close)` with the ANSI sequences resolved at compile time.
@@ -864,7 +900,12 @@ impl<'ctx> Codegen<'ctx> {
                 object,
                 method,
                 args,
-            } => self.emit_method_call(object, method, args),
+            } => {
+                if let Some(result) = self.emit_array_static_method(object, method, args) {
+                    return result;
+                }
+                self.emit_method_call(object, method, args)
+            }
             Expr::OptionalMethodCall {
                 object,
                 method,
@@ -2501,6 +2542,19 @@ impl<'ctx> Codegen<'ctx> {
             Some(rsts_core::figlet::FigletForm::Rendered { .. })
         ) {
             return Some(Type::Str);
+        }
+        if matches!(
+            expr,
+            Expr::MethodCall {
+                object,
+                method,
+                args,
+            } if matches!(object.as_ref(), Expr::Ident(name) if name == "Array")
+                && self.load_var("Array").is_none()
+                && method == "isArray"
+                && args.len() == 1
+        ) {
+            return Some(Type::Bool);
         }
         match expr {
             Expr::ObjectLit(_) => None,

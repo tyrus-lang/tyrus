@@ -97,7 +97,8 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 - [x] API nativa de `string`: `length`, `charAt`, `charCodeAt`, `indexOf`, `lastIndexOf`, `includes`, `startsWith`, `endsWith`, `slice`, `substring`, `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `split`, `concat`, `replace`, `repeat`, `padStart` e `padEnd`
 - [ ] Interpolação e conversão explícita para string de todos os tipos primitivos
-- [ ] `Array.isArray` e métodos essenciais ainda ausentes, com matriz de compatibilidade documentada
+- [x] `Array.isArray`
+- [ ] Métodos essenciais de arrays ainda ausentes, com matriz de compatibilidade documentada
 - [x] Objetos com propriedades opcionais, readonly, atualização imutável e verificação de excesso de propriedades
 - [x] Definir os equivalentes seguros de `unknown`, `never` e `undefined`, sem introduzir `any` implicitamente
 - [x] Conjunto completo de tipos numéricos: `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, `f128`, com suporte a constantes mín/máx, wrapping semântico e conversões explícitas entre todos os pares

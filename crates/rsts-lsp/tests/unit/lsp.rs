@@ -742,6 +742,25 @@ fn completes_array_methods() {
 }
 
 #[test]
+fn completes_array_static_methods() {
+    let source = "const result = Array.";
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+    let is_array = items.iter().find(|item| item.label == "isArray").unwrap();
+    assert_eq!(is_array.kind, Some(CompletionItemKind::METHOD));
+    assert_eq!(is_array.detail.as_deref(), Some("(value) => boolean"));
+    assert_eq!(is_array.insert_text.as_deref(), Some("isArray(${1:value})"));
+}
+
+#[test]
+fn array_static_completion_respects_local_shadowing() {
+    let source = "const Array: string = \"local\"; Array.";
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+    assert!(!items.iter().any(|item| item.label == "isArray"));
+}
+
+#[test]
 fn completes_string_members() {
     let items = string_completion_items();
     let length = items.iter().find(|item| item.label == "length").unwrap();
