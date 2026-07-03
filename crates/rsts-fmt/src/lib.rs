@@ -80,13 +80,7 @@ pub fn format_source(source: &str, config: &Config) -> String {
     let line_map = build_line_map(source, &formatted);
 
     if !comments.is_empty() {
-        reinsert_comments(
-            &formatted,
-            &src_lines,
-            &anchored,
-            &line_map,
-            matches!(config.blank_lines, config::BlankLines::Collapse),
-        )
+        reinsert_comments(&formatted, &src_lines, &anchored, &line_map, true)
     } else {
         preserve_blank_lines_only(&formatted, &src_lines, &line_map)
     }
@@ -108,6 +102,13 @@ fn remove_unused_imports(program: &mut Program) {
 }
 
 fn sort_imports(program: &mut Program) {
+    for import in &mut program.imports {
+        import.specifiers.sort_by(|a, b| {
+            a.imported
+                .cmp(&b.imported)
+                .then_with(|| a.local.cmp(&b.local))
+        });
+    }
     program.imports.sort_by(|a, b| {
         let a_is_lang = a.source.starts_with("rsts:");
         let b_is_lang = b.source.starts_with("rsts:");

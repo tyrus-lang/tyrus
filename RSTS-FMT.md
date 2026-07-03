@@ -47,8 +47,7 @@ Controls blank lines between top-level items (imports, declarations, statements)
 - `"collapse"` — add blank lines between imports and items sections and
   around control flow blocks (if, while, for) inside function bodies.
   Original blank lines between other statements are preserved.
-- `"off"` — blank line handling is disabled. The formatter still runs all
-  formatting rules, but does not add or preserve blank lines.
+- `"off"` — the formatter does not add blank lines. Existing single blank lines are preserved, while repeated blank lines are collapsed.
 
 ---
 

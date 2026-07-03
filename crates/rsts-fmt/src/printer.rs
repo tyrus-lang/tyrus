@@ -2326,7 +2326,7 @@ const value: used = Local();
         );
         assert_eq!(
             result,
-            "import { used, Renamed as Local } from \"mod\";\n\nconst value: used = Local();\n"
+            "import { Renamed as Local, used } from \"mod\";\n\nconst value: used = Local();\n"
         );
     }
 
@@ -2408,6 +2408,57 @@ const printUser = (user: User): void => {
             result,
             "import { readFileSync } from \"rsts:fs\";\n\nimport { add } from \"./math\";\n\nconst result: i32 = add(1, 2);\nconsole.log(readFileSync(\"test\"));\n"
         );
+    }
+
+    #[test]
+    fn sorts_named_import_specifiers_alphabetically() {
+        let source = "import { range, double, clamp, increment } from \"./pipe/examples\";\nconst result = 5 |> double |> increment |> double;\nconst ranged = 100 |> range(50);\nconst clamped = 80 |> clamp(30, 100);\n";
+        let result = crate::format_source(source, &Config::default());
+        assert_eq!(
+            result,
+            "import { clamp, double, increment, range } from \"./pipe/examples\";\n\nconst result = 5 |> double |> increment |> double;\nconst ranged = 100 |> range(50);\nconst clamped = 80 |> clamp(30, 100);\n"
+        );
+    }
+
+    #[test]
+    fn preserves_single_blank_lines_inside_blocks_with_inline_comments() {
+        let mut config = Config::default();
+        config.blank_lines = crate::config::BlankLines::Off;
+        let source = r#"import { clamp, double, increment, range } from "./pipe/examples";
+
+const main = (): void => {
+    const result = 5 |> double |> increment |> double;
+    console.log(result); // 22
+
+    const ranged = 100 |> range(50);
+    console.log(ranged); // 50
+
+    const clamped = 80 |> clamp(30, 100);
+    console.log(clamped); // 80
+
+    42 |> double |> console.log; // 84
+};
+"#;
+        let result = crate::format_source(source, &config);
+        assert_eq!(
+            result,
+            r#"import { clamp, double, increment, range } from "./pipe/examples";
+
+const main = (): void => {
+    const result = 5 |> double |> increment |> double;
+    console.log(result);  // 22
+
+    const ranged = 100 |> range(50);
+    console.log(ranged);  // 50
+
+    const clamped = 80 |> clamp(30, 100);
+    console.log(clamped);  // 80
+
+    42 |> double |> console.log;  // 84
+};
+"#
+        );
+        assert!(!result.contains("\n\n\n"));
     }
 
     #[test]
