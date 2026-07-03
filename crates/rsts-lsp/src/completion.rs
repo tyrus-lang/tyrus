@@ -95,6 +95,75 @@ pub(super) fn style_text_completion_items(
     )
 }
 
+/// Completion items for `figlet` font names, offered only in the optional font
+/// argument (`figlet(text, "…")`). Returns `None` outside that context.
+pub(super) fn figlet_font_completion_items(
+    source: &str,
+    offset: usize,
+) -> Option<Vec<CompletionItem>> {
+    let needs_quotes = figlet_font_context(source, offset)?;
+    Some(
+        rsts_core::figlet::FONT_NAMES
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let insert = if needs_quotes {
+                    format!("\"{name}\"")
+                } else {
+                    name.to_string()
+                };
+                CompletionItem {
+                    label: name.to_string(),
+                    kind: Some(CompletionItemKind::ENUM_MEMBER),
+                    detail: Some("figlet font".to_string()),
+                    insert_text: Some(insert),
+                    sort_text: Some(format!("0_figlet_font_{index:03}")),
+                    ..CompletionItem::default()
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Whether the cursor is in the second argument of `figlet(...)`, and whether
+/// the inserted font needs surrounding quotes.
+fn figlet_font_context(source: &str, offset: usize) -> Option<bool> {
+    let prefix = source.get(..offset)?;
+    let (_, rest) = prefix.rsplit_once("figlet(")?;
+    let comma = top_level_comma(rest)?;
+    let after_comma = &rest[comma + 1..];
+    if after_comma.contains(')') {
+        return None;
+    }
+    let odd_quotes = after_comma.matches(['"', '\'']).count() % 2 == 1;
+    Some(!odd_quotes)
+}
+
+fn top_level_comma(text: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut depth = 0_i32;
+    for (index, character) in text.char_indices() {
+        match quote {
+            Some(open) => {
+                if escaped {
+                    escaped = false;
+                } else if character == '\\' {
+                    escaped = true;
+                } else if character == open {
+                    quote = None;
+                }
+            }
+            None if character == '"' || character == '\'' => quote = Some(character),
+            None if matches!(character, '(' | '[' | '{') => depth += 1,
+            None if matches!(character, ')' | ']' | '}') => depth -= 1,
+            None if character == ',' && depth == 0 => return Some(index),
+            None => {}
+        }
+    }
+    None
+}
+
 /// Whether the cursor is in a `styleText` style position, and whether the
 /// inserted name needs surrounding quotes (`Some(true)`) or is a bare
 /// identifier (`Some(false)`). `None` means it is not a style position.

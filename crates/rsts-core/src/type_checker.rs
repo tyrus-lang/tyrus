@@ -1756,6 +1756,10 @@ impl TypeChecker {
         if let Some(styled) = self.check_style_text(expr) {
             return styled;
         }
+        // `figlet(text, "font"?)` is likewise recognized by shape.
+        if let Some(rendered) = self.check_figlet(expr) {
+            return rendered;
+        }
         match expr {
             Expr::StrLit(_) | Expr::TemplateLit(_) => {
                 if let Expr::TemplateLit(parts) = expr {
@@ -3685,6 +3689,85 @@ impl TypeChecker {
                     "styletext-non-literal-style",
                     "`styleText` styles must be string literals".to_string(),
                     Some("styleText"),
+                );
+                Some(ValueType::Error)
+            }
+        }
+    }
+
+    /// Whether `name` resolves to the imported (non-shadowed) `figlet`.
+    fn is_figlet_ident(&self, name: &str) -> bool {
+        name == "figlet"
+            && matches!(
+                self.lookup(name).map(|symbol| &symbol.ty),
+                Some(ValueType::Known(Type::Named(marker)))
+                    if marker == crate::figlet::FIGLET_MARKER
+            )
+    }
+
+    /// Type-checks a `figlet(text, "font"?)` call, producing `string`. Returns
+    /// `None` when `expr` is not a `figlet` expression.
+    fn check_figlet(&mut self, expr: &Expr) -> Option<ValueType> {
+        let form = {
+            let is_figlet = |name: &str| self.is_figlet_ident(name);
+            crate::figlet::as_figlet(expr, &is_figlet)
+        };
+        let Some(form) = form else {
+            let incomplete = {
+                let is_figlet = |name: &str| self.is_figlet_ident(name);
+                crate::figlet::is_incomplete_figlet(expr, &is_figlet)
+            };
+            if incomplete {
+                self.mark_used("figlet");
+                self.error(
+                    "figlet-incomplete",
+                    "`figlet` must be called with the text to render".to_string(),
+                    Some("figlet"),
+                );
+                return Some(ValueType::Error);
+            }
+            return None;
+        };
+        self.mark_used("figlet");
+        match form {
+            crate::figlet::FigletForm::Rendered { text, font } => {
+                if let Some(font) = font {
+                    if !crate::figlet::is_known_font(font) {
+                        self.error(
+                            "figlet-unknown-font",
+                            format!("unknown figlet font `{font}`"),
+                            Some(font),
+                        );
+                    }
+                }
+                let text_ty = self.check_expr(text);
+                if !matches!(transparent_value_type(&text_ty), Some(Type::Str))
+                    && !matches!(text_ty, ValueType::Error | ValueType::Unknown)
+                {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "`figlet` text must be a `string`, found `{}`",
+                            text_ty.display()
+                        ),
+                        expression_subject(text),
+                    );
+                }
+                Some(ValueType::Known(Type::Str))
+            }
+            crate::figlet::FigletForm::Arity => {
+                self.error(
+                    "figlet-arity",
+                    "`figlet` takes the text and an optional font".to_string(),
+                    Some("figlet"),
+                );
+                Some(ValueType::Error)
+            }
+            crate::figlet::FigletForm::NonLiteralFont(font) => {
+                self.error(
+                    "figlet-non-literal-font",
+                    "`figlet` font must be a string literal".to_string(),
+                    expression_subject(font),
                 );
                 Some(ValueType::Error)
             }

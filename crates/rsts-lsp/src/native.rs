@@ -33,6 +33,9 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         ("rsts:utils", "styleText") => Some(Type::Named(
             rsts_core::style_text::STYLE_TEXT_MARKER.to_string(),
         )),
+        // `figlet` validates its font literals in the analyzer, so it carries
+        // the same marker type as the compiler import table.
+        ("rsts:utils", "figlet") => Some(Type::Named(rsts_core::figlet::FIGLET_MARKER.to_string())),
         ("rsts:cli", name) => rsts_core::cli::prompt_builtins()
             .iter()
             .find(|builtin| builtin.name == name)
@@ -54,6 +57,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("rsts:utils", "styleText") => {
             Some("styleText(format, text) | styleText.<style>...(text) — ANSI text styling")
         }
+        ("rsts:utils", "figlet") => {
+            Some("(text: string, font?: \"standard\" | \"small\" | \"big\" | \"slant\") => string")
+        }
         ("rsts:cli", "input") => Some("(options: InputOptions) => string"),
         ("rsts:cli", "password") => Some("(options: PasswordOptions) => string"),
         ("rsts:cli", "confirm") => Some("(options: ConfirmOptions) => boolean"),
@@ -72,6 +78,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("rsts:http", "createRouter") => &[][..],
         ("rsts:http", "serve") => &["port", "handler"][..],
         ("rsts:utils", "styleText") => &[][..],
+        ("rsts:utils", "figlet") => &["text", "font"][..],
         (
             "rsts:cli",
             "input" | "password" | "confirm" | "select" | "multiselect" | "number" | "integer",
@@ -96,6 +103,7 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("rsts:http", "createRouter") => Some(format!("const app: HttpRouter = {local}();")),
         ("rsts:http", "serve") => Some(format!("{local}(3000, handler);")),
+        ("rsts:utils", "figlet") => Some(format!("const banner: string = {local}(\"HELLO\", \"slant\");")),
         ("rsts:cli", "input") => Some(format!(
             "const name: string = {local}({{ message: \"Project name?\", pattern: /^[a-z][a-z0-9-]*$/, patternMessage: \"lowercase, start with a letter\" }});"
         )),
@@ -246,6 +254,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("rsts:http", "createRouter"),
         ("rsts:http", "serve"),
         ("rsts:utils", "styleText"),
+        ("rsts:utils", "figlet"),
         ("rsts:cli", "input"),
         ("rsts:cli", "password"),
         ("rsts:cli", "confirm"),

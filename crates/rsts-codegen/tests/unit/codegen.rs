@@ -2155,3 +2155,23 @@ fn style_text_lowers_to_rsts_style_with_compile_time_ansi() {
     assert!(ir.contains("1B") || ir.contains("\\1B") || ir.contains("[1m"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn figlet_lowers_to_runtime_call_with_compile_time_font() {
+    let source = r#"
+        import { figlet } from "rsts:utils";
+        const main = (): void => {
+            console.log(figlet("HELLO"));
+            console.log(figlet("HELLO", "slant"));
+        };
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-figlet-{}", std::process::id()));
+    compile(&program, "figlet", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert_eq!(ir.matches("call ptr @rsts_figlet").count(), 2);
+    assert!(ir.contains("standard"));
+    assert!(ir.contains("slant"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}

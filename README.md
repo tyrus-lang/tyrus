@@ -289,7 +289,7 @@ A static library written in Rust that provides the runtime services the generate
 - **HTTP routing** — `rsts:http` module (`createRouter`, `app.get`, `app.listen`, etc.) with native async request handling
 - **File system** — `rsts:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
 - **Interactive prompts** — `rsts:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
-- **Text styling** — `rsts:utils` module (`styleText`) with compile-time ANSI codes
+- **Text utilities** — `rsts:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
 
@@ -1039,6 +1039,22 @@ All three produce a `string`, so the result composes with `+`, `console.log`, an
 The ANSI codes are computed at compile time; at runtime a small helper applies them only when color is enabled, honoring `NO_COLOR`, `FORCE_COLOR`, and whether stdout is a terminal — so piping to a file or `NO_COLOR=1` produces plain text with no escape codes.
 
 Supported styles mirror Node's `util.inspect.colors`: modifiers (`reset`, `bold`, `dim`, `italic`, `underline`, `doubleunderline`, `blink`, `inverse`, `hidden`, `strikethrough`), foreground colors (`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray`, and the `*Bright` variants), and their `bg*` background counterparts. The pipeline form with a bare string format (`x |> styleText("green")`) is not supported — use an array (`|> styleText(["green"])`) or the chained form (`|> styleText.green`). Nesting resets with `\x1b[0m` (a follow-up may add per-attribute close codes for full nesting parity).
+
+### FIGlet banners (`figlet`)
+
+The native `rsts:utils` module also exports `figlet`, which renders text into FIGlet ASCII-art banners:
+
+```typescript
+import { figlet, styleText } from "rsts:utils";
+
+console.log(figlet("HELLO"));
+console.log(figlet("HELLO", "slant"));
+
+const banner: string = figlet("RSTS", "big") |> styleText.cyan.bold;
+console.log(banner);
+```
+
+`figlet(text, font?)` returns a `string` and is a pure text transform, so it composes with `styleText`, pipelines, concatenation, `console.log`, and string APIs. The text may be dynamic, but the optional font must be a string literal. The supported fonts are `"standard"`, `"small"`, `"big"`, and `"slant"`; omitting the font uses `"standard"`. Unknown fonts are reported as `figlet-unknown-font`, and runtime font variables are reported as `figlet-non-literal-font`.
 
 ### Interactive prompts (`rsts:cli`)
 

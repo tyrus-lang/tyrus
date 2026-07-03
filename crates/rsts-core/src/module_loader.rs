@@ -75,18 +75,31 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
 }
 
 fn utils_builtins() -> HashMap<String, ExportInfo> {
-    HashMap::from([(
-        "styleText".to_string(),
-        ExportInfo {
-            // `styleText` is polymorphic (three syntaxes) and resolved by shape
-            // in the type checker and codegen, so it carries a marker type and
-            // has no ordinary function signature.
-            target: "styleText".to_string(),
-            ty: Type::Named(crate::style_text::STYLE_TEXT_MARKER.to_string()),
-            interface_fields: None,
-            type_alias_ty: None,
-        },
-    )])
+    HashMap::from([
+        (
+            "styleText".to_string(),
+            ExportInfo {
+                // `styleText` is polymorphic (three syntaxes) and resolved by
+                // shape in the type checker and codegen, so it carries a marker
+                // type and has no ordinary function signature.
+                target: "styleText".to_string(),
+                ty: Type::Named(crate::style_text::STYLE_TEXT_MARKER.to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+            },
+        ),
+        (
+            "figlet".to_string(),
+            ExportInfo {
+                // `figlet` validates its literal font at compile time, so it also
+                // carries a marker type recognized by shape.
+                target: "figlet".to_string(),
+                ty: Type::Named(crate::figlet::FIGLET_MARKER.to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+            },
+        ),
+    ])
 }
 
 fn cli_builtins() -> HashMap<String, ExportInfo> {

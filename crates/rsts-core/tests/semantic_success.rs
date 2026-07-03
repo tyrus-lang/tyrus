@@ -1009,6 +1009,23 @@ fn assert_well_typed_with_style_text(body: &str) {
     assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
 }
 
+fn assert_well_typed_with_figlet(body: &str) {
+    let source = format!("import {{ figlet }} from \"rsts:utils\";\n{body}");
+    let tokens = rsts_core::lexer::lex(&source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut imports = std::collections::HashMap::new();
+    imports.insert(
+        "figlet".to_string(),
+        rsts_core::ast::Type::Named("__Figlet".to_string()),
+    );
+    let errors = TypeChecker::new()
+        .check_program_with_imports(&program, &imports)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
 #[test]
 fn accepts_style_text_three_syntaxes() {
     assert_well_typed_with_style_text(
@@ -1023,6 +1040,20 @@ fn accepts_style_text_three_syntaxes() {
             console.log(c);
             console.log(d);
             console.log(e);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_figlet_builtin_fonts() {
+    assert_well_typed_with_figlet(
+        r#"
+            const a: string = figlet("HELLO");
+            const b: string = figlet("HELLO", "standard");
+            const c: string = figlet("HELLO", "small");
+            const d: string = figlet("HELLO", "big");
+            const e: string = figlet("HELLO", "slant");
+            console.log(a + b + c + d + e);
         "#,
     );
 }

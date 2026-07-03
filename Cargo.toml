@@ -28,6 +28,7 @@ repository = "https://github.com/titenq/rsts"
 
 [workspace.dependencies]
 anstyle = "1"
+figlet-rs = "1"
 inquire = "0.7"
 inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm17-0"] }
 logos = "0.14"

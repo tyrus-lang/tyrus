@@ -435,6 +435,23 @@ fn style_text_error_codes(body: &str) -> Vec<&'static str> {
         .collect()
 }
 
+fn figlet_error_codes(body: &str) -> Vec<&'static str> {
+    let source = format!("import {{ figlet }} from \"rsts:utils\";\n{body}");
+    let tokens = rsts_core::lexer::lex(&source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut imports = std::collections::HashMap::new();
+    imports.insert(
+        "figlet".to_string(),
+        rsts_core::ast::Type::Named("__Figlet".to_string()),
+    );
+    TypeChecker::new()
+        .check_program_with_imports(&program, &imports)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .map(|diagnostic| diagnostic.code)
+        .collect()
+}
+
 #[test]
 fn flags_unknown_style() {
     assert_eq!(
@@ -464,5 +481,27 @@ fn flags_incomplete_style_text() {
 fn flags_non_string_style_text_target() {
     let codes =
         style_text_error_codes("const a: string = styleText(\"green\", 42);\nconsole.log(a);");
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}
+
+#[test]
+fn flags_unknown_figlet_font() {
+    assert_eq!(
+        figlet_error_codes("const a: string = figlet(\"hi\", \"banner\");\nconsole.log(a);"),
+        ["figlet-unknown-font"]
+    );
+}
+
+#[test]
+fn flags_non_literal_figlet_font() {
+    let codes = figlet_error_codes(
+        "const font: string = \"slant\";\nconst a: string = figlet(\"hi\", font);\nconsole.log(a);",
+    );
+    assert!(codes.contains(&"figlet-non-literal-font"), "got {codes:?}");
+}
+
+#[test]
+fn flags_non_string_figlet_target() {
+    let codes = figlet_error_codes("const a: string = figlet(42, \"small\");\nconsole.log(a);");
     assert!(codes.contains(&"E0308"), "got {codes:?}");
 }

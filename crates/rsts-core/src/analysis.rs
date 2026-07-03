@@ -449,6 +449,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let mut validator_sites_used: Vec<Range<usize>> = Vec::new();
     let mut process_env_sites_used: Vec<Range<usize>> = Vec::new();
     let mut style_text_sites_used: Vec<Range<usize>> = Vec::new();
+    let mut figlet_sites_used: Vec<Range<usize>> = Vec::new();
     for diagnostic in check_result.diagnostics {
         let mut range = diagnostic
             .subject
@@ -551,6 +552,22 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 diagnostic.subject.as_deref(),
                 &tokens,
                 &mut style_text_sites_used,
+            ) {
+                range = precise;
+            }
+        }
+        if matches!(
+            diagnostic.code,
+            "figlet-unknown-font"
+                | "figlet-arity"
+                | "figlet-non-literal-font"
+                | "figlet-incomplete"
+        ) {
+            if let Some(precise) = locate_figlet(
+                diagnostic.code,
+                diagnostic.subject.as_deref(),
+                &tokens,
+                &mut figlet_sites_used,
             ) {
                 range = precise;
             }
@@ -2220,6 +2237,91 @@ fn locate_style_text(
         }
         used.push(shape.range.clone());
         return Some(shape.range);
+    }
+    None
+}
+
+/// Anchors a `figlet` diagnostic. For `figlet-unknown-font` it points at the
+/// offending font string literal; otherwise it spans the whole `figlet(...)`
+/// call (which naturally skips the import specifier, since only calls are
+/// followed by `(`).
+fn locate_figlet(
+    code: &str,
+    subject: Option<&str>,
+    tokens: &[SpannedToken],
+    used: &mut Vec<Range<usize>>,
+) -> Option<Range<usize>> {
+    let subject = subject?;
+    for (index, token) in tokens.iter().enumerate() {
+        if !matches!(&token.token, Token::Ident(name) if name == "figlet") {
+            continue;
+        }
+        if code == "figlet-incomplete" {
+            let range = token.range.clone();
+            if used.iter().any(|used| *used == range) {
+                continue;
+            }
+            used.push(range.clone());
+            return Some(range);
+        }
+        if !matches!(
+            tokens.get(index + 1).map(|token| &token.token),
+            Some(Token::LParen)
+        ) {
+            continue;
+        }
+        // Walk the argument list once, tracking bracket depth.
+        let mut depth = 0_i32;
+        let mut close = None;
+        let mut font = None;
+        let mut non_literal_font = None;
+        let mut top_level_arg = 0_usize;
+        for token in tokens.iter().skip(index + 1) {
+            match &token.token {
+                Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+                Token::RParen | Token::RBracket | Token::RBrace => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(token.range.end);
+                        break;
+                    }
+                }
+                Token::Comma if depth == 1 => top_level_arg += 1,
+                Token::StringLit(value)
+                    if code == "figlet-unknown-font"
+                        && top_level_arg == 1
+                        && value == subject
+                        && font.is_none() =>
+                {
+                    font = Some(token.range.clone());
+                }
+                Token::Ident(value)
+                    if code == "figlet-non-literal-font"
+                        && top_level_arg == 1
+                        && value == subject
+                        && non_literal_font.is_none() =>
+                {
+                    non_literal_font = Some(token.range.clone());
+                }
+                _ => {}
+            }
+        }
+        let range = match code {
+            "figlet-unknown-font" => match font {
+                Some(range) => range,
+                None => continue,
+            },
+            "figlet-non-literal-font" => match non_literal_font {
+                Some(range) => range,
+                None => token.range.start..close.unwrap_or(token.range.end),
+            },
+            _ => token.range.start..close.unwrap_or(token.range.end),
+        };
+        if used.iter().any(|used| *used == range) {
+            continue;
+        }
+        used.push(range.clone());
+        return Some(range);
     }
     None
 }

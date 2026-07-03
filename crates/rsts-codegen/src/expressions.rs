@@ -278,11 +278,58 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap())
     }
 
+    fn emit_figlet(&mut self, expr: &Expr) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let form = {
+            let is_figlet = |name: &str| name == "figlet" && self.load_var(name).is_none();
+            rsts_core::figlet::as_figlet(expr, &is_figlet)
+        }?;
+        match form {
+            rsts_core::figlet::FigletForm::Rendered { text, font } => {
+                Some(self.emit_figlet_call(text, font))
+            }
+            _ => Some(Err("internal: malformed figlet reached codegen".to_string())),
+        }
+    }
+
+    fn emit_figlet_call(
+        &mut self,
+        text: &Expr,
+        font: Option<&str>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let text_value = self.emit_expr(text)?;
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let font = font.unwrap_or(rsts_core::figlet::DEFAULT_FONT);
+        let font_ptr = self
+            .builder
+            .build_global_string_ptr(font, "figlet.font")
+            .unwrap();
+        let figlet_fn = self.declare_libc_fn(
+            "rsts_figlet",
+            &[ptr_type.into(), ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        Ok(self
+            .builder
+            .build_call(
+                figlet_fn,
+                &[text_value.into(), font_ptr.as_pointer_value().into()],
+                "figlet",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap())
+    }
+
     pub(super) fn emit_expr(&mut self, expr: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
         // `styleText(...)` in any of its syntaxes lowers to `rsts_style(open,
         // text, close)` with the ANSI sequences resolved at compile time.
         if let Some(styled) = self.emit_style_text(expr) {
             return styled;
+        }
+        // `figlet(text, "font"?)` lowers to `rsts_figlet(text, font)`.
+        if let Some(rendered) = self.emit_figlet(expr) {
+            return rendered;
         }
         match expr {
             Expr::IntLit(n) => Ok(self.context.i32_type().const_int(*n as u64, true).into()),
@@ -2444,6 +2491,14 @@ impl<'ctx> Codegen<'ctx> {
         if matches!(
             rsts_core::style_text::as_style_text(expr, &is_style_text),
             Some(rsts_core::style_text::StyleTextForm::Styled { .. })
+        ) {
+            return Some(Type::Str);
+        }
+        // `figlet(text, "font"?)` produces a `string`.
+        let is_figlet = |name: &str| name == "figlet" && self.load_var(name).is_none();
+        if matches!(
+            rsts_core::figlet::as_figlet(expr, &is_figlet),
+            Some(rsts_core::figlet::FigletForm::Rendered { .. })
         ) {
             return Some(Type::Str);
         }

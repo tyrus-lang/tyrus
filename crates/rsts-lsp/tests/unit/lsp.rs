@@ -932,6 +932,16 @@ fn exposes_native_module_signatures() {
         native_import_detail("rsts:cli", "confirm"),
         Some("(options: ConfirmOptions) => boolean")
     );
+    assert_eq!(
+        native_import_type("rsts:utils", "figlet")
+            .unwrap()
+            .to_string(),
+        "__Figlet"
+    );
+    assert_eq!(
+        native_import_detail("rsts:utils", "figlet"),
+        Some("(text: string, font?: \"standard\" | \"small\" | \"big\" | \"slant\") => string")
+    );
     assert!(native_import_type("rsts:cli", "missing").is_none());
     assert!(native_exports()
         .iter()
@@ -961,6 +971,10 @@ fn builds_usage_examples_for_native_and_internal_functions() {
     assert_eq!(
         native_import_example("rsts:fs", "writeFileSync", "writeFileSync").as_deref(),
         Some("writeFileSync(\"file.txt\", \"Hello from rsts\", \"utf8\");")
+    );
+    assert_eq!(
+        native_import_example("rsts:utils", "figlet", "figlet").as_deref(),
+        Some("const banner: string = figlet(\"HELLO\", \"slant\");")
     );
 
     let analysis = analyze("const sum = (left: i32, right: i32): i32 => left + right;");
@@ -1277,6 +1291,48 @@ fn style_text_non_literal_and_incomplete_pick_the_erroring_call() {
 }
 
 #[test]
+fn figlet_diagnostics_point_at_the_erroring_source() {
+    let mut import_types = std::collections::HashMap::new();
+    import_types.insert("figlet".to_string(), Type::Named("__Figlet".to_string()));
+    let empty_interfaces = std::collections::HashMap::new();
+    let empty_aliases = std::collections::HashMap::new();
+    let range_of = |source: &str, code: &str| -> String {
+        let analysis = rsts_core::analysis::analyze_with_imports(
+            source,
+            &import_types,
+            &empty_interfaces,
+            &empty_aliases,
+        );
+        let diagnostic = analysis
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == code)
+            .unwrap_or_else(|| panic!("no {code} in: {:#?}", analysis.diagnostics));
+        source[diagnostic.range.clone()].to_string()
+    };
+    let unknown = "import { figlet } from \"rsts:utils\";\n\
+                   const ok = figlet(\"banner\", \"small\");\n\
+                   const bad = figlet(\"banner\", \"wide\");\n\
+                   console.log(bad);\n";
+    assert_eq!(range_of(unknown, "figlet-unknown-font"), "\"wide\"");
+
+    let non_literal = "import { figlet } from \"rsts:utils\";\n\
+                       const font: string = \"slant\";\n\
+                       const bad = figlet(\"banner\", font);\n\
+                       console.log(font);\n\
+                       console.log(bad);\n";
+    assert_eq!(range_of(non_literal, "figlet-non-literal-font"), "font");
+
+    let arity = "import { figlet } from \"rsts:utils\";\n\
+                 const bad = figlet(\"banner\", \"small\", \"extra\");\n\
+                 console.log(bad);\n";
+    assert_eq!(
+        range_of(arity, "figlet-arity"),
+        "figlet(\"banner\", \"small\", \"extra\")"
+    );
+}
+
+#[test]
 fn style_text_completion_offers_all_styles() {
     use crate::completion::style_text_completion_items;
     let inserts = |source: &str| -> Vec<String> {
@@ -1306,4 +1362,31 @@ fn style_text_completion_offers_all_styles() {
     assert!(style_text_completion_items(text_arg, text_arg.len()).is_none());
     let member = "const a = foo.";
     assert!(style_text_completion_items(member, member.len()).is_none());
+}
+
+#[test]
+fn figlet_completion_offers_builtin_fonts() {
+    use crate::completion::figlet_font_completion_items;
+    let inserts = |source: &str| -> Vec<String> {
+        figlet_font_completion_items(source, source.len())
+            .expect("expected font completions")
+            .into_iter()
+            .filter(|item| item.label == "slant")
+            .map(|item| item.insert_text.unwrap_or(item.label))
+            .collect()
+    };
+    let source = "const a = figlet(\"hi\", ";
+    let items = figlet_font_completion_items(source, source.len()).expect("fonts after comma");
+    let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+    assert_eq!(labels, ["standard", "small", "big", "slant"]);
+    assert_eq!(inserts("const a = figlet(\"hi\", "), ["\"slant\""]);
+    assert_eq!(inserts("const a = figlet(\"hi\", \""), ["slant"]);
+    assert_eq!(
+        inserts("const a = figlet(\"hello, world\", "),
+        ["\"slant\""]
+    );
+    let no_font = "const a = figlet(\"hi\"";
+    assert!(figlet_font_completion_items(no_font, no_font.len()).is_none());
+    let style_text = "const a = styleText(\"";
+    assert!(figlet_font_completion_items(style_text, style_text.len()).is_none());
 }

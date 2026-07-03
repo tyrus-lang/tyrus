@@ -322,6 +322,9 @@ impl LanguageServer for Backend {
         if let Some(items) = style_text_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
+        if let Some(items) = figlet_font_completion_items(&source, offset) {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
         // Inside any other string literal, suggest nothing (avoids flooding the
         // string with symbol completions when `"` triggers completion).
         if in_string_literal(&source, offset) {
@@ -358,6 +361,12 @@ impl LanguageServer for Backend {
                     // the format can be typed straight away.
                     item.kind = Some(CompletionItemKind::FUNCTION);
                     item.insert_text = Some("styleText($0)".to_string());
+                    item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+                } else if symbol.import_source.as_deref() == Some("rsts:utils")
+                    && symbol.name == "figlet"
+                {
+                    item.kind = Some(CompletionItemKind::FUNCTION);
+                    item.insert_text = Some("figlet(${1:text}, ${2:\"standard\"})".to_string());
                     item.insert_text_format = Some(InsertTextFormat::SNIPPET);
                 } else if symbol.import_source.as_deref() == Some("rsts:cli") {
                     // Prompts take an options object; land the cursor inside it.
