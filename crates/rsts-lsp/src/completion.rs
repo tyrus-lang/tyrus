@@ -700,7 +700,7 @@ pub(super) fn inferred_type_hints(
 ) -> Vec<(usize, String)> {
     let tokens = rsts_core::lexer::lex_spanned(source).unwrap_or_default();
     let mut hints = Vec::new();
-    for window in tokens.windows(3) {
+    for (index, window) in tokens.windows(3).enumerate() {
         let [(keyword, _), (name, name_range), (eq, _)] = window else {
             continue;
         };
@@ -718,13 +718,60 @@ pub(super) fn inferred_type_hints(
         }) else {
             continue;
         };
+        let ty = if symbol.ty.is_empty() || symbol.ty == "<inferred>" || symbol.ty == "unknown" {
+            initializer_type_hint(&tokens, index + 2, analysis)
+        } else {
+            Some(symbol.ty.clone())
+        };
+        let Some(ty) = ty else {
+            continue;
+        };
         // Skip types that could not be resolved, so the hint never shows noise.
-        if symbol.ty.is_empty() || symbol.ty == "<inferred>" || symbol.ty == "void" {
+        if ty == "<inferred>" || ty == "unknown" || ty == "void" {
             continue;
         }
-        hints.push((name_range.end, symbol.ty.clone()));
+        hints.push((name_range.end, ty));
     }
     hints
+}
+
+fn initializer_type_hint(
+    tokens: &[(Token, std::ops::Range<usize>)],
+    eq_index: usize,
+    analysis: &DocumentAnalysis,
+) -> Option<String> {
+    let range = initializer_range(tokens, eq_index)?;
+    analysis
+        .expression_types
+        .iter()
+        .filter(|expr| range.start <= expr.range.start && expr.range.end <= range.end)
+        .max_by_key(|expr| expr.range.end.saturating_sub(expr.range.start))
+        .map(|expr| expr.ty.clone())
+}
+
+fn initializer_range(
+    tokens: &[(Token, std::ops::Range<usize>)],
+    eq_index: usize,
+) -> Option<std::ops::Range<usize>> {
+    let start = tokens.get(eq_index + 1)?.1.start;
+    let mut end = tokens.get(eq_index + 1)?.1.end;
+    let mut parens = 0usize;
+    let mut brackets = 0usize;
+    let mut braces = 0usize;
+    for (token, range) in tokens.iter().skip(eq_index + 1) {
+        match token {
+            Token::Semicolon if parens == 0 && brackets == 0 && braces == 0 => break,
+            Token::LParen => parens += 1,
+            Token::RParen => parens = parens.saturating_sub(1),
+            Token::LBracket => brackets += 1,
+            Token::RBracket => brackets = brackets.saturating_sub(1),
+            Token::LBrace => braces += 1,
+            Token::RBrace => braces = braces.saturating_sub(1),
+            _ => {}
+        }
+        end = range.end;
+    }
+    Some(start..end)
 }
 
 pub(super) fn validator_hover_at(

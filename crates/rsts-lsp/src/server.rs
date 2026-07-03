@@ -497,7 +497,7 @@ impl LanguageServer for Backend {
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
         };
-        let analysis = analyze(&source);
+        let analysis = self.analyze_document(&uri, &source).await;
         let visible_start = position_to_byte_offset(&source, params.range.start);
         let visible_end = position_to_byte_offset(&source, params.range.end);
         let mut hints = Vec::new();

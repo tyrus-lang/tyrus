@@ -349,6 +349,20 @@ fn preserves_function_parameter_names_in_symbol_details() {
 }
 
 #[test]
+fn infers_exported_block_arrow_function_symbol_type() {
+    let source = r#"
+        export const double = (n: i64): i64 => {
+            return n * 2;
+        };
+    "#;
+    let analysis = analyze(source);
+    let symbol = analysis.symbol_named("double").unwrap();
+
+    assert_eq!(symbol.ty, "(n: i64) => i64");
+    assert!(matches!(symbol.semantic_type, Some(Type::Function { .. })));
+}
+
+#[test]
 fn exposes_function_call_argument_ranges() {
     let source = "const sum = (left: i32, right: i32): i32 => left + right; sum(20, 22);";
     let analysis = analyze(source);

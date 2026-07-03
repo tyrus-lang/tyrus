@@ -290,6 +290,79 @@ fn inferred_type_hints_only_for_omitted_annotations() {
 }
 
 #[test]
+fn inferred_type_hints_use_pipeline_initializer_types() {
+    let source = concat!(
+        "const double = (value: i32): i32 => value * 2;\n",
+        "const increment = (value: i32): i32 => value + 1;\n",
+        "const range = (value: i32, max: i32): i32 => value > max ? max : value;\n",
+        "const result = 5 |> double |> increment |> double;\n",
+        "const ranged = 100 |> range(50);\n",
+        "42 |> double |> console.log;\n",
+    );
+    let analysis = analyze(source);
+    let hints = inferred_type_hints(source, &analysis);
+
+    for expected in ["result", "ranged"] {
+        let offset = source.find(expected).unwrap() + expected.len();
+        assert!(
+            hints
+                .iter()
+                .any(|(hint_offset, ty)| *hint_offset == offset && ty == "i32"),
+            "missing inferred pipeline type hint for `{expected}`"
+        );
+    }
+}
+
+#[test]
+fn inferred_type_hints_use_imported_pipeline_function_types() {
+    let source = concat!(
+        "import { double, range, clamp } from \"./pipe/examples\";\n",
+        "const result = 5 |> double |> double;\n",
+        "const ranged = 100 |> range(50);\n",
+        "const clamped = 80 |> clamp(30, 100);\n",
+    );
+    let mut import_types = std::collections::HashMap::new();
+    import_types.insert(
+        "double".to_string(),
+        Type::Function {
+            params: vec![Type::I64],
+            ret: Box::new(Type::I64),
+        },
+    );
+    import_types.insert(
+        "range".to_string(),
+        Type::Function {
+            params: vec![Type::I64, Type::I64],
+            ret: Box::new(Type::I64),
+        },
+    );
+    import_types.insert(
+        "clamp".to_string(),
+        Type::Function {
+            params: vec![Type::I64, Type::I64, Type::I64],
+            ret: Box::new(Type::I64),
+        },
+    );
+    let analysis = rsts_core::analysis::analyze_with_imports(
+        source,
+        &import_types,
+        &std::collections::HashMap::new(),
+        &std::collections::HashMap::new(),
+    );
+    let hints = inferred_type_hints(source, &analysis);
+
+    for expected in ["result", "ranged", "clamped"] {
+        let offset = source.find(expected).unwrap() + expected.len();
+        assert!(
+            hints
+                .iter()
+                .any(|(hint_offset, ty)| *hint_offset == offset && ty == "i64"),
+            "missing imported pipeline type hint for `{expected}`"
+        );
+    }
+}
+
+#[test]
 fn inferred_type_inlay_hints_keep_space_before_following_tokens() {
     let source = "const array = [\"a\"];\n";
     let offset = source.find("array").unwrap() + "array".len();
