@@ -1,6 +1,6 @@
 use rsts_core::ast::*;
 
-use crate::config::Config;
+use crate::config::{Config, PipelineChainLayout};
 
 pub struct Printer {
     pub config: Config,
@@ -1334,7 +1334,12 @@ impl Printer {
         collect_pipeline_parts(left, &mut parts);
         parts.push(right);
 
-        if parts.len() <= 2 {
+        if parts.len() <= 2
+            || matches!(
+                self.config.pipeline_chain_layout,
+                PipelineChainLayout::Inline
+            )
+        {
             self.print_expr(left);
             self.push(" |> ");
             self.print_expr(right);
@@ -2025,7 +2030,7 @@ fn encode_string(s: &str, quote: char) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
+    use crate::config::{Config, PipelineChainLayout};
     use logos::Logos;
     use rsts_core::lexer::Token;
 
@@ -2511,6 +2516,49 @@ const main = (): void => {
         assert_eq!(
             fmt("const r=value|>style(%)|>console.log;"),
             "const r = value\n    |> style(%)\n    |> console.log;\n"
+        );
+    }
+
+    #[test]
+    fn pipeline_chain_layout_inline_keeps_chain_on_one_line() {
+        let mut config = Config::default();
+        config.pipeline_chain_layout = PipelineChainLayout::Inline;
+        assert_eq!(
+            fmt_with_config("const r=x|>a|>b;", config),
+            "const r = x |> a |> b;\n"
+        );
+    }
+
+    #[test]
+    fn pipeline_chain_layout_inline_preserves_leading_comments_after_collapsed_chain() {
+        let mut config = Config::default();
+        config.blank_lines = crate::config::BlankLines::Off;
+        config.pipeline_chain_layout = PipelineChainLayout::Inline;
+        let source = r#"const main = (): void => {
+    // Pipe chains can mix implicit and topic-token steps.
+    const mixed: i64 = 5
+        |> double
+        |> clamp(0, %, 20)
+        |> increment;
+    console.log(mixed);
+
+    // Piping straight into console.log.
+    42
+        |> double
+        |> console.log;
+};
+"#;
+        assert_eq!(
+            crate::format_source(source, &config),
+            r#"const main = (): void => {
+    // Pipe chains can mix implicit and topic-token steps.
+    const mixed: i64 = 5 |> double |> clamp(0, %, 20) |> increment;
+    console.log(mixed);
+
+    // Piping straight into console.log.
+    42 |> double |> console.log;
+};
+"#
         );
     }
 }

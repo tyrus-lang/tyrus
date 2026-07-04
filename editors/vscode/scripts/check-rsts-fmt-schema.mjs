@@ -56,6 +56,11 @@ const expected = {
     default: "simple",
     enum: ["simple", "expand-all"],
   },
+  pipeline_chain_layout: {
+    type: "string",
+    default: "line-by-line",
+    enum: ["line-by-line", "inline"],
+  },
   quote_style: {
     type: "string",
     default: "double",

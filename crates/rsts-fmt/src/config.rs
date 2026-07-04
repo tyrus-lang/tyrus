@@ -82,6 +82,19 @@ impl Default for BlankLines {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PipelineChainLayout {
+    LineByLine,
+    Inline,
+}
+
+impl Default for PipelineChainLayout {
+    fn default() -> Self {
+        Self::LineByLine
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Config {
     #[serde(default)]
     pub array_expand: LiteralExpand,
@@ -107,6 +120,8 @@ pub struct Config {
     pub line_width: u16,
     #[serde(default)]
     pub object_expand: LiteralExpand,
+    #[serde(default)]
+    pub pipeline_chain_layout: PipelineChainLayout,
     #[serde(default)]
     pub quote_style: QuoteStyle,
     #[serde(default = "default_true")]
@@ -142,6 +157,7 @@ impl Default for Config {
             imports_sort: true,
             line_width: 80,
             object_expand: LiteralExpand::Simple,
+            pipeline_chain_layout: PipelineChainLayout::LineByLine,
             quote_style: QuoteStyle::Double,
             remove_unused_imports: true,
             trailing_comma: TrailingComma::Es5,
@@ -217,6 +233,7 @@ mod tests {
     "imports_sort": true,
     "line_width": 80,
     "object_expand": "simple",
+    "pipeline_chain_layout": "line-by-line",
     "quote_style": "double",
     "remove_unused_imports": true,
     "trailing_comma": "es5"

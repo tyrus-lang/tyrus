@@ -1153,6 +1153,23 @@ fn pipeline_call_site_offsets_arguments_by_one() {
 }
 
 #[test]
+fn topic_pipeline_call_site_keeps_written_argument_positions() {
+    let source = "const clamp = (n: i64, min: i64, max: i64): i64 => n;\nconst r: i64 = 80 |> clamp(30, %, 100);\nconsole.log(r);\n";
+    let analysis = analyze(source);
+    let call = analysis
+        .call_sites
+        .iter()
+        .find(|call| call.callee == "clamp")
+        .expect("clamp call site");
+    assert_eq!(call.arg_offset, 0);
+    assert!(call.piped_value.is_none());
+    assert_eq!(call.arguments.len(), 3);
+    assert_eq!(&source[call.arguments[0].clone()], "30");
+    assert_eq!(&source[call.arguments[1].clone()], "%");
+    assert_eq!(&source[call.arguments[2].clone()], "100");
+}
+
+#[test]
 fn every_parameter_declaration_is_a_symbol_for_highlighting() {
     // The editor colors parameter declarations from these symbols (the grammar
     // only reaches the first parameter), so every parameter must be present.

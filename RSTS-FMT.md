@@ -15,6 +15,7 @@ defaults are used when a key is absent.
 - [`imports_sort`](#imports_sort)
 - [`line_width`](#line_width)
 - [`object_expand`](#object_expand)
+- [`pipeline_chain_layout`](#pipeline_chain_layout)
 - [`quote_style`](#quote_style)
 - [`remove_unused_imports`](#remove_unused_imports)
 - [`trailing_comma`](#trailing_comma)
@@ -217,6 +218,30 @@ Controls when an object literal is expanded to multi-line.
 - `"simple"` — expand only when at least one value is a complex expression.
   Example: `{ x: 1, y: 2 }` stays inline; `{ x: foo(1) }` expands.
 - `"expand-all"` — always expand if there are multiple fields.
+
+---
+
+## `pipeline_chain_layout`
+
+Controls how pipeline chains with more than one `|>` are printed.
+
+| Default          | Values                        |
+|------------------|-------------------------------|
+| `"line-by-line"` | `"line-by-line"`, `"inline"`  |
+
+- `"line-by-line"` — print each pipeline step on its own line:
+
+  ```typescript
+  const result = value
+      |> first
+      |> second(%);
+  ```
+
+- `"inline"` — keep the pipeline chain on one line:
+
+  ```typescript
+  const result = value |> first |> second(%);
+  ```
 
 ---
 

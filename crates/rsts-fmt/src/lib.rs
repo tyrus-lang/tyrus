@@ -609,7 +609,42 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
         }
     }
 
-    // Pass 3: prefix matching (first 2 whitespace tokens) for code lines
+    // Pass 3: pipeline-chain contraction matching. A source chain already
+    // split as `x` then `|> step` lines may format back to one line when the
+    // inline layout is configured.
+    for (orig_idx, orig_norm) in &orig_code {
+        if orig_to_fmt[*orig_idx].is_some() {
+            continue;
+        }
+        let mut combined = orig_norm.clone();
+        let mut next = *orig_idx + 1;
+        let mut has_pipe_segment = false;
+        while next < orig_lines.len() {
+            let trimmed = orig_lines[next].trim();
+            if !trimmed.starts_with("|>") {
+                break;
+            }
+            combined.push(' ');
+            combined.push_str(&normalize(trimmed));
+            has_pipe_segment = true;
+            next += 1;
+        }
+        if !has_pipe_segment {
+            continue;
+        }
+        for (fmt_idx, fmt_norm) in &fmt_code {
+            if used_fmt[*fmt_idx] {
+                continue;
+            }
+            if combined == *fmt_norm {
+                orig_to_fmt[*orig_idx] = Some(*fmt_idx);
+                used_fmt[*fmt_idx] = true;
+                break;
+            }
+        }
+    }
+
+    // Pass 4: prefix matching (first 2 whitespace tokens) for code lines
     // whose content changed structurally (e.g. arrow header rewritten from
     // `=> expr;` to `=> {`).  This fixes comment anchors on lines whose
     // normalized text no longer matches anything in the formatted output.
@@ -634,7 +669,7 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
         }
     }
 
-    // Pass 4: prefix-of-normalized matching for expansion (single-line →
+    // Pass 5: prefix-of-normalized matching for expansion (single-line →
     // multi-line).  When a line like `foo("long...")` expands to
     // `foo(\n    "long..."\n)`, the formatted first line `foo(` will be a
     // prefix of the original normalized text.  This ensures blank-line

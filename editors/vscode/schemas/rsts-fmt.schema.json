@@ -72,6 +72,12 @@
       "enum": ["simple", "expand-all"],
       "description": "When to expand object literals to multi-line."
     },
+    "pipeline_chain_layout": {
+      "type": "string",
+      "default": "line-by-line",
+      "enum": ["line-by-line", "inline"],
+      "description": "How to print pipeline chains with more than one |>."
+    },
     "quote_style": {
       "type": "string",
       "default": "double",

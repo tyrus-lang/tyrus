@@ -1,5 +1,6 @@
 use crate::ast::{
-    resolve_enum, Expr, Field, Item, Param, ParamPattern, Program, Stmt, TemplatePart, Type,
+    contains_outer_topic, resolve_enum, Expr, Field, Item, Param, ParamPattern, Program, Stmt,
+    TemplatePart, Type,
 };
 use crate::borrow_checker::BorrowChecker;
 use crate::doc_comments::{doc_comment_before_decl, extract_doc_comments, DocComment};
@@ -1119,14 +1120,17 @@ impl<'a> NodeSpanCollector<'a> {
             Expr::Pipeline { left, right } => {
                 let piped = self.expression(left);
                 start = piped.start;
-                // The receiver's explicit args start at parameter 1 (the piped
-                // value fills parameter 0), and the piped value itself is
-                // hinted with parameter 0; the call arm reads and clears both.
-                self.pipe_rhs = true;
-                self.pending_piped = Some(piped);
+                let previous_pipe_rhs = self.pipe_rhs;
+                let previous_piped = self.pending_piped.take();
+                let has_topic = contains_outer_topic(right);
+                // In implicit mode, the receiver's explicit args start at
+                // parameter 1 (the piped value fills parameter 0). In topic
+                // mode, arguments keep their written positions.
+                self.pipe_rhs = !has_topic;
+                self.pending_piped = (!has_topic).then_some(piped);
                 self.expression(right);
-                self.pipe_rhs = false;
-                self.pending_piped = None;
+                self.pipe_rhs = previous_pipe_rhs;
+                self.pending_piped = previous_piped;
             }
             Expr::Not(inner)
             | Expr::Neg(inner)
