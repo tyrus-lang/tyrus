@@ -397,7 +397,7 @@ impl<'ctx> Codegen<'ctx> {
                     &args[0],
                     &[
                         view.element_type.clone(),
-                        Type::I64,
+                        Type::Usize,
                         view.array_type.clone(),
                     ],
                 )
@@ -410,7 +410,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         let available = [
             view.element_type.clone(),
-            Type::I64,
+            Type::Usize,
             view.array_type.clone(),
         ];
         let (callback, callback_params) =
@@ -438,7 +438,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let available = [
             view.element_type.clone(),
-            Type::I64,
+            Type::Usize,
             view.array_type.clone(),
         ];
         let (callback, callback_params) = self.emit_callback(&args[0], &available, &Type::Bool)?;
@@ -481,7 +481,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let available = [
             view.element_type.clone(),
-            Type::I64,
+            Type::Usize,
             view.array_type.clone(),
         ];
         let (callback, callback_params) = self.emit_callback(&args[0], &available, &Type::Void)?;
@@ -506,7 +506,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let available = [
             view.element_type.clone(),
-            Type::I64,
+            Type::Usize,
             view.array_type.clone(),
         ];
         let (callback, callback_params) = self.emit_callback(&args[0], &available, &Type::Bool)?;
@@ -581,7 +581,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let available = [
             view.element_type.clone(),
-            Type::I64,
+            Type::Usize,
             view.array_type.clone(),
         ];
         let (callback, callback_params) = self.emit_callback(&args[0], &available, &Type::Bool)?;
@@ -752,7 +752,7 @@ impl<'ctx> Codegen<'ctx> {
         let available = [
             accumulator_type.clone(),
             view.element_type.clone(),
-            Type::I64,
+            Type::Usize,
             view.array_type.clone(),
         ];
         let (callback, callback_params) =
@@ -1080,7 +1080,7 @@ impl<'ctx> Codegen<'ctx> {
         right: BasicValueEnum<'ctx>,
     ) -> Result<IntValue<'ctx>, String> {
         let greater = match element_type {
-            Type::I32 | Type::I64 | Type::I128 | Type::Bool => self
+            Type::I32 | Type::I64 | Type::I128 | Type::Isize | Type::Bool => self
                 .builder
                 .build_int_compare(
                     IntPredicate::SGT,
@@ -1089,7 +1089,7 @@ impl<'ctx> Codegen<'ctx> {
                     "sort_greater",
                 )
                 .unwrap(),
-            Type::U32 | Type::U64 | Type::U128 => self
+            Type::U32 | Type::U64 | Type::U128 | Type::Usize => self
                 .builder
                 .build_int_compare(
                     IntPredicate::UGT,
@@ -1177,7 +1177,7 @@ impl<'ctx> Codegen<'ctx> {
                     &args[0],
                     &[
                         view.element_type.clone(),
-                        Type::I64,
+                        Type::Usize,
                         view.array_type.clone(),
                     ],
                 )
@@ -1194,7 +1194,7 @@ impl<'ctx> Codegen<'ctx> {
         let callback_return = Type::Array(output_element.clone());
         let available = [
             view.element_type.clone(),
-            Type::I64,
+            Type::Usize,
             view.array_type.clone(),
         ];
         let (callback, callback_params) =

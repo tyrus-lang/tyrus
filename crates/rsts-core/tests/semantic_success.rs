@@ -247,8 +247,8 @@ fn accepts_typed_arrays_indexing_and_length() {
         r#"
             const names: string[] = ["Ada", "Linus"];
             const first: string = names[0];
-            const count: i64 = names.length;
-            const capacity: i64 = names.capacity;
+            const count: usize = names.length;
+            const capacity: usize = names.capacity;
             const empty: Array<string> = [];
             let mutable: i32[] = [1, 2];
             mutable[0] = 3;
@@ -332,8 +332,8 @@ fn accepts_typescript_style_array_methods() {
             let values: i32[] = [1, 2, 3];
             const isArray: boolean = Array.isArray(values);
             const isNotArray: boolean = Array.isArray("values");
-            const pushed: i64 = values.push(4, 5);
-            const unshifted: i64 = values.unshift(0);
+            const pushed: usize = values.push(4, 5);
+            const unshifted: usize = values.unshift(0);
             const includes: boolean = values.includes(3);
             const firstIndex: i64 = values.indexOf(2);
             const lastIndex: i64 = values.lastIndexOf(2);
@@ -397,7 +397,7 @@ fn accepts_string_length_and_methods() {
     assert_well_typed(
         r#"
             const name: string = "rsts";
-            const len: i64 = name.length;
+            const len: usize = name.length;
             const ch: string = name.charAt(0);
             const code: i32 = name.charCodeAt(1);
             const found: boolean = name.includes("r");
@@ -480,7 +480,7 @@ fn accepts_unary_minus() {
 fn accepts_string_length_on_literal() {
     assert_well_typed(
         r#"
-            const len: i64 = "hello".length;
+            const len: usize = "hello".length;
         "#,
     );
 }

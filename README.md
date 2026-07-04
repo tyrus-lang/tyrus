@@ -669,9 +669,11 @@ The Language Server is written in Rust and reuses the compiler analysis. The VS 
 | `i32` | 32-bit signed integer | ✅ |
 | `i64` | 64-bit signed integer | ✅ |
 | `i128` | 128-bit signed integer | ✅ |
+| `isize` | pointer-sized signed integer | ✅ |
 | `u32` | 32-bit unsigned integer | ✅ |
 | `u64` | 64-bit unsigned integer | ✅ |
 | `u128` | 128-bit unsigned integer | ✅ |
+| `usize` | pointer-sized unsigned integer | ✅ |
 | `f32` | 32-bit float | ✅ |
 | `f64` | 64-bit float | ✅ |
 | `f128` | 128-bit float | ✅ |
@@ -686,12 +688,13 @@ Numeric types expose `MIN` and `MAX` constants through type-name property syntax
 ```typescript
 const lower: i64 = i64.MIN;
 const upper: u128 = u128.MAX;
+const lengthLimit: usize = usize.MAX;
 const largestFloat: f128 = f128.MAX;
 ```
 
 Integer operations on unsigned types use LLVM wrapping semantics. Signed debug builds keep the existing runtime overflow checks for checked operations, while release builds emit the native LLVM arithmetic directly.
 
-`console.log` prints `f128` values through a native formatter. Ordinary values use fixed decimal output, while very large values such as `f128.MIN` and `f128.MAX` use scientific notation without narrowing through `f64`.
+`console.log` prints `f128` values through a native formatter. Ordinary values use fixed decimal output, while very large values such as `f128.MIN` and `f128.MAX` use scientific notation without narrowing through `f64`. Current decimal float literals are still parsed through the `f64` literal path before contextual lowering, so use `f128.MIN`, `f128.MAX`, or explicit conversions when exact 128-bit literal precision matters.
 
 ### Numeric literals
 
@@ -1871,8 +1874,8 @@ Arrays use TypeScript syntax with a native `{ data, length, capacity }` layout:
 ```typescript
 const names: string[] = ["Ada", "Linus"];
 const first: string = names[0];
-const count: i64 = names.length;
-const reserved: i64 = names.capacity;
+const count: usize = names.length;
+const reserved: usize = names.capacity;
 
 let statuses: Array<i32> = [200, 201];
 statuses[1] = 204;
@@ -1901,7 +1904,7 @@ const found: i32? = selected.find(value => value === 8);
 const expanded: i32[] = values.flatMap(value => [value, value * 10]);
 ```
 
-Callbacks execute synchronously through a typed native closure ABI. Temporary callback environments are released when the method finishes, while closure values supplied through variables retain ownership of their environments. `reduce` and `reduceRight` reject an empty array without an initial value at runtime. `find` and `findLast` return `T?`; index variants return `-1` when no element matches.
+Callbacks execute synchronously through a typed native closure ABI. Callback indexes are `usize`. Temporary callback environments are released when the method finishes, while closure values supplied through variables retain ownership of their environments. `reduce` and `reduceRight` reject an empty array without an initial value at runtime. `find` and `findLast` return `T?`; index variants return `-1` as `i64` when no element matches.
 
 `sort` mutates a `let` array, while `toSorted` returns a copy. Default sorting supports native numeric, boolean, and string arrays; other element types require a comparator. `flat` accepts a non-negative integer literal depth so its native result type is known at compile time. This is an intentional difference from JavaScript's dynamically typed depth expressions.
 
@@ -2361,7 +2364,7 @@ const truncated: u32 = 256 as u32;
 const promoted: i128 = truncated as i128;
 ```
 
-Numeric conversions between `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, and `f128` follow LLVM truncation, extension, signedness, and float/int conversion rules:
+Numeric conversions between `i32`, `i64`, `i128`, `isize`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`, and `f128` follow LLVM truncation, extension, signedness, and float/int conversion rules:
 
 - **Signed to signed**: Extension preserves sign; truncation discards high bits (wrapping semantics for unsigned types)
 - **Integer to float**: Converts to nearest representable float, with truncation if the float type cannot represent the integer exactly

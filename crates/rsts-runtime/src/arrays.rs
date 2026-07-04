@@ -8,7 +8,7 @@ extern "C" {
 
 unsafe fn validate_array(array: *const RstsArray, element_size: usize) -> Result<(), ()> {
     let array = array.as_ref().ok_or(())?;
-    let length = usize::try_from(array.length).map_err(|_| ())?;
+    let length = array.length;
     let byte_length = length.checked_mul(element_size).ok_or(())?;
     if byte_length > 0 && array.data.is_null() {
         return Err(());
@@ -21,7 +21,7 @@ unsafe fn ensure_array_capacity(
     required: usize,
     element_size: usize,
 ) -> Result<(), ()> {
-    let capacity = usize::try_from(array.capacity).map_err(|_| ())?;
+    let capacity = array.capacity;
     if required <= capacity {
         return Ok(());
     }
@@ -32,7 +32,7 @@ unsafe fn ensure_array_capacity(
         return Err(());
     }
     array.data = data;
-    array.capacity = capacity as i64;
+    array.capacity = capacity;
     Ok(())
 }
 
@@ -42,12 +42,8 @@ pub unsafe extern "C" fn rsts_array_push(
     value: *const u8,
     element_size: usize,
 ) -> i64 {
-    let (Some(array), Some(length)) = (
-        array.as_mut(),
-        array
-            .as_ref()
-            .and_then(|array| usize::try_from(array.length).ok()),
-    ) else {
+    let (Some(array), Some(length)) = (array.as_mut(), array.as_ref().map(|array| array.length))
+    else {
         return -1;
     };
     if value.is_null() || ensure_array_capacity(array, length + 1, element_size).is_err() {
@@ -55,7 +51,7 @@ pub unsafe extern "C" fn rsts_array_push(
     }
     std::ptr::copy_nonoverlapping(value, array.data.add(length * element_size), element_size);
     array.length += 1;
-    array.length
+    array.length as i64
 }
 
 #[no_mangle]
@@ -67,9 +63,7 @@ pub unsafe extern "C" fn rsts_array_unshift(
     let Some(array) = array.as_mut() else {
         return -1;
     };
-    let Ok(length) = usize::try_from(array.length) else {
-        return -1;
-    };
+    let length = array.length;
     if value.is_null() || ensure_array_capacity(array, length + 1, element_size).is_err() {
         return -1;
     }
@@ -80,7 +74,7 @@ pub unsafe extern "C" fn rsts_array_unshift(
     );
     std::ptr::copy_nonoverlapping(value, array.data, element_size);
     array.length += 1;
-    array.length
+    array.length as i64
 }
 
 fn normalize_index(index: i64, length: usize) -> usize {
@@ -113,9 +107,7 @@ pub unsafe extern "C" fn rsts_array_index_of(
     let Some(array) = array.as_ref() else {
         return -1;
     };
-    let Ok(length) = usize::try_from(array.length) else {
-        return -1;
-    };
+    let length = array.length;
     if value.is_null() || validate_array(array, element_size).is_err() {
         return -1;
     }
@@ -146,9 +138,7 @@ pub unsafe extern "C" fn rsts_array_unique(
     let Some(array) = array.as_ref() else {
         return 0;
     };
-    let Ok(length) = usize::try_from(array.length) else {
-        return 0;
-    };
+    let length = array.length;
     if validate_array(array, element_size).is_err() {
         return 0;
     }
@@ -172,9 +162,7 @@ pub unsafe extern "C" fn rsts_array_reverse(array: *mut RstsArray, element_size:
     let Some(array) = array.as_mut() else {
         return -1;
     };
-    let Ok(length) = usize::try_from(array.length) else {
-        return -1;
-    };
+    let length = array.length;
     if validate_array(array, element_size).is_err() {
         return -1;
     }
@@ -200,9 +188,7 @@ unsafe fn copy_array_range(
     let (Some(array), Some(output)) = (array.as_ref(), output.as_mut()) else {
         return -1;
     };
-    let Ok(length) = usize::try_from(array.length) else {
-        return -1;
-    };
+    let length = array.length;
     if validate_array(array, element_size).is_err() {
         return -1;
     }
@@ -223,8 +209,8 @@ unsafe fn copy_array_range(
     }
     *output = RstsArray {
         data,
-        length: count as i64,
-        capacity: count as i64,
+        length: count,
+        capacity: count,
     };
     0
 }
@@ -251,11 +237,7 @@ pub unsafe extern "C" fn rsts_array_concat(
     else {
         return -1;
     };
-    let (Ok(left_length), Ok(right_length)) =
-        (usize::try_from(left.length), usize::try_from(right.length))
-    else {
-        return -1;
-    };
+    let (left_length, right_length) = (left.length, right.length);
     if validate_array(left, element_size).is_err() || validate_array(right, element_size).is_err() {
         return -1;
     }
@@ -280,8 +262,8 @@ pub unsafe extern "C" fn rsts_array_concat(
     }
     *output = RstsArray {
         data,
-        length: length as i64,
-        capacity: length as i64,
+        length,
+        capacity: length,
     };
     0
 }
@@ -297,9 +279,7 @@ pub unsafe extern "C" fn rsts_array_fill(
     let Some(array) = array.as_mut() else {
         return -1;
     };
-    let Ok(length) = usize::try_from(array.length) else {
-        return -1;
-    };
+    let length = array.length;
     if value.is_null() || validate_array(array, element_size).is_err() {
         return -1;
     }
@@ -320,9 +300,7 @@ pub unsafe extern "C" fn rsts_array_copy_within(
     let Some(array) = array.as_mut() else {
         return -1;
     };
-    let Ok(length) = usize::try_from(array.length) else {
-        return -1;
-    };
+    let length = array.length;
     if validate_array(array, element_size).is_err() {
         return -1;
     }
@@ -352,10 +330,14 @@ pub unsafe extern "C" fn rsts_array_with(
         return -1;
     };
     let length = array_ref.length;
-    let normalized = if index < 0 { length + index } else { index };
-    if normalized < 0
+    let normalized = if index < 0 {
+        (length as i64 + index) as usize
+    } else {
+        index as usize
+    };
+    if (index < 0 && length as i64 + index < 0)
         || normalized >= length
-        || copy_array_range(array, 0, length, element_size, output) != 0
+        || copy_array_range(array, 0, length as i64, element_size, output) != 0
     {
         return -1;
     }
@@ -378,9 +360,7 @@ pub unsafe extern "C" fn rsts_array_join(
     let Some(array) = array.as_ref() else {
         return std::ptr::null_mut();
     };
-    let Ok(length) = usize::try_from(array.length) else {
-        return std::ptr::null_mut();
-    };
+    let length = array.length;
     let Ok(separator) = text(separator) else {
         return std::ptr::null_mut();
     };
@@ -414,13 +394,13 @@ mod tests {
         let duplicate = vec![1_i32, 2, 1];
         let unique_array = RstsArray {
             data: unique.as_ptr() as *mut u8,
-            length: unique.len() as i64,
-            capacity: unique.len() as i64,
+            length: unique.len(),
+            capacity: unique.len(),
         };
         let duplicate_array = RstsArray {
             data: duplicate.as_ptr() as *mut u8,
-            length: duplicate.len() as i64,
-            capacity: duplicate.len() as i64,
+            length: duplicate.len(),
+            capacity: duplicate.len(),
         };
         unsafe {
             assert_eq!(
@@ -443,13 +423,13 @@ mod tests {
         let duplicate = vec![alpha.as_ptr(), duplicate_alpha.as_ptr()];
         let unique_array = RstsArray {
             data: unique.as_ptr() as *mut u8,
-            length: unique.len() as i64,
-            capacity: unique.len() as i64,
+            length: unique.len(),
+            capacity: unique.len(),
         };
         let duplicate_array = RstsArray {
             data: duplicate.as_ptr() as *mut u8,
-            length: duplicate.len() as i64,
-            capacity: duplicate.len() as i64,
+            length: duplicate.len(),
+            capacity: duplicate.len(),
         };
         unsafe {
             assert_eq!(

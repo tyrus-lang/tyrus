@@ -93,7 +93,9 @@ fn negative_unsigned_initializer_diagnostic_uses_declaration_range() {
         .expect("expected negative unsigned initializer diagnostic");
     let declaration = source.find("test: u128").unwrap();
     assert_eq!(diagnostic.range, declaration..declaration + "test".len());
-    assert!(diagnostic.message.contains("use `i32`, `i64`, or `i128`"));
+    assert!(diagnostic
+        .message
+        .contains("use `i32`, `i64`, `i128`, or `isize`"));
 }
 
 #[test]

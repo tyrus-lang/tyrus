@@ -480,9 +480,11 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         | Type::I32
         | Type::I64
         | Type::I128
+        | Type::Isize
         | Type::U32
         | Type::U64
         | Type::U128
+        | Type::Usize
         | Type::F32
         | Type::F64
         | Type::F128

@@ -57,9 +57,11 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::TyI32 => "i32",
         Token::TyI64 => "i64",
         Token::TyI128 => "i128",
+        Token::TyIsize => "isize",
         Token::TyU32 => "u32",
         Token::TyU64 => "u64",
         Token::TyU128 => "u128",
+        Token::TyUsize => "usize",
         Token::TyF32 => "f32",
         Token::TyF64 => "f64",
         Token::TyF128 => "f128",
@@ -468,9 +470,11 @@ impl Parser {
             Some(Token::TyI32) => Ok(Type::I32),
             Some(Token::TyI64) => Ok(Type::I64),
             Some(Token::TyI128) => Ok(Type::I128),
+            Some(Token::TyIsize) => Ok(Type::Isize),
             Some(Token::TyU32) => Ok(Type::U32),
             Some(Token::TyU64) => Ok(Type::U64),
             Some(Token::TyU128) => Ok(Type::U128),
+            Some(Token::TyUsize) => Ok(Type::Usize),
             Some(Token::TyF32) => Ok(Type::F32),
             Some(Token::TyF64) => Ok(Type::F64),
             Some(Token::TyF128) => Ok(Type::F128),
@@ -1883,9 +1887,11 @@ impl Parser {
                 Token::TyI32
                 | Token::TyI64
                 | Token::TyI128
+                | Token::TyIsize
                 | Token::TyU32
                 | Token::TyU64
                 | Token::TyU128
+                | Token::TyUsize
                 | Token::TyF32
                 | Token::TyF64
                 | Token::TyF128,
@@ -1894,9 +1900,11 @@ impl Parser {
                     Some(Token::TyI32) => "i32",
                     Some(Token::TyI64) => "i64",
                     Some(Token::TyI128) => "i128",
+                    Some(Token::TyIsize) => "isize",
                     Some(Token::TyU32) => "u32",
                     Some(Token::TyU64) => "u64",
                     Some(Token::TyU128) => "u128",
+                    Some(Token::TyUsize) => "usize",
                     Some(Token::TyF32) => "f32",
                     Some(Token::TyF64) => "f64",
                     Some(Token::TyF128) => "f128",

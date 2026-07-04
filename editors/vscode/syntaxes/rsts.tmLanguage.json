@@ -156,7 +156,7 @@
       "patterns": [
         {
           "name": "meta.type.parameters.rsts",
-          "begin": "<(?=\\s*(?:\"[^\"\\r\\n]*\"|[A-Z][A-Za-z0-9_]*|i32|i64|i128|u32|u64|u128|f32|f64|f128|boolean|string|RegExp|unknown|never)(?:\\s+extends\\b|\\s*[,>|]))",
+          "begin": "<(?=\\s*(?:\"[^\"\\r\\n]*\"|[A-Z][A-Za-z0-9_]*|i32|i64|i128|isize|u32|u64|u128|usize|f32|f64|f128|boolean|string|RegExp|unknown|never)(?:\\s+extends\\b|\\s*[,>|]))",
           "beginCaptures": { "0": { "name": "punctuation.definition.typeparameters.begin.rsts" } },
           "end": ">",
           "endCaptures": { "0": { "name": "punctuation.definition.typeparameters.end.rsts" } },
@@ -224,7 +224,7 @@
         {
           "comment": "A reserved word used as an object-literal property key (e.g. `default:`) is a property, not a keyword.",
           "name": "variable.other.property.rsts",
-          "match": "\\b(?:const|let|if|else|return|while|for|of|in|break|continue|do|switch|throw|try|catch|finally|function|async|typeof|case|default|match|when|import|export|interface|enum|type|from|as|extends|null|i32|i64|i128|u32|u64|u128|f32|f64|f128|boolean|string|void|unknown|never|readonly|new|true|false)\\b(?=\\s*:)"
+          "match": "\\b(?:const|let|if|else|return|while|for|of|in|break|continue|do|switch|throw|try|catch|finally|function|async|typeof|case|default|match|when|import|export|interface|enum|type|from|as|extends|null|i32|i64|i128|isize|u32|u64|u128|usize|f32|f64|f128|boolean|string|void|unknown|never|readonly|new|true|false)\\b(?=\\s*:)"
         }
       ]
     },
@@ -263,7 +263,7 @@
     },
     "types": {
       "patterns": [
-        { "name": "storage.type.rsts", "match": "\\b(?:i32|i64|i128|u32|u64|u128|f32|f64|f128|boolean|string|RegExp|void|unknown|never)\\b" },
+        { "name": "storage.type.rsts", "match": "\\b(?:i32|i64|i128|isize|u32|u64|u128|usize|f32|f64|f128|boolean|string|RegExp|void|unknown|never)\\b" },
         { "comment": "Built-in utility types, colored like the primitive types.", "name": "storage.type.rsts", "match": "\\b(?:Partial|Required|Readonly|Pick|Omit|Record|Exclude|Extract|ReturnType|Parameters)\\b" },
         { "name": "support.type.rsts", "match": "\\b(?:InputOptions|PasswordOptions|ConfirmOptions|SelectOptions|MultiSelectOptions|NumberOptions)\\b" }
       ]

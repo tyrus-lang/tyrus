@@ -470,9 +470,9 @@ impl<'ctx> Codegen<'ctx> {
                 {
                     let s = self.emit_expr(object)?.into_pointer_value();
                     let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-                    let i64_type = self.context.i64_type();
+                    let usize_type = self.usize_type();
                     let strlen =
-                        self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
+                        self.declare_libc_fn("strlen", &[ptr_type.into()], Some(usize_type.into()));
                     let length = self
                         .builder
                         .build_call(strlen, &[s.into()], "string_length")
@@ -1083,12 +1083,16 @@ impl<'ctx> Codegen<'ctx> {
                     .const_int_arbitrary_precision(&[u64::MAX, 0x7fff_ffff_ffff_ffff])
                     .into(),
             ),
+            ("isize", "MIN") => Some(self.usize_type().const_int(isize::MIN as u64, true).into()),
+            ("isize", "MAX") => Some(self.usize_type().const_int(isize::MAX as u64, true).into()),
             ("u32", "MIN") => Some(self.context.i32_type().const_zero().into()),
             ("u32", "MAX") => Some(self.context.i32_type().const_all_ones().into()),
             ("u64", "MIN") => Some(self.context.i64_type().const_zero().into()),
             ("u64", "MAX") => Some(self.context.i64_type().const_all_ones().into()),
             ("u128", "MIN") => Some(self.context.i128_type().const_zero().into()),
             ("u128", "MAX") => Some(self.context.i128_type().const_all_ones().into()),
+            ("usize", "MIN") => Some(self.usize_type().const_zero().into()),
+            ("usize", "MAX") => Some(self.usize_type().const_all_ones().into()),
             ("f32", "MIN") => Some(self.context.f32_type().const_float(f32::MIN as f64).into()),
             ("f32", "MAX") => Some(self.context.f32_type().const_float(f32::MAX as f64).into()),
             ("f64", "MIN") => Some(self.context.f64_type().const_float(f64::MIN).into()),
@@ -1208,6 +1212,9 @@ impl<'ctx> Codegen<'ctx> {
                 .const_int(*value as u64, true)
                 .into()),
             (Expr::IntLit(value), Type::I128) => Ok(self.const_i128_value(*value).into()),
+            (Expr::IntLit(value), Type::Isize) => {
+                Ok(self.usize_type().const_int(*value as u64, true).into())
+            }
             (Expr::IntLit(value), Type::U32) => Ok(self
                 .context
                 .i32_type()
@@ -1219,7 +1226,13 @@ impl<'ctx> Codegen<'ctx> {
                 .const_int(*value as u64, false)
                 .into()),
             (Expr::IntLit(value), Type::U128) => Ok(self.const_i128_value(*value).into()),
+            (Expr::IntLit(value), Type::Usize) => {
+                Ok(self.usize_type().const_int(*value as u64, false).into())
+            }
             (Expr::UIntLit(value), Type::U128) => Ok(self.const_u128_value(*value).into()),
+            (Expr::UIntLit(value), Type::Usize) => {
+                Ok(self.usize_type().const_int(*value as u64, false).into())
+            }
             (Expr::FloatLit(value), Type::F32) => {
                 Ok(self.context.f32_type().const_float(*value).into())
             }
@@ -2594,11 +2607,11 @@ impl<'ctx> Codegen<'ctx> {
                 if matches!(transparent_codegen_type(&object_type), Type::Array(_))
                     && matches!(field.as_str(), "length" | "capacity")
                 {
-                    return Some(Type::I64);
+                    return Some(Type::Usize);
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Str) && field == "length"
                 {
-                    return Some(Type::I64);
+                    return Some(Type::Usize);
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Regex) {
                     return Some(match field.as_str() {
@@ -2754,13 +2767,21 @@ impl<'ctx> Codegen<'ctx> {
                     "map" => self
                         .infer_callback_return_type(
                             args.first()?,
-                            &[(*element).clone(), Type::I64, Type::Array(element.clone())],
+                            &[
+                                (*element).clone(),
+                                Type::Usize,
+                                Type::Array(element.clone()),
+                            ],
                         )
                         .map(|result| Type::Array(Box::new(result))),
                     "flatMap" => self
                         .infer_callback_return_type(
                             args.first()?,
-                            &[(*element).clone(), Type::I64, Type::Array(element.clone())],
+                            &[
+                                (*element).clone(),
+                                Type::Usize,
+                                Type::Array(element.clone()),
+                            ],
                         )
                         .and_then(|result| match result {
                             Type::Array(inner) => Some(Type::Array(inner)),
@@ -2779,7 +2800,8 @@ impl<'ctx> Codegen<'ctx> {
                         Type::Array(inner) => Some(Type::Array(inner)),
                         other => Some(Type::Array(Box::new(other))),
                     },
-                    "push" | "unshift" | "indexOf" | "lastIndexOf" => Some(Type::I64),
+                    "push" | "unshift" => Some(Type::Usize),
+                    "indexOf" | "lastIndexOf" => Some(Type::I64),
                     "includes" => Some(Type::Bool),
                     "reverse" | "slice" | "concat" | "fill" | "copyWithin" | "toReversed"
                     | "with" => Some(Type::Array(element)),

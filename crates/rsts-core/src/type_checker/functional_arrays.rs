@@ -11,7 +11,7 @@ impl TypeChecker {
         args: &[Expr],
     ) -> ValueType {
         let array = Type::Array(Box::new(element.clone()));
-        let callback_parameters = vec![element.clone(), Type::I64, array.clone()];
+        let callback_parameters = vec![element.clone(), Type::Usize, array.clone()];
         match method {
             "map" | "flatMap" => {
                 self.require_method_arity(method, args, 1, 1);
@@ -79,7 +79,7 @@ impl TypeChecker {
                 if let Some(callback) = args.first() {
                     self.check_array_callback(
                         callback,
-                        &[accumulator.clone(), element.clone(), Type::I64, array],
+                        &[accumulator.clone(), element.clone(), Type::Usize, array],
                         &accumulator,
                         method,
                     );

@@ -22,7 +22,7 @@ The extension currently provides:
 - keyword, literal, primitive type, native type, interface, and type alias
   completions;
 - syntax highlighting and completions for the full numeric type set:
-  `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, and `f128`;
+  `i32`, `i64`, `i128`, `isize`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`, and `f128`;
 - syntax highlighting and language server support for `as const` const
   assertions and `readonly` type annotations;
 - syntax highlighting and LSP diagnostics for optional object properties,

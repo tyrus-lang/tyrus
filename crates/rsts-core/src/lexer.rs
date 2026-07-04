@@ -365,6 +365,9 @@ pub enum Token {
     #[token("i128")]
     TyI128,
 
+    #[token("isize")]
+    TyIsize,
+
     #[token("u32")]
     TyU32,
 
@@ -373,6 +376,9 @@ pub enum Token {
 
     #[token("u128")]
     TyU128,
+
+    #[token("usize")]
+    TyUsize,
 
     #[token("f32")]
     TyF32,

@@ -611,7 +611,7 @@ impl<'ctx> Codegen<'ctx> {
             let bits = int_val.get_type().get_bit_width();
             let is_unsigned = matches!(
                 transparent_codegen_type(hint),
-                Type::U32 | Type::U64 | Type::U128
+                Type::U32 | Type::U64 | Type::U128 | Type::Usize
             );
             let (fmt_str, display_val): (&str, BasicValueEnum<'ctx>) = match (bits, is_unsigned) {
                 (32, true) => ("%u", int_val.into()),

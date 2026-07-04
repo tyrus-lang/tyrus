@@ -410,9 +410,11 @@ impl<'ctx> Codegen<'ctx> {
             Type::I32 => "i32",
             Type::I64 => "i64",
             Type::I128 => "i128",
+            Type::Isize => "isize",
             Type::U32 => "u32",
             Type::U64 => "u64",
             Type::U128 => "u128",
+            Type::Usize => "usize",
             Type::F32 => "f32",
             Type::F64 => "f64",
             Type::F128 => "f128",
@@ -505,6 +507,14 @@ impl<'ctx> Codegen<'ctx> {
 
     // ── LLVM type helpers ─────────────────────────────────────────────────────
 
+    pub(super) fn usize_type(&self) -> IntType<'ctx> {
+        // The current backend already targets the host process and uses a
+        // 64-bit pointer ABI in generated layouts. Keep the pointer-sized
+        // integer behind one helper so target-data based sizing can replace it
+        // without touching every array/string path.
+        self.context.i64_type()
+    }
+
     pub(super) fn llvm_type(&self, ty: &Type) -> BasicTypeEnum<'ctx> {
         let resolved = self.resolve_type(ty);
         if &resolved != ty {
@@ -515,9 +525,11 @@ impl<'ctx> Codegen<'ctx> {
             Type::I32 => self.context.i32_type().into(),
             Type::I64 => self.context.i64_type().into(),
             Type::I128 => self.context.i128_type().into(),
+            Type::Isize => self.usize_type().into(),
             Type::U32 => self.context.i32_type().into(),
             Type::U64 => self.context.i64_type().into(),
             Type::U128 => self.context.i128_type().into(),
+            Type::Usize => self.usize_type().into(),
             Type::F32 => self.context.f32_type().into(),
             Type::F64 => self.context.f64_type().into(),
             Type::F128 => self.context.f128_type().into(),
@@ -529,8 +541,8 @@ impl<'ctx> Codegen<'ctx> {
                         self.context
                             .ptr_type(inkwell::AddressSpace::default())
                             .into(),
-                        self.context.i64_type().into(),
-                        self.context.i64_type().into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
                     ],
                     false,
                 )
@@ -615,9 +627,11 @@ impl<'ctx> Codegen<'ctx> {
             Type::I32
             | Type::I64
             | Type::I128
+            | Type::Isize
             | Type::U32
             | Type::U64
             | Type::U128
+            | Type::Usize
             | Type::Bool => {
                 let int_ty = self.llvm_type(ty).into_int_type();
                 int_ty.const_int(0, false).into()
@@ -646,7 +660,9 @@ impl<'ctx> Codegen<'ctx> {
             Type::Bool => (1, 1),
             Type::I32 | Type::U32 | Type::F32 => (4, 4),
             Type::I64
+            | Type::Isize
             | Type::U64
+            | Type::Usize
             | Type::Str
             | Type::Regex
             | Type::Optional(_)

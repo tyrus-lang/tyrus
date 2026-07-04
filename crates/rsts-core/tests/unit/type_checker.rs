@@ -686,12 +686,20 @@ fn rejects_for_of_over_non_array() {
 fn accepts_full_numeric_type_set_constants_and_explicit_conversions() {
     let source = r#"
         const signed: i128 = i128.MAX;
+        const pointerSigned: isize = isize.MIN;
         const unsigned: u128 = u128.MAX;
+        const pointerUnsigned: usize = usize.MAX;
         const unsignedMin: u64 = u64.MIN;
         const floatMax: f128 = f128.MAX;
         const promoted: f128 = unsigned as f128;
         const narrowed: u32 = promoted as u32;
         const signedAgain: i64 = narrowed as i64;
+        let names: string[] = ["Ada", "Grace"];
+        const count: usize = names.length;
+        const capacity: usize = names.capacity;
+        const textLength: usize = "rsts".length;
+        const pushed: usize = names.push("Linus");
+        names.forEach((value: string, index: usize): void => {});
     "#;
     assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
 }

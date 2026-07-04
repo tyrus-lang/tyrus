@@ -101,7 +101,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] Métodos essenciais de arrays ainda ausentes, com matriz de compatibilidade documentada
 - [x] Objetos com propriedades opcionais, readonly, atualização imutável e verificação de excesso de propriedades
 - [x] Definir os equivalentes seguros de `unknown`, `never` e `undefined`, sem introduzir `any` implicitamente
-- [x] Conjunto completo de tipos numéricos: `i32`, `i64`, `i128`, `u32`, `u64`, `u128`, `f32`, `f64`, `f128`, com suporte a constantes mín/máx, wrapping semântico e conversões explícitas entre todos os pares
+- [x] Conjunto completo de tipos numéricos: `i32`, `i64`, `i128`, `isize`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`, `f128`, com suporte a constantes mín/máx, wrapping semântico e conversões explícitas entre todos os pares
 - [x] Comentários de documentação `/** ... */` integrados a hover, completion e futura geração automática de documentação
 
 ## Próximos fundamentos da linguagem

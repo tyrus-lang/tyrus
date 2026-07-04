@@ -340,9 +340,11 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::I32 => "i32".to_string(),
         Type::I64 => "i64".to_string(),
         Type::I128 => "i128".to_string(),
+        Type::Isize => "isize".to_string(),
         Type::U32 => "u32".to_string(),
         Type::U64 => "u64".to_string(),
         Type::U128 => "u128".to_string(),
+        Type::Usize => "usize".to_string(),
         Type::F32 => "f32".to_string(),
         Type::F64 => "f64".to_string(),
         Type::F128 => "f128".to_string(),
@@ -423,14 +425,21 @@ pub(super) fn field_storage_type(field: &Field) -> Type {
 pub(super) fn is_integer_type(ty: &Type) -> bool {
     matches!(
         transparent_codegen_type(ty),
-        Type::I32 | Type::I64 | Type::I128 | Type::U32 | Type::U64 | Type::U128
+        Type::I32
+            | Type::I64
+            | Type::I128
+            | Type::Isize
+            | Type::U32
+            | Type::U64
+            | Type::U128
+            | Type::Usize
     )
 }
 
 pub(super) fn is_unsigned_int_type(ty: &Type) -> bool {
     matches!(
         transparent_codegen_type(ty),
-        Type::U32 | Type::U64 | Type::U128
+        Type::U32 | Type::U64 | Type::U128 | Type::Usize
     )
 }
 
@@ -449,9 +458,11 @@ pub(super) fn numeric_constant_type(type_name: &str, field: &str) -> Option<Type
         "i32" => Some(Type::I32),
         "i64" => Some(Type::I64),
         "i128" => Some(Type::I128),
+        "isize" => Some(Type::Isize),
         "u32" => Some(Type::U32),
         "u64" => Some(Type::U64),
         "u128" => Some(Type::U128),
+        "usize" => Some(Type::Usize),
         "f32" => Some(Type::F32),
         "f64" => Some(Type::F64),
         "f128" => Some(Type::F128),

@@ -113,24 +113,35 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
     let source = r#"
         const main = (): void => {
             const signed: i128 = i128.MAX;
+            const pointerSigned: isize = isize.MIN;
             const signedMinLiteral: i128 = -170_141_183_460_469_231_731_687_303_715_884_105_728;
             const inferredHuge = 3_000_000_000_000_000_000_000;
             const explicitHuge: i128 = inferredHuge;
             const unsigned: u128 = u128.MAX;
+            const pointerUnsigned: usize = usize.MAX;
             const unsignedFromLiteral: u128 = 170_141_183_460_469_231_731_687_303_715_884_105_728;
             const smallUnsigned: u32 = 42;
             const unsignedSum: u64 = (smallUnsigned as u64) + 1;
             const wideFloat: f128 = unsignedSum as f128;
             const narrowed: u32 = wideFloat as u32;
             const signedNarrow: i64 = signed as i64;
+            let values: i32[] = [1, 2];
+            const count: usize = values.length;
+            const pushed: usize = values.push(3);
+            const first: i32 = values[0 as usize];
             console.log(signed);
+            console.log(pointerSigned);
             console.log(signedMinLiteral);
             console.log(explicitHuge);
             console.log(unsigned);
+            console.log(pointerUnsigned);
             console.log(unsignedFromLiteral);
             console.log(wideFloat);
             console.log(narrowed);
             console.log(signedNarrow);
+            console.log(count);
+            console.log(pushed);
+            console.log(first);
         };
     "#;
     let tokens = rsts_core::lexer::lex(source).unwrap();

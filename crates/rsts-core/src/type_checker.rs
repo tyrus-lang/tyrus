@@ -2027,12 +2027,12 @@ impl TypeChecker {
                 if matches!(transparent_value_type(&object_ty), Some(Type::Array(_)))
                     && matches!(field.as_str(), "length" | "capacity")
                 {
-                    return ValueType::Known(Type::I64);
+                    return ValueType::Known(Type::Usize);
                 }
                 if matches!(transparent_value_type(&object_ty), Some(Type::Str))
                     && field == "length"
                 {
-                    return ValueType::Known(Type::I64);
+                    return ValueType::Known(Type::Usize);
                 }
                 if matches!(transparent_value_type(&object_ty), Some(Type::Regex)) {
                     let property_type = match field.as_str() {
@@ -2875,7 +2875,7 @@ impl TypeChecker {
                 return optional_value_type(result, optional_receiver);
             }
             let (minimum, maximum, return_type, mutates) = match method {
-                "push" | "unshift" => (0, usize::MAX, Type::I64, true),
+                "push" | "unshift" => (0, usize::MAX, Type::Usize, true),
                 "reverse" => (0, 0, Type::Array(Box::new(element.clone())), true),
                 "includes" => (1, 1, Type::Bool, false),
                 "indexOf" | "lastIndexOf" => (1, 1, Type::I64, false),
@@ -2958,7 +2958,7 @@ impl TypeChecker {
                 } else if let Some(expected) = expected {
                     self.require_assignable(&expected, &actual, method, "E0308");
                 } else {
-                    self.require_assignable(&Type::I64, &actual, method, "E0308");
+                    self.require_assignable(&Type::Usize, &actual, method, "E0308");
                 }
             }
             return optional_value_type(ValueType::Known(return_type), optional_receiver);
@@ -3025,7 +3025,7 @@ impl TypeChecker {
                 for (index, arg) in args.iter().enumerate() {
                     let actual = self.check_expr(arg);
                     let expected = match method {
-                        "charAt" | "charCodeAt" => Some(Type::I64),
+                        "charAt" | "charCodeAt" => Some(Type::Usize),
                         "indexOf" | "lastIndexOf" => {
                             if index == 0 {
                                 Some(Type::Str)
@@ -3049,10 +3049,10 @@ impl TypeChecker {
                                 Some(Type::Str)
                             }
                         }
-                        "repeat" => Some(Type::I64),
+                        "repeat" => Some(Type::Usize),
                         "padStart" | "padEnd" => {
                             if index == 0 {
-                                Some(Type::I64)
+                                Some(Type::Usize)
                             } else {
                                 Some(Type::Str)
                             }
@@ -3549,7 +3549,7 @@ impl TypeChecker {
                 self.error_on_declaration(
                     code,
                     format!(
-                        "negative integer literal cannot be assigned to unsigned type `{expected}`; use `i32`, `i64`, or `i128` for negative values"
+                        "negative integer literal cannot be assigned to unsigned type `{expected}`; use `i32`, `i64`, `i128`, or `isize` for negative values"
                     ),
                     Some(subject),
                 );
@@ -4858,7 +4858,7 @@ fn is_lit_assignable_to(ty: &Type, expected: &Type) -> bool {
             Expr::StrLit(_) => matches!(transparent_type(expected), Type::Str),
             Expr::RegexLit { .. } => matches!(transparent_type(expected), Type::Regex),
             Expr::IntLit(_) => is_integer_type(transparent_type(expected)),
-            Expr::UIntLit(_) => matches!(transparent_type(expected), Type::U128),
+            Expr::UIntLit(_) => matches!(transparent_type(expected), Type::U128 | Type::Usize),
             Expr::FloatLit(_) => is_float_type(transparent_type(expected)),
             Expr::BoolLit(_) => matches!(transparent_type(expected), Type::Bool),
             _ => false,
@@ -4881,12 +4881,12 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
             !matches!(transparent_type(expected), Type::Lit(_))
                 && matches!(
                     transparent_type(expected),
-                    Type::I32 | Type::I64 | Type::I128
+                    Type::I32 | Type::I64 | Type::I128 | Type::Isize
                 )
         }
         ValueType::UnsignedIntegerLiteral => {
             !matches!(transparent_type(expected), Type::Lit(_))
-                && matches!(transparent_type(expected), Type::U128)
+                && matches!(transparent_type(expected), Type::U128 | Type::Usize)
         }
         ValueType::FloatLiteral => {
             !matches!(transparent_type(expected), Type::Lit(_))
@@ -5224,12 +5224,19 @@ fn is_numeric_type(ty: &Type) -> bool {
 fn is_integer_type(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::I32 | Type::I64 | Type::I128 | Type::U32 | Type::U64 | Type::U128
+        Type::I32
+            | Type::I64
+            | Type::I128
+            | Type::Isize
+            | Type::U32
+            | Type::U64
+            | Type::U128
+            | Type::Usize
     )
 }
 
 fn is_unsigned_integer_type(ty: &Type) -> bool {
-    matches!(ty, Type::U32 | Type::U64 | Type::U128)
+    matches!(ty, Type::U32 | Type::U64 | Type::U128 | Type::Usize)
 }
 
 fn is_float_type(ty: &Type) -> bool {
@@ -5244,9 +5251,11 @@ fn numeric_constant_type(type_name: &str, field: &str) -> Option<Type> {
         "i32" => Some(Type::I32),
         "i64" => Some(Type::I64),
         "i128" => Some(Type::I128),
+        "isize" => Some(Type::Isize),
         "u32" => Some(Type::U32),
         "u64" => Some(Type::U64),
         "u128" => Some(Type::U128),
+        "usize" => Some(Type::Usize),
         "f32" => Some(Type::F32),
         "f64" => Some(Type::F64),
         "f128" => Some(Type::F128),
@@ -5798,10 +5807,10 @@ fn match_variant_literal(variant: &Type, literal: &Expr) -> bool {
         Type::Str => matches!(literal, Expr::StrLit(_)),
         Type::Regex => matches!(literal, Expr::RegexLit { .. }),
         Type::Bool => matches!(literal, Expr::BoolLit(_)),
-        Type::I32 | Type::I64 | Type::I128 | Type::U32 | Type::U64 => {
+        Type::I32 | Type::I64 | Type::I128 | Type::Isize | Type::U32 | Type::U64 => {
             matches!(literal, Expr::IntLit(_))
         }
-        Type::U128 => matches!(literal, Expr::IntLit(_) | Expr::UIntLit(_)),
+        Type::U128 | Type::Usize => matches!(literal, Expr::IntLit(_) | Expr::UIntLit(_)),
         Type::F32 | Type::F64 | Type::F128 => matches!(literal, Expr::FloatLit(_)),
         Type::Never => matches!(literal, Expr::Null),
         Type::Optional(_) => matches!(literal, Expr::Null),
@@ -5863,9 +5872,11 @@ fn type_matches_typeof_name(ty: &Type, type_name: &str) -> bool {
         Type::I32 => type_name == "i32",
         Type::I64 => type_name == "i64",
         Type::I128 => type_name == "i128",
+        Type::Isize => type_name == "isize",
         Type::U32 => type_name == "u32",
         Type::U64 => type_name == "u64",
         Type::U128 => type_name == "u128",
+        Type::Usize => type_name == "usize",
         Type::F32 => type_name == "f32",
         Type::F64 => type_name == "f64",
         Type::F128 => type_name == "f128",

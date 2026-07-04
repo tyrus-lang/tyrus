@@ -18,8 +18,8 @@ unsafe extern "C" fn not_found_handler(_: *const HttpRequest, response: *mut Htt
 fn native_array(values: &[*const c_char]) -> RstsStringArray {
     RstsStringArray {
         data: values.as_ptr(),
-        length: values.len() as i64,
-        capacity: values.len() as i64,
+        length: values.len(),
+        capacity: values.len(),
     }
 }
 

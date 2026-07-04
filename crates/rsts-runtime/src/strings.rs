@@ -184,8 +184,8 @@ pub unsafe extern "C" fn rsts_regex_exec(
     }
     *out = RstsArray {
         data,
-        length: count as i64,
-        capacity: count as i64,
+        length: count,
+        capacity: count,
     };
     1
 }
@@ -235,8 +235,8 @@ pub unsafe extern "C" fn rsts_regex_exec_all(
         }
         match_arrays.push(RstsArray {
             data,
-            length: count as i64,
-            capacity: count as i64,
+            length: count,
+            capacity: count,
         });
     }
     let match_count = match_arrays.len();
@@ -257,8 +257,8 @@ pub unsafe extern "C" fn rsts_regex_exec_all(
     std::mem::forget(match_arrays);
     *out = RstsArray {
         data: outer_data,
-        length: match_count as i64,
-        capacity: match_count as i64,
+        length: match_count,
+        capacity: match_count,
     };
     match_count as i64
 }
@@ -310,8 +310,8 @@ pub unsafe extern "C" fn rsts_regex_split(
         data.push(alloc_string(part) as *const c_char);
     }
     let ptr = data.as_mut_ptr();
-    let len = data.len() as i64;
-    let cap = data.capacity() as i64;
+    let len = data.len();
+    let cap = data.capacity();
     std::mem::forget(data);
     unsafe {
         (*out_array).data = ptr as *mut u8;
@@ -805,8 +805,8 @@ pub unsafe extern "C" fn rsts_string_split(
         data.push(alloc_string(part) as *const c_char);
     }
     let ptr = data.as_mut_ptr();
-    let len = data.len() as i64;
-    let cap = data.capacity() as i64;
+    let len = data.len();
+    let cap = data.capacity();
     std::mem::forget(data);
     unsafe {
         (*out_array).data = ptr as *mut u8;

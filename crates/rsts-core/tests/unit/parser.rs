@@ -251,7 +251,7 @@ fn parses_typescript_style_tuple_types() {
 #[test]
 fn parses_full_numeric_types_and_numeric_constants() {
     let program = parse(
-        "const main = (): void => { const a: i128 = i128.MAX; const b: u64 = u64.MIN; const c: f128 = f128.MAX; };",
+        "const main = (): void => { const a: i128 = i128.MAX; const b: usize = usize.MIN; const c: f128 = f128.MAX; const d: isize = isize.MAX; };",
     );
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
@@ -267,7 +267,7 @@ fn parses_full_numeric_types_and_numeric_constants() {
     assert!(matches!(
         &body[1],
         Stmt::VarDecl {
-            ty: Type::U64,
+            ty: Type::Usize,
             value: Some(Expr::FieldAccess { field, .. }),
             ..
         } if field == "MIN"
@@ -276,6 +276,14 @@ fn parses_full_numeric_types_and_numeric_constants() {
         &body[2],
         Stmt::VarDecl {
             ty: Type::F128,
+            value: Some(Expr::FieldAccess { field, .. }),
+            ..
+        } if field == "MAX"
+    ));
+    assert!(matches!(
+        &body[3],
+        Stmt::VarDecl {
+            ty: Type::Isize,
             value: Some(Expr::FieldAccess { field, .. }),
             ..
         } if field == "MAX"

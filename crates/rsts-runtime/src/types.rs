@@ -18,15 +18,15 @@ pub struct HttpResponse {
 #[repr(C)]
 pub struct RstsStringArray {
     pub data: *const *const c_char,
-    pub length: i64,
-    pub capacity: i64,
+    pub length: usize,
+    pub capacity: usize,
 }
 
 #[repr(C)]
 pub struct RstsArray {
     pub data: *mut u8,
-    pub length: i64,
-    pub capacity: i64,
+    pub length: usize,
+    pub capacity: usize,
 }
 
 #[repr(C)]

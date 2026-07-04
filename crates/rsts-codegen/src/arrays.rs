@@ -75,9 +75,9 @@ impl<'ctx> Codegen<'ctx> {
         element: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let element_type = self.llvm_type(element);
-        let i64_type = self.context.i64_type();
+        let usize_type = self.usize_type();
         let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let length = i64_type.const_int(values.len() as u64, false);
+        let length = usize_type.const_int(values.len() as u64, false);
         let element_size = element_type
             .size_of()
             .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
@@ -85,7 +85,8 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_int_mul(element_size, length, "array_allocation_size")
             .unwrap();
-        let malloc = self.declare_libc_fn("malloc", &[i64_type.into()], Some(pointer_type.into()));
+        let malloc =
+            self.declare_libc_fn("malloc", &[usize_type.into()], Some(pointer_type.into()));
         let data = self
             .builder
             .build_call(malloc, &[allocation_size.into()], "array_data")
@@ -100,7 +101,7 @@ impl<'ctx> Codegen<'ctx> {
                     .build_gep(
                         element_type,
                         data,
-                        &[i64_type.const_int(index as u64, false)],
+                        &[usize_type.const_int(index as u64, false)],
                         "array_element",
                     )
                     .unwrap()
@@ -176,7 +177,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_extract_value(array, 1, "array_length")
             .unwrap()
             .into_int_value();
-        let index = self.emit_expr_as(index, &Type::I64)?.into_int_value();
+        let index = self.emit_expr_as(index, &Type::Usize)?.into_int_value();
         self.emit_array_bounds_check(index, length)?;
         let slot = unsafe {
             self.builder
@@ -204,26 +205,12 @@ impl<'ctx> Codegen<'ctx> {
         let valid = self
             .context
             .append_basic_block(function, "array.bounds.valid");
-        let i64_type = self.context.i64_type();
-        let negative = self
-            .builder
-            .build_int_compare(
-                IntPredicate::SLT,
-                index,
-                i64_type.const_zero(),
-                "index_negative",
-            )
-            .unwrap();
         let too_large = self
             .builder
-            .build_int_compare(IntPredicate::SGE, index, length, "index_too_large")
-            .unwrap();
-        let invalid = self
-            .builder
-            .build_or(negative, too_large, "index_invalid")
+            .build_int_compare(IntPredicate::UGE, index, length, "index_too_large")
             .unwrap();
         self.builder
-            .build_conditional_branch(invalid, error, valid)
+            .build_conditional_branch(too_large, error, valid)
             .unwrap();
 
         self.builder.position_at_end(error);

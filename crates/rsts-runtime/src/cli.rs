@@ -355,8 +355,8 @@ pub unsafe extern "C" fn __rsts_cli_multiselect(
         .map(|value| alloc(value) as *const c_char)
         .collect();
     let pointer = data.as_mut_ptr();
-    let length = data.len() as i64;
-    let capacity = data.capacity() as i64;
+    let length = data.len();
+    let capacity = data.capacity();
     std::mem::forget(data);
     if !out.is_null() {
         (*out).data = pointer as *mut u8;
