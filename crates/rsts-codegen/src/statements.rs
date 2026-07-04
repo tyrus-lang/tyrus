@@ -157,14 +157,14 @@ impl<'ctx> Codegen<'ctx> {
                 let (array_slot, array_type) = self
                     .load_var(name)
                     .ok_or_else(|| format!("internal: `{name}` not found in codegen"))?;
-                // `m["k"] = v` on a dynamic map inserts into the runtime hash map.
-                if let Type::Map(_, value_ty) = transparent_codegen_type(&array_type).clone() {
+                // `m[k] = v` on a dynamic map inserts into the runtime hash map.
+                if let Type::Map(key_ty, value_ty) = transparent_codegen_type(&array_type).clone() {
                     let handle = self
                         .builder
                         .build_load(self.llvm_type(&array_type), array_slot, name)
                         .unwrap()
                         .into_pointer_value();
-                    return self.emit_map_insert(handle, index, value, &value_ty);
+                    return self.emit_map_insert(handle, index, &key_ty, value, &value_ty);
                 }
                 // Tuple element assignment: fixed positions, literal index, so
                 // store directly into the struct field via GEP.
@@ -781,14 +781,21 @@ impl<'ctx> Codegen<'ctx> {
         let array_type = self
             .expr_type_hint(iterable)
             .ok_or_else(|| "error: cannot infer array type for for...of".to_string())?;
-        let Type::Array(element) = transparent_codegen_type(&array_type) else {
-            return Err(format!(
-                "error: cannot iterate non-array type `{array_type}`"
-            ));
-        };
-        let element_type = self.resolve_type(element);
+        // A set iterates its values; a map iterates its `[K, V]` entries. Both
+        // are materialized into an array and iterated the same way.
+        let (array, element_type) =
+            if let Some((array, element)) = self.emit_collection_iterable(iterable, &array_type)? {
+                (array.into_struct_value(), element)
+            } else {
+                let Type::Array(element) = transparent_codegen_type(&array_type) else {
+                    return Err(format!(
+                        "error: cannot iterate non-array type `{array_type}`"
+                    ));
+                };
+                let element_type = self.resolve_type(element);
+                (self.emit_expr(iterable)?.into_struct_value(), element_type)
+            };
         let element_llvm = self.llvm_type(&element_type);
-        let array = self.emit_expr(iterable)?.into_struct_value();
         let data = self
             .builder
             .build_extract_value(array, 0, "forof_data")

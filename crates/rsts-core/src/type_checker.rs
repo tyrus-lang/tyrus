@@ -1207,18 +1207,11 @@ impl TypeChecker {
                 }
                 // A dynamic map is keyed by string; every other indexable type
                 // (arrays, tuples) is keyed by an integer.
-                if let ValueType::Known(Type::Map(_, value_ty)) = &target.ty {
+                if let ValueType::Known(Type::Map(key_ty, value_ty)) = &target.ty {
+                    let key_ty = key_ty.as_ref().clone();
                     let value_ty = value_ty.as_ref().clone();
-                    let index_ty = self.check_expr(index);
-                    if !matches!(index_ty, ValueType::Known(ref ty) if matches!(transparent_type(ty), Type::Str))
-                        && !matches!(index_ty, ValueType::Error | ValueType::Unknown)
-                    {
-                        self.error(
-                            "E0277",
-                            format!("map key must be a string, found `{}`", index_ty.display()),
-                            expression_subject(index),
-                        );
-                    }
+                    let index_ty = self.check_expr_as(index, &key_ty);
+                    self.require_assignable(&key_ty, &index_ty, name, "E0308");
                     let actual = self.check_expr_as(value, &value_ty);
                     self.require_assignable(&value_ty, &actual, name, "E0308");
                     return;
@@ -1367,6 +1360,13 @@ impl TypeChecker {
                 let element_ty = match &iterable_ty {
                     ValueType::Known(Type::Array(element)) => Some(element.as_ref().clone()),
                     ValueType::Array(values) => infer_array_element_type(values),
+                    // A `Set<T>` iterates its values; a `Map<K, V>` iterates its
+                    // `[K, V]` entries (matching JavaScript).
+                    ValueType::Known(Type::Set(element)) => Some(element.as_ref().clone()),
+                    ValueType::Known(Type::Map(key, value)) => Some(Type::Tuple(vec![
+                        key.as_ref().clone(),
+                        value.as_ref().clone(),
+                    ])),
                     ValueType::Error | ValueType::Unknown => Some(Type::Unknown),
                     _ => None,
                 };
@@ -1375,7 +1375,7 @@ impl TypeChecker {
                     self.error(
                         "E0308",
                         format!(
-                            "for...of requires an array, found `{}`",
+                            "for...of requires an array, set or map, found `{}`",
                             iterable_ty.display()
                         ),
                         expression_subject(iterable),
@@ -1931,6 +1931,12 @@ impl TypeChecker {
                 self.check_new_regex(pattern, flags.as_deref());
                 ValueType::Known(Type::Regex)
             }
+            Expr::NewSet { ty, initial } => self.check_new_set(ty.as_ref(), initial.as_deref()),
+            Expr::NewMap {
+                key,
+                value,
+                initial,
+            } => self.check_new_map(key.as_ref(), value.as_ref(), initial.as_deref()),
             Expr::IntLit(value) if *value < 0 => ValueType::NegativeIntegerLiteral,
             Expr::IntLit(_) => ValueType::IntegerLiteral,
             Expr::UIntLit(_) => ValueType::UnsignedIntegerLiteral,
@@ -2097,8 +2103,10 @@ impl TypeChecker {
                     }
                 }
                 let object_ty = self.check_expr(object);
-                if matches!(transparent_value_type(&object_ty), Some(Type::Map(_, _)))
-                    && field == "size"
+                if matches!(
+                    transparent_value_type(&object_ty),
+                    Some(Type::Map(_, _) | Type::Set(_))
+                ) && field == "size"
                 {
                     return ValueType::Known(Type::Usize);
                 }
@@ -2106,7 +2114,17 @@ impl TypeChecker {
                     self.error(
                         "E0609",
                         format!(
-                            "no property `{field}` on a map; use `size`, `has`, `delete` or `keys`"
+                            "no property `{field}` on a map; use `size`, or the `get`/`set`/`has`/`delete`/`keys`/`values`/`entries` methods"
+                        ),
+                        Some(field),
+                    );
+                    return ValueType::Error;
+                }
+                if let Some(Type::Set(_)) = transparent_value_type(&object_ty) {
+                    self.error(
+                        "E0609",
+                        format!(
+                            "no property `{field}` on a set; use `size`, or the `add`/`has`/`delete`/`values` methods"
                         ),
                         Some(field),
                     );
@@ -2230,20 +2248,13 @@ impl TypeChecker {
                     return ValueType::Error;
                 }
                 let object_ty = self.check_expr(object);
-                // A dynamic map is keyed by string and reading `m["k"]` yields
-                // `T?`, since the key may be absent at runtime.
-                if let ValueType::Known(Type::Map(_, value)) = &object_ty {
+                // Reading `m[k]` on a map yields `V?`, since the key may be absent
+                // at runtime. The index must be assignable to the key type.
+                if let ValueType::Known(Type::Map(key, value)) = &object_ty {
+                    let key = key.as_ref().clone();
                     let value = value.as_ref().clone();
-                    let index_ty = self.check_expr(index);
-                    if !matches!(index_ty, ValueType::Known(ref ty) if matches!(transparent_type(ty), Type::Str))
-                        && !matches!(index_ty, ValueType::Error | ValueType::Unknown)
-                    {
-                        self.error(
-                            "E0277",
-                            format!("map key must be a string, found `{}`", index_ty.display()),
-                            expression_subject(index),
-                        );
-                    }
+                    let index_ty = self.check_expr_as(index, &key);
+                    self.require_assignable(&key, &index_ty, "index", "E0308");
                     return ValueType::Known(Type::Optional(Box::new(value)));
                 }
                 let index_ty = self.check_expr(index);
@@ -2578,6 +2589,86 @@ impl TypeChecker {
                 ValueType::Known(Type::Bool)
             }
         }
+    }
+
+    /// Type-checks `new Set<T>()` / `new Set([...])`. The element type comes from
+    /// the type argument or is inferred from an array initializer.
+    fn check_new_set(&mut self, ty: Option<&Type>, initial: Option<&Expr>) -> ValueType {
+        let element = match (ty, initial) {
+            (Some(t), Some(init)) => {
+                self.check_expr_as(init, &Type::Array(Box::new(t.clone())));
+                Some(t.clone())
+            }
+            (Some(t), None) => Some(t.clone()),
+            (None, Some(init)) => match self.check_expr(init) {
+                ValueType::Array(values) => infer_array_element_type(&values),
+                ValueType::Known(Type::Array(element)) => Some(*element),
+                _ => {
+                    self.error(
+                        "E0282",
+                        "`new Set(...)` initializer must be an array literal".to_string(),
+                        None,
+                    );
+                    None
+                }
+            },
+            (None, None) => None,
+        };
+        let Some(element) = element else {
+            self.error(
+                "E0282",
+                "cannot infer `Set` element type; add a type argument like `new Set<i32>()`"
+                    .to_string(),
+                None,
+            );
+            return ValueType::Error;
+        };
+        if !is_collection_key_type(&element) {
+            self.error(
+                "set-invalid-element",
+                format!(
+                    "`Set` elements must be a string or a numeric or boolean type, found `{element}`"
+                ),
+                None,
+            );
+            return ValueType::Error;
+        }
+        ValueType::Known(Type::Set(Box::new(element)))
+    }
+
+    /// Type-checks `new Map<K, V>()` / `new Map([[k, v], ...])`. Both type
+    /// arguments are required (they are not inferred from the initializer).
+    fn check_new_map(
+        &mut self,
+        key: Option<&Type>,
+        value: Option<&Type>,
+        initial: Option<&Expr>,
+    ) -> ValueType {
+        let (Some(key), Some(value)) = (key, value) else {
+            self.error(
+                "E0282",
+                "cannot infer `Map` types; add type arguments like `new Map<string, i32>()`"
+                    .to_string(),
+                None,
+            );
+            if let Some(init) = initial {
+                self.check_expr(init);
+            }
+            return ValueType::Error;
+        };
+        if !is_collection_key_type(key) {
+            self.error(
+                "map-invalid-key",
+                format!("`Map` keys must be a string or a numeric or boolean type, found `{key}`"),
+                None,
+            );
+            return ValueType::Error;
+        }
+        if let Some(init) = initial {
+            let entry = Type::Tuple(vec![key.clone(), value.clone()]);
+            self.check_expr_as(init, &Type::Array(Box::new(entry)));
+        }
+        ValueType::Known(Type::Map(Box::new(key.clone()), Box::new(value.clone())))
     }
 
     fn check_new_regex(&mut self, pattern: &Expr, flags: Option<&Expr>) {
@@ -2942,14 +3033,36 @@ impl TypeChecker {
 
     /// Checks a method call on a dynamic map: `has(key)`, `delete(key)` and
     /// `keys()`. The receiver has already been resolved to a `Type::Map`.
-    fn check_map_method(&mut self, object: &Expr, method: &str, args: &[Expr]) -> ValueType {
+    fn check_map_method(
+        &mut self,
+        object: &Expr,
+        key: &Type,
+        value: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let _ = object;
         let (minimum, maximum, return_type) = match method {
+            "set" => (
+                2,
+                2,
+                Type::Map(Box::new(key.clone()), Box::new(value.clone())),
+            ),
+            "get" => (1, 1, Type::Optional(Box::new(value.clone()))),
             "has" | "delete" => (1, 1, Type::Bool),
-            "keys" => (0, 0, Type::Array(Box::new(Type::Str))),
+            "keys" => (0, 0, Type::Array(Box::new(key.clone()))),
+            "values" => (0, 0, Type::Array(Box::new(value.clone()))),
+            "entries" => (
+                0,
+                0,
+                Type::Array(Box::new(Type::Tuple(vec![key.clone(), value.clone()]))),
+            ),
             _ => {
                 self.error(
                     "E0599",
-                    format!("no method named `{method}` for a map; use `has`, `delete` or `keys`"),
+                    format!(
+                        "no method named `{method}` for a map; use `set`, `get`, `has`, `delete`, `keys`, `values` or `entries` (iterate entries with `for...of`)"
+                    ),
                     Some(method),
                 );
                 for arg in args {
@@ -2968,20 +3081,56 @@ impl TypeChecker {
                 Some(method),
             );
         }
-        // `has`/`delete` take a single string key.
-        for arg in args {
-            let actual = self.check_expr(arg);
-            if !matches!(actual, ValueType::Known(ref ty) if matches!(transparent_type(ty), Type::Str))
-                && !matches!(actual, ValueType::Error | ValueType::Unknown)
-            {
-                self.error(
-                    "E0277",
-                    format!("map key must be a string, found `{}`", actual.display()),
-                    expression_subject(arg),
-                );
-            }
+        // The first argument is a key; `set` takes a value as the second.
+        for (index, arg) in args.iter().enumerate() {
+            let expected = if index == 0 { key } else { value };
+            let actual = self.check_expr_as(arg, expected);
+            self.require_assignable(expected, &actual, method, "E0308");
         }
-        let _ = object;
+        ValueType::Known(return_type)
+    }
+
+    /// Type-checks a method call on a `Set`: `add`, `has`, `delete` and
+    /// `values`. `add` returns the set for chaining.
+    fn check_set_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "add" => (1, 1, Type::Set(Box::new(element.clone()))),
+            "has" | "delete" => (1, 1, Type::Bool),
+            "values" => (0, 0, Type::Array(Box::new(element.clone()))),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for a set; use `add`, `has`, `delete` or `values`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        for arg in args {
+            let actual = self.check_expr_as(arg, element);
+            self.require_assignable(element, &actual, method, "E0308");
+        }
         ValueType::Known(return_type)
     }
 
@@ -3049,8 +3198,14 @@ impl TypeChecker {
         } else {
             (object_ty, false)
         };
-        if let ValueType::Known(Type::Map(_, _)) = &object_ty {
-            let result = self.check_map_method(object, method, args);
+        if let ValueType::Known(Type::Map(key, value)) = &object_ty {
+            let (key, value) = (key.as_ref().clone(), value.as_ref().clone());
+            let result = self.check_map_method(object, &key, &value, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::Set(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_set_method(object, &element, method, args);
             return optional_value_type(result, optional_receiver);
         }
         if let Some((element, readonly_receiver)) = match &object_ty {
@@ -5535,6 +5690,13 @@ fn is_float_type(ty: &Type) -> bool {
     matches!(ty, Type::F32 | Type::F64 | Type::F128)
 }
 
+/// Whether `ty` may be a `Set` element or `Map` key: a scalar the runtime can
+/// hash by content (string) or by raw bytes (numbers and booleans).
+fn is_collection_key_type(ty: &Type) -> bool {
+    let ty = transparent_type(ty);
+    matches!(ty, Type::Str | Type::Bool) || is_integer_type(ty) || is_float_type(ty)
+}
+
 fn numeric_constant_type(type_name: &str, field: &str) -> Option<Type> {
     if !matches!(field, "MIN" | "MAX") {
         return None;
@@ -6196,6 +6358,11 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
             walk_expr_mutations(pattern, names);
             if let Some(flags) = flags {
                 walk_expr_mutations(flags, names);
+            }
+        }
+        Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+            if let Some(initial) = initial {
+                walk_expr_mutations(initial, names);
             }
         }
         Expr::ArrowFn { body, .. } => walk_block_mutations(body, names),

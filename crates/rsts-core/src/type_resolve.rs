@@ -135,6 +135,7 @@ impl GenericDefs {
             Type::Map(key, value) => {
                 Type::Map(Box::new(recur(key, diags)), Box::new(recur(value, diags)))
             }
+            Type::Set(value) => Type::Set(Box::new(recur(value, diags))),
             Type::Readonly(inner) => Type::Readonly(Box::new(recur(inner, diags))),
             Type::Ref(inner) => Type::Ref(Box::new(recur(inner, diags))),
             Type::MutRef(inner) => Type::MutRef(Box::new(recur(inner, diags))),
@@ -206,6 +207,17 @@ impl GenericDefs {
             "Extract" => return self.exclude_extract(name, &args, diags, true),
             "ReturnType" => return self.return_type(&args, diags),
             "Parameters" => return self.parameters(&args, diags),
+            // Runtime collections written with generic syntax.
+            "Set" if args.len() == 1 => {
+                return Type::Set(Box::new(args.into_iter().next().unwrap()))
+            }
+            "Map" if args.len() == 2 => {
+                let mut args = args.into_iter();
+                return Type::Map(
+                    Box::new(args.next().unwrap()),
+                    Box::new(args.next().unwrap()),
+                );
+            }
             _ => {}
         }
         let Some(expected) = self.arity(name) else {
@@ -738,6 +750,7 @@ pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
             Box::new(substitute(key, map)),
             Box::new(substitute(value, map)),
         ),
+        Type::Set(value) => Type::Set(Box::new(substitute(value, map))),
         Type::Readonly(inner) => Type::Readonly(Box::new(substitute(inner, map))),
         Type::Ref(inner) => Type::Ref(Box::new(substitute(inner, map))),
         Type::MutRef(inner) => Type::MutRef(Box::new(substitute(inner, map))),
@@ -1052,6 +1065,29 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             normalize_expr(pattern, defs, diags);
             if let Some(flags) = flags {
                 normalize_expr(flags, defs, diags);
+            }
+        }
+        Expr::NewSet { ty, initial } => {
+            if let Some(ty) = ty {
+                resolve_in_place(ty, defs, diags);
+            }
+            if let Some(initial) = initial {
+                normalize_expr(initial, defs, diags);
+            }
+        }
+        Expr::NewMap {
+            key,
+            value,
+            initial,
+        } => {
+            if let Some(key) = key {
+                resolve_in_place(key, defs, diags);
+            }
+            if let Some(value) = value {
+                resolve_in_place(value, defs, diags);
+            }
+            if let Some(initial) = initial {
+                normalize_expr(initial, defs, diags);
             }
         }
         Expr::Not(inner)

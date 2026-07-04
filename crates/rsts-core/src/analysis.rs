@@ -1032,6 +1032,13 @@ impl<'a> NodeSpanCollector<'a> {
                     self.expression(flags);
                 }
             }
+            Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+                self.seek(|token| matches!(token, Token::New));
+                start = self.last_start();
+                if let Some(initial) = initial {
+                    self.expression(initial);
+                }
+            }
             Expr::TemplateLit(parts) => {
                 self.seek(|token| matches!(token, Token::TemplateLit(_)));
                 start = self.last_start();
@@ -1323,6 +1330,11 @@ impl<'a> NodeSpanCollector<'a> {
                 self.synthetic_expression(pattern, range);
                 if let Some(flags) = flags {
                     self.synthetic_expression(flags, range);
+                }
+            }
+            Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+                if let Some(initial) = initial {
+                    self.synthetic_expression(initial, range);
                 }
             }
             Expr::If {
@@ -3447,6 +3459,11 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
             collect_expr(pattern, prototypes);
             if let Some(flags) = flags {
                 collect_expr(flags, prototypes);
+            }
+        }
+        Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+            if let Some(initial) = initial {
+                collect_expr(initial, prototypes);
             }
         }
         Expr::If {

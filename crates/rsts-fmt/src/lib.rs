@@ -366,6 +366,29 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
                 collect_expr_names(flags, used);
             }
         }
+        Expr::NewSet { ty, initial } => {
+            if let Some(ty) = ty {
+                collect_type_names(ty, used);
+            }
+            if let Some(initial) = initial {
+                collect_expr_names(initial, used);
+            }
+        }
+        Expr::NewMap {
+            key,
+            value,
+            initial,
+        } => {
+            if let Some(key) = key {
+                collect_type_names(key, used);
+            }
+            if let Some(value) = value {
+                collect_type_names(value, used);
+            }
+            if let Some(initial) = initial {
+                collect_expr_names(initial, used);
+            }
+        }
         Expr::FnCall {
             callee,
             type_args,
@@ -467,6 +490,7 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
             collect_type_names(key, used);
             collect_type_names(value, used);
         }
+        Type::Set(value) => collect_type_names(value, used),
         Type::Conditional {
             check,
             bound,
@@ -1064,6 +1088,18 @@ mod utility_type_fmt_tests {
     fn formats_dynamic_map_type() {
         let out = fmt("type Scores = Record<string, i32>;\n");
         assert!(out.contains("type Scores = Record<string, i32>"));
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
+    fn formats_set_and_map_collections() {
+        let out = fmt(
+            "type Ids = Set<i32>;\ntype Scores = Map<string, i32>;\nconst run = (): void => {\nlet s: Ids = new Set<i32>([1, 2]);\nlet m: Scores = new Map<string, i32>();\nconsole.log(s.size);\nconsole.log(m.size);\n};\n",
+        );
+        assert!(out.contains("type Ids = Set<i32>"));
+        assert!(out.contains("type Scores = Map<string, i32>"));
+        assert!(out.contains("new Set<i32>([1, 2])"));
+        assert!(out.contains("new Map<string, i32>()"));
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
     }
 }

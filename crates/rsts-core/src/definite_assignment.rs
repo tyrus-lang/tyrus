@@ -433,6 +433,11 @@ impl Analyzer {
                     self.reads(flags, assigned, out);
                 }
             }
+            Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+                if let Some(initial) = initial {
+                    self.reads(initial, assigned, out);
+                }
+            }
             Expr::In { key, object } => {
                 self.reads(key, assigned, out);
                 self.reads(object, assigned, out);

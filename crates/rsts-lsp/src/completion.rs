@@ -331,6 +331,7 @@ fn member_completion_items_for_type(ty: &Type) -> Option<Vec<CompletionItem>> {
         Type::Named(name) if name == "HttpRouter" => Some(http_router_completion_items()),
         Type::Array(_) => Some(array_completion_items()),
         Type::Map(_, _) => Some(map_completion_items()),
+        Type::Set(_) => Some(set_completion_items()),
         Type::Str => Some(string_completion_items()),
         Type::Regex => Some(regex_completion_items()),
         Type::Lit(expr) if matches!(expr.as_ref(), rsts_core::ast::Expr::StrLit(_)) => {
@@ -412,6 +413,23 @@ fn parse_completion_type(source: &str) -> Option<Type> {
                 return Some(Type::Map(Box::new(Type::Str), Box::new(value_ty)));
             }
         }
+    }
+    if let Some(inner) = source
+        .strip_prefix("Map<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        if let Some((key, value)) = inner.split_once(',') {
+            let key_ty = parse_completion_type(key.trim()).unwrap_or(Type::Unknown);
+            let value_ty = parse_completion_type(value.trim()).unwrap_or(Type::Unknown);
+            return Some(Type::Map(Box::new(key_ty), Box::new(value_ty)));
+        }
+    }
+    if let Some(inner) = source
+        .strip_prefix("Set<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::Set(Box::new(element)));
     }
     if let Some(inner) = source.strip_suffix('?') {
         return parse_completion_type(inner).map(|ty| Type::Optional(Box::new(ty)));
@@ -1134,9 +1152,52 @@ pub(super) fn array_completion_items() -> Vec<CompletionItem> {
 
 pub(super) fn map_completion_items() -> Vec<CompletionItem> {
     let mut items = [
-        ("has", "(key: string) => boolean", &["key"][..]),
-        ("delete", "(key: string) => boolean", &["key"][..]),
-        ("keys", "() => string[]", &[][..]),
+        ("get", "(key: K) => V?", &["key"][..]),
+        (
+            "set",
+            "(key: K, value: V) => Map<K, V>",
+            &["key", "value"][..],
+        ),
+        ("has", "(key: K) => boolean", &["key"][..]),
+        ("delete", "(key: K) => boolean", &["key"][..]),
+        ("keys", "() => K[]", &[][..]),
+        ("values", "() => V[]", &[][..]),
+        ("entries", "() => [K, V][]", &[][..]),
+    ]
+    .into_iter()
+    .map(|(name, detail, parameters)| {
+        let mut item = CompletionItem {
+            label: name.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(detail.to_string()),
+            ..CompletionItem::default()
+        };
+        apply_function_snippet(
+            &mut item,
+            name,
+            &parameters
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect::<Vec<_>>(),
+        );
+        item
+    })
+    .collect::<Vec<_>>();
+    items.push(CompletionItem {
+        label: "size".to_string(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some("usize".to_string()),
+        ..CompletionItem::default()
+    });
+    items
+}
+
+pub(super) fn set_completion_items() -> Vec<CompletionItem> {
+    let mut items = [
+        ("add", "(value: T) => Set<T>", &["value"][..]),
+        ("has", "(value: T) => boolean", &["value"][..]),
+        ("delete", "(value: T) => boolean", &["value"][..]),
+        ("values", "() => T[]", &[][..]),
     ]
     .into_iter()
     .map(|(name, detail, parameters)| {

@@ -73,6 +73,8 @@ pub enum Type {
     /// Dynamic map with string keys — `Record<string, T>`. A runtime hash map
     /// (distinct from the compile-time struct produced by literal-keyed records).
     Map(Box<Type>, Box<Type>),
+    /// `Set<T>` — a runtime hash set of unique values.
+    Set(Box<Type>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -193,6 +195,7 @@ impl std::fmt::Display for Type {
             } => write!(f, "{check} extends {bound} ? {then} : {otherwise}"),
             Type::InferVar(name) => write!(f, "infer {name}"),
             Type::Map(key, value) => write!(f, "Record<{key}, {value}>"),
+            Type::Set(value) => write!(f, "Set<{value}>"),
         }
     }
 }
@@ -240,6 +243,9 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
         Expr::Pipeline { .. } => false,
         Expr::NewRegex { pattern, flags } => {
             contains_outer_topic(pattern) || flags.as_deref().is_some_and(contains_outer_topic)
+        }
+        Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+            initial.as_deref().is_some_and(contains_outer_topic)
         }
         Expr::TemplateLit(parts) => parts.iter().any(|part| match part {
             TemplatePart::Text(_) => false,
@@ -571,6 +577,17 @@ pub enum Expr {
     NewRegex {
         pattern: Box<Expr>,
         flags: Option<Box<Expr>>,
+    },
+    /// `new Set<T>()` or `new Set([...])`.
+    NewSet {
+        ty: Option<Type>,
+        initial: Option<Box<Expr>>,
+    },
+    /// `new Map<K, V>()` or `new Map([[k, v], ...])`.
+    NewMap {
+        key: Option<Type>,
+        value: Option<Type>,
+        initial: Option<Box<Expr>>,
     },
     TemplateLit(Vec<TemplatePart>),
     IntLit(i128),

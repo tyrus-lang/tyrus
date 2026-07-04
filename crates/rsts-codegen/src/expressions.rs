@@ -491,6 +491,10 @@ impl<'ctx> Codegen<'ctx> {
                 {
                     return self.emit_map_size(object);
                 }
+                if matches!(transparent_codegen_type(&object_type), Type::Set(_)) && field == "size"
+                {
+                    return self.emit_set_size(object);
+                }
                 match transparent_codegen_type(&object_type) {
                     Type::Named(name) => {
                         let index = self
@@ -524,10 +528,10 @@ impl<'ctx> Codegen<'ctx> {
                 let object_type = self
                     .expr_type_hint(object)
                     .ok_or_else(|| "error: cannot infer indexed value type".to_string())?;
-                // `m["k"]` on a dynamic map returns `T?` (the key may be absent).
-                if let Type::Map(_, value_ty) = transparent_codegen_type(&object_type) {
-                    let value_ty = value_ty.as_ref().clone();
-                    return self.emit_map_get(object, index, &value_ty);
+                // `m[k]` on a dynamic map returns `V?` (the key may be absent).
+                if let Type::Map(key_ty, _) = transparent_codegen_type(&object_type) {
+                    let key_ty = key_ty.as_ref().clone();
+                    return self.emit_map_get(object, index, &key_ty);
                 }
                 if let Type::Tuple(elements) = transparent_codegen_type(&object_type) {
                     let Expr::IntLit(index) = index.as_ref() else {
@@ -586,6 +590,24 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
                     .into_pointer_value();
                 Ok(result.into())
+            }
+
+            Expr::NewSet { ty, initial } => {
+                let element = ty
+                    .clone()
+                    .or_else(|| self.new_set_element_type(initial.as_deref()))
+                    .ok_or_else(|| "error: cannot infer Set element type".to_string())?;
+                self.emit_new_set(&element, initial.as_deref())
+            }
+            Expr::NewMap {
+                key,
+                value,
+                initial,
+            } => {
+                let (Some(key), Some(value)) = (key, value) else {
+                    return Err("error: `new Map` requires key and value types".to_string());
+                };
+                self.emit_new_map(key, value, initial.as_deref())
             }
 
             Expr::TemplateLit(parts) => self.emit_template_literal(parts),
@@ -1214,6 +1236,27 @@ impl<'ctx> Codegen<'ctx> {
                 Type::Tuple(elements) => self.emit_tuple_literal(values, elements),
                 _ => self.emit_expr_as(expr, inner),
             },
+            // Propagate the expected numeric type into a negated literal so a
+            // value like `-9000000000` is emitted at the target width (i64) and
+            // not truncated to the default i32.
+            (Expr::Neg(inner), expected)
+                if is_integer_type(expected) || is_float_type(expected) =>
+            {
+                let value = self.emit_expr_as(inner, expected)?;
+                if value.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_neg(value.into_int_value(), "neg")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_neg(value.into_float_value(), "neg")
+                        .unwrap()
+                        .into())
+                }
+            }
             (Expr::IntLit(value), Type::I32) => Ok(self
                 .context
                 .i32_type()
@@ -1406,61 +1449,98 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Renders a scalar interpolated in a template literal to a heap C string,
+    /// matching `console.log` formatting: `boolean` as `true`/`false`, floats via
+    /// `rsts_format_f64`, and integers widened to 128 bits (sign- or
+    /// zero-extended per the type) and formatted by the runtime.
+    fn emit_template_value_string(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        hint: Option<&Type>,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        if value.is_pointer_value() {
+            return Ok(value.into_pointer_value());
+        }
+        if value.is_float_value() {
+            return Ok(self.emit_format_f64(value.into_float_value()));
+        }
+        if value.is_int_value() {
+            let integer = value.into_int_value();
+            let is_bool = matches!(hint.map(transparent_codegen_type), Some(Type::Bool))
+                || integer.get_type().get_bit_width() == 1;
+            if is_bool {
+                let truthy = self
+                    .builder
+                    .build_global_string_ptr("true", "template.bool.true")
+                    .unwrap();
+                let falsy = self
+                    .builder
+                    .build_global_string_ptr("false", "template.bool.false")
+                    .unwrap();
+                return Ok(self
+                    .builder
+                    .build_select(
+                        integer,
+                        truthy.as_pointer_value(),
+                        falsy.as_pointer_value(),
+                        "template.bool",
+                    )
+                    .unwrap()
+                    .into_pointer_value());
+            }
+            let i128_type = self.context.i128_type();
+            let unsigned = hint.is_some_and(is_unsigned_int_type);
+            let (widened, formatter) = if unsigned {
+                (
+                    self.builder
+                        .build_int_z_extend(integer, i128_type, "template.u128")
+                        .unwrap(),
+                    "rsts_format_u128",
+                )
+            } else {
+                (
+                    self.builder
+                        .build_int_s_extend(integer, i128_type, "template.i128")
+                        .unwrap(),
+                    "rsts_format_i128",
+                )
+            };
+            let format_fn =
+                self.declare_libc_fn(formatter, &[i128_type.into()], Some(ptr_type.into()));
+            return Ok(self
+                .builder
+                .build_call(format_fn, &[widened.into()], "template.int")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value());
+        }
+        Err("error: unsupported value in template interpolation".to_string())
+    }
+
     pub(super) fn emit_template_literal(
         &mut self,
         parts: &[TemplatePart],
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let mut format = String::new();
-        let mut values = Vec::new();
+        let mut values: Vec<BasicValueEnum<'ctx>> = Vec::new();
 
         for part in parts {
             match part {
                 TemplatePart::Text(text) => format.push_str(&text.replace('%', "%%")),
                 TemplatePart::Expr(expr) => {
-                    let mut value = self.emit_expr(expr)?;
-                    if value.is_pointer_value() {
-                        format.push_str("%s");
-                    } else if value.is_float_value() {
-                        format.push_str("%f");
-                        let float = value.into_float_value();
-                        if float.get_type() == self.context.f32_type() {
-                            value = self
-                                .builder
-                                .build_float_ext(float, self.context.f64_type(), "template_float")
-                                .unwrap()
-                                .into();
-                        } else if float.get_type() != self.context.f64_type() {
-                            value = self
-                                .builder
-                                .build_float_trunc(float, self.context.f64_type(), "template_float")
-                                .unwrap()
-                                .into();
-                        }
-                    } else if value.is_int_value() {
-                        let integer = value.into_int_value();
-                        let bits = integer.get_type().get_bit_width();
-                        if bits == 64 {
-                            format.push_str("%lld");
-                        } else {
-                            format.push_str("%d");
-                            if bits < 32 {
-                                value = self
-                                    .builder
-                                    .build_int_z_extend(
-                                        integer,
-                                        self.context.i32_type(),
-                                        "template_int",
-                                    )
-                                    .unwrap()
-                                    .into();
-                            }
-                        }
-                    } else {
-                        return Err(
-                            "error: unsupported value in template interpolation".to_string()
-                        );
-                    }
-                    values.push(value);
+                    // Every interpolated value is rendered to a C string with the
+                    // same rules as `console.log`, then spliced in with `%s`. This
+                    // keeps 128-bit and unsigned integers, `boolean` and floats
+                    // correct (a bare `%d`/`%lld` would mis-pass wide values and
+                    // corrupt the remaining varargs).
+                    let value = self.emit_expr(expr)?;
+                    let hint = self.expr_type_hint(expr);
+                    let text = self.emit_template_value_string(value, hint.as_ref())?;
+                    format.push_str("%s");
+                    values.push(text.into());
                 }
             }
         }
@@ -2617,8 +2697,10 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
                 let object_type = self.expr_type_hint(object)?;
-                if matches!(transparent_codegen_type(&object_type), Type::Map(_, _))
-                    && field == "size"
+                if matches!(
+                    transparent_codegen_type(&object_type),
+                    Type::Map(_, _) | Type::Set(_)
+                ) && field == "size"
                 {
                     return Some(Type::Usize);
                 }
@@ -2687,6 +2769,15 @@ impl<'ctx> Codegen<'ctx> {
             Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
             Expr::RegexLit { .. } => Some(Type::Regex),
             Expr::NewRegex { .. } => Some(Type::Regex),
+            Expr::NewSet { ty, initial } => {
+                let element = ty
+                    .clone()
+                    .or_else(|| self.new_set_element_type(initial.as_deref()))?;
+                Some(Type::Set(Box::new(element)))
+            }
+            Expr::NewMap { key, value, .. } => {
+                Some(Type::Map(Box::new(key.clone()?), Box::new(value.clone()?)))
+            }
             Expr::BoolLit(_) | Expr::Not(_) => Some(Type::Bool),
             Expr::Typeof(_) => Some(Type::Str),
             Expr::FnCall { callee, .. } => crate::cli::cli_prompt_return_type(callee)
@@ -2728,10 +2819,24 @@ impl<'ctx> Codegen<'ctx> {
                     Type::Optional(inner) => (*inner, true),
                     other => (other, false),
                 };
-                if let Type::Map(_, _) = transparent_codegen_type(&object_type) {
+                if let Type::Map(key, value) = transparent_codegen_type(&object_type) {
+                    let (key, value) = (key.as_ref().clone(), value.as_ref().clone());
                     return match method.as_str() {
+                        "get" => Some(Type::Optional(Box::new(value))),
+                        "set" => Some(Type::Map(Box::new(key), Box::new(value))),
                         "has" | "delete" => Some(Type::Bool),
-                        "keys" => Some(Type::Array(Box::new(Type::Str))),
+                        "keys" => Some(Type::Array(Box::new(key))),
+                        "values" => Some(Type::Array(Box::new(value))),
+                        "entries" => Some(Type::Array(Box::new(Type::Tuple(vec![key, value])))),
+                        _ => None,
+                    };
+                }
+                if let Type::Set(element) = transparent_codegen_type(&object_type) {
+                    let element = element.as_ref().clone();
+                    return match method.as_str() {
+                        "add" => Some(Type::Set(Box::new(element))),
+                        "has" | "delete" => Some(Type::Bool),
+                        "values" => Some(Type::Array(Box::new(element))),
                         _ => None,
                     };
                 }

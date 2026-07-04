@@ -536,6 +536,11 @@ impl Printer {
                 self.print_type(value);
                 self.push(">");
             }
+            Type::Set(value) => {
+                self.push("Set<");
+                self.print_type(value);
+                self.push(">");
+            }
         }
     }
 
@@ -1115,6 +1120,38 @@ impl Printer {
                 if let Some(flags) = flags {
                     self.push(", ");
                     self.print_expr(flags);
+                }
+                self.push(")");
+            }
+            Expr::NewSet { ty, initial } => {
+                self.push("new Set");
+                if let Some(ty) = ty {
+                    self.push("<");
+                    self.print_type(ty);
+                    self.push(">");
+                }
+                self.push("(");
+                if let Some(initial) = initial {
+                    self.print_expr(initial);
+                }
+                self.push(")");
+            }
+            Expr::NewMap {
+                key,
+                value,
+                initial,
+            } => {
+                self.push("new Map");
+                if let (Some(key), Some(value)) = (key, value) {
+                    self.push("<");
+                    self.print_type(key);
+                    self.push(", ");
+                    self.print_type(value);
+                    self.push(">");
+                }
+                self.push("(");
+                if let Some(initial) = initial {
+                    self.print_expr(initial);
                 }
                 self.push(")");
             }
@@ -1804,6 +1841,23 @@ fn expr_inline_len(expr: &Expr) -> usize {
                 .unwrap_or_default();
             "new RegExp(".len() + expr_inline_len(pattern) + flags_len + 1
         }
+        Expr::NewSet { ty, initial } => {
+            let type_len = ty.as_ref().map(|ty| 2 + type_inline_len(ty)).unwrap_or(0);
+            let inner = initial.as_deref().map(expr_inline_len).unwrap_or(0);
+            "new Set()".len() + type_len + inner
+        }
+        Expr::NewMap {
+            key,
+            value,
+            initial,
+        } => {
+            let type_len = match (key, value) {
+                (Some(key), Some(value)) => 4 + type_inline_len(key) + type_inline_len(value),
+                _ => 0,
+            };
+            let inner = initial.as_deref().map(expr_inline_len).unwrap_or(0);
+            "new Map()".len() + type_len + inner
+        }
         Expr::TemplateLit(parts) => {
             let inner: usize = parts
                 .iter()
@@ -2008,6 +2062,7 @@ fn type_inline_len(ty: &Type) -> usize {
         }
         Type::InferVar(name) => 6 + name.len(),
         Type::Map(key, value) => 10 + type_inline_len(key) + type_inline_len(value),
+        Type::Set(value) => 6 + type_inline_len(value),
     }
 }
 

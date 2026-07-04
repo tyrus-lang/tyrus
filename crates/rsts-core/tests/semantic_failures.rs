@@ -598,3 +598,27 @@ fn rejects_unknown_map_method() {
     );
     assert!(codes.contains(&"E0599"), "got {codes:?}");
 }
+
+#[test]
+fn rejects_wrong_set_element_type() {
+    let codes = error_codes(
+        "const run = (): void => { let s: Set<i32> = new Set<i32>(); s.add(\"x\"); console.log(s.size); };",
+    );
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}
+
+#[test]
+fn rejects_unknown_set_method() {
+    let codes = error_codes(
+        "const run = (): void => { let s: Set<i32> = new Set<i32>(); console.log(s.clear()); };",
+    );
+    assert!(codes.contains(&"E0599"), "got {codes:?}");
+}
+
+#[test]
+fn rejects_wrong_map_key_type() {
+    let codes = error_codes(
+        "const run = (): void => { let m: Map<string, i32> = new Map<string, i32>(); m.set(1, 2); console.log(m.size); };",
+    );
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}

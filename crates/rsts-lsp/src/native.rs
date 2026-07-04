@@ -189,7 +189,8 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::KeyOf(_)
                 | Type::Conditional { .. }
                 | Type::InferVar(_)
-                | Type::Map(_, _) => param_name,
+                | Type::Map(_, _)
+                | Type::Set(_) => param_name,
             }
         })
         .collect::<Vec<_>>()

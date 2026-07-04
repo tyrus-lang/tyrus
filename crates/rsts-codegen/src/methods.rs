@@ -400,8 +400,12 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        if matches!(self.expr_type_hint(object), Some(Type::Map(_, _))) {
-            return self.emit_map_method(object, method, args);
+        if let Some(Type::Map(key, value)) = self.expr_type_hint(object) {
+            return self.emit_map_method(object, &key, &value, method, args);
+        }
+
+        if let Some(Type::Set(element)) = self.expr_type_hint(object) {
+            return self.emit_set_method(object, &element, method, args);
         }
 
         if matches!(self.expr_type_hint(object), Some(Type::Array(_))) {
@@ -831,7 +835,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Format a float as a C string using the runtime's display rules
     /// (shortest round-trip, keeping a trailing `.0` for integral values).
-    fn emit_format_f64(&self, float: FloatValue<'ctx>) -> PointerValue<'ctx> {
+    pub(super) fn emit_format_f64(&self, float: FloatValue<'ctx>) -> PointerValue<'ctx> {
         let f64_type = self.context.f64_type();
         let f64_val = if float.get_type() == f64_type {
             float

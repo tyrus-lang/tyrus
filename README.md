@@ -1344,6 +1344,60 @@ for (const item of stock.keys()) {
 }
 ```
 
+### Collections — `Set` and `Map`
+
+`Set<T>` and `Map<K, V>` are runtime collections backed by native hash structures that preserve insertion order. Keys and set elements may be a string or a numeric or boolean type. Iterate a set with `for...of` over its values, and a map with `for...of` over its `[key, value]` entries.
+
+**`Set<T>`** — a collection of unique values.
+
+| Operation | What it does | Result |
+|-----------|--------------|--------|
+| `new Set<T>()` / `new Set([...])` | Create an empty set or one seeded from an array (duplicates dropped). | `Set<T>` |
+| `s.add(v)` | Add a value (ignored if already present). | `Set<T>` |
+| `s.has(v)` / `s.delete(v)` | Test or remove membership. | `boolean` |
+| `s.size` | Number of elements. | `usize` |
+| `s.values()` | The elements, in insertion order. | `T[]` |
+
+```typescript
+let seen: Set<i32> = new Set([1, 2, 2, 3]);
+seen.add(4);
+console.log(seen.size);       // 4
+console.log(seen.has(2));     // true
+for (const value of seen) {
+    console.log(value);
+}
+```
+
+**`Map<K, V>`** — keyed entries with the JavaScript `Map` API. (`Record<string, T>` above shares the same backend but is created from a literal and indexed with `m["k"]`.)
+
+| Operation | What it does | Result |
+|-----------|--------------|--------|
+| `new Map<K, V>()` / `new Map([[k, v], ...])` | Create an empty map or one seeded from entry pairs. | `Map<K, V>` |
+| `m.set(k, v)` | Insert or overwrite an entry. | `Map<K, V>` |
+| `m.get(k)` | Read a value. | `V?` (`null` when absent) |
+| `m.has(k)` / `m.delete(k)` | Test or remove a key. | `boolean` |
+| `m.size` | Number of entries. | `usize` |
+| `m.keys()` / `m.values()` / `m.entries()` | Keys, values, or `[key, value]` pairs, in insertion order. | `K[]` / `V[]` / `[K, V][]` |
+
+```typescript
+let scores: Map<string, i32> = new Map<string, i32>();
+scores.set("ada", 10);
+scores.set("linus", 20);
+
+const ada: i32? = scores.get("ada"); // V? — narrow before use
+console.log(scores.size);            // 2
+
+for (const entry of scores) {
+    console.log(entry[0]); // key
+    console.log(entry[1]); // value
+}
+
+// Keys are not limited to strings.
+let byId: Map<i32, string> = new Map<i32, string>();
+byId.set(7, "seven");
+console.log(byId.get(7) ?? "missing");
+```
+
 ### Validator Decorations
 
 Validator Decorations are native validation annotations for rsts. They can be attached to `interface` fields, object type fields, and function parameters. The compiler parses them as first-class metadata and checks that each validator exists, is used on a compatible type, and receives literal arguments of the expected kind.

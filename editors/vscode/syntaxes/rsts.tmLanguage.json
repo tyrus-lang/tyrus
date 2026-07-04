@@ -264,7 +264,7 @@
     "types": {
       "patterns": [
         { "name": "storage.type.rsts", "match": "\\b(?:i32|i64|i128|isize|u32|u64|u128|usize|f32|f64|f128|boolean|string|RegExp|void|unknown|never)\\b" },
-        { "comment": "Built-in utility types, colored like the primitive types.", "name": "storage.type.rsts", "match": "\\b(?:Partial|Required|Readonly|Pick|Omit|Record|Exclude|Extract|ReturnType|Parameters)\\b" },
+        { "comment": "Built-in utility types and collections, colored like the primitive types.", "name": "storage.type.rsts", "match": "\\b(?:Partial|Required|Readonly|Pick|Omit|Record|Exclude|Extract|ReturnType|Parameters|Set|Map)\\b" },
         { "name": "support.type.rsts", "match": "\\b(?:InputOptions|PasswordOptions|ConfirmOptions|SelectOptions|MultiSelectOptions|NumberOptions)\\b" }
       ]
     },

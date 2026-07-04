@@ -49,6 +49,15 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result.into())
     }
 
+    /// The element type of `new Set(initial)` inferred from an array-literal
+    /// initializer (used when no explicit `<T>` is given).
+    pub(super) fn new_set_element_type(&self, initial: Option<&Expr>) -> Option<Type> {
+        match initial {
+            Some(Expr::ArrayLit(values)) => self.infer_array_literal_type(values),
+            _ => None,
+        }
+    }
+
     pub(super) fn infer_array_literal_type(&self, values: &[Expr]) -> Option<Type> {
         let first = values.first()?;
         let inferred = match first {

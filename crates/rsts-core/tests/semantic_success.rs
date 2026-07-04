@@ -1211,6 +1211,54 @@ fn accepts_dynamic_map_operations() {
 }
 
 #[test]
+fn accepts_set_and_map_collections() {
+    // Type aliases are resolved by the checker; bare `Set<T>`/`Map<K, V>`
+    // annotations are only lowered by the codegen normalization pass.
+    assert_well_typed(
+        r#"
+            type IntSet = Set<i32>;
+            type StringSet = Set<string>;
+            type ScoreMap = Map<string, i32>;
+            type NameMap = Map<i32, string>;
+            const run = (): void => {
+                let seen: IntSet = new Set<i32>();
+                seen.add(1);
+                seen.add(1);
+                console.log(seen.size);
+                console.log(seen.has(1));
+                console.log(seen.delete(1));
+                const tags: StringSet = new Set(["a", "b"]);
+                for (const tag of tags) {
+                    console.log(tag);
+                }
+
+                let scores: ScoreMap = new Map<string, i32>();
+                scores.set("ada", 10);
+                const ada: i32? = scores.get("ada");
+                console.log(scores.size);
+                console.log(scores.has("ada"));
+                const keys: string[] = scores.keys();
+                const values: i32[] = scores.values();
+                const entries: [string, i32][] = scores.entries();
+                console.log(keys.length);
+                console.log(values.length);
+                console.log(entries.length);
+                for (const entry of scores) {
+                    console.log(entry[0]);
+                }
+                if (ada) {
+                    console.log(ada);
+                }
+
+                let byId: NameMap = new Map<i32, string>();
+                byId.set(7, "seven");
+                console.log(byId.get(7) ?? "none");
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_conditional_and_function_utility_types() {
     assert_well_typed(
         r#"

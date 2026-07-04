@@ -671,6 +671,11 @@ impl Renamer {
                     self.rename_expr(flags);
                 }
             }
+            Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+                if let Some(initial) = initial {
+                    self.rename_expr(initial);
+                }
+            }
             Expr::ArrowFn { params, body, .. } => {
                 self.push_scope();
                 for param in params {

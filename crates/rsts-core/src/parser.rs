@@ -1559,22 +1559,70 @@ impl Parser {
                 ))
             }
         };
-        if constructor != "RegExp" {
-            return Err(format!("unsupported constructor `new {constructor}`"));
+        match constructor.as_str() {
+            "RegExp" => {
+                self.expect(&Token::LParen)?;
+                let args = self.parse_args()?;
+                if args.is_empty() || args.len() > 2 {
+                    return Err(format!(
+                        "new RegExp expects 1 to 2 argument(s), but {} were provided",
+                        args.len()
+                    ));
+                }
+                let mut args = args.into_iter();
+                Ok(Expr::NewRegex {
+                    pattern: Box::new(args.next().unwrap()),
+                    flags: args.next().map(Box::new),
+                })
+            }
+            "Set" => {
+                let type_args = if matches!(self.peek(), Some(Token::Lt)) {
+                    self.parse_type_arguments()?
+                } else {
+                    Vec::new()
+                };
+                if type_args.len() > 1 {
+                    return Err("new Set expects at most one type argument".to_string());
+                }
+                let initial = self.parse_new_collection_arg("Set")?;
+                Ok(Expr::NewSet {
+                    ty: type_args.into_iter().next(),
+                    initial,
+                })
+            }
+            "Map" => {
+                let type_args = if matches!(self.peek(), Some(Token::Lt)) {
+                    self.parse_type_arguments()?
+                } else {
+                    Vec::new()
+                };
+                if type_args.len() == 1 || type_args.len() > 2 {
+                    return Err("new Map expects two type arguments `<K, V>`".to_string());
+                }
+                let initial = self.parse_new_collection_arg("Map")?;
+                let mut type_args = type_args.into_iter();
+                Ok(Expr::NewMap {
+                    key: type_args.next(),
+                    value: type_args.next(),
+                    initial,
+                })
+            }
+            other => Err(format!("unsupported constructor `new {other}`")),
         }
+    }
+
+    /// Parses the optional single array argument of `new Set(...)` / `new
+    /// Map(...)`, returning the initializer expression when present.
+    fn parse_new_collection_arg(&mut self, name: &str) -> Result<Option<Box<Expr>>, String> {
         self.expect(&Token::LParen)?;
         let args = self.parse_args()?;
-        if args.is_empty() || args.len() > 2 {
+        if args.len() > 1 {
             return Err(format!(
-                "new RegExp expects 1 to 2 argument(s), but {} were provided",
+                "new {name} expects at most one argument, but {} were provided",
                 args.len()
             ));
         }
-        let mut args = args.into_iter();
-        Ok(Expr::NewRegex {
-            pattern: Box::new(args.next().unwrap()),
-            flags: args.next().map(Box::new),
-        })
+        Ok(args.into_iter().next().map(Box::new))
     }
 
     fn parse_postfix(&mut self) -> Result<Expr, String> {

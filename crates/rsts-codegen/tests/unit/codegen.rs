@@ -297,6 +297,52 @@ fn emits_runtime_calls_for_dynamic_map() {
 }
 
 #[test]
+fn emits_runtime_calls_for_set_and_map_collections() {
+    let source = r#"
+        const main = (): void => {
+            let s: Set<i32> = new Set<i32>();
+            s.add(1);
+            console.log(s.has(1));
+            console.log(s.size);
+            for (const v of s) {
+                console.log(v);
+            }
+            let m: Map<i32, string> = new Map<i32, string>();
+            m.set(7, "seven");
+            console.log(m.get(7) ?? "none");
+            const entries: [i32, string][] = m.entries();
+            console.log(entries.length);
+            for (const e of m) {
+                console.log(e[0]);
+            }
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-collections-{}", std::process::id()));
+    compile(&program, "collections", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    for symbol in [
+        "rsts_set_new",
+        "rsts_set_add",
+        "rsts_set_has",
+        "rsts_set_values",
+        "rsts_map_new",
+        "rsts_map_insert",
+        "rsts_map_get",
+        "rsts_map_keys",
+        "rsts_map_values",
+    ] {
+        assert!(ir.contains(symbol), "expected `{symbol}` in IR");
+    }
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_const_assertions_as_zero_cost_values() {
     let source = r#"
         const main = (): void => {
@@ -491,6 +537,42 @@ fn emits_runtime_string_for_template_literal() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("@snprintf"));
     assert!(ir.contains("@calloc"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn interpolates_wide_and_unsigned_primitives_as_strings() {
+    // Wide and unsigned integers, `boolean` and floats must each be rendered to
+    // a string (not passed as raw `%d`/`%lld` varargs, which would mis-size a
+    // 128-bit value and corrupt the remaining arguments).
+    let source = r#"
+        const main = (): void => {
+            const a: u128 = 42;
+            const b: usize = 7;
+            const c: boolean = true;
+            const d: f64 = 1.5;
+            const e: i128 = -9000000000;
+            console.log(`${a} ${b} ${c} ${d} ${e}`);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-template-wide-{}", std::process::id()));
+    compile(&program, "template_wide", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    // Every interpolated scalar goes through a string formatter, so the format
+    // string only ever uses `%s` placeholders.
+    assert!(ir.contains("rsts_format_u128"));
+    assert!(ir.contains("rsts_format_i128"));
+    assert!(ir.contains("rsts_format_f64"));
+    assert!(
+        !ir.contains("%lld"),
+        "template must not pass raw integer varargs"
+    );
     std::fs::remove_file(ir_path).unwrap();
 }
 

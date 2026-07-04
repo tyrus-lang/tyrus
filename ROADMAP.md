@@ -71,7 +71,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] `typeof` type query operator para reuso de tipos (`type T = typeof expr`)
 - [x] Literais numéricos hexadecimais, binários, octais, notação científica e separadores `_`
 - [x] Literais de expressões regulares `/pattern/flags` com sintaxe próxima de TypeScript/ECMAScript e validação nativa pela crate Rust `regex`
-- [ ] API completa de expressões regulares, preservando semântica nativa e documentando recursos intencionalmente não suportados, como look-around e backreferences quando não houver garantia de performance previsível
+- [x] API completa de expressões regulares (`test`, `exec`, `execAll`, `match`, `matchAll`, `search`, `replace`, `split`, `new RegExp`, propriedades e flags `i`/`m`/`s`/`x`), preservando semântica nativa e documentando recursos intencionalmente não suportados (look-around, look-behind, backreferences e flags `g`/`u`/`y`/`d`, com matching global explícito via `execAll`/`matchAll`)
 - [x] Conversões numéricas explícitas, com regras documentadas para truncamento, sinal, overflow e divisão por zero
 
 ### Controle de fluxo
@@ -81,7 +81,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Laço `do ... while`
 - [x] Laço `for...of` para iteração sobre arrays
 - [x] `switch` com `case`, `default` e análise de fluxo (fallthrough explícito pendente)
-- [ ] Código inalcançável e validação consistente de todos os caminhos de retorno
+- [x] Código inalcançável (regra de lint `no-unreachable-code`) e validação de todos os caminhos de retorno no compilador
 
 ### Funções e declarações
 
@@ -103,6 +103,15 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Definir os equivalentes seguros de `unknown`, `never` e `undefined`, sem introduzir `any` implicitamente
 - [x] Conjunto completo de tipos numéricos: `i32`, `i64`, `i128`, `isize`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`, `f128`, com suporte a constantes mín/máx, wrapping semântico e conversões explícitas entre todos os pares
 - [x] Comentários de documentação `/** ... */` integrados a hover, completion e futura geração automática de documentação
+
+### Tipos utilitários estáticos
+
+- [x] Interfaces e type aliases genéricos do usuário (`interface Container<T>`, `type Pair<A, B>`), com genéricos aninhados
+- [x] `keyof T`, herança de interface (`interface B extends A`) e uniões de tipos literais
+- [x] Tipos condicionais `T extends U ? X : Y` com distribuição sobre uniões e `infer`
+- [x] Utilitários estruturais: `Partial`, `Required`, `Readonly`, `Pick`, `Omit` e `Record` de chave literal
+- [x] Utilitários de função e união: `ReturnType`, `Parameters`, `Exclude` e `Extract`
+- [x] `Record<string, T>` dinâmico como map de runtime (hash map nativo com `size`, `has`, `delete`, `keys` e iteração)
 
 ## Próximos fundamentos da linguagem
 
@@ -134,6 +143,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] Sistema de atributos/decorators (`@test`, `@deprecated`, serialization hints etc.)
 - [x] Tratamento de erros com tipos equivalentes a `Result<T, E>` e `?`
 - [ ] Operações `unsafe` isoladas e auditáveis para FFI e baixo nível
+- [ ] Funções geradoras `Generator` e `AsyncGenerator` (`function*`, `yield`, `yield*`) com iteração preguiçosa
 
 ## Plataforma de backend
 
@@ -149,9 +159,12 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] APIs de arquivos com erros tipados equivalentes a `Result`, sem encerrar o processo automaticamente
 - [ ] Sistema de pacotes, resolução de dependências e lockfile
 - [x] `rsts fmt` — formatador de código nativo (seguir `dprint` ou `rustfmt` como referência)
-- [ ] Test runner, linter e gerador de documentação
+- [x] Linter nativo `rsts lint` com regras `no-unused-vars`, `no-unused-imports`, `no-unused-functions`, `prefer-const`, `no-shadow`, `no-force-unwrap`, `no-unreachable-code`, `no-empty-catch` e `no-unsafe-finally`
+- [ ] Test runner nativo integrado
+- [ ] Gerador de documentação
 - [ ] Modo de desenvolvimento com hot reload para HTTP e outros executáveis, avaliando `rsts dev` como interface principal e `rsts run --watch` como alternativa, com file watcher, debounce, recompilação incremental, reinício do processo e graceful shutdown
-- [ ] Argumentos de linha de comando e variáveis de ambiente
+- [x] Variáveis de ambiente tipadas via `process.env` com schema `.env` e Validator Decorations
+- [ ] Argumentos de linha de comando (`process.argv`)
 - [ ] Diretórios, processos e sinais
 - [x] Runtime HTTP nativo baseado em Axum, Hyper e Tokio, com roteador por método, fallback e processamento concorrente
 - [x] API `HttpRouter` com `get`, `post`, `put`, `patch`, `delete`, `fallback` e `listen`
@@ -167,6 +180,20 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] Serialização JSON e formatos comuns
 - [ ] FFI C com ABI estável
 - [ ] Builds reproduzíveis e compilação cruzada
+- [ ] Exit codes explícitos do processo compilado, com convenção `0` para sucesso e diferente de zero para erro
+- [ ] Captura de erros globais (handler de topo para erros/panics não tratados, escrevendo em stderr e encerrando com código diferente de zero)
+
+## Coleções e estruturas de dados
+
+- [x] `Map<K, V>` com API `new Map()`, `set`, `get`, `has`, `delete`, `size`, `keys`, `values`, `entries` e iteração `for...of` (entries `[K, V]`), sobre `HashMap` nativo com ordem de inserção e chaves string ou numéricas/booleanas; `Record<string, T>` compartilha o mesmo backend
+- [x] `Set<T>` com `new Set()`, `add`, `has`, `delete`, `size`, `values`, unicidade e iteração `for...of` sobre `HashSet` nativo com ordem de inserção
+- [ ] `WeakMap`, `WeakSet` e `WeakRef` com semântica de referências fracas
+- [ ] `Symbol` como identificador único primitivo, com contador atômico global de 64 bits e comparação por id
+
+## Dados binários e typed arrays
+
+- [ ] `ArrayBuffer` e `DataView`
+- [ ] Typed arrays: `Int8Array`, `Uint8Array`, `Uint8ClampedArray`, `Int16Array`, `Uint16Array`, `Int32Array`, `Uint32Array`, `Float32Array`, `Float64Array`, `BigInt64Array` e `BigUint64Array`
 
 ## Desempenho e produção
 
@@ -226,7 +253,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 - [ ] Mensagens com `error:`, `help:` e `note:`
 - [ ] Sugestões automáticas de correção
-- [ ] Diagnósticos específicos para ownership, borrow e nullability
+- [x] Diagnósticos específicos para ownership, borrow e nullability
 - [ ] Stack traces legíveis em panics controlados
 - [ ] `RSTS_BACKTRACE=1` para depuração
 - [ ] `--explain E0001` para explicar códigos de erro
@@ -287,24 +314,6 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [ ] Detecção de vazamento de referências
 - [ ] Validação de ponteiros raw em debug
 
-### Cores no terminal
-
-import { styleText } from 'node:util';
-
-// Exemplo básico de uso
-const mensagemErro = styleText('red', 'Deu ruim no servidor!');
-console.log(mensagemErro);
-
-// Aplicando múltiplos estilos (passando um array)
-const sucessoNegrito = styleText(['green', 'bold'], 'Sucesso absoluto!');
-console.log(sucessoNegrito);
-Os estilos mais comuns suportados nativamente:
-Modificadores: bold, italic, underline, strikethrough
-
-Cores de Texto: black, red, green, yellow, blue, magenta, cyan, white, gray
-
-Cores de Fundo: bgBlack, bgRed, bgGreen, bgYellow, bgBlue, bgMagenta, bgCyan, bgWhite
-
 ## Critério de segurança
 
 Os itens atuais de ownership e borrowing são uma base, não equivalem ainda às
@@ -314,153 +323,3 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 
 ---
 
-Colocar os itens abaixo na seção correspondente com o check em branco pra ser implementado posteriormente:
-
-Implementar Exit Codes no compilador
-
-Implementar Capturar de Erros Globais
-
-Map
-
-O Map (Chave e Valor)
-No TypeScript:
-
-TypeScript
-const usuarios = new Map<string, number>();
-usuarios.set("leandro", 30);
-Como vimos na discussão do rsts.json, o equivalente perfeito do Map no Rust é o std::collections::HashMap.
-
-O .set(chave, valor) do rsts vira .insert(chave, valor) no Rust.
-
-O .get(chave) vira .get(&chave).
-
-No Rust, a struct HashMap possui o método .len() que retorna exatamente a quantidade de chaves guardadas ali dentro. Para implementar isso na runtime do rsts, basta fazer com que a propriedade .size do objeto TypeScript chame o método .len() do Rust por baixo dos panos:
-
-A grande sacada de otimização para o rsts (with_capacity)
-Como você está criando uma linguagem focada em alta performance, você pode implementar uma otimização fantástica na biblioteca padrão do rsts que o JavaScript do Node.js não consegue fazer tão bem.
-
-Quando o usuário passa um array de valores para o new Map([...]), o seu compilador consegue contar instantaneamente quantos elementos estão sendo passados (neste caso, 2 elementos).
-
-Em vez de criar um HashMap vazio tradicional, a sua runtime pode usar o método HashMap::with_capacity do Rust:
-
-Set
-
-O Set (Valores Únicos)
-No TypeScript, o desenvolvedor escreve:
-
-TypeScript
-const numeros = new Set<number>();
-numeros.add(1);
-numeros.add(1); // Ignorado automaticamente!
-No Rust, você vai mapear o Set diretamente para a estrutura std::collections::HashSet. Ela é extremamente rápida e faz exatamente o mesmo controle de unicidade usando algoritmos de hash.
-
-O método .add() do rsts vira o .insert() do HashSet no Rust.
-
-O método .has() vira o .contains().
-
-Symbol
-
-O Symbol (Identificadores Únicos)
-O Symbol é um pouco diferente porque ele não é uma coleção, mas um tipo primitivo. No JavaScript, cada Symbol() gerado é garantido como único no ecossistema inteiro da memória:
-
-TypeScript
-const chave1 = Symbol("id");
-const chave2 = Symbol("id");
-console.log(chave1 === chave2); // false! Mesmo tendo a mesma descrição
-Para implementar o Symbol na Runtime em Rust do rsts, você pode criar uma estrutura simples que gera um número identificador (ID) incremental global de 64 bits toda vez que for chamada:
-
-Rust
-// Na runtime do rsts
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static SYMBOL_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-pub struct RstsSymbol {
-    id: u64,
-    description: Option<String>,
-}
-
-impl RstsSymbol {
-    pub fn new(description: Option<String>) -> Self {
-        // Garante que cada Symbol ganha um ID único e seguro entre threads
-        let next_id = SYMBOL_COUNTER.fetch_add(1, Ordering::SeqCst);
-        RstsSymbol { id: next_id, description }
-    }
-}
-
-Na hora de comparar se um Symbol é igual a outro (===), o seu compilador apenas verifica se os IDs numéricos deles são iguais por baixo dos panos. É ultra-rápido!
-
-Record
-
-O que é o Record<K, V> e como seria a implementação?
-No TypeScript, o Record não é uma classe ou uma estrutura de dados de runtime. Ele é apenas um Utility Type (um tipo utilitário). Isso significa que ele só existe em tempo de compilação para ajudar o Type Checker a validar objetos literais.
-
-Quando o desenvolvedor escreve isso:
-
-TypeScript
-const precos: Record<string, number> = {
-    "cafe": 5.50,
-    "pao": 2.00
-};
-Por baixo dos panos, o TypeScript traduz o Record<string, number> exatamente para um objeto literal indexado: { [key: string]: number }.
-
-Como o rsts vai implementar isso?
-Como o Record é apenas um apelido para um objeto literal, o seu compilador não precisa criar nenhuma estrutura nova no Rust para ele. Na verdade, quem vai resolver o Record é o seu Type Checker na análise semântica.
-
-Quando o Parser do rsts encontrar a palavra Record<K, V>, ele vai transformar isso internamente na árvore de sintaxe (AST) em um tipo de Dicionário Estático (Mapeamento Tipo Objeto).
-
-No gerador de código (Codegen) para o LLVM, objetos literais de tamanho dinâmico (onde as chaves são strings dinâmicas) mapeiam perfeitamente para o std::collections::HashMap do Rust.
-
-Ou seja, para o usuário do rsts, ele escreve uma sintaxe TypeScript limpa (Record), mas o seu compilador cospe um HashMap nativo de alta performance em Rust, sem que o usuário precise instanciar nada com new.
-
-WeakMap
-
-WeakSet
-
-WeakRef
-
-ArrayBuffer
-
-DataView
-
-Int8Array
-
-Uint8Array
-
-Uint8ClampedArray
-
-Int16Array
-
-Uint16Array
-
-Int32Array
-
-Uint32Array
-
-Float32Array
-
-Float64Array
-
-BigInt64Array
-
-BigUint64Array
-
-Generator
-
-AsyncGenerator
-
-Partial
-
-Required
-
-Readonly
-
-Pick
-
-Omit
-
-Exclude
-
-Extract
-
-ReturnType

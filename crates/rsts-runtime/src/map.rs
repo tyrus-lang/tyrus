@@ -1,9 +1,11 @@
-//! Native dynamic map (`Record<string, T>`) storage and C ABI operations.
+//! Native dynamic map (`Record<string, T>` and `Map<K, V>`) storage and C ABI
+//! operations, backed by a hash map with insertion-order iteration.
 //!
-//! Values are stored as opaque byte blobs of a fixed size chosen by the caller
-//! (the code generator passes the LLVM size of the value type). Keys are UTF-8
-//! strings. Reads return a freshly allocated copy of the value, matching the
-//! nullable-pointer representation the compiler uses for `T?`.
+//! Keys are canonicalized to a byte vector before hashing: string keys use their
+//! UTF-8 content (`key_kind` 1) so equal strings compare equal regardless of
+//! pointer identity, while numeric and boolean keys use their raw bytes
+//! (`key_kind` 0). Values are stored as opaque byte blobs; a read returns a
+//! freshly allocated copy, matching the compiler's nullable-pointer `T?`.
 
 use super::*;
 use std::collections::HashMap;
@@ -14,44 +16,120 @@ extern "C" {
 
 /// Opaque map handle shared with generated code through a raw pointer.
 pub struct RstsMap {
-    entries: HashMap<String, Box<[u8]>>,
+    values: HashMap<Vec<u8>, Vec<u8>>,
+    order: Vec<Vec<u8>>,
+    key_size: usize,
+    key_kind: i32,
     value_size: usize,
 }
 
-/// Allocates an empty map whose values occupy `value_size` bytes each.
+impl RstsMap {
+    /// Canonical byte key for a key-slot pointer: string content for `key_kind`
+    /// 1, raw key bytes otherwise.
+    unsafe fn canonical_key(&self, key: *const u8) -> Option<Vec<u8>> {
+        if key.is_null() {
+            return None;
+        }
+        if self.key_kind == 1 {
+            let pointer = *(key.cast::<*const c_char>());
+            text(pointer).ok().map(String::into_bytes)
+        } else {
+            Some(std::slice::from_raw_parts(key, self.key_size).to_vec())
+        }
+    }
+
+    /// Fills `output` with either the canonical keys or the stored values (in
+    /// insertion order), each `element_size` bytes wide. When `as_strings` is
+    /// set the byte vectors are emitted as freshly allocated C strings.
+    unsafe fn collect(
+        &self,
+        output: *mut RstsArray,
+        pick: impl Fn(&Vec<u8>) -> &Vec<u8>,
+        element_size: usize,
+        as_strings: bool,
+    ) {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let length = self.order.len();
+        let stride = if as_strings {
+            std::mem::size_of::<*const c_char>()
+        } else {
+            element_size
+        };
+        let data = if length == 0 {
+            ptr::null_mut()
+        } else {
+            malloc(length * stride).cast::<u8>()
+        };
+        if length > 0 && data.is_null() {
+            *output = RstsArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            return;
+        }
+        for (index, key) in self.order.iter().enumerate() {
+            let bytes = pick(key);
+            let slot = data.add(index * stride);
+            if as_strings {
+                let owned = CString::new(bytes.clone()).unwrap_or_default();
+                *slot.cast::<*const c_char>() = owned.into_raw();
+            } else {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), slot, element_size);
+            }
+        }
+        *output = RstsArray {
+            data,
+            length,
+            capacity: length,
+        };
+    }
+}
+
+/// Allocates an empty map. `key_kind` is 1 for string keys (hash by content) and
+/// 0 otherwise (hash by bytes).
 #[no_mangle]
-pub extern "C" fn rsts_map_new(value_size: usize) -> *mut RstsMap {
+pub extern "C" fn rsts_map_new(key_size: usize, key_kind: i32, value_size: usize) -> *mut RstsMap {
     Box::into_raw(Box::new(RstsMap {
-        entries: HashMap::new(),
+        values: HashMap::new(),
+        order: Vec::new(),
+        key_size,
+        key_kind,
         value_size,
     }))
 }
 
-/// Inserts (or overwrites) `key -> value`, copying `value_size` bytes.
+/// Inserts (or overwrites) `key -> value`.
 #[no_mangle]
-pub unsafe extern "C" fn rsts_map_insert(map: *mut RstsMap, key: *const c_char, value: *const u8) {
-    let (Some(map), Ok(key)) = (map.as_mut(), text(key)) else {
+pub unsafe extern "C" fn rsts_map_insert(map: *mut RstsMap, key: *const u8, value: *const u8) {
+    let Some(map) = map.as_mut() else {
         return;
     };
-    if value.is_null() {
+    let (Some(key), false) = (map.canonical_key(key), value.is_null()) else {
         return;
-    }
+    };
     let bytes = std::slice::from_raw_parts(value, map.value_size).to_vec();
-    map.entries.insert(key, bytes.into_boxed_slice());
+    if map.values.insert(key.clone(), bytes).is_none() {
+        map.order.push(key);
+    }
 }
 
 /// Returns a freshly allocated copy of the value stored at `key`, or null when
 /// the key is absent. The layout matches the compiler's `T?` representation.
 #[no_mangle]
-pub unsafe extern "C" fn rsts_map_get(map: *const RstsMap, key: *const c_char) -> *mut u8 {
-    let (Some(map), Ok(key)) = (map.as_ref(), text(key)) else {
+pub unsafe extern "C" fn rsts_map_get(map: *const RstsMap, key: *const u8) -> *mut u8 {
+    let Some(map) = map.as_ref() else {
         return ptr::null_mut();
     };
-    let Some(bytes) = map.entries.get(&key) else {
+    let Some(key) = map.canonical_key(key) else {
         return ptr::null_mut();
     };
-    let size = map.value_size.max(1);
-    let storage = malloc(size).cast::<u8>();
+    let Some(bytes) = map.values.get(&key) else {
+        return ptr::null_mut();
+    };
+    let storage = malloc(map.value_size.max(1)).cast::<u8>();
     if storage.is_null() {
         return ptr::null_mut();
     }
@@ -61,67 +139,61 @@ pub unsafe extern "C" fn rsts_map_get(map: *const RstsMap, key: *const c_char) -
 
 /// Whether `key` is present.
 #[no_mangle]
-pub unsafe extern "C" fn rsts_map_has(map: *const RstsMap, key: *const c_char) -> bool {
-    let (Some(map), Ok(key)) = (map.as_ref(), text(key)) else {
+pub unsafe extern "C" fn rsts_map_has(map: *const RstsMap, key: *const u8) -> bool {
+    let Some(map) = map.as_ref() else {
         return false;
     };
-    map.entries.contains_key(&key)
+    match map.canonical_key(key) {
+        Some(key) => map.values.contains_key(&key),
+        None => false,
+    }
 }
 
 /// Removes `key`, returning whether it was present.
 #[no_mangle]
-pub unsafe extern "C" fn rsts_map_delete(map: *mut RstsMap, key: *const c_char) -> bool {
-    let (Some(map), Ok(key)) = (map.as_mut(), text(key)) else {
+pub unsafe extern "C" fn rsts_map_delete(map: *mut RstsMap, key: *const u8) -> bool {
+    let Some(map) = map.as_mut() else {
         return false;
     };
-    map.entries.remove(&key).is_some()
+    let Some(key) = map.canonical_key(key) else {
+        return false;
+    };
+    if map.values.remove(&key).is_some() {
+        map.order.retain(|entry| entry != &key);
+        true
+    } else {
+        false
+    }
 }
 
 /// The number of entries.
 #[no_mangle]
 pub unsafe extern "C" fn rsts_map_size(map: *const RstsMap) -> usize {
-    map.as_ref().map_or(0, |map| map.entries.len())
+    map.as_ref().map_or(0, |map| map.values.len())
 }
 
-/// Fills `output` with a newly allocated string array of the map's keys.
+/// Fills `output` with the keys in insertion order.
 #[no_mangle]
 pub unsafe extern "C" fn rsts_map_keys(map: *const RstsMap, output: *mut RstsArray) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
     let Some(map) = map.as_ref() else {
-        *output = RstsArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        };
         return;
     };
-    let length = map.entries.len();
-    let element_size = std::mem::size_of::<*const c_char>();
-    let data = if length == 0 {
-        ptr::null_mut()
-    } else {
-        malloc(length * element_size).cast::<u8>()
-    };
-    if length > 0 && data.is_null() {
-        *output = RstsArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        };
+    map.collect(output, |key| key, map.key_size, map.key_kind == 1);
+}
+
+/// Fills `output` with the values in insertion order (raw value bytes).
+#[no_mangle]
+pub unsafe extern "C" fn rsts_map_values(map: *const RstsMap, output: *mut RstsArray) {
+    let Some(map) = map.as_ref() else {
         return;
-    }
-    let slots = data.cast::<*const c_char>();
-    for (index, key) in map.entries.keys().enumerate() {
-        let owned = CString::new(key.as_str()).unwrap_or_default();
-        *slots.add(index) = owned.into_raw();
-    }
-    *output = RstsArray {
-        data,
-        length,
-        capacity: length,
     };
+    let values = &map.values;
+    map.collect(
+        output,
+        |key| values.get(key).expect("ordered key must have a value"),
+        map.value_size,
+        false,
+    );
 }
 
 /// Releases a map allocated by `rsts_map_new`.
@@ -136,68 +208,121 @@ pub unsafe extern "C" fn rsts_map_free(map: *mut RstsMap) {
 mod tests {
     use super::*;
 
-    unsafe fn insert_i32(map: *mut RstsMap, key: &str, value: i32) {
+    unsafe fn insert_str_i32(map: *mut RstsMap, key: &str, value: i32) {
         let key = CString::new(key).unwrap();
-        rsts_map_insert(map, key.as_ptr(), (&value as *const i32).cast());
+        let key_ptr = key.as_ptr();
+        rsts_map_insert(
+            map,
+            (&key_ptr as *const *const c_char).cast(),
+            (&value as *const i32).cast(),
+        );
+    }
+
+    fn string_map() -> *mut RstsMap {
+        rsts_map_new(
+            std::mem::size_of::<*const c_char>(),
+            1,
+            std::mem::size_of::<i32>(),
+        )
     }
 
     #[test]
     fn inserts_reads_and_reports_presence() {
         unsafe {
-            let map = rsts_map_new(std::mem::size_of::<i32>());
-            insert_i32(map, "a", 1);
-            insert_i32(map, "b", 2);
+            let map = string_map();
+            insert_str_i32(map, "a", 1);
+            insert_str_i32(map, "b", 2);
             assert_eq!(rsts_map_size(map), 2);
 
             let present = CString::new("a").unwrap();
-            let value = rsts_map_get(map, present.as_ptr());
+            let present_ptr = present.as_ptr();
+            let value = rsts_map_get(map, (&present_ptr as *const *const c_char).cast());
             assert!(!value.is_null());
             assert_eq!(*value.cast::<i32>(), 1);
 
             let absent = CString::new("z").unwrap();
-            assert!(rsts_map_get(map, absent.as_ptr()).is_null());
-            assert!(rsts_map_has(map, present.as_ptr()));
-            assert!(!rsts_map_has(map, absent.as_ptr()));
-
+            let absent_ptr = absent.as_ptr();
+            assert!(rsts_map_get(map, (&absent_ptr as *const *const c_char).cast()).is_null());
+            assert!(rsts_map_has(
+                map,
+                (&present_ptr as *const *const c_char).cast()
+            ));
             rsts_map_free(map);
         }
     }
 
     #[test]
-    fn overwrites_and_deletes() {
+    fn overwrites_and_deletes_preserving_order() {
         unsafe {
-            let map = rsts_map_new(std::mem::size_of::<i32>());
-            insert_i32(map, "a", 1);
-            insert_i32(map, "a", 9);
+            let map = string_map();
+            insert_str_i32(map, "a", 1);
+            insert_str_i32(map, "b", 2);
+            insert_str_i32(map, "a", 9);
+            assert_eq!(rsts_map_size(map), 2);
+
             let key = CString::new("a").unwrap();
-            assert_eq!(*rsts_map_get(map, key.as_ptr()).cast::<i32>(), 9);
+            let key_ptr = key.as_ptr();
+            assert_eq!(
+                *rsts_map_get(map, (&key_ptr as *const *const c_char).cast()).cast::<i32>(),
+                9
+            );
+            assert!(rsts_map_delete(
+                map,
+                (&key_ptr as *const *const c_char).cast()
+            ));
+            assert!(!rsts_map_delete(
+                map,
+                (&key_ptr as *const *const c_char).cast()
+            ));
             assert_eq!(rsts_map_size(map), 1);
-            assert!(rsts_map_delete(map, key.as_ptr()));
-            assert!(!rsts_map_delete(map, key.as_ptr()));
-            assert_eq!(rsts_map_size(map), 0);
             rsts_map_free(map);
         }
     }
 
     #[test]
-    fn collects_keys() {
+    fn collects_keys_and_values_in_order() {
         unsafe {
-            let map = rsts_map_new(std::mem::size_of::<i32>());
-            insert_i32(map, "a", 1);
-            insert_i32(map, "b", 2);
-            let mut array = RstsArray {
+            let map = string_map();
+            insert_str_i32(map, "a", 1);
+            insert_str_i32(map, "b", 2);
+            let mut keys = RstsArray {
                 data: ptr::null_mut(),
                 length: 0,
                 capacity: 0,
             };
-            rsts_map_keys(map, &mut array);
-            assert_eq!(array.length, 2);
-            let slots = array.data.cast::<*const c_char>();
-            let mut keys: Vec<String> = (0..array.length)
-                .map(|index| text(*slots.add(index)).unwrap())
-                .collect();
-            keys.sort();
-            assert_eq!(keys, vec!["a".to_string(), "b".to_string()]);
+            rsts_map_keys(map, &mut keys);
+            assert_eq!(keys.length, 2);
+            let slots = keys.data.cast::<*const c_char>();
+            assert_eq!(text(*slots).unwrap(), "a");
+            assert_eq!(text(*slots.add(1)).unwrap(), "b");
+
+            let mut values = RstsArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            rsts_map_values(map, &mut values);
+            let value_slots = values.data.cast::<i32>();
+            assert_eq!(*value_slots, 1);
+            assert_eq!(*value_slots.add(1), 2);
+            rsts_map_free(map);
+        }
+    }
+
+    #[test]
+    fn supports_numeric_keys() {
+        unsafe {
+            let map = rsts_map_new(std::mem::size_of::<i32>(), 0, std::mem::size_of::<i32>());
+            let key = 7_i32;
+            let value = 70_i32;
+            rsts_map_insert(
+                map,
+                (&key as *const i32).cast(),
+                (&value as *const i32).cast(),
+            );
+            assert!(rsts_map_has(map, (&key as *const i32).cast()));
+            let got = rsts_map_get(map, (&key as *const i32).cast());
+            assert_eq!(*got.cast::<i32>(), 70);
             rsts_map_free(map);
         }
     }

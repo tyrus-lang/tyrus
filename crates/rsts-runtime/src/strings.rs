@@ -54,6 +54,21 @@ pub extern "C" fn rsts_format_f64(value: f64) -> *mut c_char {
     alloc_string(&formatted)
 }
 
+/// Format a signed 128-bit integer as decimal. Every narrower signed integer is
+/// sign-extended to `i128` before calling this, so one helper covers them all.
+/// Returns a heap C string owned by the caller.
+#[no_mangle]
+pub extern "C" fn rsts_format_i128(value: i128) -> *mut c_char {
+    alloc_string(&value.to_string())
+}
+
+/// Format an unsigned 128-bit integer as decimal. Narrower unsigned integers are
+/// zero-extended to `u128` first. Returns a heap C string owned by the caller.
+#[no_mangle]
+pub extern "C" fn rsts_format_u128(value: u128) -> *mut c_char {
+    alloc_string(&value.to_string())
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn rsts_string_char_at(s: *const c_char, index: i64) -> *mut c_char {
     let Ok(text) = text(s) else {

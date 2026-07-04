@@ -83,6 +83,11 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                     expression(flags, names);
                 }
             }
+            Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+                if let Some(initial) = initial {
+                    expression(initial, names);
+                }
+            }
             Expr::ArrowFn { .. } => {}
             Expr::If {
                 cond,
@@ -259,6 +264,7 @@ pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) 
             Box::new(substitute_type(key, substitutions)),
             Box::new(substitute_type(value, substitutions)),
         ),
+        Type::Set(value) => Type::Set(Box::new(substitute_type(value, substitutions))),
         Type::Tuple(elements) => Type::Tuple(
             elements
                 .iter()
@@ -368,6 +374,7 @@ pub(super) fn mangle_type(ty: &Type) -> String {
             .collect(),
         Type::Array(inner) => format!("array_{}", mangle_type(inner)),
         Type::Map(key, value) => format!("map_{}_to_{}", mangle_type(key), mangle_type(value)),
+        Type::Set(value) => format!("set_{}", mangle_type(value)),
         Type::Tuple(elements) => format!(
             "tuple_{}",
             elements
