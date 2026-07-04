@@ -20,6 +20,7 @@ fn usage() -> ! {
 Usage:
   rsts new [name] [--target script|cli|api]
                            Create a new rsts project (prompts for name/target when omitted)
+  rsts --init              Add missing default keys to rsts.json (keeps existing values)
   rsts info                Show project metadata
    rsts build [--release] [--rotate-seal-key]
                            Compile the project in the current directory
@@ -64,6 +65,10 @@ fn main() {
         Some("info") => {
             let dir = env::current_dir().unwrap();
             cmd_info(&dir);
+        }
+        Some("--init") => {
+            let dir = env::current_dir().unwrap();
+            cmd_init(&dir);
         }
         Some("run") => {
             let dir = env::current_dir().unwrap();
@@ -130,6 +135,39 @@ fn cmd_info(dir: &Path) {
     println!("Version: {}", project.version);
     println!("Description: {description}");
     println!("Authors: {authors}");
+}
+
+fn cmd_init(dir: &Path) {
+    let path = dir.join("rsts.json");
+    let existed = path.exists();
+    let project_name = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("rsts-app");
+    let contents = match fs::read_to_string(&path) {
+        Ok(existing) => {
+            project::merge_project_config_json(&existing, project_name).unwrap_or_else(|error| {
+                eprintln!("error: {error}");
+                process::exit(1);
+            })
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            project::default_project_config_json(project_name)
+        }
+        Err(error) => {
+            eprintln!("error: could not read rsts.json: {error}");
+            process::exit(1);
+        }
+    };
+    fs::write(&path, contents).unwrap_or_else(|error| {
+        eprintln!("error: could not write rsts.json: {error}");
+        process::exit(1);
+    });
+    println!(
+        "  {} rsts.json",
+        if existed { "Updated" } else { "Created" }
+    );
 }
 
 // ── rsts new ──────────────────────────────────────────────────────────────────
@@ -244,31 +282,9 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
     fs::create_dir_all(root.join("target")).unwrap();
 
     // rsts.json
-    let config = serde_json::json!({
-        "project": {
-            "name": name,
-            "version": "0.1.0",
-            "authors": [],
-            "description": "",
-            "target": target.as_str()
-        },
-        "build": {
-            "entry": "src/main.rsts",
-            "optimize": false
-        },
-        "scripts": {
-            "fmt": "rsts fmt"
-        },
-        "security": {
-            "envFile": ".env",
-            "envSealed": false
-        },
-        "dependencies": {}
-    });
-
     fs::write(
         root.join("rsts.json"),
-        serde_json::to_string_pretty(&config).unwrap() + "\n",
+        project::project_config_json(name, Some(target.as_str())),
     )
     .unwrap();
 
@@ -924,6 +940,25 @@ mod tests {
         assert!(validate_project_name("").is_err());
         assert!(validate_project_name("has space").is_err());
         assert!(validate_project_name("with/slash").is_err());
+    }
+
+    #[test]
+    fn init_creates_project_config_with_defaults() {
+        let root = std::env::temp_dir().join(format!("rsts-init-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        cmd_init(&root);
+
+        let config = fs::read_to_string(root.join("rsts.json")).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&config).unwrap();
+        assert_eq!(
+            value["project"]["name"],
+            root.file_name().unwrap().to_str().unwrap()
+        );
+        assert_eq!(value["security"]["envFile"], ".env");
+        assert_eq!(value["security"]["envSealed"], false);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

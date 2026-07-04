@@ -4,7 +4,7 @@
   "description": "Configuration schema for an rsts project (rsts.json).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["project", "build"],
+  "required": ["project", "scripts", "security", "dependencies"],
   "properties": {
     "project": {
       "type": "object",
@@ -28,18 +28,23 @@
         "description": {
           "type": "string",
           "description": "A short description of the project."
+        },
+        "target": {
+          "type": "string",
+          "enum": ["script", "cli", "api"],
+          "description": "The project template scaffolded by `rsts new`. This is informational and reserved for target-aware tooling."
         }
       }
     },
     "build": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["entry"],
-      "description": "Build configuration.",
+      "description": "Optional build configuration. When omitted, rsts uses `src/main.rsts` as the entry point and disables optimization by default.",
       "properties": {
         "entry": {
           "type": "string",
-          "description": "The entry point source file, relative to the project root."
+          "default": "src/main.rsts",
+          "description": "The entry point source file, relative to the project root. Defaults to `src/main.rsts`."
         },
         "optimize": {
           "type": "boolean",
@@ -56,6 +61,7 @@
     "security": {
       "type": "object",
       "additionalProperties": false,
+      "required": ["envFile", "envSealed"],
       "description": "Security-related settings.",
       "properties": {
         "envFile": {

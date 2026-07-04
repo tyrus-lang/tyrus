@@ -61,6 +61,45 @@ fn project_lint_resolves_native_imports_before_reporting_compiler_diagnostics() 
 }
 
 #[test]
+fn project_lint_loads_configured_env_schema_before_reporting_compiler_diagnostics() {
+    let root = std::env::temp_dir().join(format!("rsts-lint-env-schema-{}", std::process::id()));
+    let src = root.join("src");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        root.join("rsts.json"),
+        r#"{
+  "project": { "name": "lint-env-schema", "version": "0.1.0" },
+  "security": { "envFile": ".env", "envSealed": false }
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(root.join(".env"), "@type(u32)\nPORT=3000\n").unwrap();
+    std::fs::write(
+        src.join("main.rsts"),
+        "const main = (): void => {\n\
+             const { PORT } = process.env;\n\
+             console.log(PORT);\n\
+         };\n",
+    )
+    .unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter())
+        .collect::<Vec<_>>();
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "env-not-configured"),
+        "expected configured env schema to suppress env-not-configured, got {diagnostics:#?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn rules_can_be_turned_off() {
     let source = r#"
 const unused: string = "x";

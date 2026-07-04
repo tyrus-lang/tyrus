@@ -119,9 +119,14 @@ fn lint_source_with_options(
     )
 }
 
-fn lint_file_source(file: &Path, source: &str, config: &LintConfig) -> Vec<LintDiagnostic> {
+fn lint_file_source(
+    file: &Path,
+    source: &str,
+    config: &LintConfig,
+    env_schema: Option<&rsts_core::env::EnvSchema>,
+) -> Vec<LintDiagnostic> {
     let tokens = lex(source);
-    let analysis = analyze_file_source(file, source);
+    let analysis = analyze_file_source(file, source, env_schema);
     lint_source_with_analysis(source, config, &tokens, &analysis, true)
 }
 
@@ -147,8 +152,18 @@ fn lint_source_with_analysis(
     diagnostics
 }
 
-fn analyze_file_source(file: &Path, source: &str) -> DocumentAnalysis {
-    let mut analysis = analyze(source);
+fn analyze_file_source(
+    file: &Path,
+    source: &str,
+    env_schema: Option<&rsts_core::env::EnvSchema>,
+) -> DocumentAnalysis {
+    let mut analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            env_schema,
+            ..AnalyzeContext::default()
+        },
+    );
     let mut import_types = HashMap::new();
     let mut import_interfaces = HashMap::new();
     let mut import_type_aliases = HashMap::new();
@@ -224,7 +239,7 @@ fn analyze_file_source(file: &Path, source: &str) -> DocumentAnalysis {
                 import_types: Some(&import_types),
                 import_interfaces: Some(&import_interfaces),
                 import_type_aliases: Some(&import_type_aliases),
-                env_schema: None,
+                env_schema,
             },
         );
     }
@@ -390,6 +405,7 @@ pub fn lint_paths(
     explicit: &[&str],
     config: &LintConfig,
 ) -> Result<Vec<FileReport>, String> {
+    let env_schema = load_project_env_schema(dir);
     let files = if explicit.is_empty() {
         collect_rsts_files(&dir.join("src"))
     } else {
@@ -414,13 +430,21 @@ pub fn lint_paths(
     for file in files {
         let source = std::fs::read_to_string(&file)
             .map_err(|error| format!("could not read `{}`: {error}", file.display()))?;
-        let diagnostics = lint_file_source(&file, &source, config);
+        let diagnostics = lint_file_source(&file, &source, config, env_schema.as_ref());
         reports.push(FileReport {
             path: file.to_string_lossy().to_string(),
             diagnostics,
         });
     }
     Ok(reports)
+}
+
+fn load_project_env_schema(dir: &Path) -> Option<rsts_core::env::EnvSchema> {
+    let config = rsts_core::project::load_project(dir).ok()?;
+    rsts_core::env::load_env_schema(dir, &config)
+        .ok()
+        .flatten()
+        .map(|(schema, _diagnostics)| schema)
 }
 
 fn collect_rsts_files(dir: &Path) -> Vec<std::path::PathBuf> {

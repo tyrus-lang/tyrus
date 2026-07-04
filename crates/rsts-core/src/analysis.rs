@@ -629,7 +629,8 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 }
                 "env-not-configured" => {
                     help.push(
-                        "add `\"security\": { \"envFile\": \".env\" }` to rsts.json".to_string(),
+                        "add `\"security\": { \"envFile\": \".env\" }` to rsts.json or run `rsts --init`"
+                            .to_string(),
                     );
                 }
                 _ => {
