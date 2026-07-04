@@ -463,6 +463,10 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
             }
         }
         Type::KeyOf(inner) => collect_type_names(inner, used),
+        Type::Map(key, value) => {
+            collect_type_names(key, used);
+            collect_type_names(value, used);
+        }
         Type::Conditional {
             check,
             bound,
@@ -1053,6 +1057,13 @@ mod utility_type_fmt_tests {
         assert!(out.contains("keyof T"));
         assert!(out.contains("Partial<Pick<User, keyof User>>"));
         // Formatting is idempotent.
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
+    fn formats_dynamic_map_type() {
+        let out = fmt("type Scores = Record<string, i32>;\n");
+        assert!(out.contains("type Scores = Record<string, i32>"));
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
     }
 }

@@ -1258,20 +1258,37 @@ The type system is structural and resolved entirely by the compiler. These are t
 | `interface B extends A, C` | Reuse fields — `B` includes every field of the interfaces it extends. | `interface Admin extends User, Timestamps { role: string; }`. |
 | `keyof T` | Get the property names of an object type as a union of string literals. | `keyof User` is `"name" \| "age"`. |
 | Literal unions (`"a" \| "b"`) | Restrict a value to a fixed set of literals. | `const c: "a" \| "b" = "a";`. |
+| `Partial<T>` | Make every field of `T` optional. | `type Patch = Partial<User>;`. |
+| `Required<T>` | Make every field of `T` required (remove `?`). | `type Full = Required<Patch>;`. |
+| `Readonly<T>` | Make every field of `T` read-only. | `type Frozen = Readonly<User>;`. |
+| `Pick<T, K>` | Keep only the chosen keys of `T`. | `Pick<User, "name">`. `K` is a key or union of literal keys. |
+| `Omit<T, K>` | Drop the chosen keys of `T`. | `Omit<User, "age">`. |
+| `Record<K, T>` (literal keys) | Build an object with fixed keys, each of type `T`. | `Record<"active" \| "admin", boolean>`. |
+| Conditional types | Choose a type depending on whether `T` is assignable to a bound; distributes over unions. | `type IsText<T> = T extends string ? boolean : i32;`. |
+| `infer R` | Capture part of a type inside the `extends` clause. | `T extends (i32) => infer R ? R : never`. |
+| `ReturnType<T>` | The return type of a function type. | `ReturnType<Handler>`. |
+| `Parameters<T>` | The parameter types of a function type, as a tuple. | `Parameters<Handler>`. |
+| `Exclude<T, U>` | Remove from `T` the members assignable to `U`. | `Exclude<"a" \| "b" \| "c", "b">` is `"a" \| "c"`. |
+| `Extract<T, U>` | Keep only the members of `T` assignable to `U`. | `Extract<Level, "low" \| "high">`. |
+
+The types you declare yourself (like `Container<T>` or `Pair<A, B>` below) are illustrations of *how to declare* a generic — they are not built-in. `Partial`, `Pick`, `Record`, `ReturnType` and the other names in the table are provided by the language; you only apply them. For `ReturnType`/`Parameters`, give the function type through an alias (`type Handler = (i32) => string;`).
 
 ```typescript
 interface Container<T> {
     value: T;
 }
+
 type Pair<A, B> = [A, B];
 
 interface User {
     name: string;
     age: i32;
 }
+
 interface Timestamps {
     createdAt: i64;
 }
+
 interface Admin extends User, Timestamps {
     role: string;
 }
@@ -1282,6 +1299,49 @@ const admin: Admin = { name: "Ada", age: 36, createdAt: 100, role: "root" };
 
 type UserKey = keyof User; // "name" | "age"
 const key: UserKey = "name";
+
+type Patch = Partial<User>;         // every field optional
+type NameOnly = Pick<User, "name">; // only the chosen keys
+type WithoutAge = Omit<User, "age">;
+
+type Handler = (i32) => string;
+type Result = ReturnType<Handler>;  // string
+type Args = Parameters<Handler>;    // [i32]
+type Level = "low" | "medium" | "high";
+type Safe = Exclude<Level, "low">;  // "medium" | "high"
+type IsText<T> = T extends string ? boolean : i32; // conditional + infer engine
+```
+
+#### Dynamic maps — `Record<string, T>`
+
+When the keys are open (`Record<string, T>` instead of a literal-key union), the value is a real runtime hash map with string keys. A lookup returns `T?`, because a key may be absent at run time. Create it with a map literal (use `let` to mutate it afterwards), read and write entries by index, and query it with `size`, `has`, `delete` and `keys`.
+
+| Operation | What it does | Result |
+|-----------|--------------|--------|
+| `m["k"]` | Read the value at a key. | `T?` (`null` when absent) |
+| `m["k"] = v` | Insert or overwrite an entry. | — |
+| `m.size` | Number of entries. | `usize` |
+| `m.has("k")` | Whether the key is present. | `boolean` |
+| `m.delete("k")` | Remove the key, reporting whether it existed. | `boolean` |
+| `m.keys()` | The keys, ready to iterate. | `string[]` |
+
+```typescript
+let stock: Record<string, i32> = { apples: 3, pears: 5 };
+stock["bananas"] = 12; // insert
+
+const apples: i32? = stock["apples"]; // T? — narrow before use
+console.log(stock["oranges"] ?? 0);   // fallback for a missing key
+console.log(stock.size);              // 3
+console.log(stock.has("pears"));      // true
+console.log(stock.delete("pears"));   // true
+
+for (const item of stock.keys()) {
+    const quantity: i32? = stock[item];
+    
+    if (quantity) {
+        console.log(quantity);
+    }
+}
 ```
 
 ### Validator Decorations

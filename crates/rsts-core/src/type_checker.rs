@@ -1162,6 +1162,24 @@ impl TypeChecker {
                         Some(name),
                     );
                 }
+                // A dynamic map is keyed by string; every other indexable type
+                // (arrays, tuples) is keyed by an integer.
+                if let ValueType::Known(Type::Map(_, value_ty)) = &target.ty {
+                    let value_ty = value_ty.as_ref().clone();
+                    let index_ty = self.check_expr(index);
+                    if !matches!(index_ty, ValueType::Known(ref ty) if matches!(transparent_type(ty), Type::Str))
+                        && !matches!(index_ty, ValueType::Error | ValueType::Unknown)
+                    {
+                        self.error(
+                            "E0277",
+                            format!("map key must be a string, found `{}`", index_ty.display()),
+                            expression_subject(index),
+                        );
+                    }
+                    let actual = self.check_expr_as(value, &value_ty);
+                    self.require_assignable(&value_ty, &actual, name, "E0308");
+                    return;
+                }
                 let index_ty = self.check_expr(index);
                 if !matches!(index_ty, ValueType::IntegerLiteral)
                     && !matches!(index_ty, ValueType::Known(ref ty) if is_integer_type(transparent_type(ty)))
@@ -1668,6 +1686,18 @@ impl TypeChecker {
                 return ValueType::Known(resolved.clone());
             }
         }
+        // An object literal checked against a dynamic map types each value
+        // against the map's value type; the keys become dynamic string keys.
+        if let (Type::Map(_, value_ty), Expr::ObjectLit(fields)) =
+            (transparent_type(&resolved), expr)
+        {
+            let value_ty = value_ty.as_ref().clone();
+            for (_, value) in fields {
+                let actual = self.check_expr_as(value, &value_ty);
+                self.require_assignable(&value_ty, &actual, "value", "E0308");
+            }
+            return ValueType::Known(resolved.clone());
+        }
         self.check_expr_with_expected(expr, Some(expected))
     }
 
@@ -2024,6 +2054,21 @@ impl TypeChecker {
                     }
                 }
                 let object_ty = self.check_expr(object);
+                if matches!(transparent_value_type(&object_ty), Some(Type::Map(_, _)))
+                    && field == "size"
+                {
+                    return ValueType::Known(Type::Usize);
+                }
+                if let Some(Type::Map(_, _)) = transparent_value_type(&object_ty) {
+                    self.error(
+                        "E0609",
+                        format!(
+                            "no property `{field}` on a map; use `size`, `has`, `delete` or `keys`"
+                        ),
+                        Some(field),
+                    );
+                    return ValueType::Error;
+                }
                 if matches!(transparent_value_type(&object_ty), Some(Type::Array(_)))
                     && matches!(field.as_str(), "length" | "capacity")
                 {
@@ -2142,6 +2187,22 @@ impl TypeChecker {
                     return ValueType::Error;
                 }
                 let object_ty = self.check_expr(object);
+                // A dynamic map is keyed by string and reading `m["k"]` yields
+                // `T?`, since the key may be absent at runtime.
+                if let ValueType::Known(Type::Map(_, value)) = &object_ty {
+                    let value = value.as_ref().clone();
+                    let index_ty = self.check_expr(index);
+                    if !matches!(index_ty, ValueType::Known(ref ty) if matches!(transparent_type(ty), Type::Str))
+                        && !matches!(index_ty, ValueType::Error | ValueType::Unknown)
+                    {
+                        self.error(
+                            "E0277",
+                            format!("map key must be a string, found `{}`", index_ty.display()),
+                            expression_subject(index),
+                        );
+                    }
+                    return ValueType::Known(Type::Optional(Box::new(value)));
+                }
                 let index_ty = self.check_expr(index);
                 if !matches!(index_ty, ValueType::IntegerLiteral)
                     && !matches!(
@@ -2801,6 +2862,51 @@ impl TypeChecker {
         ValueType::Known(*ret)
     }
 
+    /// Checks a method call on a dynamic map: `has(key)`, `delete(key)` and
+    /// `keys()`. The receiver has already been resolved to a `Type::Map`.
+    fn check_map_method(&mut self, object: &Expr, method: &str, args: &[Expr]) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "has" | "delete" => (1, 1, Type::Bool),
+            "keys" => (0, 0, Type::Array(Box::new(Type::Str))),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for a map; use `has`, `delete` or `keys`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        // `has`/`delete` take a single string key.
+        for arg in args {
+            let actual = self.check_expr(arg);
+            if !matches!(actual, ValueType::Known(ref ty) if matches!(transparent_type(ty), Type::Str))
+                && !matches!(actual, ValueType::Error | ValueType::Unknown)
+            {
+                self.error(
+                    "E0277",
+                    format!("map key must be a string, found `{}`", actual.display()),
+                    expression_subject(arg),
+                );
+            }
+        }
+        let _ = object;
+        ValueType::Known(return_type)
+    }
+
     fn check_method_call(
         &mut self,
         object: &Expr,
@@ -2865,6 +2971,10 @@ impl TypeChecker {
         } else {
             (object_ty, false)
         };
+        if let ValueType::Known(Type::Map(_, _)) = &object_ty {
+            let result = self.check_map_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
         if let Some((element, readonly_receiver)) = match &object_ty {
             ValueType::Known(array_ty) => readonly_array_element(array_ty),
             _ => None,

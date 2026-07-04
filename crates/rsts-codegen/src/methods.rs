@@ -400,6 +400,10 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        if matches!(self.expr_type_hint(object), Some(Type::Map(_, _))) {
+            return self.emit_map_method(object, method, args);
+        }
+
         if matches!(self.expr_type_hint(object), Some(Type::Array(_))) {
             return self.emit_array_method(object, method, args);
         }

@@ -157,6 +157,15 @@ impl<'ctx> Codegen<'ctx> {
                 let (array_slot, array_type) = self
                     .load_var(name)
                     .ok_or_else(|| format!("internal: `{name}` not found in codegen"))?;
+                // `m["k"] = v` on a dynamic map inserts into the runtime hash map.
+                if let Type::Map(_, value_ty) = transparent_codegen_type(&array_type).clone() {
+                    let handle = self
+                        .builder
+                        .build_load(self.llvm_type(&array_type), array_slot, name)
+                        .unwrap()
+                        .into_pointer_value();
+                    return self.emit_map_insert(handle, index, value, &value_ty);
+                }
                 // Tuple element assignment: fixed positions, literal index, so
                 // store directly into the struct field via GEP.
                 if let Type::Tuple(elements) = transparent_codegen_type(&array_type).clone() {

@@ -132,6 +132,9 @@ impl GenericDefs {
                 self.resolve_keyof(&inner, diags)
             }
             Type::Array(inner) => Type::Array(Box::new(recur(inner, diags))),
+            Type::Map(key, value) => {
+                Type::Map(Box::new(recur(key, diags)), Box::new(recur(value, diags)))
+            }
             Type::Readonly(inner) => Type::Readonly(Box::new(recur(inner, diags))),
             Type::Ref(inner) => Type::Ref(Box::new(recur(inner, diags))),
             Type::MutRef(inner) => Type::MutRef(Box::new(recur(inner, diags))),
@@ -340,11 +343,8 @@ impl GenericDefs {
                 .collect();
             return Type::Object(fields);
         }
-        // Open-key `Record<string, T>` is a dynamic map (later phase).
-        Type::Apply {
-            name: "Record".to_string(),
-            args: args.to_vec(),
-        }
+        // Open-key `Record<string, T>` is a dynamic runtime map (string keys).
+        Type::Map(Box::new(args[0].clone()), Box::new(value.clone()))
     }
 
     fn check_utility_arity(
@@ -734,6 +734,10 @@ pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
             map.get(name).cloned().unwrap_or_else(|| ty.clone())
         }
         Type::Array(inner) => Type::Array(Box::new(substitute(inner, map))),
+        Type::Map(key, value) => Type::Map(
+            Box::new(substitute(key, map)),
+            Box::new(substitute(value, map)),
+        ),
         Type::Readonly(inner) => Type::Readonly(Box::new(substitute(inner, map))),
         Type::Ref(inner) => Type::Ref(Box::new(substitute(inner, map))),
         Type::MutRef(inner) => Type::MutRef(Box::new(substitute(inner, map))),
@@ -1243,6 +1247,21 @@ mod tests {
         };
         assert_eq!(fields.len(), 2);
         assert!(fields.iter().all(|f| f.ty == Type::I32));
+    }
+
+    #[test]
+    fn resolves_open_record_to_dynamic_map() {
+        let (defs, _) = defs("");
+        let apply = |name: &str, args: Vec<Type>| Type::Apply {
+            name: name.into(),
+            args,
+        };
+        // Record<string, i32> is a dynamic map, not a struct.
+        let resolved = resolve_ok(&defs, &apply("Record", vec![Type::Str, Type::I32]));
+        assert_eq!(
+            resolved,
+            Type::Map(Box::new(Type::Str), Box::new(Type::I32))
+        );
     }
 
     #[test]

@@ -226,6 +226,46 @@ fn emits_tuple_print_and_index_assignment() {
 }
 
 #[test]
+fn emits_runtime_calls_for_dynamic_map() {
+    let source = r#"
+        const main = (): void => {
+            let scores: Record<string, i32> = { alice: 10 };
+            scores["bob"] = 20;
+            console.log(scores.size);
+            const alice: i32? = scores["alice"];
+            console.log(scores.has("bob"));
+            console.log(scores.delete("bob"));
+            const names: string[] = scores.keys();
+            console.log(names.length);
+            if (alice) {
+                console.log(alice);
+            }
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-map-ops-{}", std::process::id()));
+    compile(&program, "map_ops", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    for symbol in [
+        "rsts_map_new",
+        "rsts_map_insert",
+        "rsts_map_get",
+        "rsts_map_size",
+        "rsts_map_has",
+        "rsts_map_delete",
+        "rsts_map_keys",
+    ] {
+        assert!(ir.contains(symbol), "expected `{symbol}` in IR");
+    }
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_const_assertions_as_zero_cost_values() {
     let source = r#"
         const main = (): void => {

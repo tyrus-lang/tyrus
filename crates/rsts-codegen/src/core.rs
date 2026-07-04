@@ -597,6 +597,11 @@ impl<'ctx> Codegen<'ctx> {
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
+            // A dynamic map is an opaque runtime handle (a single pointer).
+            Type::Map(_, _) => self
+                .context
+                .ptr_type(inkwell::AddressSpace::default())
+                .into(),
             Type::Object(fields) => self
                 .context
                 .struct_type(
@@ -669,6 +674,7 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Generic(_) => (8, 8),
             Type::I128 | Type::U128 | Type::F128 => (16, 16),
             Type::F64 => (8, 8),
+            Type::Map(_, _) => (8, 8),
             Type::Array(_) | Type::Function { .. } | Type::GenericFunction { .. } => (24, 8),
             Type::Ref(_) | Type::MutRef(_) => (8, 8),
             Type::Readonly(inner) => self.type_layout(inner),

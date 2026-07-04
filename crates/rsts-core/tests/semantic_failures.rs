@@ -564,3 +564,29 @@ fn rejects_pick_of_unknown_key() {
     );
     assert!(codes.contains(&"utility-unknown-key"), "got {codes:?}");
 }
+
+#[test]
+fn rejects_wrong_map_value_type() {
+    // Assigning a string into a `Record<string, i32>` is a type error.
+    let codes = error_codes(
+        "type Scores = Record<string, i32>;\nconst run = (): void => { let s: Scores = { a: 1 }; s[\"b\"] = \"oops\"; console.log(s.size); };",
+    );
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}
+
+#[test]
+fn rejects_unindexed_map_read_as_non_optional() {
+    // Reading `m["k"]` yields `T?`, so binding it to a non-optional `i32` fails.
+    let codes = error_codes(
+        "type Scores = Record<string, i32>;\nconst run = (): void => { let s: Scores = { a: 1 }; const v: i32 = s[\"a\"]; console.log(v); };",
+    );
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}
+
+#[test]
+fn rejects_unknown_map_method() {
+    let codes = error_codes(
+        "type Scores = Record<string, i32>;\nconst run = (): void => { let s: Scores = { a: 1 }; console.log(s.clear()); };",
+    );
+    assert!(codes.contains(&"E0599"), "got {codes:?}");
+}

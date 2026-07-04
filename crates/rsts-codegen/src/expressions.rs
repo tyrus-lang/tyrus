@@ -486,6 +486,11 @@ impl<'ctx> Codegen<'ctx> {
                 if matches!(transparent_codegen_type(&object_type), Type::Regex) {
                     return self.emit_regex_field_access(object, field);
                 }
+                if matches!(transparent_codegen_type(&object_type), Type::Map(_, _))
+                    && field == "size"
+                {
+                    return self.emit_map_size(object);
+                }
                 match transparent_codegen_type(&object_type) {
                     Type::Named(name) => {
                         let index = self
@@ -519,6 +524,11 @@ impl<'ctx> Codegen<'ctx> {
                 let object_type = self
                     .expr_type_hint(object)
                     .ok_or_else(|| "error: cannot infer indexed value type".to_string())?;
+                // `m["k"]` on a dynamic map returns `T?` (the key may be absent).
+                if let Type::Map(_, value_ty) = transparent_codegen_type(&object_type) {
+                    let value_ty = value_ty.as_ref().clone();
+                    return self.emit_map_get(object, index, &value_ty);
+                }
                 if let Type::Tuple(elements) = transparent_codegen_type(&object_type) {
                     let Expr::IntLit(index) = index.as_ref() else {
                         return Err("error: tuple index must be an integer literal".to_string());
@@ -1188,6 +1198,9 @@ impl<'ctx> Codegen<'ctx> {
             (Expr::ObjectLit(values), Type::Named(name)) => self.emit_object_literal(name, values),
             (Expr::ObjectLit(values), Type::Object(fields)) => {
                 self.emit_object_literal_with_fields(expected, fields, values)
+            }
+            (Expr::ObjectLit(values), Type::Map(_, value_ty)) => {
+                self.emit_map_literal(values, value_ty)
             }
             (Expr::ObjectUpdate { .. }, Type::Named(_)) => self.emit_expr(expr),
             (Expr::ArrayLit(values), Type::Array(element)) => {
@@ -2604,6 +2617,11 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
                 let object_type = self.expr_type_hint(object)?;
+                if matches!(transparent_codegen_type(&object_type), Type::Map(_, _))
+                    && field == "size"
+                {
+                    return Some(Type::Usize);
+                }
                 if matches!(transparent_codegen_type(&object_type), Type::Array(_))
                     && matches!(field.as_str(), "length" | "capacity")
                 {
@@ -2640,6 +2658,7 @@ impl<'ctx> Codegen<'ctx> {
                 let object_type = self.expr_type_hint(object)?;
                 match transparent_codegen_type(&object_type) {
                     Type::Array(element) => Some((**element).clone()),
+                    Type::Map(_, value) => Some(Type::Optional(value.clone())),
                     Type::Tuple(elements) => {
                         let Expr::IndexAccess { index, .. } = expr else {
                             return None;
@@ -2709,6 +2728,13 @@ impl<'ctx> Codegen<'ctx> {
                     Type::Optional(inner) => (*inner, true),
                     other => (other, false),
                 };
+                if let Type::Map(_, _) = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "has" | "delete" => Some(Type::Bool),
+                        "keys" => Some(Type::Array(Box::new(Type::Str))),
+                        _ => None,
+                    };
+                }
                 if let Type::Str = transparent_codegen_type(&object_type) {
                     let result = match method.as_str() {
                         "charAt" => Some(Type::Str),

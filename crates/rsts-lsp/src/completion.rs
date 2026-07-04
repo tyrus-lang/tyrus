@@ -330,6 +330,7 @@ fn member_completion_items_for_type(ty: &Type) -> Option<Vec<CompletionItem>> {
     match ty {
         Type::Named(name) if name == "HttpRouter" => Some(http_router_completion_items()),
         Type::Array(_) => Some(array_completion_items()),
+        Type::Map(_, _) => Some(map_completion_items()),
         Type::Str => Some(string_completion_items()),
         Type::Regex => Some(regex_completion_items()),
         Type::Lit(expr) if matches!(expr.as_ref(), rsts_core::ast::Expr::StrLit(_)) => {
@@ -364,9 +365,24 @@ fn declared_receiver_type(source: &str, offset: usize, receiver: &str) -> Option
             return Some(Type::Array(Box::new(Type::Unknown)));
         }
         let declared = after_name.strip_prefix(':')?.trim_start();
+        // Stop at the end of the annotation, ignoring separators nested inside
+        // generic arguments (e.g. the comma in `Record<string, i32>`).
+        let mut depth = 0i32;
         let type_end = declared
             .char_indices()
-            .find(|(_, character)| matches!(character, '=' | ';' | ',' | ')'))
+            .find(|(_, character)| match character {
+                '<' => {
+                    depth += 1;
+                    false
+                }
+                '>' => {
+                    depth -= 1;
+                    false
+                }
+                '=' | ';' | ')' => depth <= 0,
+                ',' => depth <= 0,
+                _ => false,
+            })
             .map_or(declared.len(), |(index, _)| index);
         return parse_completion_type(declared[..type_end].trim());
     }
@@ -383,6 +399,19 @@ fn parse_completion_type(source: &str) -> Option<Type> {
         .and_then(|value| value.strip_suffix('>'))
     {
         return parse_completion_type(inner).map(|ty| Type::Array(Box::new(ty)));
+    }
+    // `Record<string, T>` is a dynamic map; its value type is not needed for
+    // member completion, so a placeholder value type suffices.
+    if let Some(inner) = source
+        .strip_prefix("Record<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        if let Some((key, value)) = inner.split_once(',') {
+            if key.trim() == "string" {
+                let value_ty = parse_completion_type(value.trim()).unwrap_or(Type::Unknown);
+                return Some(Type::Map(Box::new(Type::Str), Box::new(value_ty)));
+            }
+        }
     }
     if let Some(inner) = source.strip_suffix('?') {
         return parse_completion_type(inner).map(|ty| Type::Optional(Box::new(ty)));
@@ -1103,6 +1132,40 @@ pub(super) fn array_completion_items() -> Vec<CompletionItem> {
     items
 }
 
+pub(super) fn map_completion_items() -> Vec<CompletionItem> {
+    let mut items = [
+        ("has", "(key: string) => boolean", &["key"][..]),
+        ("delete", "(key: string) => boolean", &["key"][..]),
+        ("keys", "() => string[]", &[][..]),
+    ]
+    .into_iter()
+    .map(|(name, detail, parameters)| {
+        let mut item = CompletionItem {
+            label: name.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(detail.to_string()),
+            ..CompletionItem::default()
+        };
+        apply_function_snippet(
+            &mut item,
+            name,
+            &parameters
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect::<Vec<_>>(),
+        );
+        item
+    })
+    .collect::<Vec<_>>();
+    items.push(CompletionItem {
+        label: "size".to_string(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some("usize".to_string()),
+        ..CompletionItem::default()
+    });
+    items
+}
+
 pub(super) fn string_completion_items() -> Vec<CompletionItem> {
     let mut items = [
         ("charAt", "(index: i64) => string", &["index"][..]),
@@ -1521,5 +1584,18 @@ mod tests {
         // Not an enum: falls through to the regular (empty) member list.
         let items = member_completion_items(source, offset, &analysis).unwrap();
         assert!(items.is_empty());
+    }
+
+    #[test]
+    fn member_completion_offers_map_operations() {
+        let source =
+            "const main = (): void => {\n    let m: Record<string, i32> = { a: 1 };\n    m.\n};\n";
+        let offset = source.find("m.\n").unwrap() + "m.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.clone()).collect();
+        for expected in ["has", "delete", "keys", "size"] {
+            assert!(labels.contains(&expected.to_string()), "missing {expected}");
+        }
     }
 }

@@ -255,6 +255,10 @@ pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) 
             .cloned()
             .unwrap_or_else(|| ty.clone()),
         Type::Array(inner) => Type::Array(Box::new(substitute_type(inner, substitutions))),
+        Type::Map(key, value) => Type::Map(
+            Box::new(substitute_type(key, substitutions)),
+            Box::new(substitute_type(value, substitutions)),
+        ),
         Type::Tuple(elements) => Type::Tuple(
             elements
                 .iter()
@@ -363,6 +367,7 @@ pub(super) fn mangle_type(ty: &Type) -> String {
             })
             .collect(),
         Type::Array(inner) => format!("array_{}", mangle_type(inner)),
+        Type::Map(key, value) => format!("map_{}_to_{}", mangle_type(key), mangle_type(value)),
         Type::Tuple(elements) => format!(
             "tuple_{}",
             elements

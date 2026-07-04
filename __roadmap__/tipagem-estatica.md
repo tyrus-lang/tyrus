@@ -135,34 +135,40 @@ utilitário a um `Type::Object(fields)` concreto.
 
 ## Fase 4 — Runtime Map (`Record<string, T>` dinâmico)
 
-- [ ] `Type::Map(Box<Type> chave, Box<Type> valor)` (chave string no v1) + resolver
-      `Record<string, T>` → `Map`.
-- [ ] Runtime `crates/rsts-runtime/src/map.rs`: hash map em Rust com ABI C
-      (`rsts_map_new`, `_insert`, `_get` → valor + flag presente, `_has`, `_delete`,
-      `_size`, `_keys`, `_free`), respeitando genericidade do valor por tamanho.
-- [ ] Codegen: literal `{ a: 1 }` tipado como `Map` → sequência de inserts;
-      `m["k"]` (leitura) → `_get` retornando `T?`; `m["k"] = v` → `_insert`;
-      `m.size`/`m.has(k)`/`m.delete(k)`/iteração (`for (const k of keys)` ou
-      `for..in`).
-- [ ] Precedência: `Map` vs objeto struct decidida pelo tipo declarado.
-- [ ] Regenerar `librsts_runtime.a` (`--workspace`).
-- [ ] Testes: unidade de runtime (insert/get/has/delete/size/keys), IR, e E2E no
-      hello-rsts.
+- [x] `Type::Map(Box<Type> chave, Box<Type> valor)` (chave string no v1) + resolver
+      `Record<string, T>` → `Map` (recursão em `resolve_depth`/`substitute`).
+- [x] Runtime `crates/rsts-runtime/src/map.rs`: hash map em Rust com ABI C
+      (`rsts_map_new`, `_insert`, `_get` → ponteiro nulo-anulável = `T?`, `_has`,
+      `_delete`, `_size`, `_keys`, `_free`), valor por tamanho (`value_size`).
+- [x] Codegen (`crates/rsts-codegen/src/maps.rs`): literal `{ a: 1 }` tipado como
+      `Map` → `rsts_map_new` + inserts; `m["k"]` (leitura) → `_get` retornando `T?`;
+      `m["k"] = v` → `_insert`; `m.size`/`m.has(k)`/`m.delete(k)`/`m.keys()`;
+      iteração via `for (const k of m.keys())`.
+- [x] Precedência: `Map` vs objeto struct decidida pelo tipo declarado (literal
+      contra `Type::Map`).
+- [x] Regenerar `librsts_runtime.a` (`--workspace`).
+- [x] Testes: unidade de runtime (insert/get/has/delete/size/keys), IR
+      (`emits_runtime_calls_for_dynamic_map`), semânticos (sucesso e falhas
+      `E0308`/`E0599`), unit do resolvedor (`Record<string,T>` → `Map`) e E2E no
+      hello-rsts (`src/maps`).
 
 ## Fase 5 — LSP, formatter, extensão VS Code, docs, exemplos
 
-- [ ] Hover/completion dos utilitários e do `keyof`/condicionais no LSP.
-- [ ] Realce na gramática do VS Code (novas palavras/formas onde aplicável).
-- [ ] Exemplos executáveis em `../hello-rsts` (pasta temática) cobrindo cada
-      utilitário, herança, condicional/infer e o Map dinâmico.
-- [ ] Seção no `README.md` (superfície de tipos utilitários + Record/Map).
+- [x] Completion dos métodos do Map (`has`/`delete`/`keys`/`size`) no LSP; hover
+      dos utilitários/`keyof`/condicionais já vem do `Display` compartilhado.
+- [x] Gramática do VS Code: `Record` já é realçado como utilitário (Fase 2); o Map
+      não introduz novas palavras (operações são acessos normais de método).
+- [x] Formatter (`rsts-fmt`): impressão de `Record<K, V>` + teste de idempotência.
+- [x] Exemplo executável em `../hello-rsts/src/maps` importado por `src/main.rsts`.
+- [x] Seção no `README.md` (tabela consolidada dos utilitários + subseção do Map
+      dinâmico).
 
 ## Verificação (a cada fase e no final)
 
-- [ ] `cargo fmt --all -- --check`, `cargo test --workspace`,
+- [x] `cargo fmt --all -- --check`, `cargo test --workspace`,
       `cargo check --workspace --all-targets`.
-- [ ] `npm run check` e `npm run build` em `editors/vscode`.
-- [ ] E2E: `rsts run` no hello-rsts exercitando os utilitários e o Map.
+- [x] `npm run check` e `npm run build` em `editors/vscode`.
+- [x] E2E: `rsts run` no hello-rsts exercitando os utilitários e o Map.
 
 ================================================================================
 NOTAS PARA O README (acumular por fase; escrever a seção final na Fase 5)

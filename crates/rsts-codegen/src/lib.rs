@@ -32,6 +32,7 @@ mod filesystem;
 mod functional_arrays;
 mod helpers;
 mod http;
+mod maps;
 mod methods;
 mod statements;
 mod strings;

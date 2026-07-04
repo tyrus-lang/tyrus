@@ -529,6 +529,13 @@ impl Printer {
                 self.push("infer ");
                 self.push(name);
             }
+            Type::Map(key, value) => {
+                self.push("Record<");
+                self.print_type(key);
+                self.push(", ");
+                self.print_type(value);
+                self.push(">");
+            }
         }
     }
 
@@ -2000,6 +2007,7 @@ fn type_inline_len(ty: &Type) -> usize {
                 + 15 // " extends  ?  : "
         }
         Type::InferVar(name) => 6 + name.len(),
+        Type::Map(key, value) => 10 + type_inline_len(key) + type_inline_len(value),
     }
 }
 

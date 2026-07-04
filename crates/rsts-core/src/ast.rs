@@ -70,6 +70,9 @@ pub enum Type {
     },
     /// `infer R` inside a conditional's `extends` clause — an inference variable.
     InferVar(String),
+    /// Dynamic map with string keys — `Record<string, T>`. A runtime hash map
+    /// (distinct from the compile-time struct produced by literal-keyed records).
+    Map(Box<Type>, Box<Type>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -189,6 +192,7 @@ impl std::fmt::Display for Type {
                 otherwise,
             } => write!(f, "{check} extends {bound} ? {then} : {otherwise}"),
             Type::InferVar(name) => write!(f, "infer {name}"),
+            Type::Map(key, value) => write!(f, "Record<{key}, {value}>"),
         }
     }
 }

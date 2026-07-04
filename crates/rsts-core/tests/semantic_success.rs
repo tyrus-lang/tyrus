@@ -1164,6 +1164,28 @@ fn accepts_structural_utility_types() {
 }
 
 #[test]
+fn accepts_dynamic_map_operations() {
+    assert_well_typed(
+        r#"
+            type Scores = Record<string, i32>;
+            const run = (): void => {
+                let scores: Scores = { alice: 10, bob: 20 };
+                scores["carol"] = 30;
+                const alice: i32? = scores["alice"];
+                console.log(scores.size);
+                console.log(scores.has("bob"));
+                console.log(scores.delete("carol"));
+                const names: string[] = scores.keys();
+                console.log(names.length);
+                if (alice) {
+                    console.log(alice);
+                }
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_conditional_and_function_utility_types() {
     assert_well_typed(
         r#"
