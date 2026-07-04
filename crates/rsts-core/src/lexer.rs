@@ -1,27 +1,38 @@
 use logos::Logos;
 use std::ops::Range;
 
-fn decode_quoted_string(source: &str) -> String {
+pub(crate) fn decode_string_content(source: &str) -> String {
     let mut decoded = String::new();
-    let mut chars = source[1..source.len() - 1].chars();
-    while let Some(character) = chars.next() {
+    let chars = source.chars().collect::<Vec<_>>();
+    let mut index = 0;
+    while index < chars.len() {
+        let character = chars[index];
+        index += 1;
         if character != '\\' {
             decoded.push(character);
             continue;
         }
-        match chars.next() {
-            Some('n') => decoded.push('\n'),
-            Some('r') => decoded.push('\r'),
-            Some('t') => decoded.push('\t'),
-            Some('0') => decoded.push('\0'),
-            Some('u') if matches!(chars.clone().next(), Some('{')) => {
-                chars.next();
-                let mut hex = String::new();
-                for character in chars.by_ref() {
-                    if character == '}' {
-                        break;
-                    }
-                    hex.push(character);
+        if index >= chars.len() {
+            decoded.push('\\');
+            break;
+        }
+        let escaped = chars[index];
+        index += 1;
+        match escaped {
+            'n' => decoded.push('\n'),
+            'r' => decoded.push('\r'),
+            't' => decoded.push('\t'),
+            '0' => decoded.push('\0'),
+            'u' if matches!(chars.get(index), Some('{')) => {
+                index += 1;
+                let start = index;
+                while index < chars.len() && chars[index] != '}' {
+                    index += 1;
+                }
+                let closed = index < chars.len() && chars[index] == '}';
+                let hex = chars[start..index].iter().collect::<String>();
+                if closed {
+                    index += 1;
                 }
                 if let Ok(codepoint) = u32::from_str_radix(&hex, 16) {
                     if let Some(character) = char::from_u32(codepoint) {
@@ -31,19 +42,62 @@ fn decode_quoted_string(source: &str) -> String {
                 }
                 decoded.push_str("\\u{");
                 decoded.push_str(&hex);
-                decoded.push('}');
+                if closed {
+                    decoded.push('}');
+                }
             }
-            Some('\\') => decoded.push('\\'),
-            Some('\'') => decoded.push('\''),
-            Some('"') => decoded.push('"'),
-            Some(other) => {
+            'u' if index + 4 <= chars.len() => {
+                let hex = chars[index..index + 4].iter().collect::<String>();
+                if hex.chars().all(|character| character.is_ascii_hexdigit()) {
+                    if let Ok(codepoint) = u32::from_str_radix(&hex, 16) {
+                        if (0xD800..=0xDBFF).contains(&codepoint)
+                            && index + 10 <= chars.len()
+                            && chars[index + 4] == '\\'
+                            && chars[index + 5] == 'u'
+                        {
+                            let low_hex = chars[index + 6..index + 10].iter().collect::<String>();
+                            if low_hex
+                                .chars()
+                                .all(|character| character.is_ascii_hexdigit())
+                            {
+                                if let Ok(low) = u32::from_str_radix(&low_hex, 16) {
+                                    if (0xDC00..=0xDFFF).contains(&low) {
+                                        let scalar =
+                                            0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
+                                        if let Some(character) = char::from_u32(scalar) {
+                                            decoded.push(character);
+                                            index += 10;
+                                            continue;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(character) = char::from_u32(codepoint) {
+                            decoded.push(character);
+                            index += 4;
+                            continue;
+                        }
+                    }
+                }
+                decoded.push_str("\\u");
+            }
+            '\\' => decoded.push('\\'),
+            '\'' => decoded.push('\''),
+            '"' => decoded.push('"'),
+            '`' => decoded.push('`'),
+            '$' => decoded.push('$'),
+            other => {
                 decoded.push('\\');
                 decoded.push(other);
             }
-            None => decoded.push('\\'),
         }
     }
     decoded
+}
+
+fn decode_quoted_string(source: &str) -> String {
+    decode_string_content(&source[1..source.len() - 1])
 }
 
 #[derive(Debug, PartialEq, Clone)]

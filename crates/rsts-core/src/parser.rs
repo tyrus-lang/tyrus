@@ -1951,9 +1951,9 @@ impl Parser {
             }
 
             if text_start < i {
-                parts.push(TemplatePart::Text(
-                    source[text_start..i].replace("\\`", "`"),
-                ));
+                parts.push(TemplatePart::Text(crate::lexer::decode_string_content(
+                    &source[text_start..i],
+                )));
             }
 
             let expr_start = i + 2;
@@ -1991,7 +1991,9 @@ impl Parser {
         }
 
         if text_start < source.len() {
-            parts.push(TemplatePart::Text(source[text_start..].replace("\\`", "`")));
+            parts.push(TemplatePart::Text(crate::lexer::decode_string_content(
+                &source[text_start..],
+            )));
         }
         Ok(Expr::TemplateLit(parts))
     }

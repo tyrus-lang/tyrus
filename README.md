@@ -796,6 +796,23 @@ const user = { id: 1 };    // User
 
 The editor renders the inferred type as an inlay hint (`: i32`) after the binding name, so the type stays visible without cluttering the source. An explicit annotation is still required when there is no initializer (`let x: i32;`) or when the type cannot be inferred (e.g. an empty array literal `[]`, an object literal without a unique exact interface match, or an ambiguous object literal that matches multiple interfaces).
 
+### String literals
+
+rsts strings are UTF-8. Quoted strings support common escapes such as `\n`, `\r`, `\t`, `\\`, `\"`, `\'`, Unicode code point escapes (`\u{1F600}`), and JavaScript-style Unicode escapes (`\u00E9`, including surrogate pairs such as `\uD83D\uDE00`).
+
+```typescript
+const acute: string = "\u00E9";
+const smile: string = "\uD83D\uDE00";
+```
+
+Use template literals for multiline text and interpolation:
+
+```typescript
+const name: string = "Ada";
+const message: string = `Hello, ${name}
+welcome to rsts`;
+```
+
 ### Comments
 
 rsts supports TypeScript-style line and block comments. Comments are discarded by the lexer and do not affect semantic analysis or native code generation.

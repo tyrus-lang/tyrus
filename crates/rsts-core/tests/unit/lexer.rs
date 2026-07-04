@@ -111,11 +111,14 @@ fn decodes_escaped_delimiters_and_control_characters() {
 
 #[test]
 fn decodes_unicode_codepoint_escapes_in_strings() {
-    let source = r#""Valor m\u{ed}nimo permitido \u{e9} 3""#;
+    let source = r#""Valor m\u{ed}nimo permitido \u00e9 3 \u{1f600}" "\uD83D\uDE00""#;
     let tokens = Token::lexer(source).collect::<Result<Vec<_>, _>>().unwrap();
     assert_eq!(
         tokens,
-        vec![Token::StringLit("Valor mínimo permitido é 3".to_string())]
+        vec![
+            Token::StringLit("Valor mínimo permitido é 3 😀".to_string()),
+            Token::StringLit("😀".to_string()),
+        ]
     );
 }
 

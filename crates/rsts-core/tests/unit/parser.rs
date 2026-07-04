@@ -344,6 +344,22 @@ fn parses_template_literal_with_interpolation() {
 }
 
 #[test]
+fn parses_multiline_template_literal_with_unicode_escapes() {
+    let program = parse(
+        "const name: string = \"Ada\";\nconst message: string = `Ol\\u00e1, ${name}\nwelcome`;",
+    );
+    let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[1] else {
+        panic!("expected variable declaration");
+    };
+    let Some(Expr::TemplateLit(parts)) = value else {
+        panic!("expected template literal");
+    };
+    assert!(matches!(&parts[0], TemplatePart::Text(text) if text == "Olá, "));
+    assert!(matches!(&parts[1], TemplatePart::Expr(Expr::Ident(name)) if name == "name"));
+    assert!(matches!(&parts[2], TemplatePart::Text(text) if text == "\nwelcome"));
+}
+
+#[test]
 fn parses_array_types_literals_indexing_and_length() {
     let program = parse(
         r#"

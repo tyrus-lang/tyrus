@@ -238,8 +238,8 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 ## Strings e texto
 
-- [ ] Strings multilinhas
-- [ ] Escapes Unicode
+- [x] Strings multilinhas
+- [x] Escapes Unicode
 - [ ] Encoding UTF-8 documentado
 - [ ] Iteração por bytes, chars e grapheme clusters
 
