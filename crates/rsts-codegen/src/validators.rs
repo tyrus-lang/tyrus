@@ -44,6 +44,50 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    pub(super) fn ensure_named_object_validation_predicate_function(
+        &mut self,
+        name: &str,
+    ) -> Result<FunctionValue<'ctx>, String> {
+        let fields = self
+            .interfaces
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
+        let symbol = format!("rsts_validate_{name}_ok");
+        if let Some(function) = self.module.get_function(&symbol) {
+            return Ok(function);
+        }
+
+        let object_type = Type::Named(name.to_string());
+        let llvm_type = self.llvm_type(&object_type);
+        let bool_type = self.context.bool_type();
+        let function_type = bool_type.fn_type(&[llvm_type.into()], false);
+        let function = self.module.add_function(&symbol, function_type, None);
+        let previous_block = self.builder.get_insert_block();
+        let entry = self.context.append_basic_block(function, "entry");
+        self.builder.position_at_end(entry);
+
+        let result = (|| -> Result<(), String> {
+            let value = function
+                .get_first_param()
+                .ok_or_else(|| format!("internal: validator `{symbol}` has no object parameter"))?
+                .into_struct_value();
+            self.emit_object_value_validator_predicate_checks(value, &fields)?;
+            if !self.current_block_terminated() {
+                self.builder
+                    .build_return(Some(&bool_type.const_int(1, false)))
+                    .unwrap();
+            }
+            Ok(())
+        })();
+
+        if let Some(block) = previous_block {
+            self.builder.position_at_end(block);
+        }
+        result?;
+        Ok(function)
+    }
+
     pub(super) fn emit_object_value_validator_checks(
         &mut self,
         value: StructValue<'ctx>,
@@ -59,6 +103,25 @@ impl<'ctx> Codegen<'ctx> {
                 .build_extract_value(value, index as u32, &field.name)
                 .map_err(|error| error.to_string())?;
             self.emit_validator_checks(field_value, &storage_type, &field.decorators, &field.name)?;
+        }
+        Ok(())
+    }
+
+    fn emit_object_value_validator_predicate_checks(
+        &mut self,
+        value: StructValue<'ctx>,
+        fields: &[Field],
+    ) -> Result<(), String> {
+        for (index, field) in fields.iter().enumerate() {
+            if field.decorators.is_empty() {
+                continue;
+            }
+            let storage_type = field_storage_type(field);
+            let field_value = self
+                .builder
+                .build_extract_value(value, index as u32, &field.name)
+                .map_err(|error| error.to_string())?;
+            self.emit_validator_predicate_checks(field_value, &storage_type, &field.decorators)?;
         }
         Ok(())
     }
@@ -163,6 +226,77 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_presence_validator_check(value, &resolved, decorator, target)?;
         }
         Ok(())
+    }
+
+    fn emit_validator_predicate_checks(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+        decorators: &[ValidatorDecorator],
+    ) -> Result<(), String> {
+        if decorators.is_empty() {
+            return Ok(());
+        }
+        let resolved = self.resolve_type(ty);
+        let decorators = normalize_decorator_set(decorators);
+        for decorator in &decorators {
+            if let Some(invalid) =
+                self.membership_validator_invalid_condition(value, &resolved, decorator)?
+            {
+                self.emit_return_false_if(invalid);
+            }
+            if let Some(invalid) =
+                self.boolean_validator_invalid_condition(value, &resolved, decorator)
+            {
+                self.emit_return_false_if(invalid);
+            }
+            if let Some(invalid) =
+                self.numeric_validator_invalid_condition(value, &resolved, decorator)?
+            {
+                self.emit_return_false_if(invalid);
+            }
+            if matches!(transparent_codegen_type(&resolved), Type::Str) && value.is_pointer_value()
+            {
+                if let Some(invalid) =
+                    self.string_validator_invalid_condition(value.into_pointer_value(), decorator)?
+                {
+                    self.emit_return_false_if(invalid);
+                }
+            }
+            if let Some(invalid) =
+                self.array_validator_invalid_condition(value, &resolved, decorator)?
+            {
+                self.emit_return_false_if(invalid);
+            }
+            if let Some(invalid) =
+                self.presence_validator_invalid_condition(value, &resolved, decorator)
+            {
+                self.emit_return_false_if(invalid);
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_return_false_if(&self, invalid: IntValue<'ctx>) {
+        let current_function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("validator predicate emitted outside function");
+        let failed = self
+            .context
+            .append_basic_block(current_function, "validator.failed");
+        let passed = self
+            .context
+            .append_basic_block(current_function, "validator.passed");
+        self.builder
+            .build_conditional_branch(invalid, failed, passed)
+            .unwrap();
+        self.builder.position_at_end(failed);
+        self.builder
+            .build_return(Some(&self.context.bool_type().const_zero()))
+            .unwrap();
+        self.builder.position_at_end(passed);
     }
 
     fn emit_membership_validator_check(

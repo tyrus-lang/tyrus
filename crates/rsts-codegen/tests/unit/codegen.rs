@@ -887,6 +887,50 @@ fn emits_native_http_router_calls() {
 }
 
 #[test]
+fn emits_http_schema_wrapper_validation_and_json_calls() {
+    let source = r#"
+        interface CreateUserRequest {
+            @notEmpty()
+            name: string;
+            @min(18)
+            age: i32;
+        }
+        interface UserResponse {
+            @notEmpty()
+            id: string;
+            name: string;
+            adult: boolean;
+        }
+        const createUser = (request: &CreateUserRequest): UserResponse => {
+            return { id: "user-1", name: request.name, adult: true };
+        };
+        const app: HttpRouter = __rsts_http_createRouter();
+        app.post("/users", createUser);
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-http-schema-test-{}", std::process::id()));
+    compile(
+        &program,
+        "http_schema_test",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+
+    assert!(ir.contains("@__rsts_http_callback_createUser"));
+    assert!(ir.contains("@rsts_json_get_string"));
+    assert!(ir.contains("@rsts_json_get_i64"));
+    assert!(ir.contains("@rsts_validate_CreateUserRequest_ok"));
+    assert!(ir.contains("@rsts_validate_UserResponse_ok"));
+    assert!(ir.contains("@rsts_json_builder_add_string"));
+    assert!(ir.contains("@rsts_http_set_validation_error"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_native_typescript_array_methods() {
     let source = r#"
         const main = (): void => {

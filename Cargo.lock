@@ -1524,6 +1524,7 @@ dependencies = [
  "inquire",
  "regex",
  "rsts-validators",
+ "serde_json",
  "sha2",
  "tokio",
  "tower 0.5.3",

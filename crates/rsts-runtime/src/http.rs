@@ -182,3 +182,23 @@ pub unsafe extern "C" fn rsts_http_router_listen(router: *mut HttpRouter, port: 
         }
     })
 }
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_http_set_validation_error(
+    response: *mut HttpResponse,
+    status: i32,
+    message: *const c_char,
+) {
+    let Some(response) = response.as_mut() else {
+        return;
+    };
+    let message = text(message).unwrap_or_else(|_| "validation failed".to_string());
+    let escaped =
+        serde_json::to_string(&message).unwrap_or_else(|_| "\"validation failed\"".to_string());
+    let body = format!("{{\"error\":\"validation\",\"message\":{escaped}}}");
+    response.status = status;
+    response.body = CString::new(body)
+        .map(CString::into_raw)
+        .unwrap_or(ptr::null_mut())
+        .cast_const();
+}

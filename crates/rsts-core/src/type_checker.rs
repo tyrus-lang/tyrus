@@ -3376,9 +3376,29 @@ impl TypeChecker {
                     Some(method),
                 );
             }
+            let expected_len = expected.len();
             for (index, arg) in args.iter().enumerate() {
                 let actual = self.check_expr(arg);
                 if let Some(expected) = expected.get(index) {
+                    if index == expected_len - 1
+                        && matches!(
+                            method,
+                            "get"
+                                | "post"
+                                | "put"
+                                | "patch"
+                                | "delete"
+                                | "head"
+                                | "options"
+                                | "connect"
+                                | "trace"
+                                | "all"
+                                | "fallback"
+                        )
+                        && self.is_http_schema_handler(&actual)
+                    {
+                        continue;
+                    }
                     self.require_assignable(expected, &actual, method, "E0308");
                 }
             }
@@ -3702,6 +3722,45 @@ impl TypeChecker {
         code: &'static str,
     ) {
         self.require_assignable_with_range_preference(expected, actual, subject, code, false);
+    }
+
+    fn is_http_schema_handler(&self, actual: &ValueType) -> bool {
+        let ValueType::Known(Type::Function { params, ret }) = actual else {
+            return false;
+        };
+        let [Type::Ref(request)] = params.as_slice() else {
+            return false;
+        };
+        let Type::Named(request_name) = transparent_type(request.as_ref()) else {
+            return false;
+        };
+        let Type::Named(response_name) = transparent_type(ret.as_ref()) else {
+            return false;
+        };
+        (request_name == "HttpRequest" || self.is_supported_http_schema(request_name))
+            && (response_name == "HttpResponse" || self.is_supported_http_schema(response_name))
+    }
+
+    fn is_supported_http_schema(&self, name: &str) -> bool {
+        let Some(fields) = self.interfaces.get(name) else {
+            return false;
+        };
+        fields.iter().all(|field| {
+            !field.optional
+                && matches!(
+                    transparent_type(&field.ty),
+                    Type::Str
+                        | Type::Bool
+                        | Type::F32
+                        | Type::F64
+                        | Type::I32
+                        | Type::I64
+                        | Type::Isize
+                        | Type::U32
+                        | Type::U64
+                        | Type::Usize
+                )
+        })
     }
 
     fn require_assignable_on_declaration(

@@ -17,6 +17,7 @@ figlet-rs.workspace = true
 inquire.workspace = true
 regex.workspace = true
 rsts-validators = { path = "../rsts-validators" }
+serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["net"] }
 tower-http.workspace = true

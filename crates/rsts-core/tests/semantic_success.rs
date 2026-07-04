@@ -242,6 +242,31 @@ fn accepts_http_router_configuration() {
 }
 
 #[test]
+fn accepts_http_router_schema_handlers() {
+    assert_well_typed(
+        r#"
+            interface CreateUserRequest {
+                @notEmpty()
+                name: string;
+                @min(18)
+                age: i32;
+            }
+            interface UserResponse {
+                @notEmpty()
+                id: string;
+                name: string;
+                adult: boolean;
+            }
+            const createUser = (request: &CreateUserRequest): UserResponse => {
+                return { id: "user-1", name: request.name, adult: true };
+            };
+            const app: HttpRouter = __rsts_http_createRouter();
+            app.post("/users", createUser);
+        "#,
+    );
+}
+
+#[test]
 fn accepts_typed_arrays_indexing_and_length() {
     assert_well_typed(
         r#"

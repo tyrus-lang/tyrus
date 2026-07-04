@@ -219,6 +219,14 @@ fn rejects_semantically_invalid_programs() {
             "const app: HttpRouter = __rsts_http_createRouter(); app.get('/health');",
             "E0061",
         ),
+        (
+            "const invalid = (name: string): string => name; const app: HttpRouter = __rsts_http_createRouter(); app.post('/users', invalid);",
+            "E0308",
+        ),
+        (
+            "interface Request { name?: string; } interface Response { ok: boolean; } const handler = (request: &Request): Response => ({ ok: true }); const app: HttpRouter = __rsts_http_createRouter(); app.post('/users', handler);",
+            "E0308",
+        ),
         ("const values: i32[] = [1, 'two'];", "E0308"),
         ("const values: i32[] = [1]; values[0] = 2;", "E0384"),
         ("const values: i32[] = [1]; values.push(2);", "E0384"),

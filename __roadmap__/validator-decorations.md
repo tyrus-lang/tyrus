@@ -239,11 +239,11 @@ validation_success:
 
 ### HTTP Runtime
 
-- [ ] Interromper automaticamente a requisição quando um erro de validação
-      ocorrer em payload de handler HTTP.
-- [ ] Retornar HTTP `400 Bad Request` para erro de validação de entrada.
-- [ ] Emitir payload estruturado de erro.
-- [ ] Usar schemas/interfaces decoradas em uma pasta `schemas` como fonte de validação HTTP, no estilo de um provider de schemas: requests e responses devem ser validados pelos campos decorados dos tipos declarados, sem introduzir decorators como `@body`, `@params` ou equivalentes nos handlers.
+- [X] Interromper automaticamente a requisição quando um erro de validação ocorrer em payload de handler HTTP no caminho de schemas HTTP por assinatura de handler.
+- [X] Retornar HTTP `400 Bad Request` para erro de validação de entrada em schemas HTTP planos.
+- [X] Emitir payload estruturado básico de erro para HTTP, sem abortar o processo.
+- [X] Usar schemas/interfaces decoradas em uma pasta `schemas` como fonte de validação HTTP, no estilo de um provider de schemas: requests e responses são associados pela assinatura do handler (`(request: &CreateUserRequest): UserResponse`) e validados pelos campos decorados dos tipos declarados, sem introduzir decorators como `@body`, `@params` ou equivalentes nos handlers.
+- [ ] Expandir schemas HTTP para arrays, objetos aninhados, campos opcionais e lista detalhada de `issues` por campo/validator.
 
 ```json
 {
@@ -422,9 +422,10 @@ validation_success:
 - [X] Fase 2: Implementar narrowing por fatos semânticos além do reaproveitamento pontual de `@notEqual(0)` no codegen de divisão/resto.
 - [X] Fase 2: Transformar validators objetivos em fatos reutilizáveis no Type Checker: `@equal`, `@notEqual`, `@in`, `@notIn`, bounds numéricos, bounds de `length`/items e `@notNull`/`@required` agora alimentam narrowing e warnings `validator-decorations-impossible-condition` / `validator-decorations-redundant-condition` quando uma condição é provadamente falsa ou verdadeira.
 
-- [ ] Fase 3: Implementar retorno estruturado de validação para HTTP, sem abortar o processo em erro de payload de entrada.
-- [ ] Fase 3: Integrar schemas/interfaces decoradas da pasta `schemas` ao runtime HTTP para validar request e response e retornar `400 Bad Request` ou erro estruturado equivalente sem abortar o processo.
-- [ ] Fase 3: Definir como schemas de body/query/path/header/response serão associados às rotas, mantendo validators nos campos dos schemas e evitando decorators específicos como `@body` ou `@params` nos handlers.
+- [X] Fase 3: Implementar retorno estruturado de validação para HTTP, sem abortar o processo em erro de payload de entrada.
+- [X] Fase 3: Integrar schemas/interfaces decoradas da pasta `schemas` ao runtime HTTP para validar request e response e retornar `400 Bad Request` ou erro estruturado equivalente sem abortar o processo.
+- [X] Fase 3: Definir como schemas de body/query/path/header/response serão associados às rotas, mantendo validators nos campos dos schemas e evitando decorators específicos como `@body` ou `@params` nos handlers; a associação inicial é inferida pela assinatura do handler.
+- [ ] Fase 3 follow-up: Suportar schemas HTTP recursivos com arrays, objetos aninhados, opcionais, status customizável e issues estruturadas por campo/validator.
 
 - [ ] Fase 4: Implementar geração OpenAPI a partir de interfaces, tipos e validators, mapeando validators nativos (`minLength`, `maximum`, `pattern`, etc.) e emitindo extensões `x-rsts-validator` para regras sem equivalente direto.
 
@@ -449,7 +450,7 @@ validation_success:
 - [ ] Criar uma matriz oficial por validator com colunas "registered", "target/args checked", "literal checked", "runtime checked", "env checked", "HTTP checked", "OpenAPI mapped" e "tests", para impedir que um validator seja considerado completo com apenas parte do pipeline.
 - [ ] Adicionar testes negativos executáveis para valores dinâmicos, não só testes de IR, garantindo que binários gerados abortem para `@equal`, `@notEqual`, `@powerOfTwo`, `@safeInteger`, formatos e regex quando a entrada vier de variável/parâmetro.
 - [ ] Centralizar todos os predicados puros em `rsts-validators` e fazer runtime/semantic analysis chamarem a mesma regra sempre que o validator for determinístico.
-- [ ] Separar explicitamente dois modos de falha no codegen: invariantes internas abortam com `rsts_panic_validation`; fronteiras externas retornam `RstsValidationError` sem encerrar o processo.
+- [X] Separar explicitamente dois modos de falha no codegen para HTTP: invariantes internas continuam abortando com `rsts_panic_validation`, enquanto schemas HTTP usam predicates de validação e resposta HTTP estruturada sem encerrar o processo.
 - [ ] Garantir que erros estruturados carreguem `target`, `validator`, `message`, range/caminho lógico e valor omitido/mascarado conforme sensibilidade, principalmente para `.env` e HTTP.
 - [ ] Para `.env`, evitar ecoar valores sensíveis em mensagens futuras; a implementação atual de `env-value-invalid` pode incluir o valor inválido no diagnóstico de tipo, o que é útil para UX mas arriscado para secrets em logs de CI.
 - [ ] Para HTTP, limitar tamanho e profundidade dos payloads antes de validação detalhada para evitar custo excessivo em validators como `@unique` estrutural.

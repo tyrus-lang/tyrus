@@ -2,6 +2,12 @@
 
 use super::*;
 
+#[derive(Debug, Clone)]
+struct HttpSchemaHandler {
+    request: String,
+    response: String,
+}
+
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_http_router_new(
         &mut self,
@@ -116,6 +122,7 @@ impl<'ctx> Codegen<'ctx> {
             .get(handler_name)
             .copied()
             .ok_or_else(|| format!("error: HTTP handler `{handler_name}` was not found"))?;
+        let schema = self.http_schema_handler(handler_name)?;
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let function_type = self
             .context
@@ -127,11 +134,42 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(entry);
         let request_pointer = wrapper.get_nth_param(0).unwrap().into_pointer_value();
         let response_pointer = wrapper.get_nth_param(1).unwrap().into_pointer_value();
-        let request_type = self.llvm_type(&Type::Named("HttpRequest".to_string()));
-        let request = self
+        let raw_request_type = self.llvm_type(&Type::Named("HttpRequest".to_string()));
+        let raw_request = self
             .builder
-            .build_load(request_type, request_pointer, "request")
+            .build_load(raw_request_type, request_pointer, "request")
             .unwrap();
+        let request = if schema.request == "HttpRequest" {
+            raw_request
+        } else {
+            let raw_request = raw_request.into_struct_value();
+            let body = self
+                .builder
+                .build_extract_value(raw_request, 2, "http.request.body")
+                .map_err(|error| error.to_string())?
+                .into_pointer_value();
+            let request =
+                self.emit_http_schema_request_from_json(&schema.request, body, response_pointer)?;
+            let validator =
+                self.ensure_named_object_validation_predicate_function(&schema.request)?;
+            let valid = self
+                .builder
+                .build_call(validator, &[request.into()], "http.request.valid")
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| {
+                    "internal: HTTP request validator did not return a value".to_string()
+                })?
+                .into_int_value();
+            self.emit_http_validation_response_if_invalid(
+                valid,
+                response_pointer,
+                400,
+                "Invalid request body",
+            );
+            request.into()
+        };
         let response = self
             .builder
             .build_call(handler, &[request.into()], "response")
@@ -139,6 +177,49 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .ok_or_else(|| "error: HTTP handler must return HttpResponse".to_string())?;
+        let response = if schema.response == "HttpResponse" {
+            response
+        } else {
+            let response = response.into_struct_value();
+            let validator =
+                self.ensure_named_object_validation_predicate_function(&schema.response)?;
+            let valid = self
+                .builder
+                .build_call(validator, &[response.into()], "http.response.valid")
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| {
+                    "internal: HTTP response validator did not return a value".to_string()
+                })?
+                .into_int_value();
+            self.emit_http_validation_response_if_invalid(
+                valid,
+                response_pointer,
+                500,
+                "Invalid response body",
+            );
+            let body = self.emit_http_schema_response_json(&schema.response, response)?;
+            let http_response_type = self
+                .llvm_type(&Type::Named("HttpResponse".to_string()))
+                .into_struct_type();
+            let mut http_response = http_response_type.get_undef();
+            http_response = self
+                .builder
+                .build_insert_value(
+                    http_response,
+                    self.context.i32_type().const_int(200, false),
+                    0,
+                    "http.response.status",
+                )
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+            self.builder
+                .build_insert_value(http_response, body, 1, "http.response.body")
+                .map_err(|error| error.to_string())?
+                .into_struct_value()
+                .into()
+        };
         self.builder
             .build_store(response_pointer, response)
             .unwrap();
@@ -147,6 +228,499 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.position_at_end(block);
         }
         Ok(wrapper)
+    }
+
+    fn http_schema_handler(&self, handler_name: &str) -> Result<HttpSchemaHandler, String> {
+        let (params, ret) = self
+            .fn_signatures
+            .get(handler_name)
+            .ok_or_else(|| format!("error: HTTP handler `{handler_name}` was not found"))?;
+        let [Type::Ref(request)] = params.as_slice() else {
+            return Err(
+                "error: HTTP handler must accept exactly one borrowed request parameter"
+                    .to_string(),
+            );
+        };
+        let Type::Named(request) = transparent_codegen_type(request.as_ref()) else {
+            return Err("error: HTTP handler request schema must be a named interface".to_string());
+        };
+        let Type::Named(response) = transparent_codegen_type(ret) else {
+            return Err(
+                "error: HTTP handler response schema must be a named interface".to_string(),
+            );
+        };
+        Ok(HttpSchemaHandler {
+            request: request.to_string(),
+            response: response.to_string(),
+        })
+    }
+
+    fn emit_http_validation_response_if_invalid(
+        &self,
+        valid: IntValue<'ctx>,
+        response_pointer: PointerValue<'ctx>,
+        status: i32,
+        message: &str,
+    ) {
+        let current_function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("HTTP validation response emitted outside function");
+        let invalid_bb = self
+            .context
+            .append_basic_block(current_function, "http.validation.invalid");
+        let ok_bb = self
+            .context
+            .append_basic_block(current_function, "http.validation.ok");
+        self.builder
+            .build_conditional_branch(valid, ok_bb, invalid_bb)
+            .unwrap();
+        self.builder.position_at_end(invalid_bb);
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.declare_libc_fn(
+            "rsts_http_set_validation_error",
+            &[
+                pointer.into(),
+                self.context.i32_type().into(),
+                pointer.into(),
+            ],
+            None,
+        );
+        let message = self
+            .builder
+            .build_global_string_ptr(message, "http.validation.message")
+            .unwrap();
+        self.builder
+            .build_call(
+                function,
+                &[
+                    response_pointer.into(),
+                    self.context
+                        .i32_type()
+                        .const_int(status as u64, false)
+                        .into(),
+                    message.as_pointer_value().into(),
+                ],
+                "http.validation.error",
+            )
+            .unwrap();
+        self.builder.build_return(None).unwrap();
+        self.builder.position_at_end(ok_bb);
+    }
+
+    fn emit_http_schema_request_from_json(
+        &mut self,
+        name: &str,
+        body: PointerValue<'ctx>,
+        response_pointer: PointerValue<'ctx>,
+    ) -> Result<StructValue<'ctx>, String> {
+        let fields = self
+            .interfaces
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("error: unknown HTTP request schema `{name}`"))?;
+        let schema_type = Type::Named(name.to_string());
+        let mut result = self.llvm_type(&schema_type).into_struct_type().get_undef();
+        for (index, field) in fields.iter().enumerate() {
+            let storage_type = field_storage_type(field);
+            let value = self.emit_http_json_field(
+                body,
+                response_pointer,
+                &field.name,
+                &storage_type,
+                field.optional,
+            )?;
+            result = self
+                .builder
+                .build_insert_value(result, value, index as u32, &field.name)
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+        }
+        Ok(result)
+    }
+
+    fn emit_http_json_field(
+        &mut self,
+        body: PointerValue<'ctx>,
+        response_pointer: PointerValue<'ctx>,
+        field: &str,
+        ty: &Type,
+        optional: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if matches!(transparent_codegen_type(ty), Type::Optional(_)) || optional {
+            return Err(format!(
+                "error: HTTP request schema field `{field}` cannot be optional yet"
+            ));
+        }
+
+        let llvm_type = self.llvm_type(ty);
+        let out = self
+            .builder
+            .build_alloca(llvm_type, "http.json.out")
+            .unwrap();
+        let key = self
+            .builder
+            .build_global_string_ptr(field, "http.json.key")
+            .unwrap()
+            .as_pointer_value();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let runtime = match transparent_codegen_type(ty) {
+            Type::Str => "rsts_json_get_string",
+            Type::Bool => "rsts_json_get_bool",
+            Type::F32 | Type::F64 => "rsts_json_get_f64",
+            Type::I32 | Type::I64 | Type::Isize => "rsts_json_get_i64",
+            Type::U32 | Type::U64 | Type::Usize => "rsts_json_get_u64",
+            other => {
+                return Err(format!(
+                    "error: HTTP JSON schema field `{field}` uses unsupported type `{other}`"
+                ));
+            }
+        };
+        let uses_direct_out = matches!(
+            transparent_codegen_type(ty),
+            Type::Str | Type::Bool | Type::F64 | Type::I64 | Type::U64
+        );
+        let raw_out = if uses_direct_out {
+            out
+        } else {
+            let raw_ty: BasicTypeEnum<'ctx> = match transparent_codegen_type(ty) {
+                Type::F32 => self.context.f64_type().into(),
+                Type::I32 | Type::Isize => self.context.i64_type().into(),
+                Type::U32 | Type::Usize => self.context.i64_type().into(),
+                _ => llvm_type,
+            };
+            self.builder.build_alloca(raw_ty, "http.json.raw").unwrap()
+        };
+        let function = self.declare_libc_fn(
+            runtime,
+            &[pointer.into(), pointer.into(), pointer.into()],
+            Some(i32_type.into()),
+        );
+        let status = self
+            .builder
+            .build_call(
+                function,
+                &[body.into(), key.into(), raw_out.into()],
+                "http.json.status",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        self.emit_http_json_status_check(status, response_pointer);
+        if !uses_direct_out {
+            let raw_value = self
+                .builder
+                .build_load(
+                    match transparent_codegen_type(ty) {
+                        Type::F32 => self.context.f64_type().into(),
+                        Type::I32 | Type::Isize | Type::U32 | Type::Usize => {
+                            self.context.i64_type().into()
+                        }
+                        _ => llvm_type,
+                    },
+                    raw_out,
+                    "http.json.raw.value",
+                )
+                .map_err(|error| error.to_string())?;
+            match transparent_codegen_type(ty) {
+                Type::I32 => {
+                    let raw = raw_value.into_int_value();
+                    let min = self.context.i64_type().const_int(i32::MIN as u64, true);
+                    let max = self.context.i64_type().const_int(i32::MAX as u64, true);
+                    let below = self
+                        .builder
+                        .build_int_compare(IntPredicate::SLT, raw, min, "http.json.i32.min")
+                        .unwrap();
+                    let above = self
+                        .builder
+                        .build_int_compare(IntPredicate::SGT, raw, max, "http.json.i32.max")
+                        .unwrap();
+                    let invalid = self
+                        .builder
+                        .build_or(below, above, "http.json.i32.range")
+                        .unwrap();
+                    let valid = self
+                        .builder
+                        .build_not(invalid, "http.json.i32.valid")
+                        .unwrap();
+                    self.emit_http_validation_response_if_invalid(
+                        valid,
+                        response_pointer,
+                        400,
+                        "Invalid request body",
+                    );
+                }
+                Type::U32 => {
+                    let raw = raw_value.into_int_value();
+                    let max = self.context.i64_type().const_int(u32::MAX as u64, false);
+                    let invalid = self
+                        .builder
+                        .build_int_compare(IntPredicate::UGT, raw, max, "http.json.u32.range")
+                        .unwrap();
+                    let valid = self
+                        .builder
+                        .build_not(invalid, "http.json.u32.valid")
+                        .unwrap();
+                    self.emit_http_validation_response_if_invalid(
+                        valid,
+                        response_pointer,
+                        400,
+                        "Invalid request body",
+                    );
+                }
+                _ => {}
+            }
+            let converted = match transparent_codegen_type(ty) {
+                Type::F32 => self
+                    .builder
+                    .build_float_cast(
+                        raw_value.into_float_value(),
+                        self.context.f32_type(),
+                        "http.json.f32",
+                    )
+                    .map_err(|error| error.to_string())?
+                    .into(),
+                Type::I32 | Type::U32 => self
+                    .builder
+                    .build_int_truncate(
+                        raw_value.into_int_value(),
+                        self.context.i32_type(),
+                        "http.json.i32",
+                    )
+                    .map_err(|error| error.to_string())?
+                    .into(),
+                Type::Isize | Type::Usize => raw_value,
+                _ => raw_value,
+            };
+            self.builder
+                .build_store(out, converted)
+                .map_err(|error| error.to_string())?;
+        }
+        self.builder
+            .build_load(llvm_type, out, "http.json.value")
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_http_json_status_check(
+        &self,
+        status: IntValue<'ctx>,
+        response_pointer: PointerValue<'ctx>,
+    ) {
+        let current_function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("HTTP JSON status check emitted outside function");
+        let ok_bb = self
+            .context
+            .append_basic_block(current_function, "http.json.ok");
+        let invalid_bb = self
+            .context
+            .append_basic_block(current_function, "http.json.invalid");
+        let i32_type = self.context.i32_type();
+        let ok = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                status,
+                i32_type.const_zero(),
+                "http.json.is_ok",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(ok, ok_bb, invalid_bb)
+            .unwrap();
+        self.builder.position_at_end(invalid_bb);
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.declare_libc_fn(
+            "rsts_http_set_validation_error",
+            &[
+                pointer.into(),
+                self.context.i32_type().into(),
+                pointer.into(),
+            ],
+            None,
+        );
+        let message = self
+            .builder
+            .build_global_string_ptr("Invalid request body", "http.json.invalid.message")
+            .unwrap();
+        self.builder
+            .build_call(
+                function,
+                &[
+                    response_pointer.into(),
+                    self.context.i32_type().const_int(400, false).into(),
+                    message.as_pointer_value().into(),
+                ],
+                "http.json.invalid.response",
+            )
+            .unwrap();
+        self.builder.build_return(None).unwrap();
+        self.builder.position_at_end(ok_bb);
+    }
+
+    fn emit_http_schema_response_json(
+        &mut self,
+        name: &str,
+        value: StructValue<'ctx>,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let fields = self
+            .interfaces
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("error: unknown HTTP response schema `{name}`"))?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let builder_new = self.declare_libc_fn("rsts_json_builder_new", &[], Some(pointer.into()));
+        let builder = self
+            .builder
+            .build_call(builder_new, &[], "http.json.builder")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        for (index, field) in fields.iter().enumerate() {
+            let storage_type = field_storage_type(field);
+            if matches!(transparent_codegen_type(&storage_type), Type::Optional(_)) {
+                return Err(format!(
+                    "error: HTTP response schema field `{}` cannot be optional yet",
+                    field.name
+                ));
+            }
+            let field_value = self
+                .builder
+                .build_extract_value(value, index as u32, &field.name)
+                .map_err(|error| error.to_string())?;
+            self.emit_http_json_builder_add(builder, &field.name, field_value, &storage_type)?;
+        }
+        let finish = self.declare_libc_fn(
+            "rsts_json_builder_finish",
+            &[pointer.into()],
+            Some(pointer.into()),
+        );
+        let body = self
+            .builder
+            .build_call(finish, &[builder.into()], "http.json.body")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let free = self.declare_libc_fn("rsts_json_builder_free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[builder.into()], "http.json.builder.free")
+            .map_err(|error| error.to_string())?;
+        let null = pointer.const_null();
+        let valid_body = self
+            .builder
+            .build_int_compare(IntPredicate::NE, body, null, "http.json.body.valid")
+            .unwrap();
+        self.emit_http_validation_response_if_invalid(
+            valid_body,
+            self.builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+                .and_then(|function| function.get_nth_param(1))
+                .unwrap()
+                .into_pointer_value(),
+            500,
+            "Invalid response body",
+        );
+        let _ = i32_type;
+        Ok(body)
+    }
+
+    fn emit_http_json_builder_add(
+        &self,
+        builder: PointerValue<'ctx>,
+        field: &str,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let key = self
+            .builder
+            .build_global_string_ptr(field, "http.json.key")
+            .unwrap()
+            .as_pointer_value();
+        let (runtime, value): (&str, BasicMetadataValueEnum<'ctx>) =
+            match transparent_codegen_type(ty) {
+                Type::Str => (
+                    "rsts_json_builder_add_string",
+                    value.into_pointer_value().into(),
+                ),
+                Type::Bool => ("rsts_json_builder_add_bool", value.into_int_value().into()),
+                Type::F32 => {
+                    let widened = self
+                        .builder
+                        .build_float_ext(
+                            value.into_float_value(),
+                            self.context.f64_type(),
+                            "http.json.f64",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    ("rsts_json_builder_add_f64", widened.into())
+                }
+                Type::F64 => ("rsts_json_builder_add_f64", value.into_float_value().into()),
+                Type::I32 | Type::Isize => {
+                    let widened = self
+                        .builder
+                        .build_int_s_extend(
+                            value.into_int_value(),
+                            self.context.i64_type(),
+                            "http.json.i64",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    ("rsts_json_builder_add_i64", widened.into())
+                }
+                Type::I64 => ("rsts_json_builder_add_i64", value.into_int_value().into()),
+                Type::U32 | Type::Usize => {
+                    let widened = self
+                        .builder
+                        .build_int_z_extend(
+                            value.into_int_value(),
+                            self.context.i64_type(),
+                            "http.json.u64",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    ("rsts_json_builder_add_u64", widened.into())
+                }
+                Type::U64 => ("rsts_json_builder_add_u64", value.into_int_value().into()),
+                other => {
+                    return Err(format!(
+                    "error: HTTP response schema field `{field}` uses unsupported type `{other}`"
+                ));
+                }
+            };
+        let i32_type = self.context.i32_type();
+        let value_type = match transparent_codegen_type(ty) {
+            Type::Str => pointer.into(),
+            Type::Bool => self.context.bool_type().into(),
+            Type::F32 | Type::F64 => self.context.f64_type().into(),
+            Type::I32 | Type::I64 | Type::Isize | Type::U32 | Type::U64 | Type::Usize => {
+                self.context.i64_type().into()
+            }
+            _ => unreachable!(),
+        };
+        let function = self.declare_libc_fn(
+            runtime,
+            &[pointer.into(), pointer.into(), value_type],
+            Some(i32_type.into()),
+        );
+        self.builder
+            .build_call(
+                function,
+                &[builder.into(), key.into(), value],
+                "http.json.add",
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
     }
 
     pub(super) fn emit_http_serve(
