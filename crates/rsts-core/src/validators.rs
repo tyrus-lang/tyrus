@@ -425,7 +425,8 @@ pub fn validate_literal_value(decorator: &ValidatorDecorator, value: &Expr) -> O
         "negative" => numeric_value(value).map(|actual| actual < 0.0),
         "nonNegative" => numeric_value(value).map(|actual| actual >= 0.0),
         "nonPositive" => numeric_value(value).map(|actual| actual <= 0.0),
-        "integer" | "safeInteger" => numeric_value(value).map(|_| integer_value(value).is_some()),
+        "integer" => numeric_value(value).map(|_| integer_value(value).is_some()),
+        "safeInteger" => numeric_value(value).map(|actual| safe_integer_literal(value, actual)),
         "multipleOf" => numeric_value(value)
             .zip(numeric_arg_value(&decorator.args, 0))
             .map(|(actual, n)| n != 0.0 && (actual % n).abs() <= f64::EPSILON),
@@ -457,9 +458,27 @@ pub fn validate_literal_value(decorator: &ValidatorDecorator, value: &Expr) -> O
             .zip(string_arg_value(&decorator.args, 0))
             .map(|(actual, needle)| actual.contains(needle)),
         "email" => string_value(value).map(rsts_validators::is_email),
+        "url" => string_value(value).map(rsts_validators::is_url),
+        "uuid" => string_value(value).map(|actual| {
+            let version = integer_arg_value(&decorator.args, 0);
+            rsts_validators::is_uuid(actual, version)
+        }),
+        "ip" => string_value(value).map(rsts_validators::is_ip),
+        "ipv4" => string_value(value).map(rsts_validators::is_ipv4),
+        "ipv6" => string_value(value).map(rsts_validators::is_ipv6),
+        "e164" => string_value(value).map(rsts_validators::is_e164),
         "cpf" => string_value(value).map(rsts_validators::is_cpf),
         "cnpj" => string_value(value).map(rsts_validators::is_cnpj),
         "cep" => string_value(value).map(rsts_validators::is_cep),
+        "regex" => string_value(value).map(|actual| {
+            let Some(Expr::RegexLit { pattern, flags }) = decorator.args.first() else {
+                return true;
+            };
+            let Ok(pattern) = regex_runtime_pattern(pattern, flags) else {
+                return true;
+            };
+            regex::Regex::new(&pattern).is_ok_and(|regex| regex.is_match(actual))
+        }),
         "minItems" => array_len(value)
             .zip(integer_arg_value(&decorator.args, 0))
             .map(|(actual, min)| actual >= min),
@@ -1173,6 +1192,7 @@ fn primitive_arg<'a>(
 fn numeric_literal(expr: &Expr) -> Option<f64> {
     match expr {
         Expr::IntLit(value) => Some(*value as f64),
+        Expr::UIntLit(value) => Some(*value as f64),
         Expr::FloatLit(value) => Some(*value),
         _ => None,
     }
@@ -1181,6 +1201,7 @@ fn numeric_literal(expr: &Expr) -> Option<f64> {
 fn integer_literal(expr: &Expr) -> Option<i64> {
     match expr {
         Expr::IntLit(value) => i64::try_from(*value).ok(),
+        Expr::UIntLit(value) => i64::try_from(*value).ok(),
         _ => None,
     }
 }
@@ -1208,15 +1229,30 @@ fn literal_array_arg(args: &[Expr], index: usize) -> Option<Vec<Expr>> {
 fn numeric_value(expr: &Expr) -> Option<f64> {
     match expr {
         Expr::IntLit(value) => Some(*value as f64),
+        Expr::UIntLit(value) => Some(*value as f64),
         Expr::FloatLit(value) => Some(*value),
         Expr::Neg(inner) => numeric_value(inner).map(|value| -value),
         _ => None,
     }
 }
 
+fn safe_integer_literal(expr: &Expr, numeric: f64) -> bool {
+    match expr {
+        Expr::IntLit(_) | Expr::UIntLit(_) => true,
+        Expr::FloatLit(_) | Expr::Neg(_) => {
+            const F64_EXACT_INTEGER_LIMIT: f64 = 9_007_199_254_740_992.0;
+            numeric.is_finite()
+                && numeric.fract() == 0.0
+                && numeric.abs() <= F64_EXACT_INTEGER_LIMIT
+        }
+        _ => false,
+    }
+}
+
 fn integer_value(expr: &Expr) -> Option<i64> {
     match expr {
         Expr::IntLit(value) => i64::try_from(*value).ok(),
+        Expr::UIntLit(value) => i64::try_from(*value).ok(),
         Expr::Neg(inner) => integer_value(inner).map(|value| -value),
         _ => None,
     }
@@ -1412,13 +1448,18 @@ fn validate_regex_pattern(decorator: &ValidatorDecorator) -> Option<String> {
 
 fn arg_matches(kind: ArgKind, arg: &Expr) -> bool {
     match kind {
-        ArgKind::Number => matches!(arg, Expr::IntLit(_) | Expr::FloatLit(_)),
-        ArgKind::Integer => matches!(arg, Expr::IntLit(_)),
+        ArgKind::Number => matches!(arg, Expr::IntLit(_) | Expr::UIntLit(_) | Expr::FloatLit(_)),
+        ArgKind::Integer => matches!(arg, Expr::IntLit(_) | Expr::UIntLit(_)),
         ArgKind::String => matches!(arg, Expr::StrLit(_)),
         ArgKind::Regex => matches!(arg, Expr::RegexLit { .. }),
         ArgKind::Primitive => matches!(
             arg,
-            Expr::IntLit(_) | Expr::FloatLit(_) | Expr::StrLit(_) | Expr::BoolLit(_) | Expr::Null
+            Expr::IntLit(_)
+                | Expr::FloatLit(_)
+                | Expr::StrLit(_)
+                | Expr::BoolLit(_)
+                | Expr::Null
+                | Expr::UIntLit(_)
         ),
         ArgKind::Array => matches!(arg, Expr::ArrayLit(_)),
     }

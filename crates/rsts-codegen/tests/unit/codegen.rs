@@ -1409,6 +1409,75 @@ fn emits_runtime_validator_check_for_port_decorator() {
 }
 
 #[test]
+fn emits_runtime_validator_check_for_extended_numeric_decorators() {
+    let source = r#"
+        interface NumericInput {
+            @equal(42)
+            answer: i32;
+
+            @equal(true)
+            active: boolean;
+
+            @notEqual(false)
+            enabled: boolean;
+
+            @powerOfTwo()
+            capacity: u64;
+
+            @safeInteger()
+            ratio: f64;
+        }
+
+        const main = (): void => {
+            const answer: i32 = 42;
+            const active: boolean = true;
+            const enabled: boolean = true;
+            const capacity: u64 = 64;
+            const ratio: f64 = 42.0;
+            const input: NumericInput = {
+                answer: answer,
+                active: active,
+                enabled: enabled,
+                capacity: capacity,
+                ratio: ratio,
+            };
+            console.log(input.answer);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-validator-extended-numeric-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "validator_extended_numeric",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("validator.equal"));
+    assert!(ir.contains("validator.bool"));
+    assert!(ir.contains("validator.power_of_two"));
+    assert!(ir.contains("validator.safe_integer"));
+    assert!(ir.contains(
+        "rsts validation error: `@equal(42)` failed for `answer`: value must be equal to 42"
+    ));
+    assert!(ir.contains(
+        "rsts validation error: `@notEqual(false)` failed for `enabled`: value must be different from false"
+    ));
+    assert!(ir.contains(
+        "rsts validation error: `@powerOfTwo()` failed for `capacity`: value must be a power of two"
+    ));
+    assert!(ir.contains(
+        "rsts validation error: `@safeInteger()` failed for `ratio`: value must be a safe integer"
+    ));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
 fn validator_failure_routes_through_runtime_panic() {
     // A failed validator must branch to the dedicated runtime panic helper
     // (which reports on stderr and aborts), not print to stdout via `puts`.

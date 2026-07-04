@@ -243,6 +243,7 @@ validation_success:
       ocorrer em payload de handler HTTP.
 - [ ] Retornar HTTP `400 Bad Request` para erro de validação de entrada.
 - [ ] Emitir payload estruturado de erro.
+- [ ] Usar schemas/interfaces decoradas em uma pasta `schemas` como fonte de validação HTTP, no estilo de um provider de schemas: requests e responses devem ser validados pelos campos decorados dos tipos declarados, sem introduzir decorators como `@body`, `@params` ou equivalentes nos handlers.
 
 ```json
 {
@@ -410,20 +411,20 @@ validation_success:
 
 ### 8.2 Pendências em Fases
 
-- [ ] Fase 1: Fechar paridade entre validação estática e runtime para validators de string de formato: implementar validação estática de literais para `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6`, `@e164` e `@regex`, ou documentar explicitamente que esses validators só validam literais em runtime.
-- [ ] Fase 1: Mover os predicados puros de `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6` e `@e164` para `crates/rsts-validators`, como já foi feito para `@email`, `@cep`, `@cpf`, `@cnpj` e processamento de `.env`, para evitar divergência entre análise semântica e runtime.
-- [ ] Fase 1: Completar codegen runtime para `@equal` em tipos numéricos e booleanos; hoje `@equal` é validado estaticamente para literais e em runtime para strings, mas não aparece nos branches numéricos/booleanos do codegen.
-- [ ] Fase 1: Completar codegen runtime para `@notEqual` em booleanos; hoje há suporte runtime para strings, inteiros e floats, mas não para booleanos.
-- [ ] Fase 1: Completar codegen runtime para `@powerOfTwo`; a validação estática existe, mas o branch de runtime não emite check correspondente.
-- [ ] Fase 1: Definir e implementar semântica real de `@safeInteger`; no estado atual ele se comporta como `@integer` em floats e como no-op em inteiros, sem checar faixa segura.
-- [ ] Fase 1: Adicionar testes de regressão de codegen/runtime para cada lacuna acima com valor dinâmico, porque os testes estáticos de literal não detectam ausência de check emitido.
+- [X] Fase 1: Fechar paridade entre validação estática e runtime para validators de string de formato: implementar validação estática de literais para `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6`, `@e164` e `@regex`.
+- [X] Fase 1: Mover os predicados puros de `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6` e `@e164` para `crates/rsts-validators`, como já foi feito para `@email`, `@cep`, `@cpf`, `@cnpj` e processamento de `.env`, para evitar divergência entre análise semântica e runtime.
+- [X] Fase 1: Completar codegen runtime para `@equal` em tipos numéricos e booleanos.
+- [X] Fase 1: Completar codegen runtime para `@notEqual` em booleanos.
+- [X] Fase 1: Completar codegen runtime para `@powerOfTwo` em inteiros nativos.
+- [X] Fase 1: Definir e implementar semântica real de `@safeInteger`: inteiros nativos do rsts já são seguros pelo tipo; floats precisam ser finitos, integrais e exatamente representáveis como inteiro no tipo float usado.
+- [X] Fase 1: Adicionar testes de regressão de codegen/runtime para cada lacuna acima com valor dinâmico, porque os testes estáticos de literal não detectam ausência de check emitido.
 
-- [ ] Fase 2: Implementar narrowing por fatos semânticos além do reaproveitamento pontual de `@notEqual(0)` no codegen de divisão/resto.
-- [ ] Fase 2: Transformar validators objetivos em fatos reutilizáveis no Type Checker, por exemplo `@min(1)`, `@max(10)`, `@notNull`, `@in([...])` e `@length(...)`, com diagnósticos para condições impossíveis quando houver base segura.
+- [X] Fase 2: Implementar narrowing por fatos semânticos além do reaproveitamento pontual de `@notEqual(0)` no codegen de divisão/resto.
+- [X] Fase 2: Transformar validators objetivos em fatos reutilizáveis no Type Checker: `@equal`, `@notEqual`, `@in`, `@notIn`, bounds numéricos, bounds de `length`/items e `@notNull`/`@required` agora alimentam narrowing e warnings `validator-decorations-impossible-condition` / `validator-decorations-redundant-condition` quando uma condição é provadamente falsa ou verdadeira.
 
 - [ ] Fase 3: Implementar retorno estruturado de validação para HTTP, sem abortar o processo em erro de payload de entrada.
-- [ ] Fase 3: Integrar `@body` e validators de parâmetros de handler HTTP ao runtime HTTP para retornar `400 Bad Request` com payload estruturado.
-- [ ] Fase 3: Definir como validators de query/path/header serão expressos e mapeados para erros estruturados, mantendo `rsts_panic_validation` apenas para invariantes internas.
+- [ ] Fase 3: Integrar schemas/interfaces decoradas da pasta `schemas` ao runtime HTTP para validar request e response e retornar `400 Bad Request` ou erro estruturado equivalente sem abortar o processo.
+- [ ] Fase 3: Definir como schemas de body/query/path/header/response serão associados às rotas, mantendo validators nos campos dos schemas e evitando decorators específicos como `@body` ou `@params` nos handlers.
 
 - [ ] Fase 4: Implementar geração OpenAPI a partir de interfaces, tipos e validators, mapeando validators nativos (`minLength`, `maximum`, `pattern`, etc.) e emitindo extensões `x-rsts-validator` para regras sem equivalente direto.
 
@@ -433,13 +434,13 @@ validation_success:
 ### 8.3 Erros, Bugs e Inconsistências Encontrados
 
 - [ ] Inconsistência corrigida neste documento: o plano antigo dizia que `@port()` aceitava 1..65535, mas o código, os testes e o README implementam 1024..=49151 como intervalo de portas registradas; manter esse intervalo ou renomear/redefinir o validator se a intenção voltar a ser porta TCP/UDP genérica.
-- [ ] Bug de paridade: `validate_literal_value` não cobre `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6`, `@e164` nem `@regex`, embora o runtime tenha predicados/checks para eles; isso permite que literais inválidos passem pela análise semântica e falhem apenas no runtime.
-- [ ] Bug de codegen: `@equal` não emite check runtime para números e booleanos dinâmicos, apesar de o validator aceitar alvo `Any`.
-- [ ] Bug de codegen: `@notEqual` não emite check runtime para booleanos dinâmicos, apesar de o validator aceitar alvo `Any`.
-- [ ] Bug de codegen: `@powerOfTwo` não emite check runtime para valores dinâmicos.
-- [ ] Bug/semântica incompleta: `@safeInteger` não verifica faixa segura; para inteiros é no-op e para floats verifica apenas integralidade.
+- [X] Bug de paridade corrigido: `validate_literal_value` agora cobre `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6`, `@e164` e `@regex`.
+- [X] Bug de codegen corrigido: `@equal` agora emite check runtime para números e booleanos dinâmicos.
+- [X] Bug de codegen corrigido: `@notEqual` agora emite check runtime para booleanos dinâmicos.
+- [X] Bug de codegen corrigido: `@powerOfTwo` agora emite check runtime para inteiros nativos dinâmicos.
+- [X] Bug/semântica incompleta corrigida: `@safeInteger` agora possui semântica nativa do rsts, com inteiros nativos seguros por tipo e floats validados por integralidade, finitude e representação inteira exata.
 - [ ] Risco de documentação: o catálogo marca vários validators como implementados, mas alguns estão implementados apenas como registro/semântica estática parcial ou runtime parcial; cada item do catálogo deveria distinguir registro, validação estática de literal e codegen runtime.
-- [ ] Risco de consistência: `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6` e `@e164` existem como lógica no runtime, não como helpers puros compartilhados em `rsts-validators`; isso facilita divergência futura entre compilador e runtime.
+- [X] Risco de consistência mitigado: `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6` e `@e164` agora usam helpers puros compartilhados em `rsts-validators`.
 - [ ] Risco de diagnóstico: falhas runtime de validators em campos de interface/object update reportam o nome simples do campo, não necessariamente o caminho completo do objeto; para HTTP/OpenAPI isso será insuficiente para issues estruturadas por campo.
 - [ ] Inconsistência planejada: o item "Emitir `error[env-validation]`" ainda está pendente porque a implementação atual usa códigos específicos como `env-value-invalid`, `env-missing-type`, `env-missing-value`, `env-export-raw-decorator`, `env-undefined-reference` e `env-cyclic-reference`; decidir se `env-validation` deve existir ou se o plano deve ser renomeado para os códigos reais.
 

@@ -4,7 +4,6 @@
 //! C strings where applicable. The caller owns the returned memory.
 
 use super::*;
-use std::net::IpAddr;
 
 fn text(value: *const c_char) -> Result<String, ()> {
     if value.is_null() {
@@ -24,10 +23,6 @@ fn panic_message(message: String) -> ! {
     let message =
         CString::new(message).unwrap_or_else(|_| CString::new("rsts runtime error").unwrap());
     unsafe { rsts_panic(message.as_ptr()) }
-}
-
-fn is_hex_digit(byte: u8) -> bool {
-    byte.is_ascii_hexdigit()
 }
 
 fn normalize_index(index: i64, length: i64) -> i64 {
@@ -476,12 +471,7 @@ pub unsafe extern "C" fn rsts_string_is_url(s: *const c_char) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
-    let Some((scheme, rest)) = text.split_once("://") else {
-        return 0;
-    };
-    let valid_scheme = matches!(scheme, "http" | "https");
-    let host = rest.split('/').next().unwrap_or_default();
-    i64::from(valid_scheme && !host.is_empty() && !host.chars().any(char::is_whitespace))
+    i64::from(rsts_validators::is_url(&text))
 }
 
 #[no_mangle]
@@ -489,26 +479,8 @@ pub unsafe extern "C" fn rsts_string_is_uuid(s: *const c_char, version: i64) -> 
     let Ok(text) = text(s) else {
         return 0;
     };
-    let bytes = text.as_bytes();
-    if bytes.len() != 36 {
-        return 0;
-    }
-    for index in [8, 13, 18, 23] {
-        if bytes[index] != b'-' {
-            return 0;
-        }
-    }
-    let hex_positions = (0..bytes.len()).filter(|index| ![8, 13, 18, 23].contains(index));
-    if !hex_positions
-        .into_iter()
-        .all(|index| is_hex_digit(bytes[index]))
-    {
-        return 0;
-    }
-    if version == 0 {
-        return 1;
-    }
-    i64::from((1..=8).contains(&version) && bytes[14] == b'0' + version as u8)
+    let version = (version != 0).then_some(version);
+    i64::from(rsts_validators::is_uuid(&text, version))
 }
 
 #[no_mangle]
@@ -516,7 +488,7 @@ pub unsafe extern "C" fn rsts_string_is_ip(s: *const c_char) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
-    i64::from(text.parse::<IpAddr>().is_ok())
+    i64::from(rsts_validators::is_ip(&text))
 }
 
 #[no_mangle]
@@ -524,7 +496,7 @@ pub unsafe extern "C" fn rsts_string_is_ipv4(s: *const c_char) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
-    i64::from(matches!(text.parse::<IpAddr>(), Ok(IpAddr::V4(_))))
+    i64::from(rsts_validators::is_ipv4(&text))
 }
 
 #[no_mangle]
@@ -532,7 +504,7 @@ pub unsafe extern "C" fn rsts_string_is_ipv6(s: *const c_char) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
-    i64::from(matches!(text.parse::<IpAddr>(), Ok(IpAddr::V6(_))))
+    i64::from(rsts_validators::is_ipv6(&text))
 }
 
 #[no_mangle]
@@ -540,10 +512,7 @@ pub unsafe extern "C" fn rsts_string_is_e164(s: *const c_char) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
-    let Some(number) = text.strip_prefix('+') else {
-        return 0;
-    };
-    i64::from((1..=15).contains(&number.len()) && number.bytes().all(|byte| byte.is_ascii_digit()))
+    i64::from(rsts_validators::is_e164(&text))
 }
 
 #[no_mangle]

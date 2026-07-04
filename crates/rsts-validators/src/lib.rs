@@ -1,5 +1,7 @@
 //! Shared pure validators used by semantic analysis and the native runtime.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
 pub fn is_email(value: &str) -> bool {
     if value.is_empty()
         || value
@@ -42,6 +44,57 @@ pub fn is_email(value: &str) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
     })
+}
+
+pub fn is_url(value: &str) -> bool {
+    let Some((scheme, rest)) = value.split_once("://") else {
+        return false;
+    };
+    let valid_scheme = matches!(scheme, "http" | "https");
+    let host = rest.split('/').next().unwrap_or_default();
+    valid_scheme && !host.is_empty() && !host.chars().any(char::is_whitespace)
+}
+
+pub fn is_uuid(value: &str, version: Option<i64>) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    for index in [8, 13, 18, 23] {
+        if bytes[index] != b'-' {
+            return false;
+        }
+    }
+    let hex_positions = (0..bytes.len()).filter(|index| ![8, 13, 18, 23].contains(index));
+    if !hex_positions
+        .into_iter()
+        .all(|index| bytes[index].is_ascii_hexdigit())
+    {
+        return false;
+    }
+    match version {
+        Some(version) => (1..=8).contains(&version) && bytes[14] == b'0' + version as u8,
+        None => true,
+    }
+}
+
+pub fn is_ip(value: &str) -> bool {
+    value.parse::<IpAddr>().is_ok()
+}
+
+pub fn is_ipv4(value: &str) -> bool {
+    value.parse::<Ipv4Addr>().is_ok()
+}
+
+pub fn is_ipv6(value: &str) -> bool {
+    value.parse::<Ipv6Addr>().is_ok()
+}
+
+pub fn is_e164(value: &str) -> bool {
+    let Some(number) = value.strip_prefix('+') else {
+        return false;
+    };
+    (1..=15).contains(&number.len()) && number.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 pub fn is_cep(value: &str) -> bool {
@@ -345,6 +398,30 @@ mod tests {
         assert!(is_cep("01001-000"));
         assert!(!is_cep("0100-1000"));
         assert!(!is_cep("01001-00A"));
+    }
+
+    #[test]
+    fn validates_common_string_formats() {
+        assert!(is_url("https://example.com/docs"));
+        assert!(is_url("http://localhost:3000"));
+        assert!(!is_url("mailto:ada@example.com"));
+        assert!(!is_url("https://"));
+
+        assert!(is_uuid("01890f3d-7d2b-7cc8-98f1-97a7c8f1a111", None));
+        assert!(is_uuid("01890f3d-7d2b-7cc8-98f1-97a7c8f1a111", Some(7)));
+        assert!(!is_uuid("01890f3d-7d2b-7cc8-98f1-97a7c8f1a111", Some(4)));
+        assert!(!is_uuid("not-a-uuid", None));
+
+        assert!(is_ip("127.0.0.1"));
+        assert!(is_ip("::1"));
+        assert!(is_ipv4("127.0.0.1"));
+        assert!(!is_ipv4("::1"));
+        assert!(is_ipv6("::1"));
+        assert!(!is_ipv6("127.0.0.1"));
+
+        assert!(is_e164("+15551234567"));
+        assert!(!is_e164("15551234567"));
+        assert!(!is_e164("+1555123456789012"));
     }
 
     #[test]

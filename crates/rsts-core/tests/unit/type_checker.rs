@@ -528,6 +528,192 @@ fn validates_format_decorators_on_string_literals() {
 }
 
 #[test]
+fn validates_extended_format_decorators_on_string_literals() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            interface Formats {
+                @url()
+                website: string;
+
+                @uuid(7)
+                id: string;
+
+                @ip()
+                ip: string;
+
+                @ipv4()
+                ipv4: string;
+
+                @ipv6()
+                ipv6: string;
+
+                @e164()
+                phone: string;
+
+                @regex(/^[a-z0-9-]+$/i)
+                slug: string;
+            }
+
+            const formats: Formats = {
+                website: "https://example.com/docs",
+                id: "01890f3d-7d2b-7cc8-98f1-97a7c8f1a111",
+                ip: "::1",
+                ipv4: "127.0.0.1",
+                ipv6: "::1",
+                phone: "+15551234567",
+                slug: "Release-2026",
+            };
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    for source in [
+        r#"interface Input { @url() value: string; } const input: Input = { value: "mailto:ada@example.com" };"#,
+        r#"interface Input { @uuid(4) value: string; } const input: Input = { value: "01890f3d-7d2b-7cc8-98f1-97a7c8f1a111" };"#,
+        r#"interface Input { @ip() value: string; } const input: Input = { value: "not-an-ip" };"#,
+        r#"interface Input { @ipv4() value: string; } const input: Input = { value: "::1" };"#,
+        r#"interface Input { @ipv6() value: string; } const input: Input = { value: "127.0.0.1" };"#,
+        r#"interface Input { @e164() value: string; } const input: Input = { value: "15551234567" };"#,
+        r#"interface Input { @regex(/^[a-z]+$/) value: string; } const input: Input = { value: "abc123" };"#,
+    ] {
+        assert_error(source, "validator-decorations-failed");
+    }
+}
+
+#[test]
+fn validates_safe_integer_literals_with_rsts_native_semantics() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            interface NativeIntegers {
+                @safeInteger()
+                id: i128;
+            }
+
+            const value: NativeIntegers = {
+                id: 170141183460469231731687303715884105727,
+            };
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    assert_eq!(
+        diagnostics(
+            r#"
+            interface FloatInteger {
+                @safeInteger()
+                value: f64;
+            }
+
+            const value: FloatInteger = {
+                value: 42.0,
+            };
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    assert_error(
+        r#"
+        interface FloatInteger {
+            @safeInteger()
+            value: f64;
+        }
+
+        const value: FloatInteger = {
+            value: 42.5,
+        };
+        "#,
+        "validator-decorations-failed",
+    );
+}
+
+#[test]
+fn reuses_validator_facts_for_impossible_conditions() {
+    let diagnostics = diagnostics(
+        r#"
+        const check = (@notEqual(0) value: i32): void => {
+            if (value === 0) {
+                console.log(value);
+            }
+            if (value !== 0) {
+                console.log(value);
+            }
+        };
+        "#,
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "validator-decorations-impossible-condition"
+                && diagnostic.message.contains("value === 0")
+        }),
+        "expected impossible condition warning, got {diagnostics:#?}"
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "validator-decorations-redundant-condition"
+                && diagnostic.message.contains("value !== 0")
+        }),
+        "expected redundant condition warning, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn reuses_validator_bounds_and_length_facts_for_conditions() {
+    let diagnostics = diagnostics(
+        r#"
+        const check = (@min(1) @max(10) count: i32, @length(3) code: string): void => {
+            if (count < 1) {
+                console.log(count);
+            }
+            if (count <= 10) {
+                console.log(count);
+            }
+            if (code.length !== 3) {
+                console.log(code);
+            }
+        };
+        "#,
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "validator-decorations-impossible-condition"
+                && diagnostic.message.contains("count < 1")
+        }),
+        "expected impossible numeric bound warning, got {diagnostics:#?}"
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "validator-decorations-redundant-condition"
+                && diagnostic.message.contains("count <= 10")
+        }),
+        "expected redundant numeric bound warning, got {diagnostics:#?}"
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "validator-decorations-impossible-condition"
+                && diagnostic.message.contains("code.length !== 3")
+        }),
+        "expected impossible length warning, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn narrows_not_null_decorated_optional_parameters() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            const useName = (@notNull() name: string?): void => {
+                const concrete: string = name;
+                console.log(concrete);
+            };
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
 fn validates_format_decorators_on_literal_call_arguments() {
     assert_eq!(
         diagnostics(

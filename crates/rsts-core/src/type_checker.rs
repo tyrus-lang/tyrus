@@ -77,6 +77,35 @@ struct DiscriminantNarrowing {
     matches_in_then: bool,
 }
 
+#[derive(Debug, Clone, Default)]
+struct ValidatorFacts {
+    numeric_min: Option<f64>,
+    numeric_max: Option<f64>,
+    length_min: Option<i64>,
+    length_max: Option<i64>,
+    allowed_literals: Option<Vec<Expr>>,
+    disallowed_literals: Vec<Expr>,
+    non_null: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FactCondition {
+    AlwaysTrue,
+    AlwaysFalse,
+}
+
+impl ValidatorFacts {
+    fn is_empty(&self) -> bool {
+        self.numeric_min.is_none()
+            && self.numeric_max.is_none()
+            && self.length_min.is_none()
+            && self.length_max.is_none()
+            && self.allowed_literals.is_none()
+            && self.disallowed_literals.is_empty()
+            && !self.non_null
+    }
+}
+
 impl ValueType {
     fn display(&self) -> String {
         match self {
@@ -128,6 +157,7 @@ struct Symbol {
 
 pub struct TypeChecker {
     scopes: Vec<HashMap<String, Symbol>>,
+    validator_facts: Vec<HashMap<String, ValidatorFacts>>,
     diagnostics: Vec<CheckDiagnostic>,
     expected_return: Option<Type>,
     inferred_returns: Vec<Vec<ValueType>>,
@@ -170,6 +200,7 @@ impl TypeChecker {
     pub fn new() -> Self {
         Self {
             scopes: vec![HashMap::new()],
+            validator_facts: vec![HashMap::new()],
             diagnostics: Vec::new(),
             expected_return: None,
             inferred_returns: Vec::new(),
@@ -628,16 +659,19 @@ impl TypeChecker {
             };
             match &param.pattern {
                 ParamPattern::Name(name) => {
+                    let facts = facts_from_decorators(&param.decorators);
+                    let local_type = type_narrowed_by_validator_facts(&param_type, &facts);
                     self.declare(
                         name,
                         Symbol {
-                            ty: ValueType::known(&param_type),
+                            ty: ValueType::known(&local_type),
                             mutable: param.mutable,
                             kind: SymbolKind::Parameter,
                             used: false,
                             array_len: None,
                         },
                     );
+                    self.declare_validator_facts(name, facts);
                     // Type-check default value if present
                     if let Some(default) = &param.default_value {
                         let actual = self.check_expr_as(default, &param.ty);
@@ -687,28 +721,31 @@ impl TypeChecker {
                     };
 
                     for name in names {
-                        let field_ty = fields
-                            .iter()
-                            .find(|f| f.name == *name)
-                            .map(field_value_type)
-                            .unwrap_or_else(|| {
-                                self.error(
-                                    "E0425",
-                                    format!("field `{name}` not found in parameter type"),
-                                    None,
-                                );
-                                Type::Void
-                            });
+                        let field = fields.iter().find(|f| f.name == *name).cloned();
+                        let field_ty = field.as_ref().map(field_value_type).unwrap_or_else(|| {
+                            self.error(
+                                "E0425",
+                                format!("field `{name}` not found in parameter type"),
+                                None,
+                            );
+                            Type::Void
+                        });
+                        let facts = field
+                            .as_ref()
+                            .map(|field| facts_from_decorators(&field.decorators))
+                            .unwrap_or_default();
+                        let local_type = type_narrowed_by_validator_facts(&field_ty, &facts);
                         self.declare(
                             name,
                             Symbol {
-                                ty: ValueType::known(&field_ty),
+                                ty: ValueType::known(&local_type),
                                 mutable: param.mutable,
                                 kind: SymbolKind::Parameter,
                                 used: false,
                                 array_len: None,
                             },
                         );
+                        self.declare_validator_facts(name, facts);
                     }
                 }
             }
@@ -1015,11 +1052,11 @@ impl TypeChecker {
                     ValueType::Known(Type::Object(fields)) => {
                         let from_process_env = self.is_process_env(value);
                         for binding in bindings {
-                            let field_type = fields
+                            let field = fields
                                 .iter()
                                 .find(|candidate| candidate.name == binding.name)
-                                .map(field_value_type);
-                            let Some(field_type) = field_type else {
+                                .cloned();
+                            let Some(field_type) = field.as_ref().map(field_value_type) else {
                                 if from_process_env {
                                     // Anchor on the binding in the destructuring
                                     // pattern, not a later use of the same name.
@@ -1081,6 +1118,12 @@ impl TypeChecker {
                                     array_len: None,
                                 },
                             );
+                            if let Some(field) = field {
+                                self.declare_validator_facts(
+                                    &binding.name,
+                                    facts_from_decorators(&field.decorators),
+                                );
+                            }
                         }
                     }
                     ValueType::Error | ValueType::Unknown => {
@@ -2621,6 +2664,7 @@ impl TypeChecker {
             BinOp::Pow => self.numeric_result("**", &left_ty, &right_ty, left, right),
             BinOp::Gt | BinOp::Lt | BinOp::Gte | BinOp::Lte => {
                 self.numeric_result("comparison", &left_ty, &right_ty, left, right);
+                self.warn_validator_fact_condition(op, left, right);
                 ValueType::Known(Type::Bool)
             }
             BinOp::Eq | BinOp::Neq => {
@@ -2635,6 +2679,7 @@ impl TypeChecker {
                         expression_subject(right),
                     );
                 }
+                self.warn_validator_fact_condition(op, left, right);
                 ValueType::Known(Type::Bool)
             }
             BinOp::And | BinOp::Or => {
@@ -2671,6 +2716,39 @@ impl TypeChecker {
                     ValueType::Error
                 }
             },
+        }
+    }
+
+    fn warn_validator_fact_condition(&mut self, op: &BinOp, left: &Expr, right: &Expr) {
+        let Some((name, fact_kind, literal, op)) = fact_condition_parts(op, left, right) else {
+            return;
+        };
+        let Some(facts) = self.lookup_validator_facts(&name) else {
+            return;
+        };
+        let result = match fact_kind {
+            FactKind::Value => facts.evaluate_value_condition(&op, &literal),
+            FactKind::Length => facts.evaluate_length_condition(&op, &literal),
+        };
+        let Some(result) = result else {
+            return;
+        };
+        let literal = crate::ast::expr_display(&literal);
+        let condition = match fact_kind {
+            FactKind::Value => format!("`{name} {} {literal}`", binop_display_name(&op)),
+            FactKind::Length => format!("`{name}.length {} {literal}`", binop_display_name(&op)),
+        };
+        match result {
+            FactCondition::AlwaysTrue => self.warning(
+                "validator-decorations-redundant-condition",
+                format!("{condition} is always true because of Validator Decorations"),
+                Some(&name),
+            ),
+            FactCondition::AlwaysFalse => self.warning(
+                "validator-decorations-impossible-condition",
+                format!("{condition} is impossible because of Validator Decorations"),
+                Some(&name),
+            ),
         }
     }
 
@@ -4317,11 +4395,32 @@ impl TypeChecker {
             );
         } else {
             scope.insert(name.to_string(), symbol);
+            self.validator_facts
+                .last_mut()
+                .unwrap()
+                .insert(name.to_string(), ValidatorFacts::default());
         }
     }
 
     fn lookup(&self, name: &str) -> Option<&Symbol> {
         self.scopes.iter().rev().find_map(|scope| scope.get(name))
+    }
+
+    fn declare_validator_facts(&mut self, name: &str, facts: ValidatorFacts) {
+        if !facts.is_empty() {
+            self.validator_facts
+                .last_mut()
+                .unwrap()
+                .insert(name.to_string(), facts);
+        }
+    }
+
+    fn lookup_validator_facts(&self, name: &str) -> Option<&ValidatorFacts> {
+        self.validator_facts
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+            .filter(|facts| !facts.is_empty())
     }
 
     fn report_unused_imports(&mut self) {
@@ -4351,10 +4450,12 @@ impl TypeChecker {
 
     fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
+        self.validator_facts.push(HashMap::new());
     }
 
     fn pop_scope(&mut self) {
         self.scopes.pop();
+        self.validator_facts.pop();
     }
 
     fn declare_match_bindings(&mut self, pattern: &MatchPattern, subject_ty: &ValueType) {
@@ -5438,6 +5539,354 @@ fn expression_subject(expr: &Expr) -> Option<&str> {
     match expr {
         Expr::Ident(name) | Expr::Borrow { name, .. } => Some(name),
         Expr::FnCall { callee, .. } => Some(callee),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FactKind {
+    Value,
+    Length,
+}
+
+impl ValidatorFacts {
+    fn evaluate_value_condition(&self, op: &BinOp, literal: &Expr) -> Option<FactCondition> {
+        if matches!(literal, Expr::Null) && self.non_null {
+            return match op {
+                BinOp::Eq => Some(FactCondition::AlwaysFalse),
+                BinOp::Neq => Some(FactCondition::AlwaysTrue),
+                _ => None,
+            };
+        }
+        if let Some(allowed) = &self.allowed_literals {
+            let contains = allowed
+                .iter()
+                .any(|candidate| literal_expr_matches(candidate, literal));
+            match op {
+                BinOp::Eq if !contains => return Some(FactCondition::AlwaysFalse),
+                BinOp::Neq if !contains => return Some(FactCondition::AlwaysTrue),
+                BinOp::Eq if allowed.len() == 1 && contains => {
+                    return Some(FactCondition::AlwaysTrue);
+                }
+                BinOp::Neq if allowed.len() == 1 && contains => {
+                    return Some(FactCondition::AlwaysFalse);
+                }
+                _ => {}
+            }
+        }
+        if self
+            .disallowed_literals
+            .iter()
+            .any(|candidate| literal_expr_matches(candidate, literal))
+        {
+            return match op {
+                BinOp::Eq => Some(FactCondition::AlwaysFalse),
+                BinOp::Neq => Some(FactCondition::AlwaysTrue),
+                _ => None,
+            };
+        }
+        let value = numeric_literal_value(literal)?;
+        evaluate_numeric_bounds(op, value, self.numeric_min, self.numeric_max)
+    }
+
+    fn evaluate_length_condition(&self, op: &BinOp, literal: &Expr) -> Option<FactCondition> {
+        let value = integer_literal_value(literal)? as f64;
+        evaluate_numeric_bounds(
+            op,
+            value,
+            self.length_min.map(|value| value as f64),
+            self.length_max.map(|value| value as f64),
+        )
+    }
+}
+
+fn facts_from_decorators(decorators: &[ValidatorDecorator]) -> ValidatorFacts {
+    let mut facts = ValidatorFacts::default();
+    for decorator in decorators {
+        match decorator.name.as_str() {
+            "equal" => {
+                if let Some(literal) = primitive_fact_literal(decorator.args.first()) {
+                    facts.allowed_literals = Some(vec![literal]);
+                }
+            }
+            "notEqual" => {
+                if let Some(literal) = primitive_fact_literal(decorator.args.first()) {
+                    facts.disallowed_literals.push(literal);
+                }
+            }
+            "in" => {
+                if let Some(Expr::ArrayLit(values)) = decorator.args.first() {
+                    let values = values
+                        .iter()
+                        .filter_map(|value| primitive_fact_literal(Some(value)))
+                        .collect::<Vec<_>>();
+                    if !values.is_empty() {
+                        facts.allowed_literals = Some(values);
+                    }
+                }
+            }
+            "notIn" => {
+                if let Some(Expr::ArrayLit(values)) = decorator.args.first() {
+                    facts.disallowed_literals.extend(
+                        values
+                            .iter()
+                            .filter_map(|value| primitive_fact_literal(Some(value))),
+                    );
+                }
+            }
+            "min" => {
+                if let Some(value) = numeric_arg_value(&decorator.args, 0) {
+                    facts.numeric_min = Some(
+                        facts
+                            .numeric_min
+                            .map_or(value, |current| current.max(value)),
+                    );
+                }
+            }
+            "max" => {
+                if let Some(value) = numeric_arg_value(&decorator.args, 0) {
+                    facts.numeric_max = Some(
+                        facts
+                            .numeric_max
+                            .map_or(value, |current| current.min(value)),
+                    );
+                }
+            }
+            "range" => {
+                if let Some(value) = numeric_arg_value(&decorator.args, 0) {
+                    facts.numeric_min = Some(
+                        facts
+                            .numeric_min
+                            .map_or(value, |current| current.max(value)),
+                    );
+                }
+                if let Some(value) = numeric_arg_value(&decorator.args, 1) {
+                    facts.numeric_max = Some(
+                        facts
+                            .numeric_max
+                            .map_or(value, |current| current.min(value)),
+                    );
+                }
+            }
+            "positive" => {
+                facts.numeric_min = Some(facts.numeric_min.map_or(0.0, |current| current.max(0.0)));
+                facts.disallowed_literals.push(Expr::IntLit(0));
+            }
+            "negative" => {
+                facts.numeric_max = Some(facts.numeric_max.map_or(0.0, |current| current.min(0.0)));
+                facts.disallowed_literals.push(Expr::IntLit(0));
+            }
+            "nonNegative" => {
+                facts.numeric_min = Some(facts.numeric_min.map_or(0.0, |current| current.max(0.0)));
+            }
+            "nonPositive" => {
+                facts.numeric_max = Some(facts.numeric_max.map_or(0.0, |current| current.min(0.0)));
+            }
+            "minLength" | "minItems" => {
+                if let Some(value) = integer_arg_value(&decorator.args, 0) {
+                    facts.length_min =
+                        Some(facts.length_min.map_or(value, |current| current.max(value)));
+                }
+            }
+            "maxLength" | "maxItems" => {
+                if let Some(value) = integer_arg_value(&decorator.args, 0) {
+                    facts.length_max =
+                        Some(facts.length_max.map_or(value, |current| current.min(value)));
+                }
+            }
+            "length" | "lengthItems" => {
+                if let Some(value) = integer_arg_value(&decorator.args, 0) {
+                    facts.length_min = Some(value);
+                    facts.length_max = Some(value);
+                }
+            }
+            "notEmpty" | "notEmptyItems" => {
+                facts.length_min = Some(facts.length_min.map_or(1, |current| current.max(1)));
+            }
+            "notNull" | "required" => facts.non_null = true,
+            _ => {}
+        }
+    }
+    facts
+}
+
+fn type_narrowed_by_validator_facts(ty: &Type, facts: &ValidatorFacts) -> Type {
+    if facts.non_null {
+        if let Type::Optional(inner) = transparent_type(ty) {
+            return inner.as_ref().clone();
+        }
+    }
+    ty.clone()
+}
+
+fn fact_condition_parts(
+    op: &BinOp,
+    left: &Expr,
+    right: &Expr,
+) -> Option<(String, FactKind, Expr, BinOp)> {
+    if !matches!(
+        op,
+        BinOp::Eq | BinOp::Neq | BinOp::Gt | BinOp::Lt | BinOp::Gte | BinOp::Lte
+    ) {
+        return None;
+    }
+    if let Some((name, kind)) = fact_target(left) {
+        if is_fact_literal(right) {
+            return Some((name, kind, right.clone(), op.clone()));
+        }
+    }
+    if let Some((name, kind)) = fact_target(right) {
+        if is_fact_literal(left) {
+            return Some((name, kind, left.clone(), reverse_comparison_op(op)?));
+        }
+    }
+    None
+}
+
+fn fact_target(expr: &Expr) -> Option<(String, FactKind)> {
+    match expr {
+        Expr::Ident(name) => Some((name.clone(), FactKind::Value)),
+        Expr::FieldAccess { object, field } if field == "length" => match object.as_ref() {
+            Expr::Ident(name) => Some((name.clone(), FactKind::Length)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_fact_literal(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::StrLit(_)
+            | Expr::IntLit(_)
+            | Expr::UIntLit(_)
+            | Expr::FloatLit(_)
+            | Expr::BoolLit(_)
+            | Expr::Null
+            | Expr::Neg(_)
+    )
+}
+
+fn reverse_comparison_op(op: &BinOp) -> Option<BinOp> {
+    match op {
+        BinOp::Eq => Some(BinOp::Eq),
+        BinOp::Neq => Some(BinOp::Neq),
+        BinOp::Gt => Some(BinOp::Lt),
+        BinOp::Lt => Some(BinOp::Gt),
+        BinOp::Gte => Some(BinOp::Lte),
+        BinOp::Lte => Some(BinOp::Gte),
+        _ => None,
+    }
+}
+
+fn evaluate_numeric_bounds(
+    op: &BinOp,
+    literal: f64,
+    min: Option<f64>,
+    max: Option<f64>,
+) -> Option<FactCondition> {
+    if let (Some(min), Some(max)) = (min, max) {
+        if min == max {
+            return match op {
+                BinOp::Eq if min == literal => Some(FactCondition::AlwaysTrue),
+                BinOp::Eq => Some(FactCondition::AlwaysFalse),
+                BinOp::Neq if min == literal => Some(FactCondition::AlwaysFalse),
+                BinOp::Neq => Some(FactCondition::AlwaysTrue),
+                _ => None,
+            }
+            .or_else(|| evaluate_numeric_order_bounds(op, literal, Some(min), Some(max)));
+        }
+    }
+    evaluate_numeric_order_bounds(op, literal, min, max)
+}
+
+fn evaluate_numeric_order_bounds(
+    op: &BinOp,
+    literal: f64,
+    min: Option<f64>,
+    max: Option<f64>,
+) -> Option<FactCondition> {
+    match op {
+        BinOp::Lt => {
+            if min.is_some_and(|min| min >= literal) {
+                Some(FactCondition::AlwaysFalse)
+            } else if max.is_some_and(|max| max < literal) {
+                Some(FactCondition::AlwaysTrue)
+            } else {
+                None
+            }
+        }
+        BinOp::Lte => {
+            if min.is_some_and(|min| min > literal) {
+                Some(FactCondition::AlwaysFalse)
+            } else if max.is_some_and(|max| max <= literal) {
+                Some(FactCondition::AlwaysTrue)
+            } else {
+                None
+            }
+        }
+        BinOp::Gt => {
+            if max.is_some_and(|max| max <= literal) {
+                Some(FactCondition::AlwaysFalse)
+            } else if min.is_some_and(|min| min > literal) {
+                Some(FactCondition::AlwaysTrue)
+            } else {
+                None
+            }
+        }
+        BinOp::Gte => {
+            if max.is_some_and(|max| max < literal) {
+                Some(FactCondition::AlwaysFalse)
+            } else if min.is_some_and(|min| min >= literal) {
+                Some(FactCondition::AlwaysTrue)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn primitive_fact_literal(expr: Option<&Expr>) -> Option<Expr> {
+    match expr? {
+        Expr::StrLit(_)
+        | Expr::IntLit(_)
+        | Expr::UIntLit(_)
+        | Expr::FloatLit(_)
+        | Expr::BoolLit(_)
+        | Expr::Null => Some(expr?.clone()),
+        Expr::Neg(inner) => match inner.as_ref() {
+            Expr::IntLit(value) => Some(Expr::IntLit(-value)),
+            Expr::FloatLit(value) => Some(Expr::FloatLit(-value)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn numeric_arg_value(args: &[Expr], index: usize) -> Option<f64> {
+    numeric_literal_value(args.get(index)?)
+}
+
+fn integer_arg_value(args: &[Expr], index: usize) -> Option<i64> {
+    integer_literal_value(args.get(index)?)
+}
+
+fn numeric_literal_value(expr: &Expr) -> Option<f64> {
+    match expr {
+        Expr::IntLit(value) => Some(*value as f64),
+        Expr::UIntLit(value) => Some(*value as f64),
+        Expr::FloatLit(value) => Some(*value),
+        Expr::Neg(inner) => numeric_literal_value(inner).map(|value| -value),
+        _ => None,
+    }
+}
+
+fn integer_literal_value(expr: &Expr) -> Option<i64> {
+    match expr {
+        Expr::IntLit(value) => i64::try_from(*value).ok(),
+        Expr::UIntLit(value) => i64::try_from(*value).ok(),
+        Expr::Neg(inner) => integer_literal_value(inner).map(|value| -value),
         _ => None,
     }
 }

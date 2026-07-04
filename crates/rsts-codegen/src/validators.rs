@@ -156,6 +156,7 @@ impl<'ctx> Codegen<'ctx> {
         let decorators = normalize_decorator_set(decorators);
         for decorator in &decorators {
             self.emit_membership_validator_check(value, &resolved, decorator, target)?;
+            self.emit_boolean_validator_check(value, &resolved, decorator, target)?;
             self.emit_numeric_validator_check(value, &resolved, decorator, target)?;
             self.emit_string_validator_check(value, &resolved, decorator, target)?;
             self.emit_array_validator_check(value, &resolved, decorator, target)?;
@@ -187,6 +188,20 @@ impl<'ctx> Codegen<'ctx> {
         target: &str,
     ) -> Result<(), String> {
         let Some(invalid) = self.numeric_validator_invalid_condition(value, ty, decorator)? else {
+            return Ok(());
+        };
+        self.emit_validator_failure_if(invalid, decorator, target);
+        Ok(())
+    }
+
+    fn emit_boolean_validator_check(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+        decorator: &ValidatorDecorator,
+        target: &str,
+    ) -> Result<(), String> {
+        let Some(invalid) = self.boolean_validator_invalid_condition(value, ty, decorator) else {
             return Ok(());
         };
         self.emit_validator_failure_if(invalid, decorator, target);
@@ -548,9 +563,37 @@ impl<'ctx> Codegen<'ctx> {
             return self.integer_validator_invalid_condition(value.into_int_value(), ty, decorator);
         }
         if is_float_type(ty) && value.is_float_value() {
-            return self.float_validator_invalid_condition(value.into_float_value(), decorator);
+            return self.float_validator_invalid_condition(value.into_float_value(), ty, decorator);
         }
         Ok(None)
+    }
+
+    fn boolean_validator_invalid_condition(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+        decorator: &ValidatorDecorator,
+    ) -> Option<IntValue<'ctx>> {
+        if !matches!(transparent_codegen_type(ty), Type::Bool) || !value.is_int_value() {
+            return None;
+        }
+        let expected = self.bool_arg(&decorator.args, 0)?;
+        let expected = self.context.bool_type().const_int(expected as u64, false);
+        let predicate = match decorator.name.as_str() {
+            "equal" => IntPredicate::NE,
+            "notEqual" => IntPredicate::EQ,
+            _ => return None,
+        };
+        Some(
+            self.builder
+                .build_int_compare(
+                    predicate,
+                    value.into_int_value(),
+                    expected,
+                    "validator.bool",
+                )
+                .unwrap(),
+        )
     }
 
     fn membership_validator_invalid_condition(
@@ -791,6 +834,12 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .unwrap(),
             ),
+            "equal" => self.integer_arg(&decorator.args, 0).map(|expected| {
+                let expected = value.get_type().const_int(expected as u64, signed);
+                self.builder
+                    .build_int_compare(IntPredicate::NE, value, expected, "validator.equal")
+                    .unwrap()
+            }),
             "notEqual" => self.integer_arg(&decorator.args, 0).map(|expected| {
                 let expected = value.get_type().const_int(expected as u64, signed);
                 self.builder
@@ -823,6 +872,41 @@ impl<'ctx> Codegen<'ctx> {
                 )
             }),
             "integer" | "safeInteger" => Some(self.context.bool_type().const_zero()),
+            "powerOfTwo" => {
+                let zero = value.get_type().const_zero();
+                let one = value.get_type().const_int(1, false);
+                let positive = self
+                    .builder
+                    .build_int_compare(
+                        self.int_greater_than_predicate(signed),
+                        value,
+                        zero,
+                        "validator.power_of_two.positive",
+                    )
+                    .unwrap();
+                let previous = self
+                    .builder
+                    .build_int_sub(value, one, "validator.power_of_two.previous")
+                    .unwrap();
+                let masked = self
+                    .builder
+                    .build_and(value, previous, "validator.power_of_two.mask")
+                    .unwrap();
+                let single_bit = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        masked,
+                        zero,
+                        "validator.power_of_two.single_bit",
+                    )
+                    .unwrap();
+                let valid = self
+                    .builder
+                    .build_and(positive, single_bit, "validator.power_of_two.valid")
+                    .unwrap();
+                Some(self.invert_runtime_predicate(valid))
+            }
             "port" => {
                 // Registered ports: above the privileged range (< 1024) and
                 // below the ephemeral range (> 49151).
@@ -860,6 +944,7 @@ impl<'ctx> Codegen<'ctx> {
     fn float_validator_invalid_condition(
         &self,
         value: FloatValue<'ctx>,
+        ty: &Type,
         decorator: &ValidatorDecorator,
     ) -> Result<Option<IntValue<'ctx>>, String> {
         let invalid = match decorator.name.as_str() {
@@ -954,6 +1039,16 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .unwrap(),
             ),
+            "equal" => self.float_arg(&decorator.args, 0).map(|expected| {
+                self.builder
+                    .build_float_compare(
+                        inkwell::FloatPredicate::ONE,
+                        value,
+                        value.get_type().const_float(expected),
+                        "validator.equal",
+                    )
+                    .unwrap()
+            }),
             "notEqual" => self.float_arg(&decorator.args, 0).map(|expected| {
                 self.builder
                     .build_float_compare(
@@ -996,16 +1091,64 @@ impl<'ctx> Codegen<'ctx> {
                         "validator.int.rem",
                     )
                     .unwrap();
-                Some(
-                    self.builder
+                let not_integer = self
+                    .builder
+                    .build_float_compare(
+                        inkwell::FloatPredicate::ONE,
+                        rem,
+                        value.get_type().const_float(0.0),
+                        "validator.integer",
+                    )
+                    .unwrap();
+                if decorator.name == "integer" {
+                    Some(not_integer)
+                } else {
+                    let limit = if matches!(transparent_codegen_type(ty), Type::F32) {
+                        16_777_216.0
+                    } else {
+                        9_007_199_254_740_992.0
+                    };
+                    let below = self
+                        .builder
                         .build_float_compare(
-                            inkwell::FloatPredicate::ONE,
-                            rem,
-                            value.get_type().const_float(0.0),
-                            "validator.integer",
+                            inkwell::FloatPredicate::OLT,
+                            value,
+                            value.get_type().const_float(-limit),
+                            "validator.safe_integer.min",
                         )
-                        .unwrap(),
-                )
+                        .unwrap();
+                    let above = self
+                        .builder
+                        .build_float_compare(
+                            inkwell::FloatPredicate::OGT,
+                            value,
+                            value.get_type().const_float(limit),
+                            "validator.safe_integer.max",
+                        )
+                        .unwrap();
+                    let unordered = self
+                        .builder
+                        .build_float_compare(
+                            inkwell::FloatPredicate::UNO,
+                            value,
+                            value,
+                            "validator.safe_integer.nan",
+                        )
+                        .unwrap();
+                    let out_of_range = self
+                        .builder
+                        .build_or(below, above, "validator.safe_integer.range")
+                        .unwrap();
+                    let invalid = self
+                        .builder
+                        .build_or(not_integer, out_of_range, "validator.safe_integer")
+                        .unwrap();
+                    Some(
+                        self.builder
+                            .build_or(invalid, unordered, "validator.safe_integer")
+                            .unwrap(),
+                    )
+                }
             }
             _ => None,
         };
@@ -1132,6 +1275,7 @@ impl<'ctx> Codegen<'ctx> {
     fn integer_expr(&self, expr: &Expr) -> Option<i64> {
         match expr {
             Expr::IntLit(value) => i64::try_from(*value).ok(),
+            Expr::UIntLit(value) => i64::try_from(*value).ok(),
             Expr::Neg(inner) => self.integer_expr(inner).map(|value| -value),
             _ => None,
         }
@@ -1141,9 +1285,17 @@ impl<'ctx> Codegen<'ctx> {
         self.float_expr(args.get(index)?)
     }
 
+    fn bool_arg(&self, args: &[Expr], index: usize) -> Option<bool> {
+        let Expr::BoolLit(value) = args.get(index)? else {
+            return None;
+        };
+        Some(*value)
+    }
+
     fn float_expr(&self, expr: &Expr) -> Option<f64> {
         match expr {
             Expr::IntLit(value) => Some(*value as f64),
+            Expr::UIntLit(value) => Some(*value as f64),
             Expr::FloatLit(value) => Some(*value),
             Expr::Neg(inner) => self.float_expr(inner).map(|value| -value),
             _ => None,
