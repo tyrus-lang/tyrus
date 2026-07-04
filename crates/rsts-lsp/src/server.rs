@@ -582,6 +582,9 @@ impl LanguageServer for Backend {
         let exports = self.exported_symbols().await;
         let mut actions = Vec::new();
         for diagnostic in params.context.diagnostics {
+            if is_validator_diagnostic(&diagnostic) {
+                push_validator_code_actions(&mut actions, &uri, &source, &diagnostic);
+            }
             if let Some(name) = diagnostic
                 .message
                 .strip_prefix("use of undeclared identifier `")
@@ -891,6 +894,288 @@ fn push_export_import_and_annotate_code_action(
         is_preferred: Some(true),
         ..CodeAction::default()
     }));
+}
+
+fn push_validator_code_actions(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let code = diagnostic_code(diagnostic);
+    if matches!(
+        code.as_deref(),
+        Some("validator-decorations-redundant" | "validator-decorations-invalid-target")
+    ) {
+        if let Some(edit) = remove_validator_decorator_edit(source, diagnostic.range) {
+            let title = if code.as_deref() == Some("validator-decorations-redundant") {
+                "Remove redundant validator decoration".to_string()
+            } else {
+                "Remove incompatible validator decoration".to_string()
+            };
+            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title,
+                kind: Some(CodeActionKind::QUICKFIX),
+                diagnostics: Some(vec![diagnostic.clone()]),
+                edit: Some(WorkspaceEdit {
+                    changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+                    ..WorkspaceEdit::default()
+                }),
+                is_preferred: Some(code.as_deref() == Some("validator-decorations-redundant")),
+                ..CodeAction::default()
+            }));
+        }
+    }
+
+    if code.as_deref() == Some("validator-decorations-invalid-target") {
+        if let Some((from, to)) = invalid_target_validator_replacement(&diagnostic.message) {
+            if let Some(edit) = replace_validator_name_edit(source, diagnostic.range, &from, &to) {
+                actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                    title: format!("Change validator to `@{to}`"),
+                    kind: Some(CodeActionKind::QUICKFIX),
+                    diagnostics: Some(vec![diagnostic.clone()]),
+                    edit: Some(WorkspaceEdit {
+                        changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+                        ..WorkspaceEdit::default()
+                    }),
+                    is_preferred: Some(true),
+                    ..CodeAction::default()
+                }));
+            }
+        }
+    }
+
+    if matches!(
+        code.as_deref(),
+        Some(
+            "validator-decorations-invalid-target"
+                | "validator-decorations-invalid-argument"
+                | "validator-decorations-contradictory"
+                | "validator-decorations-redundant"
+        )
+    ) {
+        if let Some(edit) = add_validator_message_edit(source, diagnostic.range) {
+            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title: "Add custom validator message".to_string(),
+                kind: Some(CodeActionKind::QUICKFIX),
+                diagnostics: Some(vec![diagnostic.clone()]),
+                edit: Some(WorkspaceEdit {
+                    changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+                    ..WorkspaceEdit::default()
+                }),
+                ..CodeAction::default()
+            }));
+        }
+    }
+}
+
+fn is_validator_diagnostic(diagnostic: &Diagnostic) -> bool {
+    diagnostic_code(diagnostic).is_some_and(|code| code.starts_with("validator-decorations-"))
+}
+
+fn diagnostic_code(diagnostic: &Diagnostic) -> Option<String> {
+    match diagnostic.code.as_ref()? {
+        NumberOrString::String(code) => Some(code.clone()),
+        NumberOrString::Number(code) => Some(code.to_string()),
+    }
+}
+
+pub(super) fn remove_validator_decorator_edit(source: &str, range: Range) -> Option<TextEdit> {
+    let start = position_to_byte_offset(source, range.start);
+    let mut end = validator_decorator_end(source, start)?;
+    while source
+        .as_bytes()
+        .get(end)
+        .is_some_and(u8::is_ascii_whitespace)
+        && !matches!(source.as_bytes().get(end), Some(b'\n' | b'\r'))
+    {
+        end += 1;
+    }
+    Some(TextEdit {
+        range: Range::new(
+            byte_offset_to_position(source, start),
+            byte_offset_to_position(source, end),
+        ),
+        new_text: String::new(),
+    })
+}
+
+pub(super) fn replace_validator_name_edit(
+    source: &str,
+    range: Range,
+    from: &str,
+    to: &str,
+) -> Option<TextEdit> {
+    let start = position_to_byte_offset(source, range.start);
+    let end = position_to_byte_offset(source, range.end);
+    let current = source.get(start..end)?;
+    if current != format!("@{from}") {
+        return None;
+    }
+    Some(TextEdit {
+        range,
+        new_text: format!("@{to}"),
+    })
+}
+
+pub(super) fn add_validator_message_edit(source: &str, range: Range) -> Option<TextEdit> {
+    let start = position_to_byte_offset(source, range.start);
+    let name_end = position_to_byte_offset(source, range.end);
+    let end = validator_decorator_end(source, start)?;
+    if validator_has_custom_message(source.get(name_end..end)?) {
+        return None;
+    }
+    if source.as_bytes().get(name_end) == Some(&b'(') {
+        let insert_at = end.checked_sub(1)?;
+        let prefix = if source
+            .get(name_end + 1..insert_at)
+            .is_some_and(|args| args.trim().is_empty())
+        {
+            ""
+        } else {
+            ", "
+        };
+        Some(TextEdit {
+            range: Range::new(
+                byte_offset_to_position(source, insert_at),
+                byte_offset_to_position(source, insert_at),
+            ),
+            new_text: format!("{prefix}\"Validation failed\""),
+        })
+    } else {
+        Some(TextEdit {
+            range: Range::new(
+                byte_offset_to_position(source, name_end),
+                byte_offset_to_position(source, name_end),
+            ),
+            new_text: "(\"Validation failed\")".to_string(),
+        })
+    }
+}
+
+fn validator_decorator_end(source: &str, start: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    if bytes.get(start) != Some(&b'@') {
+        return None;
+    }
+    let mut end = start + 1;
+    while bytes
+        .get(end)
+        .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+    {
+        end += 1;
+    }
+    if bytes.get(end) != Some(&b'(') {
+        return Some(end);
+    }
+    let mut depth = 0usize;
+    let mut index = end;
+    let mut string_quote: Option<u8> = None;
+    let mut escaped = false;
+    while let Some(byte) = bytes.get(index).copied() {
+        if let Some(quote) = string_quote {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == quote {
+                string_quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match byte {
+            b'"' | b'\'' => {
+                string_quote = Some(byte);
+                index += 1;
+            }
+            b'(' => {
+                depth += 1;
+                index += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+                index += 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+fn validator_has_custom_message(suffix: &str) -> bool {
+    let Some(args) = suffix
+        .strip_prefix('(')
+        .and_then(|value| value.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut has_string = false;
+    for ch in args.chars() {
+        if let Some(current) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == current {
+                quote = None;
+                has_string = true;
+            }
+        } else if matches!(ch, '"' | '\'') {
+            quote = Some(ch);
+        }
+    }
+    has_string
+}
+
+pub(super) fn invalid_target_validator_replacement(message: &str) -> Option<(String, String)> {
+    let validator = message
+        .strip_prefix("`@")
+        .and_then(|value| value.split_once('`'))
+        .map(|(name, _)| name)?;
+    let target = message
+        .split("cannot be used with `")
+        .nth(1)
+        .and_then(|value| value.split_once('`'))
+        .map(|(target, _)| target)?;
+    let replacement = match (validator, target) {
+        ("min", "string") => "minLength",
+        ("max", "string") => "maxLength",
+        ("min", target) if target.ends_with("[]") => "minItems",
+        ("max", target) if target.ends_with("[]") => "maxItems",
+        ("minLength", target) if is_numeric_type_name(target) => "min",
+        ("maxLength", target) if is_numeric_type_name(target) => "max",
+        ("minLength", target) if target.ends_with("[]") => "minItems",
+        ("maxLength", target) if target.ends_with("[]") => "maxItems",
+        ("length", target) if target.ends_with("[]") => "lengthItems",
+        ("lengthItems", "string") => "length",
+        ("notEmpty", target) if target.ends_with("[]") => "notEmptyItems",
+        ("notEmptyItems", "string") => "notEmpty",
+        _ => return None,
+    };
+    Some((validator.to_string(), replacement.to_string()))
+}
+
+fn is_numeric_type_name(value: &str) -> bool {
+    matches!(
+        value,
+        "i32"
+            | "i64"
+            | "i128"
+            | "isize"
+            | "u32"
+            | "u64"
+            | "u128"
+            | "usize"
+            | "f32"
+            | "f64"
+            | "f128"
+    )
 }
 
 pub(super) fn object_binding_annotation_edit(

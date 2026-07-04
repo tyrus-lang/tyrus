@@ -7,9 +7,7 @@
 > validação em runtime para parâmetros nomeados, object literals tipados, object
 > updates e variáveis de ambiente tipadas, com abort via
 > `rsts_panic_validation` (mensagem em stderr e saída ≠ 0), e a base ABI para
-> erro estruturado. Continuam pendentes: narrowing completo por fatos semânticos
-> no Type Checker, retorno estruturado de erro em fronteiras externas, integração
-> HTTP/OpenAPI e quick fixes gerais do LSP.
+> erro estruturado. Continuam pendentes: geração OpenAPI/Swagger, schemas HTTP recursivos e issues estruturadas detalhadas por campo/validator.
 
 ## 1. Visão Geral e Filosofia de Design
 
@@ -275,8 +273,7 @@ validation_success:
 - [X] Implementar diagnostics em tempo real para alvo inválido, argumento
       inválido e validator desconhecido.
 - [X] Implementar diagnostics em tempo real para contradição e redundância.
-- [ ] Implementar quick fixes para adicionar mensagens de erro ausentes quando
-      houver política de projeto exigindo mensagens customizadas.
+- [X] Implementar quick fixes para adicionar mensagens de erro ausentes quando o usuário quiser explicitar uma mensagem customizada.
 - [X] Fornecer mensagens de erro padrão quando o usuário não informar mensagem
       customizada.
 
@@ -429,8 +426,8 @@ validation_success:
 
 - [ ] Fase 4: Implementar geração OpenAPI a partir de interfaces, tipos e validators, mapeando validators nativos (`minLength`, `maximum`, `pattern`, etc.) e emitindo extensões `x-rsts-validator` para regras sem equivalente direto.
 
-- [ ] Fase 5: Ampliar quick fixes do LSP para validators fora de `.env`, incluindo sugestões para remover redundâncias, corrigir alvo incompatível quando houver tipo óbvio e adicionar mensagem customizada se uma política de projeto for introduzida.
-- [ ] Fase 5: Avaliar uma política opcional de mensagens customizadas por fronteira externa, sem tornar mensagens customizadas obrigatórias para invariantes internas.
+- [X] Fase 5: Ampliar quick fixes do LSP para validators fora de `.env`, incluindo sugestões para remover redundâncias, corrigir alvo incompatível quando houver tipo óbvio e adicionar mensagem customizada.
+- [X] Fase 5: Avaliar uma política opcional de mensagens customizadas por fronteira externa, sem tornar mensagens customizadas obrigatórias para invariantes internas; decisão atual: não criar configuração obrigatória em `rsts.json` ainda, e oferecer quick fix manual "Add custom validator message" em diagnostics de validators.
 
 ### 8.3 Erros, Bugs e Inconsistências Encontrados
 

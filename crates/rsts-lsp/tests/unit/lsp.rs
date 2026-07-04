@@ -273,6 +273,76 @@ fn callback_parameter_type_help_supports_quick_fix_replacement() {
 }
 
 #[test]
+fn validator_quick_fix_removes_full_decorator() {
+    let source = "interface User { @email() @email(\"invalid e-mail\") email: string; }\n";
+    let start = source.rfind("@email").unwrap();
+    let range = Range::new(
+        byte_offset_to_position(source, start),
+        byte_offset_to_position(source, start + "@email".len()),
+    );
+    let edit = crate::server::remove_validator_decorator_edit(source, range)
+        .expect("redundant validator should produce removal edit");
+    let mut fixed = source.to_string();
+    let edit_start = position_to_byte_offset(source, edit.range.start);
+    let edit_end = position_to_byte_offset(source, edit.range.end);
+    fixed.replace_range(edit_start..edit_end, &edit.new_text);
+    assert_eq!(fixed, "interface User { @email() email: string; }\n");
+}
+
+#[test]
+fn validator_quick_fix_replaces_obvious_invalid_target() {
+    let source = "interface User { @min(3) name: string; }\n";
+    let start = source.find("@min").unwrap();
+    let range = Range::new(
+        byte_offset_to_position(source, start),
+        byte_offset_to_position(source, start + "@min".len()),
+    );
+    let replacement =
+        crate::server::invalid_target_validator_replacement("`@min` cannot be used with `string`")
+            .expect("string min has minLength replacement");
+    assert_eq!(replacement, ("min".to_string(), "minLength".to_string()));
+    let edit =
+        crate::server::replace_validator_name_edit(source, range, &replacement.0, &replacement.1)
+            .expect("validator name should be replaced");
+    let mut fixed = source.to_string();
+    let edit_start = position_to_byte_offset(source, edit.range.start);
+    let edit_end = position_to_byte_offset(source, edit.range.end);
+    fixed.replace_range(edit_start..edit_end, &edit.new_text);
+    assert_eq!(fixed, "interface User { @minLength(3) name: string; }\n");
+}
+
+#[test]
+fn validator_quick_fix_adds_custom_message() {
+    let source = "interface User { @minLength(3) name: string; @email email: string; }\n";
+    let min_start = source.find("@minLength").unwrap();
+    let min_range = Range::new(
+        byte_offset_to_position(source, min_start),
+        byte_offset_to_position(source, min_start + "@minLength".len()),
+    );
+    let email_start = source.find("@email").unwrap();
+    let email_range = Range::new(
+        byte_offset_to_position(source, email_start),
+        byte_offset_to_position(source, email_start + "@email".len()),
+    );
+
+    let min_edit = crate::server::add_validator_message_edit(source, min_range)
+        .expect("validator with args should receive appended message");
+    let email_edit = crate::server::add_validator_message_edit(source, email_range)
+        .expect("validator without args should receive message args");
+
+    let mut fixed = source.to_string();
+    let email_insert = position_to_byte_offset(source, email_edit.range.start);
+    fixed.replace_range(email_insert..email_insert, &email_edit.new_text);
+    let min_insert = position_to_byte_offset(source, min_edit.range.start);
+    fixed.replace_range(min_insert..min_insert, &min_edit.new_text);
+
+    assert_eq!(
+        fixed,
+        "interface User { @minLength(3, \"Validation failed\") name: string; @email(\"Validation failed\") email: string; }\n"
+    );
+}
+
+#[test]
 fn export_interface_edit_inserts_export_before_private_interface() {
     let source = "interface AdminStatus {\n    a: i32;\n}\n";
     let edit = crate::server::export_interface_edit(source, "AdminStatus")
