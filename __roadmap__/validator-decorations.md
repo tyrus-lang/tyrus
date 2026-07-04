@@ -4,11 +4,12 @@
 > (alvo, argumentos, contradições, redundância e normalização), os diagnósticos,
 > a formatação, o suporte de LSP (completion, hover e diagnostics), funções
 > nativas geradas para interfaces e parâmetros decorados, a emissão de checks de
-> validação em runtime para parâmetros nomeados, object literals tipados e object
-> updates, com abort via `rsts_panic_validation` (mensagem em stderr e saída ≠ 0),
-> e a base ABI para erro estruturado. Continuam pendentes: narrowing completo por
-> fatos semânticos no Type Checker e as integrações externas (HTTP, `.env`,
-> OpenAPI) e quick fixes do LSP.
+> validação em runtime para parâmetros nomeados, object literals tipados, object
+> updates e variáveis de ambiente tipadas, com abort via
+> `rsts_panic_validation` (mensagem em stderr e saída ≠ 0), e a base ABI para
+> erro estruturado. Continuam pendentes: narrowing completo por fatos semânticos
+> no Type Checker, retorno estruturado de erro em fronteiras externas, integração
+> HTTP/OpenAPI e quick fixes gerais do LSP.
 
 ## 1. Visão Geral e Filosofia de Design
 
@@ -93,9 +94,7 @@ const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 - [X] Implementar `@multipleOf(n)`, mapeando para `srem`/`frem` no LLVM IR
       quando aplicável.
 - [X] Implementar `@powerOfTwo()`.
-- [X] Implementar `@port()`, validando que o número é uma porta TCP/UDP válida
-      (1 a 65535), estaticamente para literais e em runtime para valores
-      dinâmicos.
+- [X] Implementar `@port()`, validando que o número é uma porta registrada entre 1024 e 49151, estaticamente para literais e em runtime para valores dinâmicos.
 
 ### Strings
 
@@ -214,7 +213,8 @@ ArgumentList       ::= Expression ("," Expression)*
       tipos decorados.
 - [X] Inserir chamadas de validação em object updates de tipos decorados.
 - [X] Inserir chamadas de validação em parâmetros decorados.
-- [ ] Inserir chamadas de validação em fronteiras externas, como HTTP e `.env`.
+- [ ] Inserir chamadas de validação em fronteiras externas HTTP.
+- [X] Inserir chamadas de validação em `.env` tipado, incluindo `@type`, validators e abort de startup via `rsts_panic_validation`.
 - [X] Definir um tipo estruturado de erro de validação no runtime.
 - [X] Implementar panic/abort de validação para contextos internos em que dado
       inválido deve interromper o programa, via runtime `rsts_panic_validation`
@@ -256,18 +256,16 @@ validation_success:
 
 ### Inicialização do `.env`
 
-- [ ] Mapear variáveis de ambiente para a interface `Env`.
-- [ ] Validar variáveis de ambiente antes do boot da aplicação.
+- [X] Mapear variáveis de ambiente para `process.env` tipado a partir de `security.envFile`.
+- [X] Validar variáveis de ambiente antes do boot da aplicação.
 - [ ] Emitir `error[env-validation]` no terminal quando a validação falhar.
-- [ ] Impedir a inicialização do processo quando `.env` inválido for detectado.
+- [X] Impedir a inicialização do processo quando `.env` inválido for detectado.
 
 ### OpenAPI e Documentação
 
-- [ ] Mapear validators para campos nativos do OpenAPI, como `minLength` e
-      `minimum`.
+- [ ] Mapear validators para campos nativos do OpenAPI, como `minLength` e `minimum`.
 - [ ] Emitir extensões `x-rsts-validator` para regras customizadas, como `@cpf`.
-- [ ] Documentar diferenças entre validators que viram OpenAPI nativo e
-      validators que exigem extensão.
+- [ ] Documentar diferenças entre validators que viram OpenAPI nativo e validators que exigem extensão.
 
 ### LSP e Editor
 
@@ -394,3 +392,66 @@ validation_success:
 7. Revalidar codegen/runtime para valores dinâmicos.
 8. Atualizar README, hover/completion se necessário e exemplos em `../hello-rsts`.
 9. Executar `cargo fmt --all -- --check`, `cargo test --workspace`, `cargo check --workspace --all-targets`, `npm run check` e `npm run build` quando houver mudança na extensão.
+
+## 8. Code Review de Implementação em 2026-07-04
+
+### 8.1 Estado Confirmado no Código
+
+- [X] Parser, AST, ranges de decorators e argumentos, múltiplos decorators por alvo e decorators em propriedades/parâmetros estão implementados em `crates/rsts-core`.
+- [X] Catálogo semântico de validators, assinaturas, alvo permitido, argumentos literais, mensagens padrão, normalização, redundância e contradições estão centralizados em `crates/rsts-core/src/validators.rs`.
+- [X] Validação estática de literais cobre `@equal`, `@notEqual`, `@in`, `@notIn`, validators numéricos básicos, `@powerOfTwo`, tamanho/conteúdo de strings, `@email`, `@cpf`, `@cnpj`, `@cep`, tamanho/unicidade de arrays e presença opcional.
+- [X] Codegen emite funções ocultas para interfaces nomeadas decoradas e parâmetros decorados, com nomes como `rsts_validate_<InterfaceName>` e `rsts_validate_param_<function>_<parameter>_<type>`.
+- [X] Codegen emite checks runtime para object literals tipados, object updates, parâmetros decorados e variáveis de ambiente tipadas.
+- [X] Runtime aborta falhas implícitas por `rsts_panic_validation`, escrevendo em stderr e encerrando com status diferente de zero.
+- [X] ABI estruturada inicial existe em `RstsValidationIssue`, `RstsValidationError` e `rsts_validation_error_has_issues`, mas ainda não há fluxo de retorno estruturado conectado ao codegen.
+- [X] `.env` tipado está implementado: `security.envFile`, `@type`, validators, `.env.example`, diagnóstico no LSP, validação em build, validação no startup do binário gerado e getters tipados de `process.env`.
+- [X] LSP oferece diagnostics, hover e completion para validators e possui quick fix específico para comentar decorators crus em `.env` com `export`.
+- [X] README documenta Validator Decorations, `.env` tipado e o intervalo atual de `@port()` como 1024..=49151.
+
+### 8.2 Pendências em Fases
+
+- [ ] Fase 1: Fechar paridade entre validação estática e runtime para validators de string de formato: implementar validação estática de literais para `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6`, `@e164` e `@regex`, ou documentar explicitamente que esses validators só validam literais em runtime.
+- [ ] Fase 1: Mover os predicados puros de `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6` e `@e164` para `crates/rsts-validators`, como já foi feito para `@email`, `@cep`, `@cpf`, `@cnpj` e processamento de `.env`, para evitar divergência entre análise semântica e runtime.
+- [ ] Fase 1: Completar codegen runtime para `@equal` em tipos numéricos e booleanos; hoje `@equal` é validado estaticamente para literais e em runtime para strings, mas não aparece nos branches numéricos/booleanos do codegen.
+- [ ] Fase 1: Completar codegen runtime para `@notEqual` em booleanos; hoje há suporte runtime para strings, inteiros e floats, mas não para booleanos.
+- [ ] Fase 1: Completar codegen runtime para `@powerOfTwo`; a validação estática existe, mas o branch de runtime não emite check correspondente.
+- [ ] Fase 1: Definir e implementar semântica real de `@safeInteger`; no estado atual ele se comporta como `@integer` em floats e como no-op em inteiros, sem checar faixa segura.
+- [ ] Fase 1: Adicionar testes de regressão de codegen/runtime para cada lacuna acima com valor dinâmico, porque os testes estáticos de literal não detectam ausência de check emitido.
+
+- [ ] Fase 2: Implementar narrowing por fatos semânticos além do reaproveitamento pontual de `@notEqual(0)` no codegen de divisão/resto.
+- [ ] Fase 2: Transformar validators objetivos em fatos reutilizáveis no Type Checker, por exemplo `@min(1)`, `@max(10)`, `@notNull`, `@in([...])` e `@length(...)`, com diagnósticos para condições impossíveis quando houver base segura.
+
+- [ ] Fase 3: Implementar retorno estruturado de validação para HTTP, sem abortar o processo em erro de payload de entrada.
+- [ ] Fase 3: Integrar `@body` e validators de parâmetros de handler HTTP ao runtime HTTP para retornar `400 Bad Request` com payload estruturado.
+- [ ] Fase 3: Definir como validators de query/path/header serão expressos e mapeados para erros estruturados, mantendo `rsts_panic_validation` apenas para invariantes internas.
+
+- [ ] Fase 4: Implementar geração OpenAPI a partir de interfaces, tipos e validators, mapeando validators nativos (`minLength`, `maximum`, `pattern`, etc.) e emitindo extensões `x-rsts-validator` para regras sem equivalente direto.
+
+- [ ] Fase 5: Ampliar quick fixes do LSP para validators fora de `.env`, incluindo sugestões para remover redundâncias, corrigir alvo incompatível quando houver tipo óbvio e adicionar mensagem customizada se uma política de projeto for introduzida.
+- [ ] Fase 5: Avaliar uma política opcional de mensagens customizadas por fronteira externa, sem tornar mensagens customizadas obrigatórias para invariantes internas.
+
+### 8.3 Erros, Bugs e Inconsistências Encontrados
+
+- [ ] Inconsistência corrigida neste documento: o plano antigo dizia que `@port()` aceitava 1..65535, mas o código, os testes e o README implementam 1024..=49151 como intervalo de portas registradas; manter esse intervalo ou renomear/redefinir o validator se a intenção voltar a ser porta TCP/UDP genérica.
+- [ ] Bug de paridade: `validate_literal_value` não cobre `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6`, `@e164` nem `@regex`, embora o runtime tenha predicados/checks para eles; isso permite que literais inválidos passem pela análise semântica e falhem apenas no runtime.
+- [ ] Bug de codegen: `@equal` não emite check runtime para números e booleanos dinâmicos, apesar de o validator aceitar alvo `Any`.
+- [ ] Bug de codegen: `@notEqual` não emite check runtime para booleanos dinâmicos, apesar de o validator aceitar alvo `Any`.
+- [ ] Bug de codegen: `@powerOfTwo` não emite check runtime para valores dinâmicos.
+- [ ] Bug/semântica incompleta: `@safeInteger` não verifica faixa segura; para inteiros é no-op e para floats verifica apenas integralidade.
+- [ ] Risco de documentação: o catálogo marca vários validators como implementados, mas alguns estão implementados apenas como registro/semântica estática parcial ou runtime parcial; cada item do catálogo deveria distinguir registro, validação estática de literal e codegen runtime.
+- [ ] Risco de consistência: `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6` e `@e164` existem como lógica no runtime, não como helpers puros compartilhados em `rsts-validators`; isso facilita divergência futura entre compilador e runtime.
+- [ ] Risco de diagnóstico: falhas runtime de validators em campos de interface/object update reportam o nome simples do campo, não necessariamente o caminho completo do objeto; para HTTP/OpenAPI isso será insuficiente para issues estruturadas por campo.
+- [ ] Inconsistência planejada: o item "Emitir `error[env-validation]`" ainda está pendente porque a implementação atual usa códigos específicos como `env-value-invalid`, `env-missing-type`, `env-missing-value`, `env-export-raw-decorator`, `env-undefined-reference` e `env-cyclic-reference`; decidir se `env-validation` deve existir ou se o plano deve ser renomeado para os códigos reais.
+
+### 8.4 Sugestões de Melhoria e Segurança
+
+- [ ] Criar uma matriz oficial por validator com colunas "registered", "target/args checked", "literal checked", "runtime checked", "env checked", "HTTP checked", "OpenAPI mapped" e "tests", para impedir que um validator seja considerado completo com apenas parte do pipeline.
+- [ ] Adicionar testes negativos executáveis para valores dinâmicos, não só testes de IR, garantindo que binários gerados abortem para `@equal`, `@notEqual`, `@powerOfTwo`, `@safeInteger`, formatos e regex quando a entrada vier de variável/parâmetro.
+- [ ] Centralizar todos os predicados puros em `rsts-validators` e fazer runtime/semantic analysis chamarem a mesma regra sempre que o validator for determinístico.
+- [ ] Separar explicitamente dois modos de falha no codegen: invariantes internas abortam com `rsts_panic_validation`; fronteiras externas retornam `RstsValidationError` sem encerrar o processo.
+- [ ] Garantir que erros estruturados carreguem `target`, `validator`, `message`, range/caminho lógico e valor omitido/mascarado conforme sensibilidade, principalmente para `.env` e HTTP.
+- [ ] Para `.env`, evitar ecoar valores sensíveis em mensagens futuras; a implementação atual de `env-value-invalid` pode incluir o valor inválido no diagnóstico de tipo, o que é útil para UX mas arriscado para secrets em logs de CI.
+- [ ] Para HTTP, limitar tamanho e profundidade dos payloads antes de validação detalhada para evitar custo excessivo em validators como `@unique` estrutural.
+- [ ] Para `@regex`, manter proibição de look-around/backreference enquanto o runtime usar o crate `regex`, e documentar que a validação é compatível com regex Rust, não JavaScript completo.
+- [ ] Para `@unique` em arrays grandes, avaliar limite, estratégia O(n log n)/hash quando possível ou diagnóstico/perfil, porque a igualdade estrutural por pares pode ficar cara.
+- [ ] Para `@in`/`@notIn`, validar que arrays de argumentos são homogêneos e compatíveis com o alvo, ou melhorar diagnósticos quando candidatos incompatíveis forem ignorados pelo codegen.
