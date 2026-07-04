@@ -245,7 +245,7 @@ impl Backend {
             .collect::<Vec<_>>();
         let lint_config = self.lint_config_for(&uri).await;
         diagnostics.extend(
-            rsts_lint::lint_source(source, &lint_config)
+            rsts_lint::lint_rules_source_with_analysis(source, &analysis, &lint_config)
                 .iter()
                 .map(|diagnostic| lint_diagnostic_to_lsp(source, diagnostic)),
         );

@@ -540,6 +540,16 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             }
         }
         if diagnostic.code == "E0308" {
+            if let Some(enriched) = enrich_callback_parameter_type_mismatch(
+                &message,
+                diagnostic.subject.as_deref(),
+                &tokens,
+            ) {
+                range = enriched.range;
+                message = enriched.message;
+                related = enriched.related;
+                help = enriched.help;
+            }
             if let Some(enriched) =
                 enrich_reference_type_mismatch(&message, &tokens, &symbols, &references)
             {
@@ -1759,6 +1769,138 @@ fn parse_type_mismatch(message: &str) -> Option<TypeMismatch<'_>> {
         expected,
         found,
     })
+}
+
+fn enrich_callback_parameter_type_mismatch(
+    message: &str,
+    subject: Option<&str>,
+    tokens: &[SpannedToken],
+) -> Option<EnrichedDiagnostic> {
+    let target = parse_callback_parameter_subject(subject?)?;
+    let mismatch = parse_type_mismatch(message)?;
+    if mismatch.subject != subject? {
+        return None;
+    }
+    let range = locate_callback_parameter_annotation(tokens, &target)?;
+    Some(EnrichedDiagnostic {
+        range,
+        message: format!(
+            "type mismatch for callback parameter `{}` of `{}`: expected `{}`, found `{}`",
+            target.name, target.method, mismatch.expected, mismatch.found
+        ),
+        related: Vec::new(),
+        help: vec![format!(
+            "change the callback parameter type to `{}`",
+            mismatch.expected
+        )],
+    })
+}
+
+struct CallbackParameterSubject<'a> {
+    method: &'a str,
+    index: usize,
+    name: &'a str,
+}
+
+fn parse_callback_parameter_subject(subject: &str) -> Option<CallbackParameterSubject<'_>> {
+    let mut parts = subject.strip_prefix("callback-param:")?.splitn(3, ':');
+    let method = parts.next()?;
+    let index = parts.next()?.parse().ok()?;
+    let name = parts.next()?;
+    Some(CallbackParameterSubject {
+        method,
+        index,
+        name,
+    })
+}
+
+fn locate_callback_parameter_annotation(
+    tokens: &[SpannedToken],
+    target: &CallbackParameterSubject<'_>,
+) -> Option<Range<usize>> {
+    let mut cursor = 0;
+    while cursor + 2 < tokens.len() {
+        if !matches!(&tokens[cursor].token, Token::Dot) {
+            cursor += 1;
+            continue;
+        }
+        let Token::Ident(method) = &tokens[cursor + 1].token else {
+            cursor += 1;
+            continue;
+        };
+        if method != target.method || !matches!(tokens[cursor + 2].token, Token::LParen) {
+            cursor += 1;
+            continue;
+        }
+        if let Some(range) =
+            locate_callback_parameter_annotation_in_call(tokens, cursor + 2, target)
+        {
+            return Some(range);
+        }
+        cursor += 1;
+    }
+    None
+}
+
+fn locate_callback_parameter_annotation_in_call(
+    tokens: &[SpannedToken],
+    lparen: usize,
+    target: &CallbackParameterSubject<'_>,
+) -> Option<Range<usize>> {
+    let callback_start = lparen + 1;
+    let params_lparen = if matches!(tokens.get(callback_start)?.token, Token::LParen) {
+        callback_start
+    } else {
+        return None;
+    };
+    let arrow = find_matching_arrow(tokens, params_lparen)?;
+    let mut current_param = 0usize;
+    let mut cursor = params_lparen + 1;
+    while cursor < arrow {
+        match &tokens[cursor].token {
+            Token::Ident(name) if current_param == target.index && name == target.name => {
+                if !matches!(tokens.get(cursor + 1)?.token, Token::Colon) {
+                    return None;
+                }
+                let type_start = cursor + 2;
+                let type_end = tokens
+                    .iter()
+                    .enumerate()
+                    .take(arrow)
+                    .skip(type_start)
+                    .find(|(_, token)| matches!(token.token, Token::Comma | Token::RParen))
+                    .map(|(index, _)| index)?;
+                let first = tokens.get(type_start)?;
+                let last = tokens.get(type_end.checked_sub(1)?)?;
+                return Some(first.range.start..last.range.end);
+            }
+            Token::Comma => current_param += 1,
+            _ => {}
+        }
+        cursor += 1;
+    }
+    None
+}
+
+fn find_matching_arrow(tokens: &[SpannedToken], params_lparen: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate().skip(params_lparen) {
+        match token.token {
+            Token::LParen => depth += 1,
+            Token::RParen => depth = depth.checked_sub(1)?,
+            Token::Arrow if depth == 0 => return Some(index),
+            _ => {}
+        }
+        if depth == 0 && index > params_lparen {
+            return tokens
+                .iter()
+                .enumerate()
+                .skip(index + 1)
+                .find(|(_, token)| matches!(token.token, Token::Arrow))
+                .map(|(arrow, _)| arrow);
+        }
+    }
+    None
 }
 
 fn find_type_annotation_range(

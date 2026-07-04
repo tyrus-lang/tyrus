@@ -316,6 +316,10 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 
 Colocar os itens abaixo na seção correspondente com o check em branco pra ser implementado posteriormente:
 
+Implementar Exit Codes no compilador
+
+Implementar Capturar de Erros Globais
+
 Map
 
 O Map (Chave e Valor)

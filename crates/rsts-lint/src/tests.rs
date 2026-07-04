@@ -1,5 +1,5 @@
 use crate::config::{Category, Severity, RULES};
-use crate::{lint_source, LintConfig};
+use crate::{lint_paths, lint_source, LintConfig};
 
 #[test]
 fn default_config_includes_all_rules() {
@@ -29,6 +29,35 @@ const main = (): void => {
         diagnostics.len(),
         diagnostics
     );
+}
+
+#[test]
+fn project_lint_resolves_native_imports_before_reporting_compiler_diagnostics() {
+    let root =
+        std::env::temp_dir().join(format!("rsts-lint-native-imports-{}", std::process::id()));
+    let src = root.join("src");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("main.rsts"),
+        "import { styleText } from \"rsts:utils\";\n\n\
+         export const runStyleTextExamples = (): void => {\n\
+             const banner: string = \"Ready\" |> styleText.greenBright.bold;\n\
+             console.log(banner);\n\
+         };\n",
+    )
+    .unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter())
+        .collect::<Vec<_>>();
+    assert!(
+        diagnostics.is_empty(),
+        "expected no diagnostics, got {diagnostics:#?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -71,6 +100,25 @@ const main = (): void => {
     assert!(diagnostics
         .iter()
         .any(|d| d.code == "no-uninitialized-variable" && d.message.contains("used before")));
+}
+
+#[test]
+fn compiler_type_errors_are_reported_by_lint() {
+    let source = r#"
+const main = (): void => {
+    const message: string = "hello";
+    const len: i64 = message.length;
+    console.log(len);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hit = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
+    assert!(hit.message.contains("expected `i64`, found `usize`"));
+    assert_eq!(&source[hit.range.clone()], "len");
+    assert!(hit.range.start < source.find("console.log(len)").unwrap());
 }
 
 #[test]

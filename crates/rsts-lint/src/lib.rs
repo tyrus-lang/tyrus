@@ -5,10 +5,14 @@
 //! that shared information. Formatting concerns belong to `rsts-fmt`, never
 //! here.
 
-use rsts_core::analysis::{analyze, DocumentAnalysis};
-use rsts_core::ast::Program;
+use rsts_core::analysis::{
+    analyze, analyze_with_context, resolve_import_path, AnalysisDiagnostic, AnalyzeContext,
+    DiagnosticSeverity, DocumentAnalysis, SymbolKind,
+};
+use rsts_core::ast::{Field, Program, Type};
 use rsts_core::lexer::Token;
 use rsts_core::parser::Parser;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
 
@@ -54,7 +58,7 @@ pub struct RuleDiagnostic {
 /// A fully resolved lint diagnostic.
 #[derive(Debug, Clone)]
 pub struct LintDiagnostic {
-    pub code: &'static str,
+    pub code: String,
     pub severity: Severity,
     pub range: Range<usize>,
     pub message: String,
@@ -73,22 +77,257 @@ pub fn lex(source: &str) -> Vec<SpannedToken> {
         .collect()
 }
 
-/// Run every enabled, implemented rule over a single source file. Returns the
-/// diagnostics sorted by source position. A file that fails to parse yields no
-/// lint diagnostics — syntax errors are surfaced by the compiler, not the
-/// linter.
+/// Run compiler analysis plus every enabled, implemented lint rule over a
+/// single source file. Returns the diagnostics sorted by source position.
 pub fn lint_source(source: &str, config: &LintConfig) -> Vec<LintDiagnostic> {
+    lint_source_with_options(source, config, true)
+}
+
+/// Run every enabled, implemented lint rule over a single source file without
+/// re-surfacing compiler diagnostics. This is intended for editor integrations
+/// that already publish compiler analysis diagnostics separately.
+pub fn lint_rules_source(source: &str, config: &LintConfig) -> Vec<LintDiagnostic> {
+    lint_source_with_options(source, config, false)
+}
+
+/// Run every enabled, implemented lint rule using a compiler analysis that was
+/// already produced by the caller. Editor integrations use this to avoid a
+/// second context-free analysis that would miss workspace imports.
+pub fn lint_rules_source_with_analysis(
+    source: &str,
+    analysis: &DocumentAnalysis,
+    config: &LintConfig,
+) -> Vec<LintDiagnostic> {
+    let mut diagnostics = lint_rules_with_analysis(source, analysis, config);
+    diagnostics.sort_by_key(|diagnostic| (diagnostic.range.start, diagnostic.range.end));
+    diagnostics
+}
+
+fn lint_source_with_options(
+    source: &str,
+    config: &LintConfig,
+    include_compiler_diagnostics: bool,
+) -> Vec<LintDiagnostic> {
     let tokens = lex(source);
+    let analysis = analyze(source);
+    lint_source_with_analysis(
+        source,
+        config,
+        &tokens,
+        &analysis,
+        include_compiler_diagnostics,
+    )
+}
+
+fn lint_file_source(file: &Path, source: &str, config: &LintConfig) -> Vec<LintDiagnostic> {
+    let tokens = lex(source);
+    let analysis = analyze_file_source(file, source);
+    lint_source_with_analysis(source, config, &tokens, &analysis, true)
+}
+
+fn lint_source_with_analysis(
+    source: &str,
+    config: &LintConfig,
+    tokens: &[SpannedToken],
+    analysis: &DocumentAnalysis,
+    include_compiler_diagnostics: bool,
+) -> Vec<LintDiagnostic> {
+    let mut diagnostics = if include_compiler_diagnostics {
+        analysis
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| !is_lint_owned_analysis_diagnostic(diagnostic))
+            .map(compiler_diagnostic)
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    diagnostics.extend(lint_rules_with_tokens(source, analysis, tokens, config));
+    diagnostics.sort_by_key(|diagnostic| (diagnostic.range.start, diagnostic.range.end));
+    diagnostics
+}
+
+fn analyze_file_source(file: &Path, source: &str) -> DocumentAnalysis {
+    let mut analysis = analyze(source);
+    let mut import_types = HashMap::new();
+    let mut import_interfaces = HashMap::new();
+    let mut import_type_aliases = HashMap::new();
+    let mut import_diagnostics = Vec::new();
+
+    for import in analysis
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.kind == SymbolKind::Import)
+    {
+        let Some(module) = import.import_source.as_deref() else {
+            continue;
+        };
+        let imported = import.imported_name.as_deref().unwrap_or(&import.name);
+        if module.starts_with("rsts:") {
+            if let Some((ty, interface_fields, alias_ty)) =
+                rsts_core::module_loader::native_export_info(module, imported)
+            {
+                insert_import_info(
+                    &import.name,
+                    ty,
+                    interface_fields,
+                    alias_ty,
+                    &mut import_types,
+                    &mut import_interfaces,
+                    &mut import_type_aliases,
+                );
+            } else {
+                import_diagnostics.push(AnalysisDiagnostic {
+                    code: "E0432".to_string(),
+                    range: import.declaration.clone(),
+                    severity: DiagnosticSeverity::Error,
+                    message: format!("module `{module}` does not export `{imported}`"),
+                    related: Vec::new(),
+                    help: Vec::new(),
+                });
+            }
+            continue;
+        }
+
+        let Some(target) = resolve_import_path(file, module) else {
+            import_diagnostics.push(AnalysisDiagnostic {
+                code: "E0432".to_string(),
+                range: import.declaration.clone(),
+                severity: DiagnosticSeverity::Error,
+                message: format!("unsupported module `{module}`"),
+                related: Vec::new(),
+                help: vec![
+                    "use a relative module path such as `./module` or a supported `rsts:` module"
+                        .to_string(),
+                ],
+            });
+            continue;
+        };
+        add_local_import_info(
+            &target,
+            module,
+            imported,
+            &import.name,
+            &import.declaration,
+            &mut import_types,
+            &mut import_interfaces,
+            &mut import_type_aliases,
+            &mut import_diagnostics,
+        );
+    }
+
+    if !import_types.is_empty() || !import_interfaces.is_empty() || !import_type_aliases.is_empty()
+    {
+        analysis = analyze_with_context(
+            source,
+            AnalyzeContext {
+                import_types: Some(&import_types),
+                import_interfaces: Some(&import_interfaces),
+                import_type_aliases: Some(&import_type_aliases),
+                env_schema: None,
+            },
+        );
+    }
+    analysis.diagnostics.extend(import_diagnostics);
+    analysis
+}
+
+fn insert_import_info(
+    local: &str,
+    ty: Type,
+    interface_fields: Option<Vec<Field>>,
+    alias_ty: Option<Type>,
+    import_types: &mut HashMap<String, Type>,
+    import_interfaces: &mut HashMap<String, Vec<Field>>,
+    import_type_aliases: &mut HashMap<String, Type>,
+) {
+    import_types.insert(local.to_string(), ty);
+    if let Some(fields) = interface_fields {
+        import_interfaces.insert(local.to_string(), fields);
+    }
+    if let Some(alias_ty) = alias_ty {
+        import_type_aliases.insert(local.to_string(), alias_ty);
+    }
+}
+
+fn add_local_import_info(
+    target: &Path,
+    module: &str,
+    imported: &str,
+    local: &str,
+    range: &Range<usize>,
+    import_types: &mut HashMap<String, Type>,
+    import_interfaces: &mut HashMap<String, Vec<Field>>,
+    import_type_aliases: &mut HashMap<String, Type>,
+    import_diagnostics: &mut Vec<AnalysisDiagnostic>,
+) {
+    let Ok(target_source) = std::fs::read_to_string(target) else {
+        import_diagnostics.push(AnalysisDiagnostic {
+            code: "E0583".to_string(),
+            range: range.clone(),
+            severity: DiagnosticSeverity::Error,
+            message: format!("cannot resolve module `{module}`"),
+            related: Vec::new(),
+            help: Vec::new(),
+        });
+        return;
+    };
+    let target_analysis = analyze(&target_source);
+    let Some(target_symbol) = target_analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.exported && symbol.name == imported)
+    else {
+        import_diagnostics.push(AnalysisDiagnostic {
+            code: "E0432".to_string(),
+            range: range.clone(),
+            severity: DiagnosticSeverity::Error,
+            message: format!("module `{module}` does not export `{imported}`"),
+            related: Vec::new(),
+            help: Vec::new(),
+        });
+        return;
+    };
+
+    if target_symbol.kind == SymbolKind::Interface {
+        if let Some(Type::Object(fields)) = &target_symbol.semantic_type {
+            import_interfaces.insert(local.to_string(), fields.clone());
+            import_types.insert(local.to_string(), Type::Named(imported.to_string()));
+        }
+    } else if target_symbol.kind == SymbolKind::TypeAlias {
+        if let Some(ty) = &target_symbol.semantic_type {
+            import_type_aliases.insert(local.to_string(), ty.clone());
+            import_types.insert(local.to_string(), Type::Named(imported.to_string()));
+        }
+    } else if let Some(ty) = &target_symbol.semantic_type {
+        import_types.insert(local.to_string(), ty.clone());
+    }
+}
+
+fn lint_rules_with_analysis(
+    source: &str,
+    analysis: &DocumentAnalysis,
+    config: &LintConfig,
+) -> Vec<LintDiagnostic> {
+    let tokens = lex(source);
+    lint_rules_with_tokens(source, analysis, &tokens, config)
+}
+
+fn lint_rules_with_tokens(
+    source: &str,
+    analysis: &DocumentAnalysis,
+    tokens: &[SpannedToken],
+    config: &LintConfig,
+) -> Vec<LintDiagnostic> {
     let parse_tokens = tokens.iter().map(|t| t.token.clone()).collect::<Vec<_>>();
     let Ok(program) = Parser::new(parse_tokens).parse_program() else {
         return Vec::new();
     };
-    let analysis = analyze(source);
     let context = LintContext {
         source,
         program: &program,
-        analysis: &analysis,
-        tokens: &tokens,
+        analysis,
+        tokens,
         config,
     };
 
@@ -100,7 +339,7 @@ pub fn lint_source(source: &str, config: &LintConfig) -> Vec<LintDiagnostic> {
         let severity = config.severity(rule.name);
         for raw in rules::run(rule.name, &context) {
             diagnostics.push(LintDiagnostic {
-                code: rule.name,
+                code: rule.name.to_string(),
                 severity,
                 range: raw.range,
                 message: raw.message,
@@ -110,8 +349,33 @@ pub fn lint_source(source: &str, config: &LintConfig) -> Vec<LintDiagnostic> {
             });
         }
     }
-    diagnostics.sort_by_key(|diagnostic| (diagnostic.range.start, diagnostic.range.end));
     diagnostics
+}
+
+fn compiler_diagnostic(diagnostic: &AnalysisDiagnostic) -> LintDiagnostic {
+    LintDiagnostic {
+        code: diagnostic.code.clone(),
+        severity: match diagnostic.severity {
+            DiagnosticSeverity::Error => Severity::Error,
+            DiagnosticSeverity::Warning => Severity::Warn,
+        },
+        range: diagnostic.range.clone(),
+        message: diagnostic.message.clone(),
+        help: diagnostic.help.first().cloned(),
+        note: diagnostic
+            .related
+            .first()
+            .map(|related| related.message.clone()),
+        fix: None,
+    }
+}
+
+fn is_lint_owned_analysis_diagnostic(diagnostic: &AnalysisDiagnostic) -> bool {
+    diagnostic.code == rsts_core::definite_assignment::USE_BEFORE_ASSIGN
+        || (diagnostic.code == rsts_core::definite_assignment::NEVER_ASSIGNED
+            && diagnostic
+                .message
+                .contains("declared but never assigned a value"))
 }
 
 /// One file's lint result.
@@ -150,7 +414,7 @@ pub fn lint_paths(
     for file in files {
         let source = std::fs::read_to_string(&file)
             .map_err(|error| format!("could not read `{}`: {error}", file.display()))?;
-        let diagnostics = lint_source(&source, config);
+        let diagnostics = lint_file_source(&file, &source, config);
         reports.push(FileReport {
             path: file.to_string_lossy().to_string(),
             diagnostics,

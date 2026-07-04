@@ -168,8 +168,14 @@ impl TypeChecker {
                 Some(method),
             );
         }
-        for (actual, expected) in actual_parameters.iter().zip(parameters) {
-            self.require_assignable(expected, &ValueType::Known(actual.clone()), method, "E0308");
+        for (index, (actual, expected)) in actual_parameters.iter().zip(parameters).enumerate() {
+            let subject = callback_parameter_subject(method, callback, index);
+            self.require_assignable(
+                expected,
+                &ValueType::Known(actual.clone()),
+                &subject,
+                "E0308",
+            );
         }
         if !matches!(return_type, Type::Infer) {
             self.require_assignable(
@@ -200,6 +206,17 @@ impl TypeChecker {
             );
         }
     }
+}
+
+fn callback_parameter_subject(method: &str, callback: &Expr, index: usize) -> String {
+    let name = match callback {
+        Expr::ArrowFn { params, .. } => params
+            .get(index)
+            .and_then(|param| param.pattern.binding_names().first().copied())
+            .unwrap_or(method),
+        _ => method,
+    };
+    format!("callback-param:{method}:{index}:{name}")
 }
 
 pub(super) fn is_functional_array_method(method: &str) -> bool {

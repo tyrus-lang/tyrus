@@ -129,6 +129,21 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
     }
 }
 
+pub fn native_export_info(
+    source: &str,
+    name: &str,
+) -> Option<(Type, Option<Vec<Field>>, Option<Type>)> {
+    native_builtins(source).and_then(|builtins| {
+        builtins.get(name).map(|info| {
+            (
+                info.ty.clone(),
+                info.interface_fields.clone(),
+                info.type_alias_ty.clone(),
+            )
+        })
+    })
+}
+
 pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Program, String> {
     let entry = entry
         .canonicalize()

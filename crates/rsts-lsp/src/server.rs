@@ -604,7 +604,15 @@ impl LanguageServer for Backend {
                 continue;
             }
             for help in diagnostic_help_strings(&diagnostic) {
-                if let Some((name, module)) = diagnostic_object_import_help(&help) {
+                if let Some(ty) = diagnostic_change_callback_parameter_type_help(&help) {
+                    push_replace_diagnostic_range_code_action(
+                        &mut actions,
+                        &uri,
+                        &diagnostic,
+                        format!("Change callback parameter type to `{ty}`"),
+                        ty,
+                    );
+                } else if let Some((name, module)) = diagnostic_object_import_help(&help) {
                     push_object_interface_code_action(
                         &mut actions,
                         &uri,
@@ -771,6 +779,31 @@ fn push_import_code_action(
     }));
 }
 
+fn push_replace_diagnostic_range_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    diagnostic: &Diagnostic,
+    title: String,
+    replacement: String,
+) {
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title,
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: diagnostic.range,
+                    new_text: replacement,
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        ..CodeAction::default()
+    }));
+}
+
 fn push_object_interface_code_action(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
@@ -900,6 +933,13 @@ pub(super) fn diagnostic_object_export_help(message: &str) -> Option<(String, St
     let path_rest = &rest[path_start..];
     let path_end = path_rest.find('`')?;
     Some((name.to_string(), path_rest[..path_end].to_string()))
+}
+
+pub(super) fn diagnostic_change_callback_parameter_type_help(message: &str) -> Option<String> {
+    message
+        .strip_prefix("change the callback parameter type to `")
+        .and_then(|value| value.strip_suffix('`'))
+        .map(str::to_string)
 }
 
 fn diagnostic_help_strings(diagnostic: &Diagnostic) -> Vec<String> {

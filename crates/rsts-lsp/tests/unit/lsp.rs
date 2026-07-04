@@ -25,7 +25,7 @@ fn validator_failed_is_language_owned_not_lint_owned() {
     assert!(!is_lint_owned_analysis_diagnostic(diagnostic));
 
     assert_eq!(
-        rsts_lint::lint_source(source, &rsts_lint::LintConfig::default())
+        rsts_lint::lint_rules_source(source, &rsts_lint::LintConfig::default())
             .iter()
             .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
             .count(),
@@ -54,7 +54,7 @@ fn validator_redundant_is_language_owned_not_lint_owned() {
     assert!(!is_lint_owned_analysis_diagnostic(diagnostic));
 
     assert_eq!(
-        rsts_lint::lint_source(source, &rsts_lint::LintConfig::default())
+        rsts_lint::lint_rules_source(source, &rsts_lint::LintConfig::default())
             .iter()
             .filter(|diagnostic| diagnostic.code == "validator-decorations-redundant")
             .count(),
@@ -231,6 +231,45 @@ fn diagnostic_to_lsp_keeps_help_out_of_message() {
         help[0],
         "import `{ AdminStatus }` from `./types` or annotate the binding as `: AdminStatus`"
     );
+}
+
+#[test]
+fn callback_parameter_type_help_supports_quick_fix_replacement() {
+    let source = "const main = (): void => {\n\
+                  const values: i32[] = [1, 2, 3];\n\
+                  const filtered: i32[] = values.filter((value: i32, index: i64) => {\n\
+                      return index >= 1;\n\
+                  });\n\
+                  };\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0308"
+                && diagnostic
+                    .message
+                    .contains("callback parameter `index` of `filter`")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///workspace/src/main.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let replacement = lsp
+        .data
+        .as_ref()
+        .and_then(|data| data.get("help"))
+        .and_then(|help| help.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|help| help.as_str())
+        .find_map(crate::server::diagnostic_change_callback_parameter_type_help)
+        .expect("callback parameter type help should be parsed");
+
+    let start = position_to_byte_offset(source, lsp.range.start);
+    let end = position_to_byte_offset(source, lsp.range.end);
+    let mut fixed = source.to_string();
+    fixed.replace_range(start..end, &replacement);
+    assert!(fixed.contains("index: usize"));
 }
 
 #[test]
@@ -658,6 +697,41 @@ fn lint_diagnostics_publish_warning_severity() {
         lsp.code,
         Some(NumberOrString::String("no-unused-vars".to_string()))
     );
+}
+
+#[test]
+fn lint_rules_reuse_resolved_editor_analysis_for_native_imports() {
+    let source = "import { styleText } from \"rsts:utils\";\n\n\
+                  export const runStyleTextExamples = (): void => {\n\
+                      const banner: string = \"Ready\" |> styleText.greenBright.bold;\n\
+                      console.log(banner);\n\
+                  };\n";
+    let mut import_types = std::collections::HashMap::new();
+    import_types.insert(
+        "styleText".to_string(),
+        Type::Named(rsts_core::style_text::STYLE_TEXT_MARKER.to_string()),
+    );
+    let analysis = rsts_core::analysis::analyze_with_imports(
+        source,
+        &import_types,
+        &std::collections::HashMap::new(),
+        &std::collections::HashMap::new(),
+    );
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0599"),
+        "analysis diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+
+    let diagnostics = rsts_lint::lint_rules_source_with_analysis(
+        source,
+        &analysis,
+        &rsts_lint::LintConfig::default(),
+    );
+    assert!(diagnostics.is_empty(), "lint diagnostics: {diagnostics:#?}");
 }
 
 #[test]

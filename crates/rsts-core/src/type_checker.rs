@@ -563,7 +563,7 @@ impl TypeChecker {
                         self.check_expr_as(value, ty)
                     };
                     let resolved_ty = self.resolve_declared_type(name, ty, value, &actual);
-                    self.require_assignable(&resolved_ty, &actual, name, "E0308");
+                    self.require_assignable_on_declaration(&resolved_ty, &actual, name, "E0308");
                     if matches!(ty, Type::Infer) {
                         if let Expr::ObjectLit(fields) = value {
                             self.validate_object_literal_decorators(&resolved_ty, fields);
@@ -767,7 +767,7 @@ impl TypeChecker {
                     self.check_expr_as(value, ty)
                 };
                 let resolved_ty = self.resolve_declared_type(name, ty, value, &actual);
-                self.require_assignable(&resolved_ty, &actual, name, "E0308");
+                self.require_assignable_on_declaration(&resolved_ty, &actual, name, "E0308");
                 if matches!(ty, Type::Infer) {
                     if let Expr::ObjectLit(fields) = value {
                         self.validate_object_literal_decorators(&resolved_ty, fields);
@@ -3513,6 +3513,27 @@ impl TypeChecker {
         subject: &str,
         code: &'static str,
     ) {
+        self.require_assignable_with_range_preference(expected, actual, subject, code, false);
+    }
+
+    fn require_assignable_on_declaration(
+        &mut self,
+        expected: &Type,
+        actual: &ValueType,
+        subject: &str,
+        code: &'static str,
+    ) {
+        self.require_assignable_with_range_preference(expected, actual, subject, code, true);
+    }
+
+    fn require_assignable_with_range_preference(
+        &mut self,
+        expected: &Type,
+        actual: &ValueType,
+        subject: &str,
+        code: &'static str,
+        prefer_declaration: bool,
+    ) {
         if let Some(extra) = self.excess_object_field(expected, actual) {
             self.error(
                 "E2353",
@@ -3555,14 +3576,15 @@ impl TypeChecker {
                 );
                 return;
             }
-            self.error(
-                code,
-                format!(
-                    "type mismatch for `{subject}`: expected `{expected}`, found `{}`",
-                    actual.display()
-                ),
-                Some(subject),
+            let message = format!(
+                "type mismatch for `{subject}`: expected `{expected}`, found `{}`",
+                actual.display()
             );
+            if prefer_declaration {
+                self.error_on_declaration(code, message, Some(subject));
+            } else {
+                self.error(code, message, Some(subject));
+            }
         }
     }
 

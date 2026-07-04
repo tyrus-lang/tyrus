@@ -419,6 +419,53 @@ fn positions_type_errors_at_the_declaration() {
 }
 
 #[test]
+fn initializer_type_mismatch_prefers_declaration_over_later_reference() {
+    let source = r#"
+        const main = (): void => {
+            const message: string = "hello";
+            const len: i64 = message.length;
+            console.log(len);
+        };
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(&source[diagnostic.range.clone()], "len");
+    assert!(diagnostic.range.start < source.find("console.log(len)").unwrap());
+}
+
+#[test]
+fn callback_parameter_type_mismatch_points_at_parameter_annotation() {
+    let source = "const main = (): void => {\n\
+                  const values: i32[] = [1, 2, 3];\n\
+                  const filtered: i32[] = values.filter((value: i32, index: i64) => {\n\
+                      return index >= 1;\n\
+                  });\n\
+                  console.log(filtered);\n\
+                  };\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0308"
+                && diagnostic
+                    .message
+                    .contains("callback parameter `index` of `filter`")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+
+    assert_eq!(&source[diagnostic.range.clone()], "i64");
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "change the callback parameter type to `usize`"));
+}
+
+#[test]
 fn includes_previous_declaration_in_duplicate_declaration_diagnostic() {
     let source = r#"
         const words: string = "rsts,hello,world";
