@@ -150,7 +150,7 @@ utilitário a um `Type::Object(fields)` concreto.
 - [x] Testes: unidade de runtime (insert/get/has/delete/size/keys), IR
       (`emits_runtime_calls_for_dynamic_map`), semânticos (sucesso e falhas
       `E0308`/`E0599`), unit do resolvedor (`Record<string,T>` → `Map`) e E2E no
-      hello-rsts (`src/maps`).
+      hello-rsts (`src/type-utilities/dynamic-maps.rsts`).
 
 ## Fase 5 — LSP, formatter, extensão VS Code, docs, exemplos
 
@@ -159,7 +159,10 @@ utilitário a um `Type::Object(fields)` concreto.
 - [x] Gramática do VS Code: `Record` já é realçado como utilitário (Fase 2); o Map
       não introduz novas palavras (operações são acessos normais de método).
 - [x] Formatter (`rsts-fmt`): impressão de `Record<K, V>` + teste de idempotência.
-- [x] Exemplo executável em `../hello-rsts/src/maps` importado por `src/main.rsts`.
+- [x] Exemplos executáveis consolidados em `../hello-rsts/src/type-utilities`
+      (generics, keyof/extends, mapped types, condicionais/infer, map dinâmico),
+      cada saída seguida de `console.log("assert:", <esperado>)`, importados por
+      `src/main.rsts`.
 - [x] Seção no `README.md` (tabela consolidada dos utilitários + subseção do Map
       dinâmico).
 

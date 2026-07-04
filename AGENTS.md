@@ -65,6 +65,15 @@
   Organize o exemplo em uma pasta temática dentro de `src`, mantenha todo o seu
   conteúdo em inglês e exponha uma função que possa ser importada pelo
   `src/main.rsts`. Exemplos não substituem testes automatizados.
+- Todo exemplo em `../hello-rsts` deve ser autoverificável: imediatamente após
+  cada `console.log` que imprime um valor processado pela funcionalidade, emita
+  `console.log("assert:", <valor esperado>);` com o valor esperado escrito como
+  literal. Assim a saída fica em pares (valor calculado seguido do valor
+  esperado) e dá para conferir a olho se o programa produziu o resultado certo.
+  Use o segundo argumento do `console.log` (não interpolação em template) para o
+  valor esperado, pois ele preserva a renderização nativa de cada tipo (por
+  exemplo `boolean` como `true`/`false`). Isto é um recurso de demonstração e não
+  substitui os testes automatizados.
 - Para cada nova funcionalidade, atualize o `README.md` principal quando ela
   alterar a superfície da linguagem, CLI, runtime, biblioteca padrão ou fluxo de
   uso. Verifique também se a extensão do VS Code precisa de atualização em
