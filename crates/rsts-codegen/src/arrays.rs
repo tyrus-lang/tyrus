@@ -77,10 +77,57 @@ impl<'ctx> Codegen<'ctx> {
         let element_type = self.llvm_type(element);
         let usize_type = self.usize_type();
         let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let length = usize_type.const_int(values.len() as u64, false);
         let element_size = element_type
             .size_of()
             .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
+
+        // Each element is either a plain value or a spread of another array,
+        // whose length is only known at run time. Evaluate every element once,
+        // left to right, to preserve evaluation order before allocating.
+        enum Segment<'v> {
+            Value(BasicValueEnum<'v>),
+            Spread {
+                data: PointerValue<'v>,
+                length: IntValue<'v>,
+            },
+        }
+        let mut segments = Vec::with_capacity(values.len());
+        let mut fixed_count: u64 = 0;
+        for value in values {
+            if let Expr::Spread(inner) = value {
+                let source = self.emit_expr(inner)?.into_struct_value();
+                let data = self
+                    .builder
+                    .build_extract_value(source, 0, "spread_data")
+                    .unwrap()
+                    .into_pointer_value();
+                let length = self
+                    .builder
+                    .build_extract_value(source, 1, "spread_length")
+                    .unwrap()
+                    .into_int_value();
+                segments.push(Segment::Spread { data, length });
+            } else {
+                segments.push(Segment::Value(self.emit_expr_as(value, element)?));
+                fixed_count += 1;
+            }
+        }
+
+        // Total length = fixed elements + the length of every spread source.
+        let mut length = usize_type.const_int(fixed_count, false);
+        for segment in &segments {
+            if let Segment::Spread {
+                length: spread_length,
+                ..
+            } = segment
+            {
+                length = self
+                    .builder
+                    .build_int_add(length, *spread_length, "array_length")
+                    .unwrap();
+            }
+        }
+
         let allocation_size = self
             .builder
             .build_int_mul(element_size, length, "array_allocation_size")
@@ -95,20 +142,43 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_pointer_value();
-        for (index, value) in values.iter().enumerate() {
+
+        // Fill the buffer, advancing a running element offset: a plain value
+        // writes one slot; a spread `memcpy`s its whole source.
+        let mut offset = usize_type.const_zero();
+        for segment in segments {
             let slot = unsafe {
                 self.builder
-                    .build_gep(
-                        element_type,
-                        data,
-                        &[usize_type.const_int(index as u64, false)],
-                        "array_element",
-                    )
+                    .build_gep(element_type, data, &[offset], "array_element")
                     .unwrap()
             };
-            let value = self.emit_expr_as(value, element)?;
-            self.builder.build_store(slot, value).unwrap();
+            match segment {
+                Segment::Value(value) => {
+                    self.builder.build_store(slot, value).unwrap();
+                    offset = self
+                        .builder
+                        .build_int_add(offset, usize_type.const_int(1, false), "array_offset")
+                        .unwrap();
+                }
+                Segment::Spread {
+                    data: source,
+                    length: spread_length,
+                } => {
+                    let copy_size = self
+                        .builder
+                        .build_int_mul(element_size, spread_length, "spread_copy_size")
+                        .unwrap();
+                    self.builder
+                        .build_memcpy(slot, 1, source, 1, copy_size)
+                        .map_err(|error| error.to_string())?;
+                    offset = self
+                        .builder
+                        .build_int_add(offset, spread_length, "array_offset")
+                        .unwrap();
+                }
+            }
         }
+
         let array_type = self.llvm_type(&Type::Array(Box::new(element.clone())));
         let mut array = array_type.into_struct_type().get_undef();
         array = self

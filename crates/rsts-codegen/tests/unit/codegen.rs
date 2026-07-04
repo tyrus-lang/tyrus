@@ -226,6 +226,37 @@ fn emits_tuple_print_and_index_assignment() {
 }
 
 #[test]
+fn expands_array_spread_with_runtime_length_and_memcpy() {
+    // `[...a, 4, 5]` must expand `a` element-by-element, not store the whole
+    // array struct into one slot. The buffer is copied with `llvm.memcpy` and
+    // the length is computed at run time (fixed elements + spread lengths).
+    let source = r#"
+        const main = (): void => {
+            const a: i32[] = [1, 2, 3];
+            const b: i32[] = [...a, 4, 5];
+            console.log(b.length);
+            console.log(b[0]);
+            console.log(b[3]);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-array-spread-{}", std::process::id()));
+    compile(&program, "array_spread", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("llvm.memcpy"), "spread should emit a memcpy");
+    assert!(
+        ir.contains("array_length"),
+        "spread length is computed at run time"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_runtime_calls_for_dynamic_map() {
     let source = r#"
         const main = (): void => {
