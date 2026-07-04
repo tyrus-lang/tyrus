@@ -2005,7 +2005,32 @@ console.log(words.join(" "));
 
 Both `T[]` and `Array<T>` are accepted. Elements are checked against the declared type, empty literals require contextual typing, and every indexed read or write performs a runtime bounds check. Element writes require a `let` array.
 
-The native backend implements the static `Array.isArray(value)` builtin and the instance methods `push`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `map`, `filter`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sort`, `toSorted`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because rsts values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
+The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `push`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sort`, `toSorted`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because rsts values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
+
+`at`, `keys`, `values`, and `entries` complete the read/iteration surface: `at` supports negative indices and returns `T?`; `keys()` yields the `usize` indices; `values()` copies the elements; and `entries()` yields `[usize, T]` index/value pairs (all as arrays, iterable with `for...of`).
+
+```typescript
+const a: i32[] = [10, 20, 30];
+const last: i32? = a.at(-1);       // 30
+const indices: usize[] = a.keys(); // [0, 1, 2]
+for (const entry of a.entries()) {
+    console.log(entry[0]);         // index
+    console.log(entry[1]);         // value
+}
+const built: i32[] = Array.of(1, 2, 3); // [1, 2, 3]
+const copy: i32[] = Array.from(a);      // shallow copy
+```
+
+**Array compatibility matrix** (relative to JavaScript):
+
+| Category | Supported | Divergent / not planned |
+|----------|-----------|-------------------------|
+| Access | `at`, indexing (bounds-checked), `length`, `capacity` | — |
+| Mutation | `push`, `unshift`, `reverse`, `fill`, `copyWithin`, `sort` (require `let`) | `pop`/`shift`/`splice` (planned) |
+| Copying | `slice`, `concat`, `toReversed`, `toSorted`, `with`, `Array.of`, `Array.from` | — |
+| Search | `includes`, `indexOf`, `lastIndexOf`, `find`, `findLast`, `findIndex`, `findLastIndex` | — |
+| Iteration | `keys`, `values`, `entries`, `forEach`, `map`, `filter`, `some`, `every`, `reduce`, `reduceRight`, `flat`, `flatMap` | `flat` depth is a literal (static result type) |
+| Joining | `join` (string arrays) | — |
 
 Functional methods contextually infer callback parameter and return types. A callback may consume any prefix of the `(value, index, array)` parameter list:
 
@@ -2025,6 +2050,43 @@ Callbacks execute synchronously through a typed native closure ABI. Callback ind
 `length` follows the TypeScript API. `capacity` is a read-only rsts extension that exposes the reserved native storage used by the Rust-backed array. The internal data pointer is deliberately not accessible from safe rsts code.
 
 Array capacity cannot currently be assigned or reserved explicitly. A literal starts with capacity equal to its element count, so `[10, 20, 30]` has length and capacity `3`; an empty literal starts with capacity `0`. Mutating operations grow capacity automatically when length would exceed it. The growth factor is an implementation detail and programs must not depend on its exact value.
+
+### Conversions and parsing
+
+Primitives convert to strings explicitly, and strings parse to numbers. `x.toString()` and `String(x)` render any numeric type, `boolean`, or `string`; parsing returns `T?` (`null` when the text does not parse), keeping rsts null-safe instead of producing `NaN`.
+
+| Function | What it does | Result |
+|----------|--------------|--------|
+| `x.toString()` / `String(x)` | Render a primitive to a string. | `string` |
+| `parseInt(s)` | Leading base-10 integer of `s`. | `i64?` |
+| `parseFloat(s)` | Leading floating-point number of `s`. | `f64?` |
+| `Number(s)` | The whole trimmed string as a float. | `f64?` |
+
+```typescript
+const label: string = (42).toString();     // "42"
+const flag: string = String(true);         // "true"
+const port: i64? = parseInt("8080/tcp");    // 8080 (leading integer)
+const ratio: f64? = parseFloat("3.5e2!");   // 350.0
+const strict: f64? = Number("2.5abc");      // null — whole string must parse
+console.log(port ?? -1);
+```
+
+### Process exit and uncaught errors
+
+`process.exit(code)` ends the program immediately with an explicit exit code (an `i32`); its type is `never`, so statements after it are unreachable. A program that returns normally exits with `0`. An uncaught `throw` prints `uncaught exception: …` to stderr and exits with a non-zero code, so failures never pass silently.
+
+```typescript
+const main = (): void => {
+    const config: string? = readConfig();
+
+    if (!config) {
+        console.error("missing config");
+        process.exit(1);
+    }
+
+    console.log("starting");
+};
+```
 
 ### Tuples
 

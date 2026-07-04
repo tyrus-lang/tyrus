@@ -2862,6 +2862,12 @@ impl TypeChecker {
     }
 
     fn check_call(&mut self, callee: &str, type_args: &[Type], args: &[Expr]) -> ValueType {
+        // Built-in conversion functions, unless shadowed by a user declaration.
+        if type_args.is_empty() && !self.has_symbol(callee) {
+            if let Some(result) = self.check_conversion_builtin(callee, args) {
+                return result;
+            }
+        }
         let callee_ty = self.read_symbol(callee);
         if let ValueType::Known(Type::GenericFunction {
             type_params,
@@ -3147,6 +3153,40 @@ impl TypeChecker {
         {
             return self.check_array_static_method(method, args);
         }
+        // `process.exit(code)` terminates the process with an explicit code.
+        if matches!(object, Expr::Ident(name) if name == "process") && !self.has_symbol("process") {
+            let ordinal = self.expressions.len() as u32;
+            self.expressions.push(InferredExpression {
+                ordinal,
+                ty: "process".to_string(),
+            });
+            if method != "exit" {
+                self.error(
+                    "env-invalid-process-use",
+                    format!("`process` has no method `{method}`; only `process.exit` is available"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`process.exit` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for arg in args {
+                let actual = self.check_expr(arg);
+                self.require_assignable(&Type::I32, &actual, "exit", "E0308");
+            }
+            return ValueType::Known(Type::Never);
+        }
         if matches!(object, Expr::Ident(name) if name == "console") {
             // The analyzer records an expression node for the receiver of every
             // method call (here `console`). It is not type-checked, so emit a
@@ -3198,6 +3238,23 @@ impl TypeChecker {
         } else {
             (object_ty, false)
         };
+        // `x.toString()` on any primitive scalar produces a string.
+        if method == "toString" && is_stringifiable_scalar(&object_ty) {
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`toString` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+            }
+            return optional_value_type(ValueType::Known(Type::Str), optional_receiver);
+        }
         if let ValueType::Known(Type::Map(key, value)) = &object_ty {
             let (key, value) = (key.as_ref().clone(), value.as_ref().clone());
             let result = self.check_map_method(object, &key, &value, method, args);
@@ -3220,6 +3277,15 @@ impl TypeChecker {
             let (minimum, maximum, return_type, mutates) = match method {
                 "push" | "unshift" => (0, usize::MAX, Type::Usize, true),
                 "reverse" => (0, 0, Type::Array(Box::new(element.clone())), true),
+                "at" => (1, 1, Type::Optional(Box::new(element.clone())), false),
+                "keys" => (0, 0, Type::Array(Box::new(Type::Usize)), false),
+                "values" => (0, 0, Type::Array(Box::new(element.clone())), false),
+                "entries" => (
+                    0,
+                    0,
+                    Type::Array(Box::new(Type::Tuple(vec![Type::Usize, element.clone()]))),
+                    false,
+                ),
                 "includes" => (1, 1, Type::Bool, false),
                 "indexOf" | "lastIndexOf" => (1, 1, Type::I64, false),
                 "slice" => (0, 2, Type::Array(Box::new(element.clone())), false),
@@ -3286,6 +3352,7 @@ impl TypeChecker {
                     "includes" | "indexOf" | "lastIndexOf" | "fill" => {
                         (index == 0).then(|| element.clone())
                     }
+                    "at" => Some(Type::I64),
                     "concat" => None,
                     "with" => (index == 1).then(|| element.clone()),
                     "join" => Some(Type::Str),
@@ -3704,7 +3771,107 @@ impl TypeChecker {
         }
     }
 
+    /// Built-in conversion helpers: `String(x)` renders any primitive to a
+    /// string; `Number`/`parseFloat` parse to `f64?` and `parseInt` to `i64?`
+    /// (`null` when the text does not parse).
+    fn check_conversion_builtin(&mut self, callee: &str, args: &[Expr]) -> Option<ValueType> {
+        let (arity, arg_ty, ret): (usize, Option<Type>, Type) = match callee {
+            "String" => (1, None, Type::Str),
+            "Number" | "parseFloat" => (1, Some(Type::Str), Type::Optional(Box::new(Type::F64))),
+            "parseInt" => (1, Some(Type::Str), Type::Optional(Box::new(Type::I64))),
+            _ => return None,
+        };
+        if args.len() != arity {
+            self.error(
+                "E0061",
+                format!(
+                    "`{callee}` expects {arity} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(callee),
+            );
+        }
+        for arg in args {
+            let actual = self.check_expr(arg);
+            match &arg_ty {
+                Some(expected) => {
+                    self.require_assignable(expected, &actual, callee, "E0308");
+                }
+                // `String(x)` accepts any primitive scalar.
+                None => {
+                    let ok = matches!(
+                        transparent_value_type(&actual),
+                        Some(Type::Str | Type::Bool)
+                    ) || matches!(&actual, ValueType::Known(ty) if is_integer_type(transparent_type(ty)) || is_float_type(transparent_type(ty)))
+                        || matches!(
+                            actual,
+                            ValueType::IntegerLiteral
+                                | ValueType::NegativeIntegerLiteral
+                                | ValueType::UnsignedIntegerLiteral
+                                | ValueType::FloatLiteral
+                        );
+                    if !ok && !matches!(actual, ValueType::Error | ValueType::Unknown) {
+                        self.error(
+                            "E0277",
+                            format!(
+                                "`String` accepts a primitive value, found `{}`",
+                                actual.display()
+                            ),
+                            expression_subject(arg),
+                        );
+                    }
+                }
+            }
+        }
+        Some(ValueType::Known(ret))
+    }
+
     fn check_array_static_method(&mut self, method: &str, args: &[Expr]) -> ValueType {
+        // `Array.of(a, b, ...)` builds an array from its arguments; `Array.from`
+        // copies an existing array.
+        if method == "of" {
+            let actuals = args
+                .iter()
+                .map(|arg| self.check_expr(arg))
+                .collect::<Vec<_>>();
+            let Some(element) = infer_array_element_type(&actuals) else {
+                self.error(
+                    "E0282",
+                    "cannot infer element type of `Array.of`; provide at least one argument"
+                        .to_string(),
+                    Some(method),
+                );
+                return ValueType::Error;
+            };
+            return ValueType::Known(Type::Array(Box::new(element)));
+        }
+        if method == "from" {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`Array.from` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            let source = args.first().map(|arg| self.check_expr(arg));
+            return match source.as_ref().map(transparent_value_type) {
+                Some(Some(Type::Array(element))) => {
+                    ValueType::Known(Type::Array(Box::new(element.as_ref().clone())))
+                }
+                Some(Some(_)) | None => {
+                    self.error(
+                        "E0277",
+                        "`Array.from` requires an array argument".to_string(),
+                        args.first().and_then(expression_subject),
+                    );
+                    ValueType::Error
+                }
+                _ => ValueType::Error,
+            };
+        }
         if method != "isArray" {
             self.error(
                 "E0599",
@@ -5695,6 +5862,26 @@ fn is_float_type(ty: &Type) -> bool {
 fn is_collection_key_type(ty: &Type) -> bool {
     let ty = transparent_type(ty);
     matches!(ty, Type::Str | Type::Bool) || is_integer_type(ty) || is_float_type(ty)
+}
+
+/// Whether a value can be rendered to a string with `.toString()`: any numeric
+/// scalar, `boolean` or `string`.
+fn is_stringifiable_scalar(value: &ValueType) -> bool {
+    if matches!(
+        value,
+        ValueType::IntegerLiteral
+            | ValueType::NegativeIntegerLiteral
+            | ValueType::UnsignedIntegerLiteral
+            | ValueType::FloatLiteral
+    ) {
+        return true;
+    }
+    match transparent_value_type(value) {
+        Some(ty) => {
+            matches!(ty, Type::Str | Type::Bool) || is_integer_type(ty) || is_float_type(ty)
+        }
+        None => false,
+    }
 }
 
 fn numeric_constant_type(type_name: &str, field: &str) -> Option<Type> {

@@ -396,7 +396,31 @@ impl<'ctx> Codegen<'ctx> {
                 ("console", "log") | ("console", "error") | ("console", "warn") => {
                     return self.emit_console_log(args, obj_name, method);
                 }
+                ("process", "exit") if self.load_var("process").is_none() => {
+                    let code = self.emit_expr_as(&args[0], &Type::I32)?.into_int_value();
+                    let exit =
+                        self.declare_libc_fn("exit", &[self.context.i32_type().into()], None);
+                    self.builder.build_call(exit, &[code.into()], "").unwrap();
+                    self.builder.build_unreachable().unwrap();
+                    // `process.exit` is `never`; produce a placeholder value so the
+                    // surrounding expression path stays well-typed (it is dead).
+                    return Ok(self.context.i32_type().const_zero().into());
+                }
                 _ => {}
+            }
+        }
+
+        // `x.toString()` renders a primitive scalar to a string.
+        if method == "toString" && args.is_empty() {
+            if let Some(ty) = self.expr_type_hint(object) {
+                let scalar = transparent_codegen_type(&ty);
+                if matches!(scalar, Type::Str | Type::Bool)
+                    || is_integer_type(scalar)
+                    || is_float_type(scalar)
+                {
+                    let value = self.emit_expr(object)?;
+                    return Ok(self.emit_template_value_string(value, Some(&ty))?.into());
+                }
             }
         }
 

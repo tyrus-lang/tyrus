@@ -323,3 +323,37 @@ de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativo
 
 ---
 
+## Entrega da v0.1.0
+
+Recorte de completude básica para fechar a v0.1.0, seguindo o foco em backend e
+ferramentas de linha de comando. Os fundamentos já implementados estão marcados
+nas seções acima; abaixo ficam apenas os tópicos que faltam ou que estão
+parcialmente prontos, com o que já existe marcado.
+
+### Tier 1 — essencial (bloqueia programas do dia a dia)
+
+- [x] Interpolação de todos os primitivos em template literals (`` `${valor}` ``)
+- [x] Conversão explícita primitivo → string (`String(x)`, `x.toString()`)
+- [x] Parsing string → número (`Number(s)`, `parseInt`, `parseFloat`), retornando `T?`
+- [x] Métodos essenciais de arrays (`at`, `keys`, `values`, `entries`, `Array.from`, `Array.of`) com matriz de compatibilidade documentada no `README.md`
+- [x] Exit codes explícitos do processo compilado (`process.exit(código)`; `0` no sucesso, `1` em erro não tratado)
+- [x] Captura de erros globais (throw não tratado imprime em stderr e encerra com código diferente de zero)
+
+### Tier 2 — recomendado (coerência e DX de um 0.1.0 sério)
+
+- [ ] Diagnósticos no padrão `rustc` completos: code frame `^^^^`, related information e `help:`/`note:` concretos nos erros comuns (a infraestrutura de `help` já existe)
+- [ ] Comando `rsts check` para verificação rápida de tipos e empréstimos sem codegen
+- [ ] História mínima de testes: `@test`, `rsts test` e asserções nativas (`assert`, `assertEqual`, `assertThrows`)
+
+### Tier 3 — pode ficar para depois da v0.1.0
+
+- [ ] Enums algébricos com payload (tagged unions já cobrem o caso de uso)
+- [ ] `Generator` e `AsyncGenerator`
+- [ ] Generics como valores, múltiplas constraints e traits/bounds completos
+- [ ] Visibilidade `public`/`private`
+- [ ] Destruição determinística (`Drop`) e slices emprestados
+- [ ] `async`/`await`, concorrência, drivers de banco, `Temporal`
+- [ ] FFI C, WebAssembly e sistema de pacotes
+
+---
+

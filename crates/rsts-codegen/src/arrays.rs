@@ -546,7 +546,44 @@ impl<'ctx> Codegen<'ctx> {
                     .build_load(llvm_array_type, array_slot, "array_result")
                     .map_err(|error| error.to_string())
             }
-            "slice" | "concat" | "toReversed" | "with" => {
+            "at" => {
+                let index = self.emit_expr_as(&args[0], &Type::I64)?.into_int_value();
+                let function = self.declare_libc_fn(
+                    "rsts_array_at",
+                    &[pointer.into(), i64_type.into(), i64_type.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(
+                        function,
+                        &[array_slot.into(), index.into(), element_size.into()],
+                        "array_at",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| "internal: array.at returned void".to_string())
+            }
+            "keys" => {
+                let keys_array_type = self.llvm_type(&Type::Array(Box::new(Type::Usize)));
+                let output = self
+                    .builder
+                    .build_alloca(keys_array_type, "array_keys_out")
+                    .unwrap();
+                let function = self.declare_libc_fn(
+                    "rsts_array_keys",
+                    &[pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(function, &[array_slot.into(), output.into()], "array_keys")
+                    .unwrap();
+                self.builder
+                    .build_load(keys_array_type, output, "array_keys_value")
+                    .map_err(|error| error.to_string())
+            }
+            "entries" => self.emit_array_entries(array_slot, llvm_array_type, element),
+            "slice" | "concat" | "toReversed" | "with" | "values" => {
                 let output = self
                     .builder
                     .build_alloca(llvm_array_type, "array_output")
@@ -692,6 +729,133 @@ impl<'ctx> Codegen<'ctx> {
             }
             _ => Err(format!("error: unsupported array method `{method}`")),
         }
+    }
+
+    /// Builds `[usize, T][]` by pairing each index with its element.
+    fn emit_array_entries(
+        &mut self,
+        array_slot: PointerValue<'ctx>,
+        array_type: BasicTypeEnum<'ctx>,
+        element: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let usize_type = self.usize_type();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let array = self
+            .builder
+            .build_load(array_type, array_slot, "entries_src")
+            .unwrap()
+            .into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(array, 0, "entries_data")
+            .unwrap()
+            .into_pointer_value();
+        let length = self
+            .builder
+            .build_extract_value(array, 1, "entries_len")
+            .unwrap()
+            .into_int_value();
+        let element_llvm = self.llvm_type(element);
+        let tuple_ty = Type::Tuple(vec![Type::Usize, element.clone()]);
+        let tuple_llvm = self.llvm_type(&tuple_ty);
+        let entry_size = tuple_llvm
+            .size_of()
+            .ok_or_else(|| "error: array entry type has no native size".to_string())?;
+        let bytes = self
+            .builder
+            .build_int_mul(entry_size, length, "entries_bytes")
+            .unwrap();
+        let malloc = self.declare_libc_fn("malloc", &[usize_type.into()], Some(pointer.into()));
+        let out_data = self
+            .builder
+            .build_call(malloc, &[bytes.into()], "entries_out")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "internal: entries loop outside a function".to_string())?;
+        let index_slot = self.builder.build_alloca(usize_type, "entries_i").unwrap();
+        self.builder
+            .build_store(index_slot, usize_type.const_zero())
+            .unwrap();
+        let cond = self.context.append_basic_block(function, "aentries.cond");
+        let body = self.context.append_basic_block(function, "aentries.body");
+        let end = self.context.append_basic_block(function, "aentries.end");
+        self.builder.build_unconditional_branch(cond).unwrap();
+
+        self.builder.position_at_end(cond);
+        let index = self
+            .builder
+            .build_load(usize_type, index_slot, "entries_idx")
+            .unwrap()
+            .into_int_value();
+        let more = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, index, length, "entries_more")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(more, body, end)
+            .unwrap();
+
+        self.builder.position_at_end(body);
+        let element_slot = unsafe {
+            self.builder
+                .build_gep(element_llvm, data, &[index], "entries_elem_ptr")
+                .unwrap()
+        };
+        let element_value = self
+            .builder
+            .build_load(element_llvm, element_slot, "entries_elem")
+            .unwrap();
+        let mut tuple = tuple_llvm.into_struct_type().get_undef();
+        tuple = self
+            .builder
+            .build_insert_value(tuple, index, 0, "entries_tuple_i")
+            .unwrap()
+            .into_struct_value();
+        tuple = self
+            .builder
+            .build_insert_value(tuple, element_value, 1, "entries_tuple_v")
+            .unwrap()
+            .into_struct_value();
+        let dest = unsafe {
+            self.builder
+                .build_gep(tuple_llvm, out_data, &[index], "entries_dest")
+                .unwrap()
+        };
+        self.builder.build_store(dest, tuple).unwrap();
+        let next = self
+            .builder
+            .build_int_add(index, usize_type.const_int(1, false), "entries_next")
+            .unwrap();
+        self.builder.build_store(index_slot, next).unwrap();
+        self.builder.build_unconditional_branch(cond).unwrap();
+
+        self.builder.position_at_end(end);
+        let out_type = self.llvm_type(&Type::Array(Box::new(tuple_ty)));
+        let mut result = out_type.into_struct_type().get_undef();
+        result = self
+            .builder
+            .build_insert_value(result, out_data, 0, "aentries_data")
+            .unwrap()
+            .into_struct_value();
+        result = self
+            .builder
+            .build_insert_value(result, length, 1, "aentries_len")
+            .unwrap()
+            .into_struct_value();
+        result = self
+            .builder
+            .build_insert_value(result, length, 2, "aentries_cap")
+            .unwrap()
+            .into_struct_value();
+        Ok(result.into())
     }
 
     pub(super) fn array_length_from_slot(

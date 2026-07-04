@@ -1635,7 +1635,9 @@ impl Parser {
                     self.advance();
                     let method = match self.advance() {
                         Some(Token::Ident(s)) => s.clone(),
-                        Some(Token::Match) => "match".to_string(),
+                        Some(token) if keyword_as_name(token).is_some() => {
+                            keyword_as_name(token).unwrap().to_string()
+                        }
                         other => return Err(format!("Expected method name, found {other:?}")),
                     };
                     if matches!(self.peek(), Some(Token::LParen)) {
@@ -1658,7 +1660,9 @@ impl Parser {
                     self.advance();
                     let method = match self.advance() {
                         Some(Token::Ident(s)) => s.clone(),
-                        Some(Token::Match) => "match".to_string(),
+                        Some(token) if keyword_as_name(token).is_some() => {
+                            keyword_as_name(token).unwrap().to_string()
+                        }
                         other => {
                             return Err(format!("Expected method name after ?., found {other:?}"))
                         }
@@ -2110,7 +2114,9 @@ impl Parser {
                     self.advance();
                     let method = match self.advance() {
                         Some(Token::Ident(s)) => s.clone(),
-                        Some(Token::Match) => "match".to_string(),
+                        Some(token) if keyword_as_name(token).is_some() => {
+                            keyword_as_name(token).unwrap().to_string()
+                        }
                         other => return Err(format!("Expected method name, found {other:?}")),
                     };
                     self.expect(&Token::LParen)?;
@@ -2125,7 +2131,9 @@ impl Parser {
                     self.advance();
                     let method = match self.advance() {
                         Some(Token::Ident(s)) => s.clone(),
-                        Some(Token::Match) => "match".to_string(),
+                        Some(token) if keyword_as_name(token).is_some() => {
+                            keyword_as_name(token).unwrap().to_string()
+                        }
                         other => {
                             return Err(format!("Expected method name after ?., found {other:?}"))
                         }

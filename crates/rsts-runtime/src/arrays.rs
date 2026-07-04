@@ -352,6 +352,61 @@ pub unsafe extern "C" fn rsts_array_with(
     0
 }
 
+/// `array.at(index)` — a freshly allocated copy of the element at `index`
+/// (negative indices count from the end), or null when out of bounds. The
+/// nullable pointer matches the compiler's `T?` representation.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_array_at(
+    array: *const RstsArray,
+    index: i64,
+    element_size: usize,
+) -> *mut u8 {
+    let Some(array) = array.as_ref() else {
+        return std::ptr::null_mut();
+    };
+    let length = array.length as i64;
+    let resolved = if index < 0 { length + index } else { index };
+    if resolved < 0 || resolved >= length || validate_array(array, element_size).is_err() {
+        return std::ptr::null_mut();
+    }
+    let storage = realloc(std::ptr::null_mut(), element_size.max(1)).cast::<u8>();
+    if storage.is_null() {
+        return std::ptr::null_mut();
+    }
+    std::ptr::copy_nonoverlapping(
+        array.data.add(resolved as usize * element_size),
+        storage,
+        element_size,
+    );
+    storage
+}
+
+/// `array.keys()` — a new `usize[]` holding `0..length`.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_array_keys(array: *const RstsArray, output: *mut RstsArray) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    let length = array.as_ref().map_or(0, |array| array.length);
+    let element_size = std::mem::size_of::<usize>();
+    let data = if length == 0 {
+        std::ptr::null_mut()
+    } else {
+        realloc(std::ptr::null_mut(), length * element_size).cast::<u8>()
+    };
+    if length > 0 && !data.is_null() {
+        let slots = data.cast::<usize>();
+        for index in 0..length {
+            *slots.add(index) = index;
+        }
+    }
+    *output = RstsArray {
+        data,
+        length,
+        capacity: length,
+    };
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn rsts_array_join(
     array: *const RstsArray,

@@ -69,6 +69,99 @@ pub extern "C" fn rsts_format_u128(value: u128) -> *mut c_char {
     alloc_string(&value.to_string())
 }
 
+extern "C" {
+    fn malloc(size: usize) -> *mut c_void;
+}
+
+/// Boxes a value into a fresh heap slot, matching the compiler's nullable-pointer
+/// `T?` representation. Returns null on allocation failure.
+unsafe fn box_value<T: Copy>(value: T) -> *mut T {
+    let storage = malloc(std::mem::size_of::<T>().max(1)).cast::<T>();
+    if !storage.is_null() {
+        *storage = value;
+    }
+    storage
+}
+
+/// The leading numeric prefix of `text` (optional sign, decimal digits, optional
+/// fractional and exponent parts). Used by `parseInt`/`parseFloat`.
+fn leading_number(text: &str, allow_fraction: bool) -> Option<&str> {
+    let text = text.trim_start();
+    let bytes = text.as_bytes();
+    let mut end = 0;
+    if end < bytes.len() && (bytes[end] == b'+' || bytes[end] == b'-') {
+        end += 1;
+    }
+    let digits_start = end;
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    if allow_fraction && end < bytes.len() && bytes[end] == b'.' {
+        end += 1;
+        while end < bytes.len() && bytes[end].is_ascii_digit() {
+            end += 1;
+        }
+    }
+    if allow_fraction
+        && end < bytes.len()
+        && (bytes[end] == b'e' || bytes[end] == b'E')
+        && end > digits_start
+    {
+        let mut exp = end + 1;
+        if exp < bytes.len() && (bytes[exp] == b'+' || bytes[exp] == b'-') {
+            exp += 1;
+        }
+        if exp < bytes.len() && bytes[exp].is_ascii_digit() {
+            end = exp;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+        }
+    }
+    // Require at least one digit.
+    if text[digits_start..end].bytes().any(|b| b.is_ascii_digit()) {
+        Some(&text[..end])
+    } else {
+        None
+    }
+}
+
+/// `parseInt(text)` — the leading base-10 integer, or null when absent.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_parse_i64(text: *const c_char) -> *mut i64 {
+    let Ok(text) = self::text(text) else {
+        return std::ptr::null_mut();
+    };
+    match leading_number(&text, false).and_then(|prefix| prefix.parse::<i64>().ok()) {
+        Some(value) => box_value(value),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// `parseFloat(text)` — the leading floating-point number, or null when absent.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_parse_f64_leading(text: *const c_char) -> *mut f64 {
+    let Ok(text) = self::text(text) else {
+        return std::ptr::null_mut();
+    };
+    match leading_number(&text, true).and_then(|prefix| prefix.parse::<f64>().ok()) {
+        Some(value) => box_value(value),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// `Number(text)` — the whole trimmed string as a float, or null when invalid.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_parse_f64_whole(text: *const c_char) -> *mut f64 {
+    let Ok(text) = self::text(text) else {
+        return std::ptr::null_mut();
+    };
+    match text.trim().parse::<f64>() {
+        Ok(value) => box_value(value),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn rsts_string_char_at(s: *const c_char, index: i64) -> *mut c_char {
     let Ok(text) = text(s) else {

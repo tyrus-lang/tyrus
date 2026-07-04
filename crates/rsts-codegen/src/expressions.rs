@@ -332,6 +332,33 @@ impl<'ctx> Codegen<'ctx> {
         {
             return None;
         }
+        // `Array.of(a, b, ...)` is an array literal; `Array.from(arr)` copies.
+        if method == "of" {
+            let element = match self.infer_array_literal_type(args) {
+                Some(element) => element,
+                None => return Some(Err("error: cannot infer Array.of element type".to_string())),
+            };
+            return Some(self.emit_array_literal(args, &element));
+        }
+        if method == "from" {
+            let Some(source) = args.first() else {
+                return Some(Err("error: Array.from expects 1 argument".to_string()));
+            };
+            let Some(array_ty) = self.expr_type_hint(source) else {
+                return Some(Err("error: cannot infer Array.from source type".to_string()));
+            };
+            let Type::Array(element) = transparent_codegen_type(&array_ty) else {
+                return Some(Err(
+                    "error: Array.from requires an array argument".to_string()
+                ));
+            };
+            let element = element.as_ref().clone();
+            // Copy via a full slice.
+            return Some(
+                self.emit_array_method(source, "values", &[])
+                    .or_else(|_| Err(format!("error: cannot copy array of `{element}`"))),
+            );
+        }
         if method != "isArray" {
             return Some(Err(format!("error: unknown Array method `{method}`")));
         }
@@ -786,6 +813,14 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 if let Some(result) = self.emit_cli_prompt(callee, args) {
                     return result;
+                }
+                let is_user_defined = self.fn_signatures.contains_key(callee)
+                    || self.generic_fns.contains_key(callee)
+                    || self.load_var(callee).is_some();
+                if !is_user_defined && type_args.is_empty() {
+                    if let Some(result) = self.emit_conversion_builtin(callee, args)? {
+                        return Ok(result);
+                    }
                 }
                 let generic_call = if self.generic_fns.contains_key(callee) {
                     Some(self.specialize_generic_function(callee, type_args, args)?)
@@ -1453,7 +1488,7 @@ impl<'ctx> Codegen<'ctx> {
     /// matching `console.log` formatting: `boolean` as `true`/`false`, floats via
     /// `rsts_format_f64`, and integers widened to 128 bits (sign- or
     /// zero-extended per the type) and formatted by the runtime.
-    fn emit_template_value_string(
+    pub(super) fn emit_template_value_string(
         &mut self,
         value: BasicValueEnum<'ctx>,
         hint: Option<&Type>,
@@ -1518,6 +1553,48 @@ impl<'ctx> Codegen<'ctx> {
                 .into_pointer_value());
         }
         Err("error: unsupported value in template interpolation".to_string())
+    }
+
+    /// Emits `String(x)`, `Number(s)`, `parseInt(s)` and `parseFloat(s)`.
+    /// Returns `Ok(None)` for any other callee so normal call handling proceeds.
+    fn emit_conversion_builtin(
+        &mut self,
+        callee: &str,
+        args: &[Expr],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        let ptr = self.context.ptr_type(inkwell::AddressSpace::default());
+        match callee {
+            "String" => {
+                let value = self.emit_expr(&args[0])?;
+                let hint = self.expr_type_hint(&args[0]);
+                Ok(Some(
+                    self.emit_template_value_string(value, hint.as_ref())?
+                        .into(),
+                ))
+            }
+            "parseInt" | "parseFloat" | "Number" => {
+                let text = self
+                    .emit_expr_as(&args[0], &Type::Str)?
+                    .into_pointer_value();
+                let function = match callee {
+                    "parseInt" => "rsts_parse_i64",
+                    "parseFloat" => "rsts_parse_f64_leading",
+                    _ => "rsts_parse_f64_whole",
+                };
+                let parse_fn = self.declare_libc_fn(function, &[ptr.into()], Some(ptr.into()));
+                // The runtime returns a boxed value or null — exactly the `T?`
+                // (nullable pointer) representation.
+                let result = self
+                    .builder
+                    .build_call(parse_fn, &[text.into()], callee)
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                Ok(Some(result))
+            }
+            _ => Ok(None),
+        }
     }
 
     pub(super) fn emit_template_literal(
@@ -2662,18 +2739,36 @@ impl<'ctx> Codegen<'ctx> {
         ) {
             return Some(Type::Str);
         }
-        if matches!(
-            expr,
-            Expr::MethodCall {
-                object,
-                method,
-                args,
-            } if matches!(object.as_ref(), Expr::Ident(name) if name == "Array")
+        if let Expr::MethodCall {
+            object,
+            method,
+            args,
+        } = expr
+        {
+            if matches!(object.as_ref(), Expr::Ident(name) if name == "Array")
                 && self.load_var("Array").is_none()
-                && method == "isArray"
-                && args.len() == 1
-        ) {
-            return Some(Type::Bool);
+            {
+                match method.as_str() {
+                    "isArray" => return Some(Type::Bool),
+                    "of" => {
+                        return self
+                            .infer_array_literal_type(args)
+                            .map(|element| Type::Array(Box::new(element)))
+                    }
+                    "from" => {
+                        return args
+                            .first()
+                            .and_then(|source| self.expr_type_hint(source))
+                            .and_then(|ty| match transparent_codegen_type(&ty) {
+                                Type::Array(element) => {
+                                    Some(Type::Array(Box::new(element.as_ref().clone())))
+                                }
+                                _ => None,
+                            })
+                    }
+                    _ => {}
+                }
+            }
         }
         match expr {
             Expr::ObjectLit(_) => None,
@@ -2787,6 +2882,18 @@ impl<'ctx> Codegen<'ctx> {
                         Type::Function { ret, .. } => Some(*ret),
                         _ => None,
                     })
+                })
+                .or_else(|| {
+                    // Built-in conversions (only when not shadowed by a user fn).
+                    if self.fn_signatures.contains_key(callee) || self.load_var(callee).is_some() {
+                        return None;
+                    }
+                    match callee.as_str() {
+                        "String" => Some(Type::Str),
+                        "parseInt" => Some(Type::Optional(Box::new(Type::I64))),
+                        "parseFloat" | "Number" => Some(Type::Optional(Box::new(Type::F64))),
+                        _ => None,
+                    }
                 }),
             Expr::BinOp { left, right, .. } => self
                 .expr_type_hint(left)
@@ -2935,7 +3042,13 @@ impl<'ctx> Codegen<'ctx> {
                     "indexOf" | "lastIndexOf" => Some(Type::I64),
                     "includes" => Some(Type::Bool),
                     "reverse" | "slice" | "concat" | "fill" | "copyWithin" | "toReversed"
-                    | "with" => Some(Type::Array(element)),
+                    | "with" | "values" => Some(Type::Array(element)),
+                    "at" => Some(Type::Optional(element)),
+                    "keys" => Some(Type::Array(Box::new(Type::Usize))),
+                    "entries" => Some(Type::Array(Box::new(Type::Tuple(vec![
+                        Type::Usize,
+                        *element,
+                    ])))),
                     "join" => Some(Type::Str),
                     _ => None,
                 };

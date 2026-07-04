@@ -297,6 +297,51 @@ fn emits_runtime_calls_for_dynamic_map() {
 }
 
 #[test]
+fn emits_conversions_array_methods_and_process_exit() {
+    let source = r#"
+        const main = (): void => {
+            const n: i32 = 42;
+            console.log(n.toString());
+            console.log(String(true));
+            const i: i64? = parseInt("42");
+            const f: f64? = parseFloat("3.5");
+            const num: f64? = Number("2.5");
+            console.log(i ?? -1);
+            console.log(f ?? 0.0);
+            console.log(num ?? 0.0);
+            const a: i32[] = Array.of(1, 2, 3);
+            console.log(a.at(-1) ?? 0);
+            const ks: usize[] = a.keys();
+            console.log(ks.length);
+            const es: [usize, i32][] = a.entries();
+            console.log(es.length);
+            process.exit(0);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-tier1-{}", std::process::id()));
+    compile(&program, "tier1", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    for symbol in [
+        "rsts_format_i128",
+        "rsts_parse_i64",
+        "rsts_parse_f64_leading",
+        "rsts_parse_f64_whole",
+        "rsts_array_at",
+        "rsts_array_keys",
+        "@exit",
+    ] {
+        assert!(ir.contains(symbol), "expected `{symbol}` in IR");
+    }
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_runtime_calls_for_set_and_map_collections() {
     let source = r#"
         const main = (): void => {

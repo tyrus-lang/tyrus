@@ -1211,6 +1211,71 @@ fn accepts_dynamic_map_operations() {
 }
 
 #[test]
+fn accepts_primitive_string_conversions_and_parsing() {
+    assert_well_typed(
+        r#"
+            const run = (): void => {
+                const n: i32 = 42;
+                const a: string = n.toString();
+                const b: string = true.toString();
+                const c: string = String(3.14);
+                console.log(a);
+                console.log(b);
+                console.log(c);
+                const i: i64? = parseInt("42");
+                const f: f64? = parseFloat("3.5");
+                const num: f64? = Number("2.5");
+                console.log(i ?? -1);
+                console.log(f ?? 0.0);
+                console.log(num ?? 0.0);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_new_array_methods() {
+    assert_well_typed(
+        r#"
+            const run = (): void => {
+                const a: i32[] = [10, 20, 30];
+                const first: i32? = a.at(0);
+                const last: i32? = a.at(-1);
+                const ks: usize[] = a.keys();
+                const vs: i32[] = a.values();
+                const es: [usize, i32][] = a.entries();
+                const built: i32[] = Array.of(1, 2, 3);
+                const copied: i32[] = Array.from(a);
+                console.log(first ?? 0);
+                console.log(last ?? 0);
+                console.log(ks.length);
+                console.log(vs.length);
+                console.log(es.length);
+                console.log(built.length);
+                console.log(copied.length);
+                for (const entry of es) {
+                    console.log(entry[0]);
+                }
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_process_exit() {
+    assert_well_typed(
+        r#"
+            const run = (code: i32): void => {
+                if (code > 0) {
+                    process.exit(code);
+                }
+                console.log("ok");
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_set_and_map_collections() {
     // Type aliases are resolved by the checker; bare `Set<T>`/`Map<K, V>`
     // annotations are only lowered by the codegen normalization pass.

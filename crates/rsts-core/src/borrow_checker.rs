@@ -1107,9 +1107,12 @@ impl BorrowChecker {
                 // Built-in namespaces are resolved by codegen and are not
                 // variables in the user's lexical scope.
                 let builtin_namespace = matches!(object.as_ref(), Expr::Ident(name) if name == "console")
-                    || (method == "isArray"
+                    || (matches!(method.as_str(), "isArray" | "of" | "from")
                         && matches!(object.as_ref(), Expr::Ident(name) if name == "Array")
-                        && self.lookup("Array").is_none());
+                        && self.lookup("Array").is_none())
+                    || (method == "exit"
+                        && matches!(object.as_ref(), Expr::Ident(name) if name == "process")
+                        && self.lookup("process").is_none());
                 if !builtin_namespace {
                     self.check_expr_read(object);
                 }
