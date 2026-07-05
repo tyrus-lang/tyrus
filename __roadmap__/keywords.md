@@ -91,24 +91,22 @@ Cada `Some(Token::Ident(name)) => name.clone()` de **posição de declaração**
 - [x] `match`/`when` — capturas `name` e `mut name`. **Falta** binding dentro de padrões de objeto/array do match (`{ k: bind }`, `[a, b]`), deixado por serem raros e o parser de padrões ser delicado.
 - [x] **Não** alterado (permissivo): acesso a membro após `.`, chaves de object literal, nomes de campo/propriedade de tipo, nome de decorator `@`, alvo de `new`.
 
-**Limitação conhecida (parâmetro de arrow):** como `(params) =>` é parseado especulativamente contra "expressão entre parênteses", um parâmetro reservado (`(and) => ...`) faz o backtrack e acaba gerando um `E0002` genérico em vez de `E0003`. O código continua sendo rejeitado; a mensagem precisa fica para a Fase 4 (reserva em posição de referência), quando `and` como expressão também virar `E0003`.
-
 Fixtures/exemplos corrigidos por usarem nome reservado: `codegen.rs` (`number`->`count`), `semantic_failures.rs` (`set`->`assign`), `hello-rsts/bitwise` (`and`/`or`->`andResult`/`orResult`). Nenhum outro quebrou (a colisão de `number` com o prompt do `rsts:cli` foi resolvida tirando os nomes de tipo do TS da lista — ver "Decisões").
 
-### Fase 4 — Referência em expressão (secundária)
+### Fase 4 — Referência em expressão — **CONCLUÍDA**
 
-- [ ] No parsing de primary expression, quando o token for keyword da categoria B em posição de valor (`const x = and;`), emitir o mesmo erro de keyword em vez de deixar cair em "cannot find name". (Categoria A já falha aqui.)
-- [ ] Garantir que member/property/keys continuam permitidos.
+- [x] No `parse_primary`, quando o token é `Ident` de palavra reservada-futura em posição de valor (`const x = and;`), emitir `E0003` em vez de deixar cair em `E0425` "cannot find name". Isso também **resolve a antiga limitação do parâmetro de arrow**: `(and) => ...` e `and => ...` agora dão `E0003` (o `(and)` do backtrack vira expressão cujo primary é este identificador). Categoria A (keyword ativa) continua falhando como `E0002` na posição de valor — fora do escopo, pois já é rejeitada.
+- [x] Member/property/keys continuam permitidos (parseados em caminhos distintos do primary).
+- [x] `help:` passou a citar o nome (``rename `and` to ...``). Sem Quick Fix para `E0003`: não há substituição determinística (escolher outro nome é do usuário) — ver regra nova no `AGENTS.md`.
 
-### Fase 5 — Testes
+### Fase 5 — Testes — **CONCLUÍDA** (em `tests/unit/analysis.rs`)
 
-- [ ] Teste por categoria e por sítio de binding cobrindo:
-  - [ ] Range primário exatamente sobre o token da keyword (`^^^^`).
-  - [ ] Mensagem correta (reserved keyword vs reserved for future use).
-  - [ ] `help:` presente.
-  - [ ] Uma referência posterior ao mesmo identificador para travar regressão de range (padrão exigido pelo AGENTS.md para diagnósticos de LSP/editor).
-- [ ] Testes negativos garantindo que posições permissivas (member/keys) não disparam o erro.
-- [ ] `cargo fmt --all -- --check`, `cargo test --workspace`, `cargo check --workspace --all-targets`.
+- [x] Testes por categoria e por sítio de binding (function, param, type, interface, enum, destructure, for-of, import) e por referência/param de arrow, cobrindo:
+  - [x] Range primário exatamente sobre o token da keyword (`^^^^`), com referência posterior ao mesmo identificador para travar regressão.
+  - [x] Mensagem correta (reserved keyword vs reserved for future use) e `help:` presente.
+- [x] Testes negativos: chave de object permissiva, nomes de tipo do TS (`number`/`object`) são identificadores comuns, e o leak do backtracking (`(x as f64) as i32` não dispara `E0003`).
+- [x] Render end-to-end verificado (`render_diagnostic`): `error[E0003]` + `^^^` no token exato.
+- [x] `cargo fmt --all -- --check`, `cargo test --workspace`, `cargo check --workspace --all-targets`.
 
 ### Fase 6 — Extensão do VS Code
 

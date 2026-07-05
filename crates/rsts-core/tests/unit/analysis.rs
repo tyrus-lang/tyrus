@@ -1278,7 +1278,12 @@ fn future_reserved_keyword_as_binding_name_is_rejected() {
     let start = source.find("and").unwrap();
     assert_eq!(diagnostic.range, start..start + "and".len());
     assert!(diagnostic.message.contains("reserved for future use"));
-    assert!(!diagnostic.help.is_empty());
+    // The help must name the offending identifier, not say a generic "it".
+    assert!(
+        diagnostic.help.iter().any(|line| line.contains("`and`")),
+        "help should cite the name: {:?}",
+        diagnostic.help
+    );
 }
 
 #[test]
@@ -1353,6 +1358,56 @@ fn non_reserved_type_names_are_ordinary_identifiers() {
             .iter()
             .all(|diagnostic| diagnostic.code != "E0003"),
         "type names must not be reserved: {:?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn reserved_word_in_reference_position_is_rejected() {
+    // A future-reserved word used as a value is E0003 (not a generic
+    // "cannot find name"), anchored to the word, even with a later reference.
+    let source = "const run = (): void => { console.log(and); console.log(and); };\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0003")
+        .expect("expected a reserved-keyword diagnostic");
+    let start = source.find("and").unwrap();
+    assert_eq!(diagnostic.range, start..start + "and".len());
+    assert!(diagnostic.message.contains("reserved for future use"));
+}
+
+#[test]
+fn reserved_word_as_arrow_parameter_is_rejected() {
+    // Parenthesized and shorthand arrow parameters both reject reserved words
+    // via the reference-position check after backtracking.
+    for source in ["const f = (and): void => {};\n", "const f = and => and;\n"] {
+        let analysis = analyze(source);
+        assert!(
+            analysis
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "E0003"),
+            "expected E0003 for {source:?}, got {:?}",
+            analysis.diagnostics
+        );
+    }
+}
+
+#[test]
+fn speculative_backtrack_does_not_leak_reserved_error() {
+    // `(x as f64)` speculatively parses as arrow parameters, hits `as` (a
+    // keyword) mid-guess, then backtracks to a parenthesized expression. The
+    // stashed error must not leak: this valid program has no E0003.
+    let source = "const run = (): void => { const x: i32 = 42; const a: i32 = (x as f64) as i32; console.log(a); };\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E0003"),
+        "valid type assertion must not report E0003: {:?}",
         analysis.diagnostics
     );
 }

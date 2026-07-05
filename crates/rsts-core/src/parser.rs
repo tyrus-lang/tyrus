@@ -232,7 +232,7 @@ impl Parser {
             code: Some("E0003"),
             span,
             help: vec![format!(
-                "rename it to an identifier that is not a reserved keyword"
+                "rename `{name}` to an identifier that is not a reserved keyword"
             )],
         });
         message
@@ -2110,7 +2110,13 @@ impl Parser {
 
             Some(Token::Ident(name)) => {
                 let name = name.clone();
+                let span = self.token_ranges.get(self.pos).cloned();
                 self.advance();
+                // A word reserved for a future feature is never a valid value or
+                // single-parameter arrow binding. Rejecting it here (E0003) also
+                // covers `(and) => ...`, which backtracks into a parenthesized
+                // expression whose inner primary is this identifier.
+                self.reject_reserved_name(&name, span)?;
                 if matches!(self.peek(), Some(Token::Arrow)) {
                     self.advance();
                     let body = if matches!(self.peek(), Some(Token::LBrace)) {
