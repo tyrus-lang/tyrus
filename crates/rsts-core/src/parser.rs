@@ -49,6 +49,14 @@ impl std::fmt::Display for ParseError {
     }
 }
 
+/// A saved parser position used to backtrack speculative parses. It captures
+/// `pending_error` alongside `pos` so a reserved-keyword diagnostic stashed
+/// inside an abandoned branch does not leak into a later, unrelated error.
+struct Mark {
+    pos: usize,
+    pending_error: Option<ParseError>,
+}
+
 pub struct Parser {
     tokens: Vec<Token>,
     token_ranges: Vec<Range<usize>>,
@@ -64,9 +72,6 @@ pub struct Parser {
 /// The kind of declaration whose name is being parsed. Used to word the generic
 /// "expected <kind> name" error; reserved-keyword diagnostics do not depend on
 /// it.
-// Variants beyond `Variable` are wired into their binding sites in phase 3 (see
-// `__roadmap__/keywords.md`).
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum BindingKind {
     Variable,
@@ -75,7 +80,6 @@ pub(crate) enum BindingKind {
     Type,
     Enum,
     Import,
-    LoopVariable,
     Catch,
 }
 
@@ -88,7 +92,6 @@ impl BindingKind {
             BindingKind::Type => "type",
             BindingKind::Enum => "enum",
             BindingKind::Import => "import",
-            BindingKind::LoopVariable => "loop variable",
             BindingKind::Catch => "catch binding",
         }
     }
@@ -235,8 +238,41 @@ impl Parser {
         message
     }
 
+    /// Rejects a name already consumed as an `Ident` when it is reserved for a
+    /// future feature. Active keywords never reach here (they do not lex as
+    /// `Ident`), so only the future-reserved set is checked.
+    fn reject_reserved_name(
+        &mut self,
+        name: &str,
+        span: Option<Range<usize>>,
+    ) -> Result<(), String> {
+        if crate::keywords::is_reserved_future(name) {
+            return Err(self.stash_reserved_error(
+                name,
+                crate::keywords::ReservedKind::Future,
+                span,
+            ));
+        }
+        Ok(())
+    }
+
     pub fn position(&self) -> usize {
         self.pos.min(self.tokens.len().saturating_sub(1))
+    }
+
+    /// Snapshots the current position for a speculative parse.
+    fn mark(&self) -> Mark {
+        Mark {
+            pos: self.pos,
+            pending_error: self.pending_error.clone(),
+        }
+    }
+
+    /// Restores a snapshot, discarding any error stashed during the abandoned
+    /// speculative branch.
+    fn reset(&mut self, mark: Mark) {
+        self.pos = mark.pos;
+        self.pending_error = mark.pending_error;
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -748,17 +784,18 @@ impl Parser {
         self.expect(&Token::LBrace)?;
         let mut specifiers = Vec::new();
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            let imported_span = self.token_ranges.get(self.pos).cloned();
             let imported = match self.advance() {
                 Some(Token::Ident(name)) => name.clone(),
                 other => return Err(format!("Expected imported name, found {other:?}")),
             };
             let local = if matches!(self.peek(), Some(Token::As)) {
                 self.advance();
-                match self.advance() {
-                    Some(Token::Ident(name)) => name.clone(),
-                    other => return Err(format!("Expected import alias, found {other:?}")),
-                }
+                // The alias is a fresh binding in this module's scope.
+                self.expect_binding_ident(BindingKind::Import)?
             } else {
+                // Without an alias the imported name becomes the local binding.
+                self.reject_reserved_name(&imported, imported_span)?;
                 imported.clone()
             };
             specifiers.push(ImportSpecifier { imported, local });
@@ -782,10 +819,7 @@ impl Parser {
         // type Name = A | B | C;
         if matches!(self.peek(), Some(Token::Type)) {
             self.advance();
-            let name = match self.advance() {
-                Some(Token::Ident(name)) => name.clone(),
-                other => return Err(format!("Expected type alias name, found {other:?}")),
-            };
+            let name = self.expect_binding_ident(BindingKind::Type)?;
             let type_params = self.parse_type_params()?;
             self.type_parameter_scopes
                 .push(type_params.iter().map(|param| param.name.clone()).collect());
@@ -832,10 +866,7 @@ impl Parser {
         // enum Name[: repr] { Member[ = value], ... }
         if matches!(self.peek(), Some(Token::Enum)) {
             self.advance();
-            let name = match self.advance() {
-                Some(Token::Ident(name)) => name.clone(),
-                other => return Err(format!("Expected enum name, found {other:?}")),
-            };
+            let name = self.expect_binding_ident(BindingKind::Enum)?;
             // Optional explicit representation: `enum Name: i32 { ... }`
             let repr = if matches!(self.peek(), Some(Token::Colon)) {
                 self.advance();
@@ -846,10 +877,7 @@ impl Parser {
             self.expect(&Token::LBrace)?;
             let mut members = Vec::new();
             while !matches!(self.peek(), Some(Token::RBrace) | None) {
-                let member_name = match self.advance() {
-                    Some(Token::Ident(name)) => name.clone(),
-                    other => return Err(format!("Expected enum member name, found {other:?}")),
-                };
+                let member_name = self.expect_binding_ident(BindingKind::Enum)?;
                 let value = if matches!(self.peek(), Some(Token::Eq)) {
                     self.advance();
                     Some(self.parse_expr()?)
@@ -876,10 +904,7 @@ impl Parser {
         }
         if matches!(self.peek(), Some(Token::Interface)) {
             self.advance();
-            let name = match self.advance() {
-                Some(Token::Ident(name)) => name.clone(),
-                other => return Err(format!("Expected interface name, found {other:?}")),
-            };
+            let name = self.expect_binding_ident(BindingKind::Type)?;
             let type_params = self.parse_type_params()?;
             self.type_parameter_scopes
                 .push(type_params.iter().map(|param| param.name.clone()).collect());
@@ -946,10 +971,7 @@ impl Parser {
             }
             if matches!(self.peek(), Some(Token::Function)) {
                 self.advance(); // consume function
-                let name = match self.advance() {
-                    Some(Token::Ident(s)) => s.clone(),
-                    other => return Err(format!("Expected function name, found {other:?}")),
-                };
+                let name = self.expect_binding_ident(BindingKind::Function)?;
                 let (type_params, params, ret_type, body) = self.parse_fn_body_parts()?;
                 self.skip_semicolon();
                 return Ok(Item::FnDecl {
@@ -1106,13 +1128,15 @@ impl Parser {
                 self.advance();
                 self.expect(&Token::LParen)?;
                 if matches!(self.peek(), Some(Token::Const) | Some(Token::Let)) {
-                    let checkpoint = self.pos;
+                    let mark = self.mark();
                     let mutable = matches!(self.peek(), Some(Token::Let));
                     self.advance();
+                    let name_span = self.token_ranges.get(self.pos).cloned();
                     if let Some(Token::Ident(name)) = self.peek().cloned() {
                         self.advance();
                         if matches!(self.peek(), Some(Token::Of)) {
                             self.advance();
+                            self.reject_reserved_name(&name, name_span)?;
                             let iterable = self.parse_expr()?;
                             self.expect(&Token::RParen)?;
                             let body = self.parse_block()?;
@@ -1125,13 +1149,14 @@ impl Parser {
                         }
                         if matches!(self.peek(), Some(Token::In)) {
                             self.advance();
+                            self.reject_reserved_name(&name, name_span)?;
                             let object = self.parse_expr()?;
                             self.expect(&Token::RParen)?;
                             let body = self.parse_block()?;
                             return Ok(Stmt::ForIn { name, object, body });
                         }
                     }
-                    self.pos = checkpoint;
+                    self.reset(mark);
                 }
                 let init = Box::new(self.parse_stmt()?);
                 let cond = self.parse_expr()?;
@@ -1250,10 +1275,7 @@ impl Parser {
                 let try_body = self.parse_block()?;
                 self.expect(&Token::Catch)?;
                 self.expect(&Token::LParen)?;
-                let catch_binding = match self.advance() {
-                    Some(Token::Ident(name)) => name.clone(),
-                    other => return Err(format!("expected catch binding, found {other:?}")),
-                };
+                let catch_binding = self.expect_binding_ident(BindingKind::Catch)?;
                 self.expect(&Token::Colon)?;
                 let catch_type = self.parse_type()?;
                 self.expect(&Token::RParen)?;
@@ -1281,7 +1303,7 @@ impl Parser {
                 };
 
                 if matches!(self.peek(), Some(Token::LBracket)) {
-                    let checkpoint = self.pos;
+                    let mark = self.mark();
                     self.advance();
                     let index = self.parse_expr()?;
                     self.expect(&Token::RBracket)?;
@@ -1291,7 +1313,7 @@ impl Parser {
                         self.skip_semicolon();
                         return Ok(Stmt::IndexAssign { name, index, value });
                     }
-                    self.pos = checkpoint;
+                    self.reset(mark);
                 }
 
                 let assign_op = match self.peek() {
@@ -2065,7 +2087,7 @@ impl Parser {
             }
 
             Some(Token::LParen) => {
-                let start = self.pos;
+                let mark = self.mark();
                 if let Ok((type_params, params, ret_type, body)) = self.parse_arrow_fn_parts() {
                     return Ok(Expr::ArrowFn {
                         type_params,
@@ -2075,7 +2097,11 @@ impl Parser {
                     });
                 }
 
-                self.pos = start;
+                // Not an arrow function: backtrack and parse a parenthesized
+                // expression. `reset` also clears any reserved-keyword error the
+                // speculative parameter parse may have stashed, so a value like
+                // `(x as f64)` is not misreported as `as` being used as a name.
+                self.reset(mark);
                 self.advance();
                 let expr = self.parse_expr()?;
                 self.expect(&Token::RParen)?;
@@ -2234,7 +2260,7 @@ impl Parser {
 
     /// Continues parsing after we already consumed an Ident token.
     fn parse_expr_from_ident(&mut self, name: String) -> Result<Expr, String> {
-        let checkpoint = self.pos;
+        let mark = self.mark();
         let type_args = if matches!(self.peek(), Some(Token::Lt)) {
             let parsed = (|| -> Result<Vec<Type>, String> {
                 self.advance();
@@ -2256,7 +2282,7 @@ impl Parser {
             match parsed {
                 Ok(types) => types,
                 Err(_) => {
-                    self.pos = checkpoint;
+                    self.reset(mark);
                     Vec::new()
                 }
             }
@@ -2432,10 +2458,7 @@ impl Parser {
         self.advance(); // consume [
         let mut bindings = Vec::new();
         while !matches!(self.peek(), Some(Token::RBracket) | None) {
-            let name = match self.advance() {
-                Some(Token::Ident(s)) => s.clone(),
-                other => return Err(format!("Expected binding name, found {other:?}")),
-            };
+            let name = self.expect_binding_ident(BindingKind::Variable)?;
             let ty = Type::Infer;
             bindings.push(DestructureBinding { name, mutable, ty });
             if matches!(self.peek(), Some(Token::Comma)) {
@@ -2455,10 +2478,7 @@ impl Parser {
         self.advance(); // consume {
         let mut bindings = Vec::new();
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
-            let name = match self.advance() {
-                Some(Token::Ident(s)) => s.clone(),
-                other => return Err(format!("Expected binding name, found {other:?}")),
-            };
+            let name = self.expect_binding_ident(BindingKind::Variable)?;
             let ty = Type::Infer;
             bindings.push(DestructureBinding { name, mutable, ty });
             if matches!(self.peek(), Some(Token::Comma)) {
@@ -2542,10 +2562,7 @@ impl Parser {
         self.advance();
         let mut params = Vec::new();
         while !matches!(self.peek(), Some(Token::Gt) | None) {
-            let name = match self.advance() {
-                Some(Token::Ident(name)) => name.clone(),
-                other => return Err(format!("Expected type parameter, found {other:?}")),
-            };
+            let name = self.expect_binding_ident(BindingKind::Type)?;
             let constraint = if matches!(self.peek(), Some(Token::Extends)) {
                 self.advance();
                 Some(self.parse_type()?)
@@ -2591,14 +2608,7 @@ impl Parser {
                     self.advance();
                     let mut names = vec![];
                     while !matches!(self.peek(), Some(Token::RBrace) | None) {
-                        match self.advance() {
-                            Some(Token::Ident(s)) => names.push(s.clone()),
-                            other => {
-                                return Err(format!(
-                                    "Expected identifier in destructure pattern, found {other:?}"
-                                ))
-                            }
-                        }
+                        names.push(self.expect_binding_ident(BindingKind::Parameter)?);
                         if matches!(self.peek(), Some(Token::Comma)) {
                             self.advance();
                         }
@@ -2613,14 +2623,7 @@ impl Parser {
                     self.advance();
                     let mut names = vec![];
                     while !matches!(self.peek(), Some(Token::RBracket) | None) {
-                        match self.advance() {
-                            Some(Token::Ident(s)) => names.push(s.clone()),
-                            other => {
-                                return Err(format!(
-                                    "Expected identifier in destructure pattern, found {other:?}"
-                                ))
-                            }
-                        }
+                        names.push(self.expect_binding_ident(BindingKind::Parameter)?);
                         if matches!(self.peek(), Some(Token::Comma)) {
                             self.advance();
                         }
@@ -2632,10 +2635,7 @@ impl Parser {
                     ParamPattern::Array(names)
                 }
                 _ => {
-                    let name = match self.advance() {
-                        Some(Token::Ident(s)) => s.clone(),
-                        other => return Err(format!("Expected parameter name, found {other:?}")),
-                    };
+                    let name = self.expect_binding_ident(BindingKind::Parameter)?;
                     ParamPattern::Name(name)
                 }
             };
@@ -2857,14 +2857,20 @@ impl Parser {
             }
             Some(Token::Ident(s)) if s == "mut" => {
                 self.advance();
-                match self.advance() {
-                    Some(Token::Ident(name)) => Ok(MatchPattern::Binding(name.clone())),
+                let span = self.token_ranges.get(self.pos).cloned();
+                match self.advance().cloned() {
+                    Some(Token::Ident(name)) => {
+                        self.reject_reserved_name(&name, span)?;
+                        Ok(MatchPattern::Binding(name))
+                    }
                     other => Err(format!("Expected identifier after mut, found {other:?}")),
                 }
             }
             Some(Token::Ident(s)) => {
                 let name = s.clone();
+                let span = self.token_ranges.get(self.pos).cloned();
                 self.advance();
+                self.reject_reserved_name(&name, span)?;
                 Ok(MatchPattern::Binding(name))
             }
             Some(Token::LBrace) => {

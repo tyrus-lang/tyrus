@@ -1312,3 +1312,47 @@ fn reserved_word_as_object_key_is_allowed() {
         analysis.diagnostics
     );
 }
+
+#[test]
+fn reserved_keyword_rejected_across_binding_sites() {
+    // Each snippet places a still-reserved word in a distinct declaration
+    // position; all must report E0003 at parse time.
+    let cases = [
+        "function and(): void {}\n",                         // function name
+        "function foo(is: i32): void {}\n",                  // function parameter
+        "type or = i32;\n",                                  // type alias name
+        "interface get {}\n",                                // interface name
+        "enum Color { get }\n",                              // enum variant name
+        "const run = (): void => { const [set] = [1]; };\n", // array destructure
+        "const run = (): void => { const { class: y } = obj; };\n", // object destructure
+        "const run = (): void => { for (const or of [1]) { console.log(or); } };\n", // for-of variable
+        "import { foo as class } from \"rsts:fs\";\n",                               // import alias
+    ];
+    for source in cases {
+        let analysis = analyze(source);
+        assert!(
+            analysis
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "E0003"),
+            "expected E0003 for {source:?}, got {:?}",
+            analysis.diagnostics
+        );
+    }
+}
+
+#[test]
+fn non_reserved_type_names_are_ordinary_identifiers() {
+    // TypeScript type names rsts does not have are not reserved; `number` in
+    // particular is the `rsts:cli` prompt and must stay importable/usable.
+    let source = "const run = (): void => { const number: i32 = 1; const object: i32 = 2; console.log(number + object); };\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E0003"),
+        "type names must not be reserved: {:?}",
+        analysis.diagnostics
+    );
+}

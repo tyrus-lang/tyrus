@@ -87,13 +87,17 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
 /// identifiers, so they must be rejected explicitly in declaration positions.
 /// Kept in alphabetical order; the `future_keywords_lex_to_idents` test guards
 /// against a word here silently becoming an active token.
+///
+/// This list holds only words that are, or are planned to be, rsts language
+/// keywords. TypeScript type names that rsts deliberately does not have
+/// (`number`, `any`, `object`, `symbol`, `bigint`, `undefined`) are NOT
+/// reserved: rsts uses `i32`/`f64`, `unknown`, records and `null`/`T?` instead,
+/// so those words are ordinary identifiers here.
 pub const RESERVED_FUTURE: &[&str] = &[
     "abstract",
     "and",
-    "any",
     "asserts",
     "await",
-    "bigint",
     "class",
     "constructor",
     "debugger",
@@ -108,8 +112,6 @@ pub const RESERVED_FUTURE: &[&str] = &[
     "keyof",
     "module",
     "namespace",
-    "number",
-    "object",
     "or",
     "out",
     "override",
@@ -122,9 +124,7 @@ pub const RESERVED_FUTURE: &[&str] = &[
     "set",
     "static",
     "super",
-    "symbol",
     "this",
-    "undefined",
     "unique",
     "var",
     "with",

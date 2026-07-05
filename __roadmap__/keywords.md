@@ -39,10 +39,11 @@ Já são `Token`; hoje falham com mensagem genérica. Passarão a falhar com a m
 
 Hoje lexam como `Ident` e passam. Serão bloqueadas nas posições de binding.
 
-`abstract`, `and`, `any`, `asserts`, `await`, `bigint`, `class`, `constructor`, `debugger`, `declare`, `delete`, `get`, `implements`, `infer`, `instanceof`, `intrinsic`, `is`, `keyof`, `module`, `namespace`, `number`, `object`, `or`, `out`, `override`, `package`, `private`, `protected`, `public`, `require`, `satisfies`, `set`, `static`, `super`, `symbol`, `this`, `undefined`, `unique`, `var`, `with`, `yield`.
+`abstract`, `and`, `asserts`, `await`, `class`, `constructor`, `debugger`, `declare`, `delete`, `get`, `implements`, `infer`, `instanceof`, `intrinsic`, `is`, `keyof`, `module`, `namespace`, `or`, `out`, `override`, `package`, `private`, `protected`, `public`, `require`, `satisfies`, `set`, `static`, `super`, `this`, `unique`, `var`, `with`, `yield`.
 
 ### Observações de classificação
 
+- Reserva-se apenas o que é (ou será) keyword do rsts. Nomes de tipo do TS que o rsts **não tem** (`number`, `any`, `object`, `symbol`, `bigint`, `undefined`) **não** são reservados: o rsts usa `i32`/`f64`, `unknown`, records e `null`/`T?`, então essas palavras são identificadores comuns (inclusive `number` é o prompt do `rsts:cli`).
 - `keyof` e `infer` já são usados contextualmente pelo parser como operadores de tipo; como a reserva só vale em posição de binding, o uso contextual continua funcionando.
 - `and`/`or` são operadores lógicos planejados do rsts: reservar **agora**, antes de implementar, evita breaking change em código futuro.
 - Keywords contextuais internas do rsts (`mut`, `Array`, `test`) **não** entram nesta reserva no primeiro momento, para não quebrar seu uso contextual; reavaliar em fase posterior (ver "Decisões").
@@ -72,23 +73,27 @@ Hoje lexam como `Ident` e passam. Serão bloqueadas nas posições de binding.
   - [x] Se o token atual é `Ident(name)` e `name ∈ RESERVED_FUTURE` -> erro "reserved for future use", `span` = range do token, `help` sugerindo renomear.
   - [x] Se o token atual é keyword ativa (`keyword_as_name` retorna `Some`) -> erro "reserved keyword", `span` = range do token, `help`.
   - [x] Caso contrário, consumir e devolver o nome.
-- [x] `BindingKind` (variável, parâmetro, função, tipo, enum, import, loop, catch) para refinar a mensagem genérica. Variantes além de `Variable` ficam com `#[allow(dead_code)]` até serem fiadas na Fase 3.
+- [x] `BindingKind` (variável, parâmetro, função, tipo, enum, import, catch) para refinar a mensagem genérica; todas as variantes são usadas após a Fase 3.
 - [x] Plumbing: campo `pending_error`, wrapper `parse_program` sobre `parse_program_inner` (que voltou a `Result<_, String>`), caller `analysis.rs` já consumindo `code`/`span`/`help`.
+- [x] Hardening do backtracking: `Mark { pos, pending_error }` + `mark()`/`reset()` substituem os `self.pos = checkpoint` crus, para que um `E0003` gravado num ramo especulativo abandonado não vaze para um erro posterior.
 
-### Fase 3 — Aplicar nos sítios de binding
+### Fase 3 — Aplicar nos sítios de binding — **CONCLUÍDA**
 
-Substituir cada `Some(Token::Ident(name)) => name.clone()` de **posição de declaração** por `expect_binding_ident(...)`. Sítios a cobrir:
+Cada `Some(Token::Ident(name)) => name.clone()` de **posição de declaração** foi trocado por `expect_binding_ident(...)` (ou `reject_reserved_name(...)` quando o nome já vem consumido). Sítios cobertos:
 
-- [~] `const`/`let` (nome simples) fiados em `parse_item` e `parse_stmt`; **falta** destructuring (`[a, b]`, `{ x, y }`) e `var` (ainda não é token). Testes em `tests/unit/analysis.rs` (E0003 ativo/futuro, range, help, chave de object permissiva). Fixtures que usavam nome reservado corrigidas: `codegen.rs` (`number`->`count`), `semantic_failures.rs` (`set`->`assign`), `hello-rsts/bitwise` (`and`/`or`->`andResult`/`orResult`).
-- [ ] Nome e parâmetros de `function` e de arrow/função expressão.
-- [ ] Nome de type alias e type params.
-- [ ] Nome de `interface` (membros ficam permissivos).
-- [ ] Nome de `enum` e nomes das variantes.
-- [ ] Bindings de `import` (nomeado, alias `as`, default, namespace).
-- [ ] Variável de `for-of`/`for-in`.
-- [ ] Binding de `catch`.
-- [ ] Capturas de `match`/`when`.
-- [ ] **Não** alterar: acesso a membro após `.`, chaves de object literal, nomes de propriedade de tipo.
+- [x] `const`/`let` — nome simples (`parse_item`, `parse_stmt`) e destructuring (`[a, b]`, `{ x, y }`). `var` não é token; cai no ramo futuro como `Ident`.
+- [x] `function` — nome e parâmetros (inclusive destructuring de parâmetro `{...}`/`[...]`).
+- [x] type alias, `interface` e type params `<T>` (membros/campos ficam permissivos).
+- [x] `enum` — nome e nomes das variantes.
+- [x] `import` — alias `as` via `expect_binding_ident`; sem alias, o nome importado é validado via `reject_reserved_name` (o nome de origem em si é referência, permissivo).
+- [x] Variável de `for-of`/`for-in` via `reject_reserved_name`.
+- [x] `catch`.
+- [x] `match`/`when` — capturas `name` e `mut name`. **Falta** binding dentro de padrões de objeto/array do match (`{ k: bind }`, `[a, b]`), deixado por serem raros e o parser de padrões ser delicado.
+- [x] **Não** alterado (permissivo): acesso a membro após `.`, chaves de object literal, nomes de campo/propriedade de tipo, nome de decorator `@`, alvo de `new`.
+
+**Limitação conhecida (parâmetro de arrow):** como `(params) =>` é parseado especulativamente contra "expressão entre parênteses", um parâmetro reservado (`(and) => ...`) faz o backtrack e acaba gerando um `E0002` genérico em vez de `E0003`. O código continua sendo rejeitado; a mensagem precisa fica para a Fase 4 (reserva em posição de referência), quando `and` como expressão também virar `E0003`.
+
+Fixtures/exemplos corrigidos por usarem nome reservado: `codegen.rs` (`number`->`count`), `semantic_failures.rs` (`set`->`assign`), `hello-rsts/bitwise` (`and`/`or`->`andResult`/`orResult`). Nenhum outro quebrou (a colisão de `number` com o prompt do `rsts:cli` foi resolvida tirando os nomes de tipo do TS da lista — ver "Decisões").
 
 ### Fase 4 — Referência em expressão (secundária)
 
@@ -119,5 +124,6 @@ Substituir cada `Some(Token::Ident(name)) => name.clone()` de **posição de dec
 
 ## Decisões
 
+- **Reservar só keyword real do rsts**: nomes de tipo do TS que o rsts não tem (`number`, `any`, `object`, `symbol`, `bigint`, `undefined`) **não** são reservados. Reservá-los não protege construção nenhuma (o rsts usa `i32`/`f64`, `unknown`, records, `null`/`T?`) e só bloqueia identificadores legítimos — `number`, por exemplo, é o prompt do `rsts:cli`. Ficam reservadas apenas as keywords ativas e as futuras de fato (`and`, `or`, `class`/OOP, operadores).
 - **Code de diagnóstico**: `E0003`, único para keyword ativa e reservada para o futuro (a mensagem distingue os dois casos).
 - **Keywords contextuais internas** (`mut`, `Array`, `test`): **fora** deste recurso. Não fazem parte da lista TS + `and`/`or`; `Array` pertence à proteção de globais (outro roadmap) e `test` é nome comum demais. `mut` fica como única candidata a revisita futura.
