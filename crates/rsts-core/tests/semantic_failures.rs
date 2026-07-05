@@ -243,6 +243,22 @@ fn rejects_semantically_invalid_programs() {
             "interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.post('/users', { response: { 200: Response }, handler: (request) => ({ ok: request.body.name }) });",
             "E0609",
         ),
+        (
+            "interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 99: Response }, handler: (request) => ({ ok: true }) });",
+            "E0308",
+        ),
+        (
+            "interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response, 200: Response }, handler: (request) => ({ ok: true }) });",
+            "E2300",
+        ),
+        (
+            "interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users/:id', { response: { 200: Response }, handler: (request) => ({ ok: true }) });",
+            "E2741",
+        ),
+        (
+            "interface Params { userId: string; } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users/:id', { params: Params, response: { 200: Response }, handler: (request) => ({ ok: true }) });",
+            "E2741",
+        ),
         ("const values: i32[] = [1, 'two'];", "E0308"),
         ("const values: i32[] = [1]; values[0] = 2;", "E0384"),
         ("const values: i32[] = [1]; values.push(2);", "E0384"),

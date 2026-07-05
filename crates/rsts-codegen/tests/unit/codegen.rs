@@ -1098,6 +1098,120 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
 }
 
 #[test]
+fn emits_http_inline_declarative_route_handlers() {
+    let source = r#"
+        interface UserParams {
+            id: string;
+        }
+        interface CreateUserBody {
+            name: string;
+        }
+        interface UserQuery {
+            active: boolean;
+        }
+        interface AuthHeaders {
+            authorization: string;
+        }
+        interface UserCookies {
+            session: string;
+        }
+        interface UserResponse {
+            id: string;
+            name: string;
+        }
+        const app: HttpRouter = __rsts_http_createRouter();
+        app.post("/users/:id", {
+            params: UserParams,
+            query: UserQuery,
+            headers: AuthHeaders,
+            cookies: UserCookies,
+            body: CreateUserBody,
+            response: { 201: UserResponse },
+            handler: (request) => {
+                const active: boolean = request.query.active;
+                const authorization: string = request.headers.authorization;
+                const session: string = request.cookies.session;
+                console.log(active);
+                console.log(authorization);
+                console.log(session);
+                return { id: request.params.id, name: request.body.name };
+            }
+        });
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-http-inline-schema-test-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "http_inline_schema_test",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+
+    assert!(ir.contains("@__rsts_http_inline_handler_"));
+    assert!(ir.contains("@rsts_json_get_string"));
+    assert!(ir.contains("@rsts_json_get_bool"));
+    assert!(ir.contains("@rsts_validate_UserParams_ok"));
+    assert!(ir.contains("@rsts_validate_UserQuery_ok"));
+    assert!(ir.contains("@rsts_validate_AuthHeaders_ok"));
+    assert!(ir.contains("@rsts_validate_UserCookies_ok"));
+    assert!(ir.contains("@rsts_validate_CreateUserBody_ok"));
+    assert!(ir.contains("@rsts_validate_UserResponse_ok"));
+    assert!(ir.contains("i32 201"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn emits_http_named_declarative_route_handlers() {
+    let source = r#"
+        interface UserParams {
+            id: string;
+        }
+        interface UserResponse {
+            id: string;
+        }
+        type GetUserRequest = {
+            params: UserParams;
+        };
+        const getUser = (request: GetUserRequest): UserResponse => {
+            return { id: request.params.id };
+        };
+        const app: HttpRouter = __rsts_http_createRouter();
+        app.get("/users/:id", {
+            params: UserParams,
+            response: { 200: UserResponse },
+            handler: getUser
+        });
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-http-named-schema-test-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "http_named_schema_test",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+
+    assert!(ir.contains("@__rsts_http_callback_getUser"));
+    assert!(ir.contains("@rsts_validate_UserParams_ok"));
+    assert!(ir.contains("@rsts_validate_UserResponse_ok"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_native_typescript_array_methods() {
     let source = r#"
         const main = (): void => {

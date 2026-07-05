@@ -73,6 +73,7 @@ enum ObjectBindingInference {
 struct HttpRouteContract {
     request_fields: Vec<Field>,
     responses: Vec<(u16, Type)>,
+    params_schema: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -275,6 +276,34 @@ impl TypeChecker {
                 },
                 crate::ast::Field {
                     name: "body".to_string(),
+                    ty: Type::Str,
+                    readonly: false,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                crate::ast::Field {
+                    name: "params".to_string(),
+                    ty: Type::Str,
+                    readonly: false,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                crate::ast::Field {
+                    name: "query".to_string(),
+                    ty: Type::Str,
+                    readonly: false,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                crate::ast::Field {
+                    name: "headers".to_string(),
+                    ty: Type::Str,
+                    readonly: false,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                crate::ast::Field {
+                    name: "cookies".to_string(),
                     ty: Type::Str,
                     readonly: false,
                     optional: false,
@@ -4795,6 +4824,13 @@ impl TypeChecker {
             let actual = self.check_expr(path);
             self.require_assignable(&Type::Str, &actual, method, "E0308");
         }
+        let path_params = args
+            .first()
+            .and_then(|path| match path {
+                Expr::StrLit(path) => Some(http_path_params(path)),
+                _ => None,
+            })
+            .unwrap_or_default();
         let Some(options) = args.get(1) else {
             return;
         };
@@ -4816,6 +4852,11 @@ impl TypeChecker {
                 }
                 "body" | "params" | "query" | "headers" | "cookies" => {
                     if let Some(schema) = self.check_http_schema_reference(field, value) {
+                        if field == "params" {
+                            if let Type::Named(name) = &schema {
+                                contract.params_schema = Some(name.clone());
+                            }
+                        }
                         contract.request_fields.push(Field {
                             name: field.clone(),
                             ty: schema,
@@ -4838,6 +4879,7 @@ impl TypeChecker {
                 }
             }
         }
+        self.check_http_path_params(method, &path_params, contract.params_schema.as_deref());
         let Some(handler) = handler else {
             self.error(
                 "E2741",
@@ -4854,6 +4896,62 @@ impl TypeChecker {
             );
         }
         self.check_http_route_handler(method, handler, &contract);
+    }
+
+    fn check_http_path_params(
+        &mut self,
+        method: &str,
+        path_params: &[String],
+        params_schema: Option<&str>,
+    ) {
+        let mut seen = HashSet::new();
+        for param in path_params {
+            if !seen.insert(param) {
+                self.error(
+                    "E2300",
+                    format!("duplicate HTTP path param `{param}`"),
+                    Some(param),
+                );
+            }
+        }
+        let Some(schema_name) = params_schema else {
+            if let Some(param) = path_params.first() {
+                self.error(
+                    "E2741",
+                    format!(
+                        "HTTP route `{method}` path declares `:{param}` but route options are missing `params` schema"
+                    ),
+                    Some(param),
+                );
+            }
+            return;
+        };
+        let Some(fields) = self.interfaces.get(schema_name).cloned() else {
+            return;
+        };
+        for param in path_params {
+            if !fields.iter().any(|field| field.name == *param) {
+                self.error(
+                    "E2741",
+                    format!(
+                        "HTTP route path param `:{param}` is missing from params schema `{schema_name}`"
+                    ),
+                    Some(param),
+                );
+            }
+        }
+        for field in fields.iter().filter(|field| !field.optional) {
+            if !path_params.iter().any(|param| param == &field.name) {
+                self.error(
+                    "E2741",
+                    format!(
+                        "required params schema field `{}` is missing from HTTP route path",
+                        field.name
+                    ),
+                    Some(&field.name),
+                );
+            }
+        }
     }
 
     fn check_http_route_handler(
@@ -4922,6 +5020,7 @@ impl TypeChecker {
                     );
                 }
                 let mut schemas = Vec::new();
+                let mut seen = HashSet::new();
                 for (status, schema) in responses {
                     let status_code = match status.parse::<u16>() {
                         Ok(status_code) => status_code,
@@ -4936,6 +5035,22 @@ impl TypeChecker {
                             continue;
                         }
                     };
+                    if !(100..=599).contains(&status_code) {
+                        self.error(
+                            "E0308",
+                            format!("HTTP response status code `{status_code}` must be in range 100..=599"),
+                            Some(status),
+                        );
+                        continue;
+                    }
+                    if !seen.insert(status_code) {
+                        self.error(
+                            "E2300",
+                            format!("duplicate HTTP response status code `{status_code}`"),
+                            Some(status),
+                        );
+                        continue;
+                    }
                     if let Some(schema) = self.check_http_schema_reference("response", schema) {
                         schemas.push((status_code, schema));
                     }
@@ -5630,6 +5745,20 @@ fn field_value_type(field: &crate::ast::Field) -> Type {
     } else {
         field.ty.clone()
     }
+}
+
+fn http_path_params(path: &str) -> Vec<String> {
+    path.split('/')
+        .filter_map(|segment| segment.strip_prefix(':'))
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            name.split(|ch| matches!(ch, '?' | '#' | '.'))
+                .next()
+                .unwrap_or(name)
+                .to_string()
+        })
+        .filter(|name| !name.is_empty())
+        .collect()
 }
 
 /// Resolve the inferred type of a `const`/`let` initializer written without an

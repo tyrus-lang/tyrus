@@ -1126,15 +1126,9 @@ The native `rsts:http` module provides a method-aware router. Routes use declara
 ```typescript
 import { createRouter } from "rsts:http";
 
-interface HealthRequest {}
-
 interface HealthResponse {
     status: string;
 }
-
-const healthHandler = (request: &HealthRequest): HealthResponse => {
-    return { status: "ok" };
-};
 
 const app: HttpRouter = createRouter();
 app.cors({
@@ -1149,12 +1143,59 @@ app.get("/health", {
     response: {
         200: HealthResponse
     },
-    handler: healthHandler
+    handler: (request) => {
+        return { status: "ok" };
+    }
 });
 app.listen(3333);
 ```
 
 `HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace`, and `all`. The public route API expects `router.method(path, options)`, where `options.handler` is required and `options.response` declares the status-code response schemas. The old `router.method(path, handler)` form is no longer the public API.
+
+Route options may declare `params`, `query`, `headers`, `cookies`, and `body` schemas. The runtime extracts those request parts before the controller runs, parses them as flat JSON-compatible objects, and returns a structured HTTP `400` response when parsing, conversion, or Validator Decorations fail. Path params use `:name` route segments and must match the `params` schema.
+
+```typescript
+interface UserParams {
+    id: string;
+}
+
+interface CreateUserBody {
+    name: string;
+}
+
+interface UserResponse {
+    id: string;
+    name: string;
+}
+
+type CreateUserRequest = {
+    params: UserParams;
+    body: CreateUserBody;
+};
+
+const createUser = (request: CreateUserRequest): UserResponse => {
+    return { id: request.params.id, name: request.body.name };
+};
+
+app.post("/users/:id", {
+    params: UserParams,
+    body: CreateUserBody,
+    response: { 201: UserResponse },
+    handler: createUser
+});
+```
+
+Named handlers are recommended for controllers, tests, and reuse. Inline handlers are also supported for small routes:
+
+```typescript
+app.get("/users/:id", {
+    params: UserParams,
+    response: { 200: UserResponse },
+    handler: (request) => {
+        return { id: request.params.id, name: "Ada" };
+    }
+});
+```
 
 `cors` installs CORS middleware over the complete router. Origins, methods, and header names use typed string arrays. `exposedHeaders` may be empty and `maxAge` uses seconds. Wildcards are accepted as `["*"]`, but cannot be combined with `credentials: true`, in accordance with browser CORS rules. Preflight `OPTIONS` requests are handled by the middleware before route dispatch.
 

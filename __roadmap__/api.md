@@ -1719,35 +1719,36 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 
 ### Fase 2.1 — Consolidação do contrato declarativo de rotas
 
-- [ ] Criar um contrato interno de rota compartilhado entre checker, codegen e runtime com `method`, `path`, `params`, `query`, `headers`, `cookies`, `body`, `response` e `handler`.
-- [ ] Validar status code em `response` com faixa HTTP válida `100..=599`.
-- [ ] Rejeitar status code duplicado em `response` com diagnóstico preciso.
-- [ ] Validar que path params declarados na rota, por exemplo `/users/:id`, existem no schema `params`.
-- [ ] Validar que campos obrigatórios do schema `params` existem no path quando a rota usa path params.
-- [ ] Definir se campos extras em `params` serão erro ou warning antes da extração runtime.
-- [ ] Normalizar headers no runtime de forma case-insensitive, preservando schema escrito em formato estável, preferencialmente lowercase.
-- [ ] Definir normalização de `query` e `cookies`, incluindo comportamento para valores ausentes, repetidos e vazios.
-- [ ] Definir formato único do erro automático `400` para falhas de parse, conversão e Validator Decorations.
-- [ ] Decidir e documentar que a API pública aceita handler nomeado e handler inline.
-- [ ] Implementar suporte de codegen/runtime para handler nomeado, por exemplo `handler: getUser`.
-- [ ] Implementar suporte de codegen/runtime para handler inline, por exemplo `handler: (request) => ({ id: request.params.id })`.
-- [ ] Adicionar testes semânticos, codegen e runtime cobrindo handler nomeado e inline.
-- [ ] Atualizar `README.md` com exemplos dos dois estilos de handler.
+- [x] Criar um contrato interno de rota compartilhado entre checker, codegen e runtime com `method`, `path`, `params`, `query`, `headers`, `cookies`, `body`, `response` e `handler`.
+- [x] Validar status code em `response` com faixa HTTP válida `100..=599`.
+- [x] Rejeitar status code duplicado em `response` com diagnóstico preciso.
+- [x] Validar que path params declarados na rota, por exemplo `/users/:id`, existem no schema `params`.
+- [x] Validar que campos obrigatórios do schema `params` existem no path quando a rota usa path params.
+- [x] Definir que campos extras obrigatórios em `params` são erro antes da extração runtime.
+- [x] Normalizar headers no runtime de forma case-insensitive, preservando schema escrito em formato estável, preferencialmente lowercase.
+- [x] Definir normalização de `query` e `cookies`: `query` usa o último valor repetido, valor ausente vira string vazia, e `cookies` são strings extraídas do header `Cookie`.
+- [x] Definir formato único do erro automático `400` para falhas de parse, conversão e Validator Decorations.
+- [x] Decidir e documentar que a API pública aceita handler nomeado e handler inline.
+- [x] Implementar suporte de codegen/runtime para handler nomeado, por exemplo `handler: getUser`.
+- [x] Implementar suporte de codegen/runtime para handler inline, por exemplo `handler: (request) => ({ id: request.params.id })`.
+- [x] Adicionar testes semânticos, codegen e runtime cobrindo handler nomeado e inline.
+- [x] Atualizar `README.md` com exemplos dos dois estilos de handler.
 
 ### Fase 3 — Extração e validação de entrada HTTP
 
-- [ ] Implementar extração de path params para rotas como `/users/:id`.
-- [ ] Implementar parsing e tipagem de query string.
-- [ ] Implementar parsing de body JSON com erro 400 padronizado quando o JSON for inválido.
-- [ ] Integrar Validator Decorations em `params`.
-- [ ] Integrar Validator Decorations em `query`.
-- [ ] Integrar Validator Decorations em `body`.
-- [ ] Integrar Validator Decorations em `headers`.
-- [ ] Integrar Validator Decorations em `cookies`.
-- [ ] Retornar 400 automático com corpo JSON padronizado para falhas de parse, conversão e validação de entrada.
-- [ ] Incluir campo `issues` com `field`, `validator` e `message` quando houver informação suficiente.
-- [ ] Garantir que validação de entrada não aborte o processo e responda HTTP corretamente.
-- [ ] Adicionar testes runtime para sucesso e falha de `params`, `query`, `headers`, `cookies` e `body`.
+- [x] Implementar extração de path params para rotas como `/users/:id`.
+- [x] Implementar parsing e tipagem de query string.
+- [x] Implementar parsing de body JSON com erro 400 padronizado quando o JSON for inválido.
+- [x] Integrar Validator Decorations em `params`.
+- [x] Integrar Validator Decorations em `query`.
+- [x] Integrar Validator Decorations em `body`.
+- [x] Integrar Validator Decorations em `headers`.
+- [x] Integrar Validator Decorations em `cookies`.
+- [x] Retornar 400 automático com corpo JSON padronizado para falhas de parse, conversão e validação de entrada.
+- [x] Incluir campo `issues` no erro automático `400`, inicialmente vazio até os validators retornarem detalhes estruturados por campo.
+- [ ] Preencher `issues` com `field`, `validator` e `message` quando os predicates de Validator Decorations expuserem essa informação sem abortar.
+- [x] Garantir que validação de entrada não aborte o processo e responda HTTP corretamente.
+- [ ] Adicionar testes runtime de ponta a ponta para sucesso e falha de `params`, `query`, `headers`, `cookies` e `body`.
 
 ### Fase 4 — `HttpStatus`, `HttpReply<T>` e resposta tipada
 
