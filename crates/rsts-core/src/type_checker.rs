@@ -237,6 +237,7 @@ impl TypeChecker {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
         )
         .diagnostics
     }
@@ -246,8 +247,14 @@ impl TypeChecker {
         program: &Program,
         import_types: &HashMap<String, Type>,
     ) -> Vec<CheckDiagnostic> {
-        self.analyze_program_with_imports(program, import_types, &HashMap::new(), &HashMap::new())
-            .diagnostics
+        self.analyze_program_with_imports(
+            program,
+            import_types,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .diagnostics
     }
 
     pub fn analyze_program_with_imports(
@@ -256,6 +263,7 @@ impl TypeChecker {
         import_types: &HashMap<String, Type>,
         import_interfaces: &HashMap<String, Vec<Field>>,
         import_type_aliases: &HashMap<String, Type>,
+        import_enums: &HashMap<String, ResolvedEnum>,
     ) -> CheckResult {
         self.interfaces.insert(
             "HttpRequest".to_string(),
@@ -390,6 +398,11 @@ impl TypeChecker {
             self.type_aliases
                 .entry(name.clone())
                 .or_insert_with(|| ty.clone());
+        }
+        for (name, enum_info) in import_enums {
+            self.enums
+                .entry(name.clone())
+                .or_insert_with(|| enum_info.clone());
         }
         self.generic_defs = crate::type_resolve::GenericDefs::collect(program);
         for item in &program.items {

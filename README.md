@@ -1124,7 +1124,7 @@ The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keep
 The native `rsts:http` module provides a method-aware router. Routes use declarative option objects: schemas live in ordinary rsts interfaces, the route points at those schemas, and the native runtime handles routing and concurrent HTTP connections asynchronously.
 
 ```typescript
-import { createRouter } from "rsts:http";
+import { createRouter, HttpStatus } from "rsts:http";
 
 interface HealthResponse {
     status: string;
@@ -1149,6 +1149,8 @@ app.get("/health", {
 });
 app.listen(3333);
 ```
+
+`HttpStatus` is a native enum exported by `rsts:http`. It provides named HTTP status constants such as `HttpStatus.Ok`, `HttpStatus.Created`, `HttpStatus.NoContent`, `HttpStatus.BadRequest`, `HttpStatus.NotFound`, and `HttpStatus.InternalServerError`.
 
 `HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace`, and `all`. The public route API expects `router.method(path, options)`, where `options.handler` is required and `options.response` declares the status-code response schemas. The old `router.method(path, handler)` form is no longer the public API.
 

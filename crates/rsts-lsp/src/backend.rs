@@ -207,11 +207,12 @@ impl Backend {
                 ..AnalyzeContext::default()
             },
         );
-        let (import_types, import_interfaces, import_type_aliases) =
+        let (import_types, import_interfaces, import_type_aliases, import_enums) =
             self.add_import_diagnostics(uri, &mut analysis).await;
         if !import_types.is_empty()
             || !import_interfaces.is_empty()
             || !import_type_aliases.is_empty()
+            || !import_enums.is_empty()
         {
             let import_diagnostics = analysis
                 .diagnostics
@@ -225,6 +226,7 @@ impl Backend {
                     import_types: Some(&import_types),
                     import_interfaces: Some(&import_interfaces),
                     import_type_aliases: Some(&import_type_aliases),
+                    import_enums: Some(&import_enums),
                     env_schema: env_schema.as_ref(),
                 },
             );
@@ -285,12 +287,19 @@ impl Backend {
         HashMap<String, Type>,
         HashMap<String, Vec<Field>>,
         HashMap<String, Type>,
+        HashMap<String, rsts_core::ast::ResolvedEnum>,
     ) {
         let mut import_types = HashMap::new();
         let mut import_interfaces = HashMap::new();
         let mut import_type_aliases = HashMap::new();
+        let mut import_enums = HashMap::new();
         let Ok(document_path) = uri.to_file_path() else {
-            return (import_types, import_interfaces, import_type_aliases);
+            return (
+                import_types,
+                import_interfaces,
+                import_type_aliases,
+                import_enums,
+            );
         };
         for import in analysis
             .symbols
@@ -303,7 +312,19 @@ impl Backend {
             let imported = import.imported_name.as_deref().unwrap_or(&import.name);
             if source.starts_with("rsts:") {
                 if let Some(ty) = native_import_type(source, imported) {
+                    let ty = if rsts_core::module_loader::native_export_enum(source, imported)
+                        .is_some()
+                    {
+                        Type::Named(import.name.clone())
+                    } else {
+                        ty
+                    };
                     import_types.insert(import.name.clone(), ty);
+                    if let Some(enum_info) =
+                        rsts_core::module_loader::native_export_enum(source, imported)
+                    {
+                        import_enums.insert(import.name.clone(), enum_info);
+                    }
                 } else {
                     analysis.diagnostics.push(AnalysisDiagnostic {
                         code: "E0432".to_string(),
@@ -374,7 +395,12 @@ impl Backend {
                 });
             }
         }
-        (import_types, import_interfaces, import_type_aliases)
+        (
+            import_types,
+            import_interfaces,
+            import_type_aliases,
+            import_enums,
+        )
     }
 
     pub(super) async fn exported_symbols(&self) -> Vec<IndexedExport> {

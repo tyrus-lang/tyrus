@@ -80,6 +80,50 @@ fn resolves_native_http_router_import() {
 }
 
 #[test]
+fn resolves_native_http_status_import() {
+    let root = std::env::temp_dir().join(format!(
+        "rsts-http-status-module-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.rsts"),
+        r#"
+            import { HttpStatus as Status } from "rsts:http";
+            const code: Status = Status.Created;
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.rsts"), None).unwrap();
+    assert!(program.items.iter().any(|item| matches!(
+        item,
+        Item::EnumDecl { name, .. } if name == "HttpStatus"
+    )));
+    let Item::Stmt(Stmt::VarDecl {
+        ty,
+        value: Some(value),
+        ..
+    }) = program
+        .items
+        .iter()
+        .find(|item| matches!(item, Item::Stmt(Stmt::VarDecl { .. })))
+        .expect("expected status binding")
+    else {
+        panic!("expected status binding");
+    };
+    assert_eq!(ty, &Type::Named("HttpStatus".to_string()));
+    assert!(matches!(
+        value,
+        Expr::FieldAccess { object, field }
+            if matches!(object.as_ref(), Expr::Ident(name) if name == "HttpStatus")
+                && field == "Created"
+    ));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn rejects_circular_imports() {
     let root = std::env::temp_dir().join(format!("rsts-module-cycle-test-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

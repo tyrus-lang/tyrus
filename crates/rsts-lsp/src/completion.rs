@@ -276,6 +276,49 @@ pub(super) fn member_completion_items(
                 .collect(),
         );
     }
+    for import in scan_imports(source) {
+        for (imported, local) in import.specifiers {
+            if local == receiver {
+                if let Some(members) = native_enum_member_names(&import.source, &imported) {
+                    return Some(
+                        members
+                            .into_iter()
+                            .map(|member| CompletionItem {
+                                detail: Some(format!("({receiver}) {member}")),
+                                label: member,
+                                kind: Some(CompletionItemKind::ENUM_MEMBER),
+                                ..CompletionItem::default()
+                            })
+                            .collect(),
+                    );
+                }
+            }
+        }
+    }
+    if let Some(symbol) = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == receiver && symbol.kind == SymbolKind::Import)
+    {
+        if let Some(members) = symbol
+            .import_source
+            .as_deref()
+            .zip(symbol.imported_name.as_deref())
+            .and_then(|(module, imported)| native_enum_member_names(module, imported))
+        {
+            return Some(
+                members
+                    .into_iter()
+                    .map(|member| CompletionItem {
+                        detail: Some(format!("({receiver}) {member}")),
+                        label: member,
+                        kind: Some(CompletionItemKind::ENUM_MEMBER),
+                        ..CompletionItem::default()
+                    })
+                    .collect(),
+            );
+        }
+    }
     let declared_type = declared_receiver_type(source, offset, &receiver);
     if receiver == "Array"
         && !analysis.symbols.iter().any(|symbol| symbol.name == "Array")
@@ -1629,6 +1672,22 @@ mod tests {
         let items = member_completion_items(source, offset, &analysis).unwrap();
         let labels: Vec<_> = items.iter().map(|item| item.label.clone()).collect();
         assert_eq!(labels, vec!["Success", "Error", "Pending"]);
+        assert!(items
+            .iter()
+            .all(|item| item.kind == Some(CompletionItemKind::ENUM_MEMBER)));
+    }
+
+    #[test]
+    fn member_completion_offers_native_imported_enum_members_while_typing() {
+        let source =
+            "import { HttpStatus as Status } from \"rsts:http\";\nconst code: Status = Status.\n";
+        let offset = source.find("Status.\n").unwrap() + "Status.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.clone()).collect();
+        assert!(labels.contains(&"Ok".to_string()));
+        assert!(labels.contains(&"Created".to_string()));
+        assert!(labels.contains(&"NotFound".to_string()));
         assert!(items
             .iter()
             .all(|item| item.kind == Some(CompletionItemKind::ENUM_MEMBER)));

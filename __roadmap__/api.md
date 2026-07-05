@@ -1752,7 +1752,7 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 
 ### Fase 4 — `HttpStatus`, `HttpReply<T>` e resposta tipada
 
-- [ ] Implementar `HttpStatus` com os status iniciais suportados.
+- [x] Implementar `HttpStatus` como enum nativo exportado por `rsts:http` com os status iniciais suportados.
 - [ ] Implementar `HttpReply<T>` como tipo público.
 - [ ] Implementar `reply.status(HttpStatus.X).send(value)`.
 - [ ] Validar no checker que `send(value)` recebe o schema correspondente ao status informado.

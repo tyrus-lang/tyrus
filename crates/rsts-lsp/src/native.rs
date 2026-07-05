@@ -18,6 +18,7 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: Vec::new(),
             ret: Box::new(Type::Named("HttpRouter".to_string())),
         }),
+        ("rsts:http", "HttpStatus") => Some(Type::Named("HttpStatus".to_string())),
         // `styleText` is polymorphic (three syntaxes), so it carries the marker
         // type the analyzer recognizes rather than a plain function signature.
         ("rsts:utils", "styleText") => Some(Type::Named(
@@ -41,6 +42,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             Some("(path: string, data: string, encoding: string) => void")
         }
         ("rsts:http", "createRouter") => Some("() => HttpRouter"),
+        ("rsts:http", "HttpStatus") => Some("enum HttpStatus"),
         ("rsts:utils", "styleText") => {
             Some("styleText(format, text) | styleText.<style>...(text) — ANSI text styling")
         }
@@ -63,6 +65,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("rsts:fs", "readFileSync") => &["path", "encoding"][..],
         ("rsts:fs", "writeFileSync") => &["path", "data", "encoding"][..],
         ("rsts:http", "createRouter") => &[][..],
+        ("rsts:http", "HttpStatus") => &[][..],
         ("rsts:utils", "styleText") => &[][..],
         ("rsts:utils", "figlet") => &["text", "font"][..],
         (
@@ -88,6 +91,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             "{local}(\"file.txt\", \"Hello from rsts\", \"utf8\");"
         )),
         ("rsts:http", "createRouter") => Some(format!("const app: HttpRouter = {local}();")),
+        ("rsts:http", "HttpStatus") => {
+            Some(format!("const status: {local} = {local}.Ok;"))
+        }
         ("rsts:utils", "figlet") => Some(format!("const banner: string = {local}(\"HELLO\", \"slant\");")),
         ("rsts:cli", "input") => Some(format!(
             "const name: string = {local}({{ message: \"Project name?\", pattern: /^[a-z][a-z0-9-]*$/, patternMessage: \"lowercase, start with a letter\" }});"
@@ -110,6 +116,19 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("rsts:cli", "integer") => Some(format!(
             "const port: i64 = {local}({{ message: \"Port?\", default: 3000, min: 1, max: 65535 }});"
         )),
+        _ => None,
+    }
+}
+
+pub(super) fn native_enum_member_names(module: &str, name: &str) -> Option<Vec<String>> {
+    match (module, name) {
+        ("rsts:http", "HttpStatus") => Some(
+            rsts_core::module_loader::http_status_enum()
+                .members
+                .into_iter()
+                .map(|(member, _)| member)
+                .collect(),
+        ),
         _ => None,
     }
 }
@@ -248,6 +267,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("rsts:fs", "readFileSync"),
         ("rsts:fs", "writeFileSync"),
         ("rsts:http", "createRouter"),
+        ("rsts:http", "HttpStatus"),
         ("rsts:utils", "styleText"),
         ("rsts:utils", "figlet"),
         ("rsts:cli", "input"),
@@ -259,15 +279,22 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("rsts:cli", "integer"),
     ]
     .into_iter()
-    .map(|(module, name)| IndexedExport {
-        name: name.to_string(),
-        ty: native_import_detail(module, name)
-            .expect("native export must have signature details")
-            .to_string(),
-        parameters: native_parameter_names(module, name)
-            .expect("native export must have parameter names"),
-        kind: SymbolKind::Function,
-        uri: Url::parse(module).expect("native module URI must be valid"),
+    .map(|(module, name)| {
+        let kind = if (module, name) == ("rsts:http", "HttpStatus") {
+            SymbolKind::Enum
+        } else {
+            SymbolKind::Function
+        };
+        IndexedExport {
+            name: name.to_string(),
+            ty: native_import_detail(module, name)
+                .expect("native export must have signature details")
+                .to_string(),
+            parameters: native_parameter_names(module, name)
+                .expect("native export must have parameter names"),
+            kind,
+            uri: Url::parse(module).expect("native module URI must be valid"),
+        }
     })
     .collect()
 }

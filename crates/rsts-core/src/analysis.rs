@@ -211,6 +211,7 @@ pub struct AnalyzeContext<'a> {
     pub import_types: Option<&'a HashMap<String, Type>>,
     pub import_interfaces: Option<&'a HashMap<String, Vec<Field>>>,
     pub import_type_aliases: Option<&'a HashMap<String, Type>>,
+    pub import_enums: Option<&'a HashMap<String, crate::ast::ResolvedEnum>>,
     pub env_schema: Option<&'a crate::env::EnvSchema>,
 }
 
@@ -230,6 +231,7 @@ pub fn analyze_with_imports(
             import_types: Some(import_types),
             import_interfaces: Some(import_interfaces),
             import_type_aliases: Some(import_type_aliases),
+            import_enums: None,
             env_schema: None,
         },
     )
@@ -239,9 +241,11 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let empty_types = HashMap::new();
     let empty_interfaces = HashMap::new();
     let empty_aliases = HashMap::new();
+    let empty_enums = HashMap::new();
     let import_types = context.import_types.unwrap_or(&empty_types);
     let import_interfaces = context.import_interfaces.unwrap_or(&empty_interfaces);
     let import_type_aliases = context.import_type_aliases.unwrap_or(&empty_aliases);
+    let import_enums = context.import_enums.unwrap_or(&empty_enums);
     let mut diagnostics = Vec::new();
     let tokens = match crate::lexer::lex_spanned(source) {
         Ok(tokens) => tokens
@@ -421,6 +425,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         import_types,
         import_interfaces,
         import_type_aliases,
+        import_enums,
     );
     // Type-resolution diagnostics share the checker's subject-based range
     // resolution below, so anchor them to the offending type name.

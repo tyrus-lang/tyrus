@@ -20,6 +20,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 },
                 interface_fields: None,
                 type_alias_ty: None,
+                enum_info: None,
             },
         ),
         (
@@ -32,24 +33,58 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 },
                 interface_fields: None,
                 type_alias_ty: None,
+                enum_info: None,
             },
         ),
     ])
 }
 
 fn http_builtins() -> HashMap<String, ExportInfo> {
-    HashMap::from([(
-        "createRouter".to_string(),
-        ExportInfo {
-            target: "__rsts_http_createRouter".to_string(),
-            ty: Type::Function {
-                params: Vec::new(),
-                ret: Box::new(Type::Named("HttpRouter".to_string())),
+    HashMap::from([
+        (
+            "createRouter".to_string(),
+            ExportInfo {
+                target: "__rsts_http_createRouter".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Named("HttpRouter".to_string())),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
             },
-            interface_fields: None,
-            type_alias_ty: None,
-        },
-    )])
+        ),
+        (
+            "HttpStatus".to_string(),
+            ExportInfo {
+                target: "HttpStatus".to_string(),
+                ty: Type::Named("HttpStatus".to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: Some(http_status_enum()),
+            },
+        ),
+    ])
+}
+
+pub fn http_status_enum() -> ResolvedEnum {
+    ResolvedEnum {
+        repr: Type::I32,
+        nominal: false,
+        members: vec![
+            ("Ok".to_string(), Expr::IntLit(200)),
+            ("Created".to_string(), Expr::IntLit(201)),
+            ("NoContent".to_string(), Expr::IntLit(204)),
+            ("BadRequest".to_string(), Expr::IntLit(400)),
+            ("Unauthorized".to_string(), Expr::IntLit(401)),
+            ("Forbidden".to_string(), Expr::IntLit(403)),
+            ("NotFound".to_string(), Expr::IntLit(404)),
+            ("Conflict".to_string(), Expr::IntLit(409)),
+            ("UnprocessableEntity".to_string(), Expr::IntLit(422)),
+            ("TooManyRequests".to_string(), Expr::IntLit(429)),
+            ("InternalServerError".to_string(), Expr::IntLit(500)),
+        ],
+    }
 }
 
 fn utils_builtins() -> HashMap<String, ExportInfo> {
@@ -64,6 +99,7 @@ fn utils_builtins() -> HashMap<String, ExportInfo> {
                 ty: Type::Named(crate::style_text::STYLE_TEXT_MARKER.to_string()),
                 interface_fields: None,
                 type_alias_ty: None,
+                enum_info: None,
             },
         ),
         (
@@ -75,6 +111,7 @@ fn utils_builtins() -> HashMap<String, ExportInfo> {
                 ty: Type::Named(crate::figlet::FIGLET_MARKER.to_string()),
                 interface_fields: None,
                 type_alias_ty: None,
+                enum_info: None,
             },
         ),
     ])
@@ -91,6 +128,7 @@ fn cli_builtins() -> HashMap<String, ExportInfo> {
                     ty: crate::cli::prompt_type(builtin),
                     interface_fields: None,
                     type_alias_ty: None,
+                    enum_info: None,
                 },
             )
         })
@@ -119,6 +157,14 @@ pub fn native_export_info(
                 info.type_alias_ty.clone(),
             )
         })
+    })
+}
+
+pub fn native_export_enum(source: &str, name: &str) -> Option<ResolvedEnum> {
+    native_builtins(source).and_then(|builtins| {
+        builtins
+            .get(name)
+            .and_then(|info| info.enum_info.as_ref().cloned())
     })
 }
 
@@ -157,6 +203,7 @@ struct ExportInfo {
     ty: Type,
     interface_fields: Option<Vec<Field>>,
     type_alias_ty: Option<Type>,
+    enum_info: Option<ResolvedEnum>,
 }
 
 impl ModuleLoader<'_> {
@@ -195,6 +242,7 @@ impl ModuleLoader<'_> {
         let mut import_types = HashMap::new();
         let mut import_interfaces = HashMap::new();
         let mut import_type_aliases = HashMap::new();
+        let mut import_enums = HashMap::new();
         let mut occupied = HashSet::new();
 
         for import in &program.imports {
@@ -222,12 +270,20 @@ impl ModuleLoader<'_> {
                     )
                 })?;
                 symbols.insert(specifier.local.clone(), target.target.clone());
-                import_types.insert(specifier.local.clone(), target.ty.clone());
+                let ty = if target.enum_info.is_some() {
+                    Type::Named(specifier.local.clone())
+                } else {
+                    target.ty.clone()
+                };
+                import_types.insert(specifier.local.clone(), ty);
                 if let Some(fields) = &target.interface_fields {
                     import_interfaces.insert(specifier.local.clone(), fields.clone());
                 }
                 if let Some(alias_ty) = &target.type_alias_ty {
                     import_type_aliases.insert(specifier.local.clone(), alias_ty.clone());
+                }
+                if let Some(enum_info) = &target.enum_info {
+                    import_enums.insert(specifier.local.clone(), enum_info.clone());
                 }
             }
         }
@@ -238,6 +294,7 @@ impl ModuleLoader<'_> {
                 import_types: Some(&import_types),
                 import_interfaces: Some(&import_interfaces),
                 import_type_aliases: Some(&import_type_aliases),
+                import_enums: Some(&import_enums),
                 env_schema: self.env_schema,
             },
         );
@@ -281,6 +338,7 @@ impl ModuleLoader<'_> {
                 ty: item_type(item).unwrap(),
                 interface_fields: item_interface_fields(item),
                 type_alias_ty: item_type_alias_ty(item),
+                enum_info: item_enum_info(item),
             };
             declarations.insert(name.to_string(), info);
             symbols.insert(name.to_string(), target);
@@ -306,6 +364,32 @@ impl ModuleLoader<'_> {
         for test in &program.tests {
             let renamed = symbols.get(test).cloned().unwrap_or_else(|| test.clone());
             self.tests.push(renamed);
+        }
+        for (local, enum_info) in &import_enums {
+            let target = symbols.get(local).cloned().unwrap_or_else(|| local.clone());
+            if self
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::EnumDecl { name, .. } if name == &target))
+                || program
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, Item::EnumDecl { name, .. } if name == &target))
+            {
+                continue;
+            }
+            self.items.push(Item::EnumDecl {
+                name: target,
+                repr: enum_info.repr.clone(),
+                members: enum_info
+                    .members
+                    .iter()
+                    .map(|(name, value)| EnumMember {
+                        name: name.clone(),
+                        value: Some(value.clone()),
+                    })
+                    .collect(),
+            });
         }
         let mut renamer = Renamer::new(symbols);
         self.items.extend(
@@ -380,6 +464,13 @@ fn item_type_alias_ty(item: &Item) -> Option<Type> {
     }
 }
 
+fn item_enum_info(item: &Item) -> Option<ResolvedEnum> {
+    match item {
+        Item::EnumDecl { repr, members, .. } => Some(resolve_enum(repr, members).0),
+        _ => None,
+    }
+}
+
 struct Renamer {
     symbols: HashMap<String, String>,
     scopes: Vec<HashSet<String>>,
@@ -401,11 +492,15 @@ impl Renamer {
             Item::FnDecl {
                 name,
                 type_params,
-                params,
-                ret_type,
+                mut params,
+                mut ret_type,
                 mut body,
             } => {
                 let renamed = self.rename_global(&name);
+                for param in &mut params {
+                    self.rename_type(&mut param.ty);
+                }
+                self.rename_type(&mut ret_type);
                 self.push_scope();
                 for param in &params {
                     for name in param.pattern.binding_names() {
@@ -425,9 +520,10 @@ impl Renamer {
             Item::Stmt(Stmt::VarDecl {
                 mutable,
                 name,
-                ty,
+                mut ty,
                 mut value,
             }) => {
+                self.rename_type(&mut ty);
                 if let Some(value) = &mut value {
                     self.rename_expr(value);
                 }
@@ -453,7 +549,10 @@ impl Renamer {
 
     fn rename_stmt(&mut self, statement: &mut Stmt) {
         match statement {
-            Stmt::VarDecl { name, value, .. } => {
+            Stmt::VarDecl {
+                name, ty, value, ..
+            } => {
+                self.rename_type(ty);
                 if let Some(value) = value {
                     self.rename_expr(value);
                 }
@@ -665,6 +764,7 @@ impl Renamer {
             Expr::ArrowFn { params, body, .. } => {
                 self.push_scope();
                 for param in params {
+                    self.rename_type(&mut param.ty);
                     for name in param.pattern.binding_names() {
                         self.declare_local(name);
                     }
@@ -699,6 +799,77 @@ impl Renamer {
             | Expr::BoolLit(_)
             | Expr::Null
             | Expr::Topic => {}
+        }
+    }
+
+    fn rename_type(&mut self, ty: &mut Type) {
+        match ty {
+            Type::Named(name) => *name = self.rename_global(name),
+            Type::Array(inner)
+            | Type::Readonly(inner)
+            | Type::Ref(inner)
+            | Type::MutRef(inner)
+            | Type::Optional(inner)
+            | Type::KeyOf(inner)
+            | Type::Set(inner) => self.rename_type(inner),
+            Type::Tuple(elements) | Type::Union(elements) => {
+                for element in elements {
+                    self.rename_type(element);
+                }
+            }
+            Type::Function { params, ret } | Type::GenericFunction { params, ret, .. } => {
+                for param in params {
+                    self.rename_type(param);
+                }
+                self.rename_type(ret);
+            }
+            Type::Object(fields) => {
+                for field in fields {
+                    self.rename_type(&mut field.ty);
+                }
+            }
+            Type::Apply { name, args } => {
+                *name = self.rename_global(name);
+                for arg in args {
+                    self.rename_type(arg);
+                }
+            }
+            Type::Conditional {
+                check,
+                bound,
+                then,
+                otherwise,
+            } => {
+                self.rename_type(check);
+                self.rename_type(bound);
+                self.rename_type(then);
+                self.rename_type(otherwise);
+            }
+            Type::Map(key, value) => {
+                self.rename_type(key);
+                self.rename_type(value);
+            }
+            Type::TypeQuery(expr) | Type::Lit(expr) => self.rename_expr(expr),
+            Type::Infer
+            | Type::I32
+            | Type::I64
+            | Type::I128
+            | Type::Isize
+            | Type::U32
+            | Type::U64
+            | Type::U128
+            | Type::Usize
+            | Type::F32
+            | Type::F64
+            | Type::F128
+            | Type::Bool
+            | Type::Regex
+            | Type::Str
+            | Type::Void
+            | Type::Generic(_)
+            | Type::Unknown
+            | Type::Never
+            | Type::InferVar(_) => {}
         }
     }
 
