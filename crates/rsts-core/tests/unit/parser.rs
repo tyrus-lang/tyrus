@@ -60,7 +60,10 @@ fn parses_regexp_constructor_expression() {
 fn deferred_let_without_annotation_is_rejected() {
     let tokens = Token::lexer("let x;").filter_map(Result::ok).collect();
     let error = Parser::new(tokens).parse_program().unwrap_err();
-    assert!(error.contains("type annotation required"), "got: {error}");
+    assert!(
+        error.message.contains("type annotation required"),
+        "got: {error}"
+    );
 }
 
 #[test]
@@ -78,15 +81,21 @@ fn rejects_null_as_a_type() {
         .filter_map(Result::ok)
         .collect();
     let error = Parser::new(tokens).parse_program().unwrap_err();
-    assert!(error.contains("`null` is not a type"), "got: {error}");
-    assert!(error.contains("T?"), "got: {error}");
+    assert!(
+        error.message.contains("`null` is not a type"),
+        "got: {error}"
+    );
+    assert!(error.message.contains("T?"), "got: {error}");
 
     // Inside a union too.
     let tokens = Token::lexer("type MaybeName = string | null;")
         .filter_map(Result::ok)
         .collect();
     let error = Parser::new(tokens).parse_program().unwrap_err();
-    assert!(error.contains("`null` is not a type"), "got: {error}");
+    assert!(
+        error.message.contains("`null` is not a type"),
+        "got: {error}"
+    );
 }
 
 #[test]

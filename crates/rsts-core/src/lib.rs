@@ -6,6 +6,7 @@ pub mod definite_assignment;
 pub mod doc_comments;
 pub mod env;
 pub mod figlet;
+pub mod keywords;
 pub mod lexer;
 pub mod module_loader;
 pub mod parser;

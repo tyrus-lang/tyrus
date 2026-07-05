@@ -270,18 +270,23 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let mut parser = Parser::new_with_ranges(parser_tokens, parser_ranges);
     let mut program = match parser.parse_program() {
         Ok(program) => program,
-        Err(message) => {
-            let range = tokens
-                .get(parser.position())
-                .map(|token| token.range.clone())
-                .unwrap_or(0..source.len().min(1));
+        Err(error) => {
+            // A structured parser error carries its own code, span and help
+            // (for example `E0003` for a reserved keyword); otherwise fall back
+            // to the generic parse-error diagnostic at the current token.
+            let range = error.span.clone().unwrap_or_else(|| {
+                tokens
+                    .get(parser.position())
+                    .map(|token| token.range.clone())
+                    .unwrap_or(0..source.len().min(1))
+            });
             diagnostics.push(AnalysisDiagnostic {
-                code: "E0002".to_string(),
+                code: error.code.unwrap_or("E0002").to_string(),
                 range,
                 severity: DiagnosticSeverity::Error,
-                message,
+                message: error.message,
                 related: Vec::new(),
-                help: Vec::new(),
+                help: error.help,
             });
             return DocumentAnalysis {
                 diagnostics,

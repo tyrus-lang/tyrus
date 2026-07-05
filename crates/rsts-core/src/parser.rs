@@ -3,6 +3,52 @@ use crate::lexer::Token;
 use std::collections::HashSet;
 use std::ops::Range;
 
+/// A structured parser error.
+///
+/// Most parser paths still produce a plain message and convert to this type
+/// through [`From<String>`], leaving `code`, `span` and `help` empty; the
+/// analyzer then falls back to its generic parse-error diagnostic. Paths that
+/// need a stable, precise diagnostic (for example a reserved keyword used as an
+/// identifier, reported under `E0003`) populate those fields so the analyzer can
+/// surface the exact code, range and help instead of the generic fallback.
+#[derive(Debug, Clone)]
+pub struct ParseError {
+    pub message: String,
+    pub code: Option<&'static str>,
+    pub span: Option<Range<usize>>,
+    pub help: Vec<String>,
+}
+
+impl ParseError {
+    /// Creates a plain error carrying only a message.
+    pub fn new(message: impl Into<String>) -> Self {
+        ParseError {
+            message: message.into(),
+            code: None,
+            span: None,
+            help: Vec::new(),
+        }
+    }
+}
+
+impl From<String> for ParseError {
+    fn from(message: String) -> Self {
+        ParseError::new(message)
+    }
+}
+
+impl From<&str> for ParseError {
+    fn from(message: &str) -> Self {
+        ParseError::new(message)
+    }
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
 pub struct Parser {
     tokens: Vec<Token>,
     token_ranges: Vec<Range<usize>>,
@@ -523,7 +569,7 @@ impl Parser {
 
     // ── Program ──────────────────────────────────────────────────────────────
 
-    pub fn parse_program(&mut self) -> Result<Program, String> {
+    pub fn parse_program(&mut self) -> Result<Program, ParseError> {
         let mut items = vec![];
         let mut imports = vec![];
         let mut exports = vec![];
@@ -542,7 +588,8 @@ impl Parser {
                     other => {
                         return Err(format!(
                             "Expected `@test` before a top-level declaration, found {other:?}"
-                        ))
+                        )
+                        .into())
                     }
                 }
             } else {
@@ -560,9 +607,7 @@ impl Parser {
                     Item::FnDecl { name, .. } | Item::Stmt(Stmt::VarDecl { name, .. }) => {
                         tests.push(name.clone());
                     }
-                    _ => {
-                        return Err("`@test` must be followed by a function declaration".to_string())
-                    }
+                    _ => return Err("`@test` must be followed by a function declaration".into()),
                 }
             }
             if exported {
@@ -572,11 +617,7 @@ impl Parser {
                     | Item::TypeAlias { name, .. }
                     | Item::EnumDecl { name, .. }
                     | Item::Stmt(Stmt::VarDecl { name, .. }) => name.clone(),
-                    _ => {
-                        return Err(
-                            "`export` must be followed by a top-level declaration".to_string()
-                        )
-                    }
+                    _ => return Err("`export` must be followed by a top-level declaration".into()),
                 };
                 exports.push(name);
             }

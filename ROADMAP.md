@@ -29,8 +29,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Laços `while`
 - [x] Laços `for` no formato TypeScript
 - [x] Escopos léxicos em blocos
-- [x] Tipos opcionais `T?`, `??`, `?.` e unwrap `!`, sem aceitar `null` como
-      literal de usuário
+- [x] Tipos opcionais `T?`, `??`, `?.` e unwrap `!`, sem aceitar `null` como literal de usuário
 - [x] Ownership básico e invalidação após move para valores não `Copy`
 - [x] Empréstimos imutáveis `&T` e mutáveis `&mut T`
 - [x] Verificações básicas de exclusividade de empréstimos em compilação

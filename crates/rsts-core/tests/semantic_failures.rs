@@ -128,7 +128,7 @@ fn const_cannot_be_deferred() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     let error = Parser::new(tokens).parse_program().unwrap_err();
-    assert!(error.contains("const"), "got: {error}");
+    assert!(error.message.contains("const"), "got: {error}");
 }
 
 #[test]
