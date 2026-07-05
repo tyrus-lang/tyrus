@@ -76,12 +76,6 @@ my-api/
 
     schemas/
       user.rsts
-
-    config/
-      env.rsts
-
-    errors/
-      database.rsts
 ```
 
 Como cada camada já possui sua própria pasta, não é necessário repetir o nome da camada no arquivo.
@@ -825,7 +819,7 @@ row não decodificada
 ### 0 linhas
 
 ```text
-return null
+return null (não tem null no rsts, o que fazer nesse caso?)
 ```
 
 para métodos `find*`.
@@ -1013,6 +1007,8 @@ Hyper
 Tokio
 ```
 
+(Me explique o que vai fazer o Axum, Tower, Hyper e Tokio)
+
 Isso não aparece no `rsts.json`.
 
 Não usar:
@@ -1036,6 +1032,9 @@ Deve gerar exemplo funcional com:
 
 - rota GET;
 - rota POST;
+- rota PUT;
+- rota PATCH;
+- rota DELETE;
 - schemas;
 - controller;
 - service;
