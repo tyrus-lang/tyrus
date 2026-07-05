@@ -137,7 +137,19 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] ABI tipada para callbacks síncronos, com liberação de ambientes temporários e preservação de closures armazenadas
 - [x] Captura de recursos não-`Copy`, escolha entre move/borrow e validação de closures que escapam do escopo
 - [ ] Compatibilidade progressiva com a superfície moderna do TypeScript 7, com matriz explícita de recursos suportados, divergentes e pendentes
-- [ ] Imports default e por namespace, reexports e resolução de pacotes externos
+- [x] Imports nomeados com alias: `import { add as sum } from "./math"`
+- [ ] Import default: `import sum from "./math"`
+- [ ] Import por namespace: `import * as math from "./math"`
+- [ ] Imports mistos quando fizerem sentido para a semântica do rsts: `import sum, { minus } from "./math"`
+- [ ] Export nomeado por declaração já existente deve continuar como forma mínima: `export const sum = ...`, `export function sum(...) { ... }`, `export interface User { ... }` e `export type User = ...`
+- [ ] Export separado de bindings já declarados: `const sum = ...; export { sum };`
+- [ ] Export múltiplo separado: `export { sum, minus };`
+- [ ] Export com alias: `export { sum as add };`
+- [ ] Export default por referência: `const sum = ...; export default sum;`
+- [ ] Export default por declaração: `export default function sum(...) { ... }` e `export default const sum = ...`
+- [ ] Export misto default e nomeado quando adotado pela gramática: `export default sum, { minus };`
+- [ ] Reexports de módulos locais: `export { sum } from "./math"` e `export * from "./math"`
+- [ ] Resolução de pacotes externos
 - [ ] Visibilidade pública e privada
 - [ ] Macros e metaprogramação (macros higiênicas ou equivalente)
 - [ ] Sistema de atributos/decorators (`@test`, `@deprecated`, serialization hints etc.)
@@ -356,4 +368,3 @@ parcialmente prontos, com o que já existe marcado.
 - [ ] FFI C, WebAssembly e sistema de pacotes
 
 ---
-
