@@ -1761,3 +1761,45 @@ fn format_document_edits_is_noop_when_already_formatted() {
     let formatted = rsts_fmt::format_source("const x: i32 = 1;\n", &config);
     assert!(crate::positions::format_document_edits(&formatted, &config).is_none());
 }
+
+#[test]
+fn reserved_keyword_ranges_marks_reserved_words_outside_member_position() {
+    // `and` used as a name is reserved and highlighted.
+    let source = "const and = 1;\n";
+    let ranges = crate::positions::reserved_keyword_ranges(source);
+    let start = source.find("and").unwrap();
+    assert_eq!(ranges, vec![start..start + "and".len()]);
+
+    // A plain identifier is not reserved.
+    assert!(crate::positions::reserved_keyword_ranges("const value = 1;\n").is_empty());
+}
+
+#[test]
+fn reserved_keyword_ranges_skips_member_access() {
+    // `get`/`set` are reserved but valid as member names; not highlighted.
+    let source = "const x = obj.get;\nconst y = obj?.set;\n";
+    assert!(crate::positions::reserved_keyword_ranges(source).is_empty());
+}
+
+#[test]
+fn encode_semantic_tokens_delta_encodes_by_type() {
+    // Two keywords on the same line: `class` (0..5) and `public` (6..12).
+    let source = "class public\n";
+    let entries = vec![
+        (0usize..5usize, crate::positions::SEMANTIC_TOKEN_KEYWORD),
+        (6usize..12usize, crate::positions::SEMANTIC_TOKEN_KEYWORD),
+    ];
+    let tokens = crate::positions::encode_semantic_tokens(source, entries);
+    assert_eq!(tokens.len(), 2);
+    assert_eq!(tokens[0].delta_line, 0);
+    assert_eq!(tokens[0].delta_start, 0);
+    assert_eq!(tokens[0].length, 5);
+    assert_eq!(
+        tokens[0].token_type,
+        crate::positions::SEMANTIC_TOKEN_KEYWORD
+    );
+    // Second token is delta-encoded from the first's start (6 - 0 = 6).
+    assert_eq!(tokens[1].delta_line, 0);
+    assert_eq!(tokens[1].delta_start, 6);
+    assert_eq!(tokens[1].length, 6);
+}

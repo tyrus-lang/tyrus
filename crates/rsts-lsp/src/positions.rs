@@ -124,6 +124,70 @@ pub(super) fn byte_range_to_lsp(source: &str, range: std::ops::Range<usize>) -> 
     )
 }
 
+/// Semantic token type indices into the legend declared in `initialize`. The
+/// order here must match the `token_types` vector there.
+pub(super) const SEMANTIC_TOKEN_PARAMETER: u32 = 0;
+pub(super) const SEMANTIC_TOKEN_KEYWORD: u32 = 1;
+
+/// Byte ranges of words reserved for a future language feature
+/// (`rsts_core::keywords::RESERVED_FUTURE`) used outside member position. They
+/// lex as identifiers, so surfacing them as `keyword` semantic tokens gives
+/// editors the reserved-word highlighting from the compiler's single source,
+/// without a per-editor grammar. Member access (`obj.get`) is permissive and is
+/// skipped, mirroring the `(?<!\.)` guard in the TextMate grammar.
+pub(super) fn reserved_keyword_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
+    use rsts_core::lexer::Token;
+    let Ok(tokens) = rsts_core::lexer::lex_spanned(source) else {
+        return Vec::new();
+    };
+    let mut ranges = Vec::new();
+    let mut previous: Option<&Token> = None;
+    for (token, range) in &tokens {
+        if let Token::Ident(name) = token {
+            let is_member = matches!(previous, Some(Token::Dot | Token::OptChain));
+            if !is_member && rsts_core::keywords::is_reserved_future(name) {
+                ranges.push(range.clone());
+            }
+        }
+        previous = Some(token);
+    }
+    ranges
+}
+
+/// Delta-encodes `(range, token_type)` entries into LSP semantic tokens. Entries
+/// are sorted by start and de-duplicated so callers can merge several token
+/// kinds (e.g. parameters and keywords) freely.
+pub(super) fn encode_semantic_tokens(
+    source: &str,
+    mut entries: Vec<(std::ops::Range<usize>, u32)>,
+) -> Vec<SemanticToken> {
+    entries.sort_by(|a, b| a.0.start.cmp(&b.0.start));
+    entries.dedup_by(|a, b| a.0 == b.0);
+    let mut tokens = Vec::with_capacity(entries.len());
+    let mut prev_line = 0u32;
+    let mut prev_char = 0u32;
+    for (range, token_type) in entries {
+        let pos = byte_offset_to_position(source, range.start);
+        let length = (range.end - range.start) as u32;
+        let delta_line = pos.line - prev_line;
+        let delta_start = if delta_line == 0 {
+            pos.character - prev_char
+        } else {
+            pos.character
+        };
+        tokens.push(SemanticToken {
+            delta_line,
+            delta_start,
+            length,
+            token_type,
+            token_modifiers_bitset: 0,
+        });
+        prev_line = pos.line;
+        prev_char = pos.character;
+    }
+    tokens
+}
+
 /// Formats `source` with `rsts-fmt` and returns a single whole-document edit, or
 /// `None` when it is already formatted. Kept separate from the async
 /// `formatting` handler so the formatting logic is unit-testable without a

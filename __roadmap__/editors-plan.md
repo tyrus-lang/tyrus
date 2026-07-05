@@ -85,9 +85,9 @@ crates/rsts-core (+ codegen / fmt / lint)
 
 ### Fase 2 — Fortalecer o `rsts-lsp`
 
-- [ ] **Semantic tokens**: estender a legend (além de `parameter`) e emitir token para keywords/palavras reservadas no range exato; registrar `semanticTokenTypes`/`scopes` no `package.json` da extensão. Testes cobrindo o range.
-- [ ] Rename, references, signature help, code actions, auto-import.
-- [x] Formatação via `rsts-fmt` pelo LSP (feito na Fase 1). Falta: diagnostics do `rsts-lint` pelo LSP.
+- [x] **Semantic tokens**: legend estendida com `keyword` (além de `parameter`); o handler emite `keyword` para palavras reservadas-futuras no range exato, via `rsts_core::keywords` (fonte única), excluindo acesso a membro (`obj.get`) como a gramática. Escopo mapeado no `package.json` (`keyword` -> `keyword.other.reserved.rsts`). Núcleo testável em `positions::{reserved_keyword_ranges, encode_semantic_tokens}` com testes. **Decisão de escopo:** só as reservadas-futuras (que lexam como `Ident`); keywords ativas ficam com a gramática rica do TextMate — emiti-las como um único tipo `keyword` achataria a granularidade de cor no VS Code. Ampliar para mais categorias é a Fase 8.
+- [x] `code_action` já existe. **Falta**: `rename`, `references`, `signature_help` (3 features independentes) e confirmar `auto-import`.
+- [x] Formatação via `rsts-fmt` pelo LSP (feito na Fase 1) **e** diagnostics do `rsts-lint` pelo LSP (já existia em `backend.rs`, publica via `lint_diagnostic_to_lsp`).
 
 ### Fase 3 — Codegen em Rust (xtask) das gramáticas
 

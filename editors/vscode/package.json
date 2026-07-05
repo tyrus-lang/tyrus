@@ -112,7 +112,8 @@
       {
         "language": "rsts",
         "scopes": {
-          "parameter": ["variable.parameter.rsts"]
+          "parameter": ["variable.parameter.rsts"],
+          "keyword": ["keyword.other.reserved.rsts"]
         }
       }
     ]

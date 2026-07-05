@@ -46,7 +46,12 @@ impl LanguageServer for Backend {
                     SemanticTokensServerCapabilities::SemanticTokensOptions(
                         SemanticTokensOptions {
                             legend: SemanticTokensLegend {
-                                token_types: vec![SemanticTokenType::new("parameter")],
+                                // Index order must match SEMANTIC_TOKEN_PARAMETER
+                                // and SEMANTIC_TOKEN_KEYWORD below.
+                                token_types: vec![
+                                    SemanticTokenType::PARAMETER,
+                                    SemanticTokenType::KEYWORD,
+                                ],
                                 token_modifiers: vec![],
                             },
                             full: Some(SemanticTokensFullOptions::Bool(true)),
@@ -684,44 +689,28 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let analysis = analyze(&source);
-        // Highlight parameter uses (in the body) and their declarations (in the
-        // signature) — the grammar only colors the first parameter, so the
-        // declarations are surfaced here for every one.
-        let mut sorted = analysis.parameter_refs(&source);
-        sorted.extend(
-            analysis
-                .symbols
-                .iter()
-                .filter(|symbol| symbol.kind == SymbolKind::Parameter)
-                .map(|symbol| symbol.declaration.clone()),
-        );
-        sorted.sort_by_key(|range| range.start);
-        sorted.dedup();
-        let mut tokens = Vec::new();
-        let mut prev_line = 0u32;
-        let mut prev_char = 0u32;
-        for range in sorted {
-            let pos = byte_offset_to_position(&source, range.start);
-            let length = (range.end - range.start) as u32;
-            let delta_line = pos.line - prev_line;
-            let delta_start = if delta_line == 0 {
-                pos.character - prev_char
-            } else {
-                pos.character
-            };
-            tokens.push(SemanticToken {
-                delta_line,
-                delta_start,
-                length,
-                token_type: 0,
-                token_modifiers_bitset: 0,
-            });
-            prev_line = pos.line;
-            prev_char = pos.character;
+        let mut entries: Vec<(std::ops::Range<usize>, u32)> = Vec::new();
+        // Parameter uses (in the body) and their declarations (in the signature)
+        // — the grammar only colors the first parameter, so the declarations are
+        // surfaced here for every one.
+        for range in analysis.parameter_refs(&source) {
+            entries.push((range, SEMANTIC_TOKEN_PARAMETER));
+        }
+        for symbol in analysis
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.kind == SymbolKind::Parameter)
+        {
+            entries.push((symbol.declaration.clone(), SEMANTIC_TOKEN_PARAMETER));
+        }
+        // Words reserved for future features, from the compiler's single source,
+        // so every editor colors them without duplicating the list.
+        for range in reserved_keyword_ranges(&source) {
+            entries.push((range, SEMANTIC_TOKEN_KEYWORD));
         }
         Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {
             result_id: None,
-            data: tokens,
+            data: encode_semantic_tokens(&source, entries),
         })))
     }
 }
