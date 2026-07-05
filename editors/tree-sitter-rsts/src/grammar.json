@@ -4685,22 +4685,6 @@
   ],
   "conflicts": [
     [
-      "parenthesized_expression",
-      "arrow_function"
-    ],
-    [
-      "tuple_type",
-      "array_literal"
-    ],
-    [
-      "_type",
-      "primary_expression"
-    ],
-    [
-      "object_type",
-      "object"
-    ],
-    [
       "block",
       "object"
     ],
@@ -4709,14 +4693,6 @@
       "primary_expression"
     ],
     [
-      "parameters",
-      "parenthesized_expression"
-    ],
-    [
-      "parameter",
-      "_expression"
-    ],
-    [
       "array_pattern",
       "array_literal"
     ],
@@ -4729,48 +4705,8 @@
       "primary_expression"
     ],
     [
-      "object_pattern",
-      "primary_expression"
-    ],
-    [
-      "parameter",
-      "type_identifier"
-    ],
-    [
-      "parameters",
-      "parenthesized_type"
-    ],
-    [
-      "parameter",
-      "_type"
-    ],
-    [
-      "object_pattern",
-      "object_type"
-    ],
-    [
-      "array_pattern",
-      "tuple_type"
-    ],
-    [
       "parenthesized_type",
       "_function_type_parameter"
-    ],
-    [
-      "function_type",
-      "parenthesized_type"
-    ],
-    [
-      "primary_expression",
-      "arrow_function"
-    ],
-    [
-      "call_expression",
-      "binary_expression"
-    ],
-    [
-      "call_expression",
-      "primary_expression"
     ]
   ],
   "precedences": [],

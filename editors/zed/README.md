@@ -14,3 +14,11 @@ This is a **scaffold**: it wires the language server and references the Tree-sit
 
 1. Build the `rsts` compiler (`./scripts/rsts`) and make sure `rsts` is on your `PATH`.
 2. In Zed: `zed: install dev extension` and select this `editors/zed` directory.
+
+## How to test
+
+1. From the repo root run `./scripts/rsts` (compiler + `rsts` on `PATH`) and `./scripts/editors` (regenerates the grammar and highlights).
+2. Set `commit` under `[grammars.rsts]` in `extension.toml` to the current repo SHA (`git rev-parse HEAD`).
+3. In Zed run `zed: install dev extension` and pick `editors/zed` (Zed builds the WASM extension and the tree-sitter grammar).
+4. Open a real example, e.g. `../hello-rsts/src/bitwise/examples.rsts`. Check: tree-sitter highlighting (keywords, types, strings, functions); the LSP provides hover, completion, diagnostics, rename, and references.
+5. After editing the grammar or extension, run `zed: reload extensions`.

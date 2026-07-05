@@ -55,3 +55,10 @@ vim.api.nvim_create_autocmd("FileType", {
 ```
 
 With the server attached you get the full feature set over LSP, including project-wide **rename** (`vim.lsp.buf.rename()`) and **references** (`vim.lsp.buf.references()`). Formatting uses `vim.lsp.buf.format()`.
+
+## How to test
+
+1. Build the compiler and language server, and put `rsts` on your `PATH`: run `./scripts/rsts` from the repo root.
+2. Regenerate the editor artifacts (only needed after changing the lexicon/grammar): `./scripts/editors`.
+3. Add `editors/neovim` to the runtime path and register the server (snippets above), then open a real example, e.g. `nvim ../hello-rsts/src/bitwise/examples.rsts`.
+4. Check: keywords/types/strings are colored (from `syntax/rsts.vim`); `K` shows hover types; `<C-x><C-o>` or your completion shows symbols; errors underline; `:lua vim.lsp.buf.rename()` renames across files; `:lua vim.lsp.buf.references()` lists uses.

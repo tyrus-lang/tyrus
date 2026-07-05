@@ -1,21 +1,24 @@
-# rsts for IntelliJ (deferred)
+# rsts for IntelliJ / WebStorm
 
-IntelliJ support is **not implemented yet** — it is deferred until there is demand, as noted in `__roadmap__/editors-plan.md`. This file records the recommended approach so it is a small, well-scoped project when the time comes.
+Applies to every JetBrains IDE (IntelliJ IDEA, **WebStorm**, PyCharm, ...), since they share the same platform.
 
-## Recommended approach: reuse `rsts lsp` over LSP
+You can use rsts **today** via [LSP4IJ](https://github.com/redhat-developer/lsp4ij) — no plugin to build. A bundled native plugin is deferred until there is demand (see `__roadmap__/editors-plan.md`); the LSP4IJ path already gives the full feature set.
 
-Do **not** reimplement a lexer/parser/checker for IntelliJ. The rsts compiler already exposes everything through the `rsts lsp` language server; IntelliJ should consume it, exactly like the VS Code, Neovim, and Zed integrations.
+Do **not** reimplement a lexer/parser/checker for IntelliJ. The rsts compiler exposes everything through the `rsts lsp` language server; the IDE consumes it, exactly like the VS Code, Neovim, and Zed integrations.
 
-Two ways to wire an LSP server into IntelliJ:
+## How to test (via LSP4IJ, no plugin)
 
-- **[LSP4IJ](https://github.com/redhat-developer/lsp4ij)** — a free, open-source plugin that lets you declare an external LSP server via configuration or a lightweight companion plugin. Works on IntelliJ Community. This is the recommended path.
-- **IntelliJ's native LSP API** — available in paid JetBrains IDEs (Ultimate, etc.). More integrated but not on Community.
+1. From the repo root run `./scripts/rsts` so `rsts` is on your `PATH`.
+2. Install the **LSP4IJ** plugin: Settings → Plugins → Marketplace → search "LSP4IJ".
+3. Settings → Languages & Frameworks → Language Servers → `+` (New Language Server):
+   - Name: `rsts`;
+   - Command: `rsts lsp`;
+   - Mappings → File name patterns: `*.rsts`.
+4. Open a real example (e.g. `hello-rsts/src/bitwise/examples.rsts`). Check: diagnostics, hover, completion, go to definition, find references, rename, and signature help all come from the server. (Base token coloring is limited without a native grammar; semantic tokens from the LSP still apply.)
 
-A minimal plugin would:
+## A future native plugin (deferred)
 
-1. register the `rsts` file type (`*.rsts`);
-2. start the language server with the command `rsts lsp`, using the directory containing `rsts.json` as the project root;
-3. rely on the server for diagnostics, completion, hover, go to definition, references, rename, signature help, and semantic tokens.
+A minimal plugin would register the `rsts` file type (`*.rsts`) and start `rsts lsp` (project root = the directory with `rsts.json`), relying on the server for all intelligence. Two wiring options: the **LSP4IJ** API (works on Community) or IntelliJ's **native LSP API** (paid IDEs). It is a separate Kotlin/Gradle project (needs the IntelliJ Platform SDK), which is why it is deferred.
 
 ## What is intentionally out of scope
 
