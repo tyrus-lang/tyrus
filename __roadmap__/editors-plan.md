@@ -1,0 +1,138 @@
+# Ecossistema de editores da rsts
+
+## Objetivo
+
+Manter toda a inteligência da linguagem centralizada no compilador e no `rsts-lsp`, para que VS Code, Neovim, Zed e (talvez) IntelliJ consumam os mesmos recursos sem duplicar lógica nem redigitar listas (keywords, tipos, operadores). Adicionar um editor deve ser "plugar o cliente LSP + mais um alvo do gerador", nunca copiar regra de linguagem.
+
+## Princípio: fonte única
+
+- A fonte de verdade é o **compilador** (`crates/rsts-core`): léxico, parser, AST, tipos, borrow checker e diagnósticos. O `rsts-lsp` consome o compilador; os editores consomem o LSP. Nenhuma extensão contém regra semântica, parser ou checker próprio.
+- Todo artefato **estático** de editor (gramática de realce, snippets de keyword, tabelas de lexer) é **gerado ou derivado** do léxico do compilador, nunca mantido à mão em cada editor. Ex.: `RESERVED_FUTURE` em `crates/rsts-core/src/keywords.rs` é a fonte das palavras reservadas para todos os editores.
+
+## Estrutura do repositório (mantida — já é a idiomática do Rust)
+
+```text
+rsts/                      # workspace Cargo
+├── Cargo.toml             # pacote raiz `rsts` (CLI) + [workspace]
+├── src/                   # fonte do binário CLI (main.rs, sealed_env.rs)
+├── crates/
+│   ├── rsts-core/         # lexer, parser, AST, análise, tipos, borrow checker, diagnósticos
+│   ├── rsts-codegen/      # geração de LLVM IR / código nativo
+│   ├── rsts-lsp/          # Language Server (consome core/fmt/lint)
+│   ├── rsts-fmt/          # formatador oficial
+│   ├── rsts-lint/         # linter (regras de qualidade/arquiteturais/HTTP/REST)
+│   ├── rsts-runtime/      # runtime / staticlib
+│   └── rsts-validators/   # validator decorations
+├── editors/
+│   └── vscode/            # cliente VS Code (futuro: zed/, neovim/, intellij/)
+├── scripts/               # rsts, code
+└── __roadmap__/, *.md     # docs e roadmaps
+# exemplos executáveis vivem em ../hello-rsts (repo separado, ver AGENTS.md)
+```
+
+Decisão avaliada: **não renomear** `crates/rsts-core` → `compiler/` etc. O layout de workspace com `crates/rsts-*` é o padrão idiomático (rust-analyzer, ripgrep, Deno) e alinha nome-do-crate com a pasta. Não há `docs/`/`examples/`/`tests/` no topo porque testes ficam dentro de cada crate (convenção Rust), docs são os `.md` + `__roadmap__`, e exemplos moram em `../hello-rsts`.
+
+## Responsabilidades
+
+### `crates/rsts-core` (compilador / front-end)
+
+Lexer, parser, AST, resolver, symbol table, type checker, borrow checker e diagnósticos. **Não** depende de LSP, VS Code, formatter, linter nem de extensões. É a fonte única do léxico e da semântica.
+
+### `crates/rsts-codegen` e `crates/rsts-runtime`
+
+Geração de LLVM IR / código nativo e o runtime/staticlib.
+
+### `crates/rsts-lsp`
+
+Consome o compilador e expõe via LSP: diagnostics, hover, completion, go to definition, rename, references, semantic tokens, code actions, auto-import, signature help, e integração com formatter e linter.
+
+### `crates/rsts-fmt` e `crates/rsts-lint`
+
+Formatação oficial (lê `rsts-fmt.json`, usa parser/AST, preserva semântica) e regras de qualidade/arquiteturais (lê `rsts-lint.json`, produz diagnostics e quick fixes).
+
+### `src/` (binário CLI `rsts`)
+
+Parsing de argumentos e orquestração dos comandos (`build`, `check`, `run`, `fmt`, ...). Mantém-se fino; `sealed_env.rs` é o único módulo extra por ser glue específico da CLI (chaves `age`, fingerprint, IO no config do usuário), sem lógica de linguagem.
+
+### `editors/*`
+
+Apenas: registrar a linguagem, realce estático (gerado), snippets, iniciar/conectar ao `rsts-lsp` e expor comandos do editor. **Nenhuma regra de linguagem.**
+
+## Realce de sintaxe em fonte única (duas camadas)
+
+O realce vem de duas camadas complementares, ambas derivadas do léxico do compilador:
+
+1. **Semantic tokens via LSP** — o realce preciso e editor-agnóstico. O `rsts-lsp` já expõe semantic tokens (hoje só `parameter`). Classificar keywords/reservadas/tipos como semantic tokens vindos da mesma análise dá realce **idêntico e sempre em sincronia** em qualquer editor com cliente LSP.
+2. **Gramáticas estáticas geradas (fast-paint)** — colorem no instante que o arquivo abre e quando o LSP está fora. Cada editor tem seu formato (TextMate no VS Code, Tree-sitter no Zed/Neovim, tabelas no IntelliJ), mas todas são **geradas** por um codegen em Rust (`xtask`) que faz `use rsts_core::keywords` direto — type-safe, sem parsear código, compartilhando a lista exata. Modo `--write` (gera) e `--check` (falha no CI se divergiu).
+
+## Fluxo ideal
+
+```text
+Editor (VS Code / Neovim / Zed / IntelliJ)
+  ↓  cliente/extensão fina
+rsts-lsp
+  ↓
+crates/rsts-core (+ codegen / fmt / lint)
+```
+
+## Fases
+
+### Fase 1 — Consolidar o VS Code
+
+- [ ] Garantir que a extensão apenas consome o LSP (sem regra de linguagem).
+- [ ] Diagnostics, hover, completion e formatting via LSP.
+- [ ] O realce estático passa a ser saída **gerada** (ver Fase 3), não editado à mão.
+
+### Fase 2 — Fortalecer o `rsts-lsp`
+
+- [ ] **Semantic tokens**: estender a legend (além de `parameter`) e emitir token para keywords/palavras reservadas no range exato; registrar `semanticTokenTypes`/`scopes` no `package.json` da extensão. Testes cobrindo o range.
+- [ ] Rename, references, signature help, code actions, auto-import.
+- [ ] Diagnostics do `rsts-lint` e formatação via `rsts-fmt` pelo LSP.
+
+### Fase 3 — Codegen em Rust (xtask) das gramáticas
+
+- [ ] Criar `xtask`/`tools/editor-gen` no workspace, dependendo de `rsts-core`.
+- [ ] Gerar o pattern de reservadas do TextMate (`keyword.other.reserved.rsts`) a partir de `RESERVED_FUTURE`, substituindo o pattern escrito à mão na Fase 6 de `implemented-keywords.md`. Região marcada por sentinelas no JSON, ou geração total.
+- [ ] Modo `--check` no CI que falha se a gramática divergiu da fonte.
+- [ ] Documentar o fluxo: editar só `keywords.rs`, rodar o gerador; nunca editar o artefato gerado.
+
+### Fase 4 — Estabilizar a API pública de tooling do `rsts-core`
+
+Grande parte **já existe** (`analysis::analyze()`, parser, AST, e `rsts-lsp`/`rsts-fmt`/`rsts-lint` já consomem `rsts-core`). O trabalho é nomear/estabilizar a superfície pública compartilhada, não criar camada nova.
+
+- [ ] Revisar/estabilizar as entradas usadas por LSP/fmt/lint/docs: `parse`, `check`, `getSymbols`, `getDiagnostics`, `format`, `runLint`, `getCompletions`, `getHover`, `getCodeActions`.
+
+### Fase 5 — Neovim (suporte mais barato; validar cedo)
+
+- [ ] `editors/neovim/` com `README.md` + `init.lua` (config de cliente LSP + ftdetect).
+- [ ] Tree-sitter highlights gerado pelo mesmo `xtask` (fast-paint).
+
+### Fase 6 — Zed
+
+- [ ] `editors/zed/` com `extension.toml` + `README.md`, consumindo o `rsts-lsp`.
+- [ ] Alvo no `xtask` que gera o `highlights.scm` (Tree-sitter) a partir do léxico.
+- [ ] Empacotamento/instalação documentados (análogo ao `scripts/code`).
+
+### Fase 7 — IntelliJ (sob demanda)
+
+- [ ] Avaliar caminho: plugin LSP (semantic tokens) vs. lexer nativo. Só implementar se houver demanda — tende a exigir mais trabalho.
+
+### Fase 8 — Generalizar o léxico gerado
+
+- [ ] Expandir a fonte única além das reservadas: keywords ativas, tipos primitivos e operadores.
+- [ ] Migrar as demais seções das gramáticas para geração, reduzindo edição manual ao mínimo.
+
+## Regras importantes
+
+- Nenhum editor implementa regra semântica, parser ou checker próprio.
+- Todo diagnóstico vem do compilador, do `rsts-lint` ou do `rsts-lsp`.
+- Todo formatter usa `rsts-fmt`; toda regra arquitetural vem do `rsts-lint`.
+- Todo artefato estático de editor (gramática, snippets de keyword) é gerado a partir do léxico do compilador, nunca mantido à mão.
+
+## Decisões
+
+- **Layout mantido** em `crates/rsts-*` (idiomático do Rust); sem reorganização para `compiler/lsp/...`.
+- **Fonte única em Rust**, não um arquivo de dados neutro: o parser/analyzer já dependem de `keywords.rs`, e um codegen em Rust compartilha os tipos diretamente, sem parsing frágil.
+- **Codegen em Rust (xtask)**, não em Node: evita regex sobre código-fonte, dá type-safety e roda no mesmo `cargo`/CI dos demais checks.
+- **Ordem Neovim antes de Zed**: suporte a Neovim é quase de graça (cliente LSP + ftdetect) e valida cedo que o LSP é editor-agnóstico.
+- O foco imediato é **fortalecer o `rsts-lsp`** e garantir que toda inteligência fique fora das extensões.
