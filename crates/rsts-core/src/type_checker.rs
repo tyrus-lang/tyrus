@@ -3567,14 +3567,24 @@ impl TypeChecker {
             return optional_value_type(ValueType::Known(return_type), optional_receiver);
         }
         if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpRouter") {
-            let handler = Type::Function {
-                params: vec![Type::Ref(Box::new(Type::Named("HttpRequest".to_string())))],
-                ret: Box::new(Type::Named("HttpResponse".to_string())),
-            };
+            let is_route = matches!(
+                method,
+                "get"
+                    | "post"
+                    | "put"
+                    | "patch"
+                    | "delete"
+                    | "head"
+                    | "options"
+                    | "connect"
+                    | "trace"
+                    | "all"
+            );
+            if is_route {
+                self.check_http_route_options(method, args);
+                return ValueType::Known(Type::Void);
+            }
             let expected = match method {
-                "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "connect"
-                | "trace" | "all" => Some(vec![Type::Str, handler]),
-                "fallback" => Some(vec![handler]),
                 "cors" => Some(vec![Type::Named("CorsOptions".to_string())]),
                 "listen" => Some(vec![Type::I32]),
                 _ => None,
@@ -4762,6 +4772,126 @@ impl TypeChecker {
                     .iter()
                     .any(|field| field.name == *actual_name)
             })
+    }
+
+    fn check_http_route_options(&mut self, method: &str, args: &[Expr]) {
+        if args.len() != 2 {
+            self.error(
+                "E0061",
+                format!(
+                    "method `{method}` expects 2 argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        if let Some(path) = args.first() {
+            let actual = self.check_expr(path);
+            self.require_assignable(&Type::Str, &actual, method, "E0308");
+        }
+        let Some(options) = args.get(1) else {
+            return;
+        };
+        let Expr::ObjectLit(fields) = options else {
+            self.check_expr(options);
+            self.error(
+                "E0308",
+                "HTTP routes expect a route options object with a `handler` field".to_string(),
+                Some(method),
+            );
+            return;
+        };
+        let mut has_handler = false;
+        for (field, value) in fields {
+            match field.as_str() {
+                "handler" => {
+                    has_handler = true;
+                    let actual = self.check_expr(value);
+                    if !self.is_http_schema_handler(&actual) {
+                        self.error(
+                            "E0308",
+                            "HTTP route `handler` must accept a borrowed request schema and return a response schema".to_string(),
+                            Some(field),
+                        );
+                    }
+                }
+                "body" | "params" | "query" | "headers" | "cookies" => {
+                    self.check_http_schema_reference(field, value);
+                }
+                "response" => {
+                    self.check_http_response_schema_reference(value);
+                }
+                _ => {
+                    self.check_expr(value);
+                    self.error(
+                        "E0609",
+                        format!("unknown HTTP route option `{field}`"),
+                        Some(field),
+                    );
+                }
+            }
+        }
+        if !has_handler {
+            self.error(
+                "E2741",
+                "HTTP route options object is missing required field `handler`".to_string(),
+                Some(method),
+            );
+        }
+    }
+
+    fn check_http_schema_reference(&mut self, field: &str, value: &Expr) {
+        let Expr::Ident(name) = value else {
+            self.check_expr(value);
+            self.error(
+                "E0308",
+                format!("HTTP route `{field}` schema must be a named interface"),
+                Some(field),
+            );
+            return;
+        };
+        if !self.is_supported_http_schema(name) {
+            self.error(
+                "E0308",
+                format!("HTTP route `{field}` schema `{name}` is not a supported interface"),
+                Some(name),
+            );
+        }
+    }
+
+    fn check_http_response_schema_reference(&mut self, value: &Expr) {
+        match value {
+            Expr::Ident(_) => self.check_http_schema_reference("response", value),
+            Expr::ObjectLit(responses) => {
+                if responses.is_empty() {
+                    self.error(
+                        "E2741",
+                        "HTTP route `response` object must declare at least one status code"
+                            .to_string(),
+                        Some("response"),
+                    );
+                }
+                for (status, schema) in responses {
+                    if status.parse::<u16>().is_err() {
+                        self.error(
+                            "E0308",
+                            format!("HTTP response key `{status}` must be a numeric status code"),
+                            Some(status),
+                        );
+                    }
+                    self.check_http_schema_reference("response", schema);
+                }
+            }
+            _ => {
+                self.check_expr(value);
+                self.error(
+                    "E0308",
+                    "HTTP route `response` must be a schema interface or a status-code object"
+                        .to_string(),
+                    Some("response"),
+                );
+            }
+        }
     }
 
     fn excess_object_field(&self, expected: &Type, actual: &ValueType) -> Option<String> {

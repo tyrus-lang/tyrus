@@ -1853,6 +1853,7 @@ impl Parser {
                     while !matches!(self.peek(), Some(Token::RBrace) | None) {
                         let name = match self.advance() {
                             Some(Token::Ident(name)) => name.clone(),
+                            Some(Token::IntLit(value)) => value.to_string(),
                             Some(token) if keyword_as_name(token).is_some() => {
                                 keyword_as_name(token).unwrap().to_string()
                             }
@@ -1877,6 +1878,7 @@ impl Parser {
                 while !matches!(self.peek(), Some(Token::RBrace) | None) {
                     let name = match self.advance() {
                         Some(Token::Ident(name)) => name.clone(),
+                        Some(Token::IntLit(value)) => value.to_string(),
                         Some(token) if keyword_as_name(token).is_some() => {
                             keyword_as_name(token).unwrap().to_string()
                         }

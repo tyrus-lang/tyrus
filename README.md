@@ -286,7 +286,7 @@ The rsts LSP runs `rsts lsp` as a subprocess and communicates with the editor (V
 A static library written in Rust that provides the runtime services the generated code calls into:
 
 - **Console I/O** — `console.log`, `console.error`, `console.warn` backed by Rust's `print!`/`eprintln!`
-- **HTTP routing** — `rsts:http` module (`createRouter`, `app.get`, `app.listen`, etc.) with native async request handling
+- **HTTP routing** — `rsts:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, etc.) with native async request handling
 - **File system** — `rsts:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
 - **Interactive prompts** — `rsts:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `rsts:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
@@ -1121,17 +1121,19 @@ The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keep
 
 ### HTTP server
 
-The native `rsts:http` module provides a method-aware router. rsts programs use a TypeScript-style API while the native runtime handles routing and concurrent HTTP connections asynchronously:
+The native `rsts:http` module provides a method-aware router. Routes use declarative option objects: schemas live in ordinary rsts interfaces, the route points at those schemas, and the native runtime handles routing and concurrent HTTP connections asynchronously.
 
 ```typescript
 import { createRouter } from "rsts:http";
 
-const healthHandler = (request: &HttpRequest): HttpResponse => {
-    return { status: 200, body: '{ "status": "ok" }' };
-};
+interface HealthRequest {}
 
-const notFoundHandler = (request: &HttpRequest): HttpResponse => {
-    return { status: 404, body: '{ "error": "not found" }' };
+interface HealthResponse {
+    status: string;
+}
+
+const healthHandler = (request: &HealthRequest): HealthResponse => {
+    return { status: "ok" };
 };
 
 const app: HttpRouter = createRouter();
@@ -1143,12 +1145,16 @@ app.cors({
     credentials: true,
     maxAge: 86400
 });
-app.get("/health", healthHandler);
-app.fallback(notFoundHandler);
+app.get("/health", {
+    response: {
+        200: HealthResponse
+    },
+    handler: healthHandler
+});
 app.listen(3333);
 ```
 
-`HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace`, and `all`. Every route receives an `HttpRequest` containing `method`, `path`, and `body`. The fallback handler runs only when no registered route and method match. Without a custom fallback, the runtime supplies a standard `404 Not Found` response.
+`HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace`, and `all`. The public route API expects `router.method(path, options)`, where `options.handler` is required and `options.response` declares the status-code response schemas. The old `router.method(path, handler)` form is no longer the public API.
 
 `cors` installs CORS middleware over the complete router. Origins, methods, and header names use typed string arrays. `exposedHeaders` may be empty and `maxAge` uses seconds. Wildcards are accepted as `["*"]`, but cannot be combined with `credentials: true`, in accordance with browser CORS rules. Preflight `OPTIONS` requests are handled by the middleware before route dispatch.
 

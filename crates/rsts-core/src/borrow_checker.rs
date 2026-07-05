@@ -1116,6 +1116,23 @@ impl BorrowChecker {
                 if !builtin_namespace {
                     self.check_expr_read(object);
                 }
+                if self.is_http_router_route_call(object, method) {
+                    if let Some(path) = args.first() {
+                        self.check_expr_read(path);
+                    }
+                    if let Some(Expr::ObjectLit(fields)) = args.get(1) {
+                        if let Some((_, handler)) =
+                            fields.iter().find(|(field, _)| field == "handler")
+                        {
+                            self.check_expr_read(handler);
+                        }
+                    } else {
+                        for arg in args.iter().skip(1) {
+                            self.check_expr_read(arg);
+                        }
+                    }
+                    return;
+                }
                 // For synchronous array methods the callback argument is non-escaping:
                 // the closure borrows its captures by stack pointer and never outlives
                 // the call, so non-Copy captures must not be moved in the outer scope.
@@ -1302,6 +1319,31 @@ impl BorrowChecker {
                 }
             }
         }
+    }
+
+    fn is_http_router_route_call(&self, object: &Expr, method: &str) -> bool {
+        if !matches!(
+            method,
+            "get"
+                | "post"
+                | "put"
+                | "patch"
+                | "delete"
+                | "head"
+                | "options"
+                | "connect"
+                | "trace"
+                | "all"
+        ) {
+            return false;
+        }
+        let Expr::Ident(name) = object else {
+            return false;
+        };
+        matches!(
+            self.lookup(name).map(|var| transparent_borrow_type(&var.ty)),
+            Some(Type::Named(name)) if name == "HttpRouter"
+        )
     }
 }
 

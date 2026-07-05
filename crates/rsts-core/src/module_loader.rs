@@ -38,40 +38,18 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
 }
 
 fn http_builtins() -> HashMap<String, ExportInfo> {
-    HashMap::from([
-        (
-            "createRouter".to_string(),
-            ExportInfo {
-                target: "__rsts_http_createRouter".to_string(),
-                ty: Type::Function {
-                    params: Vec::new(),
-                    ret: Box::new(Type::Named("HttpRouter".to_string())),
-                },
-                interface_fields: None,
-                type_alias_ty: None,
+    HashMap::from([(
+        "createRouter".to_string(),
+        ExportInfo {
+            target: "__rsts_http_createRouter".to_string(),
+            ty: Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Named("HttpRouter".to_string())),
             },
-        ),
-        (
-            "serve".to_string(),
-            ExportInfo {
-                target: "__rsts_http_serve".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::I32,
-                        Type::Function {
-                            params: vec![Type::Ref(Box::new(Type::Named(
-                                "HttpRequest".to_string(),
-                            )))],
-                            ret: Box::new(Type::Named("HttpResponse".to_string())),
-                        },
-                    ],
-                    ret: Box::new(Type::Void),
-                },
-                interface_fields: None,
-                type_alias_ty: None,
-            },
-        ),
-    ])
+            interface_fields: None,
+            type_alias_ty: None,
+        },
+    )])
 }
 
 fn utils_builtins() -> HashMap<String, ExportInfo> {

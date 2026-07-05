@@ -1206,6 +1206,8 @@ fn exposes_native_module_signatures() {
         native_import_detail("rsts:http", "createRouter"),
         Some("() => HttpRouter")
     );
+    assert!(native_import_type("rsts:http", "serve").is_none());
+    assert!(native_import_detail("rsts:http", "serve").is_none());
     // rsts:cli prompts resolve to their options-object function signatures.
     assert_eq!(
         native_import_type("rsts:cli", "multiselect")

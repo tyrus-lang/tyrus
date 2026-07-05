@@ -798,6 +798,22 @@ fn object_literal_allows_keyword_property_names() {
 }
 
 #[test]
+fn object_literal_allows_numeric_property_names() {
+    let program = parse("const responses = { 200: OkResponse, 404: ErrorResponse };");
+    let Item::Stmt(Stmt::VarDecl {
+        value: Some(value), ..
+    }) = &program.items[0]
+    else {
+        panic!("expected variable declaration");
+    };
+    let Expr::ObjectLit(fields) = value else {
+        panic!("expected object literal");
+    };
+    let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["200", "404"]);
+}
+
+#[test]
 fn function_type_parameters_may_be_named() {
     // `(x: i32) => i32` (named) and `(i32) => i32` (unnamed) both parse to the
     // same function type; parameter names are documentary and discarded.

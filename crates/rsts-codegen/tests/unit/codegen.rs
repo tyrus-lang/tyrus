@@ -1011,8 +1011,12 @@ fn emits_lazy_optional_method_calls() {
 #[test]
 fn emits_native_http_router_calls() {
     let source = r#"
-        const handler = (request: &HttpRequest): HttpResponse => {
-            return { status: 200, body: '{ "status": "ok" }' };
+        interface HealthRequest {}
+        interface HealthResponse {
+            status: string;
+        }
+        const handler = (request: &HealthRequest): HealthResponse => {
+            return { status: "ok" };
         };
         const app: HttpRouter = __rsts_http_createRouter();
         app.cors({
@@ -1023,8 +1027,8 @@ fn emits_native_http_router_calls() {
             credentials: false,
             maxAge: 3600
         });
-        app.get("/health", handler);
-        app.options("/health", handler);
+        app.get("/health", { response: { 200: HealthResponse }, handler: handler });
+        app.options("/health", { response: { 200: HealthResponse }, handler: handler });
         app.listen(3000);
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -1064,7 +1068,11 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
             return { id: "user-1", name: request.name, adult: true };
         };
         const app: HttpRouter = __rsts_http_createRouter();
-        app.post("/users", createUser);
+        app.post("/users", {
+            body: CreateUserRequest,
+            response: { 201: UserResponse },
+            handler: createUser
+        });
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
     let program = Parser::new(tokens).parse_program().unwrap();

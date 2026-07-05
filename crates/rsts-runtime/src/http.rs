@@ -168,7 +168,7 @@ pub unsafe extern "C" fn rsts_http_router_listen(router: *mut HttpRouter, port: 
                 return -1;
             }
         };
-        println!("Server started at http://localhost:{port}");
+        eprintln!("Server started at http://localhost:{port}");
         let app = match &router.cors {
             Some(cors) => router.router.clone().layer(cors.clone()),
             None => router.router.clone(),

@@ -83,11 +83,7 @@ impl<'ctx> Codegen<'ctx> {
             "fallback" => (None, 0, "rsts_http_router_fallback".to_string()),
             _ => return Err(format!("error: unsupported HttpRouter method `{method}`")),
         };
-        let Expr::Ident(handler_name) = &args[handler_index] else {
-            return Err(format!(
-                "error: `{method}` handler must be a function identifier"
-            ));
-        };
+        let handler_name = self.http_route_handler_name(method, &args[handler_index])?;
         let callback = self.emit_http_callback_wrapper(handler_name)?;
         let params = if path.is_some() {
             vec![pointer.into(), pointer.into(), pointer.into()]
@@ -107,6 +103,29 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap())
+    }
+
+    fn http_route_handler_name<'a>(
+        &self,
+        method: &str,
+        options: &'a Expr,
+    ) -> Result<&'a str, String> {
+        let Expr::ObjectLit(fields) = options else {
+            return Err(format!(
+                "error: `{method}` route options must be an object literal"
+            ));
+        };
+        let Some((_, handler)) = fields.iter().find(|(field, _)| field == "handler") else {
+            return Err(format!(
+                "error: `{method}` route options must include a `handler` field"
+            ));
+        };
+        let Expr::Ident(handler_name) = handler else {
+            return Err(format!(
+                "error: `{method}` route handler must be a function identifier"
+            ));
+        };
+        Ok(handler_name)
     }
 
     pub(super) fn emit_http_callback_wrapper(
@@ -901,11 +920,15 @@ impl<'ctx> Codegen<'ctx> {
                 "http_started_format",
             )
             .unwrap();
-        let printf = self.declare_printf();
+        let dprintf = self.declare_dprintf();
         self.builder
             .build_call(
-                printf,
-                &[started_format.as_pointer_value().into(), port_value.into()],
+                dprintf,
+                &[
+                    i32_type.const_int(2, false).into(),
+                    started_format.as_pointer_value().into(),
+                    port_value.into(),
+                ],
                 "",
             )
             .unwrap();

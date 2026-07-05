@@ -216,8 +216,12 @@ fn accepts_interface_typed_objects() {
 fn accepts_http_router_configuration() {
     assert_well_typed(
         r#"
-            const health = (request: &HttpRequest): HttpResponse => {
-                return { status: 200, body: '{ "status": "ok" }' };
+            interface HealthRequest {}
+            interface HealthResponse {
+                status: string;
+            }
+            const health = (request: &HealthRequest): HealthResponse => {
+                return { status: "ok" };
             };
             const app: HttpRouter = __rsts_http_createRouter();
             app.cors({
@@ -228,14 +232,13 @@ fn accepts_http_router_configuration() {
                 credentials: true,
                 maxAge: 3600
             });
-            app.get("/health", health);
-            app.post("/health", health);
-            app.head("/health", health);
-            app.options("/health", health);
-            app.connect("/health", health);
-            app.trace("/health", health);
-            app.all("/all", health);
-            app.fallback(health);
+            app.get("/health", { response: { 200: HealthResponse }, handler: health });
+            app.post("/health", { response: { 200: HealthResponse }, handler: health });
+            app.head("/health", { response: { 200: HealthResponse }, handler: health });
+            app.options("/health", { response: { 200: HealthResponse }, handler: health });
+            app.connect("/health", { response: { 200: HealthResponse }, handler: health });
+            app.trace("/health", { response: { 200: HealthResponse }, handler: health });
+            app.all("/all", { response: { 200: HealthResponse }, handler: health });
             app.listen(3000);
         "#,
     );
@@ -261,7 +264,11 @@ fn accepts_http_router_schema_handlers() {
                 return { id: "user-1", name: request.name, adult: true };
             };
             const app: HttpRouter = __rsts_http_createRouter();
-            app.post("/users", createUser);
+            app.post("/users", {
+                body: CreateUserRequest,
+                response: { 201: UserResponse },
+                handler: createUser
+            });
         "#,
     );
 }

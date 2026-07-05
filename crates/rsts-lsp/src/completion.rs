@@ -613,8 +613,6 @@ pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
         ("never", "bottom type"),
         ("Array", "generic array type"),
         ("HttpRouter", "native HTTP router type"),
-        ("HttpRequest", "native HTTP request type"),
-        ("HttpResponse", "native HTTP response type"),
         ("CorsOptions", "native CORS options type"),
     ]
     .into_iter()

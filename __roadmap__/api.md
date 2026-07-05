@@ -738,14 +738,51 @@ Erro de body/params/query deve retornar automaticamente:
 
 ## Error handler global
 
-O runtime HTTP da rsts deve capturar erros lançados por services, controllers, validators e runtime.
+O runtime HTTP da rsts deve separar erro de linguagem/runtime de erro esperado da API.
 
-### `HttpError`
+### Erro de linguagem/runtime
+
+Erro de linguagem/runtime representa falha inesperada ou falha de segurança da execução:
+
+- overflow;
+- divisão por zero;
+- unwrap de `null`;
+- panic interno;
+- bug do código gerado;
+- erro inesperado que escapou do controller.
+
+Fora de HTTP, esse erro deve abortar em `stderr` com status diferente de zero. Dentro de HTTP, esse erro deve virar `500 Internal Server Error` sem vazar detalhes internos para o cliente.
+
+### Erro esperado da API como valor
+
+Erro esperado da API não deve usar `throw` como caminho principal. Ele deve ser criado como valor com `HttpError` e enviado pelo controller usando `reply.error(...)`.
+
+`HttpError` é parte da API pública de `rsts:http` e deve ser importado pelo desenvolvedor:
 
 ```rsts
-throw HttpError.NotFound("User not found");
-throw HttpError.Conflict("User already exists");
-throw HttpError.BadRequest("Invalid input");
+import { HttpError, HttpStatus } from "rsts:http";
+```
+
+Exemplo de uso no controller:
+
+```rsts
+if (user == null) {
+    return reply.error(HttpError.NotFound("User not found"));
+}
+```
+
+O desenvolvedor digita `HttpError.NotFound("User not found")`; o status code já vem embutido no construtor `NotFound`.
+
+Atalhos oficiais iniciais:
+
+```rsts
+HttpError.BadRequest("Invalid input");
+HttpError.Unauthorized("Invalid token");
+HttpError.Forbidden("Access denied");
+HttpError.NotFound("User not found");
+HttpError.Conflict("User already exists");
+HttpError.UnprocessableEntity("Invalid user data");
+HttpError.InternalServerError("Internal server error");
 ```
 
 Resposta:
@@ -753,12 +790,131 @@ Resposta:
 ```json
 {
   "statusCode": 404,
-  "error": "Not Found",
+  "error": "not_found",
   "message": "User not found"
 }
 ```
 
+`HttpError` não é classe, não usa `new Error`, não é exception e não é panic. É uma factory nativa/stdlib da rsts para criar um valor de erro HTTP esperado.
+
+### `HttpError.custom`
+
+Quando os atalhos oficiais não cobrirem o caso do domínio, o desenvolvedor pode criar um erro específico com `custom`.
+
+Assinatura:
+
+```rsts
+HttpError.custom(status: HttpStatus, errorCode: string, message: string)
+```
+
+Exemplo:
+
+```rsts
+return reply.error(
+    HttpError.custom(
+        HttpStatus.TooManyRequests,
+        "rate_limit_exceeded",
+        "Too many requests"
+    )
+);
+```
+
+Parâmetros:
+
+- `status`: status HTTP importado de `rsts:http`, por exemplo `HttpStatus.TooManyRequests`.
+- `errorCode`: código estável do erro para máquinas, clientes e frontend tratarem sem depender do texto.
+- `message`: mensagem humana do erro.
+
+Resposta gerada:
+
+```json
+{
+  "statusCode": 429,
+  "error": "rate_limit_exceeded",
+  "message": "Too many requests"
+}
+```
+
+Atalho equivalente:
+
+```rsts
+HttpError.NotFound("User not found")
+```
+
+é equivalente a:
+
+```rsts
+HttpError.custom(HttpStatus.NotFound, "not_found", "User not found")
+```
+
+### Validação do `errorCode`
+
+O segundo parâmetro de `HttpError.custom` deve ser chamado de `errorCode` na documentação, no hover, na completion e nos diagnósticos.
+
+Quando o `errorCode` for literal, ele deve ser validado em compile-time pelo checker e também no editor via LSP/VS Code.
+
+Regra:
+
+```text
+^[a-z][a-z0-9_]*$
+```
+
+Permitido:
+
+- começa com letra minúscula;
+- usa apenas ASCII `a-z`, `0-9` e `_`;
+- usa snake_case.
+
+Proibido:
+
+- acentos;
+- espaços;
+- hífen;
+- camelCase;
+- PascalCase;
+- começar com número;
+- qualquer caractere fora de ASCII `a-z`, `0-9` e `_`.
+
+Válidos:
+
+```rsts
+"rate_limit_exceeded"
+"subscription_expired"
+"invalid_user_data"
+"email_already_exists"
+```
+
+Inválidos:
+
+```rsts
+"RateLimitExceeded"
+"rate-limit-exceeded"
+"usuário_invalido"
+"123_error"
+"invalid user"
+```
+
+Diagnóstico:
+
+```text
+error[http-invalid-error-code]: HTTP error code must be snake_case ASCII
+
+help: use "rate_limit_exceeded"
+```
+
+O campo no JSON de resposta deve continuar se chamando `error`, mesmo que o parâmetro da API se chame `errorCode`.
+
 ### `DatabaseError`
+
+`DatabaseError` representa erro técnico de persistência. O repository pode retornar ou propagar esse erro internamente, mas ele não deve ser retornado diretamente ao cliente.
+
+O service deve transformar erro técnico em erro esperado de API quando houver significado de negócio claro:
+
+```rsts
+if (databaseError.code == "unique_constraint") {
+    return HttpError.Conflict("User already exists");
+}
+```
 
 Se um `DatabaseError` escapar até o runtime HTTP, ele deve ser tratado como 500, sem vazar detalhes internos.
 
@@ -1533,23 +1689,23 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 - [x] Decidir que a validação no router deve bloquear a chamada do controller em caso de falha.
 - [x] Decidir que `response` deve suportar mapeamento completo por status code desde a primeira versão da API nova.
 - [x] Confirmar que Axum/Tokio/Hyper/Tower seguem como detalhe interno e não entram no `rsts.json`.
-- [ ] Atualizar `README.md` para remover a documentação da API antiga quando a nova API estiver implementada.
+- [x] Atualizar `README.md` para remover a documentação da API antiga quando a nova API estiver implementada.
 
 ### Fase 1 — Substituir a API HTTP antiga pela nova base pública
 
-- [ ] Remover ou tornar interno o suporte público a `HttpRequest` e `HttpResponse` como modelo principal de handler.
-- [ ] Implementar `createRouter` como ponto de entrada da API declarativa.
-- [ ] Garantir que métodos HTTP aceitem apenas `router.method(path, routeOptions)` na superfície pública.
-- [ ] Garantir diagnósticos estáveis para método HTTP inexistente, aridade inválida, objeto de rota inválido, handler incompatível e path inválido.
-- [ ] Garantir que falhas de startup HTTP sejam emitidas em stderr e retornem status diferente de zero.
-- [ ] Garantir que saída normal do servidor não suje stdout quando isso prejudicar scripts e captura por pipe.
-- [ ] Adicionar ou atualizar testes de semantic analysis para todos os métodos de `HttpRouter`.
-- [ ] Adicionar ou atualizar testes de codegen/runtime para rotas GET, POST, CORS e porta inválida.
-- [ ] Atualizar o exemplo de API em `rsts new --api` para refletir exatamente a API pública suportada nesta fase.
+- [x] Remover ou tornar interno o suporte público a `HttpRequest` e `HttpResponse` como modelo principal de handler.
+- [x] Implementar `createRouter` como ponto de entrada da API declarativa.
+- [x] Garantir que métodos HTTP aceitem apenas `router.method(path, routeOptions)` na superfície pública.
+- [x] Garantir diagnósticos estáveis para método HTTP inexistente, aridade inválida, objeto de rota inválido, handler incompatível e path inválido.
+- [x] Garantir que falhas de startup HTTP sejam emitidas em stderr e retornem status diferente de zero.
+- [x] Garantir que saída normal do servidor não suje stdout quando isso prejudicar scripts e captura por pipe.
+- [x] Adicionar ou atualizar testes de semantic analysis para todos os métodos de `HttpRouter`.
+- [x] Adicionar ou atualizar testes de codegen/runtime para rotas GET, POST, CORS e porta inválida.
+- [x] Atualizar o exemplo de API em `rsts new --api` para refletir exatamente a API pública suportada nesta fase.
 
 ### Fase 2 — Contrato declarativo de rotas
 
-- [ ] Implementar suporte semântico para `router.get(path, { response, handler })` como forma declarativa mínima.
+- [ ] Implementar suporte semântico para `router.get(path, { response, handler: handler })` como forma declarativa mínima.
 - [ ] Implementar suporte semântico para `params`, `query`, `headers`, `cookies`, `body` e `response` no objeto de rota.
 - [ ] Implementar request de controller tipado por inferência a partir dos schemas declarados na rota.
 - [ ] Validar que `handler` recebe o request inferido e `HttpReply` compatível com os responses declarados.
@@ -1599,13 +1755,19 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 
 ### Fase 6 — `HttpError` e error handler global
 
-- [ ] Implementar `HttpError` com construtores como `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `UnprocessableEntity` e `InternalServerError`.
-- [ ] Implementar captura de `HttpError` no runtime HTTP.
+- [ ] Implementar `HttpError` como valor esperado de API importado de `rsts:http`, não como classe, exception ou panic.
+- [ ] Implementar construtores como `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `UnprocessableEntity` e `InternalServerError`.
+- [ ] Implementar `HttpError.custom(status: HttpStatus, errorCode: string, message: string)`.
+- [ ] Implementar `reply.error(HttpError.X(...))` como caminho oficial para encerrar controller com erro esperado.
+- [ ] Garantir que cada construtor oficial carregue status code e `errorCode` padrão embutidos.
+- [ ] Validar `errorCode` literal em compile-time com a regra `^[a-z][a-z0-9_]*$`.
+- [ ] Publicar diagnóstico `http-invalid-error-code` com range no literal e `help:` quando houver sugestão objetiva.
+- [ ] Adicionar hover, completion e validação no LSP/VS Code para `HttpError`, seus construtores e o parâmetro `errorCode`.
 - [ ] Padronizar JSON de erro com `statusCode`, `error` e `message`.
 - [ ] Garantir que erro inesperado vire 500 sem vazar detalhes internos.
 - [ ] Garantir que falhas de Validator Decorations continuem virando 400 em contexto HTTP.
 - [ ] Definir política de log interno para erro 500 sem poluir stdout.
-- [ ] Adicionar testes para `HttpError`, erro inesperado e validação HTTP.
+- [ ] Adicionar testes para `HttpError`, `HttpError.custom`, `reply.error`, `errorCode` inválido, erro inesperado e validação HTTP.
 
 ### Fase 7 — `rsts new --api`
 

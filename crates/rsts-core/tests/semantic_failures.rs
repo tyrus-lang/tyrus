@@ -224,7 +224,15 @@ fn rejects_semantically_invalid_programs() {
             "E0308",
         ),
         (
-            "interface Request { name?: string; } interface Response { ok: boolean; } const handler = (request: &Request): Response => ({ ok: true }); const app: HttpRouter = __rsts_http_createRouter(); app.post('/users', handler);",
+            "interface Request { name?: string; } interface Response { ok: boolean; } const handler = (request: &Request): Response => ({ ok: true }); const app: HttpRouter = __rsts_http_createRouter(); app.post('/users', { response: { 200: Response }, handler: handler });",
+            "E0308",
+        ),
+        (
+            "interface Request { name: string; } interface Response { ok: boolean; } const handler = (request: &Request): Response => ({ ok: true }); const app: HttpRouter = __rsts_http_createRouter(); app.post('/users', { response: { 200: Response } });",
+            "E2741",
+        ),
+        (
+            "interface Request { name: string; } interface Response { ok: boolean; } const handler = (request: &Request): Response => ({ ok: true }); const app: HttpRouter = __rsts_http_createRouter(); app.post('/users', { response: { ok: Response }, handler: handler });",
             "E0308",
         ),
         ("const values: i32[] = [1, 'two'];", "E0308"),

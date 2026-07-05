@@ -54,11 +54,15 @@ fn resolves_native_http_router_import() {
         root.join("main.rsts"),
         r#"
             import { createRouter } from "rsts:http";
-            const handler = (request: &HttpRequest): HttpResponse => {
-                return { status: 200, body: '{ "status": "ok" }' };
+            interface HealthRequest {}
+            interface HealthResponse {
+                status: string;
+            }
+            const handler = (request: &HealthRequest): HealthResponse => {
+                return { status: "ok" };
             };
             const app: HttpRouter = createRouter();
-            app.get("/health", handler);
+            app.get("/health", { response: { 200: HealthResponse }, handler: handler });
             app.listen(3000);
         "#,
     )

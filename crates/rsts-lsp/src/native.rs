@@ -18,16 +18,6 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: Vec::new(),
             ret: Box::new(Type::Named("HttpRouter".to_string())),
         }),
-        ("rsts:http", "serve") => Some(Type::Function {
-            params: vec![
-                Type::I32,
-                Type::Function {
-                    params: vec![Type::Ref(Box::new(Type::Named("HttpRequest".to_string())))],
-                    ret: Box::new(Type::Named("HttpResponse".to_string())),
-                },
-            ],
-            ret: Box::new(Type::Void),
-        }),
         // `styleText` is polymorphic (three syntaxes), so it carries the marker
         // type the analyzer recognizes rather than a plain function signature.
         ("rsts:utils", "styleText") => Some(Type::Named(
@@ -51,9 +41,6 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             Some("(path: string, data: string, encoding: string) => void")
         }
         ("rsts:http", "createRouter") => Some("() => HttpRouter"),
-        ("rsts:http", "serve") => {
-            Some("(port: i32, handler: (request: &HttpRequest) => HttpResponse) => void")
-        }
         ("rsts:utils", "styleText") => {
             Some("styleText(format, text) | styleText.<style>...(text) — ANSI text styling")
         }
@@ -76,7 +63,6 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("rsts:fs", "readFileSync") => &["path", "encoding"][..],
         ("rsts:fs", "writeFileSync") => &["path", "data", "encoding"][..],
         ("rsts:http", "createRouter") => &[][..],
-        ("rsts:http", "serve") => &["port", "handler"][..],
         ("rsts:utils", "styleText") => &[][..],
         ("rsts:utils", "figlet") => &["text", "font"][..],
         (
@@ -102,7 +88,6 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             "{local}(\"file.txt\", \"Hello from rsts\", \"utf8\");"
         )),
         ("rsts:http", "createRouter") => Some(format!("const app: HttpRouter = {local}();")),
-        ("rsts:http", "serve") => Some(format!("{local}(3000, handler);")),
         ("rsts:utils", "figlet") => Some(format!("const banner: string = {local}(\"HELLO\", \"slant\");")),
         ("rsts:cli", "input") => Some(format!(
             "const name: string = {local}({{ message: \"Project name?\", pattern: /^[a-z][a-z0-9-]*$/, patternMessage: \"lowercase, start with a letter\" }});"
@@ -263,7 +248,6 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("rsts:fs", "readFileSync"),
         ("rsts:fs", "writeFileSync"),
         ("rsts:http", "createRouter"),
-        ("rsts:http", "serve"),
         ("rsts:utils", "styleText"),
         ("rsts:utils", "figlet"),
         ("rsts:cli", "input"),
