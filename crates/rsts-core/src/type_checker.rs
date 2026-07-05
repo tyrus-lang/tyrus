@@ -82,6 +82,12 @@ struct FunctionBodyMetadata {
     body: Vec<Stmt>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HttpReplyFlowPath {
+    sent: bool,
+    open: bool,
+}
+
 #[derive(Debug, Clone)]
 struct DiscriminantNarrowing {
     name: String,
@@ -1342,12 +1348,14 @@ impl TypeChecker {
                     ),
                     (Some(Type::Void), None) => {}
                     (Some(Type::Void), Some(expr)) => {
-                        self.check_expr(expr);
-                        self.error(
-                            "E0069",
-                            "a void function cannot return a value".to_string(),
-                            None,
-                        );
+                        let actual = self.check_expr(expr);
+                        if !matches!(actual, ValueType::Known(Type::Void) | ValueType::Error) {
+                            self.error(
+                                "E0069",
+                                "a void function cannot return a value".to_string(),
+                                None,
+                            );
+                        }
                     }
                     (Some(Type::Infer), Some(expr)) => {
                         let actual = self.check_expr(expr);
@@ -5124,43 +5132,157 @@ impl TypeChecker {
         let Some(reply_name) = params.get(1).and_then(http_named_param) else {
             return;
         };
-        self.check_http_reply_flow_block(&body, &reply_name);
+        let status_count = http_reply_status_count_in_block(&body, &reply_name);
+        let send_count = http_reply_send_count_in_block(&body, &reply_name);
+        if status_count > 1 {
+            self.error(
+                "http-status-already-set",
+                "HTTP route handler can set the reply status only once".to_string(),
+                Some("status"),
+            );
+        }
+        if send_count > 1 {
+            self.error(
+                "http-response-already-sent",
+                "HTTP route handler can call `reply.send(...)` only once".to_string(),
+                Some("send"),
+            );
+        }
+        let paths = self.analyze_http_reply_flow_block(
+            &body,
+            &reply_name,
+            vec![HttpReplyFlowPath {
+                sent: false,
+                open: true,
+            }],
+        );
+        if paths.iter().any(|path| path.open && !path.sent) {
+            self.error(
+                "http-missing-response",
+                "HTTP route handler must send a response with `reply.status(...).send(...)` on every success path".to_string(),
+                Some(&reply_name),
+            );
+        }
     }
 
-    fn check_http_reply_flow_block(&mut self, body: &[Stmt], reply_name: &str) {
-        let mut saw_send = false;
-        let mut saw_status_without_send = false;
+    fn analyze_http_reply_flow_block(
+        &mut self,
+        body: &[Stmt],
+        reply_name: &str,
+        mut paths: Vec<HttpReplyFlowPath>,
+    ) -> Vec<HttpReplyFlowPath> {
         for statement in body {
+            if paths.iter().all(|path| !path.open) {
+                break;
+            }
             match statement {
-                Stmt::Expr(expr) if http_reply_send_expr(expr, reply_name) => {
-                    if saw_send {
-                        self.error(
-                            "http-response-already-sent",
-                            "HTTP response was already sent on this sequential controller path"
-                                .to_string(),
-                            Some("send"),
-                        );
+                Stmt::Expr(expr) if http_reply_send_chain_count(expr, reply_name) > 0 => {
+                    let send_count = http_reply_send_chain_count(expr, reply_name);
+                    let mut reported = false;
+                    for path in paths.iter_mut().filter(|path| path.open) {
+                        if (path.sent || send_count > 1) && !reported {
+                            self.error(
+                                "http-response-already-sent",
+                                "HTTP response was already sent on this controller path"
+                                    .to_string(),
+                                Some("send"),
+                            );
+                            reported = true;
+                        }
+                        path.sent = true;
                     }
-                    saw_send = true;
                 }
                 Stmt::Expr(expr) if http_reply_status_without_send_expr(expr, reply_name) => {
-                    saw_status_without_send = true;
                     self.error(
                         "http-missing-send",
                         "`reply.status(...)` must be completed with `.send(...)`".to_string(),
                         Some("status"),
                     );
                 }
+                Stmt::Return(None) => {
+                    let has_missing_response = paths.iter().any(|path| path.open && !path.sent);
+                    if has_missing_response {
+                        self.error(
+                            "http-missing-response",
+                            "HTTP route handler returns before sending a response".to_string(),
+                            Some("return"),
+                        );
+                    }
+                    for path in paths.iter_mut().filter(|path| path.open) {
+                        path.open = false;
+                    }
+                }
+                Stmt::Return(Some(expr)) => {
+                    let returns_reply_send = http_reply_send_chain_count(expr, reply_name) > 0;
+                    let has_missing_response = paths
+                        .iter()
+                        .any(|path| path.open && !path.sent && !returns_reply_send);
+                    if has_missing_response {
+                        self.error(
+                            "http-missing-response",
+                            "HTTP route handler returns before sending a response".to_string(),
+                            Some("return"),
+                        );
+                    }
+                    if returns_reply_send {
+                        let send_count = http_reply_send_chain_count(expr, reply_name);
+                        let mut reported = false;
+                        for path in paths.iter_mut().filter(|path| path.open) {
+                            if (path.sent || send_count > 1) && !reported {
+                                self.error(
+                                    "http-response-already-sent",
+                                    "HTTP response was already sent on this controller path"
+                                        .to_string(),
+                                    Some("send"),
+                                );
+                                reported = true;
+                            }
+                            path.sent = true;
+                        }
+                    }
+                    for path in paths.iter_mut().filter(|path| path.open) {
+                        path.open = false;
+                    }
+                }
+                Stmt::Throw(_) => {
+                    for path in paths.iter_mut().filter(|path| path.open) {
+                        path.open = false;
+                    }
+                }
+                Stmt::Expr(Expr::If {
+                    then_block,
+                    else_block,
+                    ..
+                }) => {
+                    let open_paths = paths
+                        .iter()
+                        .copied()
+                        .filter(|path| path.open)
+                        .collect::<Vec<_>>();
+                    let closed_paths = paths
+                        .iter()
+                        .copied()
+                        .filter(|path| !path.open)
+                        .collect::<Vec<_>>();
+                    let mut next_paths = self.analyze_http_reply_flow_block(
+                        then_block,
+                        reply_name,
+                        open_paths.clone(),
+                    );
+                    if let Some(else_block) = else_block {
+                        next_paths.extend(
+                            self.analyze_http_reply_flow_block(else_block, reply_name, open_paths),
+                        );
+                    } else {
+                        next_paths.extend(open_paths);
+                    }
+                    next_paths.extend(closed_paths);
+                    paths = merge_http_reply_flow_paths(next_paths);
+                }
                 _ => {}
             }
         }
-        if !saw_send && !saw_status_without_send {
-            self.error(
-                "http-missing-response",
-                "HTTP route handler must send a response with `reply.status(...).send(...)` on the sequential success path".to_string(),
-                Some(reply_name),
-            );
-        }
+        merge_http_reply_flow_paths(paths)
     }
 
     fn check_http_reply_method(
@@ -6125,13 +6247,174 @@ fn http_named_param(param: &Param) -> Option<String> {
     }
 }
 
-fn http_reply_send_expr(expr: &Expr, reply_name: &str) -> bool {
+fn http_reply_send_chain_count(expr: &Expr, reply_name: &str) -> usize {
     match expr {
         Expr::MethodCall { object, method, .. } if method == "send" => {
-            http_reply_receiver_expr(object, reply_name)
-                || http_reply_status_expr(object, reply_name)
+            let inner_count = http_reply_send_chain_count(object, reply_name);
+            if inner_count > 0 || http_reply_chain_rooted_expr(object, reply_name) {
+                inner_count + 1
+            } else {
+                inner_count
+            }
         }
-        _ => false,
+        _ => 0,
+    }
+}
+
+fn http_reply_send_count_in_block(body: &[Stmt], reply_name: &str) -> usize {
+    body.iter()
+        .map(|statement| http_reply_send_count_in_stmt(statement, reply_name))
+        .sum()
+}
+
+fn http_reply_send_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
+    match statement {
+        Stmt::Expr(Expr::If {
+            then_block,
+            else_block,
+            ..
+        }) => {
+            http_reply_send_count_in_block(then_block, reply_name)
+                + else_block
+                    .as_deref()
+                    .map(|body| http_reply_send_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::Expr(expr) | Stmt::Return(Some(expr)) | Stmt::Throw(expr) => {
+            http_reply_send_chain_count(expr, reply_name)
+        }
+        Stmt::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            http_reply_send_count_in_block(try_body, reply_name)
+                + http_reply_send_count_in_block(catch_body, reply_name)
+                + finally_body
+                    .as_deref()
+                    .map(|body| http_reply_send_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::While { body, .. }
+        | Stmt::DoWhile { body, .. }
+        | Stmt::For { body, .. }
+        | Stmt::ForOf { body, .. }
+        | Stmt::ForIn { body, .. } => http_reply_send_count_in_block(body, reply_name),
+        Stmt::Switch { cases, default, .. } => {
+            cases
+                .iter()
+                .map(|case| http_reply_send_count_in_block(&case.body, reply_name))
+                .sum::<usize>()
+                + default
+                    .as_deref()
+                    .map(|body| http_reply_send_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::Match { arms, default, .. } => {
+            arms.iter()
+                .map(|arm| http_reply_send_count_in_block(&arm.body, reply_name))
+                .sum::<usize>()
+                + default
+                    .as_deref()
+                    .map(|body| http_reply_send_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::Return(None)
+        | Stmt::Break
+        | Stmt::Continue
+        | Stmt::VarDecl { .. }
+        | Stmt::ArrayDestructure { .. }
+        | Stmt::ObjectDestructure { .. }
+        | Stmt::Assign { .. }
+        | Stmt::IndexAssign { .. } => 0,
+    }
+}
+
+fn http_reply_status_count_in_block(body: &[Stmt], reply_name: &str) -> usize {
+    body.iter()
+        .map(|statement| http_reply_status_count_in_stmt(statement, reply_name))
+        .sum()
+}
+
+fn http_reply_status_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
+    match statement {
+        Stmt::Expr(Expr::If {
+            then_block,
+            else_block,
+            ..
+        }) => {
+            http_reply_status_count_in_block(then_block, reply_name)
+                + else_block
+                    .as_deref()
+                    .map(|body| http_reply_status_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::Expr(expr) | Stmt::Return(Some(expr)) | Stmt::Throw(expr) => {
+            http_reply_status_count_in_expr(expr, reply_name)
+        }
+        Stmt::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            http_reply_status_count_in_block(try_body, reply_name)
+                + http_reply_status_count_in_block(catch_body, reply_name)
+                + finally_body
+                    .as_deref()
+                    .map(|body| http_reply_status_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::While { body, .. }
+        | Stmt::DoWhile { body, .. }
+        | Stmt::For { body, .. }
+        | Stmt::ForOf { body, .. }
+        | Stmt::ForIn { body, .. } => http_reply_status_count_in_block(body, reply_name),
+        Stmt::Switch { cases, default, .. } => {
+            cases
+                .iter()
+                .map(|case| http_reply_status_count_in_block(&case.body, reply_name))
+                .sum::<usize>()
+                + default
+                    .as_deref()
+                    .map(|body| http_reply_status_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::Match { arms, default, .. } => {
+            arms.iter()
+                .map(|arm| http_reply_status_count_in_block(&arm.body, reply_name))
+                .sum::<usize>()
+                + default
+                    .as_deref()
+                    .map(|body| http_reply_status_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::Return(None)
+        | Stmt::Break
+        | Stmt::Continue
+        | Stmt::VarDecl { .. }
+        | Stmt::ArrayDestructure { .. }
+        | Stmt::ObjectDestructure { .. }
+        | Stmt::Assign { .. }
+        | Stmt::IndexAssign { .. } => 0,
+    }
+}
+
+fn http_reply_status_count_in_expr(expr: &Expr, reply_name: &str) -> usize {
+    match expr {
+        Expr::MethodCall { object, method, .. } if method == "status" => {
+            let inner_count = http_reply_status_count_in_expr(object, reply_name);
+            if http_reply_chain_rooted_expr(object, reply_name) {
+                inner_count + 1
+            } else {
+                inner_count
+            }
+        }
+        Expr::MethodCall { object, .. } | Expr::OptionalMethodCall { object, .. } => {
+            http_reply_status_count_in_expr(object, reply_name)
+        }
+        _ => 0,
     }
 }
 
@@ -6142,14 +6425,29 @@ fn http_reply_status_without_send_expr(expr: &Expr, reply_name: &str) -> bool {
 fn http_reply_status_expr(expr: &Expr, reply_name: &str) -> bool {
     match expr {
         Expr::MethodCall { object, method, .. } if method == "status" => {
-            http_reply_receiver_expr(object, reply_name)
+            http_reply_chain_rooted_expr(object, reply_name)
         }
         _ => false,
     }
 }
 
-fn http_reply_receiver_expr(expr: &Expr, reply_name: &str) -> bool {
-    matches!(expr, Expr::Ident(name) if name == reply_name)
+fn http_reply_chain_rooted_expr(expr: &Expr, reply_name: &str) -> bool {
+    match expr {
+        Expr::Ident(name) if name == reply_name => true,
+        Expr::MethodCall { object, .. } | Expr::OptionalMethodCall { object, .. } => {
+            http_reply_chain_rooted_expr(object, reply_name)
+        }
+        _ => false,
+    }
+}
+
+fn merge_http_reply_flow_paths(paths: Vec<HttpReplyFlowPath>) -> Vec<HttpReplyFlowPath> {
+    paths.into_iter().fold(Vec::new(), |mut merged, path| {
+        if !merged.iter().any(|candidate| candidate == &path) {
+            merged.push(path);
+        }
+        merged
+    })
 }
 
 fn http_reply_status_payload(ty: &Type) -> Option<(u16, Type)> {

@@ -1758,6 +1758,7 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 - [x] Validar no checker que `reply.status(200)` gera erro ou warning forte, pois a API oficial deve usar `HttpStatus`.
 - [x] Implementar `reply.status(HttpStatus.NoContent).send()` sem body.
 - [x] Definir comportamento para headers de resposta antes de estabilizar a API: nesta fase não há API pública para headers de resposta; o runtime continua enviando JSON com `content-type` padrão.
+- [x] Definir que cada handler HTTP pode ter apenas um `reply.status(...)` e um `reply.send(...)`; cookies, headers e outros metadados devem entrar na mesma chain antes de `status().send()`.
 - [x] Garantir que response schema valide a saída antes de enviar ao cliente.
 - [x] Garantir que status não declarado no objeto `response` gere diagnóstico.
 - [x] Adicionar testes positivos e negativos para `HttpReply<T>`.
@@ -1776,12 +1777,24 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 
 ### Fase 5.2 — Análise completa de fluxo de controllers
 
-- [ ] Inferir `Promise<void>` para controllers async que usam `reply`.
-- [ ] Tratar branches simples com `if`, `else`, `return` e `throw`.
-- [ ] Garantir que todos os caminhos de sucesso em branches enviem uma resposta.
-- [ ] Evitar falso positivo de duplo `send()` em branches mutuamente exclusivos.
+- [ ] Inferir `Promise<void>` para controllers async que usam `reply`; pendente até o compilador preservar `async`/`await` na AST e no checker.
+- [x] Tratar branches simples com `if`, `else`, `return` e `throw`.
+- [x] Garantir que todos os caminhos de sucesso em branches enviem uma resposta.
+- [x] Detectar duplo `send()` mesmo em branches mutuamente exclusivos, pois a API pública aceita apenas uma finalização de resposta por handler.
+- [x] Detectar duplo `status()` no mesmo handler.
 - [ ] Começar casos complexos como lint quando a análise de fluxo do checker ainda não for suficiente.
-- [ ] Garantir diagnóstico com range no controller, label útil e `help:` com correção objetiva.
+- [x] Garantir diagnóstico com range/label útil para os casos implementados nesta fase.
+- [ ] Adicionar `help:` objetivo para diagnósticos HTTP quando `CheckDiagnostic` suportar help estruturado como `AnalysisDiagnostic`.
+
+### Fase 5.3 — Metadados de resposta no `HttpReply`
+
+- [ ] Implementar `reply.setCookie(name, value, options)` como método de preparação da resposta antes de `status().send()`.
+- [ ] Implementar `reply.clearCookie(name, options)` como método de preparação da resposta antes de `status().send()`.
+- [ ] Definir se headers customizados serão suportados por `reply.header(name, value)` e/ou `reply.headers(object)`.
+- [ ] Se headers customizados forem suportados, validar nomes e valores para evitar caracteres inválidos e inconsistência com headers gerados automaticamente.
+- [ ] Manter `content-type: application/json; charset=utf-8` automático para respostas JSON, permitindo override apenas se a fase de serialização não JSON for implementada.
+- [ ] Garantir que métodos de metadados possam ser encadeados várias vezes, mas que `status()` e `send()` continuem permitidos apenas uma vez por handler.
+- [ ] Atualizar README com exemplos públicos de `setCookie`, `clearCookie` e headers quando essas APIs forem implementadas.
 
 ### Fase 6 — `HttpError` e error handler global
 

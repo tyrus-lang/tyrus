@@ -354,6 +354,49 @@ fn accepts_http_reply_status_send_handlers() {
 }
 
 #[test]
+fn accepts_http_reply_branch_flow_handlers() {
+    assert_well_typed(
+        r#"
+            enum HttpStatus { Ok = 200, NotFound = 404 }
+            interface UserResponse {
+                id: string;
+            }
+            const app: HttpRouter = __rsts_http_createRouter();
+            app.get("/users", {
+                response: { 200: UserResponse },
+                handler: (request, reply) => {
+                    const invalid: boolean = false;
+                    if (invalid) {
+                        throw "invalid";
+                    }
+                    reply.status(HttpStatus.Ok).send({ id: "user-1" });
+                }
+            });
+            app.get("/fallback", {
+                response: { 200: UserResponse },
+                handler: (request, reply) => {
+                    const cached: boolean = true;
+                    if (cached) {
+                        console.log("cached");
+                    }
+                    reply.status(HttpStatus.Ok).send({ id: "fresh" });
+                }
+            });
+            app.get("/throw", {
+                response: { 200: UserResponse },
+                handler: (request, reply) => {
+                    const invalid: boolean = false;
+                    if (invalid) {
+                        throw "invalid";
+                    }
+                    return reply.status(HttpStatus.Ok).send({ id: "ok" });
+                }
+            });
+        "#,
+    );
+}
+
+#[test]
 fn accepts_typed_arrays_indexing_and_length() {
     assert_well_typed(
         r#"

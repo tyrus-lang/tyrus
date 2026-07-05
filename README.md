@@ -1125,9 +1125,11 @@ app.listen(3333);
 
 `HttpStatus` is a native enum exported by `rsts:http`. It provides named HTTP status constants such as `HttpStatus.Ok`, `HttpStatus.Created`, `HttpStatus.NoContent`, `HttpStatus.BadRequest`, `HttpStatus.NotFound`, and `HttpStatus.InternalServerError`.
 
-`HttpReply<T>` is the typed response helper used by controllers. HTTP route handlers use `(request, reply): void`; they do not return response objects directly. `reply.status(HttpStatus.X).send(value)` validates `value` against the route response schema before sending it. `HttpStatus.NoContent` uses `send()` with no body.
+`HttpReply<T>` is the typed response helper used by controllers. HTTP route handlers use `(request, reply): void`; they send responses with one reply chain such as `return reply.status(HttpStatus.X).send(value)`. `reply.status(HttpStatus.X).send(value)` validates `value` against the route response schema before sending it. `HttpStatus.NoContent` uses `send()` with no body.
 
-Response headers are not configurable in this API phase; HTTP responses are sent as JSON with the default JSON content type.
+The checker verifies straightforward controller flow: every success path must send a response, `reply.status(...)` must be followed by `.send(...)`, and each handler can call `status()` and `send()` only once.
+
+Response headers, cookies, and cookie clearing are not configurable in this API phase; HTTP responses are sent as JSON with the default JSON content type.
 
 `HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace`, and `all`. The public route API expects `router.method(path, options)`, where `options.handler` is required and `options.response` declares the status-code response schemas. The old `router.method(path, handler)` form is no longer the public API.
 
