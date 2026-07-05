@@ -2,8 +2,7 @@
 
 ## Objetivo
 
-Fornecer uma experiência de desenvolvimento extremamente rápida para projetos rsts,
-com recompilação incremental, reinício automático da aplicação e cache de compilação.
+Fornecer uma experiência de desenvolvimento extremamente rápida para projetos rsts, com recompilação incremental, reinício automático da aplicação e cache de compilação.
 
 ---
 

@@ -18,12 +18,9 @@ O interpretador mapeia as funcoes globais diretamente para macros de I/O do Rust
 
 Para manter o 'printcr' seguro com auto-padding, o core em Rust mantem uma variavel de estado interna controlando o tamanho do maior texto impresso naquela linha ('last_printed_len').
 
-- No print():
-  print!("{}", text);
-  std::io::stdout().flush().unwrap();
+- No print(): print!("{}", text); std::io::stdout().flush().unwrap();
 
-- No println():
-  println!("{}", text);
+- No println(): println!("{}", text);
 
 - No printcr():
   1. O Rust calcula o tamanho da nova string (new_len).
@@ -37,29 +34,11 @@ Para manter o 'printcr' seguro com auto-padding, o core em Rust mantem uma varia
 
 3. EXEMPLOS DE USO NO CODIGO (.RSTS)
 
-Exemplo 1: Uso combinado de print e println
-fn main() {
-    print("Conectando ao banco");
-    sleep(300);
-    print(".");
-    sleep(300);
-    print(".");
-    sleep(300);
-    println(" [OK]"); // Output na mesma linha: Conectando ao banco.. [OK] (e pula linha)
-}
+Exemplo 1: Uso combinado de print e println fn main() { print("Conectando ao banco"); sleep(300); print("."); sleep(300); print("."); sleep(300); println(" [OK]"); // Output na mesma linha: Conectando ao banco.. [OK] (e pula linha) }
 
-Exemplo 2: Efeito de sobreposicao automatica com printcr
-fn main() {
-    // Texto longo inicial
-    printcr("Status: Processando arquivos grandes do sistema...");
-    sleep(1000);
+Exemplo 2: Efeito de sobreposicao automatica com printcr fn main() { // Texto longo inicial printcr("Status: Processando arquivos grandes do sistema..."); sleep(1000);
 
-    // Texto curto subsequente (O printcr apaga o restante do texto anterior automaticamente)
-    printcr("Status: Limpando cache");
-    sleep(1000);
+    // Texto curto subsequente (O printcr apaga o restante do texto anterior automaticamente) printcr("Status: Limpando cache"); sleep(1000);
 
-    // Conclusao
-    printcr("Status: Concluido!");
-    println(""); // Libera a linha do terminal
-}
+    // Conclusao printcr("Status: Concluido!"); println(""); // Libera a linha do terminal }
 

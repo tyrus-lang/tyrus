@@ -53,22 +53,15 @@ CATEGORIA E: CONTROLE E EVENTOS DE CICLO DE VIDA
 
 3. COMO MELHORAR E OTIMIZAR ESSAS APIS USANDO O RUST
 
-A) Otimização do process.cwd() e process.chdir():
-No Node, ler o cwd exige uma conversão da string do sistema operacional para uma string gerenciada pela V8 Heap. No Rust, 'std::env::current_dir()' e 'std::env::set_current_dir()' conversam direto com as estruturas de caminhos ('PathBuf') do Kernel de forma atômica e com custo zero de alocação de memória se tratados puramente no core.
+A) Otimização do process.cwd() e process.chdir(): No Node, ler o cwd exige uma conversão da string do sistema operacional para uma string gerenciada pela V8 Heap. No Rust, 'std::env::current_dir()' e 'std::env::set_current_dir()' conversam direto com as estruturas de caminhos ('PathBuf') do Kernel de forma atômica e com custo zero de alocação de memória se tratados puramente no core.
 
-B) Otimização Máxima de I/O (stdout/stderr):
-No Node, escrever no stdout passa por um fluxo complexo de streams assíncronas no JS. No Rust, o seu compilador pode travar o buffer nativo do terminal usando 'std::io::stdout().lock()' para escritas em lote. Isso faz com que scripts CLI que cospem muitos logs rodem até 10x mais rápido que no Node tradicional.
+B) Otimização Máxima de I/O (stdout/stderr): No Node, escrever no stdout passa por um fluxo complexo de streams assíncronas no JS. No Rust, o seu compilador pode travar o buffer nativo do terminal usando 'std::io::stdout().lock()' para escritas em lote. Isso faz com que scripts CLI que cospem muitos logs rodem até 10x mais rápido que no Node tradicional.
 
-C) Métricas de Memória e CPU Sem Alocação (Zero-Cost):
-Quando você chama 'process.memoryUsage()' no Node, o runtime precisa parar momentaneamente para criar um novo objeto JavaScript na Heap, alocando mais memória RAM apenas para te dizer quanta memória você está usando. No Rust, coletar dados do sistema (/proc no Linux ou APIs do Windows) preenche estruturas estritas com inteiros primitivos ('u64'), consumindo exatamente zero bytes adicionais de RAM incremental.
+C) Métricas de Memória e CPU Sem Alocação (Zero-Cost): Quando você chama 'process.memoryUsage()' no Node, o runtime precisa parar momentaneamente para criar um novo objeto JavaScript na Heap, alocando mais memória RAM apenas para te dizer quanta memória você está usando. No Rust, coletar dados do sistema (/proc no Linux ou APIs do Windows) preenche estruturas estritas com inteiros primitivos ('u64'), consumindo exatamente zero bytes adicionais de RAM incremental.
 
-D) Tipagem Forte no process.platform e process.arch:
-O Node retorna strings puras dinâmicas nestas propriedades. No rsts, usando a União Discriminada (que escolhemos para o readdir), o seu compilador pode limitar estritamente as strings aceitas de acordo com as plataformas que o Rust suporta compilar por padrão:
+D) Tipagem Forte no process.platform e process.arch: O Node retorna strings puras dinâmicas nestas propriedades. No rsts, usando a União Discriminada (que escolhemos para o readdir), o seu compilador pode limitar estritamente as strings aceitas de acordo com as plataformas que o Rust suporta compilar por padrão:
 
-interface Process {
-    platform: "linux" | "windows" | "macos" | "freebsd";
-    arch: "x64" | "arm64" | "x86";
-}
+interface Process { platform: "linux" | "windows" | "macos" | "freebsd"; arch: "x64" | "arm64" | "x86"; }
 
 ---
 
@@ -78,9 +71,6 @@ Como você já tem o 'process.env' funcionando, a inclusão do 'cwd()' no objeto
 
 import { process } from "os"; // Ou mantido de forma 100% global pelo rsts
 
-fn main() {
-    // Captures the current folder execution path directly from Rust's syscall
-    const currentPath = process.cwd();
+fn main() { // Captures the current folder execution path directly from Rust's syscall const currentPath = process.cwd();
     
-    println(`The script is executing inside: ${currentPath}`);
-}
+    println(`The script is executing inside: ${currentPath}`); }

@@ -681,8 +681,7 @@ Erro:
 error[http-response-already-sent]: response was already sent
 ```
 
-Fase inicial: implementar como lint.
-Fase futura: implementar com análise de fluxo no checker.
+Fase inicial: implementar como lint. Fase futura: implementar com análise de fluxo no checker.
 
 ---
 

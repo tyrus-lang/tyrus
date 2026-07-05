@@ -4,15 +4,13 @@
 
 A rsts não deve implementar um serializador JSON próprio.
 
-O compilador deve gerar automaticamente o código Rust necessário para utilizar
-o ecossistema oficial do Rust, delegando a serialização ao `serde` e `serde_json`.
+O compilador deve gerar automaticamente o código Rust necessário para utilizar o ecossistema oficial do Rust, delegando a serialização ao `serde` e `serde_json`.
 
 ---
 
 ## Filosofia
 
-Sempre que existir uma crate Rust madura e amplamente utilizada, a rsts deve
-utilizá-la por baixo dos panos.
+Sempre que existir uma crate Rust madura e amplamente utilizada, a rsts deve utilizá-la por baixo dos panos.
 
 Exemplos:
 
@@ -172,5 +170,4 @@ ou por geração de uma struct de resposta específica.
 
 A rsts delega completamente a serialização JSON ao Serde.
 
-O compilador apenas gera o código Rust necessário para utilizar esse recurso,
-sem reinventar um serializador próprio.
+O compilador apenas gera o código Rust necessário para utilizar esse recurso, sem reinventar um serializador próprio.

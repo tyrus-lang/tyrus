@@ -2,40 +2,21 @@
 
 ## Objetivo
 
-Reservar **todas** as keywords da linguagem para que não possam ser usadas
-como identificador de declaração (`const`, `let`, `var`, parâmetro, função,
-tipo, enum, binding de import, variável de laço, captura de `catch`/`match`
-etc.). Ao encontrar uma keyword nessas posições, o compilador deve emitir um
-erro claro no padrão `rustc` (code estável, range no token exato, `^^^^`,
-`help:`), distinguindo dois casos:
+Reservar **todas** as keywords da linguagem para que não possam ser usadas como identificador de declaração (`const`, `let`, `var`, parâmetro, função, tipo, enum, binding de import, variável de laço, captura de `catch`/`match` etc.). Ao encontrar uma keyword nessas posições, o compilador deve emitir um erro claro no padrão `rustc` (code estável, range no token exato, `^^^^`, `help:`), distinguindo dois casos:
 
-- **Keyword implementada**: `X is a reserved keyword in rsts and cannot be used
-  as an identifier`.
-- **Keyword reservada para uso futuro** (ainda não implementada, ex.: `and`,
-  `or`, `class`): `X is reserved for future use in rsts and cannot be used as an
-  identifier`.
+- **Keyword implementada**: `X is a reserved keyword in rsts and cannot be used as an identifier`.
+- **Keyword reservada para uso futuro** (ainda não implementada, ex.: `and`, `or`, `class`): `X is reserved for future use in rsts and cannot be used as an identifier`.
 
 ## Estado atual (diagnóstico)
 
-- O lexer (`crates/rsts-core/src/lexer.rs`) usa `logos`. Keywords ativas são
-  `#[token("...")]` e viram variantes de `Token`; qualquer outra palavra
-  alfanumérica cai na regra genérica `Ident(String)`.
-- Consequência: `const interface = 1` já falha (é `Token::Interface`), mas
-  `const and = 1`, `const class = 1`, `const public = 1` **passam**, pois `and`,
-  `class`, `public` lexam como `Ident`.
-- O parser lê nomes de binding de forma ad-hoc em muitos pontos, com o padrão
-  `Some(Token::Ident(name)) => name.clone()`, retornando `Result<_, String>`.
-  Existe `token_ranges: Vec<Range<usize>>` com o span exato de cada token e a
-  função `keyword_text(&Token) -> Option<&str>` que mapeia token de keyword ->
-  texto.
-- Erros `String` do parser são embrulhados num diagnóstico genérico `E0002`
-  sem code próprio, sem `help` e sem related (`analysis.rs`), o que não atende ao
-  padrão de qualidade de diagnósticos do projeto.
+- O lexer (`crates/rsts-core/src/lexer.rs`) usa `logos`. Keywords ativas são `#[token("...")]` e viram variantes de `Token`; qualquer outra palavra alfanumérica cai na regra genérica `Ident(String)`.
+- Consequência: `const interface = 1` já falha (é `Token::Interface`), mas `const and = 1`, `const class = 1`, `const public = 1` **passam**, pois `and`, `class`, `public` lexam como `Ident`.
+- O parser lê nomes de binding de forma ad-hoc em muitos pontos, com o padrão `Some(Token::Ident(name)) => name.clone()`, retornando `Result<_, String>`. Existe `token_ranges: Vec<Range<usize>>` com o span exato de cada token e a função `keyword_text(&Token) -> Option<&str>` que mapeia token de keyword -> texto.
+- Erros `String` do parser são embrulhados num diagnóstico genérico `E0002` sem code próprio, sem `help` e sem related (`analysis.rs`), o que não atende ao padrão de qualidade de diagnósticos do projeto.
 
 ## Escopo
 
-**Dentro do escopo**: reserva de keywords em posições de **binding/declaração**
-e (fase secundária) em posição de **referência** de expressão.
+**Dentro do escopo**: reserva de keywords em posições de **binding/declaração** e (fase secundária) em posição de **referência** de expressão.
 
 **Fora do escopo** (permanecem permissivos, como em TS/JS):
 
@@ -44,46 +25,27 @@ e (fase secundária) em posição de **referência** de expressão.
 - Nome de propriedade em tipo/interface.
 - Conteúdo de string/template.
 
-**Fora do escopo (outra funcionalidade)**: proteção contra shadowing de globais
-do runtime (`console`, `fetch`, `sleep`, `process`, `env`). Isso não é keyword,
-é binding global e será tratado em roadmap próprio.
+**Fora do escopo (outra funcionalidade)**: proteção contra shadowing de globais do runtime (`console`, `fetch`, `sleep`, `process`, `env`). Isso não é keyword, é binding global e será tratado em roadmap próprio.
 
 ## Catálogo de keywords
 
 ### A. Já ativas (mensagem "reserved keyword")
 
-Já são `Token`; hoje falham com mensagem genérica. Passarão a falhar com a
-mensagem e o range corretos.
+Já são `Token`; hoje falham com mensagem genérica. Passarão a falhar com a mensagem e o range corretos.
 
-`const`, `let`, `if`, `else`, `return`, `while`, `for`, `of`, `in`, `break`,
-`continue`, `do`, `switch`, `case`, `default`, `throw`, `try`, `catch`,
-`finally`, `function`, `async`, `typeof`, `import`, `export`, `interface`,
-`enum`, `type`, `from`, `as`, `extends`, `new`, `readonly`, `null`, `true`,
-`false`, `match`, `when`, `void`, `unknown`, `never`, `boolean`, `string`,
-`i32`, `i64`, `i128`, `isize`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`,
-`f128`.
+`const`, `let`, `if`, `else`, `return`, `while`, `for`, `of`, `in`, `break`, `continue`, `do`, `switch`, `case`, `default`, `throw`, `try`, `catch`, `finally`, `function`, `async`, `typeof`, `import`, `export`, `interface`, `enum`, `type`, `from`, `as`, `extends`, `new`, `readonly`, `null`, `true`, `false`, `match`, `when`, `void`, `unknown`, `never`, `boolean`, `string`, `i32`, `i64`, `i128`, `isize`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`, `f128`.
 
 ### B. Reservadas para uso futuro (mensagem "reserved for future use")
 
 Hoje lexam como `Ident` e passam. Serão bloqueadas nas posições de binding.
 
-`abstract`, `and`, `any`, `asserts`, `await`, `bigint`, `class`, `constructor`,
-`debugger`, `declare`, `delete`, `get`, `implements`, `infer`, `instanceof`,
-`intrinsic`, `is`, `keyof`, `module`, `namespace`, `number`, `object`, `or`,
-`out`, `override`, `package`, `private`, `protected`, `public`, `require`,
-`satisfies`, `set`, `static`, `super`, `symbol`, `this`, `undefined`, `unique`,
-`var`, `with`, `yield`.
+`abstract`, `and`, `any`, `asserts`, `await`, `bigint`, `class`, `constructor`, `debugger`, `declare`, `delete`, `get`, `implements`, `infer`, `instanceof`, `intrinsic`, `is`, `keyof`, `module`, `namespace`, `number`, `object`, `or`, `out`, `override`, `package`, `private`, `protected`, `public`, `require`, `satisfies`, `set`, `static`, `super`, `symbol`, `this`, `undefined`, `unique`, `var`, `with`, `yield`.
 
 ### Observações de classificação
 
-- `keyof` e `infer` já são usados contextualmente pelo parser como operadores de
-  tipo; como a reserva só vale em posição de binding, o uso contextual continua
-  funcionando.
-- `and`/`or` são operadores lógicos planejados do rsts: reservar **agora**, antes
-  de implementar, evita breaking change em código futuro.
-- Keywords contextuais internas do rsts (`mut`, `Array`, `test`) **não** entram
-  nesta reserva no primeiro momento, para não quebrar seu uso contextual;
-  reavaliar em fase posterior (ver "Questões em aberto").
+- `keyof` e `infer` já são usados contextualmente pelo parser como operadores de tipo; como a reserva só vale em posição de binding, o uso contextual continua funcionando.
+- `and`/`or` são operadores lógicos planejados do rsts: reservar **agora**, antes de implementar, evita breaking change em código futuro.
+- Keywords contextuais internas do rsts (`mut`, `Array`, `test`) **não** entram nesta reserva no primeiro momento, para não quebrar seu uso contextual; reavaliar em fase posterior (ver "Decisões").
 
 ## Fases
 
@@ -91,48 +53,30 @@ Hoje lexam como `Ident` e passam. Serão bloqueadas nas posições de binding.
 
 - [x] Criar módulo `crates/rsts-core/src/keywords.rs` com:
   - [x] `RESERVED_FUTURE: &[&str]` (categoria B) em ordem alfabética.
-  - [x] `fn reserved_kind(name: &str) -> Option<ReservedKind>` onde
-        `ReservedKind` distingue `Active` de `Future` (+ `is_reserved_future`).
-  - [x] Categoria A como `ACTIVE_KEYWORDS: &[&str]` (por nome). Optei por não
-        reusar `keyword_as_name` (é token->texto, não indexável por nome); o
-        risco de duplicação é coberto por teste de drift que lexa cada palavra.
+  - [x] `fn reserved_kind(name: &str) -> Option<ReservedKind>` onde `ReservedKind` distingue `Active` de `Future` (+ `is_reserved_future`).
+  - [x] Categoria A como `ACTIVE_KEYWORDS: &[&str]` (por nome). Optei por não reusar `keyword_as_name` (é token->texto, não indexável por nome); o risco de duplicação é coberto por teste de drift que lexa cada palavra.
 - [x] Exportar o módulo em `lib.rs`.
-- [x] Testes de consistência: listas ordenadas, sem sobreposição, cada ativa
-      lexa para token não-`Ident` e cada futura ainda lexa como `Ident`.
+- [x] Testes de consistência: listas ordenadas, sem sobreposição, cada ativa lexa para token não-`Ident` e cada futura ainda lexa como `Ident`.
 
 ### Fase 1 — Erro estruturado do parser — **CONCLUÍDA**
 
-- [x] Introduzir `ParseError { message: String, code: Option<&'static str>,
-      span: Option<Range<usize>>, help: Vec<String> }` em `parser.rs`.
-- [x] `impl From<String>`/`From<&str>` + `Display` para preservar todos os
-      `return Err(format!(...))` e usos de `?` existentes sem refatoração ampla.
+- [x] Introduzir `ParseError { message: String, code: Option<&'static str>, span: Option<Range<usize>>, help: Vec<String> }` em `parser.rs`.
+- [x] `impl From<String>`/`From<&str>` + `Display` para preservar todos os `return Err(format!(...))` e usos de `?` existentes sem refatoração ampla.
 - [x] Trocar a assinatura de `parse_program` para `Result<Program, ParseError>`.
-- [x] Ajustar o caller em `analysis.rs`: quando `ParseError` traz `code`/`span`/
-      `help`, usar esses campos no `AnalysisDiagnostic`; caso contrário, manter o
-      genérico `E0002` no token atual (comportamento atual inalterado).
-- [ ] Emitir o code estável **`E0003`** para keyword reservada (ativa e futura,
-      mesmo code, mensagens distintas). Infra pronta; a emissão ocorre na Fase 3.
-      É nativo do rsts (o rustc não tem code para "keyword como identificador") e
-      agrupa com `E0001` (lexer) e `E0002` (parser), na lacuna entre `E0002` e
-      `E0004`.
+- [x] Ajustar o caller em `analysis.rs`: quando `ParseError` traz `code`/`span`/`help`, usar esses campos no `AnalysisDiagnostic`; caso contrário, manter o genérico `E0002` no token atual (comportamento atual inalterado).
+- [ ] Emitir o code estável **`E0003`** para keyword reservada (ativa e futura, mesmo code, mensagens distintas). Infra pronta; a emissão ocorre na Fase 3. É nativo do rsts (o rustc não tem code para "keyword como identificador") e agrupa com `E0001` (lexer) e `E0002` (parser), na lacuna entre `E0002` e `E0004`.
 
 ### Fase 2 — Helper central de binding
 
-- [ ] Adicionar `fn expect_binding_ident(&mut self, ctx: BindingKind)
-      -> Result<String, ParseError>` no parser que:
-  - [ ] Se o token atual é `Ident(name)` e `name ∈ RESERVED_FUTURE` -> erro
-        "reserved for future use", `span` = range do token, `help` sugerindo
-        renomear.
-  - [ ] Se o token atual é keyword ativa (`keyword_text` retorna `Some`) -> erro
-        "reserved keyword", `span` = range do token, `help`.
+- [ ] Adicionar `fn expect_binding_ident(&mut self, ctx: BindingKind) -> Result<String, ParseError>` no parser que:
+  - [ ] Se o token atual é `Ident(name)` e `name ∈ RESERVED_FUTURE` -> erro "reserved for future use", `span` = range do token, `help` sugerindo renomear.
+  - [ ] Se o token atual é keyword ativa (`keyword_text` retorna `Some`) -> erro "reserved keyword", `span` = range do token, `help`.
   - [ ] Caso contrário, consumir e devolver o nome.
-- [ ] `BindingKind` (variável, parâmetro, função, tipo, enum, import, loop,
-      catch, destructuring) apenas para refinar a mensagem/`help`.
+- [ ] `BindingKind` (variável, parâmetro, função, tipo, enum, import, loop, catch, destructuring) apenas para refinar a mensagem/`help`.
 
 ### Fase 3 — Aplicar nos sítios de binding
 
-Substituir cada `Some(Token::Ident(name)) => name.clone()` de **posição de
-declaração** por `expect_binding_ident(...)`. Sítios a cobrir:
+Substituir cada `Some(Token::Ident(name)) => name.clone()` de **posição de declaração** por `expect_binding_ident(...)`. Sítios a cobrir:
 
 - [ ] `const`/`let`/`var` (nomes e destructuring).
 - [ ] Nome e parâmetros de `function` e de arrow/função expressão.
@@ -143,14 +87,11 @@ declaração** por `expect_binding_ident(...)`. Sítios a cobrir:
 - [ ] Variável de `for-of`/`for-in`.
 - [ ] Binding de `catch`.
 - [ ] Capturas de `match`/`when`.
-- [ ] **Não** alterar: acesso a membro após `.`, chaves de object literal,
-      nomes de propriedade de tipo.
+- [ ] **Não** alterar: acesso a membro após `.`, chaves de object literal, nomes de propriedade de tipo.
 
 ### Fase 4 — Referência em expressão (secundária)
 
-- [ ] No parsing de primary expression, quando o token for keyword da categoria B
-      em posição de valor (`const x = and;`), emitir o mesmo erro de keyword em
-      vez de deixar cair em "cannot find name". (Categoria A já falha aqui.)
+- [ ] No parsing de primary expression, quando o token for keyword da categoria B em posição de valor (`const x = and;`), emitir o mesmo erro de keyword em vez de deixar cair em "cannot find name". (Categoria A já falha aqui.)
 - [ ] Garantir que member/property/keys continuam permitidos.
 
 ### Fase 5 — Testes
@@ -159,36 +100,23 @@ declaração** por `expect_binding_ident(...)`. Sítios a cobrir:
   - [ ] Range primário exatamente sobre o token da keyword (`^^^^`).
   - [ ] Mensagem correta (reserved keyword vs reserved for future use).
   - [ ] `help:` presente.
-  - [ ] Uma referência posterior ao mesmo identificador para travar regressão de
-        range (padrão exigido pelo AGENTS.md para diagnósticos de LSP/editor).
-- [ ] Testes negativos garantindo que posições permissivas (member/keys) não
-      disparam o erro.
-- [ ] `cargo fmt --all -- --check`, `cargo test --workspace`,
-      `cargo check --workspace --all-targets`.
+  - [ ] Uma referência posterior ao mesmo identificador para travar regressão de range (padrão exigido pelo AGENTS.md para diagnósticos de LSP/editor).
+- [ ] Testes negativos garantindo que posições permissivas (member/keys) não disparam o erro.
+- [ ] `cargo fmt --all -- --check`, `cargo test --workspace`, `cargo check --workspace --all-targets`.
 
 ### Fase 6 — Extensão do VS Code
 
-- [ ] Gramática TextMate: colorir as palavras da categoria B como keyword
-      (categoria A já deve estar coberta).
-- [ ] Completion: não sugerir keywords como identificador; opcionalmente sugerir
-      as keywords em posições de sintaxe onde fizerem sentido.
+- [ ] Gramática TextMate: colorir as palavras da categoria B como keyword (categoria A já deve estar coberta).
+- [ ] Completion: não sugerir keywords como identificador; opcionalmente sugerir as keywords em posições de sintaxe onde fizerem sentido.
 - [ ] Hover/diagnóstico do LSP refletindo o mesmo code/mensagem/help/range.
 - [ ] `npm run check` e `npm run build` em `editors/vscode`.
 
 ### Fase 7 — Documentação
 
-- [ ] Seção "Reserved keywords" no `README.md` da raiz, listando as duas
-      categorias e explicando a política (reserva antecipada de `and`/`or` e das
-      keywords de `class` mesmo sem OOP no rsts).
-- [ ] Nota explícita de que este é um erro de compilação e, portanto, **não** tem
-      exemplo executável em `../hello-rsts` (exemplos são programas que rodam com
-      sucesso); a cobertura fica nos testes do compilador.
+- [ ] Seção "Reserved keywords" no `README.md` da raiz, listando as duas categorias e explicando a política (reserva antecipada de `and`/`or` e das keywords de `class` mesmo sem OOP no rsts).
+- [ ] Nota explícita de que este é um erro de compilação e, portanto, **não** tem exemplo executável em `../hello-rsts` (exemplos são programas que rodam com sucesso); a cobertura fica nos testes do compilador.
 
 ## Decisões
 
-- **Code de diagnóstico**: `E0003`, único para keyword ativa e reservada para o
-  futuro (a mensagem distingue os dois casos).
-- **Keywords contextuais internas** (`mut`, `Array`, `test`): **fora** deste
-  recurso. Não fazem parte da lista TS + `and`/`or`; `Array` pertence à proteção
-  de globais (outro roadmap) e `test` é nome comum demais. `mut` fica como única
-  candidata a revisita futura.
+- **Code de diagnóstico**: `E0003`, único para keyword ativa e reservada para o futuro (a mensagem distingue os dois casos).
+- **Keywords contextuais internas** (`mut`, `Array`, `test`): **fora** deste recurso. Não fazem parte da lista TS + `and`/`or`; `Array` pertence à proteção de globais (outro roadmap) e `test` é nome comum demais. `mut` fica como única candidata a revisita futura.

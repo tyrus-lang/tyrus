@@ -1,15 +1,10 @@
 # Roadmap da linguagem rsts
 
-Objetivo: oferecer binários nativos rápidos e segurança de memória inspirada em
-Rust, preservando uma sintaxe familiar para quem desenvolve em TypeScript. O
-foco inicial é software de backend e ferramentas de linha de comando, não o
-JavaScript executado em navegadores.
+Objetivo: oferecer binários nativos rápidos e segurança de memória inspirada em Rust, preservando uma sintaxe familiar para quem desenvolve em TypeScript. O foco inicial é software de backend e ferramentas de linha de comando, não o JavaScript executado em navegadores.
 
 ## Prioridade imediata: completude básica da linguagem
 
-Antes de ampliar HTTP, banco de dados, concorrência ou outras plataformas,
-fechar as construções cotidianas abaixo. Esses itens devem permanecer à frente
-de funcionalidades grandes enquanto ainda houver lacunas básicas.
+Antes de ampliar HTTP, banco de dados, concorrência ou outras plataformas, fechar as construções cotidianas abaixo. Esses itens devem permanecer à frente de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 ## Implementado
 
@@ -44,9 +39,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Resolução de nomes, tabela de símbolos e spans para todos os nós semânticos
 - [x] Verificação de tipos em expressões, operadores, atribuições, chamadas e retornos
 - [x] Verificação de assinaturas importadas entre módulos
-- [x] Interfaces estruturais, object literals, propriedades opcionais, checagem
-      de excesso de propriedades, atualização imutável e acesso tipado a
-      propriedades
+- [x] Interfaces estruturais, object literals, propriedades opcionais, checagem de excesso de propriedades, atualização imutável e acesso tipado a propriedades
 - [x] Comentários de linha `//` e de bloco `/* ... */`, incluindo syntax highlighting no VS Code
 - [x] Comentários de documentação `/** ... */` com extração estruturada, hover e completion no Language Server
 - [x] Métodos funcionais de arrays com callbacks síncronos tipados e inferência contextual
@@ -327,19 +320,13 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 ## Critério de segurança
 
-Os itens atuais de ownership e borrowing são uma base, não equivalem ainda às
-garantias completas do Rust. A linguagem só deverá se declarar segura para uso
-em produção depois de validar lifetimes, destruição, concorrência, FFI, análise
-de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativos.
+Os itens atuais de ownership e borrowing são uma base, não equivalem ainda às garantias completas do Rust. A linguagem só deverá se declarar segura para uso em produção depois de validar lifetimes, destruição, concorrência, FFI, análise de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativos.
 
 ---
 
 ## Entrega da v0.1.0
 
-Recorte de completude básica para fechar a v0.1.0, seguindo o foco em backend e
-ferramentas de linha de comando. Os fundamentos já implementados estão marcados
-nas seções acima; abaixo ficam apenas os tópicos que faltam ou que estão
-parcialmente prontos, com o que já existe marcado.
+Recorte de completude básica para fechar a v0.1.0, seguindo o foco em backend e ferramentas de linha de comando. Os fundamentos já implementados estão marcados nas seções acima; abaixo ficam apenas os tópicos que faltam ou que estão parcialmente prontos, com o que já existe marcado.
 
 ### Tier 1 — essencial (bloqueia programas do dia a dia)
 

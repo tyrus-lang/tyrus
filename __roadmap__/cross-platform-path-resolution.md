@@ -21,8 +21,7 @@ Passo 1: Resolucao de Separadores (Target-Based)
 - Se o binario do rsts estiver rodando em ambiente Linux ou macOS (POSIX): O core executa uma substituicao estatica de todas as contrabarras ('\') por barras normais ('/'). Isso neutraliza caminhos escritos no padrao Windows que quebrariam no Linux.
 - Se o binario estiver rodando em ambiente Windows: O core mantem a string original, visto que o kernel do Windows ja aceita nativamente tanto '/' quanto '\' em suas APIs de file system modernas.
 
-Passo 2: Resolucao de Caminhos Relativos (Canonicalize)
-Para garantir que marcadores de navegacao como './' (diretorio atual) e '../' (voltar um diretorio) nao quebrem caso o binario seja executado de fora do diretorio raiz do projeto, o core submete o path a funcao nativa do Rust: 'std::fs::canonicalize'.
+Passo 2: Resolucao de Caminhos Relativos (Canonicalize) Para garantir que marcadores de navegacao como './' (diretorio atual) e '../' (voltar um diretorio) nao quebrem caso o binario seja executado de fora do diretorio raiz do projeto, o core submete o path a funcao nativa do Rust: 'std::fs::canonicalize'.
 
 O Rust limpa os redundantes, resolve os links simbolicos e computa o caminho absoluto real baseado no Working Directory valido.
 
@@ -32,8 +31,7 @@ O Rust limpa os redundantes, resolve os links simbolicos e computa o caminho abs
 
 Cenario: O desenvolvedor escreve um script no Windows usando contrabarras e decide rodar o mesmo arquivo em um servidor de producao Linux.
 
-Codigo do usuario (.rsts):
-fs.readTextFile("src\\hooks\\app.log.json");
+Codigo do usuario (.rsts): fs.readTextFile("src\\hooks\\app.log.json");
 
 Fluxo interno no motor em Rust (rodando no target Linux):
 1. Captura do argumento da funcao 'fs.readTextFile' -> "src\\hooks\\app.log.json"

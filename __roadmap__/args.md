@@ -22,29 +22,19 @@ Para garantir a consistencia do ecossistema do rsts, o parser em Rust aplica reg
 - Tratamento de Strings: Todos os valores sao injetados como strings puras. Conversões para tipos como number ou boolean ficam a cargo do desenvolvedor no codigo do script.
 - Excecao de Tolerancia: Se a lista de argumentos estiver vazia (ex: o usuario deu dois cliques no .exe no Windows), o rsts NAO crasha. Ele apenas gera o objeto contendo os metadados '__filename' e '__dirname', permitindo que o script use fallbacks.
 
-Se qualquer regra de formato for violada, o rsts aborta a execucao imediatamente:
-CLI Error: Invalid argument format. Expected strict key=value without spaces.
-Process exited with code 1.
+Se qualquer regra de formato for violada, o rsts aborta a execucao imediatamente: CLI Error: Invalid argument format. Expected strict key=value without spaces. Process exited with code 1.
 
 ---
 
 3. COMPORTAMENTO SINTATICO E EXEMPLOS DE USO (ENGLISH ONLY)
 
-Execution Command in Terminal (Windows or Linux):
-./my-app port=8080 env=production
+Execution Command in Terminal (Windows or Linux): ./my-app port=8080 env=production
 
 Code inside the application (.rsts):
 
-fn main() {
-    // Destructuring the global 'args' object directly by key names
-    const { port, env, __filename, __dirname } = args;
+fn main() { // Destructuring the global 'args' object directly by key names const { port, env, __filename, __dirname } = args;
 
-    console.log(`Executable Name: ${__filename}`); // "my-app" or "my-app.exe"
-    console.log(`Directory Path: ${__dirname}`);   // "/usr/local/bin" or "C:\apps"
-    console.log(`Port Variable: ${port}`);         // "8080"
-    console.log(`Environment: ${env}`);           // "production"
-}
-REFERENCIA COMPLETA: O QUE O NODE.JS ENTREGA NA EXECUCAO
+    console.log(`Executable Name: ${__filename}`); // "my-app" or "my-app.exe" console.log(`Directory Path: ${__dirname}`);   // "/usr/local/bin" or "C:\apps" console.log(`Port Variable: ${port}`);         // "8080" console.log(`Environment: ${env}`);           // "production" } REFERENCIA COMPLETA: O QUE O NODE.JS ENTREGA NA EXECUCAO
 
 Para fins de comparacao e mapeamento de compatibilidade, abaixo esta a lista exaustiva de como o Node.js expoem metadados, argumentos e informacoes do sistema durante a execucao de um processo.
 
@@ -52,8 +42,7 @@ Para fins de comparacao e mapeamento de compatibilidade, abaixo esta a lista exa
 
 1. O ARRAY PROCESS.ARGV (ARGUMENTOS BRUTOS)
 
-O Node.js nao limpa nem trata os dados do terminal. Se o usuario executar:
-node /home/user/app.js port=8080 env=production
+O Node.js nao limpa nem trata os dados do terminal. Se o usuario executar: node /home/user/app.js port=8080 env=production
 
 O 'process.argv' entrega um array indexado:
 - process.argv[0] -> String contendo o caminho do executavel do Node.js (ex: "/usr/bin/node").

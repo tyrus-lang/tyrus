@@ -11,12 +11,9 @@ O ecossistema de testes responde a três comandos principais na CLI:
 - rsts coverage: Executa os testes coletando métricas e exibe uma tabela resumida no terminal.
 - rsts coverage --html: Executa os testes, gera os relatórios estáticos locais e abre o navegador padrão do Sistema Operacional apontando para o index.html gerado.
 
-Estrutura de Pastas Espelhada Simetricamente:
-O rsts adota o espelhamento estrito baseado na raiz do projeto. O mecanismo de File Watcher nativo intercepta a criação de qualquer arquivo na pasta 'src' e gera o boilerplate correspondente de forma automatizada na pasta 'tests'.
+Estrutura de Pastas Espelhada Simetricamente: O rsts adota o espelhamento estrito baseado na raiz do projeto. O mecanismo de File Watcher nativo intercepta a criação de qualquer arquivo na pasta 'src' e gera o boilerplate correspondente de forma automatizada na pasta 'tests'.
 
-Exemplo de mapeamento biunívoco (1:1):
-Real: src/utils/math.rsts
-Gerado: tests/src/utils/math.test.rsts
+Exemplo de mapeamento biunívoco (1:1): Real: src/utils/math.rsts Gerado: tests/src/utils/math.test.rsts
 
 ---
 
@@ -24,28 +21,11 @@ Gerado: tests/src/utils/math.test.rsts
 
 Apenas a sintaxe inspirada no Vitest é exposta globalmente, eliminando redundâncias. O utilitário nativo de mocks e controle de tempo é injetado sob o namespace global 'rsts'.
 
-Formato Global Injetado pelo Compilador:
-describe(name: string, factory: () => void): void
-test(name: string, fn: () => void): void
-it(name: string, fn: () => void): void // Alias para test
-expect(actual: any): ExpectMatchers
+Formato Global Injetado pelo Compilador: describe(name: string, factory: () => void): void test(name: string, fn: () => void): void it(name: string, fn: () => void): void // Alias para test expect(actual: any): ExpectMatchers
 
-interface ExpectMatchers {
-    toBe(expected: any): void;
-    toEqual(expected: any): void;
-    toBeNull(): void;
-    toBeDefined(): void;
-    toBeTruthy(): void;
-    toBeFalsy(): void;
-    toThrowError(expected?: string | Error): void;
-}
+interface ExpectMatchers { toBe(expected: any): void; toEqual(expected: any): void; toBeNull(): void; toBeDefined(): void; toBeTruthy(): void; toBeFalsy(): void; toThrowError(expected?: string | Error): void; }
 
-Namespace Utilitário rsts:
-rsts.fn(implementation?: Function): Function
-rsts.spyOn(object: any, method: string): SpyInstance
-rsts.useFakeTimers(): void
-rsts.advanceTimersByTime(ms: number): void
-rsts.setSystemTime(date: Date | string | number): void
+Namespace Utilitário rsts: rsts.fn(implementation?: Function): Function rsts.spyOn(object: any, method: string): SpyInstance rsts.useFakeTimers(): void rsts.advanceTimersByTime(ms: number): void rsts.setSystemTime(date: Date | string | number): void
 
 (Aqui o global acima ficou dúbio, não é para ser uma função global, é para substituir o vi.spyOn para rsts.spyOn mas importar rsts de rsts:test pode ficar estranho, aceito sugestões)
 
@@ -61,8 +41,7 @@ As quatro métricas obrigatórias processadas são:
 - Functions (Funções): Percentual de subrotinas declaradas que foram invocadas.
 - Lines (Linhas): Percentual de linhas físicas de código que sofreram execução.
 
-Regra de Arquivos Omissos:
-Se um arquivo residir na pasta 'src' e não possuir nenhum arquivo de teste correspondente na pasta 'tests/src', o motor de cobertura força o seu cômputo no relatório com exatamente 0% de aproveitamento em todas as métricas, alertando o desenvolvedor sobre lacunas de segurança.
+Regra de Arquivos Omissos: Se um arquivo residir na pasta 'src' e não possuir nenhum arquivo de teste correspondente na pasta 'tests/src', o motor de cobertura força o seu cômputo no relatório com exatamente 0% de aproveitamento em todas as métricas, alertando o desenvolvedor sobre lacunas de segurança.
 
 ---
 
@@ -70,108 +49,60 @@ Se um arquivo residir na pasta 'src' e não possuir nenhum arquivo de teste corr
 
 Quando uma asserção falha, o processo filho do teste intercepta a exceção e repassa os metadados brutos estruturados para o orquestrador principal em Rust. O terminal renderiza o erro expondo o arquivo, linha, coluna, o trecho exato de código afetado e uma sugestão automatizada gerada por análise heurística de tipos.
 
-Exemplo de formato de saída de erro:
-❌ FAIL  tests/src/utils/math.test.rsts
-● utils/math > should divide two numbers correctly
+Exemplo de formato de saída de erro: ❌ FAIL  tests/src/utils/math.test.rsts ● utils/math > should divide two numbers correctly
 
-  • Error Location:
-    ↳ tests/src/utils/math.test.rsts:12:28
+  • Error Location: ↳ tests/src/utils/math.test.rsts:12:28
 
-  • Code Snippet:
-    11 |       const result = divide(10, 2);
-    12 |       expect(result).toBe(4);
+  • Code Snippet: 11 |       const result = divide(10, 2); 12 |       expect(result).toBe(4);
        |                      ^
 
-  • Assertion Error:
-    Expected: 4
-    Received: 5
+  • Assertion Error: Expected: 4 Received: 5
 
-  • rsts Hint:
-    O valor retornado pela função foi 5, mas o seu teste esperava 4. 
-    Verifique se a lógica da operação de divisão dentro de 'src/utils/math.rsts' 
-    está invertida ou se o valor esperado no 'expect' foi digitado incorretamente. (Aqui é em inglês)
+  • rsts Hint: O valor retornado pela função foi 5, mas o seu teste esperava 4. Verifique se a lógica da operação de divisão dentro de 'src/utils/math.rsts' está invertida ou se o valor esperado no 'expect' foi digitado incorretamente. (Aqui é em inglês)
 
 ---
 
 5. EXEMPLOS DE CÓDIGO FONTE E BOILERPLATE GERADO (EM INGLÊS)
 
-CENÁRIO A: ARQUIVO ORIGINAL CRIADO PELO DESENVOLVEDOR
-Caminho: src/utils/math.rsts
+CENÁRIO A: ARQUIVO ORIGINAL CRIADO PELO DESENVOLVEDOR Caminho: src/utils/math.rsts
 
-export function add(a: number, b: number): number {
-    return a + b;
-}
+export function add(a: number, b: number): number { return a + b; }
 
-export function divide(a: number, b: number): number {
-    if (b === 0) {
-        throw new Error("DivisionByZero");
-    }
-    return a / b;
-}
+export function divide(a: number, b: number): number { if (b === 0) { throw new Error("DivisionByZero"); } return a / b; }
 
 
-CENÁRIO B: BOILERPLATE DE TESTE GERADO AUTOMATICAMENTE PELO RSTS
-Caminho: tests/src/utils/math.test.rsts
+CENÁRIO B: BOILERPLATE DE TESTE GERADO AUTOMATICAMENTE PELO RSTS Caminho: tests/src/utils/math.test.rsts
 
-import { describe, test, expect } from "rsts:test";
-import * as target from "../../../src/utils/math";
+import { describe, test, expect } from "rsts:test"; import * as target from "../../../src/utils/math";
 
-describe("utils/math", () => {
-    test("should work correctly", () => {
-        // Automatically generated empty scaffold
-    });
-});
+describe("utils/math", () => { test("should work correctly", () => { // Automatically generated empty scaffold }); });
 
 
-CENÁRIO C: EXEMPLO DE TESTE PREENCHIDO COM ASSERÇÕES E CICLO DE VIDA
-Caminho: tests/src/utils/math.test.rsts
+CENÁRIO C: EXEMPLO DE TESTE PREENCHIDO COM ASSERÇÕES E CICLO DE VIDA Caminho: tests/src/utils/math.test.rsts
 
-import { describe, test, expect, beforeAll, beforeEach } from "test";
-import * as target from "../../../src/utils/math";
+import { describe, test, expect, beforeAll, beforeEach } from "test"; import * as target from "../../../src/utils/math";
 
-describe("Math Module Operations", () => {
-    beforeAll(() => {
-        // Environment setup logic if required
-    });
+describe("Math Module Operations", () => { beforeAll(() => { // Environment setup logic if required });
 
-    test("should successfully add two integers", () => {
-        const result = target.add(10, 5);
+    test("should successfully add two integers", () => { const result = target.add(10, 5);
 
-        expect(result).toBe(15);
-    });
+        expect(result).toBe(15); });
 
-    test("should return exact quotient during division", () => {
-        const result = target.divide(10, 2);
+    test("should return exact quotient during division", () => { const result = target.divide(10, 2);
 
-        expect(result).toBe(5);
-    });
+        expect(result).toBe(5); });
 
-    test("should crash when dividing by zero denominator", () => {
-        expect(() => {
-            target.divide(10, 0);
-        }).toThrowError("DivisionByZero");
-    });
-});
+    test("should crash when dividing by zero denominator", () => { expect(() => { target.divide(10, 0); }).toThrowError("DivisionByZero"); }); });
 
 
-CENÁRIO D: EXEMPLO UTILIZANDO O NAMESPACE DE MOCKS (RSTS.*)
-Caminho: tests/src/services/notifier.test.rsts
+CENÁRIO D: EXEMPLO UTILIZANDO O NAMESPACE DE MOCKS (RSTS.*) Caminho: tests/src/services/notifier.test.rsts
 
 import { describe, test, expect } from "rsts:test";
 
-interface DependencyMock {
-    sendEmail: Function;
-}
+interface DependencyMock { sendEmail: Function; }
 
-describe("Notification Service Handler", () => {
-    test("should capture invocation tracking data via rsts.fn", () => {
-        // Instantiates an tracking spy utilizing rsts brand namespace
-        const emailSpy = rsts.fn((address: string) => true);
+describe("Notification Service Handler", () => { test("should capture invocation tracking data via rsts.fn", () => { // Instantiates an tracking spy utilizing rsts brand namespace const emailSpy = rsts.fn((address: string) => true);
         
-        // Invokes mock implementation simulating core operation
-        emailSpy("user@domain.com");
-        emailSpy("admin@domain.com");
+        // Invokes mock implementation simulating core operation emailSpy("user@domain.com"); emailSpy("admin@domain.com");
 
-        expect(emailSpy).toHaveBeenCalledTimes(2);
-    });
-});
+        expect(emailSpy).toHaveBeenCalledTimes(2); }); });
