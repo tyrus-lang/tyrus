@@ -108,10 +108,11 @@ crates/rsts-core (+ codegen / fmt / lint)
 
 - [x] `editors/neovim/` com `ftdetect/rsts.vim` (filetype), `syntax/rsts.vim` (realce base **gerado** pelo `xtask` a partir do léxico) e `README.md` com a config de cliente LSP (`vim.lsp.config`/`vim.lsp.start`). Neovim ganha o conjunto completo de features via `rsts lsp` (incl. rename/references/signature help/semantic tokens) + realce base. Sem Tree-sitter: o realce base vem do `syntax/`, o semântico dos semantic tokens do LSP (Neovim 0.9+). Config-only, então é usável de fato.
 
-### Fase 6 — Zed — **SCAFFOLD** (parcial, honesto)
+### Fase 6 — Zed — **QUASE COMPLETA** (falta só build no Zed)
 
-- [x] `editors/zed/` com `extension.toml`, `languages/rsts/config.toml`, `Cargo.toml` e `src/lib.rs` (padrão de extensão do Zed, registra o `rsts lsp`) + `README.md`. Excluído do workspace Cargo (é crate WASM à parte).
-- [ ] **Falta para realce completo:** o Zed colore via Tree-sitter e **não existe `tree-sitter-rsts`** ainda — enquanto isso, o realce no Zed se limita aos semantic tokens do LSP. Autorar `tree-sitter-rsts` + gerar `highlights.scm` no `xtask` é o trabalho restante. O scaffold **não** é compilado/testado no CI (precisa do fluxo de dev-extension do Zed + `wasm32`).
+- [x] `editors/zed/` com `extension.toml` (registra o `rsts lsp` **e** referencia a grammar), `languages/rsts/config.toml` (`grammar = "rsts"`), `Cargo.toml` e `src/lib.rs` (padrão de extensão do Zed) + `README.md`. Excluído do workspace Cargo (crate WASM à parte).
+- [x] **`tree-sitter-rsts` autorada e verificada**: `editors/tree-sitter-rsts/grammar.js` + parser gerado + `queries/highlights.scm` (gerado pelo `xtask`). **Validada contra o corpus inteiro do `hello-rsts` (64/64 arquivos parseiam sem erro)** e a query compila contra a grammar (`tree-sitter highlight`).
+- [ ] **Falta:** definir o `commit` em `[grammars.rsts]` no `extension.toml` (SHA publicado) e instalar/testar como dev-extension no Zed (GUI + `wasm32`, fora do CI).
 
 ### Fase 7 — IntelliJ — **DIFERIDO** (documentado)
 
@@ -120,7 +121,7 @@ crates/rsts-core (+ codegen / fmt / lint)
 ### Fase 8 — Generalizar o léxico gerado — **CONCLUÍDA** (para os artefatos gerados de raiz)
 
 - [x] Léxico expandido em `rsts_core::keywords`: `PRIMITIVE_TYPES` e `LITERAL_KEYWORDS` (subconjuntos de `ACTIVE_KEYWORDS`, com teste de consistência), além de `ACTIVE_KEYWORDS`/`RESERVED_FUTURE`.
-- [x] O `xtask` gera o `syntax/rsts.vim` do Neovim inteiro a partir desse léxico (control keywords / tipos / literais / reservadas), com teste de sincronização.
+- [x] O `xtask` gera três artefatos a partir do léxico, com teste de sincronização único: o pattern de reservadas do TextMate (VS Code), o `syntax/rsts.vim` inteiro (Neovim) e o `queries/highlights.scm` do Tree-sitter (Zed/nvim-treesitter — keyword/type/reserved lists via captura e `#any-of?`).
 - [x] A gramática TextMate do VS Code **mantém** os patterns de keyword ativa escritos à mão de propósito: um único escopo gerado achataria a granularidade fina (control vs loop vs import). Só o pattern de reservadas é gerado lá.
 
 ## Regras importantes

@@ -9,3 +9,10 @@ repository = "https://github.com/titenq/rsts"
 [language_servers.rsts]
 name = "rsts"
 languages = ["rsts"]
+
+# The Tree-sitter grammar lives in this repository under editors/tree-sitter-rsts.
+# Set `commit` to the published SHA that contains it before publishing to Zed.
+[grammars.rsts]
+repository = "https://github.com/titenq/rsts"
+path = "editors/tree-sitter-rsts"
+commit = "0000000000000000000000000000000000000000"
