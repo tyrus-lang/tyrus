@@ -100,31 +100,28 @@ crates/rsts-core (+ codegen / fmt / lint)
 - [x] Fluxo documentado; `scripts/code` regenera a gramática antes de empacotar a extensão. Editar só `keywords.rs` e rodar o gerador; nunca editar o `match` gerado.
 - [ ] (Futuro) Adicionar alvos Zed (`highlights.scm`) e IntelliJ ao mesmo `xtask` quando as Fases 6-7 chegarem.
 
-### Fase 4 — Estabilizar a API pública de tooling do `rsts-core`
+### Fase 4 — Estabilizar a API pública de tooling do `rsts-core` — **CONCLUÍDA**
 
-Grande parte **já existe** (`analysis::analyze()`, parser, AST, e `rsts-lsp`/`rsts-fmt`/`rsts-lint` já consomem `rsts-core`). O trabalho é nomear/estabilizar a superfície pública compartilhada, não criar camada nova.
+- [x] Documentada a superfície pública estável no `//!` de `crates/rsts-core/src/lib.rs`: `analysis::analyze`/`analyze_with_context`, `DocumentAnalysis::{symbol_at, type_at}`, `parser::Parser`/`ast`, `lexer::{lex, lex_spanned}`, `keywords` (léxico), `resolve_import_path`/`module_loader`. Deixa explícito que fmt/lint/codegen são crates separados que consomem este, e que o core não depende de editor/LSP. A camada já existia; o trabalho foi nomear/documentar.
 
-- [ ] Revisar/estabilizar as entradas usadas por LSP/fmt/lint/docs: `parse`, `check`, `getSymbols`, `getDiagnostics`, `format`, `runLint`, `getCompletions`, `getHover`, `getCodeActions`.
+### Fase 5 — Neovim — **CONCLUÍDA**
 
-### Fase 5 — Neovim (suporte mais barato; validar cedo)
+- [x] `editors/neovim/` com `ftdetect/rsts.vim` (filetype), `syntax/rsts.vim` (realce base **gerado** pelo `xtask` a partir do léxico) e `README.md` com a config de cliente LSP (`vim.lsp.config`/`vim.lsp.start`). Neovim ganha o conjunto completo de features via `rsts lsp` (incl. rename/references/signature help/semantic tokens) + realce base. Sem Tree-sitter: o realce base vem do `syntax/`, o semântico dos semantic tokens do LSP (Neovim 0.9+). Config-only, então é usável de fato.
 
-- [ ] `editors/neovim/` com `README.md` + `init.lua` (config de cliente LSP + ftdetect).
-- [ ] Tree-sitter highlights gerado pelo mesmo `xtask` (fast-paint).
+### Fase 6 — Zed — **SCAFFOLD** (parcial, honesto)
 
-### Fase 6 — Zed
+- [x] `editors/zed/` com `extension.toml`, `languages/rsts/config.toml`, `Cargo.toml` e `src/lib.rs` (padrão de extensão do Zed, registra o `rsts lsp`) + `README.md`. Excluído do workspace Cargo (é crate WASM à parte).
+- [ ] **Falta para realce completo:** o Zed colore via Tree-sitter e **não existe `tree-sitter-rsts`** ainda — enquanto isso, o realce no Zed se limita aos semantic tokens do LSP. Autorar `tree-sitter-rsts` + gerar `highlights.scm` no `xtask` é o trabalho restante. O scaffold **não** é compilado/testado no CI (precisa do fluxo de dev-extension do Zed + `wasm32`).
 
-- [ ] `editors/zed/` com `extension.toml` + `README.md`, consumindo o `rsts-lsp`.
-- [ ] Alvo no `xtask` que gera o `highlights.scm` (Tree-sitter) a partir do léxico.
-- [ ] Empacotamento/instalação documentados (análogo ao `scripts/code`).
+### Fase 7 — IntelliJ — **DIFERIDO** (documentado)
 
-### Fase 7 — IntelliJ (sob demanda)
+- [x] `editors/intellij/README.md` documenta a abordagem recomendada (consumir o `rsts lsp` via LSP4IJ, sem parser/checker próprio) e o escopo. Um plugin de fato é um projeto Kotlin/Gradle separado; fica para quando houver demanda (como o próprio roadmap previa).
 
-- [ ] Avaliar caminho: plugin LSP (semantic tokens) vs. lexer nativo. Só implementar se houver demanda — tende a exigir mais trabalho.
+### Fase 8 — Generalizar o léxico gerado — **CONCLUÍDA** (para os artefatos gerados de raiz)
 
-### Fase 8 — Generalizar o léxico gerado
-
-- [ ] Expandir a fonte única além das reservadas: keywords ativas, tipos primitivos e operadores.
-- [ ] Migrar as demais seções das gramáticas para geração, reduzindo edição manual ao mínimo.
+- [x] Léxico expandido em `rsts_core::keywords`: `PRIMITIVE_TYPES` e `LITERAL_KEYWORDS` (subconjuntos de `ACTIVE_KEYWORDS`, com teste de consistência), além de `ACTIVE_KEYWORDS`/`RESERVED_FUTURE`.
+- [x] O `xtask` gera o `syntax/rsts.vim` do Neovim inteiro a partir desse léxico (control keywords / tipos / literais / reservadas), com teste de sincronização.
+- [x] A gramática TextMate do VS Code **mantém** os patterns de keyword ativa escritos à mão de propósito: um único escopo gerado achataria a granularidade fina (control vs loop vs import). Só o pattern de reservadas é gerado lá.
 
 ## Regras importantes
 

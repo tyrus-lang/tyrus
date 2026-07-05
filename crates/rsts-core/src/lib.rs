@@ -1,3 +1,26 @@
+//! rsts compiler front-end and the shared tooling API.
+//!
+//! Every tool that needs language intelligence — the `rsts lsp` server, the
+//! formatter, the linter, and the CLI — builds on this crate instead of
+//! reimplementing analysis. It never depends on any editor or on the LSP.
+//!
+//! Stable entry points:
+//!
+//! - [`analysis::analyze`] / [`analysis::analyze_with_context`] — parse, resolve
+//!   and type-check a document, returning [`analysis::DocumentAnalysis`] with
+//!   symbols, references, diagnostics, call sites and expression types;
+//! - [`analysis::DocumentAnalysis::symbol_at`] / [`analysis::DocumentAnalysis::type_at`]
+//!   — resolve the symbol or type at a byte offset (definition, hover, rename);
+//! - [`parser::Parser`] and [`ast`] — the parser and the syntax tree;
+//! - [`lexer::lex`] / [`lexer::lex_spanned`] — tokens with source ranges;
+//! - [`keywords`] — the language lexicon (`ACTIVE_KEYWORDS`, `RESERVED_FUTURE`,
+//!   `PRIMITIVE_TYPES`), the single source for editor artifact generation;
+//! - [`analysis::resolve_import_path`] and [`module_loader`] — cross-file
+//!   import resolution.
+//!
+//! The formatter (`rsts-fmt`), linter (`rsts-lint`) and code generator
+//! (`rsts-codegen`) are separate crates that consume this one.
+
 pub mod analysis;
 pub mod ast;
 pub mod borrow_checker;

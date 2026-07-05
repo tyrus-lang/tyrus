@@ -1,0 +1,11 @@
+id = "rsts"
+name = "rsts"
+version = "0.1.0"
+schema_version = 1
+authors = ["rsts contributors"]
+description = "rsts language support: connects Zed to the rsts language server."
+repository = "https://github.com/titenq/rsts"
+
+[language_servers.rsts]
+name = "rsts"
+languages = ["rsts"]

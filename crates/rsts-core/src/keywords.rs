@@ -83,6 +83,18 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
     "while",
 ];
 
+/// The subset of [`ACTIVE_KEYWORDS`] that are primitive type names, kept so
+/// editor artifacts can color types differently from control keywords. Kept in
+/// alphabetical order; a test checks it is a subset of `ACTIVE_KEYWORDS`.
+pub const PRIMITIVE_TYPES: &[&str] = &[
+    "boolean", "f128", "f32", "f64", "i128", "i32", "i64", "isize", "never", "string", "u128",
+    "u32", "u64", "unknown", "usize", "void",
+];
+
+/// The active keywords that are value literals rather than control keywords or
+/// types (`true`, `false`, `null`), so editors can color them as constants.
+pub const LITERAL_KEYWORDS: &[&str] = &["false", "null", "true"];
+
 /// Words reserved for future language features. They currently lex as plain
 /// identifiers, so they must be rejected explicitly in declaration positions.
 /// Kept in alphabetical order; the `future_keywords_lex_to_idents` test guards
@@ -171,6 +183,21 @@ mod tests {
             assert!(
                 !ACTIVE_KEYWORDS.contains(word),
                 "`{word}` is listed as both active and future-reserved"
+            );
+        }
+    }
+
+    #[test]
+    fn primitive_types_and_literals_are_active_and_sorted() {
+        assert!(is_sorted(PRIMITIVE_TYPES), "PRIMITIVE_TYPES must be sorted");
+        assert!(
+            is_sorted(LITERAL_KEYWORDS),
+            "LITERAL_KEYWORDS must be sorted"
+        );
+        for word in PRIMITIVE_TYPES.iter().chain(LITERAL_KEYWORDS) {
+            assert!(
+                ACTIVE_KEYWORDS.contains(word),
+                "`{word}` must also be in ACTIVE_KEYWORDS"
             );
         }
     }

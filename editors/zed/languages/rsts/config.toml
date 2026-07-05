@@ -1,0 +1,12 @@
+name = "rsts"
+path_suffixes = ["rsts"]
+line_comments = ["// "]
+autoclose_before = ";:.,=}])>"
+
+[brackets]
+"{" = "}"
+"[" = "]"
+"(" = ")"
+"\"" = "\""
+"'" = "'"
+"`" = "`"
