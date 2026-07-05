@@ -115,10 +115,14 @@ Fixtures/exemplos corrigidos por usarem nome reservado: `codegen.rs` (`number`->
 - [x] Hover/diagnóstico do LSP: **sem mudança de código**. `diagnostic_to_lsp`/`diagnostic_hover_markdown` já convertem qualquer `AnalysisDiagnostic` (code/range/message/related/help), então o `E0003` aparece no editor automaticamente via análise compartilhada.
 - [x] `npm run check` e `npm run build` em `editors/vscode` passam.
 
-### Fase 7 — Documentação
+### Fase 7 — Documentação — **CONCLUÍDA**
 
-- [ ] Seção "Reserved keywords" no `README.md` da raiz, listando as duas categorias e explicando a política (reserva antecipada de `and`/`or` e das keywords de `class` mesmo sem OOP no rsts).
-- [ ] Nota explícita de que este é um erro de compilação e, portanto, **não** tem exemplo executável em `../hello-rsts` (exemplos são programas que rodam com sucesso); a cobertura fica nos testes do compilador.
+- [x] Seção "Reserved keywords" no `README.md` (dentro de "Language Reference", após "Variables"): explica que keyword não pode ser identificador, mostra o erro `E0003`, lista a categoria B, registra as posições permissivas (chave de object, acesso a membro) e deixa claro que os nomes de tipo do TS ausentes (`number` etc.) não são reservados.
+- [x] É erro de compilação, então **não** há exemplo executável em `../hello-rsts` (exemplos rodam com sucesso); a cobertura fica nos testes do compilador (`tests/unit/analysis.rs`).
+
+## Próximo passo (fora deste roadmap)
+
+- A unificação da lista de reservadas em fonte única para múltiplos editores (VS Code, Zed, IntelliJ) — via semantic tokens no LSP e codegen em Rust — está planejada em [`editor-integration.md`](editor-integration.md). A Fase 6 aqui deixou o pattern do TextMate escrito à mão; a Fase B daquele roadmap o substitui por saída gerada de `RESERVED_FUTURE`.
 
 ## Decisões
 

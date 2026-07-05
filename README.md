@@ -732,6 +732,23 @@ counter = counter + 1;
 counter += 1;
 ```
 
+### Reserved keywords
+
+rsts reserves its language keywords: they cannot be used as an identifier — the name of a `const`/`let` binding, function, parameter, type, interface, enum, import binding, loop variable, or catch binding. Using one as a name is a compile error (`E0003`):
+
+```typescript
+const and = 1;
+//    ^^^ error[E0003]: `and` is reserved for future use in rsts and cannot be used as an identifier
+```
+
+Two groups are reserved. The first is the keywords already in the language (`const`, `let`, `if`, `else`, `for`, `while`, `function`, `interface`, `type`, `enum`, `import`, `export`, `match`, the primitive type names such as `i32`/`f64`/`boolean`/`string`, and so on). The second is a set of words reserved for future language features, so that adopting them later never breaks existing code:
+
+`abstract`, `and`, `asserts`, `await`, `class`, `constructor`, `debugger`, `declare`, `delete`, `get`, `implements`, `infer`, `instanceof`, `intrinsic`, `is`, `keyof`, `module`, `namespace`, `or`, `out`, `override`, `package`, `private`, `protected`, `public`, `require`, `satisfies`, `set`, `static`, `super`, `this`, `unique`, `var`, `with`, `yield`.
+
+A reserved word is still valid where it names a member rather than a binding: object-literal keys (`{ type: 1 }`) and member access (`config.type`) are accepted.
+
+TypeScript type names that rsts does not have are **not** reserved and remain ordinary identifiers: `number`, `any`, `object`, `symbol`, `bigint`, and `undefined`. rsts uses `i32`/`i64`/`f64` and the other sized numeric types, `unknown`, records and interfaces, and `null`/`T?` instead — so `number`, for example, is free to use as a name (it is also the `rsts:cli` numeric prompt).
+
 ### Type inference
 
 When a `const` or `let` declaration has an initializer, the type annotation is optional for values with an unambiguous named or primitive type. Integer literals infer `i32`, widening to `i64` and then `i128` as needed, float literals infer `f64`, and common initializers take their natural type (`string`, `boolean`, arrays, call results, …). Unsigned integer types are never inferred; literals beyond `i128.MAX` require an explicit unsigned annotation such as `: u128`. Object literals do not create anonymous structural binding types; add an explicit interface annotation, or define a single exact matching interface that the compiler can infer:
