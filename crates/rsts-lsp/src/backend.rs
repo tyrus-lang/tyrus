@@ -661,6 +661,70 @@ impl Backend {
         })
     }
 
+    /// Every `.rsts` file in the workspace, as URIs. Empty when no workspace
+    /// folder is open (then references and rename stay within the open file).
+    pub(super) async fn project_rsts_files(&self) -> Vec<Url> {
+        let Some(root) = self.workspace_root.read().await.clone() else {
+            return Vec::new();
+        };
+        let mut paths = Vec::new();
+        collect_rsts_files(&root, &mut paths);
+        paths
+            .into_iter()
+            .filter_map(|path| Url::from_file_path(path).ok())
+            .collect()
+    }
+
+    /// Resolves the symbol under the cursor to a project-wide identity
+    /// `(defining file, exported name)` when it is exported or imported. Returns
+    /// `None` for a local symbol (whose references never leave the file) and for
+    /// native `rsts:` imports (not user-renameable).
+    pub(super) async fn resolve_symbol_target(
+        &self,
+        uri: &Url,
+        symbol: &Symbol,
+    ) -> Option<(Url, String)> {
+        if symbol.kind == SymbolKind::Import {
+            let source = symbol.import_source.as_deref()?;
+            if source.starts_with("rsts:") {
+                return None;
+            }
+            let document = uri.to_file_path().ok()?;
+            let target = resolve_import_path(&document, source)?;
+            let target_uri = Url::from_file_path(target).ok()?;
+            let exported = symbol
+                .imported_name
+                .clone()
+                .unwrap_or_else(|| symbol.name.clone());
+            return Some((target_uri, exported));
+        }
+        if symbol.exported {
+            return Some((uri.clone(), symbol.name.clone()));
+        }
+        None
+    }
+
+    /// Project-wide occurrences of the exported symbol `(defining_uri, name)`,
+    /// grouped by file. In the defining file: the declaration and its local
+    /// uses. In an importer: the imported specifier (the `foo` in
+    /// `import { foo as bar }`) plus, unless `rename` splits an alias, the local
+    /// uses. When `rename` is true an aliased importer contributes only the
+    /// specifier, so the alias `bar` and its uses keep their name.
+    pub(super) async fn cross_file_occurrences(
+        &self,
+        defining_uri: &Url,
+        exported_name: &str,
+        rename: bool,
+    ) -> Vec<(Url, Vec<std::ops::Range<usize>>)> {
+        let mut files = Vec::new();
+        for file_uri in self.project_rsts_files().await {
+            if let Some(source) = self.source(&file_uri).await {
+                files.push((file_uri, source));
+            }
+        }
+        cross_file_occurrences_in(&files, defining_uri, exported_name, rename)
+    }
+
     pub(super) async fn call_parameter_names(
         &self,
         document_uri: &Url,

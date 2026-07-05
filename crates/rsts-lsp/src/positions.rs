@@ -124,6 +124,36 @@ pub(super) fn byte_range_to_lsp(source: &str, range: std::ops::Range<usize>) -> 
     )
 }
 
+/// The byte range of the imported name inside an import specifier. For
+/// `import { foo }` it is the local binding itself; for `import { foo as bar }`
+/// it is `foo` — the part that must change when the exported symbol is renamed,
+/// leaving the local alias `bar` untouched.
+pub(super) fn imported_specifier_range(
+    source: &str,
+    imported: &str,
+    local: &str,
+    declaration: &std::ops::Range<usize>,
+) -> Option<std::ops::Range<usize>> {
+    use rsts_core::lexer::Token;
+    if imported == local {
+        // No alias: the imported name is the local binding.
+        return Some(declaration.clone());
+    }
+    let tokens = rsts_core::lexer::lex_spanned(source).ok()?;
+    for index in 0..tokens.len().saturating_sub(2) {
+        let (first, range) = &tokens[index];
+        let (middle, _) = &tokens[index + 1];
+        let (last, _) = &tokens[index + 2];
+        if matches!(first, Token::Ident(name) if name == imported)
+            && matches!(middle, Token::As)
+            && matches!(last, Token::Ident(name) if name == local)
+        {
+            return Some(range.clone());
+        }
+    }
+    None
+}
+
 /// The index of the parameter the cursor is filling in `call`: the first
 /// argument reaching the cursor, or the next one being typed past the last
 /// argument, shifted by `arg_offset` (for pipeline receivers) and clamped to the
@@ -158,6 +188,70 @@ pub(super) fn symbol_occurrence_ranges(
     ranges.sort_by_key(|range| range.start);
     ranges.dedup();
     ranges
+}
+
+/// Project-wide occurrences of the exported symbol `(defining_uri, name)`,
+/// grouped by file, over an already-gathered set of `(uri, source)` pairs. Pure
+/// so the cross-file logic is unit-testable without a running server. See
+/// `Backend::cross_file_occurrences` for the `rename` semantics.
+pub(super) fn cross_file_occurrences_in(
+    files: &[(Url, String)],
+    defining_uri: &Url,
+    exported_name: &str,
+    rename: bool,
+) -> Vec<(Url, Vec<std::ops::Range<usize>>)> {
+    let mut result = Vec::new();
+    for (file_uri, source) in files {
+        let analysis = analyze(source);
+        let mut ranges = Vec::new();
+        if file_uri == defining_uri {
+            if let Some(symbol) = analysis
+                .symbols
+                .iter()
+                .find(|symbol| symbol.exported && symbol.name == exported_name)
+            {
+                ranges.extend(symbol_occurrence_ranges(&analysis, symbol));
+            }
+        } else {
+            for symbol in analysis
+                .symbols
+                .iter()
+                .filter(|symbol| symbol.kind == SymbolKind::Import)
+            {
+                let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+                if imported != exported_name {
+                    continue;
+                }
+                let Some(import_source) = symbol.import_source.as_deref() else {
+                    continue;
+                };
+                let Ok(document) = file_uri.to_file_path() else {
+                    continue;
+                };
+                let resolves_here = resolve_import_path(&document, import_source)
+                    .and_then(|path| Url::from_file_path(path).ok())
+                    .is_some_and(|target| target == *defining_uri);
+                if !resolves_here {
+                    continue;
+                }
+                let aliased = symbol.name.as_str() != imported;
+                if let Some(specifier) =
+                    imported_specifier_range(source, imported, &symbol.name, &symbol.declaration)
+                {
+                    ranges.push(specifier);
+                }
+                if !rename || !aliased {
+                    ranges.extend(symbol_occurrence_ranges(&analysis, symbol));
+                }
+            }
+        }
+        if !ranges.is_empty() {
+            ranges.sort_by_key(|range| range.start);
+            ranges.dedup();
+            result.push((file_uri.clone(), ranges));
+        }
+    }
+    result
 }
 
 /// Semantic token type indices into the legend declared in `initialize`. The

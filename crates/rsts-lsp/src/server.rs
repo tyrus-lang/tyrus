@@ -356,6 +356,26 @@ impl LanguageServer for Backend {
         let Some(symbol) = analysis.symbol_at(offset) else {
             return Ok(None);
         };
+        // Exported/imported symbols are searched across the whole project;
+        // a local symbol only ever occurs in its own file.
+        if let Some((defining_uri, name)) = self.resolve_symbol_target(&uri, symbol).await {
+            let mut locations = Vec::new();
+            for (file_uri, ranges) in self
+                .cross_file_occurrences(&defining_uri, &name, false)
+                .await
+            {
+                let Some(file_source) = self.source(&file_uri).await else {
+                    continue;
+                };
+                for range in ranges {
+                    locations.push(Location {
+                        uri: file_uri.clone(),
+                        range: byte_range_to_lsp(&file_source, range),
+                    });
+                }
+            }
+            return Ok(Some(locations));
+        }
         let declaration = symbol.declaration.clone();
         let ranges = symbol_occurrence_ranges(&analysis, symbol)
             .into_iter()
@@ -389,14 +409,37 @@ impl LanguageServer for Backend {
         let Some(symbol) = analysis.symbol_at(offset) else {
             return Ok(None);
         };
-        let edits: Vec<TextEdit> = symbol_occurrence_ranges(&analysis, symbol)
-            .into_iter()
-            .map(|range| TextEdit {
-                range: byte_range_to_lsp(&source, range),
-                new_text: new_name.clone(),
-            })
-            .collect();
-        let changes = std::collections::HashMap::from([(uri, edits)]);
+        let mut changes: std::collections::HashMap<Url, Vec<TextEdit>> =
+            std::collections::HashMap::new();
+        if let Some((defining_uri, name)) = self.resolve_symbol_target(&uri, symbol).await {
+            // Exported/imported symbol: edit every file that defines or imports
+            // it, splitting aliases so `import { foo as bar }` keeps `bar`.
+            for (file_uri, ranges) in self
+                .cross_file_occurrences(&defining_uri, &name, true)
+                .await
+            {
+                let Some(file_source) = self.source(&file_uri).await else {
+                    continue;
+                };
+                let edits = ranges
+                    .into_iter()
+                    .map(|range| TextEdit {
+                        range: byte_range_to_lsp(&file_source, range),
+                        new_text: new_name.clone(),
+                    })
+                    .collect();
+                changes.insert(file_uri, edits);
+            }
+        } else {
+            let edits = symbol_occurrence_ranges(&analysis, symbol)
+                .into_iter()
+                .map(|range| TextEdit {
+                    range: byte_range_to_lsp(&source, range),
+                    new_text: new_name.clone(),
+                })
+                .collect();
+            changes.insert(uri, edits);
+        }
         Ok(Some(WorkspaceEdit {
             changes: Some(changes),
             document_changes: None,

@@ -1856,3 +1856,53 @@ fn symbol_occurrence_ranges_covers_parameter_uses() {
     assert_eq!(expected.len(), 3, "declaration + two uses");
     assert_eq!(ranges, expected);
 }
+
+#[test]
+fn cross_file_rename_renames_non_aliased_imports_everywhere() {
+    let math_uri = Url::from_file_path("/proj/math.rsts").unwrap();
+    let main_uri = Url::from_file_path("/proj/main.rsts").unwrap();
+    let math_src = "export const add = (a: i32, b: i32): i32 => a + b;\n";
+    let main_src = "import { add } from \"./math\";\nconst r: i32 = add(1, 2);\nconsole.log(r);\n";
+    let files = vec![
+        (math_uri.clone(), math_src.to_string()),
+        (main_uri.clone(), main_src.to_string()),
+    ];
+    let occ = crate::positions::cross_file_occurrences_in(&files, &math_uri, "add", true);
+    let texts = |uri: &Url, src: &str| -> Vec<String> {
+        occ.iter()
+            .find(|(candidate, _)| candidate == uri)
+            .map(|(_, ranges)| ranges.iter().map(|r| src[r.clone()].to_string()).collect())
+            .unwrap_or_default()
+    };
+    assert_eq!(texts(&math_uri, math_src), vec!["add"]);
+    assert_eq!(texts(&main_uri, main_src), vec!["add", "add"]);
+}
+
+#[test]
+fn cross_file_rename_splits_aliased_imports() {
+    let math_uri = Url::from_file_path("/proj/math.rsts").unwrap();
+    let main_uri = Url::from_file_path("/proj/main.rsts").unwrap();
+    let math_src = "export const add = (a: i32, b: i32): i32 => a + b;\n";
+    let main_src =
+        "import { add as plus } from \"./math\";\nconst r: i32 = plus(1, 2);\nconsole.log(r);\n";
+    let files = vec![
+        (math_uri.clone(), math_src.to_string()),
+        (main_uri.clone(), main_src.to_string()),
+    ];
+    let main_texts = |rename: bool| -> Vec<String> {
+        crate::positions::cross_file_occurrences_in(&files, &math_uri, "add", rename)
+            .iter()
+            .find(|(uri, _)| uri == &main_uri)
+            .map(|(_, ranges)| {
+                ranges
+                    .iter()
+                    .map(|r| main_src[r.clone()].to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // Rename touches only the imported specifier; the alias `plus` stays.
+    assert_eq!(main_texts(true), vec!["add"]);
+    // References also surface the alias binding and its uses.
+    assert_eq!(main_texts(false), vec!["add", "plus", "plus"]);
+}
