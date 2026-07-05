@@ -1906,3 +1906,24 @@ fn cross_file_rename_splits_aliased_imports() {
     // References also surface the alias binding and its uses.
     assert_eq!(main_texts(false), vec!["add", "plus", "plus"]);
 }
+
+#[test]
+fn nearest_project_root_walks_up_to_rsts_json() {
+    let base = std::env::temp_dir().join(format!("rsts-proj-{}", std::process::id()));
+    let nested = base.join("src").join("feature");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(base.join("rsts.json"), "{}").unwrap();
+
+    let file = nested.join("mod.rsts");
+    assert_eq!(
+        crate::workspace::nearest_project_root(&file),
+        Some(base.clone())
+    );
+    // No rsts.json above a bare temp path.
+    assert_eq!(
+        crate::workspace::nearest_project_root(&std::env::temp_dir().join("loose.rsts")),
+        None
+    );
+
+    std::fs::remove_dir_all(&base).ok();
+}

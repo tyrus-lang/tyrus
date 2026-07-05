@@ -661,18 +661,21 @@ impl Backend {
         })
     }
 
-    /// Every `.rsts` file in the workspace, as URIs. Empty when no workspace
-    /// folder is open (then references and rename stay within the open file).
-    pub(super) async fn project_rsts_files(&self) -> Vec<Url> {
-        let Some(root) = self.workspace_root.read().await.clone() else {
-            return Vec::new();
-        };
-        let mut paths = Vec::new();
-        collect_rsts_files(&root, &mut paths);
-        paths
-            .into_iter()
-            .filter_map(|path| Url::from_file_path(path).ok())
-            .collect()
+    /// The project directory that owns `uri`: the nearest ancestor with an
+    /// `rsts.json`, else the editor's workspace root, else the file's own
+    /// directory. Scoping project-wide scans to the `rsts.json` project keeps
+    /// them precise in a monorepo. `None` only when the file has no path.
+    pub(super) async fn project_root_for(&self, uri: &Url) -> Option<PathBuf> {
+        if let Ok(path) = uri.to_file_path() {
+            if let Some(root) = nearest_project_root(&path) {
+                return Some(root);
+            }
+            if let Some(workspace) = self.workspace_root.read().await.clone() {
+                return Some(workspace);
+            }
+            return path.parent().map(Path::to_path_buf);
+        }
+        self.workspace_root.read().await.clone()
     }
 
     /// Resolves the symbol under the cursor to a project-wide identity
@@ -716,8 +719,16 @@ impl Backend {
         exported_name: &str,
         rename: bool,
     ) -> Vec<(Url, Vec<std::ops::Range<usize>>)> {
+        let Some(root) = self.project_root_for(defining_uri).await else {
+            return Vec::new();
+        };
+        let mut paths = Vec::new();
+        collect_rsts_files(&root, &mut paths);
         let mut files = Vec::new();
-        for file_uri in self.project_rsts_files().await {
+        for path in paths {
+            let Ok(file_uri) = Url::from_file_path(&path) else {
+                continue;
+            };
             if let Some(source) = self.source(&file_uri).await {
                 files.push((file_uri, source));
             }

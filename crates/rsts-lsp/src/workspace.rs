@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// The nearest ancestor directory of `start` that holds an `rsts.json` — the
+/// real project boundary. Anchoring project-wide scans here (instead of the
+/// editor's open folder) keeps them inside one project in a monorepo.
+pub(super) fn nearest_project_root(start: &Path) -> Option<PathBuf> {
+    let mut directory = if start.is_dir() {
+        Some(start)
+    } else {
+        start.parent()
+    };
+    while let Some(current) = directory {
+        if current.join("rsts.json").is_file() {
+            return Some(current.to_path_buf());
+        }
+        directory = current.parent();
+    }
+    None
+}
+
 pub(super) fn collect_rsts_files(directory: &Path, files: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(directory) else {
         return;
