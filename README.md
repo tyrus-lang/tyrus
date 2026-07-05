@@ -551,6 +551,9 @@ The official VS Code extension lives in `editors/vscode`. It keeps syntax highli
 - diagnostics for syntax, ownership, unknown identifiers and imports;
 - hover information with symbol types;
 - go to definition within a file or across imported modules;
+- find all references to a symbol across the whole project;
+- **Rename Symbol** (`F2`) across the project — it updates the definition, every `import` (the imported name, keeping any `as` alias), and every use in a single refactor. Selecting the name and typing over it is a plain text edit that changes only that one spot; use `F2` (or right-click → "Rename Symbol") to propagate the rename to the imports in other files;
+- signature help with parameter names while filling in a call;
 - completion for local symbols and exported workspace symbols, with function call snippets and Tab-selectable arguments;
 - parameter name Inlay Hints at call sites;
 - automatic import edits and Quick Fix actions.
