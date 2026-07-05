@@ -754,9 +754,9 @@ fn monomorphizes_explicit_and_inferred_generic_calls() {
         const identity = <T>(value: T): T => value;
 
         const main = (): void => {
-            const number: i32 = identity<i32>(42);
+            const count: i32 = identity<i32>(42);
             const message: string = identity("rsts");
-            console.log(number);
+            console.log(count);
             console.log(message);
         };
     "#;

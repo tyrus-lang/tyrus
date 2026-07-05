@@ -54,6 +54,44 @@ pub struct Parser {
     token_ranges: Vec<Range<usize>>,
     pos: usize,
     type_parameter_scopes: Vec<HashSet<String>>,
+    /// A structured error stashed by a binding helper (for example a reserved
+    /// keyword, `E0003`). Internal parse helpers return plain `String` errors, so
+    /// the structured diagnostic is kept here and preferred by `parse_program`
+    /// over the generic message when the parse fails.
+    pending_error: Option<ParseError>,
+}
+
+/// The kind of declaration whose name is being parsed. Used to word the generic
+/// "expected <kind> name" error; reserved-keyword diagnostics do not depend on
+/// it.
+// Variants beyond `Variable` are wired into their binding sites in phase 3 (see
+// `__roadmap__/keywords.md`).
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum BindingKind {
+    Variable,
+    Parameter,
+    Function,
+    Type,
+    Enum,
+    Import,
+    LoopVariable,
+    Catch,
+}
+
+impl BindingKind {
+    fn label(self) -> &'static str {
+        match self {
+            BindingKind::Variable => "variable",
+            BindingKind::Parameter => "parameter",
+            BindingKind::Function => "function",
+            BindingKind::Type => "type",
+            BindingKind::Enum => "enum",
+            BindingKind::Import => "import",
+            BindingKind::LoopVariable => "loop variable",
+            BindingKind::Catch => "catch binding",
+        }
+    }
 }
 
 fn is_i128_min_magnitude(value: &str) -> bool {
@@ -136,7 +174,65 @@ impl Parser {
             token_ranges,
             pos: 0,
             type_parameter_scopes: Vec::new(),
+            pending_error: None,
         }
+    }
+
+    /// Reads the name of a declaration, rejecting reserved keywords.
+    ///
+    /// A reserved word in identifier position (an active keyword such as
+    /// `interface`, or a word reserved for a future feature such as `and`)
+    /// produces an `E0003` diagnostic pointing at the offending token. The
+    /// structured diagnostic is stashed in `pending_error`; the returned `Err`
+    /// carries the same message so the normal `?` propagation still works.
+    fn expect_binding_ident(&mut self, kind: BindingKind) -> Result<String, String> {
+        let span = self.token_ranges.get(self.pos).cloned();
+        match self.peek().cloned() {
+            Some(Token::Ident(name)) if crate::keywords::is_reserved_future(&name) => {
+                self.advance();
+                Err(self.stash_reserved_error(&name, crate::keywords::ReservedKind::Future, span))
+            }
+            Some(Token::Ident(name)) => {
+                self.advance();
+                Ok(name)
+            }
+            Some(ref token) if keyword_as_name(token).is_some() => {
+                let name = keyword_as_name(token).unwrap().to_string();
+                self.advance();
+                Err(self.stash_reserved_error(&name, crate::keywords::ReservedKind::Active, span))
+            }
+            other => {
+                self.advance();
+                Err(format!("Expected {} name, found {other:?}", kind.label()))
+            }
+        }
+    }
+
+    /// Records a reserved-keyword diagnostic (`E0003`) in `pending_error` and
+    /// returns its message for plain-`String` propagation.
+    fn stash_reserved_error(
+        &mut self,
+        name: &str,
+        kind: crate::keywords::ReservedKind,
+        span: Option<Range<usize>>,
+    ) -> String {
+        let message = match kind {
+            crate::keywords::ReservedKind::Active => format!(
+                "`{name}` is a reserved keyword in rsts and cannot be used as an identifier"
+            ),
+            crate::keywords::ReservedKind::Future => format!(
+                "`{name}` is reserved for future use in rsts and cannot be used as an identifier"
+            ),
+        };
+        self.pending_error = Some(ParseError {
+            message: message.clone(),
+            code: Some("E0003"),
+            span,
+            help: vec![format!(
+                "rename it to an identifier that is not a reserved keyword"
+            )],
+        });
+        message
     }
 
     pub fn position(&self) -> usize {
@@ -570,6 +666,16 @@ impl Parser {
     // ── Program ──────────────────────────────────────────────────────────────
 
     pub fn parse_program(&mut self) -> Result<Program, ParseError> {
+        self.parse_program_inner().map_err(|message| {
+            // Prefer a structured diagnostic stashed by a binding helper (for
+            // example `E0003` for a reserved keyword) over the plain message.
+            self.pending_error
+                .take()
+                .unwrap_or_else(|| ParseError::new(message))
+        })
+    }
+
+    fn parse_program_inner(&mut self) -> Result<Program, String> {
         let mut items = vec![];
         let mut imports = vec![];
         let mut exports = vec![];
@@ -588,8 +694,7 @@ impl Parser {
                     other => {
                         return Err(format!(
                             "Expected `@test` before a top-level declaration, found {other:?}"
-                        )
-                        .into())
+                        ))
                     }
                 }
             } else {
@@ -607,7 +712,9 @@ impl Parser {
                     Item::FnDecl { name, .. } | Item::Stmt(Stmt::VarDecl { name, .. }) => {
                         tests.push(name.clone());
                     }
-                    _ => return Err("`@test` must be followed by a function declaration".into()),
+                    _ => {
+                        return Err("`@test` must be followed by a function declaration".to_string())
+                    }
                 }
             }
             if exported {
@@ -617,7 +724,11 @@ impl Parser {
                     | Item::TypeAlias { name, .. }
                     | Item::EnumDecl { name, .. }
                     | Item::Stmt(Stmt::VarDecl { name, .. }) => name.clone(),
-                    _ => return Err("`export` must be followed by a top-level declaration".into()),
+                    _ => {
+                        return Err(
+                            "`export` must be followed by a top-level declaration".to_string()
+                        )
+                    }
                 };
                 exports.push(name);
             }
@@ -867,10 +978,7 @@ impl Parser {
                 return self.parse_object_destructure(mutable);
             }
 
-            let name = match self.advance() {
-                Some(Token::Ident(s)) => s.clone(),
-                other => return Err(format!("Expected identifier, found {other:?}")),
-            };
+            let name = self.expect_binding_ident(BindingKind::Variable)?;
 
             // const name = (params): RetType => { ... }  — arrow function
             if matches!(self.peek(), Some(Token::Eq))
@@ -1080,10 +1188,7 @@ impl Parser {
                     return self.parse_object_destructure_stmt(mutable);
                 }
 
-                let name = match self.advance() {
-                    Some(Token::Ident(s)) => s.clone(),
-                    other => return Err(format!("Expected identifier, found {other:?}")),
-                };
+                let name = self.expect_binding_ident(BindingKind::Variable)?;
 
                 // const name = (params): RetType => { ... }  — function
                 if matches!(self.peek(), Some(Token::Eq))

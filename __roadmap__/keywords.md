@@ -64,21 +64,22 @@ Hoje lexam como `Ident` e passam. Serão bloqueadas nas posições de binding.
 - [x] `impl From<String>`/`From<&str>` + `Display` para preservar todos os `return Err(format!(...))` e usos de `?` existentes sem refatoração ampla.
 - [x] Trocar a assinatura de `parse_program` para `Result<Program, ParseError>`.
 - [x] Ajustar o caller em `analysis.rs`: quando `ParseError` traz `code`/`span`/`help`, usar esses campos no `AnalysisDiagnostic`; caso contrário, manter o genérico `E0002` no token atual (comportamento atual inalterado).
-- [ ] Emitir o code estável **`E0003`** para keyword reservada (ativa e futura, mesmo code, mensagens distintas). Infra pronta; a emissão ocorre na Fase 3. É nativo do rsts (o rustc não tem code para "keyword como identificador") e agrupa com `E0001` (lexer) e `E0002` (parser), na lacuna entre `E0002` e `E0004`.
+- [x] Emitir o code estável **`E0003`** para keyword reservada (ativa e futura, mesmo code, mensagens distintas). Emitido a partir do site `const`/`let` (Fase 3). É nativo do rsts (o rustc não tem code para "keyword como identificador") e agrupa com `E0001` (lexer) e `E0002` (parser), na lacuna entre `E0002` e `E0004`.
 
-### Fase 2 — Helper central de binding
+### Fase 2 — Helper central de binding — **CONCLUÍDA**
 
-- [ ] Adicionar `fn expect_binding_ident(&mut self, ctx: BindingKind) -> Result<String, ParseError>` no parser que:
-  - [ ] Se o token atual é `Ident(name)` e `name ∈ RESERVED_FUTURE` -> erro "reserved for future use", `span` = range do token, `help` sugerindo renomear.
-  - [ ] Se o token atual é keyword ativa (`keyword_text` retorna `Some`) -> erro "reserved keyword", `span` = range do token, `help`.
-  - [ ] Caso contrário, consumir e devolver o nome.
-- [ ] `BindingKind` (variável, parâmetro, função, tipo, enum, import, loop, catch, destructuring) apenas para refinar a mensagem/`help`.
+- [x] Adicionar `fn expect_binding_ident(&mut self, kind: BindingKind) -> Result<String, String>` no parser (o erro estruturado vai para o campo `pending_error`, preferido por `parse_program`; o `String` retornado mantém a propagação por `?`) que:
+  - [x] Se o token atual é `Ident(name)` e `name ∈ RESERVED_FUTURE` -> erro "reserved for future use", `span` = range do token, `help` sugerindo renomear.
+  - [x] Se o token atual é keyword ativa (`keyword_as_name` retorna `Some`) -> erro "reserved keyword", `span` = range do token, `help`.
+  - [x] Caso contrário, consumir e devolver o nome.
+- [x] `BindingKind` (variável, parâmetro, função, tipo, enum, import, loop, catch) para refinar a mensagem genérica. Variantes além de `Variable` ficam com `#[allow(dead_code)]` até serem fiadas na Fase 3.
+- [x] Plumbing: campo `pending_error`, wrapper `parse_program` sobre `parse_program_inner` (que voltou a `Result<_, String>`), caller `analysis.rs` já consumindo `code`/`span`/`help`.
 
 ### Fase 3 — Aplicar nos sítios de binding
 
 Substituir cada `Some(Token::Ident(name)) => name.clone()` de **posição de declaração** por `expect_binding_ident(...)`. Sítios a cobrir:
 
-- [ ] `const`/`let`/`var` (nomes e destructuring).
+- [~] `const`/`let` (nome simples) fiados em `parse_item` e `parse_stmt`; **falta** destructuring (`[a, b]`, `{ x, y }`) e `var` (ainda não é token). Testes em `tests/unit/analysis.rs` (E0003 ativo/futuro, range, help, chave de object permissiva). Fixtures que usavam nome reservado corrigidas: `codegen.rs` (`number`->`count`), `semantic_failures.rs` (`set`->`assign`), `hello-rsts/bitwise` (`and`/`or`->`andResult`/`orResult`).
 - [ ] Nome e parâmetros de `function` e de arrow/função expressão.
 - [ ] Nome de type alias e type params.
 - [ ] Nome de `interface` (membros ficam permissivos).

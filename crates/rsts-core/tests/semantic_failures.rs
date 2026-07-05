@@ -112,7 +112,7 @@ fn accepts_definitely_assigned_deferred_variables() {
         // Assigned from a function result (e.g. an API call).
         "const fetch = (): i32 => { return 1; }; const run = (): void => { let x: i32; x = fetch(); console.log(x); };",
         // Assigned inside a closure — not tracked, so never falsely flagged.
-        "const run = (): void => { let x: i32; const set = (): void => { x = 5; }; set(); console.log(x); };",
+        "const run = (): void => { let x: i32; const assign = (): void => { x = 5; }; assign(); console.log(x); };",
     ];
     for source in ok {
         assert!(

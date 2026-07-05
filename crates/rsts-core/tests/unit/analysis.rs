@@ -1263,3 +1263,52 @@ fn generic_unknown_type_diagnostic_anchors_to_the_type_name() {
         .expect("expected an unknown-generic diagnostic");
     assert_eq!(&source[diagnostic.range.clone()], "Missing");
 }
+
+#[test]
+fn future_reserved_keyword_as_binding_name_is_rejected() {
+    // `and` is reserved for a future feature; using it as a binding name is an
+    // E0003 error anchored to the keyword, even with a later reference.
+    let source = "const and = 1;\nconsole.log(and);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0003")
+        .expect("expected a reserved-keyword diagnostic");
+    let start = source.find("and").unwrap();
+    assert_eq!(diagnostic.range, start..start + "and".len());
+    assert!(diagnostic.message.contains("reserved for future use"));
+    assert!(!diagnostic.help.is_empty());
+}
+
+#[test]
+fn active_keyword_as_binding_name_is_rejected() {
+    // `interface` is an active keyword; as a binding name it is an E0003 error
+    // anchored to the keyword token.
+    let source = "const interface = 1;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0003")
+        .expect("expected a reserved-keyword diagnostic");
+    let start = source.find("interface").unwrap();
+    assert_eq!(diagnostic.range, start..start + "interface".len());
+    assert!(diagnostic.message.contains("reserved keyword"));
+    assert!(!diagnostic.help.is_empty());
+}
+
+#[test]
+fn reserved_word_as_object_key_is_allowed() {
+    // A reserved word is still valid as an object-literal key; no E0003.
+    let source = "const config = { and: 1, class: 2 };\nconsole.log(config.and);\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E0003"),
+        "object keys must not trigger E0003: {:?}",
+        analysis.diagnostics
+    );
+}
