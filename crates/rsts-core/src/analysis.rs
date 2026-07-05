@@ -638,6 +638,13 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 }
             }
         }
+        // A concrete `help:` for the most common errors, when a more specific
+        // enrichment above has not already supplied one.
+        if help.is_empty() {
+            if let Some(hint) = common_help(diagnostic.code, diagnostic.subject.as_deref()) {
+                help.push(hint);
+            }
+        }
         diagnostics.push(AnalysisDiagnostic {
             code: diagnostic.code.to_string(),
             range,
@@ -1660,21 +1667,56 @@ fn checker_help(
     related: &[AnalysisRelatedInformation],
     symbols: &[Symbol],
 ) -> Vec<String> {
-    if code != "E0382" || !message.contains("use of moved value") {
-        return Vec::new();
+    let name = message.split('`').nth(1);
+    if code == "E0382" && message.contains("use of moved value") {
+        let Some(name) = name else {
+            return Vec::new();
+        };
+        let mut help = vec![format!(
+            "borrow `{name}` at the move site if it must remain usable later"
+        )];
+        if let Some(example) = moved_value_fix_example(name, related, symbols) {
+            help.push(format!("for example: `{example}`"));
+        } else {
+            help.push(format!("for example: `&{name}`"));
+        }
+        return help;
     }
-    let Some(name) = message.split('`').nth(1) else {
-        return Vec::new();
-    };
-    let mut help = vec![format!(
-        "borrow `{name}` at the move site if it must remain usable later"
-    )];
-    if let Some(example) = moved_value_fix_example(name, related, symbols) {
-        help.push(format!("for example: `{example}`"));
-    } else {
-        help.push(format!("for example: `&{name}`"));
+    // Immutable bindings and mutable-borrow conflicts.
+    if let Some(name) = name {
+        if message.contains("declared `const`") || message.contains("immutable") {
+            return vec![format!("declare `{name}` with `let` to allow mutation")];
+        }
+        if message.contains("already borrowed") {
+            return vec![format!(
+                "end the earlier borrow of `{name}` before borrowing it again"
+            )];
+        }
     }
-    help
+    Vec::new()
+}
+
+/// A concrete `help:` for the most common type-checker errors.
+fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
+    match code {
+        "E0308" => Some(
+            "change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`"
+                .to_string(),
+        ),
+        "E0384" | "E0500" => Some(match subject {
+            Some(name) => format!("declare `{name}` with `let` to allow assignment"),
+            None => "declare the binding with `let` to allow assignment".to_string(),
+        }),
+        "E0425" => Some(match subject {
+            Some(name) => format!("declare `{name}` before use, or check for a typo"),
+            None => "declare the identifier before use, or check for a typo".to_string(),
+        }),
+        "E0599" | "E0609" => Some(
+            "check the member name and the receiver type; hover the value to see its type"
+                .to_string(),
+        ),
+        _ => None,
+    }
 }
 
 fn moved_value_fix_example(

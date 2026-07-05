@@ -622,3 +622,15 @@ fn rejects_wrong_map_key_type() {
     );
     assert!(codes.contains(&"E0308"), "got {codes:?}");
 }
+
+#[test]
+fn rejects_assert_non_boolean() {
+    let codes = error_codes("@test\nconst t = (): void => { assert(42); };");
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}
+
+#[test]
+fn rejects_assert_equal_type_mismatch() {
+    let codes = error_codes("@test\nconst t = (): void => { assertEqual(1, \"x\"); };");
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}

@@ -341,9 +341,9 @@ parcialmente prontos, com o que já existe marcado.
 
 ### Tier 2 — recomendado (coerência e DX de um 0.1.0 sério)
 
-- [ ] Diagnósticos no padrão `rustc` completos: code frame `^^^^`, related information e `help:`/`note:` concretos nos erros comuns (a infraestrutura de `help` já existe)
-- [ ] Comando `rsts check` para verificação rápida de tipos e empréstimos sem codegen
-- [ ] História mínima de testes: `@test`, `rsts test` e asserções nativas (`assert`, `assertEqual`, `assertThrows`)
+- [x] Diagnósticos no padrão `rustc`: code frame com `^^^^`, related information e `help:` concretos nos erros comuns (`E0308`, `E0382`, `E0384`/`E0500`, `E0425`, `E0599`, borrow/ownership/nullability)
+- [x] Comando `rsts check` para verificação rápida de tipos e empréstimos sem codegen
+- [x] História de testes: `@test`, `rsts test` (relatório ok/FAIL + exit code) e asserções nativas `assert` e `assertEqual` (`assertThrows` pendente)
 
 ### Tier 3 — pode ficar para depois da v0.1.0
 

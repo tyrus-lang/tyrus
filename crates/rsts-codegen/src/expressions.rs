@@ -821,6 +821,9 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(result) = self.emit_conversion_builtin(callee, args)? {
                         return Ok(result);
                     }
+                    if let Some(result) = self.emit_assert_builtin(callee, args)? {
+                        return Ok(result);
+                    }
                 }
                 let generic_call = if self.generic_fns.contains_key(callee) {
                     Some(self.specialize_generic_function(callee, type_args, args)?)
@@ -1557,6 +1560,47 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Emits `String(x)`, `Number(s)`, `parseInt(s)` and `parseFloat(s)`.
     /// Returns `Ok(None)` for any other callee so normal call handling proceeds.
+    /// Emits `assert(cond, message?)` and `assertEqual(a, b)`: on failure they
+    /// `throw` a string (caught by the `rsts test` harness).
+    fn emit_assert_builtin(
+        &mut self,
+        callee: &str,
+        args: &[Expr],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        let (condition, default_message): (Expr, &str) = match callee {
+            "assert" => (args[0].clone(), "assertion failed"),
+            "assertEqual" => (
+                Expr::BinOp {
+                    op: rsts_core::ast::BinOp::Eq,
+                    left: Box::new(args[0].clone()),
+                    right: Box::new(args[1].clone()),
+                },
+                "assertEqual failed: values are not equal",
+            ),
+            _ => return Ok(None),
+        };
+        let message = match (callee, args.get(1)) {
+            ("assert", Some(message)) => message.clone(),
+            _ => Expr::StrLit(default_message.to_string()),
+        };
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "internal: assert outside a function".to_string())?;
+        let passed = self.emit_expr_as(&condition, &Type::Bool)?.into_int_value();
+        let fail = self.context.append_basic_block(function, "assert.fail");
+        let cont = self.context.append_basic_block(function, "assert.cont");
+        self.builder
+            .build_conditional_branch(passed, cont, fail)
+            .unwrap();
+        // Failure path throws the message; `emit_throw` terminates this block.
+        self.builder.position_at_end(fail);
+        self.emit_throw(&message, function)?;
+        self.builder.position_at_end(cont);
+        Ok(Some(self.context.i32_type().const_zero().into()))
+    }
+
     fn emit_conversion_builtin(
         &mut self,
         callee: &str,
@@ -2895,9 +2939,27 @@ impl<'ctx> Codegen<'ctx> {
                         _ => None,
                     }
                 }),
-            Expr::BinOp { left, right, .. } => self
-                .expr_type_hint(left)
-                .or_else(|| self.expr_type_hint(right)),
+            Expr::BinOp { op, left, right } => {
+                // Comparisons and `in`/`instanceof`-style operators yield a
+                // boolean; `??` yields the non-optional inner type.
+                match op {
+                    BinOp::Gt
+                    | BinOp::Lt
+                    | BinOp::Gte
+                    | BinOp::Lte
+                    | BinOp::Eq
+                    | BinOp::Neq
+                    | BinOp::And
+                    | BinOp::Or => Some(Type::Bool),
+                    BinOp::NullCoalesce => match self.expr_type_hint(left) {
+                        Some(Type::Optional(inner)) => Some(*inner),
+                        other => other.or_else(|| self.expr_type_hint(right)),
+                    },
+                    _ => self
+                        .expr_type_hint(left)
+                        .or_else(|| self.expr_type_hint(right)),
+                }
+            }
             Expr::Pipeline { left, right } => {
                 if rsts_core::ast::contains_outer_topic(right) {
                     self.expr_type_hint(right)
@@ -2921,6 +2983,18 @@ impl<'ctx> Codegen<'ctx> {
                 method,
                 args,
             } => {
+                // `x.toString()` on any primitive scalar is a string.
+                if method == "toString" && args.is_empty() {
+                    if let Some(ty) = self.expr_type_hint(object) {
+                        let scalar = transparent_codegen_type(&ty);
+                        if matches!(scalar, Type::Str | Type::Bool)
+                            || is_integer_type(scalar)
+                            || is_float_type(scalar)
+                        {
+                            return Some(Type::Str);
+                        }
+                    }
+                }
                 let object_type = self.expr_type_hint(object)?;
                 let (object_type, optional) = match object_type {
                     Type::Optional(inner) => (*inner, true),

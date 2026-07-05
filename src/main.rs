@@ -24,6 +24,8 @@ Usage:
   rsts info                Show project metadata
    rsts build [--release] [--rotate-seal-key]
                            Compile the project in the current directory
+   rsts check               Type-check and borrow-check the project without generating code
+   rsts test [--release]    Run every `@test` function and report pass/fail
    rsts run [--release] [--rotate-seal-key]
                            Compile and run the project
    rsts fmt [--check] [--stdout] [--init] [--default] [<path>...]
@@ -60,7 +62,17 @@ fn main() {
                 &dir,
                 args.iter().any(|arg| arg == "--release"),
                 args.iter().any(|arg| arg == "--rotate-seal-key"),
+                false,
             );
+        }
+        Some("check") => {
+            let dir = env::current_dir().unwrap();
+            cmd_check(&dir);
+        }
+        Some("test") => {
+            let dir = env::current_dir().unwrap();
+            let binary = cmd_build(&dir, args.iter().any(|arg| arg == "--release"), false, true);
+            cmd_run(&binary);
         }
         Some("info") => {
             let dir = env::current_dir().unwrap();
@@ -76,6 +88,7 @@ fn main() {
                 &dir,
                 args.iter().any(|arg| arg == "--release"),
                 args.iter().any(|arg| arg == "--rotate-seal-key"),
+                false,
             );
             cmd_run(&binary);
         }
@@ -726,7 +739,101 @@ fn cmd_lint(dir: &Path, args: &[String]) {
 // ── rsts build ────────────────────────────────────────────────────────────────
 
 /// Compiles the project in `dir`. Returns the path to the produced binary.
-fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool) -> PathBuf {
+/// `rsts check` — parse and run the full semantic analysis (types, ownership and
+/// borrows) across every module, without generating code or a binary. Any error
+/// is reported by `load_program`/env validation, which exit non-zero.
+fn cmd_check(dir: &Path) {
+    let config = project::load_project(dir).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        process::exit(1);
+    });
+    let entry = dir.join(&config.build.entry);
+    if !entry.exists() {
+        eprintln!("error: entry point `{}` not found", config.build.entry);
+        process::exit(1);
+    }
+    println!(
+        "  Checking {} v{}",
+        config.project.name, config.project.version
+    );
+
+    let env_schema = rsts_env::load_env_schema(dir, &config).unwrap_or_else(|e| {
+        eprintln!("error: {e}");
+        process::exit(1);
+    });
+    let env_schema = match env_schema {
+        Some((schema, diagnostics)) => {
+            if !diagnostics.is_empty() {
+                let rendered = diagnostics
+                    .iter()
+                    .map(|diagnostic| {
+                        analysis::render_diagnostic(&schema.file_path, &schema.source, diagnostic)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                eprintln!("{rendered}");
+                process::exit(1);
+            }
+            Some(schema)
+        }
+        None => None,
+    };
+
+    // `load_program` resolves, parses and semantically analyzes every module,
+    // exiting non-zero with rendered diagnostics on the first error.
+    module_loader::load_program(&entry, env_schema.as_ref()).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        process::exit(1);
+    });
+
+    println!("  Finished — no errors");
+}
+
+/// Replaces the program entry point with a generated `main` that runs each
+/// `@test` function inside a try/catch, printing `ok`/`FAIL` per test and
+/// exiting non-zero when any assertion fails. The harness is generated as source
+/// and parsed, so its AST matches a hand-written entry point exactly.
+fn inject_test_harness(program: &mut rsts_core::ast::Program) {
+    use rsts_core::ast::{Item, Stmt};
+
+    let mut source = String::from("const main = (): void => {\n    let __rsts_failed: i32 = 0;\n");
+    for test in &program.tests {
+        // Display the original test name, stripping the module-unique prefix
+        // (`__rsts_module_<id>_`) the loader adds.
+        let display = test
+            .strip_prefix("__rsts_module_")
+            .and_then(|rest| rest.split_once('_'))
+            .map(|(_, name)| name)
+            .unwrap_or(test.as_str());
+        source.push_str(&format!(
+            "    try {{\n        {test}();\n        console.log(\"ok\", \"{display}\");\n    }} catch (__rsts_error: string) {{\n        console.log(\"FAIL\", \"{display}\", __rsts_error);\n        __rsts_failed += 1;\n    }}\n"
+        ));
+    }
+    source.push_str(
+        "    console.log(\"failures:\", __rsts_failed);\n    if (__rsts_failed > 0) {\n        process.exit(1);\n    }\n};\n",
+    );
+
+    let tokens = rsts_core::lexer::lex(&source).expect("internal: test harness must lex");
+    let harness_program = rsts_core::parser::Parser::new(tokens)
+        .parse_program()
+        .expect("internal: test harness must parse");
+    let harness = harness_program
+        .items
+        .into_iter()
+        .next()
+        .expect("internal: test harness must produce a `main`");
+
+    // Drop any user-defined `main` so only the harness is the entry point.
+    program.items.retain(|item| {
+        !matches!(
+            item,
+            Item::Stmt(Stmt::VarDecl { name, .. }) | Item::FnDecl { name, .. } if name == "main"
+        )
+    });
+    program.items.push(harness);
+}
+
+fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) -> PathBuf {
     // 1. Load project config
     let config = project::load_project(dir).unwrap_or_else(|e| {
         eprintln!("{e}");
@@ -789,10 +896,21 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool) -> PathBuf {
     }
 
     // 3. Resolve, parse and bundle the entry point and all of its modules.
-    let program = module_loader::load_program(&entry, env_schema.as_ref()).unwrap_or_else(|e| {
-        eprintln!("{e}");
-        process::exit(1);
-    });
+    let mut program =
+        module_loader::load_program(&entry, env_schema.as_ref()).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            process::exit(1);
+        });
+
+    // In test mode, replace the entry point with a harness that runs every
+    // `@test` function, isolating failures with try/catch.
+    if test_mode {
+        if program.tests.is_empty() {
+            eprintln!("error: no `@test` functions found");
+            process::exit(1);
+        }
+        inject_test_harness(&mut program);
+    }
 
     // 4. Prepare build artifacts.
     let target_dir = dir.join("target");

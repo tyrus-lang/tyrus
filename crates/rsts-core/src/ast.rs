@@ -964,6 +964,8 @@ pub struct Program {
     pub imports: Vec<ImportDecl>,
     pub exports: Vec<String>,
     pub items: Vec<Item>,
+    /// Names of top-level functions annotated with `@test`, in source order.
+    pub tests: Vec<String>,
 }
 
 #[derive(Debug, Clone)]

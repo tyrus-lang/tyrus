@@ -1803,7 +1803,11 @@ impl<'ctx> Codegen<'ctx> {
         f
     }
 
-    fn emit_throw(&mut self, expr: &Expr, fn_val: FunctionValue<'ctx>) -> Result<(), String> {
+    pub(super) fn emit_throw(
+        &mut self,
+        expr: &Expr,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_ty = self.context.i32_type();
         let ctx_ty = self.catch_ctx_type();

@@ -1262,6 +1262,29 @@ fn accepts_new_array_methods() {
 }
 
 #[test]
+fn accepts_test_assertions() {
+    // `@test` marks a test; `assert`/`assertEqual` are built-in.
+    let source = r#"
+        @test
+        const testMath = (): void => {
+            assert(1 + 1 === 2);
+            assert(2 > 1, "two beats one");
+            assertEqual(2 + 3, 5);
+            assertEqual("a" + "b", "ab");
+        };
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    assert_eq!(program.tests, vec!["testMath".to_string()]);
+    let errors = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
 fn accepts_process_exit() {
     assert_well_typed(
         r#"

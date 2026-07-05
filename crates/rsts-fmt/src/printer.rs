@@ -129,6 +129,16 @@ impl Printer {
                 | Item::Stmt(Stmt::VarDecl { name, .. }) => e == name,
                 _ => false,
             });
+            // `@test` is not stored on the item, so re-emit it for test functions.
+            let is_test = matches!(
+                item,
+                Item::FnDecl { name, .. } | Item::Stmt(Stmt::VarDecl { name, .. })
+                    if program.tests.contains(name)
+            );
+            if is_test {
+                self.push("@test");
+                self.newline();
+            }
             self.print_item(item, exported);
         }
         if !first && self.config.final_newline {

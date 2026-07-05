@@ -527,12 +527,27 @@ impl Parser {
         let mut items = vec![];
         let mut imports = vec![];
         let mut exports = vec![];
+        let mut tests = vec![];
 
         while self.peek().is_some() {
             if matches!(self.peek(), Some(Token::Import)) {
                 imports.push(self.parse_import()?);
                 continue;
             }
+            // `@test` marks the following top-level function as a test.
+            let is_test = if matches!(self.peek(), Some(Token::AtSign)) {
+                self.advance();
+                match self.advance() {
+                    Some(Token::Ident(name)) if name == "test" => true,
+                    other => {
+                        return Err(format!(
+                            "Expected `@test` before a top-level declaration, found {other:?}"
+                        ))
+                    }
+                }
+            } else {
+                false
+            };
             let exported = if matches!(self.peek(), Some(Token::Export)) {
                 self.advance();
                 true
@@ -540,6 +555,16 @@ impl Parser {
                 false
             };
             let item = self.parse_item()?;
+            if is_test {
+                match &item {
+                    Item::FnDecl { name, .. } | Item::Stmt(Stmt::VarDecl { name, .. }) => {
+                        tests.push(name.clone());
+                    }
+                    _ => {
+                        return Err("`@test` must be followed by a function declaration".to_string())
+                    }
+                }
+            }
             if exported {
                 let name = match &item {
                     Item::InterfaceDecl { name, .. }
@@ -562,6 +587,7 @@ impl Parser {
             imports,
             exports,
             items,
+            tests,
         })
     }
 

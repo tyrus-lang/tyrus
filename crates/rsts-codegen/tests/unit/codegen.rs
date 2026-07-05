@@ -297,6 +297,38 @@ fn emits_runtime_calls_for_dynamic_map() {
 }
 
 #[test]
+fn emits_conditional_throw_for_assertions() {
+    // `assert`/`assertEqual` compile to a conditional `throw`, reusing the
+    // try/catch machinery so a failure is catchable by the test harness.
+    let source = r#"
+        const main = (): void => {
+            assert(1 + 1 === 2);
+            assert(2 > 1, "two beats one");
+            assertEqual(2 + 3, 5);
+            assertEqual("a", "a");
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-assert-{}", std::process::id()));
+    compile(&program, "assert_test", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("assert.fail"),
+        "assert must branch to a fail block"
+    );
+    assert!(
+        ir.contains("@longjmp"),
+        "a failing assert throws via longjmp"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_conversions_array_methods_and_process_exit() {
     let source = r#"
         const main = (): void => {

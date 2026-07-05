@@ -157,6 +157,7 @@ pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Prog
         imports: Vec::new(),
         exports: Vec::new(),
         items: loader.items,
+        tests: loader.tests,
     })
 }
 
@@ -166,6 +167,8 @@ struct ModuleLoader<'a> {
     visiting: Vec<PathBuf>,
     items: Vec<Item>,
     next_module_id: usize,
+    /// Renamed names of `@test` functions across every module, in load order.
+    tests: Vec<String>,
     /// Any module may read `process.env`, so the schema applies to all of them.
     env_schema: Option<&'a EnvSchema>,
 }
@@ -321,6 +324,11 @@ impl ModuleLoader<'_> {
             }
         }
 
+        // Record `@test` functions under their renamed (module-unique) names.
+        for test in &program.tests {
+            let renamed = symbols.get(test).cloned().unwrap_or_else(|| test.clone());
+            self.tests.push(renamed);
+        }
         let mut renamer = Renamer::new(symbols);
         self.items.extend(
             program

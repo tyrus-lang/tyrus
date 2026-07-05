@@ -1102,4 +1102,12 @@ mod utility_type_fmt_tests {
         assert!(out.contains("new Map<string, i32>()"));
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
     }
+
+    #[test]
+    fn preserves_test_decorator() {
+        let out = fmt("@test\nconst testFoo = (): void => {\nassert(1 === 1);\n};\n");
+        assert!(out.contains("@test"), "formatter must keep `@test`");
+        assert!(out.contains("const testFoo"));
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
 }

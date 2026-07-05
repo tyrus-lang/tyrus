@@ -2862,9 +2862,12 @@ impl TypeChecker {
     }
 
     fn check_call(&mut self, callee: &str, type_args: &[Type], args: &[Expr]) -> ValueType {
-        // Built-in conversion functions, unless shadowed by a user declaration.
+        // Built-in conversion and assertion functions, unless shadowed.
         if type_args.is_empty() && !self.has_symbol(callee) {
             if let Some(result) = self.check_conversion_builtin(callee, args) {
+                return result;
+            }
+            if let Some(result) = self.check_assert_builtin(callee, args) {
                 return result;
             }
         }
@@ -3824,6 +3827,69 @@ impl TypeChecker {
             }
         }
         Some(ValueType::Known(ret))
+    }
+
+    /// Built-in test assertions: `assert(cond, message?)` and `assertEqual(a, b)`
+    /// (scalars). On failure they throw a string caught by the `rsts test`
+    /// harness. Return `void`.
+    fn check_assert_builtin(&mut self, callee: &str, args: &[Expr]) -> Option<ValueType> {
+        match callee {
+            "assert" => {
+                if args.is_empty() || args.len() > 2 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`assert` expects 1 or 2 arguments, but {} were provided",
+                            args.len()
+                        ),
+                        Some(callee),
+                    );
+                }
+                if let Some(condition) = args.first() {
+                    let actual = self.check_expr(condition);
+                    self.require_assignable(&Type::Bool, &actual, callee, "E0308");
+                }
+                if let Some(message) = args.get(1) {
+                    let actual = self.check_expr(message);
+                    self.require_assignable(&Type::Str, &actual, callee, "E0308");
+                }
+                Some(ValueType::Known(Type::Void))
+            }
+            "assertEqual" => {
+                if args.len() != 2 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`assertEqual` expects 2 arguments, but {} were provided",
+                            args.len()
+                        ),
+                        Some(callee),
+                    );
+                }
+                if let (Some(left_expr), Some(right_expr)) = (args.first(), args.get(1)) {
+                    let left = self.check_expr(left_expr);
+                    let left_ty = value_type_to_type(&left).unwrap_or(Type::Unknown);
+                    if !is_collection_key_type(&left_ty)
+                        && !matches!(left, ValueType::Error | ValueType::Unknown)
+                    {
+                        self.check_expr(right_expr);
+                        self.error(
+                            "E0277",
+                            format!(
+                                "`assertEqual` compares scalar values, found `{}`",
+                                left.display()
+                            ),
+                            expression_subject(left_expr),
+                        );
+                    } else {
+                        let actual = self.check_expr_as(right_expr, &left_ty);
+                        self.require_assignable(&left_ty, &actual, callee, "E0308");
+                    }
+                }
+                Some(ValueType::Known(Type::Void))
+            }
+            _ => None,
+        }
     }
 
     fn check_array_static_method(&mut self, method: &str, args: &[Expr]) -> ValueType {

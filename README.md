@@ -2088,6 +2088,29 @@ const main = (): void => {
 };
 ```
 
+### Checking and testing
+
+`rsts check` runs the full semantic analysis — types, ownership and borrows — across every module without generating a binary, so it is the fastest way to validate a change. Any error is reported with a `rustc`-style code frame (`^^^^`), related information, and a concrete `help:` line for the common cases, and the command exits non-zero.
+
+Tests are functions annotated with `@test`. `rsts test` runs each one in isolation and reports `ok`/`FAIL` per test, exiting non-zero if any assertion fails (`rsts run` runs `main` and ignores tests). The built-in `assert(condition, message?)` and `assertEqual(a, b)` (for scalar values) throw on failure — the message becomes the reported reason.
+
+```typescript
+const double = (n: i32): i32 => n * 2;
+
+@test
+const testDouble = (): void => {
+    assert(double(0) === 0, "doubling zero stays zero");
+    assertEqual(double(21), 42);
+    assertEqual((255).toString(), "255");
+};
+```
+
+```
+$ rsts test
+ok testDouble
+failures: 0
+```
+
 ### Tuples
 
 Tuples use TypeScript-style `[T, U]` type syntax and fixed-length array literal syntax. They compile to native LLVM structs (`{ T, U, … }`) and support heterogeneous elements, constant index access, destructuring, nesting, and use as function parameters and return types:
