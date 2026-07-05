@@ -1411,3 +1411,17 @@ fn speculative_backtrack_does_not_leak_reserved_error() {
         analysis.diagnostics
     );
 }
+
+#[test]
+fn call_site_range_spans_through_closing_paren() {
+    let source = "const run = (): void => { greet(a, b); };\n";
+    let analysis = analyze(source);
+    let call = analysis
+        .call_sites
+        .iter()
+        .find(|call| call.callee == "greet")
+        .expect("expected a call site");
+    let start = source.find("greet").unwrap();
+    let end = source.find("b)").unwrap() + "b)".len();
+    assert_eq!(call.range, start..end);
+}

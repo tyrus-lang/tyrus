@@ -29,6 +29,13 @@ impl LanguageServer for Backend {
                 )),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
                 definition_provider: Some(OneOf::Left(true)),
+                references_provider: Some(OneOf::Left(true)),
+                rename_provider: Some(OneOf::Left(true)),
+                signature_help_provider: Some(SignatureHelpOptions {
+                    trigger_characters: Some(vec!["(".to_string(), ",".to_string()]),
+                    retrigger_characters: None,
+                    work_done_progress_options: WorkDoneProgressOptions::default(),
+                }),
                 completion_provider: Some(CompletionOptions {
                     resolve_provider: Some(false),
                     trigger_characters: Some(vec![
@@ -333,6 +340,123 @@ impl LanguageServer for Backend {
             })
         };
         Ok(location.map(GotoDefinitionResponse::Scalar))
+    }
+
+    async fn references(&self, params: ReferenceParams) -> Result<Option<Vec<Location>>> {
+        let text_document = params.text_document_position;
+        let uri = text_document.text_document.uri;
+        if !is_rsts_uri(&uri) {
+            return Ok(None);
+        }
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let offset = position_to_byte_offset(&source, text_document.position);
+        let analysis = analyze(&source);
+        let Some(symbol) = analysis.symbol_at(offset) else {
+            return Ok(None);
+        };
+        let declaration = symbol.declaration.clone();
+        let ranges = symbol_occurrence_ranges(&analysis, symbol, &source)
+            .into_iter()
+            .filter(|range| params.context.include_declaration || *range != declaration);
+        let locations = ranges
+            .map(|range| Location {
+                uri: uri.clone(),
+                range: byte_range_to_lsp(&source, range),
+            })
+            .collect();
+        Ok(Some(locations))
+    }
+
+    async fn rename(&self, params: RenameParams) -> Result<Option<WorkspaceEdit>> {
+        let uri = params.text_document_position.text_document.uri;
+        if !is_rsts_uri(&uri) {
+            return Ok(None);
+        }
+        let new_name = params.new_name;
+        // Renaming to a reserved keyword would immediately be an E0003 error.
+        if rsts_core::keywords::reserved_kind(&new_name).is_some() {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(format!(
+                "`{new_name}` is a reserved keyword and cannot be used as an identifier"
+            )));
+        }
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let offset = position_to_byte_offset(&source, params.text_document_position.position);
+        let analysis = analyze(&source);
+        let Some(symbol) = analysis.symbol_at(offset) else {
+            return Ok(None);
+        };
+        let edits: Vec<TextEdit> = symbol_occurrence_ranges(&analysis, symbol, &source)
+            .into_iter()
+            .map(|range| TextEdit {
+                range: byte_range_to_lsp(&source, range),
+                new_text: new_name.clone(),
+            })
+            .collect();
+        let changes = std::collections::HashMap::from([(uri, edits)]);
+        Ok(Some(WorkspaceEdit {
+            changes: Some(changes),
+            document_changes: None,
+            change_annotations: None,
+        }))
+    }
+
+    async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {
+        let text_document = params.text_document_position_params;
+        let uri = text_document.text_document.uri;
+        if !is_rsts_uri(&uri) {
+            return Ok(None);
+        }
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let offset = position_to_byte_offset(&source, text_document.position);
+        let analysis = self.analyze_document(&uri, &source).await;
+        // The innermost call whose span encloses the cursor.
+        let Some(call) = analysis
+            .call_sites
+            .iter()
+            .filter(|call| call.range.start <= offset && offset <= call.range.end)
+            .min_by_key(|call| call.range.end - call.range.start)
+        else {
+            return Ok(None);
+        };
+        let Some(names) = self
+            .call_parameter_names(&uri, &analysis, &call.callee)
+            .await
+        else {
+            return Ok(None);
+        };
+        let mut label = format!("{}(", call.callee);
+        let mut parameters = Vec::with_capacity(names.len());
+        for (index, name) in names.iter().enumerate() {
+            if index > 0 {
+                label.push_str(", ");
+            }
+            // Identifiers are ASCII, so byte length equals the UTF-16 offset.
+            let start = label.len() as u32;
+            label.push_str(name);
+            let end = label.len() as u32;
+            parameters.push(ParameterInformation {
+                label: ParameterLabel::LabelOffsets([start, end]),
+                documentation: None,
+            });
+        }
+        label.push(')');
+        let active = signature_active_parameter(call, offset, names.len());
+        Ok(Some(SignatureHelp {
+            signatures: vec![SignatureInformation {
+                label,
+                documentation: None,
+                parameters: Some(parameters),
+                active_parameter: Some(active),
+            }],
+            active_signature: Some(0),
+            active_parameter: Some(active),
+        }))
     }
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {

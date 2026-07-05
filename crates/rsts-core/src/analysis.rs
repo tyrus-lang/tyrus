@@ -105,6 +105,9 @@ pub struct CallSite {
     /// For a pipeline receiver (`x |> f(y)`), the range of the piped value `x`,
     /// which fills parameter `0`. `None` for a plain call.
     pub piped_value: Option<Range<usize>>,
+    /// The full call span, from the callee name through the closing `)`. Used to
+    /// find the innermost call enclosing a cursor for signature help.
+    pub range: Range<usize>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1205,11 +1208,16 @@ impl<'a> NodeSpanCollector<'a> {
                 for arg in args {
                     arguments.push(self.expression(arg));
                 }
+                // Advance past the closing `)` so the call span covers the whole
+                // argument list, including an empty one and trailing whitespace
+                // before `)`.
+                self.seek(|token| matches!(token, Token::RParen));
                 self.calls.push(CallSite {
                     callee: callee.clone(),
                     arguments,
                     arg_offset,
                     piped_value,
+                    range: start..self.last_end(),
                 });
             }
             Expr::MethodCall {

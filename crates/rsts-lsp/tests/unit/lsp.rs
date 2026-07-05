@@ -1803,3 +1803,39 @@ fn encode_semantic_tokens_delta_encodes_by_type() {
     assert_eq!(tokens[1].delta_start, 6);
     assert_eq!(tokens[1].length, 6);
 }
+
+#[test]
+fn symbol_occurrence_ranges_includes_declaration_and_references() {
+    let source = "const greeting = 1;\nconsole.log(greeting);\nconsole.log(greeting);\n";
+    let analysis = analyze(source);
+    let decl = source.find("greeting").unwrap();
+    let symbol = analysis.symbol_at(decl).expect("symbol at declaration");
+    let ranges = crate::positions::symbol_occurrence_ranges(&analysis, symbol, source);
+    let expected: Vec<_> = source
+        .match_indices("greeting")
+        .map(|(index, _)| index..index + "greeting".len())
+        .collect();
+    assert_eq!(expected.len(), 3, "declaration + two uses");
+    assert_eq!(ranges, expected);
+}
+
+#[test]
+fn signature_active_parameter_tracks_the_cursor() {
+    let source = "const run = (): void => { greet(x, y); };\n";
+    let analysis = analyze(source);
+    let call = analysis
+        .call_sites
+        .iter()
+        .find(|call| call.callee == "greet")
+        .expect("call site");
+    let first_arg = source.find("(x").unwrap() + 1;
+    assert_eq!(
+        crate::positions::signature_active_parameter(call, first_arg, 2),
+        0
+    );
+    let second_arg = source.find("y)").unwrap();
+    assert_eq!(
+        crate::positions::signature_active_parameter(call, second_arg, 2),
+        1
+    );
+}

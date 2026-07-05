@@ -83,11 +83,13 @@ crates/rsts-core (+ codegen / fmt / lint)
 - [x] **Formatting via LSP**: o `rsts-lsp` passou a implementar `textDocument/formatting` chamando `rsts_fmt::format_source` (edit de documento inteiro), com a capability condicionada a `rsts.format.enable` (passado via `initializationOptions`). A extensão removeu o provider manual que fazia `spawn` do `rsts fmt` (CLI) e todo o glue de subprocess (~90 linhas). Núcleo testável extraído em `positions::format_document_edits` com testes.
 - [ ] O realce estático passa a ser saída **gerada** (depende da Fase 3), não editado à mão.
 
-### Fase 2 — Fortalecer o `rsts-lsp`
+### Fase 2 — Fortalecer o `rsts-lsp` — **CONCLUÍDA**
 
 - [x] **Semantic tokens**: legend estendida com `keyword` (além de `parameter`); o handler emite `keyword` para palavras reservadas-futuras no range exato, via `rsts_core::keywords` (fonte única), excluindo acesso a membro (`obj.get`) como a gramática. Escopo mapeado no `package.json` (`keyword` -> `keyword.other.reserved.rsts`). Núcleo testável em `positions::{reserved_keyword_ranges, encode_semantic_tokens}` com testes. **Decisão de escopo:** só as reservadas-futuras (que lexam como `Ident`); keywords ativas ficam com a gramática rica do TextMate — emiti-las como um único tipo `keyword` achataria a granularidade de cor no VS Code. Ampliar para mais categorias é a Fase 8.
-- [x] `code_action` já existe. **Falta**: `rename`, `references`, `signature_help` (3 features independentes) e confirmar `auto-import`.
-- [x] Formatação via `rsts-fmt` pelo LSP (feito na Fase 1) **e** diagnostics do `rsts-lint` pelo LSP (já existia em `backend.rs`, publica via `lint_diagnostic_to_lsp`).
+- [x] **`references`** e **`rename`**: resolvem o símbolo em `symbol_at` e coletam ocorrências (declaração + referências; para parâmetros, via `parameter_refs`) num helper testável `positions::symbol_occurrence_ranges`. O `rename` recusa novo nome reservado (erro `E0003`-consistente).
+- [x] **`signature_help`**: adicionado campo `range` (do callee ao `)`) em `CallSite` no `rsts-core` para achar a chamada mais interna sob o cursor; parâmetro ativo em `positions::signature_active_parameter` (testado), nomes via `call_parameter_names`.
+- [x] `code_action` e **auto-import** já existiam (`imports.rs` + code actions + completion).
+- [x] Formatação via `rsts-fmt` pelo LSP (Fase 1) e diagnostics do `rsts-lint` pelo LSP (já existia em `backend.rs`).
 
 ### Fase 3 — Codegen em Rust (xtask) das gramáticas
 

@@ -124,6 +124,52 @@ pub(super) fn byte_range_to_lsp(source: &str, range: std::ops::Range<usize>) -> 
     )
 }
 
+/// The index of the parameter the cursor is filling in `call`: the first
+/// argument reaching the cursor, or the next one being typed past the last
+/// argument, shifted by `arg_offset` (for pipeline receivers) and clamped to the
+/// parameter list.
+pub(super) fn signature_active_parameter(
+    call: &rsts_core::analysis::CallSite,
+    offset: usize,
+    param_count: usize,
+) -> u32 {
+    let explicit = call
+        .arguments
+        .iter()
+        .position(|argument| offset <= argument.end)
+        .unwrap_or(call.arguments.len());
+    ((call.arg_offset + explicit) as u32).min(param_count.saturating_sub(1) as u32)
+}
+
+/// Every byte range that refers to `symbol`: its declaration plus each bound
+/// reference. Parameters use the text-based `parameter_refs`, since their uses
+/// are not recorded in `analysis.references`. Ranges are sorted and de-duped.
+pub(super) fn symbol_occurrence_ranges(
+    analysis: &DocumentAnalysis,
+    symbol: &Symbol,
+    source: &str,
+) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = vec![symbol.declaration.clone()];
+    if symbol.kind == SymbolKind::Parameter {
+        for range in analysis.parameter_refs(source) {
+            if source.get(range.clone()) == Some(symbol.name.as_str())
+                && symbol.scope.contains(&range.start)
+            {
+                ranges.push(range);
+            }
+        }
+    } else {
+        for reference in &analysis.references {
+            if reference.definition.as_ref() == Some(&symbol.declaration) {
+                ranges.push(reference.range.clone());
+            }
+        }
+    }
+    ranges.sort_by_key(|range| range.start);
+    ranges.dedup();
+    ranges
+}
+
 /// Semantic token type indices into the legend declared in `initialize`. The
 /// order here must match the `token_types` vector there.
 pub(super) const SEMANTIC_TOKEN_PARAMETER: u32 = 0;
