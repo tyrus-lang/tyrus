@@ -69,6 +69,12 @@ enum ObjectBindingInference {
     None,
 }
 
+#[derive(Debug, Clone, Default)]
+struct HttpRouteContract {
+    request_fields: Vec<Field>,
+    responses: Vec<(u16, Type)>,
+}
+
 #[derive(Debug, Clone)]
 struct DiscriminantNarrowing {
     name: String,
@@ -3630,7 +3636,7 @@ impl TypeChecker {
                                 | "all"
                                 | "fallback"
                         )
-                        && self.is_http_schema_handler(&actual)
+                        && self.is_legacy_http_schema_handler(&actual)
                     {
                         continue;
                     }
@@ -4122,7 +4128,7 @@ impl TypeChecker {
         self.require_assignable_with_range_preference(expected, actual, subject, code, false);
     }
 
-    fn is_http_schema_handler(&self, actual: &ValueType) -> bool {
+    fn is_legacy_http_schema_handler(&self, actual: &ValueType) -> bool {
         let ValueType::Known(Type::Function { params, ret }) = actual else {
             return false;
         };
@@ -4801,25 +4807,26 @@ impl TypeChecker {
             );
             return;
         };
-        let mut has_handler = false;
+        let mut handler = None;
+        let mut contract = HttpRouteContract::default();
         for (field, value) in fields {
             match field.as_str() {
                 "handler" => {
-                    has_handler = true;
-                    let actual = self.check_expr(value);
-                    if !self.is_http_schema_handler(&actual) {
-                        self.error(
-                            "E0308",
-                            "HTTP route `handler` must accept a borrowed request schema and return a response schema".to_string(),
-                            Some(field),
-                        );
-                    }
+                    handler = Some(value);
                 }
                 "body" | "params" | "query" | "headers" | "cookies" => {
-                    self.check_http_schema_reference(field, value);
+                    if let Some(schema) = self.check_http_schema_reference(field, value) {
+                        contract.request_fields.push(Field {
+                            name: field.clone(),
+                            ty: schema,
+                            readonly: true,
+                            optional: false,
+                            decorators: Vec::new(),
+                        });
+                    }
                 }
                 "response" => {
-                    self.check_http_response_schema_reference(value);
+                    contract.responses = self.check_http_response_schema_reference(value);
                 }
                 _ => {
                     self.check_expr(value);
@@ -4831,16 +4838,54 @@ impl TypeChecker {
                 }
             }
         }
-        if !has_handler {
+        let Some(handler) = handler else {
             self.error(
                 "E2741",
                 "HTTP route options object is missing required field `handler`".to_string(),
                 Some(method),
             );
+            return;
+        };
+        if contract.responses.is_empty() {
+            self.error(
+                "E2741",
+                "HTTP route options object is missing required field `response`".to_string(),
+                Some(method),
+            );
+        }
+        self.check_http_route_handler(method, handler, &contract);
+    }
+
+    fn check_http_route_handler(
+        &mut self,
+        method: &str,
+        handler: &Expr,
+        contract: &HttpRouteContract,
+    ) {
+        let request_ty = Type::Object(contract.request_fields.clone());
+        let response_ty = match contract.responses.as_slice() {
+            [] => Type::Unknown,
+            [(_, ty)] => ty.clone(),
+            responses => Type::Union(responses.iter().map(|(_, ty)| ty.clone()).collect()),
+        };
+        let expected = Type::Function {
+            params: vec![request_ty],
+            ret: Box::new(response_ty),
+        };
+        let actual = self.check_expr_as(handler, &expected);
+        if self.is_legacy_http_schema_handler(&actual) {
+            return;
+        }
+        if !self.is_assignable(&expected, &actual) {
+            self.error(
+                "E0308",
+                "HTTP route `handler` must accept the inferred route request and return one of the declared response schemas".to_string(),
+                Some(method),
+            );
         }
     }
 
-    fn check_http_schema_reference(&mut self, field: &str, value: &Expr) {
+    fn check_http_schema_reference(&mut self, field: &str, value: &Expr) -> Option<Type> {
         let Expr::Ident(name) = value else {
             self.check_expr(value);
             self.error(
@@ -4848,7 +4893,7 @@ impl TypeChecker {
                 format!("HTTP route `{field}` schema must be a named interface"),
                 Some(field),
             );
-            return;
+            return None;
         };
         if !self.is_supported_http_schema(name) {
             self.error(
@@ -4856,12 +4901,17 @@ impl TypeChecker {
                 format!("HTTP route `{field}` schema `{name}` is not a supported interface"),
                 Some(name),
             );
+            return None;
         }
+        Some(Type::Named(name.clone()))
     }
 
-    fn check_http_response_schema_reference(&mut self, value: &Expr) {
+    fn check_http_response_schema_reference(&mut self, value: &Expr) -> Vec<(u16, Type)> {
         match value {
-            Expr::Ident(_) => self.check_http_schema_reference("response", value),
+            Expr::Ident(_) => self
+                .check_http_schema_reference("response", value)
+                .map(|ty| vec![(200, ty)])
+                .unwrap_or_default(),
             Expr::ObjectLit(responses) => {
                 if responses.is_empty() {
                     self.error(
@@ -4871,16 +4921,26 @@ impl TypeChecker {
                         Some("response"),
                     );
                 }
+                let mut schemas = Vec::new();
                 for (status, schema) in responses {
-                    if status.parse::<u16>().is_err() {
-                        self.error(
-                            "E0308",
-                            format!("HTTP response key `{status}` must be a numeric status code"),
-                            Some(status),
-                        );
+                    let status_code = match status.parse::<u16>() {
+                        Ok(status_code) => status_code,
+                        Err(_) => {
+                            self.error(
+                                "E0308",
+                                format!(
+                                    "HTTP response key `{status}` must be a numeric status code"
+                                ),
+                                Some(status),
+                            );
+                            continue;
+                        }
+                    };
+                    if let Some(schema) = self.check_http_schema_reference("response", schema) {
+                        schemas.push((status_code, schema));
                     }
-                    self.check_http_schema_reference("response", schema);
                 }
+                schemas
             }
             _ => {
                 self.check_expr(value);
@@ -4890,6 +4950,7 @@ impl TypeChecker {
                         .to_string(),
                     Some("response"),
                 );
+                Vec::new()
             }
         }
     }

@@ -1705,15 +1705,34 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 
 ### Fase 2 — Contrato declarativo de rotas
 
-- [ ] Implementar suporte semântico para `router.get(path, { response, handler: handler })` como forma declarativa mínima.
-- [ ] Implementar suporte semântico para `params`, `query`, `headers`, `cookies`, `body` e `response` no objeto de rota.
-- [ ] Implementar request de controller tipado por inferência a partir dos schemas declarados na rota.
-- [ ] Validar que `handler` recebe o request inferido e `HttpReply` compatível com os responses declarados.
-- [ ] Suportar `response` como objeto mapeado por status code, por exemplo `{ 200: UserResponse, 404: GenericError }`.
-- [ ] Rejeitar campos desconhecidos no objeto de rota com diagnóstico preciso.
-- [ ] Rejeitar schema inexistente ou incompatível com diagnóstico preciso.
-- [ ] Definir e testar como rotas declarativas convivem com `all`, `head`, `options`, `connect` e `trace`.
-- [ ] Atualizar completion e hover do LSP para a nova forma declarativa.
+- [x] Implementar suporte semântico para `router.get(path, { response, handler: handler })` como forma declarativa mínima.
+- [x] Implementar suporte semântico para `params`, `query`, `headers`, `cookies`, `body` e `response` no objeto de rota.
+- [x] Implementar request de controller tipado por inferência a partir dos schemas declarados na rota.
+- [x] Validar que `handler` recebe o request inferido e retorna um dos schemas declarados em `response`.
+- [x] Suportar `response` como objeto mapeado por status code, por exemplo `{ 200: UserResponse, 404: GenericError }`.
+- [x] Rejeitar campos desconhecidos no objeto de rota com diagnóstico preciso.
+- [x] Rejeitar schema inexistente ou incompatível com diagnóstico preciso.
+- [x] Definir e testar como rotas declarativas convivem com `all`, `head`, `options`, `connect` e `trace`.
+- [x] Atualizar completion do LSP para a nova forma declarativa.
+- [ ] Implementar hover completo de `HttpRouteOptions` quando o tipo público existir como builtin/documentação do LSP.
+- [ ] Integrar `HttpReply` tipado como segundo argumento do handler depois da Fase 4.
+
+### Fase 2.1 — Consolidação do contrato declarativo de rotas
+
+- [ ] Criar um contrato interno de rota compartilhado entre checker, codegen e runtime com `method`, `path`, `params`, `query`, `headers`, `cookies`, `body`, `response` e `handler`.
+- [ ] Validar status code em `response` com faixa HTTP válida `100..=599`.
+- [ ] Rejeitar status code duplicado em `response` com diagnóstico preciso.
+- [ ] Validar que path params declarados na rota, por exemplo `/users/:id`, existem no schema `params`.
+- [ ] Validar que campos obrigatórios do schema `params` existem no path quando a rota usa path params.
+- [ ] Definir se campos extras em `params` serão erro ou warning antes da extração runtime.
+- [ ] Normalizar headers no runtime de forma case-insensitive, preservando schema escrito em formato estável, preferencialmente lowercase.
+- [ ] Definir normalização de `query` e `cookies`, incluindo comportamento para valores ausentes, repetidos e vazios.
+- [ ] Definir formato único do erro automático `400` para falhas de parse, conversão e Validator Decorations.
+- [ ] Decidir e documentar que a API pública aceita handler nomeado e handler inline.
+- [ ] Implementar suporte de codegen/runtime para handler nomeado, por exemplo `handler: getUser`.
+- [ ] Implementar suporte de codegen/runtime para handler inline, por exemplo `handler: (request) => ({ id: request.params.id })`.
+- [ ] Adicionar testes semânticos, codegen e runtime cobrindo handler nomeado e inline.
+- [ ] Atualizar `README.md` com exemplos dos dois estilos de handler.
 
 ### Fase 3 — Extração e validação de entrada HTTP
 

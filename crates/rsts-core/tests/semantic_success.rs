@@ -274,6 +274,40 @@ fn accepts_http_router_schema_handlers() {
 }
 
 #[test]
+fn accepts_http_router_inferred_route_request_handlers() {
+    assert_well_typed(
+        r#"
+            interface CreateUserBody {
+                name: string;
+            }
+            interface UserParams {
+                id: i64;
+            }
+            interface AuthHeaders {
+                authorization: string;
+            }
+            interface UserResponse {
+                id: string;
+                name: string;
+            }
+            const app: HttpRouter = __rsts_http_createRouter();
+            app.post("/users/:id", {
+                params: UserParams,
+                headers: AuthHeaders,
+                body: CreateUserBody,
+                response: { 201: UserResponse },
+                handler: (request) => {
+                    const id: i64 = request.params.id;
+                    const token: string = request.headers.authorization;
+                    console.log(token);
+                    return { id: "user-1", name: request.body.name };
+                }
+            });
+        "#,
+    );
+}
+
+#[test]
 fn accepts_typed_arrays_indexing_and_length() {
     assert_well_typed(
         r#"

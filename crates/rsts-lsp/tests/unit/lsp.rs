@@ -929,12 +929,16 @@ fn completes_http_router_methods() {
         Some("app")
     );
     let items = http_router_completion_items();
-    assert_eq!(items.len(), 13);
+    assert_eq!(items.len(), 12);
     let get = items.iter().find(|item| item.label == "get").unwrap();
     assert_eq!(get.kind, Some(CompletionItemKind::METHOD));
     assert_eq!(
+        get.detail.as_deref(),
+        Some("(path: string, options: HttpRouteOptions) => void")
+    );
+    assert_eq!(
         get.insert_text.as_deref(),
-        Some("get(${1:path}, ${2:handler})")
+        Some("get(${1:path}, ${2:options})")
     );
 }
 
