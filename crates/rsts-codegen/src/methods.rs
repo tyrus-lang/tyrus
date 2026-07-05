@@ -445,6 +445,10 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_http_router_method(object, method, args);
         }
 
+        if let Some(result) = self.emit_http_reply_method(object, method, args) {
+            return result;
+        }
+
         if matches!(self.expr_type_hint(object), Some(Type::Regex)) {
             return self.emit_regex_method(object, method, args);
         }

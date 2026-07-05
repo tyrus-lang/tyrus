@@ -5,8 +5,6 @@ use super::*;
 #[derive(Debug, Clone)]
 struct HttpSchemaHandler {
     request: HttpHandlerRequest,
-    response: String,
-    status: u16,
 }
 
 #[derive(Debug, Clone)]
@@ -14,6 +12,12 @@ enum HttpHandlerRequest {
     Raw,
     Schema { source: String, schema: String },
     Declarative(Type),
+}
+
+#[derive(Debug, Clone)]
+enum HttpHandlerResponse {
+    Return { schema: String, status: u16 },
+    Reply,
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +55,24 @@ impl HttpRouteContract {
                 .collect(),
         )
     }
+
+    fn reply_type(&self) -> Type {
+        Type::Apply {
+            name: "HttpReply".to_string(),
+            args: vec![Type::Object(
+                self.responses
+                    .iter()
+                    .map(|(status, schema)| Field {
+                        name: status.to_string(),
+                        ty: Type::Named(schema.clone()),
+                        readonly: true,
+                        optional: false,
+                        decorators: Vec::new(),
+                    })
+                    .collect(),
+            )],
+        }
+    }
 }
 
 enum HttpRouteHandler<'a> {
@@ -68,6 +90,125 @@ struct HttpRouteOptions<'a> {
 }
 
 impl<'ctx> Codegen<'ctx> {
+    pub(super) fn emit_http_reply_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_ty = self.expr_type_hint(object)?;
+        if !matches!(
+            transparent_codegen_type(&object_ty),
+            Type::Apply { name, .. } if name == "HttpReply" || name == "__HttpReplyStatus"
+        ) {
+            return None;
+        }
+        Some(match method {
+            "status" => self.emit_http_reply_status(object, args),
+            "send" => self.emit_http_reply_send(object, args),
+            _ => Err(format!("error: unsupported HttpReply method `{method}`")),
+        })
+    }
+
+    fn emit_http_reply_status(
+        &mut self,
+        object: &Expr,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let [status] = args else {
+            return Err(format!(
+                "error: `reply.status` expects 1 argument, found {}",
+                args.len()
+            ));
+        };
+        let reply = self.emit_expr(object)?.into_pointer_value();
+        let status = self.emit_expr_as(status, &Type::I32)?.into_int_value();
+        let response_type = self
+            .llvm_type(&Type::Named("HttpResponse".to_string()))
+            .into_struct_type();
+        let status_ptr = self
+            .builder
+            .build_struct_gep(response_type, reply, 0, "http.reply.status.ptr")
+            .map_err(|error| error.to_string())?;
+        self.builder.build_store(status_ptr, status).unwrap();
+        Ok(reply.into())
+    }
+
+    fn emit_http_reply_send(
+        &mut self,
+        object: &Expr,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let reply = self.emit_expr(object)?.into_pointer_value();
+        let body = if args.is_empty() {
+            self.builder
+                .build_global_string_ptr("", "http.reply.empty.body")
+                .unwrap()
+                .as_pointer_value()
+        } else {
+            let [value] = args else {
+                return Err(format!(
+                    "error: `reply.send` expects 0 or 1 argument, found {}",
+                    args.len()
+                ));
+            };
+            let schema = self
+                .http_reply_send_schema(object)
+                .ok_or_else(|| "error: cannot infer HttpReply response schema".to_string())?;
+            let value = self.emit_expr_as(value, &Type::Named(schema.clone()))?;
+            let response = value.into_struct_value();
+            let validator = self.ensure_named_object_validation_predicate_function(&schema)?;
+            let valid = self
+                .builder
+                .build_call(validator, &[response.into()], "http.reply.response.valid")
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| {
+                    "internal: HTTP response validator did not return a value".to_string()
+                })?
+                .into_int_value();
+            self.emit_http_validation_response_if_invalid(
+                valid,
+                reply,
+                500,
+                "Invalid response body",
+            );
+            self.emit_http_schema_response_json(&schema, response)?
+        };
+        let response_type = self
+            .llvm_type(&Type::Named("HttpResponse".to_string()))
+            .into_struct_type();
+        let body_ptr = self
+            .builder
+            .build_struct_gep(response_type, reply, 1, "http.reply.body.ptr")
+            .map_err(|error| error.to_string())?;
+        self.builder.build_store(body_ptr, body).unwrap();
+        Ok(self.context.i32_type().const_zero().into())
+    }
+
+    fn http_reply_send_schema(&self, object: &Expr) -> Option<String> {
+        match self.expr_type_hint(object)? {
+            Type::Apply { name, args } if name == "__HttpReplyStatus" && args.len() == 2 => {
+                match args.get(1)? {
+                    Type::Named(schema) => Some(schema.clone()),
+                    _ => None,
+                }
+            }
+            Type::Apply { name, args } if name == "HttpReply" && args.len() == 1 => {
+                match args.first()? {
+                    Type::Named(schema) => Some(schema.clone()),
+                    Type::Object(fields) if fields.len() == 1 => match &fields[0].ty {
+                        Type::Named(schema) => Some(schema.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn emit_http_router_new(
         &mut self,
         args: &[Expr],
@@ -277,37 +418,60 @@ impl<'ctx> Codegen<'ctx> {
         body: &[Stmt],
         contract: &HttpRouteContract,
     ) -> Result<(String, FunctionValue<'ctx>, Vec<Type>, Type), String> {
-        let [param] = params else {
+        if params.len() != 1 && params.len() != 2 {
             return Err(
-                "error: inline HTTP handler must accept exactly one request parameter".to_string(),
+                "error: inline HTTP handler must accept a request parameter and optional reply parameter".to_string(),
             );
-        };
-        let ParamPattern::Name(param_name) = &param.pattern else {
+        }
+        let ParamPattern::Name(param_name) = &params[0].pattern else {
             return Err(
                 "error: inline HTTP handler request parameter must be a simple name".to_string(),
             );
         };
-        let request_ty = if matches!(param.ty, Type::Infer) {
+        let request_ty = if matches!(params[0].ty, Type::Infer) {
             contract.request_type()
         } else {
-            self.resolve_type(&param.ty)
+            self.resolve_type(&params[0].ty)
         };
+        let reply_param = params
+            .get(1)
+            .map(|param| {
+                let ParamPattern::Name(name) = &param.pattern else {
+                    return Err(
+                        "error: inline HTTP handler reply parameter must be a simple name"
+                            .to_string(),
+                    );
+                };
+                let ty = if matches!(param.ty, Type::Infer) {
+                    contract.reply_type()
+                } else {
+                    self.resolve_type(&param.ty)
+                };
+                Ok((name.clone(), ty))
+            })
+            .transpose()?;
         let response_ty = if matches!(ret_type, Type::Infer) {
-            contract
-                .responses
-                .first()
-                .map(|(_, schema)| Type::Named(schema.clone()))
-                .ok_or_else(|| "error: HTTP route response schema is required".to_string())?
+            if reply_param.is_some() {
+                Type::Void
+            } else {
+                contract
+                    .responses
+                    .first()
+                    .map(|(_, schema)| Type::Named(schema.clone()))
+                    .ok_or_else(|| "error: HTTP route response schema is required".to_string())?
+            }
         } else {
             self.resolve_type(ret_type)
         };
+        let mut param_types = vec![request_ty.clone()];
+        if let Some((_, reply_ty)) = &reply_param {
+            param_types.push(reply_ty.clone());
+        }
         let symbol = format!("__rsts_http_inline_handler_{}", self.arrow_fn_count);
         self.arrow_fn_count += 1;
-        let function = self.module.add_function(
-            &symbol,
-            self.llvm_fn_type(&[request_ty.clone()], &response_ty),
-            None,
-        );
+        let function =
+            self.module
+                .add_function(&symbol, self.llvm_fn_type(&param_types, &response_ty), None);
 
         let previous_block = self.builder.get_insert_block();
         let global_scope = self.vars.first().cloned().unwrap_or_default();
@@ -328,6 +492,15 @@ impl<'ctx> Codegen<'ctx> {
             let value = function.get_nth_param(0).unwrap();
             self.builder.build_store(alloca, value).unwrap();
             self.store_var(param_name, alloca, request_ty.clone());
+            if let Some((reply_name, reply_ty)) = &reply_param {
+                let alloca = self
+                    .builder
+                    .build_alloca(self.llvm_type(reply_ty), reply_name)
+                    .unwrap();
+                let value = function.get_nth_param(1).unwrap();
+                self.builder.build_store(alloca, value).unwrap();
+                self.store_var(reply_name, alloca, reply_ty.clone());
+            }
             for stmt in body {
                 self.emit_stmt(stmt, function)?;
             }
@@ -357,7 +530,7 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.position_at_end(block);
         }
         result?;
-        Ok((symbol, function, vec![request_ty], response_ty))
+        Ok((symbol, function, param_types, response_ty))
     }
 
     fn emit_http_callback_wrapper(
@@ -439,6 +612,21 @@ impl<'ctx> Codegen<'ctx> {
                     .into()
             }
         };
+        let response_mode = self.http_handler_response_from_signature(params, ret, contract)?;
+        if matches!(response_mode, HttpHandlerResponse::Reply) {
+            self.builder
+                .build_call(
+                    handler,
+                    &[request.into(), response_pointer.into()],
+                    "response",
+                )
+                .unwrap();
+            self.builder.build_return(None).unwrap();
+            if let Some(block) = previous_block {
+                self.builder.position_at_end(block);
+            }
+            return Ok(wrapper);
+        }
         let response = self
             .builder
             .build_call(handler, &[request.into()], "response")
@@ -446,50 +634,51 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .ok_or_else(|| "error: HTTP handler must return HttpResponse".to_string())?;
-        let response = if schema.response == "HttpResponse" {
-            response
+        let response = if let HttpHandlerResponse::Return { schema, status } = response_mode {
+            if schema == "HttpResponse" {
+                response
+            } else {
+                let response = response.into_struct_value();
+                let validator = self.ensure_named_object_validation_predicate_function(&schema)?;
+                let valid = self
+                    .builder
+                    .build_call(validator, &[response.into()], "http.response.valid")
+                    .map_err(|error| error.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| {
+                        "internal: HTTP response validator did not return a value".to_string()
+                    })?
+                    .into_int_value();
+                self.emit_http_validation_response_if_invalid(
+                    valid,
+                    response_pointer,
+                    500,
+                    "Invalid response body",
+                );
+                let body = self.emit_http_schema_response_json(&schema, response)?;
+                let http_response_type = self
+                    .llvm_type(&Type::Named("HttpResponse".to_string()))
+                    .into_struct_type();
+                let mut http_response = http_response_type.get_undef();
+                http_response = self
+                    .builder
+                    .build_insert_value(
+                        http_response,
+                        self.context.i32_type().const_int(status as u64, false),
+                        0,
+                        "http.response.status",
+                    )
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value();
+                self.builder
+                    .build_insert_value(http_response, body, 1, "http.response.body")
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value()
+                    .into()
+            }
         } else {
-            let response = response.into_struct_value();
-            let validator =
-                self.ensure_named_object_validation_predicate_function(&schema.response)?;
-            let valid = self
-                .builder
-                .build_call(validator, &[response.into()], "http.response.valid")
-                .map_err(|error| error.to_string())?
-                .try_as_basic_value()
-                .basic()
-                .ok_or_else(|| {
-                    "internal: HTTP response validator did not return a value".to_string()
-                })?
-                .into_int_value();
-            self.emit_http_validation_response_if_invalid(
-                valid,
-                response_pointer,
-                500,
-                "Invalid response body",
-            );
-            let body = self.emit_http_schema_response_json(&schema.response, response)?;
-            let http_response_type = self
-                .llvm_type(&Type::Named("HttpResponse".to_string()))
-                .into_struct_type();
-            let mut http_response = http_response_type.get_undef();
-            http_response = self
-                .builder
-                .build_insert_value(
-                    http_response,
-                    self.context
-                        .i32_type()
-                        .const_int(schema.status as u64, false),
-                    0,
-                    "http.response.status",
-                )
-                .map_err(|error| error.to_string())?
-                .into_struct_value();
-            self.builder
-                .build_insert_value(http_response, body, 1, "http.response.body")
-                .map_err(|error| error.to_string())?
-                .into_struct_value()
-                .into()
+            unreachable!("reply response mode handled before return response emission")
         };
         self.builder
             .build_store(response_pointer, response)
@@ -507,18 +696,26 @@ impl<'ctx> Codegen<'ctx> {
         ret: &Type,
         contract: &HttpRouteContract,
     ) -> Result<HttpSchemaHandler, String> {
-        let [Type::Ref(request)] = params else {
-            let [_request] = params else {
+        let request_param = params.first().ok_or_else(|| {
+            "error: HTTP handler must accept at least one request parameter".to_string()
+        })?;
+        let Type::Ref(request) = request_param else {
+            if params.len() != 1 && params.len() != 2 {
                 return Err(
-                    "error: HTTP handler must accept exactly one request parameter".to_string(),
+                    "error: HTTP handler must accept a request parameter and optional reply parameter".to_string(),
                 );
-            };
+            }
+            if params.len() == 2 && matches!(transparent_codegen_type(ret), Type::Void) {
+                return Ok(HttpSchemaHandler {
+                    request: HttpHandlerRequest::Declarative(contract.request_type()),
+                });
+            }
             return self.http_schema_handler_for_declarative_signature(ret, contract);
         };
         let Type::Named(request) = transparent_codegen_type(request.as_ref()) else {
             return Err("error: HTTP handler request schema must be a named interface".to_string());
         };
-        let Type::Named(response) = transparent_codegen_type(ret) else {
+        let Type::Named(_response) = transparent_codegen_type(ret) else {
             return Err(
                 "error: HTTP handler response schema must be a named interface".to_string(),
             );
@@ -532,8 +729,6 @@ impl<'ctx> Codegen<'ctx> {
                     schema: request.to_string(),
                 }
             },
-            response: response.to_string(),
-            status: contract.status_for_response(response).unwrap_or(200),
         })
     }
 
@@ -542,7 +737,7 @@ impl<'ctx> Codegen<'ctx> {
         ret: &Type,
         contract: &HttpRouteContract,
     ) -> Result<HttpSchemaHandler, String> {
-        let Type::Named(response) = transparent_codegen_type(ret) else {
+        let Type::Named(_response) = transparent_codegen_type(ret) else {
             return Err(
                 "error: HTTP route handler response schema must be a named interface before HttpReply is implemented"
                     .to_string(),
@@ -550,7 +745,25 @@ impl<'ctx> Codegen<'ctx> {
         };
         Ok(HttpSchemaHandler {
             request: HttpHandlerRequest::Declarative(contract.request_type()),
-            response: response.to_string(),
+        })
+    }
+
+    fn http_handler_response_from_signature(
+        &self,
+        params: &[Type],
+        ret: &Type,
+        contract: &HttpRouteContract,
+    ) -> Result<HttpHandlerResponse, String> {
+        if params.len() == 2 && matches!(transparent_codegen_type(ret), Type::Void) {
+            return Ok(HttpHandlerResponse::Reply);
+        }
+        let Type::Named(response) = transparent_codegen_type(ret) else {
+            return Err(
+                "error: HTTP handler response schema must be a named interface".to_string(),
+            );
+        };
+        Ok(HttpHandlerResponse::Return {
+            schema: response.to_string(),
             status: contract.status_for_response(response).unwrap_or(200),
         })
     }

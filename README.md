@@ -1124,7 +1124,7 @@ The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keep
 The native `rsts:http` module provides a method-aware router. Routes use declarative option objects: schemas live in ordinary rsts interfaces, the route points at those schemas, and the native runtime handles routing and concurrent HTTP connections asynchronously.
 
 ```typescript
-import { createRouter, HttpStatus } from "rsts:http";
+import { createRouter, HttpReply, HttpStatus } from "rsts:http";
 
 interface HealthResponse {
     status: string;
@@ -1143,14 +1143,18 @@ app.get("/health", {
     response: {
         200: HealthResponse
     },
-    handler: (request) => {
-        return { status: "ok" };
+    handler: (request, reply) => {
+        reply.status(HttpStatus.Ok).send({ status: "ok" });
     }
 });
 app.listen(3333);
 ```
 
 `HttpStatus` is a native enum exported by `rsts:http`. It provides named HTTP status constants such as `HttpStatus.Ok`, `HttpStatus.Created`, `HttpStatus.NoContent`, `HttpStatus.BadRequest`, `HttpStatus.NotFound`, and `HttpStatus.InternalServerError`.
+
+`HttpReply<T>` is the typed response helper used by controllers. `reply.status(HttpStatus.X).send(value)` validates `value` against the route response schema before sending it. `HttpStatus.NoContent` uses `send()` with no body.
+
+Response headers are not configurable in this API phase; HTTP responses are sent as JSON with the default JSON content type.
 
 `HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace`, and `all`. The public route API expects `router.method(path, options)`, where `options.handler` is required and `options.response` declares the status-code response schemas. The old `router.method(path, handler)` form is no longer the public API.
 
@@ -1175,8 +1179,8 @@ type CreateUserRequest = {
     body: CreateUserBody;
 };
 
-const createUser = (request: CreateUserRequest): UserResponse => {
-    return { id: request.params.id, name: request.body.name };
+const createUser = (request: CreateUserRequest, reply: HttpReply<UserResponse>): void => {
+    reply.status(HttpStatus.Created).send({ id: request.params.id, name: request.body.name });
 };
 
 app.post("/users/:id", {
@@ -1193,8 +1197,8 @@ Named handlers are recommended for controllers, tests, and reuse. Inline handler
 app.get("/users/:id", {
     params: UserParams,
     response: { 200: UserResponse },
-    handler: (request) => {
-        return { id: request.params.id, name: "Ada" };
+    handler: (request, reply) => {
+        reply.status(HttpStatus.Ok).send({ id: request.params.id, name: "Ada" });
     }
 });
 ```

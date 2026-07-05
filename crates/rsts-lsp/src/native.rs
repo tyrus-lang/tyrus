@@ -19,6 +19,7 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             ret: Box::new(Type::Named("HttpRouter".to_string())),
         }),
         ("rsts:http", "HttpStatus") => Some(Type::Named("HttpStatus".to_string())),
+        ("rsts:http", "HttpReply") => Some(Type::Named("HttpReply".to_string())),
         // `styleText` is polymorphic (three syntaxes), so it carries the marker
         // type the analyzer recognizes rather than a plain function signature.
         ("rsts:utils", "styleText") => Some(Type::Named(
@@ -43,6 +44,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         }
         ("rsts:http", "createRouter") => Some("() => HttpRouter"),
         ("rsts:http", "HttpStatus") => Some("enum HttpStatus"),
+        ("rsts:http", "HttpReply") => Some("type HttpReply<T>"),
         ("rsts:utils", "styleText") => {
             Some("styleText(format, text) | styleText.<style>...(text) — ANSI text styling")
         }
@@ -66,6 +68,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("rsts:fs", "writeFileSync") => &["path", "data", "encoding"][..],
         ("rsts:http", "createRouter") => &[][..],
         ("rsts:http", "HttpStatus") => &[][..],
+        ("rsts:http", "HttpReply") => &[][..],
         ("rsts:utils", "styleText") => &[][..],
         ("rsts:utils", "figlet") => &["text", "font"][..],
         (
@@ -94,6 +97,7 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("rsts:http", "HttpStatus") => {
             Some(format!("const status: {local} = {local}.Ok;"))
         }
+        ("rsts:http", "HttpReply") => Some(format!("reply: {local}<UserResponse>")),
         ("rsts:utils", "figlet") => Some(format!("const banner: string = {local}(\"HELLO\", \"slant\");")),
         ("rsts:cli", "input") => Some(format!(
             "const name: string = {local}({{ message: \"Project name?\", pattern: /^[a-z][a-z0-9-]*$/, patternMessage: \"lowercase, start with a letter\" }});"
@@ -268,6 +272,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("rsts:fs", "writeFileSync"),
         ("rsts:http", "createRouter"),
         ("rsts:http", "HttpStatus"),
+        ("rsts:http", "HttpReply"),
         ("rsts:utils", "styleText"),
         ("rsts:utils", "figlet"),
         ("rsts:cli", "input"),
@@ -280,10 +285,10 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
     ]
     .into_iter()
     .map(|(module, name)| {
-        let kind = if (module, name) == ("rsts:http", "HttpStatus") {
-            SymbolKind::Enum
-        } else {
-            SymbolKind::Function
+        let kind = match (module, name) {
+            ("rsts:http", "HttpStatus") => SymbolKind::Enum,
+            ("rsts:http", "HttpReply") => SymbolKind::TypeAlias,
+            _ => SymbolKind::Function,
         };
         IndexedExport {
             name: name.to_string(),

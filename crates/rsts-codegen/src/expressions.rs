@@ -2766,6 +2766,27 @@ impl<'ctx> Codegen<'ctx> {
             .into())
     }
 
+    fn http_status_arg(&self, arg: &Expr) -> Option<u16> {
+        let Expr::FieldAccess { object, field } = arg else {
+            return None;
+        };
+        let Expr::Ident(enum_name) = object.as_ref() else {
+            return None;
+        };
+        self.enums.get(enum_name).and_then(|enum_info| {
+            enum_info.members.iter().find_map(|(member, value)| {
+                if member == field {
+                    match value {
+                        Expr::IntLit(value) => u16::try_from(*value).ok(),
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            })
+        })
+    }
+
     pub(super) fn expr_type_hint(&self, expr: &Expr) -> Option<Type> {
         // Every `styleText` syntax produces a `string`.
         let is_style_text = |name: &str| name == "styleText" && self.load_var(name).is_none();
@@ -3000,6 +3021,32 @@ impl<'ctx> Codegen<'ctx> {
                     Type::Optional(inner) => (*inner, true),
                     other => (other, false),
                 };
+                if let Type::Apply {
+                    name,
+                    args: type_args,
+                } = &object_type
+                {
+                    if name == "HttpReply" && method == "status" {
+                        let status = args.first().and_then(|arg| self.http_status_arg(arg));
+                        let schema = status.and_then(|status| {
+                            type_args
+                                .first()
+                                .and_then(|reply| http_reply_schema_for_status(reply, status))
+                        });
+                        if let (Some(status), Some(schema)) = (status, schema) {
+                            return Some(Type::Apply {
+                                name: "__HttpReplyStatus".to_string(),
+                                args: vec![
+                                    Type::Lit(Box::new(Expr::IntLit(status as i128))),
+                                    schema,
+                                ],
+                            });
+                        }
+                    }
+                    if (name == "HttpReply" || name == "__HttpReplyStatus") && method == "send" {
+                        return Some(Type::Void);
+                    }
+                }
                 if let Type::Map(key, value) = transparent_codegen_type(&object_type) {
                     let (key, value) = (key.as_ref().clone(), value.as_ref().clone());
                     return match method.as_str() {
@@ -3685,5 +3732,16 @@ impl<'ctx> Codegen<'ctx> {
             BasicTypeEnum::FloatType(float_ty) => float_ty.const_float(1.0).into(),
             _ => panic!("numeric_one called on non-numeric type"),
         }
+    }
+}
+
+fn http_reply_schema_for_status(reply: &Type, status: u16) -> Option<Type> {
+    match transparent_codegen_type(reply) {
+        Type::Object(fields) => fields
+            .iter()
+            .find(|field| field.name == status.to_string())
+            .map(field_storage_type),
+        Type::Named(schema) => Some(Type::Named(schema.clone())),
+        other => Some(other.clone()),
     }
 }

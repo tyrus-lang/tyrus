@@ -1753,15 +1753,15 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 ### Fase 4 — `HttpStatus`, `HttpReply<T>` e resposta tipada
 
 - [x] Implementar `HttpStatus` como enum nativo exportado por `rsts:http` com os status iniciais suportados.
-- [ ] Implementar `HttpReply<T>` como tipo público.
-- [ ] Implementar `reply.status(HttpStatus.X).send(value)`.
-- [ ] Validar no checker que `send(value)` recebe o schema correspondente ao status informado.
-- [ ] Validar no checker que `reply.status(200)` gera erro ou warning forte, pois a API oficial deve usar `HttpStatus`.
-- [ ] Implementar `reply.status(HttpStatus.NoContent).send()` sem body.
-- [ ] Definir comportamento para headers de resposta antes de estabilizar a API.
-- [ ] Garantir que response schema valide a saída antes de enviar ao cliente.
-- [ ] Garantir que status não declarado no objeto `response` gere diagnóstico.
-- [ ] Adicionar testes positivos e negativos para `HttpReply<T>`.
+- [x] Implementar `HttpReply<T>` como tipo público.
+- [x] Implementar `reply.status(HttpStatus.X).send(value)`.
+- [x] Validar no checker que `send(value)` recebe o schema correspondente ao status informado.
+- [x] Validar no checker que `reply.status(200)` gera erro ou warning forte, pois a API oficial deve usar `HttpStatus`.
+- [x] Implementar `reply.status(HttpStatus.NoContent).send()` sem body.
+- [x] Definir comportamento para headers de resposta antes de estabilizar a API: nesta fase não há API pública para headers de resposta; o runtime continua enviando JSON com `content-type` padrão.
+- [x] Garantir que response schema valide a saída antes de enviar ao cliente.
+- [x] Garantir que status não declarado no objeto `response` gere diagnóstico.
+- [x] Adicionar testes positivos e negativos para `HttpReply<T>`.
 
 ### Fase 5 — Análise de fluxo de controllers
 

@@ -259,6 +259,22 @@ fn rejects_semantically_invalid_programs() {
             "interface Params { userId: string; } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users/:id', { params: Params, response: { 200: Response }, handler: (request) => ({ ok: true }) });",
             "E2741",
         ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(200).send({ ok: true }); } });",
+            "http-no-raw-status-code",
+        ),
+        (
+            "enum HttpStatus { Ok = 200, Created = 201 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Created).send({ ok: true }); } });",
+            "http-undeclared-response-status",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send('wrong'); } });",
+            "http-response-type-mismatch",
+        ),
+        (
+            "enum HttpStatus { NoContent = 204 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.delete('/users', { response: { 204: Response }, handler: (request, reply) => { reply.status(HttpStatus.NoContent).send({ ok: true }); } });",
+            "http-response-type-mismatch",
+        ),
         ("const values: i32[] = [1, 'two'];", "E0308"),
         ("const values: i32[] = [1]; values[0] = 2;", "E0384"),
         ("const values: i32[] = [1]; values.push(2);", "E0384"),

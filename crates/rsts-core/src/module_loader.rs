@@ -64,6 +64,16 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
                 enum_info: Some(http_status_enum()),
             },
         ),
+        (
+            "HttpReply".to_string(),
+            ExportInfo {
+                target: "HttpReply".to_string(),
+                ty: Type::Named("HttpReply".to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+            },
+        ),
     ])
 }
 
@@ -74,6 +84,7 @@ pub fn http_status_enum() -> ResolvedEnum {
         members: vec![
             ("Ok".to_string(), Expr::IntLit(200)),
             ("Created".to_string(), Expr::IntLit(201)),
+            ("Accepted".to_string(), Expr::IntLit(202)),
             ("NoContent".to_string(), Expr::IntLit(204)),
             ("BadRequest".to_string(), Expr::IntLit(400)),
             ("Unauthorized".to_string(), Expr::IntLit(401)),

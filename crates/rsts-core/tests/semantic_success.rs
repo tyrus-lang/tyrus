@@ -290,6 +290,9 @@ fn accepts_http_router_inferred_route_request_handlers() {
                 id: string;
                 name: string;
             }
+            interface DeleteParams {
+                id: string;
+            }
             const app: HttpRouter = __rsts_http_createRouter();
             app.post("/users/:id", {
                 params: UserParams,
@@ -301,6 +304,43 @@ fn accepts_http_router_inferred_route_request_handlers() {
                     const token: string = request.headers.authorization;
                     console.log(token);
                     return { id: "user-1", name: request.body.name };
+                }
+            });
+        "#,
+    );
+}
+
+#[test]
+fn accepts_http_reply_status_send_handlers() {
+    assert_well_typed(
+        r#"
+            enum HttpStatus { Ok = 200, Created = 201, NoContent = 204 }
+            interface CreateUserBody {
+                name: string;
+            }
+            interface UserResponse {
+                id: string;
+                name: string;
+            }
+            interface DeleteParams {
+                id: string;
+            }
+            const app: HttpRouter = __rsts_http_createRouter();
+            app.post("/users", {
+                body: CreateUserBody,
+                response: { 201: UserResponse, 204: UserResponse },
+                handler: (request, reply) => {
+                    reply.status(HttpStatus.Created).send({
+                        id: "user-1",
+                        name: request.body.name
+                    });
+                }
+            });
+            app.delete("/users/:id", {
+                params: DeleteParams,
+                response: { 204: UserResponse },
+                handler: (request, reply) => {
+                    reply.status(HttpStatus.NoContent).send();
                 }
             });
         "#,

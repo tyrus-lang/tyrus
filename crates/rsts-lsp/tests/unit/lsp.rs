@@ -1220,6 +1220,16 @@ fn exposes_native_module_signatures() {
         native_import_detail("rsts:http", "HttpStatus"),
         Some("enum HttpStatus")
     );
+    assert_eq!(
+        native_import_type("rsts:http", "HttpReply")
+            .unwrap()
+            .to_string(),
+        "HttpReply"
+    );
+    assert_eq!(
+        native_import_detail("rsts:http", "HttpReply"),
+        Some("type HttpReply<T>")
+    );
     assert!(native_import_type("rsts:http", "serve").is_none());
     assert!(native_import_detail("rsts:http", "serve").is_none());
     // rsts:cli prompts resolve to their options-object function signatures.
@@ -1250,6 +1260,9 @@ fn exposes_native_module_signatures() {
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "HttpStatus" && export.kind == SymbolKind::Enum));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "HttpReply" && export.kind == SymbolKind::TypeAlias));
 }
 
 #[test]

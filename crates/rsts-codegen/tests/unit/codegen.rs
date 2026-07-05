@@ -1168,6 +1168,55 @@ fn emits_http_inline_declarative_route_handlers() {
 }
 
 #[test]
+fn emits_http_reply_status_send_handlers() {
+    let source = r#"
+        enum HttpStatus { Created = 201 }
+        interface CreateUserBody {
+            name: string;
+        }
+        interface UserResponse {
+            id: string;
+            name: string;
+        }
+        const app: HttpRouter = __rsts_http_createRouter();
+        app.post("/users", {
+            body: CreateUserBody,
+            response: { 201: UserResponse },
+            handler: (request, reply) => {
+                reply.status(HttpStatus.Created).send({
+                    id: "user-1",
+                    name: request.body.name
+                });
+            }
+        });
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-http-reply-schema-test-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "http_reply_schema_test",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+
+    assert!(ir.contains("@__rsts_http_inline_handler_"));
+    assert!(ir.contains("@__rsts_http_callback___rsts_http_inline_handler_"));
+    assert!(ir.contains("http.reply.status.ptr"));
+    assert!(ir.contains("http.reply.body.ptr"));
+    assert!(ir.contains("@rsts_validate_CreateUserBody_ok"));
+    assert!(ir.contains("@rsts_validate_UserResponse_ok"));
+    assert!(ir.contains("i32 201"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_http_named_declarative_route_handlers() {
     let source = r#"
         interface UserParams {

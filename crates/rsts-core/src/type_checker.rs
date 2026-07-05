@@ -3687,6 +3687,11 @@ impl TypeChecker {
             }
             return ValueType::Known(Type::Void);
         }
+        if let Some(reply_result) =
+            self.check_http_reply_method(&object_ty, method, args, optional_receiver)
+        {
+            return reply_result;
+        }
         // A field whose type is a function may be called directly
         // (`obj.onClick(x)`), not only through an intermediate variable.
         let function_field = match &object_ty {
@@ -4974,25 +4979,187 @@ impl TypeChecker {
         contract: &HttpRouteContract,
     ) {
         let request_ty = Type::Object(contract.request_fields.clone());
-        let response_ty = match contract.responses.as_slice() {
-            [] => Type::Unknown,
-            [(_, ty)] => ty.clone(),
-            responses => Type::Union(responses.iter().map(|(_, ty)| ty.clone()).collect()),
+        let response_ty = http_response_union_type(&contract.responses);
+        let reply_ty = Type::Apply {
+            name: "HttpReply".to_string(),
+            args: vec![http_response_map_type(&contract.responses)],
         };
-        let expected = Type::Function {
+        let reply_expected = Type::Function {
+            params: vec![request_ty.clone(), reply_ty],
+            ret: Box::new(Type::Void),
+        };
+        let direct_expected = Type::Function {
             params: vec![request_ty],
             ret: Box::new(response_ty),
         };
-        let actual = self.check_expr_as(handler, &expected);
+        let actual = match handler {
+            Expr::ArrowFn { params, .. } if params.len() == 1 => {
+                self.check_expr_as(handler, &direct_expected)
+            }
+            Expr::ArrowFn { params, .. } if params.len() == 2 => {
+                self.check_expr_as(handler, &reply_expected)
+            }
+            _ => self.check_expr_as(handler, &reply_expected),
+        };
         if self.is_legacy_http_schema_handler(&actual) {
             return;
         }
-        if !self.is_assignable(&expected, &actual) {
-            self.error(
-                "E0308",
-                "HTTP route `handler` must accept the inferred route request and return one of the declared response schemas".to_string(),
-                Some(method),
-            );
+        if self.is_assignable(&reply_expected, &actual)
+            || self.is_assignable(&direct_expected, &actual)
+        {
+            return;
+        }
+        self.error(
+            "E0308",
+            "HTTP route `handler` must accept the inferred route request plus `HttpReply`, or return one of the declared response schemas".to_string(),
+            Some(method),
+        );
+    }
+
+    fn check_http_reply_method(
+        &mut self,
+        object_ty: &ValueType,
+        method: &str,
+        args: &[Expr],
+        optional_receiver: bool,
+    ) -> Option<ValueType> {
+        match method {
+            "status" => {
+                let reply = http_reply_payload(transparent_value_type(object_ty)?)?;
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`reply.status` expects 1 argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                let status = args.first().and_then(|arg| self.http_status_code_arg(arg));
+                if let Some(arg) = args.first() {
+                    if status.is_none() {
+                        self.check_expr(arg);
+                    }
+                }
+                let Some(status) = status else {
+                    return Some(ValueType::Error);
+                };
+                let Some(schema) = http_reply_schema_for_status(reply, status) else {
+                    self.error(
+                        "http-undeclared-response-status",
+                        format!("HTTP response status `{status}` is not declared in the route `response` object"),
+                        expression_subject(args.first().unwrap()),
+                    );
+                    return Some(ValueType::Error);
+                };
+                Some(optional_value_type(
+                    ValueType::Known(Type::Apply {
+                        name: "__HttpReplyStatus".to_string(),
+                        args: vec![Type::Lit(Box::new(Expr::IntLit(status as i128))), schema],
+                    }),
+                    optional_receiver,
+                ))
+            }
+            "send" => {
+                let object_ty = transparent_value_type(object_ty)?;
+                let (status, schema) = match http_reply_status_payload(object_ty) {
+                    Some(payload) => payload,
+                    None => (200, http_reply_payload(object_ty)?.clone()),
+                };
+                if status == 204 {
+                    if !args.is_empty() {
+                        self.error(
+                            "http-response-type-mismatch",
+                            "`reply.send` for HttpStatus.NoContent does not accept a body"
+                                .to_string(),
+                            Some(method),
+                        );
+                    }
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return Some(ValueType::Known(Type::Void));
+                }
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`reply.send` expects 1 argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                    return Some(ValueType::Known(Type::Void));
+                }
+                if let Some(arg) = args.first() {
+                    let actual = self.check_expr_as(arg, &schema);
+                    if !self.is_assignable(&schema, &actual) {
+                        self.error(
+                            "http-response-type-mismatch",
+                            format!(
+                                "`reply.send` expects `{}`, found `{}`",
+                                schema,
+                                actual.display()
+                            ),
+                            expression_subject(arg),
+                        );
+                    }
+                }
+                Some(ValueType::Known(Type::Void))
+            }
+            _ => None,
+        }
+    }
+
+    fn http_status_code_arg(&mut self, arg: &Expr) -> Option<u16> {
+        match arg {
+            Expr::FieldAccess { object, field } => {
+                let Expr::Ident(enum_name) = object.as_ref() else {
+                    self.error(
+                        "http-no-raw-status-code",
+                        "`reply.status` expects `HttpStatus.<Name>`".to_string(),
+                        expression_subject(arg),
+                    );
+                    return None;
+                };
+                let Some(enum_info) = self.enums.get(enum_name) else {
+                    self.error(
+                        "http-no-raw-status-code",
+                        "`reply.status` expects `HttpStatus.<Name>`".to_string(),
+                        expression_subject(arg),
+                    );
+                    return None;
+                };
+                let Some((_, Expr::IntLit(value))) =
+                    enum_info.members.iter().find(|(member, _)| member == field)
+                else {
+                    self.error(
+                        "E0609",
+                        format!("no member `{field}` on enum `{enum_name}`"),
+                        Some(field),
+                    );
+                    return None;
+                };
+                u16::try_from(*value).ok()
+            }
+            Expr::IntLit(_) | Expr::UIntLit(_) => {
+                self.error(
+                    "http-no-raw-status-code",
+                    "`reply.status` expects `HttpStatus.<Name>`, not a raw numeric status code"
+                        .to_string(),
+                    expression_subject(arg),
+                );
+                None
+            }
+            _ => {
+                self.error(
+                    "http-no-raw-status-code",
+                    "`reply.status` expects `HttpStatus.<Name>`".to_string(),
+                    expression_subject(arg),
+                );
+                None
+            }
         }
     }
 
@@ -5774,6 +5941,76 @@ fn http_path_params(path: &str) -> Vec<String> {
         .collect()
 }
 
+fn http_response_union_type(responses: &[(u16, Type)]) -> Type {
+    match responses {
+        [] => Type::Unknown,
+        [(_, ty)] => ty.clone(),
+        responses => Type::Union(responses.iter().map(|(_, ty)| ty.clone()).collect()),
+    }
+}
+
+fn http_response_map_type(responses: &[(u16, Type)]) -> Type {
+    Type::Object(
+        responses
+            .iter()
+            .map(|(status, ty)| Field {
+                name: status.to_string(),
+                ty: ty.clone(),
+                readonly: true,
+                optional: false,
+                decorators: Vec::new(),
+            })
+            .collect(),
+    )
+}
+
+fn http_reply_payload(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Apply { name, args } if name == "HttpReply" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn http_reply_status_payload(ty: &Type) -> Option<(u16, Type)> {
+    let Type::Apply { name, args } = ty else {
+        return None;
+    };
+    if name != "__HttpReplyStatus" || args.len() != 2 {
+        return None;
+    }
+    let status = match args.first()? {
+        Type::Lit(expr) => match expr.as_ref() {
+            Expr::IntLit(value) => u16::try_from(*value).ok()?,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some((status, args.get(1)?.clone()))
+}
+
+fn http_reply_schema_for_status(reply: &Type, status: u16) -> Option<Type> {
+    match transparent_type(reply) {
+        Type::Object(fields) => fields
+            .iter()
+            .find(|field| field.name == status.to_string())
+            .map(field_value_type),
+        other => Some(other.clone()),
+    }
+}
+
+fn http_reply_payload_assignable(expected: &Type, actual: &Type) -> bool {
+    match transparent_type(expected) {
+        Type::Object(fields) => fields
+            .iter()
+            .map(field_value_type)
+            .any(|schema| is_assignable(&schema, &ValueType::Known(actual.clone()))),
+        Type::Union(variants) => variants
+            .iter()
+            .any(|variant| is_assignable(variant, &ValueType::Known(actual.clone()))),
+        other => is_assignable(other, &ValueType::Known(actual.clone())),
+    }
+}
+
 /// Resolve the inferred type of a `const`/`let` initializer written without an
 /// annotation. Integer literals default to `i32`, widening to `i64` and then
 /// `i128` as needed; float literals default to `f64`. Every other value uses
@@ -5928,6 +6165,17 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                 return is_assignable(expected, &ValueType::Known(*inner.clone()));
             }
             match expected {
+                Type::Apply { name, args } if name == "HttpReply" && args.len() == 1 => {
+                    return match actual {
+                        Type::Apply {
+                            name: actual_name,
+                            args: actual_args,
+                        } if actual_name == "HttpReply" && actual_args.len() == 1 => {
+                            http_reply_payload_assignable(&args[0], &actual_args[0])
+                        }
+                        _ => false,
+                    };
+                }
                 Type::Readonly(inner) => is_assignable(inner, &ValueType::Known(actual.clone())),
                 Type::Optional(inner) => match actual {
                     Type::Optional(actual_inner) => {
