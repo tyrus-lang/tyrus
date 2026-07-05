@@ -124,6 +124,24 @@ pub(super) fn byte_range_to_lsp(source: &str, range: std::ops::Range<usize>) -> 
     )
 }
 
+/// Formats `source` with `rsts-fmt` and returns a single whole-document edit, or
+/// `None` when it is already formatted. Kept separate from the async
+/// `formatting` handler so the formatting logic is unit-testable without a
+/// running server.
+pub(super) fn format_document_edits(
+    source: &str,
+    config: &rsts_fmt::config::Config,
+) -> Option<Vec<TextEdit>> {
+    let formatted = rsts_fmt::format_source(source, config);
+    if formatted == source {
+        return None;
+    }
+    Some(vec![TextEdit {
+        range: byte_range_to_lsp(source, 0..source.len()),
+        new_text: formatted,
+    }])
+}
+
 pub(super) fn byte_offset_to_position(source: &str, offset: usize) -> Position {
     let mut line = 0;
     let mut character = 0;

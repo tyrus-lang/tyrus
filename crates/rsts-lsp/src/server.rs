@@ -13,6 +13,15 @@ impl LanguageServer for Backend {
             .or_else(|| params.root_uri.and_then(|uri| uri.to_file_path().ok()));
         *self.workspace_root.write().await = root;
 
+        // The client mirrors `rsts.format.enable` here; formatting is only
+        // advertised when enabled, so disabling it removes the capability.
+        let format_enable = params
+            .initialization_options
+            .as_ref()
+            .and_then(|options| options.get("formatEnable"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true);
+
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
                 text_document_sync: Some(TextDocumentSyncCapability::Kind(
@@ -31,6 +40,7 @@ impl LanguageServer for Backend {
                     ..CompletionOptions::default()
                 }),
                 inlay_hint_provider: Some(OneOf::Left(true)),
+                document_formatting_provider: format_enable.then_some(OneOf::Left(true)),
                 code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
                 semantic_tokens_provider: Some(
                     SemanticTokensServerCapabilities::SemanticTokensOptions(
@@ -63,6 +73,28 @@ impl LanguageServer for Backend {
 
     async fn shutdown(&self) -> Result<()> {
         Ok(())
+    }
+
+    async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
+        let uri = params.text_document.uri;
+        if !is_rsts_uri(&uri) {
+            return Ok(None);
+        }
+        let Some(source) = self.documents.read().await.get(&uri).cloned() else {
+            return Ok(None);
+        };
+        // `rsts-fmt.json` lives at the workspace root; fall back to the
+        // document's own directory when no workspace is open.
+        let config_dir = self.workspace_root.read().await.clone().or_else(|| {
+            uri.to_file_path()
+                .ok()
+                .and_then(|path| path.parent().map(Path::to_path_buf))
+        });
+        let config = match config_dir {
+            Some(dir) => rsts_fmt::config::Config::load(&dir),
+            None => rsts_fmt::config::Config::default(),
+        };
+        Ok(format_document_edits(&source, &config))
     }
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {

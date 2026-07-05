@@ -1738,3 +1738,26 @@ fn figlet_completion_offers_builtin_fonts() {
     let style_text = "const a = styleText(\"";
     assert!(figlet_font_completion_items(style_text, style_text.len()).is_none());
 }
+
+#[test]
+fn format_document_edits_replaces_whole_document_when_unformatted() {
+    let config = rsts_fmt::config::Config::default();
+    let source = "const   x:i32   =1;\n";
+    let expected = rsts_fmt::format_source(source, &config);
+    assert_ne!(expected, source, "sample must be reformatted by rsts-fmt");
+    let edits = crate::positions::format_document_edits(source, &config)
+        .expect("unformatted input should produce an edit");
+    assert_eq!(edits.len(), 1);
+    assert_eq!(
+        edits[0].range.start,
+        tower_lsp::lsp_types::Position::new(0, 0)
+    );
+    assert_eq!(edits[0].new_text, expected);
+}
+
+#[test]
+fn format_document_edits_is_noop_when_already_formatted() {
+    let config = rsts_fmt::config::Config::default();
+    let formatted = rsts_fmt::format_source("const x: i32 = 1;\n", &config);
+    assert!(crate::positions::format_document_edits(&formatted, &config).is_none());
+}

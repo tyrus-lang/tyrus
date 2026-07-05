@@ -77,17 +77,17 @@ crates/rsts-core (+ codegen / fmt / lint)
 
 ## Fases
 
-### Fase 1 — Consolidar o VS Code
+### Fase 1 — Consolidar o VS Code — **CONCLUÍDA**
 
-- [ ] Garantir que a extensão apenas consome o LSP (sem regra de linguagem).
-- [ ] Diagnostics, hover, completion e formatting via LSP.
-- [ ] O realce estático passa a ser saída **gerada** (ver Fase 3), não editado à mão.
+- [x] Extensão é cliente fino: diagnostics/hover/completion já vinham do LSP; auditado, sem regra de linguagem client-side.
+- [x] **Formatting via LSP**: o `rsts-lsp` passou a implementar `textDocument/formatting` chamando `rsts_fmt::format_source` (edit de documento inteiro), com a capability condicionada a `rsts.format.enable` (passado via `initializationOptions`). A extensão removeu o provider manual que fazia `spawn` do `rsts fmt` (CLI) e todo o glue de subprocess (~90 linhas). Núcleo testável extraído em `positions::format_document_edits` com testes.
+- [ ] O realce estático passa a ser saída **gerada** (depende da Fase 3), não editado à mão.
 
 ### Fase 2 — Fortalecer o `rsts-lsp`
 
 - [ ] **Semantic tokens**: estender a legend (além de `parameter`) e emitir token para keywords/palavras reservadas no range exato; registrar `semanticTokenTypes`/`scopes` no `package.json` da extensão. Testes cobrindo o range.
 - [ ] Rename, references, signature help, code actions, auto-import.
-- [ ] Diagnostics do `rsts-lint` e formatação via `rsts-fmt` pelo LSP.
+- [x] Formatação via `rsts-fmt` pelo LSP (feito na Fase 1). Falta: diagnostics do `rsts-lint` pelo LSP.
 
 ### Fase 3 — Codegen em Rust (xtask) das gramáticas
 
