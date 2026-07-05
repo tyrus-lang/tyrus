@@ -2,7 +2,7 @@
 
 Applies to every JetBrains IDE (IntelliJ IDEA, **WebStorm**, PyCharm, ...), since they share the same platform.
 
-You can use rsts **today** via [LSP4IJ](https://github.com/redhat-developer/lsp4ij) — no plugin to build. A bundled native plugin is deferred until there is demand (see `__roadmap__/editors-plan.md`); the LSP4IJ path already gives the full feature set.
+You can use rsts **today** via [LSP4IJ](https://github.com/redhat-developer/lsp4ij) — no plugin to build. A bundled native plugin is deferred until there is demand (see `__roadmap__/implemented-editors-plan.md`); the LSP4IJ path already gives the full feature set.
 
 Do **not** reimplement a lexer/parser/checker for IntelliJ. The rsts compiler exposes everything through the `rsts lsp` language server; the IDE consumes it, exactly like the VS Code, Neovim, and Zed integrations.
 

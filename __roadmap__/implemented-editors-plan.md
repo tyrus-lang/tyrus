@@ -81,7 +81,7 @@ crates/rsts-core (+ codegen / fmt / lint)
 
 - [x] Extensão é cliente fino: diagnostics/hover/completion já vinham do LSP; auditado, sem regra de linguagem client-side.
 - [x] **Formatting via LSP**: o `rsts-lsp` passou a implementar `textDocument/formatting` chamando `rsts_fmt::format_source` (edit de documento inteiro), com a capability condicionada a `rsts.format.enable` (passado via `initializationOptions`). A extensão removeu o provider manual que fazia `spawn` do `rsts fmt` (CLI) e todo o glue de subprocess (~90 linhas). Núcleo testável extraído em `positions::format_document_edits` com testes.
-- [ ] O realce estático passa a ser saída **gerada** (depende da Fase 3), não editado à mão.
+- [x] O realce estático passou a ser saída **gerada** (Fase 3): o pattern de reservadas do TextMate é gerado pelo `xtask`, não editado à mão.
 
 ### Fase 2 — Fortalecer o `rsts-lsp` — **CONCLUÍDA**
 
@@ -98,7 +98,7 @@ crates/rsts-core (+ codegen / fmt / lint)
 - [x] Gera o `match` do pattern `keyword.other.reserved.rsts` do TextMate a partir de `RESERVED_FUTURE`, por substituição cirúrgica (troca só o valor de `match`, preserva o resto do JSON byte a byte). O comentário do pattern na gramática avisa que é gerado e não deve ser editado à mão.
 - [x] Modo `--check` **e** teste `grammar_is_in_sync_with_reserved_future` (roda em `cargo test --workspace`) que falha se a gramática divergiu da fonte — round-trip verificado (drift detectado + regenerado idêntico).
 - [x] Fluxo documentado; `scripts/code` regenera a gramática antes de empacotar a extensão. Editar só `keywords.rs` e rodar o gerador; nunca editar o `match` gerado.
-- [ ] (Futuro) Adicionar alvos Zed (`highlights.scm`) e IntelliJ ao mesmo `xtask` quando as Fases 6-7 chegarem.
+- [x] Alvo Zed (`queries/highlights.scm` do tree-sitter) adicionado ao mesmo `xtask`. IntelliJ/WebStorm não tem artefato estático (usa LSP4IJ), então não há alvo a gerar lá.
 
 ### Fase 4 — Estabilizar a API pública de tooling do `rsts-core` — **CONCLUÍDA**
 
@@ -112,7 +112,7 @@ crates/rsts-core (+ codegen / fmt / lint)
 
 - [x] `editors/zed/` com `extension.toml` (registra o `rsts lsp` **e** referencia a grammar), `languages/rsts/config.toml` (`grammar = "rsts"`), `Cargo.toml` e `src/lib.rs` (padrão de extensão do Zed) + `README.md`. Excluído do workspace Cargo (crate WASM à parte).
 - [x] **`tree-sitter-rsts` autorada e verificada**: `editors/tree-sitter-rsts/grammar.js` + parser gerado + `queries/highlights.scm` (gerado pelo `xtask`). **Validada contra o corpus inteiro do `hello-rsts` (64/64 arquivos parseiam sem erro)** e a query compila contra a grammar (`tree-sitter highlight`).
-- [ ] **Falta:** definir o `commit` em `[grammars.rsts]` no `extension.toml` (SHA publicado) e instalar/testar como dev-extension no Zed (GUI + `wasm32`, fora do CI).
+- **Ação do usuário (fora do repo):** antes de publicar, definir o `commit` em `[grammars.rsts]` no `extension.toml` (SHA publicado) e instalar/testar como dev-extension no Zed (GUI + `wasm32`, fora do CI). Não é trabalho de código pendente — é o passo de publicação/teste na máquina do usuário.
 
 ### Fase 7 — IntelliJ — **DIFERIDO** (documentado)
 

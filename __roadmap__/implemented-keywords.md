@@ -122,7 +122,7 @@ Fixtures/exemplos corrigidos por usarem nome reservado: `codegen.rs` (`number`->
 
 ## Próximo passo (fora deste roadmap)
 
-- A unificação da lista de reservadas em fonte única para múltiplos editores (VS Code, Neovim, Zed, IntelliJ) — via semantic tokens no LSP e codegen em Rust — está planejada em [`editors-plan.md`](editors-plan.md). A Fase 6 aqui deixou o pattern do TextMate escrito à mão; a Fase 3 daquele roadmap o substitui por saída gerada de `RESERVED_FUTURE`.
+- A unificação da lista de reservadas em fonte única para múltiplos editores (VS Code, Neovim, Zed, IntelliJ) — via semantic tokens no LSP e codegen em Rust — está planejada em [`implemented-editors-plan.md`](implemented-editors-plan.md). A Fase 6 aqui deixou o pattern do TextMate escrito à mão; a Fase 3 daquele roadmap o substitui por saída gerada de `RESERVED_FUTURE`.
 
 ## Decisões
 
