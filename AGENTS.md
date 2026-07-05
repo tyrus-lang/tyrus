@@ -30,6 +30,7 @@
 - `src`: CLI e integração dos componentes.
 - `scripts/rsts`: testa, compila e instala o compilador e o Language Server.
 - `scripts/code`: valida, empacota e reinstala somente a extensão do VS Code.
+- Enums nativos exportados por módulos `rsts:*` devem seguir o padrão de `HttpStatus`: registrar o export no módulo nativo, fornecer `ResolvedEnum`, integrar analyzer/checker/codegen/LSP, cobrir alias de import e documentar apenas a API pública no `README.md`.
 
 ## Toolchain
 
