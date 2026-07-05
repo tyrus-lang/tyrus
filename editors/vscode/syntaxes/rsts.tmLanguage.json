@@ -281,7 +281,8 @@
         { "name": "storage.type.interface.rsts", "match": "\\b(?:interface|type|enum)\\b" },
         { "name": "storage.modifier.rsts", "match": "\\b(?:extends|readonly)\\b" },
         { "name": "storage.modifier.borrow.rsts", "match": "(?<=&)\\bmut\\b" },
-        { "name": "keyword.operator.expression.rsts", "match": "\\b(?:new|typeof)\\b" }
+        { "name": "keyword.operator.expression.rsts", "match": "\\b(?:new|typeof)\\b" },
+        { "comment": "Words reserved for future language features (source of truth: RESERVED_FUTURE in crates/rsts-core/src/keywords.rs). Not usable as identifiers; still valid as member/property names, so the `(?<!\\.)` skips member access after `.`.", "name": "keyword.other.reserved.rsts", "match": "(?<!\\.)\\b(?:abstract|and|asserts|await|class|constructor|debugger|declare|delete|get|implements|infer|instanceof|intrinsic|is|keyof|module|namespace|or|out|override|package|private|protected|public|require|satisfies|set|static|super|this|unique|var|with|yield)\\b" }
       ]
     },
     "constants": {

@@ -108,12 +108,12 @@ Fixtures/exemplos corrigidos por usarem nome reservado: `codegen.rs` (`number`->
 - [x] Render end-to-end verificado (`render_diagnostic`): `error[E0003]` + `^^^` no token exato.
 - [x] `cargo fmt --all -- --check`, `cargo test --workspace`, `cargo check --workspace --all-targets`.
 
-### Fase 6 — Extensão do VS Code
+### Fase 6 — Extensão do VS Code — **CONCLUÍDA**
 
-- [ ] Gramática TextMate: colorir as palavras da categoria B como keyword (categoria A já deve estar coberta).
-- [ ] Completion: não sugerir keywords como identificador; opcionalmente sugerir as keywords em posições de sintaxe onde fizerem sentido.
-- [ ] Hover/diagnóstico do LSP refletindo o mesmo code/mensagem/help/range.
-- [ ] `npm run check` e `npm run build` em `editors/vscode`.
+- [x] Gramática TextMate: pattern `keyword.other.reserved.rsts` colore a categoria B em `syntaxes/rsts.tmLanguage.json`. Usa `(?<!\.)` para **não** colorir acesso a membro (`obj.get`), que é permissivo. Fonte da verdade continua sendo `RESERVED_FUTURE` (duplicação anotada no comentário do pattern).
+- [x] Completion: nada a fazer — palavra reservada não entra em escopo, então o LSP nunca a sugere como identificador. (Sugerir keywords em posição de sintaxe válida fica como melhoria opcional futura.)
+- [x] Hover/diagnóstico do LSP: **sem mudança de código**. `diagnostic_to_lsp`/`diagnostic_hover_markdown` já convertem qualquer `AnalysisDiagnostic` (code/range/message/related/help), então o `E0003` aparece no editor automaticamente via análise compartilhada.
+- [x] `npm run check` e `npm run build` em `editors/vscode` passam.
 
 ### Fase 7 — Documentação
 
