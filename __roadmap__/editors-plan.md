@@ -92,12 +92,13 @@ crates/rsts-core (+ codegen / fmt / lint)
 - [x] Formatação via `rsts-fmt` pelo LSP (Fase 1) e diagnostics do `rsts-lint` pelo LSP (já existia em `backend.rs`).
 - [x] **`references`/`rename` cross-file** (símbolos exportados/importados): `Backend::resolve_symbol_target` mapeia o símbolo sob o cursor para `(arquivo de definição, nome exportado)` (ou `None` para local/`rsts:` nativo); `Backend::{project_rsts_files, cross_file_occurrences}` varrem o projeto e a lógica pura `positions::cross_file_occurrences_in` agrega as ocorrências por arquivo. Semântica de alias implementada e testada: no rename, `import { foo as bar }` só reescreve o especificador `foo` (o alias `bar` e seus usos ficam); `import { foo }` reescreve especificador + usos; nas references, os usos do alias também aparecem. Símbolo local continua single-file (correto). Range do nome importado via `positions::imported_specifier_range`. A varredura é ancorada no projeto: `workspace::nearest_project_root` sobe até o `rsts.json` mais próximo (fallback: workspace do editor, depois a pasta do arquivo), então em monorepo a busca fica dentro de um projeto só. O workspace é usado automaticamente (o editor manda a pasta no `initialize`); o dev não configura nada.
 
-### Fase 3 — Codegen em Rust (xtask) das gramáticas
+### Fase 3 — Codegen em Rust (xtask) das gramáticas — **CONCLUÍDA**
 
-- [ ] Criar `xtask`/`tools/editor-gen` no workspace, dependendo de `rsts-core`.
-- [ ] Gerar o pattern de reservadas do TextMate (`keyword.other.reserved.rsts`) a partir de `RESERVED_FUTURE`, substituindo o pattern escrito à mão na Fase 6 de `implemented-keywords.md`. Região marcada por sentinelas no JSON, ou geração total.
-- [ ] Modo `--check` no CI que falha se a gramática divergiu da fonte.
-- [ ] Documentar o fluxo: editar só `keywords.rs`, rodar o gerador; nunca editar o artefato gerado.
+- [x] Crate `xtask` no workspace, dependendo de `rsts-core`. `cargo run -p xtask` gera; `cargo run -p xtask -- --check` verifica.
+- [x] Gera o `match` do pattern `keyword.other.reserved.rsts` do TextMate a partir de `RESERVED_FUTURE`, por substituição cirúrgica (troca só o valor de `match`, preserva o resto do JSON byte a byte). O comentário do pattern na gramática avisa que é gerado e não deve ser editado à mão.
+- [x] Modo `--check` **e** teste `grammar_is_in_sync_with_reserved_future` (roda em `cargo test --workspace`) que falha se a gramática divergiu da fonte — round-trip verificado (drift detectado + regenerado idêntico).
+- [x] Fluxo documentado; `scripts/code` regenera a gramática antes de empacotar a extensão. Editar só `keywords.rs` e rodar o gerador; nunca editar o `match` gerado.
+- [ ] (Futuro) Adicionar alvos Zed (`highlights.scm`) e IntelliJ ao mesmo `xtask` quando as Fases 6-7 chegarem.
 
 ### Fase 4 — Estabilizar a API pública de tooling do `rsts-core`
 

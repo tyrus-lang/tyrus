@@ -17,6 +17,7 @@ members = [
     "crates/rsts-validators",
     "crates/rsts-fmt",
     "crates/rsts-lint",
+    "xtask",
 ]
 resolver = "2"
 
