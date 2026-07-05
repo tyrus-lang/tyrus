@@ -1015,8 +1015,9 @@ fn emits_native_http_router_calls() {
         interface HealthResponse {
             status: string;
         }
-        const handler = (request: &HealthRequest): HealthResponse => {
-            return { status: "ok" };
+        enum HttpStatus { Ok = 200 }
+        const handler = (request: HealthRequest, reply: HttpReply<HealthResponse>): void => {
+            reply.status(HttpStatus.Ok).send({ status: "ok" });
         };
         const app: HttpRouter = __rsts_http_createRouter();
         app.cors({
@@ -1064,8 +1065,12 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
             name: string;
             adult: boolean;
         }
-        const createUser = (request: &CreateUserRequest): UserResponse => {
-            return { id: "user-1", name: request.name, adult: true };
+        type CreateUserRouteRequest = {
+            body: CreateUserRequest;
+        };
+        enum HttpStatus { Created = 201 }
+        const createUser = (request: CreateUserRouteRequest, reply: HttpReply<UserResponse>): void => {
+            reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true });
         };
         const app: HttpRouter = __rsts_http_createRouter();
         app.post("/users", {
@@ -1119,6 +1124,7 @@ fn emits_http_inline_declarative_route_handlers() {
             id: string;
             name: string;
         }
+        enum HttpStatus { Created = 201 }
         const app: HttpRouter = __rsts_http_createRouter();
         app.post("/users/:id", {
             params: UserParams,
@@ -1127,14 +1133,17 @@ fn emits_http_inline_declarative_route_handlers() {
             cookies: UserCookies,
             body: CreateUserBody,
             response: { 201: UserResponse },
-            handler: (request) => {
+            handler: (request, reply) => {
                 const active: boolean = request.query.active;
                 const authorization: string = request.headers.authorization;
                 const session: string = request.cookies.session;
                 console.log(active);
                 console.log(authorization);
                 console.log(session);
-                return { id: request.params.id, name: request.body.name };
+                reply.status(HttpStatus.Created).send({
+                    id: request.params.id,
+                    name: request.body.name
+                });
             }
         });
     "#;
@@ -1228,8 +1237,9 @@ fn emits_http_named_declarative_route_handlers() {
         type GetUserRequest = {
             params: UserParams;
         };
-        const getUser = (request: GetUserRequest): UserResponse => {
-            return { id: request.params.id };
+        enum HttpStatus { Ok = 200 }
+        const getUser = (request: GetUserRequest, reply: HttpReply<UserResponse>): void => {
+            reply.status(HttpStatus.Ok).send({ id: request.params.id });
         };
         const app: HttpRouter = __rsts_http_createRouter();
         app.get("/users/:id", {

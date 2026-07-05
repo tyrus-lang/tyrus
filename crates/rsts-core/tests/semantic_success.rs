@@ -220,8 +220,9 @@ fn accepts_http_router_configuration() {
             interface HealthResponse {
                 status: string;
             }
-            const health = (request: &HealthRequest): HealthResponse => {
-                return { status: "ok" };
+            enum HttpStatus { Ok = 200 }
+            const health = (request: HealthRequest, reply: HttpReply<HealthResponse>): void => {
+                reply.status(HttpStatus.Ok).send({ status: "ok" });
             };
             const app: HttpRouter = __rsts_http_createRouter();
             app.cors({
@@ -260,8 +261,12 @@ fn accepts_http_router_schema_handlers() {
                 name: string;
                 adult: boolean;
             }
-            const createUser = (request: &CreateUserRequest): UserResponse => {
-                return { id: "user-1", name: request.name, adult: true };
+            type CreateUserRouteRequest = {
+                body: CreateUserRequest;
+            };
+            enum HttpStatus { Created = 201 }
+            const createUser = (request: CreateUserRouteRequest, reply: HttpReply<UserResponse>): void => {
+                reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true });
             };
             const app: HttpRouter = __rsts_http_createRouter();
             app.post("/users", {
@@ -293,17 +298,18 @@ fn accepts_http_router_inferred_route_request_handlers() {
             interface DeleteParams {
                 id: string;
             }
+            enum HttpStatus { Created = 201 }
             const app: HttpRouter = __rsts_http_createRouter();
             app.post("/users/:id", {
                 params: UserParams,
                 headers: AuthHeaders,
                 body: CreateUserBody,
                 response: { 201: UserResponse },
-                handler: (request) => {
+                handler: (request, reply) => {
                     const id: i64 = request.params.id;
                     const token: string = request.headers.authorization;
                     console.log(token);
-                    return { id: "user-1", name: request.body.name };
+                    reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name });
                 }
             });
         "#,

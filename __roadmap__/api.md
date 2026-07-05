@@ -1763,13 +1763,24 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 - [x] Garantir que status não declarado no objeto `response` gere diagnóstico.
 - [x] Adicionar testes positivos e negativos para `HttpReply<T>`.
 
-### Fase 5 — Análise de fluxo de controllers
+### Fase 5.1 — Análise sequencial de controllers e remoção do retorno direto
+
+- [x] Remover o retorno direto de schema como API pública de handlers HTTP.
+- [x] Exigir handlers no formato `(request, reply): void` para rotas declarativas.
+- [x] Manter `reply.status(HttpStatus.X).send(value)` como único caminho público de resposta de sucesso.
+- [x] Detectar controller sequencial que termina sem `send()`.
+- [x] Detectar `reply.status(...)` sem `.send(...)`.
+- [x] Detectar duplo `send()` em caminhos claramente sequenciais.
+- [x] Adicionar diagnósticos específicos `http-reply-required`, `http-missing-response`, `http-missing-send` e `http-response-already-sent`.
+- [x] Atualizar testes positivos e negativos para o contrato público com `HttpReply<T>`.
+- [x] Documentar no `README.md` que handlers HTTP usam `(request, reply): void` e não retornam objetos de resposta diretamente.
+
+### Fase 5.2 — Análise completa de fluxo de controllers
 
 - [ ] Inferir `Promise<void>` para controllers async que usam `reply`.
-- [ ] Detectar controller que termina caminho de sucesso sem `send()`.
-- [ ] Detectar `reply.status(...)` sem `send()`.
-- [ ] Detectar duplo `send()` em caminhos claramente sequenciais.
 - [ ] Tratar branches simples com `if`, `else`, `return` e `throw`.
+- [ ] Garantir que todos os caminhos de sucesso em branches enviem uma resposta.
+- [ ] Evitar falso positivo de duplo `send()` em branches mutuamente exclusivos.
 - [ ] Começar casos complexos como lint quando a análise de fluxo do checker ainda não for suficiente.
 - [ ] Garantir diagnóstico com range no controller, label útil e `help:` com correção objetiva.
 

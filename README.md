@@ -1152,7 +1152,7 @@ app.listen(3333);
 
 `HttpStatus` is a native enum exported by `rsts:http`. It provides named HTTP status constants such as `HttpStatus.Ok`, `HttpStatus.Created`, `HttpStatus.NoContent`, `HttpStatus.BadRequest`, `HttpStatus.NotFound`, and `HttpStatus.InternalServerError`.
 
-`HttpReply<T>` is the typed response helper used by controllers. `reply.status(HttpStatus.X).send(value)` validates `value` against the route response schema before sending it. `HttpStatus.NoContent` uses `send()` with no body.
+`HttpReply<T>` is the typed response helper used by controllers. HTTP route handlers use `(request, reply): void`; they do not return response objects directly. `reply.status(HttpStatus.X).send(value)` validates `value` against the route response schema before sending it. `HttpStatus.NoContent` uses `send()` with no body.
 
 Response headers are not configurable in this API phase; HTTP responses are sent as JSON with the default JSON content type.
 

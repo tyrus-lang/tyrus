@@ -225,7 +225,7 @@ fn rejects_semantically_invalid_programs() {
         ),
         (
             "interface Request { name?: string; } interface Response { ok: boolean; } const handler = (request: &Request): Response => ({ ok: true }); const app: HttpRouter = __rsts_http_createRouter(); app.post('/users', { response: { 200: Response }, handler: handler });",
-            "E0308",
+            "http-reply-required",
         ),
         (
             "interface Request { name: string; } interface Response { ok: boolean; } const handler = (request: &Request): Response => ({ ok: true }); const app: HttpRouter = __rsts_http_createRouter(); app.post('/users', { response: { 200: Response } });",
@@ -274,6 +274,18 @@ fn rejects_semantically_invalid_programs() {
         (
             "enum HttpStatus { NoContent = 204 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.delete('/users', { response: { 204: Response }, handler: (request, reply) => { reply.status(HttpStatus.NoContent).send({ ok: true }); } });",
             "http-response-type-mismatch",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok); } });",
+            "http-missing-send",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { const ok: boolean = true; } });",
+            "http-missing-response",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); reply.status(HttpStatus.Ok).send({ ok: false }); } });",
+            "http-response-already-sent",
         ),
         ("const values: i32[] = [1, 'two'];", "E0308"),
         ("const values: i32[] = [1]; values[0] = 2;", "E0384"),
