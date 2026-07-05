@@ -357,7 +357,7 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let declaration = symbol.declaration.clone();
-        let ranges = symbol_occurrence_ranges(&analysis, symbol, &source)
+        let ranges = symbol_occurrence_ranges(&analysis, symbol)
             .into_iter()
             .filter(|range| params.context.include_declaration || *range != declaration);
         let locations = ranges
@@ -389,7 +389,7 @@ impl LanguageServer for Backend {
         let Some(symbol) = analysis.symbol_at(offset) else {
             return Ok(None);
         };
-        let edits: Vec<TextEdit> = symbol_occurrence_ranges(&analysis, symbol, &source)
+        let edits: Vec<TextEdit> = symbol_occurrence_ranges(&analysis, symbol)
             .into_iter()
             .map(|range| TextEdit {
                 range: byte_range_to_lsp(&source, range),

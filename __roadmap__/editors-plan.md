@@ -86,10 +86,11 @@ crates/rsts-core (+ codegen / fmt / lint)
 ### Fase 2 — Fortalecer o `rsts-lsp` — **CONCLUÍDA**
 
 - [x] **Semantic tokens**: legend estendida com `keyword` (além de `parameter`); o handler emite `keyword` para palavras reservadas-futuras no range exato, via `rsts_core::keywords` (fonte única), excluindo acesso a membro (`obj.get`) como a gramática. Escopo mapeado no `package.json` (`keyword` -> `keyword.other.reserved.rsts`). Núcleo testável em `positions::{reserved_keyword_ranges, encode_semantic_tokens}` com testes. **Decisão de escopo:** só as reservadas-futuras (que lexam como `Ident`); keywords ativas ficam com a gramática rica do TextMate — emiti-las como um único tipo `keyword` achataria a granularidade de cor no VS Code. Ampliar para mais categorias é a Fase 8.
-- [x] **`references`** e **`rename`**: resolvem o símbolo em `symbol_at` e coletam ocorrências (declaração + referências; para parâmetros, via `parameter_refs`) num helper testável `positions::symbol_occurrence_ranges`. O `rename` recusa novo nome reservado (erro `E0003`-consistente).
+- [x] **`references`** e **`rename`**: resolvem o símbolo em `symbol_at` e coletam ocorrências (declaração + referências) num helper testável `positions::symbol_occurrence_ranges`, uniforme para todo tipo de símbolo — **parâmetros inclusive** (usos de parâmetro já resolvem via `references`; não há limitação aqui). O `rename` recusa novo nome reservado (erro `E0003`-consistente).
 - [x] **`signature_help`**: adicionado campo `range` (do callee ao `)`) em `CallSite` no `rsts-core` para achar a chamada mais interna sob o cursor; parâmetro ativo em `positions::signature_active_parameter` (testado), nomes via `call_parameter_names`.
 - [x] `code_action` e **auto-import** já existiam (`imports.rs` + code actions + completion).
 - [x] Formatação via `rsts-fmt` pelo LSP (Fase 1) e diagnostics do `rsts-lint` pelo LSP (já existia em `backend.rs`).
+- [ ] **`references`/`rename` cross-file** (para símbolos exportados/importados): hoje operam só no documento aberto (single-file), o que é correto para símbolos locais mas incompleto para exportados usados em outros arquivos. Construir com a infra existente (`workspace::collect_rsts_files`, `resolve_import_path`, `imported_definition`, índice de exports): varrer o projeto, achar importadores, e produzir `WorkspaceEdit` multi-arquivo com semântica de alias (`import { foo as bar }` só reescreve o especificador `foo`; `import { foo }` reescreve o especificador e os usos locais).
 
 ### Fase 3 — Codegen em Rust (xtask) das gramáticas
 

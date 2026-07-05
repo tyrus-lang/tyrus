@@ -1810,7 +1810,7 @@ fn symbol_occurrence_ranges_includes_declaration_and_references() {
     let analysis = analyze(source);
     let decl = source.find("greeting").unwrap();
     let symbol = analysis.symbol_at(decl).expect("symbol at declaration");
-    let ranges = crate::positions::symbol_occurrence_ranges(&analysis, symbol, source);
+    let ranges = crate::positions::symbol_occurrence_ranges(&analysis, symbol);
     let expected: Vec<_> = source
         .match_indices("greeting")
         .map(|(index, _)| index..index + "greeting".len())
@@ -1838,4 +1838,21 @@ fn signature_active_parameter_tracks_the_cursor() {
         crate::positions::signature_active_parameter(call, second_arg, 2),
         1
     );
+}
+
+#[test]
+fn symbol_occurrence_ranges_covers_parameter_uses() {
+    // Parameters resolve through `references` like any other symbol, so rename
+    // and find-references work from a parameter too.
+    let source = "const add = (amount: i32): i32 => amount + amount;\n";
+    let analysis = analyze(source);
+    let decl = source.find("amount").unwrap();
+    let symbol = analysis.symbol_at(decl).expect("parameter symbol");
+    let ranges = crate::positions::symbol_occurrence_ranges(&analysis, symbol);
+    let expected: Vec<_> = source
+        .match_indices("amount")
+        .map(|(index, _)| index..index + "amount".len())
+        .collect();
+    assert_eq!(expected.len(), 3, "declaration + two uses");
+    assert_eq!(ranges, expected);
 }

@@ -142,27 +142,17 @@ pub(super) fn signature_active_parameter(
 }
 
 /// Every byte range that refers to `symbol`: its declaration plus each bound
-/// reference. Parameters use the text-based `parameter_refs`, since their uses
-/// are not recorded in `analysis.references`. Ranges are sorted and de-duped.
+/// reference. Works uniformly for every symbol kind — parameters included —
+/// because `analysis.references` resolves param uses to their declaration too.
+/// Ranges are sorted and de-duped.
 pub(super) fn symbol_occurrence_ranges(
     analysis: &DocumentAnalysis,
     symbol: &Symbol,
-    source: &str,
 ) -> Vec<std::ops::Range<usize>> {
     let mut ranges = vec![symbol.declaration.clone()];
-    if symbol.kind == SymbolKind::Parameter {
-        for range in analysis.parameter_refs(source) {
-            if source.get(range.clone()) == Some(symbol.name.as_str())
-                && symbol.scope.contains(&range.start)
-            {
-                ranges.push(range);
-            }
-        }
-    } else {
-        for reference in &analysis.references {
-            if reference.definition.as_ref() == Some(&symbol.declaration) {
-                ranges.push(reference.range.clone());
-            }
+    for reference in &analysis.references {
+        if reference.definition.as_ref() == Some(&symbol.declaration) {
+            ranges.push(reference.range.clone());
         }
     }
     ranges.sort_by_key(|range| range.start);
