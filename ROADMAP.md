@@ -175,6 +175,7 @@ Antes de ampliar HTTP, banco de dados, concorrência ou outras plataformas, fech
 - [x] Métodos HTTP `head`, `options`, `connect`, `trace` e `all`
 - [x] CORS configurável por roteador com preflight, credentials, headers expostos e cache
 - [ ] Parâmetros de rota, query string, headers, cookies e respostas configuráveis
+- [ ] Upload de corpo binário no runtime HTTP: hoje o corpo do request é entregue ao handler como texto (`CString`), então bytes nulos quebram uploads binários; suportar corpo binário (`Uint8Array`/`ArrayBuffer` ou stream), com limite de tamanho configurável (default 2 MB, igual ao Axum)
 - [ ] Middleware, estado compartilhado, tratamento tipado de erros e graceful shutdown
 - [ ] Geração automática de documentação OpenAPI e interface Swagger UI a partir de rotas e tipos HTTP
 - [ ] TCP, UDP, DNS, HTTP e TLS

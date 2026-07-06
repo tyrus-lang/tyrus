@@ -40,7 +40,7 @@ Derivado de dicas genéricas de segurança para linguagens, filtrado e adaptado 
 
 ## 5. Entrada de usuário no runtime (CLI / API / web)
 
-- [x] Limites de tamanho de entrada: o parser rejeita acima de `MAX_TOKENS` (2M tokens) com erro limpo (`parse_program`), e o servidor HTTP já limita o corpo de request a 1 MB (`MAX_REQUEST_BODY` → 413). Nota honesta: é um controle **geral** de DoS; não substitui o `Drop` iterativo da AST para a classe de cadeia longa da seção 2.
+- [x] Limites de tamanho de entrada: o parser rejeita acima de `MAX_TOKENS` (2M tokens) com erro limpo (`parse_program`), e o servidor HTTP limita o corpo de request a 2 MB (`MAX_REQUEST_BODY` → 413, default igual ao `DefaultBodyLimit` do Axum). Nota honesta: é um controle **geral** de DoS; não substitui o `Drop` iterativo da AST para a classe de cadeia longa da seção 2. **A fazer:** tornar o limite configurável por servidor/rota (ver `ROADMAP.md`, upload binário).
 - [x] CRLF injection em headers de resposta: **sem superfície hoje** — o `HttpResponse` do runtime só tem `status` + `body` (não há header/cookie de resposta definido pelo usuário; o `content-type` é fixo). A única entrada de usuário que vira header é a config CORS, já validada por `.parse::<HeaderValue>()`/`HeaderName` (rejeita `\r\n`). **Requisito futuro:** quando a API expuser `setHeader`/cookies, validar/rejeitar `\r\n` no valor.
 - [ ] Normalizar rotas do servidor HTTP contra path traversal (`/../../etc/passwd`): **N/A hoje** — o servidor é um router de API JSON e não serve arquivos do disco por rota. Reavaliar se/quando servir estáticos.
 - [ ] Garantir validação UTF-8 na fronteira (entrada de rede/arquivo) e considerar normalização Unicode (NFC) em comparações sensíveis (ex.: autenticação por nome de usuário).

@@ -44,7 +44,8 @@ pub use validation::*;
 
 use types::text;
 
-const MAX_REQUEST_BODY: usize = 1024 * 1024;
+// Default HTTP request body limit, matching Axum's `DefaultBodyLimit` (2 MB).
+const MAX_REQUEST_BODY: usize = 2 * 1024 * 1024;
 
 #[cfg(test)]
 #[path = "../tests/unit/http_runtime.rs"]
