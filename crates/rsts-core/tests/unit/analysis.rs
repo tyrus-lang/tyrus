@@ -632,6 +632,64 @@ fn positions_unreachable_match_arm_warnings_at_the_pattern() {
 }
 
 #[test]
+fn warns_for_complex_http_reply_flow() {
+    let source = r#"
+        enum HttpStatus { Ok = 200 }
+        interface Response {
+            ok: boolean;
+        }
+        const app: HttpRouter = __rsts_http_createRouter();
+        app.get("/health", {
+            response: { 200: Response },
+            handler: (request, reply) => {
+                while (false) {
+                    console.log("skip");
+                }
+                reply.status(HttpStatus.Ok).send({ ok: true });
+            }
+        });
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "http-complex-reply-flow")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
+    assert!(diagnostic.message.contains("complex control flow"));
+}
+
+#[test]
+fn http_reply_flow_diagnostic_includes_help() {
+    let source = r#"
+        enum HttpStatus { Ok = 200 }
+        interface Response {
+            ok: boolean;
+        }
+        const app: HttpRouter = __rsts_http_createRouter();
+        app.get("/health", {
+            response: { 200: Response },
+            handler: (request, reply) => {
+                const found: boolean = true;
+                if (found) {
+                    reply.status(HttpStatus.Ok).send({ ok: true });
+                }
+            }
+        });
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "http-missing-response")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("reply.status(HttpStatus.X).send(value)")));
+}
+
+#[test]
 fn resolves_shadowed_names_to_their_lexical_scope() {
     let source = r#"
         const main = (): void => {

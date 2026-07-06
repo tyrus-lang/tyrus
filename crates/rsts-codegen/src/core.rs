@@ -79,6 +79,13 @@ impl<'ctx> Codegen<'ctx> {
                         optional: false,
                         decorators: Vec::new(),
                     },
+                    Field {
+                        name: "cookies".to_string(),
+                        ty: Type::Str,
+                        readonly: false,
+                        optional: false,
+                        decorators: Vec::new(),
+                    },
                 ],
             ),
             (

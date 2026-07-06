@@ -354,6 +354,29 @@ fn accepts_http_reply_status_send_handlers() {
 }
 
 #[test]
+fn accepts_http_reply_cookie_metadata_before_status_send() {
+    assert_well_typed(
+        r#"
+            enum HttpStatus { Ok = 200 }
+            interface UserResponse {
+                id: string;
+            }
+            const app: HttpRouter = __rsts_http_createRouter();
+            app.get("/users", {
+                response: { 200: UserResponse },
+                handler: (request, reply) => {
+                    reply
+                        .setCookie("session", "abc")
+                        .clearCookie("preview")
+                        .status(HttpStatus.Ok)
+                        .send({ id: "user-1" });
+                }
+            });
+        "#,
+    );
+}
+
+#[test]
 fn accepts_http_reply_branch_flow_handlers() {
     assert_well_typed(
         r#"

@@ -17,6 +17,7 @@ pub struct HttpRequest {
 pub struct HttpResponse {
     pub status: i32,
     pub body: *const c_char,
+    pub cookies: *const c_char,
 }
 
 #[repr(C)]

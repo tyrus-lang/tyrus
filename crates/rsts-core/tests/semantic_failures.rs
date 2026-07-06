@@ -280,6 +280,14 @@ fn rejects_semantically_invalid_programs() {
             "http-missing-send",
         ),
         (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.setCookie('session', 1).status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0308",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).setCookie('session', 'abc').send({ ok: true }); } });",
+            "E0599",
+        ),
+        (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { const ok: boolean = true; } });",
             "http-missing-response",
         ),

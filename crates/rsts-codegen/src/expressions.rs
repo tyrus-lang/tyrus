@@ -3026,6 +3026,9 @@ impl<'ctx> Codegen<'ctx> {
                     args: type_args,
                 } = &object_type
                 {
+                    if name == "HttpReply" && (method == "setCookie" || method == "clearCookie") {
+                        return Some(object_type.clone());
+                    }
                     if name == "HttpReply" && method == "status" {
                         let status = args.first().and_then(|arg| self.http_status_arg(arg));
                         let schema = status.and_then(|status| {

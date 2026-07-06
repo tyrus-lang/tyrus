@@ -1192,10 +1192,14 @@ fn emits_http_reply_status_send_handlers() {
             body: CreateUserBody,
             response: { 201: UserResponse },
             handler: (request, reply) => {
-                reply.status(HttpStatus.Created).send({
-                    id: "user-1",
-                    name: request.body.name
-                });
+                reply
+                    .setCookie("session", "abc")
+                    .clearCookie("preview")
+                    .status(HttpStatus.Created)
+                    .send({
+                        id: "user-1",
+                        name: request.body.name
+                    });
             }
         });
     "#;
@@ -1217,6 +1221,8 @@ fn emits_http_reply_status_send_handlers() {
 
     assert!(ir.contains("@__rsts_http_inline_handler_"));
     assert!(ir.contains("@__rsts_http_callback___rsts_http_inline_handler_"));
+    assert!(ir.contains("@rsts_http_reply_set_cookie"));
+    assert!(ir.contains("@rsts_http_reply_clear_cookie"));
     assert!(ir.contains("http.reply.status.ptr"));
     assert!(ir.contains("http.reply.body.ptr"));
     assert!(ir.contains("@rsts_validate_CreateUserBody_ok"));

@@ -1685,6 +1685,30 @@ fn checker_help(
     related: &[AnalysisRelatedInformation],
     symbols: &[Symbol],
 ) -> Vec<String> {
+    match code {
+        "http-missing-response" => {
+            return vec![
+                "call `reply.status(HttpStatus.X).send(value)` before the handler returns on each success path"
+                    .to_string(),
+            ];
+        }
+        "http-missing-send" => {
+            return vec!["append `.send(value)` to the `reply.status(...)` call".to_string()];
+        }
+        "http-response-already-sent" => {
+            return vec![
+                "keep a single `reply.status(...).send(...)` finalization for each handler path"
+                    .to_string(),
+            ];
+        }
+        "http-status-already-set" => {
+            return vec![
+                "set the HTTP status once and chain metadata methods before `status(...)`"
+                    .to_string(),
+            ];
+        }
+        _ => {}
+    }
     let name = message.split('`').nth(1);
     if code == "E0382" && message.contains("use of moved value") {
         let Some(name) = name else {
@@ -1732,6 +1756,20 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
         "E0599" | "E0609" => Some(
             "check the member name and the receiver type; hover the value to see its type"
                 .to_string(),
+        ),
+        "http-missing-response" => Some(
+            "call `reply.status(HttpStatus.X).send(value)` before the handler returns on each success path"
+                .to_string(),
+        ),
+        "http-missing-send" => {
+            Some("append `.send(value)` to the `reply.status(...)` call".to_string())
+        }
+        "http-response-already-sent" => Some(
+            "keep a single `reply.status(...).send(...)` finalization for each handler path"
+                .to_string(),
+        ),
+        "http-status-already-set" => Some(
+            "set the HTTP status once and chain metadata methods before `status(...)`".to_string(),
         ),
         _ => None,
     }

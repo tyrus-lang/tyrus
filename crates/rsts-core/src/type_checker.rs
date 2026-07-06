@@ -350,6 +350,13 @@ impl TypeChecker {
                     optional: false,
                     decorators: Vec::new(),
                 },
+                crate::ast::Field {
+                    name: "cookies".to_string(),
+                    ty: Type::Str,
+                    readonly: false,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
             ],
         );
         self.interfaces.insert(
@@ -5132,6 +5139,13 @@ impl TypeChecker {
         let Some(reply_name) = params.get(1).and_then(http_named_param) else {
             return;
         };
+        if http_reply_flow_contains_complex_control(&body) {
+            self.warning(
+                "http-complex-reply-flow",
+                "HTTP route handler uses complex control flow that should be reviewed by lint-level analysis".to_string(),
+                Some(&reply_name),
+            );
+        }
         let status_count = http_reply_status_count_in_block(&body, &reply_name);
         let send_count = http_reply_send_count_in_block(&body, &reply_name);
         if status_count > 1 {
@@ -5293,6 +5307,77 @@ impl TypeChecker {
         optional_receiver: bool,
     ) -> Option<ValueType> {
         match method {
+            "setCookie" => {
+                let object_ty = transparent_value_type(object_ty)?;
+                http_reply_payload(object_ty)?;
+                if args.len() != 2 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`reply.setCookie` expects 2 argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return Some(ValueType::Known(object_ty.clone()));
+                }
+                for (index, arg) in args.iter().enumerate() {
+                    let actual = self.check_expr_as(arg, &Type::Str);
+                    if !self.is_assignable(&Type::Str, &actual) {
+                        let label = if index == 0 { "name" } else { "value" };
+                        self.error(
+                            "E0308",
+                            format!(
+                                "`reply.setCookie` {label} expects `string`, found `{}`",
+                                actual.display()
+                            ),
+                            expression_subject(arg),
+                        );
+                    }
+                }
+                Some(optional_value_type(
+                    ValueType::Known(object_ty.clone()),
+                    optional_receiver,
+                ))
+            }
+            "clearCookie" => {
+                let object_ty = transparent_value_type(object_ty)?;
+                http_reply_payload(object_ty)?;
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`reply.clearCookie` expects 1 argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return Some(ValueType::Known(object_ty.clone()));
+                }
+                if let Some(arg) = args.first() {
+                    let actual = self.check_expr_as(arg, &Type::Str);
+                    if !self.is_assignable(&Type::Str, &actual) {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "`reply.clearCookie` name expects `string`, found `{}`",
+                                actual.display()
+                            ),
+                            expression_subject(arg),
+                        );
+                    }
+                }
+                Some(optional_value_type(
+                    ValueType::Known(object_ty.clone()),
+                    optional_receiver,
+                ))
+            }
             "status" => {
                 let reply = http_reply_payload(transparent_value_type(object_ty)?)?;
                 if args.len() != 1 {
@@ -6448,6 +6533,35 @@ fn merge_http_reply_flow_paths(paths: Vec<HttpReplyFlowPath>) -> Vec<HttpReplyFl
         }
         merged
     })
+}
+
+fn http_reply_flow_contains_complex_control(body: &[Stmt]) -> bool {
+    body.iter().any(http_reply_stmt_contains_complex_control)
+}
+
+fn http_reply_stmt_contains_complex_control(statement: &Stmt) -> bool {
+    match statement {
+        Stmt::TryCatch { .. }
+        | Stmt::While { .. }
+        | Stmt::DoWhile { .. }
+        | Stmt::For { .. }
+        | Stmt::ForOf { .. }
+        | Stmt::ForIn { .. }
+        | Stmt::Switch { .. }
+        | Stmt::Match { .. } => true,
+        Stmt::Expr(Expr::If {
+            then_block,
+            else_block,
+            ..
+        }) => {
+            http_reply_flow_contains_complex_control(then_block)
+                || else_block
+                    .as_deref()
+                    .is_some_and(http_reply_flow_contains_complex_control)
+        }
+        Stmt::Expr(Expr::ArrowFn { body, .. }) => http_reply_flow_contains_complex_control(body),
+        _ => false,
+    }
 }
 
 fn http_reply_status_payload(ty: &Type) -> Option<(u16, Type)> {

@@ -97,17 +97,85 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
         let object_ty = self.expr_type_hint(object)?;
-        if !matches!(
+        let is_reply = matches!(
             transparent_codegen_type(&object_ty),
-            Type::Apply { name, .. } if name == "HttpReply" || name == "__HttpReplyStatus"
-        ) {
+            Type::Apply { name, .. } if name == "HttpReply"
+        );
+        let is_reply_status = matches!(
+            transparent_codegen_type(&object_ty),
+            Type::Apply { name, .. } if name == "__HttpReplyStatus"
+        );
+        if !is_reply && !is_reply_status {
             return None;
         }
         Some(match method {
+            "setCookie" if is_reply => self.emit_http_reply_set_cookie(object, args),
+            "clearCookie" if is_reply => self.emit_http_reply_clear_cookie(object, args),
             "status" => self.emit_http_reply_status(object, args),
             "send" => self.emit_http_reply_send(object, args),
             _ => Err(format!("error: unsupported HttpReply method `{method}`")),
         })
+    }
+
+    fn emit_http_reply_set_cookie(
+        &mut self,
+        object: &Expr,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let [name, value] = args else {
+            return Err(format!(
+                "error: `reply.setCookie` expects 2 argument(s), found {}",
+                args.len()
+            ));
+        };
+        let reply = self.emit_expr(object)?.into_pointer_value();
+        let name = self.emit_expr_as(name, &Type::Str)?.into_pointer_value();
+        let value = self.emit_expr_as(value, &Type::Str)?.into_pointer_value();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let function = self.declare_libc_fn(
+            "rsts_http_reply_set_cookie",
+            &[pointer.into(), pointer.into(), pointer.into()],
+            Some(i32_type.into()),
+        );
+        self.builder
+            .build_call(
+                function,
+                &[reply.into(), name.into(), value.into()],
+                "http.reply.set_cookie",
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(reply.into())
+    }
+
+    fn emit_http_reply_clear_cookie(
+        &mut self,
+        object: &Expr,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let [name] = args else {
+            return Err(format!(
+                "error: `reply.clearCookie` expects 1 argument(s), found {}",
+                args.len()
+            ));
+        };
+        let reply = self.emit_expr(object)?.into_pointer_value();
+        let name = self.emit_expr_as(name, &Type::Str)?.into_pointer_value();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let function = self.declare_libc_fn(
+            "rsts_http_reply_clear_cookie",
+            &[pointer.into(), pointer.into()],
+            Some(i32_type.into()),
+        );
+        self.builder
+            .build_call(
+                function,
+                &[reply.into(), name.into()],
+                "http.reply.clear_cookie",
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(reply.into())
     }
 
     fn emit_http_reply_status(
@@ -673,6 +741,17 @@ impl<'ctx> Codegen<'ctx> {
                     .into_struct_value();
                 self.builder
                     .build_insert_value(http_response, body, 1, "http.response.body")
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value();
+                self.builder
+                    .build_insert_value(
+                        http_response,
+                        self.context
+                            .ptr_type(inkwell::AddressSpace::default())
+                            .const_null(),
+                        2,
+                        "http.response.cookies",
+                    )
                     .map_err(|error| error.to_string())?
                     .into_struct_value()
                     .into()

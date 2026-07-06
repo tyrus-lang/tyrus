@@ -1131,9 +1131,11 @@ app.listen(3333);
 
 `HttpReply<T>` is the typed response helper used by controllers. HTTP route handlers use `(request, reply): void`; they send responses with one reply chain such as `return reply.status(HttpStatus.X).send(value)`. `reply.status(HttpStatus.X).send(value)` validates `value` against the route response schema before sending it. `HttpStatus.NoContent` uses `send()` with no body.
 
+Reply metadata can be prepared before the status/send pair with `reply.setCookie(name, value)` and `reply.clearCookie(name)`, for example `reply.setCookie("session", token).status(HttpStatus.Ok).send(data)`. Cookie options are not part of this phase yet.
+
 The checker verifies straightforward controller flow: every success path must send a response, `reply.status(...)` must be followed by `.send(...)`, and each handler can call `status()` and `send()` only once.
 
-Response headers, cookies, and cookie clearing are not configurable in this API phase; HTTP responses are sent as JSON with the default JSON content type.
+Custom response headers are not configurable in this API phase; HTTP responses are sent as JSON with the default JSON content type.
 
 `HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace`, and `all`. The public route API expects `router.method(path, options)`, where `options.handler` is required and `options.response` declares the status-code response schemas. The old `router.method(path, handler)` form is no longer the public API.
 

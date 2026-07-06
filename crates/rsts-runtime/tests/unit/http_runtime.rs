@@ -10,6 +10,19 @@ unsafe extern "C" fn health_handler(_: *const HttpRequest, response: *mut HttpRe
     (*response).body = HEALTH_BODY.as_ptr().cast();
 }
 
+unsafe extern "C" fn cookie_handler(_: *const HttpRequest, response: *mut HttpResponse) {
+    (*response).status = 200;
+    (*response).body = HEALTH_BODY.as_ptr().cast();
+    let name = CString::new("session").unwrap();
+    let value = CString::new("abc").unwrap();
+    assert_eq!(
+        rsts_http_reply_set_cookie(response, name.as_ptr(), value.as_ptr()),
+        0
+    );
+    let preview = CString::new("preview").unwrap();
+    assert_eq!(rsts_http_reply_clear_cookie(response, preview.as_ptr()), 0);
+}
+
 unsafe extern "C" fn not_found_handler(_: *const HttpRequest, response: *mut HttpResponse) {
     (*response).status = 404;
     (*response).body = NOT_FOUND_BODY.as_ptr().cast();
@@ -115,6 +128,42 @@ async fn exposes_route_request_parts_as_json() {
     assert!(body.contains(r#""query":{"active":true,"page":2}"#));
     assert!(body.contains(r#""authorization":"Bearer token""#));
     assert!(body.contains(r#""cookies":{"session":"abc","theme":"dark"}"#));
+
+    unsafe { rsts_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
+    let router = rsts_http_router_new();
+    let route = CString::new("/cookies").unwrap();
+    unsafe {
+        assert_eq!(
+            rsts_http_router_get(router, route.as_ptr(), Some(cookie_handler)),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/cookies")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let cookies = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|value| value.to_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert!(cookies.iter().any(|cookie| cookie == "session=abc"));
+    assert!(cookies
+        .iter()
+        .any(|cookie| cookie == "preview=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"));
 
     unsafe { rsts_http_router_free(router) };
 }

@@ -1782,19 +1782,20 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 - [x] Garantir que todos os caminhos de sucesso em branches enviem uma resposta.
 - [x] Detectar duplo `send()` mesmo em branches mutuamente exclusivos, pois a API pública aceita apenas uma finalização de resposta por handler.
 - [x] Detectar duplo `status()` no mesmo handler.
-- [ ] Começar casos complexos como lint quando a análise de fluxo do checker ainda não for suficiente.
+- [x] Começar casos complexos como lint quando a análise de fluxo do checker ainda não for suficiente.
 - [x] Garantir diagnóstico com range/label útil para os casos implementados nesta fase.
-- [ ] Adicionar `help:` objetivo para diagnósticos HTTP quando `CheckDiagnostic` suportar help estruturado como `AnalysisDiagnostic`.
+- [x] Adicionar `help:` objetivo para diagnósticos HTTP quando `CheckDiagnostic` suportar help estruturado como `AnalysisDiagnostic`.
 
 ### Fase 5.3 — Metadados de resposta no `HttpReply`
 
-- [ ] Implementar `reply.setCookie(name, value, options)` como método de preparação da resposta antes de `status().send()`.
-- [ ] Implementar `reply.clearCookie(name, options)` como método de preparação da resposta antes de `status().send()`.
+- [x] Implementar `reply.setCookie(name, value)` como método de preparação da resposta antes de `status().send()`.
+- [x] Implementar `reply.clearCookie(name)` como método de preparação da resposta antes de `status().send()`.
+- [ ] Implementar `CookieOptions` para `reply.setCookie(name, value, options)` e `reply.clearCookie(name, options)`.
 - [x] Definir se headers customizados serão suportados por `reply.header(name, value)` e/ou `reply.headers(object)`: nesta fase não há API pública de headers customizados.
 - [x] Se headers customizados forem suportados, validar nomes e valores para evitar caracteres inválidos e inconsistência com headers gerados automaticamente: não aplicável nesta fase porque headers customizados não são públicos.
 - [x] Manter `content-type: application/json; charset=utf-8` automático para respostas JSON, permitindo override apenas se a fase de serialização não JSON for implementada.
-- [ ] Garantir que métodos de metadados possam ser encadeados várias vezes, mas que `status()` e `send()` continuem permitidos apenas uma vez por handler.
-- [ ] Atualizar README com exemplos públicos de `setCookie`, `clearCookie` e headers quando essas APIs forem implementadas.
+- [x] Garantir que métodos de metadados possam ser encadeados várias vezes, mas que `status()` e `send()` continuem permitidos apenas uma vez por handler.
+- [x] Atualizar README com exemplos públicos de `setCookie`, `clearCookie` e headers quando essas APIs forem implementadas.
 
 ### Fase 6 — `HttpError` e error handler global
 

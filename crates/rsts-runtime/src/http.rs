@@ -143,9 +143,11 @@ async fn invoke(
     let mut response = HttpResponse {
         status: 500,
         body: ptr::null(),
+        cookies: ptr::null(),
     };
     unsafe { handler(&request, &mut response) };
     let body = text(response.body);
+    let cookies = text(response.cookies).unwrap_or_default();
     let status = if body.is_ok() {
         u16::try_from(response.status)
             .ok()
@@ -156,11 +158,17 @@ async fn invoke(
     };
     let body =
         body.unwrap_or_else(|_| r#"{ "error": "handler returned an invalid body" }"#.to_string());
-    Response::builder()
+    let mut response = Response::builder()
         .status(status)
         .header("content-type", "application/json; charset=utf-8")
         .body(Body::from(body))
-        .unwrap()
+        .unwrap();
+    for cookie in cookies.lines().filter(|cookie| !cookie.trim().is_empty()) {
+        if let Ok(value) = HeaderValue::from_str(cookie) {
+            response.headers_mut().append("set-cookie", value);
+        }
+    }
+    response
 }
 
 #[no_mangle]
@@ -325,4 +333,66 @@ pub unsafe extern "C" fn rsts_http_set_validation_error(
         .map(CString::into_raw)
         .unwrap_or(ptr::null_mut())
         .cast_const();
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_http_reply_set_cookie(
+    response: *mut HttpResponse,
+    name: *const c_char,
+    value: *const c_char,
+) -> i32 {
+    let (Some(response), Ok(name), Ok(value)) = (response.as_mut(), text(name), text(value)) else {
+        return -1;
+    };
+    if !valid_cookie_name(&name) || invalid_cookie_value(&value) {
+        return -1;
+    }
+    append_cookie(response, format!("{name}={value}"));
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_http_reply_clear_cookie(
+    response: *mut HttpResponse,
+    name: *const c_char,
+) -> i32 {
+    let (Some(response), Ok(name)) = (response.as_mut(), text(name)) else {
+        return -1;
+    };
+    if !valid_cookie_name(&name) {
+        return -1;
+    }
+    append_cookie(
+        response,
+        format!("{name}=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"),
+    );
+    0
+}
+
+unsafe fn append_cookie(response: &mut HttpResponse, cookie: String) {
+    let mut current = text(response.cookies).unwrap_or_default();
+    if !current.is_empty() {
+        current.push('\n');
+    }
+    current.push_str(&cookie);
+    response.cookies = CString::new(current)
+        .map(CString::into_raw)
+        .unwrap_or(ptr::null_mut())
+        .cast_const();
+}
+
+fn valid_cookie_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|byte| {
+            matches!(
+                byte,
+                b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'0'..=b'9' | b'A'..=b'Z' | b'^' | b'_' | b'`' | b'a'..=b'z' | b'|' | b'~'
+            )
+        })
+}
+
+fn invalid_cookie_value(value: &str) -> bool {
+    value.bytes().any(|byte| {
+        byte < 0x21 || byte == b'"' || byte == b',' || byte == b';' || byte == b'\\' || byte == 0x7f
+    })
 }
