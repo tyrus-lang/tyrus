@@ -1070,6 +1070,34 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap(),
                 )
             }
+            "statusCode" => {
+                // Valid HTTP status codes: 100..=599.
+                let min = value.get_type().const_int(100, signed);
+                let max = value.get_type().const_int(599, signed);
+                let below = self
+                    .builder
+                    .build_int_compare(
+                        self.int_less_than_predicate(signed),
+                        value,
+                        min,
+                        "validator.status_code.min",
+                    )
+                    .unwrap();
+                let above = self
+                    .builder
+                    .build_int_compare(
+                        self.int_greater_than_predicate(signed),
+                        value,
+                        max,
+                        "validator.status_code.max",
+                    )
+                    .unwrap();
+                Some(
+                    self.builder
+                        .build_or(below, above, "validator.status_code")
+                        .unwrap(),
+                )
+            }
             _ => None,
         };
         Ok(invalid)
@@ -1283,6 +1311,31 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap(),
                     )
                 }
+            }
+            "statusCode" => {
+                let below = self
+                    .builder
+                    .build_float_compare(
+                        inkwell::FloatPredicate::OLT,
+                        value,
+                        value.get_type().const_float(100.0),
+                        "validator.status_code.min",
+                    )
+                    .unwrap();
+                let above = self
+                    .builder
+                    .build_float_compare(
+                        inkwell::FloatPredicate::OGT,
+                        value,
+                        value.get_type().const_float(599.0),
+                        "validator.status_code.max",
+                    )
+                    .unwrap();
+                Some(
+                    self.builder
+                        .build_or(below, above, "validator.status_code")
+                        .unwrap(),
+                )
             }
             _ => None,
         };

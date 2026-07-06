@@ -333,6 +333,12 @@ const VALIDATORS: &[ValidatorSpec] = &[
         optional_args: &[],
     },
     ValidatorSpec {
+        name: "statusCode",
+        target: ValidatorTarget::Numeric,
+        required_args: &[],
+        optional_args: STRING,
+    },
+    ValidatorSpec {
         name: "unique",
         target: ValidatorTarget::Array,
         required_args: &[],
@@ -434,6 +440,7 @@ pub fn validate_literal_value(decorator: &ValidatorDecorator, value: &Expr) -> O
             integer_value(value).map(|actual| actual > 0 && (actual & (actual - 1)) == 0)
         }
         "port" => integer_value(value).map(|actual| (1024..=49_151).contains(&actual)),
+        "statusCode" => integer_value(value).map(|actual| (100..=599).contains(&actual)),
         "minLength" => string_len(value)
             .zip(integer_arg_value(&decorator.args, 0))
             .map(|(actual, min)| actual >= min),
@@ -707,6 +714,7 @@ fn validator_description(name: &str) -> &'static str {
         "required" => "Requires a value to be present at an external boundary.",
         "safeInteger" => "Requires a numeric value to fit in the safe integer range.",
         "startsWith" => "Requires a string to start with the given prefix.",
+        "statusCode" => "Requires a numeric value to be a valid HTTP status code between 100 and 599.",
         "unique" => "Requires an array to contain unique items.",
         "url" => "Validates a URL string.",
         "uuid" => "Validates a UUID string.",
@@ -760,6 +768,7 @@ fn validator_default_message_text(name: &str) -> &'static str {
         "required" => "value is required",
         "safeInteger" => "value must be a safe integer",
         "startsWith" => "value must start with the expected prefix",
+        "statusCode" => "value must be a valid HTTP status code between 100 and 599",
         "unique" => "array items must be unique",
         "url" => "value must be a valid URL",
         "uuid" => "value must be a valid UUID",
@@ -1356,6 +1365,30 @@ mod tests {
         assert_eq!(
             validator_message(&decorator).as_deref(),
             Some("name must have at least 3 characters")
+        );
+    }
+
+    #[test]
+    fn status_code_accepts_valid_http_codes_and_rejects_others() {
+        let decorator = ValidatorDecorator {
+            name: "statusCode".to_string(),
+            args: Vec::new(),
+            argument_ranges: Vec::new(),
+        };
+        // Inside 100..=599 → no diagnostic message.
+        assert_eq!(validate_literal_value(&decorator, &Expr::IntLit(200)), None);
+        assert_eq!(validate_literal_value(&decorator, &Expr::IntLit(404)), None);
+        assert_eq!(validate_literal_value(&decorator, &Expr::IntLit(599)), None);
+        assert_eq!(validate_literal_value(&decorator, &Expr::IntLit(100)), None);
+        // Outside the range → the default message.
+        let expected = "value must be a valid HTTP status code between 100 and 599".to_string();
+        assert_eq!(
+            validate_literal_value(&decorator, &Expr::IntLit(99)),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            validate_literal_value(&decorator, &Expr::IntLit(600)),
+            Some(expected)
         );
     }
 

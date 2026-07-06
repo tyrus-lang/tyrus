@@ -1584,6 +1584,7 @@ interface NumericRules {
 | `@integer(string?)` | numeric | `value must be an integer` |
 | `@safeInteger(string?)` | numeric | `value must be a safe integer` |
 | `@port(string?)` | numeric | `value must be a registered port between 1024 and 49151` |
+| `@statusCode(string?)` | numeric | `value must be a valid HTTP status code between 100 and 599` |
 
 #### String validators
 
