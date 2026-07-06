@@ -1515,3 +1515,25 @@ fn call_site_range_spans_through_closing_paren() {
     let end = source.find("b)").unwrap() + "b)".len();
     assert_eq!(call.range, start..end);
 }
+
+#[test]
+fn http_handler_mismatch_diagnostic_anchors_on_handler_name() {
+    let source = concat!(
+        "interface OkResponse { ok: boolean; }\n",
+        "enum HttpStatus { Ok = 200 }\n",
+        "const badHandler = (request: HttpRequest, reply: HttpReply<OkResponse>): void => {\n",
+        "    reply.status(HttpStatus.Ok).send({ ok: true });\n",
+        "};\n",
+        "const app: HttpRouter = __rsts_http_createRouter();\n",
+        "app.get(\"/x\", { response: { 200: OkResponse }, handler: badHandler });\n",
+    );
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308" && diagnostic.message.contains("HttpReply"))
+        .expect("expected handler mismatch diagnostic");
+    // Anchored on the handler reference at the route, not the start of the file.
+    let start = source.rfind("badHandler").unwrap();
+    assert_eq!(diagnostic.range, start..start + "badHandler".len());
+}

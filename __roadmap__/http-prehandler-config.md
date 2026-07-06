@@ -45,10 +45,17 @@ Decisão (via pergunta ao usuário): **modelo de retorno** — `preHandler: (req
 
 ## Fase 5 — `config.rateLimit` efetivo
 
+- [ ] **Default no `rsts.json` + override por rota**: haverá uma chave de `rateLimit` no `rsts.json` com o valor padrão da API inteira (ou `"off"`); cada endpoint pode sobrescrever via `config.rateLimit`. `rateLimit` **não é** `preHandler` — vive no objeto `config` da rota. (Implementação depois.)
+- [ ] **Ordem (segurança, achado do code review)**: o `rateLimit` deve rodar **antes** da leitura do corpo (`to_bytes`), **não** como um `preHandler` (que hoje roda depois do body por precisar inspecioná-lo). Caso contrário, um cliente sob rate-limit ainda força a bufferização do corpo (até o `bodyLimit`, ou ilimitado se `"off"`) antes de levar `429` — amplificação de DoS. Portanto `rateLimit` é uma checagem dedicada no início do `invoke`, separada da cadeia de `preHandler`.
 - [ ] Runtime: limitador de taxa por janela (`max` por `timeWindow`), com estado concorrente por chave (IP/rota) seguro sob requests paralelos. Estouro → `429` com corpo padrão de erro.
 - [ ] Parsing de `timeWindow` (`"1 minute"`, `"10 seconds"`, …) validado em tempo de compilação quando literal.
 - [ ] Testes de runtime do limitador (dentro e acima do limite, reset de janela) e de concorrência.
 - [ ] `README` + exemplo `hello-rsts`.
+
+## Correções do code review
+
+- [x] **Range do diagnóstico de handler HTTP** (`E0308` "must accept the inferred route request..." e `http-reply-required`): antes ancorava em `1:1` (início do arquivo), porque o subject era o nome do método (`get`, não resolvível) e a mensagem contém a palavra `return`, disparando o fallback genérico que procura um `Token::Return` inexistente. Corrigido em `type_checker.rs`: o subject passou a ser o **nome do handler** (identificador → referência `handler: name`; arrow inline → chave `handler`). Teste de range em `tests/unit/analysis.rs`.
+- [ ] **`pre_handlers_len` como `i64` no FFI de rota** (achado do review): o codegen passa o comprimento como `i64`, enquanto o padrão do codebase usa `usize` (ex.: `RstsStringArray.length`). Em 64-bit é ABI-safe (i64 ≡ usize, contagem não-negativa), mas por consistência trocar por um inteiro do tamanho de ponteiro (ou documentar a premissa 64-bit). Sem impacto funcional no alvo atual.
 
 ## Descartado / fora de escopo agora
 

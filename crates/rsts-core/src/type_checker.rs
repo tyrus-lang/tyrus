@@ -5241,11 +5241,19 @@ impl TypeChecker {
             }
             _ => self.check_expr_as(handler, &reply_expected),
         };
+        // Anchor handler diagnostics on the handler itself: a named handler
+        // resolves to its `handler: name` reference; an inline handler falls back
+        // to the `handler` key. Using the method name (`get`) fails to resolve and
+        // the message text (`return \`void\``) would misfire the generic fallback.
+        let handler_subject: &str = match handler {
+            Expr::Ident(name) => name,
+            _ => "handler",
+        };
         if self.is_direct_http_route_handler(handler, &actual, &direct_expected) {
             self.error(
                 "http-reply-required",
                 "HTTP route `handler` must use `(request, reply)` and send responses with `reply.status(HttpStatus.X).send(value)`".to_string(),
-                Some(method),
+                Some(handler_subject),
             );
             return;
         }
@@ -5258,7 +5266,7 @@ impl TypeChecker {
         self.error(
             "E0308",
             "HTTP route `handler` must accept the inferred route request plus `HttpReply` and return `void`".to_string(),
-            Some(method),
+            Some(handler_subject),
         );
     }
 
