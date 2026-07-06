@@ -1713,7 +1713,7 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 - [x] Rejeitar schema inexistente ou incompatível com diagnóstico preciso.
 - [x] Definir e testar como rotas declarativas convivem com `all`, `head`, `options`, `connect` e `trace`.
 - [x] Atualizar completion do LSP para a nova forma declarativa.
-- [ ] Implementar hover completo de `HttpRouteOptions` quando o tipo público existir como builtin/documentação do LSP.
+- [ ] Implementar hover completo de `HttpRouteOptions` quando o tipo público existir como builtin/documentação do LSP. Item pendente pelo motivo de o tipo público ainda não existir como builtin/documentação compartilhada para o LSP.
 - [x] Integrar `HttpReply` tipado como segundo argumento do handler depois da Fase 4.
 
 ### Fase 2.1 — Consolidação do contrato declarativo de rotas
@@ -1745,9 +1745,9 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 - [x] Integrar Validator Decorations em `cookies`.
 - [x] Retornar 400 automático com corpo JSON padronizado para falhas de parse, conversão e validação de entrada.
 - [x] Incluir campo `issues` no erro automático `400`, inicialmente vazio até os validators retornarem detalhes estruturados por campo.
-- [ ] Preencher `issues` com `field`, `validator` e `message` quando os predicates de Validator Decorations expuserem essa informação sem abortar.
+- [ ] Preencher `issues` com `field`, `validator` e `message` quando os predicates de Validator Decorations expuserem essa informação sem abortar. Item pendente pelo motivo de os predicates de Validator Decorations ainda não exporem falhas estruturadas por campo sem abortar.
 - [x] Garantir que validação de entrada não aborte o processo e responda HTTP corretamente.
-- [ ] Adicionar testes runtime de ponta a ponta para sucesso e falha de `params`, `query`, `headers`, `cookies` e `body`.
+- [ ] Adicionar testes runtime de ponta a ponta para sucesso e falha de `params`, `query`, `headers`, `cookies` e `body`. Item pendente pelo motivo de a cobertura atual validar partes específicas, mas ainda faltar um cenário runtime integrado para todos os canais de entrada HTTP.
 
 ### Fase 4 — `HttpStatus`, `HttpReply<T>` e resposta tipada
 
@@ -1777,7 +1777,7 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 
 ### Fase 5.2 — Análise completa de fluxo de controllers
 
-- [ ] Inferir `Promise<void>` para controllers async que usam `reply`; pendente até o compilador preservar `async`/`await` na AST e no checker.
+- [ ] Inferir `Promise<void>` para controllers async que usam `reply`. Item pendente pelo motivo de o compilador ainda não preservar `async`/`await` na AST e no checker.
 - [x] Tratar branches simples com `if`, `else`, `return` e `throw`.
 - [x] Garantir que todos os caminhos de sucesso em branches enviem uma resposta.
 - [x] Detectar duplo `send()` mesmo em branches mutuamente exclusivos, pois a API pública aceita apenas uma finalização de resposta por handler.
@@ -1790,7 +1790,7 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 
 - [x] Implementar `reply.setCookie(name, value)` como método de preparação da resposta antes de `status().send()`.
 - [x] Implementar `reply.clearCookie(name)` como método de preparação da resposta antes de `status().send()`.
-- [ ] Implementar `CookieOptions` para `reply.setCookie(name, value, options)` e `reply.clearCookie(name, options)`.
+- [ ] Implementar `CookieOptions` para `reply.setCookie(name, value, options)` e `reply.clearCookie(name, options)`. Item pendente pelo motivo de a superfície pública desses atributos ainda precisar ser definida e serializada no runtime.
 - [x] Definir se headers customizados serão suportados por `reply.header(name, value)` e/ou `reply.headers(object)`: nesta fase não há API pública de headers customizados.
 - [x] Se headers customizados forem suportados, validar nomes e valores para evitar caracteres inválidos e inconsistência com headers gerados automaticamente: não aplicável nesta fase porque headers customizados não são públicos.
 - [x] Manter `content-type: application/json; charset=utf-8` automático para respostas JSON, permitindo override apenas se a fase de serialização não JSON for implementada.
