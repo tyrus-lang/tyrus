@@ -917,3 +917,38 @@ fn parses_generic_interfaces_aliases_and_extends() {
     assert!(matches!(ty, Type::Tuple(elements)
         if elements.as_slice() == [Type::Generic("A".into()), Type::Generic("B".into())]));
 }
+
+#[test]
+fn deeply_nested_input_errors_instead_of_overflowing() {
+    // Thousands of nested parentheses must fail with a clean error, never crash
+    // the parser via stack overflow (a DoS vector).
+    let source = format!(
+        "const x: i32 = {}1{};\n",
+        "(".repeat(5000),
+        ")".repeat(5000)
+    );
+    let tokens = crate::lexer::lex(&source).unwrap();
+    let error = Parser::new(tokens)
+        .parse_program()
+        .expect_err("deep nesting should be rejected");
+    assert!(error.message.contains("nested too deeply"), "got: {error}");
+}
+
+#[test]
+fn deeply_nested_types_error_instead_of_overflowing() {
+    // Nested array types must also be bounded.
+    let source = format!("const x: i32{} = 1;\n", "[]".repeat(5000));
+    let tokens = crate::lexer::lex(&source).unwrap();
+    let error = Parser::new(tokens)
+        .parse_program()
+        .expect_err("deep type nesting should be rejected");
+    assert!(error.message.contains("nested too deeply"), "got: {error}");
+}
+
+#[test]
+fn moderately_nested_input_still_parses() {
+    // Nesting well within the limit is accepted.
+    let source = format!("const x: i32 = {}1{};\n", "(".repeat(20), ")".repeat(20));
+    let tokens = crate::lexer::lex(&source).unwrap();
+    assert!(Parser::new(tokens).parse_program().is_ok());
+}

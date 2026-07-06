@@ -67,7 +67,17 @@ pub struct Parser {
     /// the structured diagnostic is kept here and preferred by `parse_program`
     /// over the generic message when the parse fails.
     pending_error: Option<ParseError>,
+    /// Current nesting depth of the recursive-descent parser. Bounded by
+    /// `MAX_RECURSION_DEPTH` so adversarial deeply-nested input fails with a
+    /// clean error instead of overflowing the stack (a DoS vector).
+    depth: usize,
 }
+
+/// Maximum nesting depth for expressions, blocks and types. Each level costs a
+/// full precedence-ladder of large stack frames, so a 2 MB thread stack (the LSP
+/// runs on tokio workers) overflows around ~40 levels; this fires a clean error
+/// well before that. Real code nests far shallower than this.
+const MAX_RECURSION_DEPTH: usize = 32;
 
 /// The kind of declaration whose name is being parsed. Used to word the generic
 /// "expected <kind> name" error; reserved-keyword diagnostics do not depend on
@@ -178,7 +188,20 @@ impl Parser {
             pos: 0,
             type_parameter_scopes: Vec::new(),
             pending_error: None,
+            depth: 0,
         }
+    }
+
+    /// Increments the recursion depth, returning an error when it exceeds
+    /// `MAX_RECURSION_DEPTH`. Callers pair this with a matching `self.depth -= 1`
+    /// on the success path; error paths abort the whole parse, so the counter is
+    /// not restored there.
+    fn enter_recursion(&mut self, what: &str) -> Result<(), String> {
+        self.depth += 1;
+        if self.depth > MAX_RECURSION_DEPTH {
+            return Err(format!("{what} is nested too deeply"));
+        }
+        Ok(())
     }
 
     /// Reads the name of a declaration, rejecting reserved keywords.
@@ -336,7 +359,10 @@ impl Parser {
     // ── Type parsing ─────────────────────────────────────────────────────────
 
     fn parse_type(&mut self) -> Result<Type, String> {
-        self.parse_type_flagged(true)
+        self.enter_recursion("type")?;
+        let result = self.parse_type_flagged(true);
+        self.depth -= 1;
+        result
     }
 
     /// `allow_optional` is false only while parsing a conditional type's
@@ -436,7 +462,15 @@ impl Parser {
             self.parse_base_type()?
         };
 
+        // `T[][]...` builds a nested type iteratively; cap the depth so an
+        // adversarial `i32[]` repeated thousands of times cannot build a type
+        // that overflows the stack when it is later dropped.
+        let mut array_depth = 0;
         while matches!(self.peek(), Some(Token::LBracket)) {
+            array_depth += 1;
+            if array_depth > MAX_RECURSION_DEPTH {
+                return Err("type is nested too deeply".to_string());
+            }
             self.advance();
             self.expect(&Token::RBracket)?;
             base = Type::Array(Box::new(base));
@@ -1078,6 +1112,7 @@ impl Parser {
     // ── Statements ───────────────────────────────────────────────────────────
 
     fn parse_block(&mut self) -> Result<Vec<Stmt>, String> {
+        self.enter_recursion("block")?;
         self.expect(&Token::LBrace)?;
         let mut stmts = vec![];
 
@@ -1087,6 +1122,7 @@ impl Parser {
         }
 
         self.expect(&Token::RBrace)?;
+        self.depth -= 1;
         Ok(stmts)
     }
 
@@ -1408,7 +1444,10 @@ impl Parser {
     // ── Expressions ──────────────────────────────────────────────────────────
 
     fn parse_expr(&mut self) -> Result<Expr, String> {
-        self.parse_ternary()
+        self.enter_recursion("expression")?;
+        let result = self.parse_ternary();
+        self.depth -= 1;
+        result
     }
 
     fn parse_pipe(&mut self) -> Result<Expr, String> {

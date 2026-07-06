@@ -21,7 +21,9 @@ Derivado de dicas genéricas de segurança para linguagens, filtrado e adaptado 
 ## 2. Frontend e parser (lado Rust)
 
 - [ ] Auditar e remover `unwrap()`/`expect()` em caminhos alcançáveis por entrada do usuário no parser/analyzer: um panic inesperado derruba o compilador/LSP (vetor de DoS em CI ou compilação remota).
-- [ ] Adicionar **limite de profundidade de recursão** ao parser descendente recursivo (nesting profundo pode estourar a stack); hoje não há limite geral, só contadores locais de chaves.
+- [x] **Limite de profundidade de recursão** no parser: `MAX_RECURSION_DEPTH` (contador `depth` + `enter_recursion`) em `parse_expr`/`parse_block`/`parse_type`, mais um cap no loop de tipos array `T[]` (que constrói tipo aninhado iterativamente e estouraria no `Drop`). Nesting adversário retorna erro limpo em vez de estourar a stack. Testes em `tests/unit/parser.rs`. O valor (32) é baixo de propósito: cada nível custa uma ladder inteira de frames grandes e uma stack de 2 MB (worker do LSP) estoura por volta de ~40 níveis.
+- [ ] **Ainda aberto (mesma classe de DoS):** cadeias *iterativas* muito longas constroem AST profundo à esquerda (`1+1+...`, `a.b().c()...`) que estoura no `Drop`, e o limite de profundidade acima não pega (não são recursão de parse). Mitigação geral: **limite de tamanho de entrada / nº de tokens** (ver seção 5) e/ou `Drop` iterativo da AST.
+- [ ] **Bug pré-existente descoberto (correção, não segurança):** `const x = (expr)` sem anotação de tipo falha, porque o handler de `const nome = (` assume arrow function e não faz backtrack para expressão entre parênteses. `const x: T = (expr)` funciona. Corrigir o atalho para backtrackear quando não for `=>`.
 - [x] Parsing de HTTP e JSON usa crates testadas (`axum`, `serde_json`), não parser caseiro — evita HTTP request smuggling e a classe mais comum de CVEs de JSON.
 - [ ] Confirmar que `import` não sofre path traversal: o `module_loader` usa `canonicalize`, mas validar que um caminho não escapa a raiz do projeto (`../../etc/...`).
 
