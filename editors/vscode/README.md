@@ -8,46 +8,36 @@ The extension currently provides:
 
 - language registration for `.rsts` files;
 - syntax highlighting through the bundled TextMate grammar;
-- editor configuration for comments, brackets, auto-closing pairs, surrounding
-  pairs, and indentation;
+- editor configuration for comments, brackets, auto-closing pairs, surrounding pairs, and indentation;
 - Language Server startup through the `rsts lsp` command;
-- parser, semantic, ownership, import, and type diagnostics from the native
-  rsts analysis pipeline;
-- hover information for variables, parameters, functions, imports, and inferred
-  expression types;
+- parser, semantic, ownership, import, and type diagnostics from the native rsts analysis pipeline;
+- hover information for variables, parameters, functions, imports, and inferred expression types;
 - go to definition within the current file and across imported local modules;
 - find all references to a symbol across the whole project;
 - **Rename Symbol** (`F2`) across the project — updates the definition, every `import` (the imported name, keeping any `as` alias), and every use in one refactor. Typing over a name by hand only edits that spot; use `F2` (or right-click → "Rename Symbol") to propagate the rename to the imports;
 - signature help showing parameter names while filling in a call;
-- completion for local symbols, imported symbols, native exports, and function
-  call snippets;
-- member completion for arrays, strings, `RegExp`, and `HttpRouter`;
-- keyword, literal, primitive type, native type, interface, and type alias
-  completions;
-- syntax highlighting and completions for the full numeric type set:
-  `i32`, `i64`, `i128`, `isize`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`, and `f128`;
-- syntax highlighting and language server support for `as const` const
-  assertions and `readonly` type annotations;
-- syntax highlighting and LSP diagnostics for optional object properties,
-  excess object properties, and immutable object updates;
+- completion for local symbols, imported symbols, native exports, and function call snippets;
+- member completion for arrays, strings, `RegExp`, `HttpRouter`, `HttpStatus`, and `HttpError`;
+- hover, completion, signature help, and diagnostics for the declarative `rsts:http` API, including `HttpReply<T>`, `reply.status(HttpStatus.X).send(...)`, `reply.error(HttpError.X(...))`, and `HttpError.custom(status, errorCode, message)`;
+- keyword, literal, primitive type, native type, interface, and type alias completions;
+- syntax highlighting and completions for the full numeric type set: `i32`, `i64`, `i128`, `isize`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`, and `f128`;
+- syntax highlighting and language server support for `as const` const assertions and `readonly` type annotations;
+- syntax highlighting and LSP diagnostics for optional object properties, excess object properties, and immutable object updates;
 - parameter name inlay hints at call sites;
 - semantic highlighting for words reserved for future language features;
 - automatic imports for project exports and native exports;
 - Quick Fix code actions for identifiers that can be imported;
 - document formatting through the language server (`rsts-fmt`), gated by `rsts.format.enable`;
-- JSON Schema validation, hover, and completion for `rsts-fmt.json`.
+- JSON Schema validation, hover, and completion for `rsts-fmt.json` and `rsts-lint.json`.
 
 ## Configuration
 
-- `rsts.server.path`: path to the `rsts` executable used to start `rsts lsp`.
-  Defaults to `rsts`.
-- `rsts.format.enable`: enables the `.rsts` document formatter. Defaults to
-  `true`.
+- `rsts.server.path`: path to the `rsts` executable used to start `rsts lsp`. Defaults to `rsts`.
+- `rsts.format.enable`: enables the `.rsts` document formatter. Defaults to `true`.
 
 ## Development
 
-The `rsts` executable must be up to date and available in `PATH`. From the
-repository root:
+The `rsts` executable must be up to date and available in `PATH`. From the repository root:
 
 ```bash
 ./scripts/rsts
@@ -57,13 +47,11 @@ npm run check
 npm run build
 ```
 
-Open `editors/vscode` in VS Code and press `F5`. To use a different executable,
-configure `rsts.server.path`.
+Open `editors/vscode` in VS Code and press `F5`. To use a different executable, configure `rsts.server.path`.
 
 ## Packaging
 
-From the repository root, run the complete packaging and installation process
-with:
+From the repository root, run the complete packaging and installation process with:
 
 ```bash
 ./scripts/code

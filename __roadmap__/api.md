@@ -1854,30 +1854,30 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 
 ### Fase 10 — Documentação, exemplos e DX
 
-- [ ] Atualizar README com a nova API HTTP declarativa.
-- [ ] Remover ou substituir a documentação do modelo antigo `HttpRequest`/`HttpResponse`.
-- [ ] Criar exemplo executável em `../hello-rsts` para API HTTP com schemas.
-- [ ] Garantir que o exemplo seja autoverificável onde isso for aplicável.
-- [ ] Atualizar snippets, completion e hover da extensão VS Code.
-- [ ] Atualizar documentação dos diagnósticos novos.
-- [ ] Validar que mensagens de erro, warnings e helps estão em inglês.
+- [x] Atualizar README com a nova API HTTP declarativa.
+- [x] Remover ou substituir a documentação do modelo antigo `HttpRequest`/`HttpResponse`.
+- [x] Criar exemplo executável em `../hello-rsts` para API HTTP com schemas.
+- [x] Garantir que o exemplo seja autoverificável onde isso for aplicável.
+- [x] Atualizar snippets, completion e hover da extensão VS Code.
+- [x] Atualizar documentação dos diagnósticos novos.
+- [x] Validar que mensagens de erro, warnings e helps estão em inglês.
 
 ### Fase 11 — OpenAPI e Swagger UI
 
-- [ ] Gerar schemas OpenAPI a partir de interfaces usadas em rotas.
-- [ ] Gerar parâmetros OpenAPI a partir de `params` e `query`.
-- [ ] Gerar request body OpenAPI a partir de `body`.
-- [ ] Inferir status de sucesso a partir de `reply.status(HttpStatus.X).send(...)`.
-- [ ] Gerar respostas de erro padrão 400, 401, 403, 404, 409, 422 e 500 quando aplicável.
-- [ ] Gerar Swagger UI somente depois do contrato OpenAPI estar estável.
-- [ ] Garantir que OpenAPI não bloqueie a evolução inicial da API HTTP.
+- [ ] Gerar schemas OpenAPI a partir de interfaces usadas em rotas. Item adiado pelo motivo de OpenAPI/Swagger ter roadmap próprio e ser retomado depois que esse roadmap estiver pronto.
+- [ ] Gerar parâmetros OpenAPI a partir de `params` e `query`. Item adiado pelo motivo de OpenAPI/Swagger ter roadmap próprio e ser retomado depois que esse roadmap estiver pronto.
+- [ ] Gerar request body OpenAPI a partir de `body`. Item adiado pelo motivo de OpenAPI/Swagger ter roadmap próprio e ser retomado depois que esse roadmap estiver pronto.
+- [ ] Inferir status de sucesso a partir de `reply.status(HttpStatus.X).send(...)`. Item adiado pelo motivo de OpenAPI/Swagger ter roadmap próprio e ser retomado depois que esse roadmap estiver pronto.
+- [ ] Gerar respostas de erro padrão 400, 401, 403, 404, 409, 422 e 500 quando aplicável. Item adiado pelo motivo de OpenAPI/Swagger ter roadmap próprio e ser retomado depois que esse roadmap estiver pronto.
+- [ ] Gerar Swagger UI somente depois do contrato OpenAPI estar estável. Item adiado pelo motivo de OpenAPI/Swagger ter roadmap próprio e ser retomado depois que esse roadmap estiver pronto.
+- [ ] Garantir que OpenAPI não bloqueie a evolução inicial da API HTTP. Item adiado pelo motivo de OpenAPI/Swagger ter roadmap próprio e ser retomado depois que esse roadmap estiver pronto.
 
 ### Fase 12 — Recursos avançados para backlog posterior
 
 - [ ] Avaliar `fetch` nativo depois que async, erros e runtime HTTP estiverem estáveis.
 - [ ] Avaliar rate limit global e por rota depois da API declarativa de rotas estar estável.
 - [ ] Avaliar cache por rota depois de existir contrato claro de resposta e headers.
-- [ ] Avaliar Redis/Moka somente depois de existir política de cache, invalidação e serialização.
+- [ ] Avaliar Redis somente depois de existir política de cache, invalidação e serialização. Item adiado pelo motivo de Redis ter roadmap próprio e ser retomado quando esse roadmap entrar em implementação.
 - [ ] Evitar configurar Axum/Tokio diretamente no `rsts.json`; configurações futuras devem ser semânticas da rsts, não do backend interno.
 
 ### Checks globais antes de marcar qualquer fase como concluída

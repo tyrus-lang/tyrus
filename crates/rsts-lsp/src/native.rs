@@ -103,7 +103,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             Some(format!("const status: {local} = {local}.Ok;"))
         }
         ("rsts:http", "HttpReply") => Some(format!("reply: {local}<UserResponse>")),
-        ("rsts:http", "HttpError") => Some(format!("{local}.NotFound(\"User not found\")")),
+        ("rsts:http", "HttpError") => Some(format!(
+            "return reply.error({local}.NotFound(\"User not found\"));"
+        )),
         ("rsts:utils", "figlet") => Some(format!("const banner: string = {local}(\"HELLO\", \"slant\");")),
         ("rsts:cli", "input") => Some(format!(
             "const name: string = {local}({{ message: \"Project name?\", pattern: /^[a-z][a-z0-9-]*$/, patternMessage: \"lowercase, start with a letter\" }});"

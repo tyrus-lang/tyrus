@@ -1208,6 +1208,14 @@ curl -i http://127.0.0.1:3333/health
 
 The generated executable links the native `rsts-runtime` static library. The runtime validates the port and route paths, limits request bodies to 1 MiB, uses `application/json; charset=utf-8` responses, and calculates transport headers natively. `./scripts/rsts` builds and installs the compiler and this runtime together.
 
+#### HTTP diagnostics and API lint rules
+
+The compiler and `rsts-lint` share the same resolved analysis before diagnostics reach the terminal or the Language Server. HTTP handlers use stable diagnostic codes: `http-reply-required` when a route handler does not accept the required `reply` parameter, `http-missing-response` when a success path can return without sending a response, `http-missing-send` when `reply.status(...)` is not completed with `.send(...)`, `http-response-already-sent` when a handler sends more than one response, `http-status-already-set` when the status is assigned more than once, `http-no-raw-status-code` when `reply.status(200)` is used instead of `reply.status(HttpStatus.Ok)`, and `http-invalid-error-code` when `HttpError.custom` receives an invalid literal `errorCode`.
+
+API architecture lint rules are configured through `rsts-lint.json`. Implemented API rules include `route-no-business-logic`, `controller-no-try-catch`, `service-no-reply`, `repository-no-http-error`, `no-layer-skip`, `no-upward-imports`, `api-no-verb-in-path`, `api-prefer-resource-nouns`, `api-prefer-plural-resources`, and `http-no-raw-status-code`. Database-specific repository rules are intentionally deferred until the native database API is defined.
+
+OpenAPI, Swagger UI, Redis, and cache integrations are not part of this HTTP phase. They remain separate roadmap items so the public HTTP contract can stabilize first.
+
 ### Interfaces, types, and objects
 
 rsts uses TypeScript-style `interface` declarations as native nominal structs. Object literals and field access keep familiar TypeScript syntax, while the compiler gives each interface a stable LLVM struct layout:
