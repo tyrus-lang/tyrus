@@ -183,8 +183,14 @@ pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Prog
     let entry = entry
         .canonicalize()
         .map_err(|error| format!("error: could not resolve `{}`: {error}", entry.display()))?;
+    // Confine imports to the project: the nearest ancestor with `rsts.json`,
+    // else the entry's own directory. An import that resolves outside this root
+    // (`../../etc/...`) is rejected, so a compiled file cannot read arbitrary
+    // paths on the machine.
+    let root = project_root(&entry);
     let mut loader = ModuleLoader {
         env_schema,
+        root,
         ..ModuleLoader::default()
     };
     loader.resolve_module(&entry, true)?;
@@ -196,9 +202,28 @@ pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Prog
     })
 }
 
+/// The project root that imports must stay within: the nearest ancestor of
+/// `entry` containing `rsts.json`, else the entry's directory.
+fn project_root(entry: &Path) -> PathBuf {
+    let mut dir = entry.parent();
+    while let Some(current) = dir {
+        if current.join("rsts.json").is_file() {
+            return current.to_path_buf();
+        }
+        dir = current.parent();
+    }
+    entry
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf()
+}
+
 #[derive(Default)]
 struct ModuleLoader<'a> {
     cache: HashMap<PathBuf, HashMap<String, ExportInfo>>,
+    /// Directory that every imported module must stay within (path traversal
+    /// guard). Empty only in the `Default` used by tests that never import.
+    root: PathBuf,
     visiting: Vec<PathBuf>,
     items: Vec<Item>,
     next_module_id: usize,
@@ -223,6 +248,14 @@ impl ModuleLoader<'_> {
         path: &Path,
         is_entry: bool,
     ) -> Result<HashMap<String, ExportInfo>, String> {
+        // An import may not resolve outside the project root (path traversal).
+        if !is_entry && !self.root.as_os_str().is_empty() && !path.starts_with(&self.root) {
+            return Err(format!(
+                "error: import `{}` resolves outside the project root `{}`",
+                path.display(),
+                self.root.display()
+            ));
+        }
         if let Some(exports) = self.cache.get(path) {
             return Ok(exports.clone());
         }

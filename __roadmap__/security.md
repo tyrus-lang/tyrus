@@ -25,7 +25,7 @@ Derivado de dicas genéricas de segurança para linguagens, filtrado e adaptado 
 - [ ] **Ainda aberto (mesma classe de DoS):** cadeias *iterativas* muito longas constroem AST profundo à esquerda (`1+1+...`, `a.b().c()...`) que estoura no `Drop`, e o limite de profundidade acima não pega (não são recursão de parse). Mitigação geral: **limite de tamanho de entrada / nº de tokens** (ver seção 5) e/ou `Drop` iterativo da AST.
 - [ ] **Bug pré-existente descoberto (correção, não segurança):** `const x = (expr)` sem anotação de tipo falha, porque o handler de `const nome = (` assume arrow function e não faz backtrack para expressão entre parênteses. `const x: T = (expr)` funciona. Corrigir o atalho para backtrackear quando não for `=>`.
 - [x] Parsing de HTTP e JSON usa crates testadas (`axum`, `serde_json`), não parser caseiro — evita HTTP request smuggling e a classe mais comum de CVEs de JSON.
-- [ ] Confirmar que `import` não sofre path traversal: o `module_loader` usa `canonicalize`, mas validar que um caminho não escapa a raiz do projeto (`../../etc/...`).
+- [x] `import` confinado à raiz do projeto: `module_loader::project_root` acha o diretório com `rsts.json` (ou a pasta da entry), e `resolve_module` rejeita qualquer módulo cujo caminho canonicalizado escape essa raiz (`../../etc/...`). Teste em `tests/unit/module_loader.rs`.
 
 ## 3. Sistema de tipos e semântica
 
@@ -40,9 +40,9 @@ Derivado de dicas genéricas de segurança para linguagens, filtrado e adaptado 
 
 ## 5. Entrada de usuário no runtime (CLI / API / web)
 
-- [ ] Impor limites de tamanho no parsing de argumentos de CLI e em corpos de request (um argumento/corpo gigante não pode causar DoS por memória/CPU).
-- [ ] Sanitizar `\r\n` em valores de header ao construir respostas HTTP (CRLF injection).
-- [ ] Normalizar rotas do servidor HTTP contra path traversal (`/../../etc/passwd`) ao servir arquivos.
+- [x] Limites de tamanho de entrada: o parser rejeita acima de `MAX_TOKENS` (2M tokens) com erro limpo (`parse_program`), e o servidor HTTP já limita o corpo de request a 1 MB (`MAX_REQUEST_BODY` → 413). Nota honesta: é um controle **geral** de DoS; não substitui o `Drop` iterativo da AST para a classe de cadeia longa da seção 2.
+- [x] CRLF injection em headers de resposta: **sem superfície hoje** — o `HttpResponse` do runtime só tem `status` + `body` (não há header/cookie de resposta definido pelo usuário; o `content-type` é fixo). A única entrada de usuário que vira header é a config CORS, já validada por `.parse::<HeaderValue>()`/`HeaderName` (rejeita `\r\n`). **Requisito futuro:** quando a API expuser `setHeader`/cookies, validar/rejeitar `\r\n` no valor.
+- [ ] Normalizar rotas do servidor HTTP contra path traversal (`/../../etc/passwd`): **N/A hoje** — o servidor é um router de API JSON e não serve arquivos do disco por rota. Reavaliar se/quando servir estáticos.
 - [ ] Garantir validação UTF-8 na fronteira (entrada de rede/arquivo) e considerar normalização Unicode (NFC) em comparações sensíveis (ex.: autenticação por nome de usuário).
 
 ## 6. Concorrência e paralelismo

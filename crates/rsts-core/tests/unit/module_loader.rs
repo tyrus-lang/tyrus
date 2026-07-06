@@ -165,3 +165,27 @@ fn rejects_invalid_arguments_across_modules_with_source_location() {
     assert!(error.contains("main.rsts:2:1"));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn import_escaping_the_project_root_is_rejected() {
+    let base = std::env::temp_dir().join(format!("rsts-traversal-{}", std::process::id()));
+    let proj = base.join("proj");
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&proj).unwrap();
+    // `proj` is the project root.
+    fs::write(proj.join("rsts.json"), "{}").unwrap();
+    // A module sitting OUTSIDE the project.
+    fs::write(base.join("secret.rsts"), "export const secret: i32 = 1;").unwrap();
+    // The entry tries to reach it with `../`.
+    fs::write(
+        proj.join("main.rsts"),
+        "import { secret } from \"../secret\";\nconst x: i32 = secret;\n",
+    )
+    .unwrap();
+
+    let error = load_program(&proj.join("main.rsts"), None)
+        .expect_err("an import escaping the project root must be rejected");
+    assert!(error.contains("outside the project root"), "got: {error}");
+
+    let _ = fs::remove_dir_all(&base);
+}

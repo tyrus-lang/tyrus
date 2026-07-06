@@ -952,3 +952,13 @@ fn moderately_nested_input_still_parses() {
     let tokens = crate::lexer::lex(&source).unwrap();
     assert!(Parser::new(tokens).parse_program().is_ok());
 }
+
+#[test]
+fn oversized_input_is_rejected() {
+    // A token stream past the limit fails cleanly instead of exhausting memory.
+    let tokens = vec![crate::lexer::Token::Semicolon; crate::parser::MAX_TOKENS + 1];
+    let error = Parser::new(tokens)
+        .parse_program()
+        .expect_err("oversized input should be rejected");
+    assert!(error.message.contains("too large"), "got: {error}");
+}
