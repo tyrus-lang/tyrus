@@ -23,6 +23,15 @@ unsafe extern "C" fn cookie_handler(_: *const HttpRequest, response: *mut HttpRe
     assert_eq!(rsts_http_reply_clear_cookie(response, preview.as_ptr()), 0);
 }
 
+unsafe extern "C" fn expected_error_handler(_: *const HttpRequest, response: *mut HttpResponse) {
+    let error = CString::new("not_found").unwrap();
+    let message = CString::new("User not found").unwrap();
+    assert_eq!(
+        rsts_http_reply_error(response, 404, error.as_ptr(), message.as_ptr()),
+        0
+    );
+}
+
 unsafe extern "C" fn not_found_handler(_: *const HttpRequest, response: *mut HttpResponse) {
     (*response).status = 404;
     (*response).body = NOT_FOUND_BODY.as_ptr().cast();
@@ -164,6 +173,37 @@ async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
     assert!(cookies
         .iter()
         .any(|cookie| cookie == "preview=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"));
+
+    unsafe { rsts_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn sends_reply_error_as_standard_json() {
+    let router = rsts_http_router_new();
+    let route = CString::new("/expected-error").unwrap();
+    unsafe {
+        assert_eq!(
+            rsts_http_router_get(router, route.as_ptr(), Some(expected_error_handler)),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/expected-error")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let body = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        std::str::from_utf8(body.as_ref()).unwrap(),
+        r#"{"error":"not_found","message":"User not found","statusCode":404}"#
+    );
 
     unsafe { rsts_http_router_free(router) };
 }

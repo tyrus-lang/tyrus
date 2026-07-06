@@ -360,6 +360,32 @@ impl TypeChecker {
             ],
         );
         self.interfaces.insert(
+            "HttpError".to_string(),
+            vec![
+                crate::ast::Field {
+                    name: "status".to_string(),
+                    ty: Type::I32,
+                    readonly: true,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                crate::ast::Field {
+                    name: "error".to_string(),
+                    ty: Type::Str,
+                    readonly: true,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                crate::ast::Field {
+                    name: "message".to_string(),
+                    ty: Type::Str,
+                    readonly: true,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+            ],
+        );
+        self.interfaces.insert(
             "CorsOptions".to_string(),
             vec![
                 crate::ast::Field {
@@ -3245,6 +3271,18 @@ impl TypeChecker {
         {
             return self.check_array_static_method(method, args);
         }
+        if !optional
+            && matches!(object, Expr::Ident(name) if name == "HttpError")
+            && !self.has_symbol("HttpError")
+        {
+            return self
+                .check_http_error_method(
+                    &ValueType::Known(Type::Named("HttpError".to_string())),
+                    method,
+                    args,
+                )
+                .unwrap_or(ValueType::Error);
+        }
         // `process.exit(code)` terminates the process with an explicit code.
         if matches!(object, Expr::Ident(name) if name == "process") && !self.has_symbol("process") {
             let ordinal = self.expressions.len() as u32;
@@ -3732,6 +3770,9 @@ impl TypeChecker {
             self.check_http_reply_method(&object_ty, method, args, optional_receiver)
         {
             return reply_result;
+        }
+        if let Some(error_result) = self.check_http_error_method(&object_ty, method, args) {
+            return error_result;
         }
         // A field whose type is a function may be called directly
         // (`obj.onClick(x)`), not only through an intermediate variable.
@@ -5190,8 +5231,8 @@ impl TypeChecker {
                 break;
             }
             match statement {
-                Stmt::Expr(expr) if http_reply_send_chain_count(expr, reply_name) > 0 => {
-                    let send_count = http_reply_send_chain_count(expr, reply_name);
+                Stmt::Expr(expr) if http_reply_finalization_chain_count(expr, reply_name) > 0 => {
+                    let send_count = http_reply_finalization_chain_count(expr, reply_name);
                     let mut reported = false;
                     for path in paths.iter_mut().filter(|path| path.open) {
                         if (path.sent || send_count > 1) && !reported {
@@ -5227,7 +5268,8 @@ impl TypeChecker {
                     }
                 }
                 Stmt::Return(Some(expr)) => {
-                    let returns_reply_send = http_reply_send_chain_count(expr, reply_name) > 0;
+                    let returns_reply_send =
+                        http_reply_finalization_chain_count(expr, reply_name) > 0;
                     let has_missing_response = paths
                         .iter()
                         .any(|path| path.open && !path.sent && !returns_reply_send);
@@ -5239,7 +5281,7 @@ impl TypeChecker {
                         );
                     }
                     if returns_reply_send {
-                        let send_count = http_reply_send_chain_count(expr, reply_name);
+                        let send_count = http_reply_finalization_chain_count(expr, reply_name);
                         let mut reported = false;
                         for path in paths.iter_mut().filter(|path| path.open) {
                             if (path.sent || send_count > 1) && !reported {
@@ -5462,17 +5504,165 @@ impl TypeChecker {
                 }
                 Some(ValueType::Known(Type::Void))
             }
+            "error" => {
+                let object_ty = transparent_value_type(object_ty)?;
+                http_reply_payload(object_ty)?;
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`reply.error` expects 1 argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return Some(ValueType::Known(Type::Void));
+                }
+                if let Some(arg) = args.first() {
+                    let actual = self.check_expr_as(arg, &Type::Named("HttpError".to_string()));
+                    if !self.is_assignable(&Type::Named("HttpError".to_string()), &actual) {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "`reply.error` expects `HttpError`, found `{}`",
+                                actual.display()
+                            ),
+                            expression_subject(arg),
+                        );
+                    }
+                }
+                Some(ValueType::Known(Type::Void))
+            }
             _ => None,
         }
     }
 
+    fn check_http_error_method(
+        &mut self,
+        object_ty: &ValueType,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<ValueType> {
+        if !matches!(
+            transparent_value_type(object_ty),
+            Some(Type::Named(name)) if name == "HttpError"
+        ) {
+            return None;
+        }
+        if method == "custom" {
+            if args.len() != 3 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`HttpError.custom` expects 3 argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return Some(ValueType::Known(Type::Named("HttpError".to_string())));
+            }
+            if let Some(status) = args.first() {
+                self.http_status_code_arg_for(
+                    status,
+                    "`HttpError.custom` status expects `HttpStatus.<Name>`",
+                );
+            }
+            if let Some(error_code) = args.get(1) {
+                let actual = self.check_expr_as(error_code, &Type::Str);
+                if !self.is_assignable(&Type::Str, &actual) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "`HttpError.custom` errorCode expects `string`, found `{}`",
+                            actual.display()
+                        ),
+                        expression_subject(error_code),
+                    );
+                }
+                if let Expr::StrLit(value) = error_code {
+                    if !valid_http_error_code(value) {
+                        let suggestion = suggest_http_error_code(value);
+                        let subject = format!("http-error-code:{value}:{suggestion}");
+                        self.error(
+                            "http-invalid-error-code",
+                            format!(
+                                "HTTP error code `{value}` must be snake_case ASCII; suggested `{suggestion}`"
+                            ),
+                            Some(&subject),
+                        );
+                    }
+                }
+            }
+            if let Some(message) = args.get(2) {
+                let actual = self.check_expr_as(message, &Type::Str);
+                if !self.is_assignable(&Type::Str, &actual) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "`HttpError.custom` message expects `string`, found `{}`",
+                            actual.display()
+                        ),
+                        expression_subject(message),
+                    );
+                }
+            }
+            return Some(ValueType::Known(Type::Named("HttpError".to_string())));
+        }
+        if let Some((_, _)) = http_error_constructor(method) {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`HttpError.{method}` expects 1 argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return Some(ValueType::Known(Type::Named("HttpError".to_string())));
+            }
+            if let Some(message) = args.first() {
+                let actual = self.check_expr_as(message, &Type::Str);
+                if !self.is_assignable(&Type::Str, &actual) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "`HttpError.{method}` message expects `string`, found `{}`",
+                            actual.display()
+                        ),
+                        expression_subject(message),
+                    );
+                }
+            }
+            return Some(ValueType::Known(Type::Named("HttpError".to_string())));
+        }
+        self.error(
+            "E0599",
+            format!("no method `{method}` on type `HttpError`"),
+            Some(method),
+        );
+        Some(ValueType::Error)
+    }
+
     fn http_status_code_arg(&mut self, arg: &Expr) -> Option<u16> {
+        self.http_status_code_arg_for(arg, "`reply.status` expects `HttpStatus.<Name>`")
+    }
+
+    fn http_status_code_arg_for(&mut self, arg: &Expr, expected_message: &str) -> Option<u16> {
         match arg {
             Expr::FieldAccess { object, field } => {
                 let Expr::Ident(enum_name) = object.as_ref() else {
                     self.error(
                         "http-no-raw-status-code",
-                        "`reply.status` expects `HttpStatus.<Name>`".to_string(),
+                        expected_message.to_string(),
                         expression_subject(arg),
                     );
                     return None;
@@ -5480,7 +5670,7 @@ impl TypeChecker {
                 let Some(enum_info) = self.enums.get(enum_name) else {
                     self.error(
                         "http-no-raw-status-code",
-                        "`reply.status` expects `HttpStatus.<Name>`".to_string(),
+                        expected_message.to_string(),
                         expression_subject(arg),
                     );
                     return None;
@@ -5500,8 +5690,7 @@ impl TypeChecker {
             Expr::IntLit(_) | Expr::UIntLit(_) => {
                 self.error(
                     "http-no-raw-status-code",
-                    "`reply.status` expects `HttpStatus.<Name>`, not a raw numeric status code"
-                        .to_string(),
+                    format!("{expected_message}, not a raw numeric status code"),
                     expression_subject(arg),
                 );
                 None
@@ -5509,7 +5698,7 @@ impl TypeChecker {
             _ => {
                 self.error(
                     "http-no-raw-status-code",
-                    "`reply.status` expects `HttpStatus.<Name>`".to_string(),
+                    expected_message.to_string(),
                     expression_subject(arg),
                 );
                 None
@@ -6318,6 +6507,65 @@ fn http_response_map_type(responses: &[(u16, Type)]) -> Type {
     )
 }
 
+fn http_error_constructor(method: &str) -> Option<(i32, &'static str)> {
+    match method {
+        "BadRequest" => Some((400, "bad_request")),
+        "Unauthorized" => Some((401, "unauthorized")),
+        "Forbidden" => Some((403, "forbidden")),
+        "NotFound" => Some((404, "not_found")),
+        "Conflict" => Some((409, "conflict")),
+        "UnprocessableEntity" => Some((422, "unprocessable_entity")),
+        "InternalServerError" => Some((500, "internal_server_error")),
+        _ => None,
+    }
+}
+
+fn valid_http_error_code(value: &str) -> bool {
+    let mut bytes = value.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    first.is_ascii_lowercase()
+        && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+fn suggest_http_error_code(value: &str) -> String {
+    let mut suggested = String::new();
+    let mut previous_was_separator = false;
+    for character in value.chars() {
+        if character.is_ascii_alphanumeric() {
+            if character.is_ascii_uppercase() {
+                if !suggested.is_empty() && !previous_was_separator {
+                    suggested.push('_');
+                }
+                suggested.push(character.to_ascii_lowercase());
+            } else {
+                suggested.push(character);
+            }
+            previous_was_separator = false;
+        } else if !suggested.is_empty() && !previous_was_separator {
+            suggested.push('_');
+            previous_was_separator = true;
+        }
+    }
+    while suggested.ends_with('_') {
+        suggested.pop();
+    }
+    if suggested
+        .bytes()
+        .next()
+        .is_some_and(|byte| byte.is_ascii_digit())
+    {
+        suggested.insert(0, '_');
+        suggested.insert(0, 'e');
+    }
+    if suggested.is_empty() {
+        "error_code".to_string()
+    } else {
+        suggested
+    }
+}
+
 fn http_reply_payload(ty: &Type) -> Option<&Type> {
     match ty {
         Type::Apply { name, args } if name == "HttpReply" && args.len() == 1 => args.first(),
@@ -6332,10 +6580,10 @@ fn http_named_param(param: &Param) -> Option<String> {
     }
 }
 
-fn http_reply_send_chain_count(expr: &Expr, reply_name: &str) -> usize {
+fn http_reply_finalization_chain_count(expr: &Expr, reply_name: &str) -> usize {
     match expr {
-        Expr::MethodCall { object, method, .. } if method == "send" => {
-            let inner_count = http_reply_send_chain_count(object, reply_name);
+        Expr::MethodCall { object, method, .. } if method == "send" || method == "error" => {
+            let inner_count = http_reply_finalization_chain_count(object, reply_name);
             if inner_count > 0 || http_reply_chain_rooted_expr(object, reply_name) {
                 inner_count + 1
             } else {
@@ -6413,6 +6661,23 @@ fn http_reply_send_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
         | Stmt::ObjectDestructure { .. }
         | Stmt::Assign { .. }
         | Stmt::IndexAssign { .. } => 0,
+    }
+}
+
+fn http_reply_send_chain_count(expr: &Expr, reply_name: &str) -> usize {
+    match expr {
+        Expr::MethodCall { object, method, .. } if method == "send" => {
+            let inner_count = http_reply_send_chain_count(object, reply_name);
+            if inner_count > 0 || http_reply_chain_rooted_expr(object, reply_name) {
+                inner_count + 1
+            } else {
+                inner_count
+            }
+        }
+        Expr::MethodCall { object, .. } | Expr::OptionalMethodCall { object, .. } => {
+            http_reply_send_chain_count(object, reply_name)
+        }
+        _ => 0,
     }
 }
 

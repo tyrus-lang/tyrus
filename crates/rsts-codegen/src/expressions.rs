@@ -987,6 +987,9 @@ impl<'ctx> Codegen<'ctx> {
                 if let Some(result) = self.emit_array_static_method(object, method, args) {
                     return result;
                 }
+                if let Some(result) = self.emit_http_error_method(object, method, args) {
+                    return result;
+                }
                 self.emit_method_call(object, method, args)
             }
             Expr::OptionalMethodCall {
@@ -3048,6 +3051,24 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     if (name == "HttpReply" || name == "__HttpReplyStatus") && method == "send" {
                         return Some(Type::Void);
+                    }
+                    if name == "HttpReply" && method == "error" {
+                        return Some(Type::Void);
+                    }
+                }
+                if matches!(&object_type, Type::Named(name) if name == "HttpError") {
+                    match method.as_str() {
+                        "custom"
+                        | "BadRequest"
+                        | "Unauthorized"
+                        | "Forbidden"
+                        | "NotFound"
+                        | "Conflict"
+                        | "UnprocessableEntity"
+                        | "InternalServerError" => {
+                            return Some(Type::Named("HttpError".to_string()));
+                        }
+                        _ => {}
                     }
                 }
                 if let Type::Map(key, value) = transparent_codegen_type(&object_type) {

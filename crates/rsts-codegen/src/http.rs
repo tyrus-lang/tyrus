@@ -75,6 +75,19 @@ impl HttpRouteContract {
     }
 }
 
+fn http_error_constructor(method: &str) -> Option<(i32, &'static str)> {
+    match method {
+        "BadRequest" => Some((400, "bad_request")),
+        "Unauthorized" => Some((401, "unauthorized")),
+        "Forbidden" => Some((403, "forbidden")),
+        "NotFound" => Some((404, "not_found")),
+        "Conflict" => Some((409, "conflict")),
+        "UnprocessableEntity" => Some((422, "unprocessable_entity")),
+        "InternalServerError" => Some((500, "internal_server_error")),
+        _ => None,
+    }
+}
+
 enum HttpRouteHandler<'a> {
     Named(&'a str),
     Inline {
@@ -111,10 +124,97 @@ impl<'ctx> Codegen<'ctx> {
         Some(match method {
             "setCookie" if is_reply => self.emit_http_reply_set_cookie(object, args),
             "clearCookie" if is_reply => self.emit_http_reply_clear_cookie(object, args),
+            "error" if is_reply => self.emit_http_reply_error(object, args),
             "status" => self.emit_http_reply_status(object, args),
             "send" => self.emit_http_reply_send(object, args),
             _ => Err(format!("error: unsupported HttpReply method `{method}`")),
         })
+    }
+
+    pub(super) fn emit_http_error_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        if !matches!(object, Expr::Ident(name) if name == "HttpError") {
+            return None;
+        }
+        Some(match method {
+            "custom" => self.emit_http_error_custom(args),
+            method => match http_error_constructor(method) {
+                Some((status, error_code)) => {
+                    self.emit_http_error_constructor(method, status, error_code, args)
+                }
+                None => Err(format!("error: unsupported HttpError method `{method}`")),
+            },
+        })
+    }
+
+    fn emit_http_error_constructor(
+        &mut self,
+        method: &str,
+        status: i32,
+        error_code: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let [message] = args else {
+            return Err(format!(
+                "error: `HttpError.{method}` expects 1 argument(s), found {}",
+                args.len()
+            ));
+        };
+        let status = self.context.i32_type().const_int(status as u64, false);
+        let error = self
+            .builder
+            .build_global_string_ptr(error_code, "http.error.code")
+            .unwrap()
+            .as_pointer_value();
+        let message = self.emit_expr_as(message, &Type::Str)?.into_pointer_value();
+        self.emit_http_error_value(status, error, message)
+    }
+
+    fn emit_http_error_custom(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
+        let [status, error_code, message] = args else {
+            return Err(format!(
+                "error: `HttpError.custom` expects 3 argument(s), found {}",
+                args.len()
+            ));
+        };
+        let status = self.emit_expr_as(status, &Type::I32)?.into_int_value();
+        let error_code = self
+            .emit_expr_as(error_code, &Type::Str)?
+            .into_pointer_value();
+        let message = self.emit_expr_as(message, &Type::Str)?.into_pointer_value();
+        self.emit_http_error_value(status, error_code, message)
+    }
+
+    fn emit_http_error_value(
+        &mut self,
+        status: inkwell::values::IntValue<'ctx>,
+        error: inkwell::values::PointerValue<'ctx>,
+        message: inkwell::values::PointerValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let http_error_type = self
+            .llvm_type(&Type::Named("HttpError".to_string()))
+            .into_struct_type();
+        let mut value = http_error_type.const_zero();
+        value = self
+            .builder
+            .build_insert_value(value, status, 0, "http.error.status")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        value = self
+            .builder
+            .build_insert_value(value, error, 1, "http.error.code")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        value = self
+            .builder
+            .build_insert_value(value, message, 2, "http.error.message")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        Ok(value.into())
     }
 
     fn emit_http_reply_set_cookie(
@@ -176,6 +276,63 @@ impl<'ctx> Codegen<'ctx> {
             )
             .map_err(|error| error.to_string())?;
         Ok(reply.into())
+    }
+
+    fn emit_http_reply_error(
+        &mut self,
+        object: &Expr,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let [error] = args else {
+            return Err(format!(
+                "error: `reply.error` expects 1 argument(s), found {}",
+                args.len()
+            ));
+        };
+        let reply = self.emit_expr(object)?.into_pointer_value();
+        let error = self
+            .emit_expr_as(error, &Type::Named("HttpError".to_string()))?
+            .into_struct_value();
+        let status = self
+            .builder
+            .build_extract_value(error, 0, "http.error.status")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let error_code = self
+            .builder
+            .build_extract_value(error, 1, "http.error.code")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let message = self
+            .builder
+            .build_extract_value(error, 2, "http.error.message")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let function = self.declare_libc_fn(
+            "rsts_http_reply_error",
+            &[
+                pointer.into(),
+                i32_type.into(),
+                pointer.into(),
+                pointer.into(),
+            ],
+            Some(i32_type.into()),
+        );
+        self.builder
+            .build_call(
+                function,
+                &[
+                    reply.into(),
+                    status.into(),
+                    error_code.into(),
+                    message.into(),
+                ],
+                "http.reply.error",
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(self.context.i32_type().const_zero().into())
     }
 
     fn emit_http_reply_status(

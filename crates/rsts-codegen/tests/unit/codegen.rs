@@ -1179,7 +1179,7 @@ fn emits_http_inline_declarative_route_handlers() {
 #[test]
 fn emits_http_reply_status_send_handlers() {
     let source = r#"
-        enum HttpStatus { Created = 201 }
+        enum HttpStatus { Created = 201, Conflict = 409 }
         interface CreateUserBody {
             name: string;
         }
@@ -1192,6 +1192,10 @@ fn emits_http_reply_status_send_handlers() {
             body: CreateUserBody,
             response: { 201: UserResponse },
             handler: (request, reply) => {
+                const conflict: boolean = false;
+                if (conflict) {
+                    return reply.error(HttpError.custom(HttpStatus.Conflict, "email_already_exists", "Email already exists"));
+                }
                 reply
                     .setCookie("session", "abc")
                     .clearCookie("preview")
@@ -1223,6 +1227,8 @@ fn emits_http_reply_status_send_handlers() {
     assert!(ir.contains("@__rsts_http_callback___rsts_http_inline_handler_"));
     assert!(ir.contains("@rsts_http_reply_set_cookie"));
     assert!(ir.contains("@rsts_http_reply_clear_cookie"));
+    assert!(ir.contains("@rsts_http_reply_error"));
+    assert!(ir.contains("email_already_exists"));
     assert!(ir.contains("http.reply.status.ptr"));
     assert!(ir.contains("http.reply.body.ptr"));
     assert!(ir.contains("@rsts_validate_CreateUserBody_ok"));

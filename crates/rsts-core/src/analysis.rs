@@ -651,6 +651,11 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 }
             }
         }
+        if diagnostic.code == "http-invalid-error-code" {
+            if let Some(precise) = locate_string_literal(diagnostic.subject.as_deref(), &tokens) {
+                range = precise;
+            }
+        }
         // A concrete `help:` for the most common errors, when a more specific
         // enrichment above has not already supplied one.
         if help.is_empty() {
@@ -1771,8 +1776,34 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
         "http-status-already-set" => Some(
             "set the HTTP status once and chain metadata methods before `status(...)`".to_string(),
         ),
+        "http-invalid-error-code" => {
+            let suggested = subject.and_then(http_error_code_suggestion);
+            Some(match suggested {
+                Some(code) => format!("use `{code}` as the HTTP error code"),
+                None => "use snake_case ASCII, for example `invalid_user_data`".to_string(),
+            })
+        }
         _ => None,
     }
+}
+
+fn http_error_code_suggestion(subject: &str) -> Option<&str> {
+    subject
+        .strip_prefix("http-error-code:")
+        .and_then(|tail| tail.split_once(':'))
+        .map(|(_, suggestion)| suggestion)
+}
+
+fn locate_string_literal(subject: Option<&str>, tokens: &[SpannedToken]) -> Option<Range<usize>> {
+    let subject = subject?;
+    let subject = subject
+        .strip_prefix("http-error-code:")
+        .and_then(|tail| tail.split_once(':').map(|(value, _)| value))
+        .unwrap_or(subject);
+    tokens.iter().find_map(|token| match &token.token {
+        Token::StringLit(value) if value == subject => Some(token.range.clone()),
+        _ => None,
+    })
 }
 
 fn moved_value_fix_example(

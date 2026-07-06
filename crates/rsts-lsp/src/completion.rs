@@ -292,6 +292,9 @@ pub(super) fn member_completion_items(
                             .collect(),
                     );
                 }
+                if let Some(members) = native_static_member_names(&import.source, &imported) {
+                    return Some(native_static_completion_items(receiver.as_str(), members));
+                }
             }
         }
     }
@@ -318,6 +321,14 @@ pub(super) fn member_completion_items(
                     .collect(),
             );
         }
+        if let Some(members) = symbol
+            .import_source
+            .as_deref()
+            .zip(symbol.imported_name.as_deref())
+            .and_then(|(module, imported)| native_static_member_names(module, imported))
+        {
+            return Some(native_static_completion_items(receiver.as_str(), members));
+        }
     }
     let declared_type = declared_receiver_type(source, offset, &receiver);
     if receiver == "Array"
@@ -338,6 +349,21 @@ pub(super) fn member_completion_items(
             .and_then(member_completion_items_for_type)
             .unwrap_or_default(),
     )
+}
+
+fn native_static_completion_items(
+    receiver: &str,
+    members: Vec<(&'static str, &'static str)>,
+) -> Vec<CompletionItem> {
+    members
+        .into_iter()
+        .map(|(member, detail)| CompletionItem {
+            detail: Some(format!("({receiver}) {detail}")),
+            label: member.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            ..CompletionItem::default()
+        })
+        .collect()
 }
 
 pub(super) fn array_static_completion_items() -> Vec<CompletionItem> {

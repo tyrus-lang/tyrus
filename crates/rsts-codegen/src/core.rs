@@ -89,6 +89,32 @@ impl<'ctx> Codegen<'ctx> {
                 ],
             ),
             (
+                "HttpError".to_string(),
+                vec![
+                    Field {
+                        name: "status".to_string(),
+                        ty: Type::I32,
+                        readonly: true,
+                        optional: false,
+                        decorators: Vec::new(),
+                    },
+                    Field {
+                        name: "error".to_string(),
+                        ty: Type::Str,
+                        readonly: true,
+                        optional: false,
+                        decorators: Vec::new(),
+                    },
+                    Field {
+                        name: "message".to_string(),
+                        ty: Type::Str,
+                        readonly: true,
+                        optional: false,
+                        decorators: Vec::new(),
+                    },
+                ],
+            ),
+            (
                 "CorsOptions".to_string(),
                 vec![
                     Field {

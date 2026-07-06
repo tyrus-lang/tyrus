@@ -74,6 +74,16 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
                 enum_info: None,
             },
         ),
+        (
+            "HttpError".to_string(),
+            ExportInfo {
+                target: "HttpError".to_string(),
+                ty: Type::Named("HttpError".to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+            },
+        ),
     ])
 }
 

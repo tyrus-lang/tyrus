@@ -1101,7 +1101,7 @@ The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keep
 The native `rsts:http` module provides a method-aware router. Routes use declarative option objects: schemas live in ordinary rsts interfaces, the route points at those schemas, and the native runtime handles routing and concurrent HTTP connections asynchronously.
 
 ```typescript
-import { createRouter, HttpReply, HttpStatus } from "rsts:http";
+import { createRouter, HttpError, HttpReply, HttpStatus } from "rsts:http";
 
 interface HealthResponse {
     status: string;
@@ -1132,6 +1132,8 @@ app.listen(3333);
 `HttpReply<T>` is the typed response helper used by controllers. HTTP route handlers use `(request, reply): void`; they send responses with one reply chain such as `return reply.status(HttpStatus.X).send(value)`. `reply.status(HttpStatus.X).send(value)` validates `value` against the route response schema before sending it. `HttpStatus.NoContent` uses `send()` with no body.
 
 Reply metadata can be prepared before the status/send pair with `reply.setCookie(name, value)` and `reply.clearCookie(name)`, for example `reply.setCookie("session", token).status(HttpStatus.Ok).send(data)`. Cookie options are not part of this phase yet.
+
+`HttpError` is the expected HTTP error value exported by `rsts:http`. Controllers end expected error paths with `reply.error(HttpError.NotFound("User not found"))` or `reply.error(HttpError.custom(HttpStatus.Conflict, "email_already_exists", "Email already exists"))`. The runtime sends expected errors as JSON with `statusCode`, `error`, and `message`, and `HttpError.custom` validates literal `errorCode` values as snake_case ASCII.
 
 The checker verifies straightforward controller flow: every success path must send a response, `reply.status(...)` must be followed by `.send(...)`, and each handler can call `status()` and `send()` only once.
 

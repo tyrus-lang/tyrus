@@ -229,6 +229,11 @@ impl<'ctx> Codegen<'ctx> {
             Stmt::Return(expr) => {
                 match expr {
                     Some(e) => {
+                        if matches!(self.return_types.last(), Some(Type::Void)) {
+                            self.emit_expr(e)?;
+                            self.builder.build_return(None).unwrap();
+                            return Ok(());
+                        }
                         let val = if let Some(expected) = self.return_types.last().cloned() {
                             self.emit_expr_as(e, &expected)?
                         } else {

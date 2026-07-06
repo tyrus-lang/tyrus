@@ -369,6 +369,31 @@ pub unsafe extern "C" fn rsts_http_reply_clear_cookie(
     0
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn rsts_http_reply_error(
+    response: *mut HttpResponse,
+    status: i32,
+    error: *const c_char,
+    message: *const c_char,
+) -> i32 {
+    let (Some(response), Ok(error), Ok(message)) = (response.as_mut(), text(error), text(message))
+    else {
+        return -1;
+    };
+    let body = serde_json::json!({
+        "statusCode": status,
+        "error": error,
+        "message": message,
+    })
+    .to_string();
+    response.status = status;
+    response.body = CString::new(body)
+        .map(CString::into_raw)
+        .unwrap_or(ptr::null_mut())
+        .cast_const();
+    0
+}
+
 unsafe fn append_cookie(response: &mut HttpResponse, cookie: String) {
     let mut current = text(response.cookies).unwrap_or_default();
     if !current.is_empty() {

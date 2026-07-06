@@ -288,6 +288,18 @@ fn rejects_semantically_invalid_programs() {
             "E0599",
         ),
         (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.error('wrong'); } });",
+            "E0308",
+        ),
+        (
+            "enum HttpStatus { Conflict = 409 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.error(HttpError.custom(HttpStatus.Conflict, 'Invalid-Code', 'Invalid')); } });",
+            "http-invalid-error-code",
+        ),
+        (
+            "enum HttpStatus { Conflict = 409 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.error(HttpError.custom(409, 'conflict', 'Invalid')); } });",
+            "http-no-raw-status-code",
+        ),
+        (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { const ok: boolean = true; } });",
             "http-missing-response",
         ),

@@ -1799,19 +1799,19 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 
 ### Fase 6 — `HttpError` e error handler global
 
-- [ ] Implementar `HttpError` como valor esperado de API importado de `rsts:http`, não como classe, exception ou panic.
-- [ ] Implementar construtores como `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `UnprocessableEntity` e `InternalServerError`.
-- [ ] Implementar `HttpError.custom(status: HttpStatus, errorCode: string, message: string)`.
-- [ ] Implementar `reply.error(HttpError.X(...))` como caminho oficial para encerrar controller com erro esperado.
-- [ ] Garantir que cada construtor oficial carregue status code e `errorCode` padrão embutidos.
-- [ ] Validar `errorCode` literal em compile-time com a regra `^[a-z][a-z0-9_]*$`.
-- [ ] Publicar diagnóstico `http-invalid-error-code` com range no literal e `help:` quando houver sugestão objetiva.
-- [ ] Adicionar hover, completion e validação no LSP/VS Code para `HttpError`, seus construtores e o parâmetro `errorCode`.
-- [ ] Padronizar JSON de erro com `statusCode`, `error` e `message`.
-- [ ] Garantir que erro inesperado vire 500 sem vazar detalhes internos.
-- [ ] Garantir que falhas de Validator Decorations continuem virando 400 em contexto HTTP.
-- [ ] Definir política de log interno para erro 500 sem poluir stdout.
-- [ ] Adicionar testes para `HttpError`, `HttpError.custom`, `reply.error`, `errorCode` inválido, erro inesperado e validação HTTP.
+- [x] Implementar `HttpError` como valor esperado de API importado de `rsts:http`, não como classe, exception ou panic.
+- [x] Implementar construtores como `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `UnprocessableEntity` e `InternalServerError`.
+- [x] Implementar `HttpError.custom(status: HttpStatus, errorCode: string, message: string)`.
+- [x] Implementar `reply.error(HttpError.X(...))` como caminho oficial para encerrar controller com erro esperado.
+- [x] Garantir que cada construtor oficial carregue status code e `errorCode` padrão embutidos.
+- [x] Validar `errorCode` literal em compile-time com a regra `^[a-z][a-z0-9_]*$`.
+- [x] Publicar diagnóstico `http-invalid-error-code` com range no literal e `help:` quando houver sugestão objetiva.
+- [x] Adicionar hover, completion e validação no LSP/VS Code para `HttpError`, seus construtores e o parâmetro `errorCode`.
+- [x] Padronizar JSON de erro com `statusCode`, `error` e `message`.
+- [ ] Garantir que erro inesperado vire 500 sem vazar detalhes internos. Item pendente pelo motivo de falhas que passam por abort/panic de runtime ainda não serem capturadas dentro do dispatcher HTTP.
+- [x] Garantir que falhas de Validator Decorations continuem virando 400 em contexto HTTP.
+- [ ] Definir política de log interno para erro 500 sem poluir stdout. Item pendente pelo motivo de ainda faltar contrato de log estruturado interno para 500 inesperado.
+- [ ] Adicionar testes para `HttpError`, `HttpError.custom`, `reply.error`, `errorCode` inválido, erro inesperado e validação HTTP. Item pendente pelo motivo de os testes novos cobrirem `HttpError`, `HttpError.custom`, `reply.error` e `errorCode` inválido, mas ainda faltarem cenários de erro inesperado capturado como 500 e validação HTTP integrada nesta fase.
 
 ### Fase 7 — `rsts new --api`
 

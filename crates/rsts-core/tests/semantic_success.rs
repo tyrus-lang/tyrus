@@ -377,6 +377,35 @@ fn accepts_http_reply_cookie_metadata_before_status_send() {
 }
 
 #[test]
+fn accepts_http_error_reply_paths() {
+    assert_well_typed(
+        r#"
+            enum HttpStatus { Ok = 200, NotFound = 404, Conflict = 409 }
+            interface UserResponse {
+                id: string;
+            }
+            const app: HttpRouter = __rsts_http_createRouter();
+            app.get("/users", {
+                response: { 200: UserResponse },
+                handler: (request, reply) => {
+                    const missing: boolean = true;
+                    if (missing) {
+                        return reply.error(HttpError.NotFound("User not found"));
+                    }
+                    reply.status(HttpStatus.Ok).send({ id: "user-1" });
+                }
+            });
+            app.post("/users", {
+                response: { 200: UserResponse },
+                handler: (request, reply) => {
+                    return reply.error(HttpError.custom(HttpStatus.Conflict, "email_already_exists", "Email already exists"));
+                }
+            });
+        "#,
+    );
+}
+
+#[test]
 fn accepts_http_reply_branch_flow_handlers() {
     assert_well_typed(
         r#"

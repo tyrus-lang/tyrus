@@ -985,6 +985,26 @@ fn completes_array_static_methods() {
 }
 
 #[test]
+fn completes_http_error_static_members() {
+    let source = "import { HttpError } from \"rsts:http\";\nHttpError.";
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+    let not_found = items.iter().find(|item| item.label == "NotFound").unwrap();
+    assert_eq!(not_found.kind, Some(CompletionItemKind::METHOD));
+    assert!(not_found
+        .detail
+        .as_deref()
+        .unwrap()
+        .contains("(message: string) => HttpError"));
+    let custom = items.iter().find(|item| item.label == "custom").unwrap();
+    assert!(custom
+        .detail
+        .as_deref()
+        .unwrap()
+        .contains("errorCode: string"));
+}
+
+#[test]
 fn completes_array_methods_for_inferred_array_literals() {
     let source = "const values = [1, 2, 3];\nvalues.";
     let analysis = analyze(source);
@@ -1230,6 +1250,15 @@ fn exposes_native_module_signatures() {
         native_import_detail("rsts:http", "HttpReply"),
         Some("type HttpReply<T>")
     );
+    assert_eq!(
+        native_import_type("rsts:http", "HttpError")
+            .unwrap()
+            .to_string(),
+        "HttpError"
+    );
+    assert!(native_import_detail("rsts:http", "HttpError")
+        .unwrap()
+        .contains("HttpError.custom"));
     assert!(native_import_type("rsts:http", "serve").is_none());
     assert!(native_import_detail("rsts:http", "serve").is_none());
     // rsts:cli prompts resolve to their options-object function signatures.
@@ -1263,6 +1292,9 @@ fn exposes_native_module_signatures() {
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "HttpReply" && export.kind == SymbolKind::TypeAlias));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "HttpError" && export.kind == SymbolKind::TypeAlias));
 }
 
 #[test]

@@ -20,6 +20,7 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         }),
         ("rsts:http", "HttpStatus") => Some(Type::Named("HttpStatus".to_string())),
         ("rsts:http", "HttpReply") => Some(Type::Named("HttpReply".to_string())),
+        ("rsts:http", "HttpError") => Some(Type::Named("HttpError".to_string())),
         // `styleText` is polymorphic (three syntaxes), so it carries the marker
         // type the analyzer recognizes rather than a plain function signature.
         ("rsts:utils", "styleText") => Some(Type::Named(
@@ -45,6 +46,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("rsts:http", "createRouter") => Some("() => HttpRouter"),
         ("rsts:http", "HttpStatus") => Some("enum HttpStatus"),
         ("rsts:http", "HttpReply") => Some("type HttpReply<T>"),
+        ("rsts:http", "HttpError") => {
+            Some("HttpError.BadRequest(message: string) | HttpError.custom(status: HttpStatus, errorCode: string, message: string)")
+        }
         ("rsts:utils", "styleText") => {
             Some("styleText(format, text) | styleText.<style>...(text) — ANSI text styling")
         }
@@ -69,6 +73,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("rsts:http", "createRouter") => &[][..],
         ("rsts:http", "HttpStatus") => &[][..],
         ("rsts:http", "HttpReply") => &[][..],
+        ("rsts:http", "HttpError") => &[][..],
         ("rsts:utils", "styleText") => &[][..],
         ("rsts:utils", "figlet") => &["text", "font"][..],
         (
@@ -98,6 +103,7 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             Some(format!("const status: {local} = {local}.Ok;"))
         }
         ("rsts:http", "HttpReply") => Some(format!("reply: {local}<UserResponse>")),
+        ("rsts:http", "HttpError") => Some(format!("{local}.NotFound(\"User not found\")")),
         ("rsts:utils", "figlet") => Some(format!("const banner: string = {local}(\"HELLO\", \"slant\");")),
         ("rsts:cli", "input") => Some(format!(
             "const name: string = {local}({{ message: \"Project name?\", pattern: /^[a-z][a-z0-9-]*$/, patternMessage: \"lowercase, start with a letter\" }});"
@@ -133,6 +139,28 @@ pub(super) fn native_enum_member_names(module: &str, name: &str) -> Option<Vec<S
                 .map(|(member, _)| member)
                 .collect(),
         ),
+        _ => None,
+    }
+}
+
+pub(super) fn native_static_member_names(
+    module: &str,
+    name: &str,
+) -> Option<Vec<(&'static str, &'static str)>> {
+    match (module, name) {
+        ("rsts:http", "HttpError") => Some(vec![
+            ("BadRequest", "(message: string) => HttpError"),
+            ("Unauthorized", "(message: string) => HttpError"),
+            ("Forbidden", "(message: string) => HttpError"),
+            ("NotFound", "(message: string) => HttpError"),
+            ("Conflict", "(message: string) => HttpError"),
+            ("UnprocessableEntity", "(message: string) => HttpError"),
+            ("InternalServerError", "(message: string) => HttpError"),
+            (
+                "custom",
+                "(status: HttpStatus, errorCode: string, message: string) => HttpError",
+            ),
+        ]),
         _ => None,
     }
 }
@@ -273,6 +301,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("rsts:http", "createRouter"),
         ("rsts:http", "HttpStatus"),
         ("rsts:http", "HttpReply"),
+        ("rsts:http", "HttpError"),
         ("rsts:utils", "styleText"),
         ("rsts:utils", "figlet"),
         ("rsts:cli", "input"),
@@ -287,7 +316,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
     .map(|(module, name)| {
         let kind = match (module, name) {
             ("rsts:http", "HttpStatus") => SymbolKind::Enum,
-            ("rsts:http", "HttpReply") => SymbolKind::TypeAlias,
+            ("rsts:http", "HttpReply") | ("rsts:http", "HttpError") => SymbolKind::TypeAlias,
             _ => SymbolKind::Function,
         };
         IndexedExport {

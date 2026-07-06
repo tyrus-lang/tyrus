@@ -21,6 +21,13 @@ pub struct HttpResponse {
 }
 
 #[repr(C)]
+pub struct HttpError {
+    pub status: i32,
+    pub error: *const c_char,
+    pub message: *const c_char,
+}
+
+#[repr(C)]
 pub struct RstsStringArray {
     pub data: *const *const c_char,
     pub length: usize,
