@@ -32,6 +32,13 @@ unsafe extern "C" fn expected_error_handler(_: *const HttpRequest, response: *mu
     );
 }
 
+unsafe extern "C" fn invalid_response_handler(_: *const HttpRequest, _: *mut HttpResponse) {}
+
+unsafe extern "C" fn validation_error_handler(_: *const HttpRequest, response: *mut HttpResponse) {
+    let message = CString::new("Invalid request body").unwrap();
+    rsts_http_set_validation_error(response, 400, message.as_ptr());
+}
+
 unsafe extern "C" fn not_found_handler(_: *const HttpRequest, response: *mut HttpResponse) {
     (*response).status = 404;
     (*response).body = NOT_FOUND_BODY.as_ptr().cast();
@@ -203,6 +210,68 @@ async fn sends_reply_error_as_standard_json() {
     assert_eq!(
         std::str::from_utf8(body.as_ref()).unwrap(),
         r#"{"error":"not_found","message":"User not found","statusCode":404}"#
+    );
+
+    unsafe { rsts_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn hides_unexpected_handler_errors_behind_internal_server_error() {
+    let router = rsts_http_router_new();
+    let route = CString::new("/unexpected").unwrap();
+    unsafe {
+        assert_eq!(
+            rsts_http_router_get(router, route.as_ptr(), Some(invalid_response_handler)),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/unexpected")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let body = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        std::str::from_utf8(body.as_ref()).unwrap(),
+        r#"{"error":"internal_server_error","message":"Internal server error","statusCode":500}"#
+    );
+
+    unsafe { rsts_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn sends_http_validation_errors_as_standard_json() {
+    let router = rsts_http_router_new();
+    let route = CString::new("/validation-error").unwrap();
+    unsafe {
+        assert_eq!(
+            rsts_http_router_get(router, route.as_ptr(), Some(validation_error_handler)),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/validation-error")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        std::str::from_utf8(body.as_ref()).unwrap(),
+        r#"{"error":"validation","issues":[],"message":"Invalid request body","statusCode":400}"#
     );
 
     unsafe { rsts_http_router_free(router) };

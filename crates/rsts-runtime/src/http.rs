@@ -99,6 +99,28 @@ fn axum_route_path(path: &str) -> String {
         .join("/")
 }
 
+fn http_error_json(status: i32, error: &str, message: &str) -> String {
+    serde_json::json!({
+        "statusCode": status,
+        "error": error,
+        "message": message,
+    })
+    .to_string()
+}
+
+fn internal_server_error_response(reason: &str) -> Response<Body> {
+    eprintln!("error: internal HTTP handler error: {reason}");
+    Response::builder()
+        .status(StatusCode::INTERNAL_SERVER_ERROR)
+        .header("content-type", "application/json; charset=utf-8")
+        .body(Body::from(http_error_json(
+            500,
+            "internal_server_error",
+            "Internal server error",
+        )))
+        .unwrap()
+}
+
 async fn invoke(
     handler: HttpHandler,
     route_path: Option<String>,
@@ -146,18 +168,18 @@ async fn invoke(
         cookies: ptr::null(),
     };
     unsafe { handler(&request, &mut response) };
-    let body = text(response.body);
-    let cookies = text(response.cookies).unwrap_or_default();
-    let status = if body.is_ok() {
-        u16::try_from(response.status)
-            .ok()
-            .and_then(|status| StatusCode::from_u16(status).ok())
-            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
-    } else {
-        StatusCode::INTERNAL_SERVER_ERROR
+    let body = match text(response.body) {
+        Ok(body) => body,
+        Err(_) => return internal_server_error_response("handler returned an invalid body"),
     };
-    let body =
-        body.unwrap_or_else(|_| r#"{ "error": "handler returned an invalid body" }"#.to_string());
+    let cookies = text(response.cookies).unwrap_or_default();
+    let status = match u16::try_from(response.status)
+        .ok()
+        .and_then(|status| StatusCode::from_u16(status).ok())
+    {
+        Some(status) => status,
+        None => return internal_server_error_response("handler returned an invalid status"),
+    };
     let mut response = Response::builder()
         .status(status)
         .header("content-type", "application/json; charset=utf-8")
@@ -327,7 +349,9 @@ pub unsafe extern "C" fn rsts_http_set_validation_error(
     let message = text(message).unwrap_or_else(|_| "validation failed".to_string());
     let escaped =
         serde_json::to_string(&message).unwrap_or_else(|_| "\"validation failed\"".to_string());
-    let body = format!("{{\"error\":\"validation\",\"message\":{escaped},\"issues\":[]}}");
+    let body = format!(
+        "{{\"error\":\"validation\",\"issues\":[],\"message\":{escaped},\"statusCode\":{status}}}"
+    );
     response.status = status;
     response.body = CString::new(body)
         .map(CString::into_raw)
@@ -380,12 +404,7 @@ pub unsafe extern "C" fn rsts_http_reply_error(
     else {
         return -1;
     };
-    let body = serde_json::json!({
-        "statusCode": status,
-        "error": error,
-        "message": message,
-    })
-    .to_string();
+    let body = http_error_json(status, &error, &message);
     response.status = status;
     response.body = CString::new(body)
         .map(CString::into_raw)

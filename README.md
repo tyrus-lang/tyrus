@@ -1133,7 +1133,7 @@ app.listen(3333);
 
 Reply metadata can be prepared before the status/send pair with `reply.setCookie(name, value)` and `reply.clearCookie(name)`, for example `reply.setCookie("session", token).status(HttpStatus.Ok).send(data)`. Cookie options are not part of this phase yet.
 
-`HttpError` is the expected HTTP error value exported by `rsts:http`. Controllers end expected error paths with `reply.error(HttpError.NotFound("User not found"))` or `reply.error(HttpError.custom(HttpStatus.Conflict, "email_already_exists", "Email already exists"))`. The runtime sends expected errors as JSON with `statusCode`, `error`, and `message`, and `HttpError.custom` validates literal `errorCode` values as snake_case ASCII.
+`HttpError` is the expected HTTP error value exported by `rsts:http`. Controllers end expected error paths with `reply.error(HttpError.NotFound("User not found"))` or `reply.error(HttpError.custom(HttpStatus.Conflict, "email_already_exists", "Email already exists"))`. The runtime sends expected errors as JSON with `statusCode`, `error`, and `message`, and `HttpError.custom` validates literal `errorCode` values as snake_case ASCII. Unexpected handler failures are logged to stderr and returned to the client as a generic `500` JSON error without internal details.
 
 The checker verifies straightforward controller flow: every success path must send a response, `reply.status(...)` must be followed by `.send(...)`, and each handler can call `status()` and `send()` only once.
 
@@ -1141,7 +1141,7 @@ Custom response headers are not configurable in this API phase; HTTP responses a
 
 `HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace`, and `all`. The public route API expects `router.method(path, options)`, where `options.handler` is required and `options.response` declares the status-code response schemas. The old `router.method(path, handler)` form is no longer the public API.
 
-Route options may declare `params`, `query`, `headers`, `cookies`, and `body` schemas. The runtime extracts those request parts before the controller runs, parses them as flat JSON-compatible objects, and returns a structured HTTP `400` response when parsing, conversion, or Validator Decorations fail. Path params use `:name` route segments and must match the `params` schema.
+Route options may declare `params`, `query`, `headers`, `cookies`, and `body` schemas. The runtime extracts those request parts before the controller runs, parses them as flat JSON-compatible objects, and returns a structured HTTP `400` response with `statusCode`, `error`, `message`, and `issues` when parsing, conversion, or Validator Decorations fail. Path params use `:name` route segments and must match the `params` schema.
 
 ```typescript
 interface UserParams {

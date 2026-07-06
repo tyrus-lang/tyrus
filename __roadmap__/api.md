@@ -1808,10 +1808,10 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 - [x] Publicar diagnóstico `http-invalid-error-code` com range no literal e `help:` quando houver sugestão objetiva.
 - [x] Adicionar hover, completion e validação no LSP/VS Code para `HttpError`, seus construtores e o parâmetro `errorCode`.
 - [x] Padronizar JSON de erro com `statusCode`, `error` e `message`.
-- [ ] Garantir que erro inesperado vire 500 sem vazar detalhes internos. Item pendente pelo motivo de falhas que passam por abort/panic de runtime ainda não serem capturadas dentro do dispatcher HTTP.
+- [x] Garantir que erro inesperado vire 500 sem vazar detalhes internos.
 - [x] Garantir que falhas de Validator Decorations continuem virando 400 em contexto HTTP.
-- [ ] Definir política de log interno para erro 500 sem poluir stdout. Item pendente pelo motivo de ainda faltar contrato de log estruturado interno para 500 inesperado.
-- [ ] Adicionar testes para `HttpError`, `HttpError.custom`, `reply.error`, `errorCode` inválido, erro inesperado e validação HTTP. Item pendente pelo motivo de os testes novos cobrirem `HttpError`, `HttpError.custom`, `reply.error` e `errorCode` inválido, mas ainda faltarem cenários de erro inesperado capturado como 500 e validação HTTP integrada nesta fase.
+- [x] Definir política de log interno para erro 500 sem poluir stdout.
+- [x] Adicionar testes para `HttpError`, `HttpError.custom`, `reply.error`, `errorCode` inválido, erro inesperado e validação HTTP.
 
 ### Fase 7 — `rsts new --api`
 
