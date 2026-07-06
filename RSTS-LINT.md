@@ -56,7 +56,14 @@ Example:
 
 ---
 
+- [`api-no-verb-in-path`](#api-no-verb-in-path)
+- [`api-prefer-plural-resources`](#api-prefer-plural-resources)
+- [`api-prefer-resource-nouns`](#api-prefer-resource-nouns)
+- [`controller-must-send-response`](#controller-must-send-response)
+- [`controller-no-db-access`](#controller-no-db-access)
+- [`controller-no-try-catch`](#controller-no-try-catch)
 - [`exhaustive-match`](#exhaustive-match)
+- [`http-no-raw-status-code`](#http-no-raw-status-code)
 - [`no-duplicate-case`](#no-duplicate-case)
 - [`no-duplicate-imports`](#no-duplicate-imports)
 - [`no-empty-block`](#no-empty-block)
@@ -66,12 +73,14 @@ Example:
 - [`no-heterogeneous-enum`](#no-heterogeneous-enum)
 - [`no-implicit-enum-primitive-cast`](#no-implicit-enum-primitive-cast)
 - [`no-implicit-heavy-move`](#no-implicit-heavy-move)
+- [`no-layer-skip`](#no-layer-skip)
 - [`no-null-literal`](#no-null-literal)
 - [`no-shadow`](#no-shadow)
 - [`no-string-concat-in-loop`](#no-string-concat-in-loop)
 - [`no-uninitialized-variable`](#no-uninitialized-variable)
 - [`no-unnecessary-allocation`](#no-unnecessary-allocation)
 - [`no-unnecessary-clone`](#no-unnecessary-clone)
+- [`no-upward-imports`](#no-upward-imports)
 - [`no-unreachable-code`](#no-unreachable-code)
 - [`no-unsafe-finally`](#no-unsafe-finally)
 - [`no-useless-null-check`](#no-useless-null-check)
@@ -81,7 +90,71 @@ Example:
 - [`prefer-borrow`](#prefer-borrow)
 - [`prefer-const`](#prefer-const)
 - [`prefer-nullish-coalescing`](#prefer-nullish-coalescing)
+- [`repository-no-http-error`](#repository-no-http-error)
+- [`repository-only-db-access`](#repository-only-db-access)
+- [`route-no-business-logic`](#route-no-business-logic)
+- [`service-no-reply`](#service-no-reply)
 - [`use-caught-error`](#use-caught-error)
+
+---
+
+## `api-no-verb-in-path`
+
+Warns when an HTTP route path uses action verbs instead of resource-oriented paths.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `warn`  | style         | no      |
+
+---
+
+## `api-prefer-plural-resources`
+
+Suggests plural resource names in HTTP route paths.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `info`  | style         | no      |
+
+---
+
+## `api-prefer-resource-nouns`
+
+Warns when HTTP route paths do not look like resource nouns.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `warn`  | style         | no      |
+
+---
+
+## `controller-must-send-response`
+
+Requires HTTP controllers to complete every success path with `reply.status(...).send(...)`.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `error` | correctness   | no      |
+
+---
+
+## `controller-no-db-access`
+
+Forbids direct database access from HTTP controllers.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `error` | safety        | no      |
+
+---
+
+## `controller-no-try-catch`
+
+Warns when HTTP controllers catch expected errors instead of letting services map them.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `warn`  | safety        | no      |
 
 ---
 
@@ -111,6 +184,16 @@ match (status) {
     when (Status.Error) => {}
 }
 ```
+
+---
+
+## `http-no-raw-status-code`
+
+Warns when HTTP responses use raw numeric status codes instead of `HttpStatus` members.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `warn`  | safety        | no      |
 
 ---
 
@@ -305,6 +388,16 @@ Warns when a large or non-Copy value is moved in a potentially surprising way.
 
 ---
 
+## `no-layer-skip`
+
+Warns when API code skips the route-controller-service-repository layering.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `warn`  | safety        | no      |
+
+---
+
 ## `no-null-literal`
 
 Forbids the `null` keyword. Nullable values use `T?`; absence is produced by optional fields, optional parameters, and external boundaries.
@@ -441,6 +534,16 @@ print(user.clone());
 ```
 
 **Better**: pass `&user` if `print` only needs to read it.
+
+---
+
+## `no-upward-imports`
+
+Forbids imports from lower API layers back into higher layers.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `error` | safety        | no      |
 
 ---
 
@@ -584,6 +687,46 @@ Suggests `??` instead of a ternary that falls back on null. This rule is kept fo
 ```rsts
 const value: string = name ?? "default";
 ```
+
+---
+
+## `repository-no-http-error`
+
+Warns when repositories throw HTTP-layer errors instead of database/domain errors.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `warn`  | safety        | no      |
+
+---
+
+## `repository-only-db-access`
+
+Restricts direct database access to repository modules.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `error` | safety        | no      |
+
+---
+
+## `route-no-business-logic`
+
+Warns when route modules contain business logic instead of declarations.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `warn`  | complexity    | no      |
+
+---
+
+## `service-no-reply`
+
+Forbids services from depending on `HttpReply` or sending HTTP responses directly.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `error` | safety        | no      |
 
 ---
 

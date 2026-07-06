@@ -1,37 +1,11 @@
 import { readFileSync } from "node:fs";
 
-const rules = {
-  "exhaustive-match": { default: "error" },
-  "no-duplicate-case": { default: "error" },
-  "no-duplicate-imports": { default: "warn" },
-  "no-empty-block": { default: "warn" },
-  "no-empty-catch": { default: "warn" },
-  "no-floating-enum": { default: "error" },
-  "no-force-unwrap": { default: "error" },
-  "no-heterogeneous-enum": { default: "error" },
-  "no-implicit-enum-primitive-cast": { default: "error" },
-  "no-implicit-heavy-move": { default: "warn" },
-  "no-null-literal": { default: "error" },
-  "no-shadow": { default: "warn" },
-  "no-string-concat-in-loop": { default: "warn" },
-  "no-uninitialized-variable": { default: "warn" },
-  "no-unnecessary-allocation": { default: "info" },
-  "no-unnecessary-clone": { default: "warn" },
-  "no-unreachable-code": { default: "error" },
-  "no-unsafe-finally": { default: "error" },
-  "no-useless-null-check": { default: "warn" },
-  "no-unused-functions": { default: "warn" },
-  "no-unused-imports": { default: "warn" },
-  "no-unused-vars": { default: "warn" },
-  "prefer-borrow": { default: "info" },
-  "prefer-const": { default: "warn" },
-  "prefer-nullish-coalescing": { default: "info" },
-  "use-caught-error": { default: "warn" },
-};
+const config = readFileSync("../../crates/rsts-lint/src/config.rs", "utf8");
+const rules = parseRules(config);
 
 const schema = JSON.parse(readFileSync("schemas/rsts-lint.schema.json", "utf8"));
 const properties = schema.properties ?? {};
-const ruleKeys = Object.keys(rules);
+const ruleKeys = rules.map((rule) => rule.name);
 const actualKeys = Object.keys(properties);
 
 assertEqual(schema.type, "object", "schema type");
@@ -40,10 +14,10 @@ assertArrayEqual(actualKeys, ruleKeys, "rule order");
 
 for (const key of ruleKeys) {
   const actual = properties[key];
-  const config = rules[key];
+  const rule = rules.find((candidate) => candidate.name === key);
 
   assertEqual(actual["$ref"], "#/$defs/severity", `${key}.$ref`);
-  assertEqual(actual.default, config.default, `${key}.default`);
+  assertEqual(actual.default, rule.default, `${key}.default`);
   assertEqual(typeof actual.description, "string", `${key}.description`);
   assertEqual(actual.description.length > 0, true, `${key}.description not empty`);
 }
@@ -52,11 +26,37 @@ const docs = readFileSync("../../RSTS-LINT.md", "utf8");
 const documentedKeys = [...docs.matchAll(/^## `([^`]+)`$/gm)].map((match) => match[1]);
 assertArrayEqual(documentedKeys, ruleKeys, "RSTS-LINT.md section order");
 
-const config = readFileSync("../../crates/rsts-lint/src/config.rs", "utf8");
-const configRules = [...config.matchAll(/name: "([^"]+)",/g)].map((match) => match[1]);
-assertArrayEqual(configRules, ruleKeys, "RULES order in config.rs");
-
 console.log("rsts-lint schema is in sync");
+
+function parseRules(source) {
+  const rules = [];
+  const blockPattern = /RuleMeta\s*\{([\s\S]*?)\n\s*\},/g;
+  for (const match of source.matchAll(blockPattern)) {
+    const block = match[1];
+    const name = block.match(/name: "([^"]+)"/)?.[1];
+    const defaultSeverity = block.match(/default: Severity::(Off|Info|Warn|Error)/)?.[1];
+    if (!name || !defaultSeverity) {
+      continue;
+    }
+    rules.push({ name, default: severityLabel(defaultSeverity) });
+  }
+  return rules;
+}
+
+function severityLabel(name) {
+  switch (name) {
+    case "Off":
+      return "off";
+    case "Info":
+      return "info";
+    case "Warn":
+      return "warn";
+    case "Error":
+      return "error";
+    default:
+      throw new Error(`unknown severity ${name}`);
+  }
+}
 
 function assertEqual(actual, expectedValue, label) {
   if (actual !== expectedValue) {
