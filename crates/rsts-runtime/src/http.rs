@@ -137,6 +137,7 @@ async fn invoke(
     handler: HttpHandler,
     route_path: Option<String>,
     body_limit: i64,
+    pre_handlers: Vec<HttpPreHandler>,
     request: Request,
 ) -> Response<Body> {
     let method = request.method().to_string();
@@ -175,12 +176,31 @@ async fn invoke(
         headers: headers.as_ptr(),
         cookies: cookies.as_ptr(),
     };
+    // Run the preHandler chain: the first one that produces a response
+    // short-circuits and its response is served; the handler never runs.
+    for pre_handler in &pre_handlers {
+        let mut pre_response = HttpResponse {
+            status: 500,
+            body: ptr::null(),
+            cookies: ptr::null(),
+        };
+        let produced = unsafe { pre_handler(&request, &mut pre_response) };
+        if produced != 0 {
+            return finalize_response(pre_response);
+        }
+    }
     let mut response = HttpResponse {
         status: 500,
         body: ptr::null(),
         cookies: ptr::null(),
     };
     unsafe { handler(&request, &mut response) };
+    finalize_response(response)
+}
+
+/// Serializes a handler/preHandler-filled [`HttpResponse`] into the outgoing HTTP
+/// response, validating the status and appending any `set-cookie` metadata.
+fn finalize_response(response: HttpResponse) -> Response<Body> {
     let body = match text(response.body) {
         Ok(body) => body,
         Err(_) => return internal_server_error_response("handler returned an invalid body"),
@@ -221,11 +241,25 @@ pub unsafe extern "C" fn rsts_http_router_free(router: *mut HttpRouter) {
     }
 }
 
+/// Reads the codegen-provided array of `preHandler` function pointers into an
+/// owned vector. A null pointer or zero length yields an empty chain.
+unsafe fn collect_pre_handlers(
+    pre_handlers: *const HttpPreHandler,
+    pre_handlers_len: usize,
+) -> Vec<HttpPreHandler> {
+    if pre_handlers.is_null() || pre_handlers_len == 0 {
+        return Vec::new();
+    }
+    std::slice::from_raw_parts(pre_handlers, pre_handlers_len).to_vec()
+}
+
 unsafe fn add_route(
     router: *mut HttpRouter,
     path: *const c_char,
     handler: Option<HttpHandler>,
     body_limit: i64,
+    pre_handlers: *const HttpPreHandler,
+    pre_handlers_len: usize,
     method: Method,
 ) -> i32 {
     let (Some(router), Some(handler), Ok(path)) = (router.as_mut(), handler, text(path)) else {
@@ -236,7 +270,16 @@ unsafe fn add_route(
         return -1;
     }
     let route_path = path.clone();
-    let service = move |request| invoke(handler, Some(route_path.clone()), body_limit, request);
+    let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
+    let service = move |request| {
+        invoke(
+            handler,
+            Some(route_path.clone()),
+            body_limit,
+            pre_handlers.clone(),
+            request,
+        )
+    };
     let current = std::mem::take(&mut router.router);
     let axum_path = axum_route_path(&path);
     router.router = match method {
@@ -262,8 +305,18 @@ macro_rules! route_function {
             path: *const c_char,
             handler: Option<HttpHandler>,
             body_limit: i64,
+            pre_handlers: *const HttpPreHandler,
+            pre_handlers_len: usize,
         ) -> i32 {
-            add_route(router, path, handler, body_limit, $method)
+            add_route(
+                router,
+                path,
+                handler,
+                body_limit,
+                pre_handlers,
+                pre_handlers_len,
+                $method,
+            )
         }
     };
 }
@@ -284,6 +337,8 @@ pub unsafe extern "C" fn rsts_http_router_all(
     path: *const c_char,
     handler: Option<HttpHandler>,
     body_limit: i64,
+    pre_handlers: *const HttpPreHandler,
+    pre_handlers_len: usize,
 ) -> i32 {
     let (Some(router), Some(handler), Ok(path)) = (router.as_mut(), handler, text(path)) else {
         return -1;
@@ -294,10 +349,19 @@ pub unsafe extern "C" fn rsts_http_router_all(
     }
     let current = std::mem::take(&mut router.router);
     let route_path = path.clone();
+    let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
     let axum_path = axum_route_path(&path);
     router.router = current.route(
         &axum_path,
-        any(move |request| invoke(handler, Some(route_path.clone()), body_limit, request)),
+        any(move |request| {
+            invoke(
+                handler,
+                Some(route_path.clone()),
+                body_limit,
+                pre_handlers.clone(),
+                request,
+            )
+        }),
     );
     0
 }
@@ -311,8 +375,8 @@ pub unsafe extern "C" fn rsts_http_router_fallback(
         return -1;
     };
     let current = std::mem::take(&mut router.router);
-    // The fallback has no route config; it uses the server default body limit.
-    router.router = current.fallback(move |request| invoke(handler, None, -1, request));
+    // The fallback has no route config or preHandlers; it uses the server default.
+    router.router = current.fallback(move |request| invoke(handler, None, -1, Vec::new(), request));
     0
 }
 

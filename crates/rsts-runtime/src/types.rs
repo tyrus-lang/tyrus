@@ -53,6 +53,11 @@ pub struct CorsOptions {
 
 pub type HttpHandler = unsafe extern "C" fn(*const HttpRequest, *mut HttpResponse);
 
+/// A route `preHandler`. It receives the request and a response slot to fill and
+/// returns `1` when it produced a response (short-circuiting the chain) or `0` to
+/// let the next `preHandler` — or the handler — run.
+pub type HttpPreHandler = unsafe extern "C" fn(*const HttpRequest, *mut HttpResponse) -> i32;
+
 pub struct HttpRouter {
     pub(super) router: Router,
     pub(super) cors: Option<CorsLayer>,

@@ -554,16 +554,19 @@ impl<'ctx> Codegen<'ctx> {
             }
         };
         let i64_type = self.context.i64_type();
+        let (pre_handlers_ptr, pre_handlers_len) = self.emit_http_pre_handlers(&route)?;
         let params = if path.is_some() {
-            // (router, path, callback, body_limit)
+            // (router, path, callback, body_limit, pre_handlers, pre_handlers_len)
             vec![
                 pointer.into(),
                 pointer.into(),
                 pointer.into(),
                 i64_type.into(),
+                pointer.into(),
+                i64_type.into(),
             ]
         } else {
-            // fallback: (router, callback) — no per-route body limit.
+            // fallback: (router, callback) — no per-route body limit or preHandlers.
             vec![pointer.into(), pointer.into()]
         };
         let function = self.declare_libc_fn(&symbol, &params, Some(i32_type.into()));
@@ -574,6 +577,8 @@ impl<'ctx> Codegen<'ctx> {
         values.push(callback.as_global_value().as_pointer_value().into());
         if path.is_some() {
             values.push(i64_type.const_int(route.body_limit as u64, true).into());
+            values.push(pre_handlers_ptr.into());
+            values.push(i64_type.const_int(pre_handlers_len as u64, false).into());
         }
         Ok(self
             .builder
@@ -582,6 +587,16 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap())
+    }
+
+    /// Emits the per-route `preHandler` array and returns a pointer to it plus its
+    /// length. Routes without a `preHandler` field get a null pointer / zero length.
+    fn emit_http_pre_handlers(
+        &mut self,
+        _route: &HttpRouteOptions,
+    ) -> Result<(PointerValue<'ctx>, usize), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        Ok((pointer.const_null(), 0))
     }
 
     fn http_route_options<'a>(

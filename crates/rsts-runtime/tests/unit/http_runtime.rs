@@ -44,6 +44,20 @@ unsafe extern "C" fn not_found_handler(_: *const HttpRequest, response: *mut Htt
     (*response).body = NOT_FOUND_BODY.as_ptr().cast();
 }
 
+static FORBIDDEN_BODY: &[u8] = b"{ \"error\": \"forbidden\" }\0";
+
+unsafe extern "C" fn allow_pre_handler(_: *const HttpRequest, _: *mut HttpResponse) -> i32 {
+    // Produces no response: the chain continues.
+    0
+}
+
+unsafe extern "C" fn deny_pre_handler(_: *const HttpRequest, response: *mut HttpResponse) -> i32 {
+    (*response).status = 403;
+    (*response).body = FORBIDDEN_BODY.as_ptr().cast();
+    // Produced a response: short-circuit the chain.
+    1
+}
+
 unsafe extern "C" fn echo_request_parts_handler(
     request: *const HttpRequest,
     response: *mut HttpResponse,
@@ -74,7 +88,14 @@ async fn dispatches_registered_routes_and_fallbacks() {
     let health = CString::new("/health").unwrap();
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, health.as_ptr(), Some(health_handler), -1),
+            rsts_http_router_get(
+                router,
+                health.as_ptr(),
+                Some(health_handler),
+                -1,
+                std::ptr::null(),
+                0
+            ),
             0
         );
         assert_eq!(
@@ -122,11 +143,25 @@ async fn enforces_per_route_body_limit() {
     unsafe {
         // 10-byte limit on `/limited`; server default (-1) on `/default`.
         assert_eq!(
-            rsts_http_router_post(router, limited.as_ptr(), Some(health_handler), 10),
+            rsts_http_router_post(
+                router,
+                limited.as_ptr(),
+                Some(health_handler),
+                10,
+                std::ptr::null(),
+                0
+            ),
             0
         );
         assert_eq!(
-            rsts_http_router_post(router, default.as_ptr(), Some(health_handler), -1),
+            rsts_http_router_post(
+                router,
+                default.as_ptr(),
+                Some(health_handler),
+                -1,
+                std::ptr::null(),
+                0
+            ),
             0
         );
     }
@@ -163,12 +198,88 @@ async fn enforces_per_route_body_limit() {
 }
 
 #[tokio::test]
+async fn pre_handler_chain_short_circuits() {
+    let router = rsts_http_router_new();
+    let denied = CString::new("/denied").unwrap();
+    let allowed = CString::new("/allowed").unwrap();
+    // `/denied`: allow then deny — the deny preHandler produces a 403 and the
+    // handler never runs. `/allowed`: allow passes through, so the handler runs.
+    let deny_chain: [HttpPreHandler; 2] = [allow_pre_handler, deny_pre_handler];
+    let allow_chain: [HttpPreHandler; 1] = [allow_pre_handler];
+    unsafe {
+        assert_eq!(
+            rsts_http_router_get(
+                router,
+                denied.as_ptr(),
+                Some(health_handler),
+                -1,
+                deny_chain.as_ptr(),
+                deny_chain.len()
+            ),
+            0
+        );
+        assert_eq!(
+            rsts_http_router_get(
+                router,
+                allowed.as_ptr(),
+                Some(health_handler),
+                -1,
+                allow_chain.as_ptr(),
+                allow_chain.len()
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/denied")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+        b"{ \"error\": \"forbidden\" }"
+    );
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/allowed")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+        b"{ \"status\": \"ok\" }"
+    );
+
+    unsafe { rsts_http_router_free(router) };
+}
+
+#[tokio::test]
 async fn exposes_route_request_parts_as_json() {
     let router = rsts_http_router_new();
     let route = CString::new("/users/:id").unwrap();
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, route.as_ptr(), Some(echo_request_parts_handler), -1),
+            rsts_http_router_get(
+                router,
+                route.as_ptr(),
+                Some(echo_request_parts_handler),
+                -1,
+                std::ptr::null(),
+                0
+            ),
             0
         );
     }
@@ -202,7 +313,14 @@ async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
     let route = CString::new("/cookies").unwrap();
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, route.as_ptr(), Some(cookie_handler), -1),
+            rsts_http_router_get(
+                router,
+                route.as_ptr(),
+                Some(cookie_handler),
+                -1,
+                std::ptr::null(),
+                0
+            ),
             0
         );
     }
@@ -238,7 +356,14 @@ async fn sends_reply_error_as_standard_json() {
     let route = CString::new("/expected-error").unwrap();
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, route.as_ptr(), Some(expected_error_handler), -1),
+            rsts_http_router_get(
+                router,
+                route.as_ptr(),
+                Some(expected_error_handler),
+                -1,
+                std::ptr::null(),
+                0
+            ),
             0
         );
     }
@@ -269,7 +394,14 @@ async fn hides_unexpected_handler_errors_behind_internal_server_error() {
     let route = CString::new("/unexpected").unwrap();
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, route.as_ptr(), Some(invalid_response_handler), -1),
+            rsts_http_router_get(
+                router,
+                route.as_ptr(),
+                Some(invalid_response_handler),
+                -1,
+                std::ptr::null(),
+                0
+            ),
             0
         );
     }
@@ -300,7 +432,14 @@ async fn sends_http_validation_errors_as_standard_json() {
     let route = CString::new("/validation-error").unwrap();
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, route.as_ptr(), Some(validation_error_handler), -1),
+            rsts_http_router_get(
+                router,
+                route.as_ptr(),
+                Some(validation_error_handler),
+                -1,
+                std::ptr::null(),
+                0
+            ),
             0
         );
     }
@@ -348,7 +487,14 @@ async fn handles_cors_preflight_requests() {
     };
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, health.as_ptr(), Some(health_handler), -1),
+            rsts_http_router_get(
+                router,
+                health.as_ptr(),
+                Some(health_handler),
+                -1,
+                std::ptr::null(),
+                0
+            ),
             0
         );
         assert_eq!(rsts_http_router_cors(router, &cors), 0);
@@ -415,7 +561,14 @@ fn rejects_routes_without_an_absolute_path() {
     let invalid = CString::new("health").unwrap();
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, invalid.as_ptr(), Some(health_handler), -1),
+            rsts_http_router_get(
+                router,
+                invalid.as_ptr(),
+                Some(health_handler),
+                -1,
+                std::ptr::null(),
+                0
+            ),
             -1
         );
         rsts_http_router_free(router);

@@ -35,11 +35,13 @@ Recurso derivado da discussão de design de rotas. Objetivo: rotas com uma cadei
 
 ## Fase 4 — `preHandler` (cadeia de guards)
 
-- [ ] Parser/analyzer aceitam `preHandler: PreHandler[]` nas opções de rota; o checker valida a assinatura `(HttpRequest) => HttpResponse | void` de cada elemento (identificador de função ou arrow inline), reusando a infra de `emit_http_callback_wrapper`.
-- [ ] Novo registro FFI de rota que recebe, além do handler, o array de ponteiros de `preHandler` (ponteiro + comprimento). O runtime executa a cadeia antes do handler; o primeiro que retornar um `HttpResponse` short-circuita e vai ao escritor único; se todos retornarem `void`, roda o handler.
-- [ ] Narrowing de `HttpResponse | void` no executor da cadeia; borrow checker/ownership da ABI de callback cobrindo o request compartilhado entre `preHandler`s.
-- [ ] Testes: cadeia que passa; cadeia que aborta no primeiro; cadeia que aborta no segundo; ordem de execução; `HttpResponse` retornado é servido com status/corpo corretos.
-- [ ] `README` + exemplo `hello-rsts` (ex.: `verifyRoles([Roles.ADMIN])` retornando `401`/`403`).
+Decisão (via pergunta ao usuário): **modelo de retorno** — `preHandler: (req: HttpRequest) => HttpResponse?` (retornar um `HttpResponse` aborta; `null`/fall-off passa). Escolhido em vez do modelo reply apesar de mais trabalho de codegen.
+
+- [x] **Runtime (executor + FFI)**: `HttpPreHandler = fn(*const HttpRequest, *mut HttpResponse) -> i32` (`1` = produziu resposta/aborta, `0` = passa). `add_route`/`route_function!`/`rsts_http_router_all` recebem `pre_handlers: *const HttpPreHandler` + `pre_handlers_len: usize`; `invoke` roda a cadeia antes do handler e o primeiro que retorna `1` short-circuita via `finalize_response` (escritor único, extraído). Teste `pre_handler_chain_short_circuits` (aborta com 403 no 2º; passa e roda handler com 200). Verde.
+- [x] **Codegen ABI-safe**: a chamada FFI de rota já passa `pre_handlers`/`len` (por ora `null`/`0` via `emit_http_pre_handlers`), mantendo o ABI consistente — programas HTTP gerados continuam funcionando (verificado com `curl`).
+- [ ] **Checker (4b)**: aceitar e validar `preHandler: PreHandler[]` (cada elemento `(HttpRequest) => HttpResponse?`, ident ou arrow inline). **Ainda rejeitado** (`E0609` unknown route option) de propósito — não aceitar antes de o codegen ligar, senão um guard silenciosamente não roda (risco de segurança).
+- [ ] **Codegen wrapper (4c)**: gerar, por preHandler, um wrapper `fn(*const HttpRequest, *mut HttpResponse) -> i32` que carrega o request, chama o preHandler, faz `build_is_null` no `HttpResponse?` retornado (opcional = ponteiro; null → `return 0`), e no não-null escreve os campos no `*mut HttpResponse` e `return 1`; montar o array global de ponteiros e passá-lo no lugar do `null`/`0`. Peça mais delicada (passagem de `&HttpRequest`, load do struct opcional).
+- [ ] Testes end-to-end + `README` + exemplo `hello-rsts` (ex.: `verifyRoles([Roles.ADMIN])` retornando `401`/`403`).
 
 ## Fase 5 — `config.rateLimit` efetivo
 
