@@ -74,7 +74,7 @@ async fn dispatches_registered_routes_and_fallbacks() {
     let health = CString::new("/health").unwrap();
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, health.as_ptr(), Some(health_handler)),
+            rsts_http_router_get(router, health.as_ptr(), Some(health_handler), -1),
             0
         );
         assert_eq!(
@@ -115,12 +115,60 @@ async fn dispatches_registered_routes_and_fallbacks() {
 }
 
 #[tokio::test]
+async fn enforces_per_route_body_limit() {
+    let router = rsts_http_router_new();
+    let limited = CString::new("/limited").unwrap();
+    let default = CString::new("/default").unwrap();
+    unsafe {
+        // 10-byte limit on `/limited`; server default (-1) on `/default`.
+        assert_eq!(
+            rsts_http_router_post(router, limited.as_ptr(), Some(health_handler), 10),
+            0
+        );
+        assert_eq!(
+            rsts_http_router_post(router, default.as_ptr(), Some(health_handler), -1),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    // A 100-byte body exceeds the 10-byte route limit and is rejected with 413.
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/limited")
+                .body(Body::from("x".repeat(100)))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    // The same body is accepted on the default-limit route.
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/default")
+                .body(Body::from("x".repeat(100)))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    unsafe { rsts_http_router_free(router) };
+}
+
+#[tokio::test]
 async fn exposes_route_request_parts_as_json() {
     let router = rsts_http_router_new();
     let route = CString::new("/users/:id").unwrap();
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, route.as_ptr(), Some(echo_request_parts_handler)),
+            rsts_http_router_get(router, route.as_ptr(), Some(echo_request_parts_handler), -1),
             0
         );
     }
@@ -154,7 +202,7 @@ async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
     let route = CString::new("/cookies").unwrap();
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, route.as_ptr(), Some(cookie_handler)),
+            rsts_http_router_get(router, route.as_ptr(), Some(cookie_handler), -1),
             0
         );
     }
@@ -190,7 +238,7 @@ async fn sends_reply_error_as_standard_json() {
     let route = CString::new("/expected-error").unwrap();
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, route.as_ptr(), Some(expected_error_handler)),
+            rsts_http_router_get(router, route.as_ptr(), Some(expected_error_handler), -1),
             0
         );
     }
@@ -221,7 +269,7 @@ async fn hides_unexpected_handler_errors_behind_internal_server_error() {
     let route = CString::new("/unexpected").unwrap();
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, route.as_ptr(), Some(invalid_response_handler)),
+            rsts_http_router_get(router, route.as_ptr(), Some(invalid_response_handler), -1),
             0
         );
     }
@@ -252,7 +300,7 @@ async fn sends_http_validation_errors_as_standard_json() {
     let route = CString::new("/validation-error").unwrap();
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, route.as_ptr(), Some(validation_error_handler)),
+            rsts_http_router_get(router, route.as_ptr(), Some(validation_error_handler), -1),
             0
         );
     }
@@ -300,7 +348,7 @@ async fn handles_cors_preflight_requests() {
     };
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, health.as_ptr(), Some(health_handler)),
+            rsts_http_router_get(router, health.as_ptr(), Some(health_handler), -1),
             0
         );
         assert_eq!(rsts_http_router_cors(router, &cors), 0);
@@ -367,7 +415,7 @@ fn rejects_routes_without_an_absolute_path() {
     let invalid = CString::new("health").unwrap();
     unsafe {
         assert_eq!(
-            rsts_http_router_get(router, invalid.as_ptr(), Some(health_handler)),
+            rsts_http_router_get(router, invalid.as_ptr(), Some(health_handler), -1),
             -1
         );
         rsts_http_router_free(router);

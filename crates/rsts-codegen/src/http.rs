@@ -100,6 +100,30 @@ enum HttpRouteHandler<'a> {
 struct HttpRouteOptions<'a> {
     contract: HttpRouteContract,
     handler: HttpRouteHandler<'a>,
+    /// Per-route body limit encoding passed to the runtime: `-1` = server
+    /// default, `0` = disabled (`bodyLimit: "off"`), `> 0` = explicit byte limit.
+    body_limit: i64,
+}
+
+/// Lowers `config.bodyLimit` (already validated by the type checker) to the i64
+/// encoding the runtime expects: `-1` when absent, `0` for `"off"`, else the byte
+/// count. Any unexpected shape falls back to the server default (`-1`).
+fn http_route_body_limit(fields: &[(String, Expr)]) -> i64 {
+    let Some((_, Expr::ObjectLit(config))) = fields.iter().find(|(field, _)| field == "config")
+    else {
+        return -1;
+    };
+    let Some((_, Expr::StrLit(text))) = config.iter().find(|(field, _)| field == "bodyLimit")
+    else {
+        return -1;
+    };
+    match rsts_core::http_config::parse_body_limit(text) {
+        Ok(rsts_core::http_config::BodyLimit::Off) => 0,
+        Ok(rsts_core::http_config::BodyLimit::Bytes(bytes)) => {
+            i64::try_from(bytes).unwrap_or(i64::MAX)
+        }
+        Err(_) => -1,
+    }
 }
 
 impl<'ctx> Codegen<'ctx> {
@@ -529,9 +553,17 @@ impl<'ctx> Codegen<'ctx> {
                 )?
             }
         };
+        let i64_type = self.context.i64_type();
         let params = if path.is_some() {
-            vec![pointer.into(), pointer.into(), pointer.into()]
+            // (router, path, callback, body_limit)
+            vec![
+                pointer.into(),
+                pointer.into(),
+                pointer.into(),
+                i64_type.into(),
+            ]
         } else {
+            // fallback: (router, callback) — no per-route body limit.
             vec![pointer.into(), pointer.into()]
         };
         let function = self.declare_libc_fn(&symbol, &params, Some(i32_type.into()));
@@ -540,6 +572,9 @@ impl<'ctx> Codegen<'ctx> {
             values.push(path.into());
         }
         values.push(callback.as_global_value().as_pointer_value().into());
+        if path.is_some() {
+            values.push(i64_type.const_int(route.body_limit as u64, true).into());
+        }
         Ok(self
             .builder
             .build_call(function, &values, "http_route")
@@ -585,6 +620,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(HttpRouteOptions {
             contract: self.http_route_contract(fields)?,
             handler,
+            body_limit: http_route_body_limit(fields),
         })
     }
 

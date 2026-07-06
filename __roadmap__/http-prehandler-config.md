@@ -25,11 +25,13 @@ Recurso derivado da discussão de design de rotas. Objetivo: rotas com uma cadei
 - [x] Testes: `semantic_success.rs` (config válido) e `semantic_failures.rs` (chave desconhecida `E0609`, `bodyLimit` tipo errado `E0308`, `rateLimit` sem `timeWindow` `E2741`, `max` tipo errado `E0308`), com ranges ancorados no campo ofensor. Exemplo em `hello-rsts/src/http/server.rsts`.
 - [ ] LSP completion/hover das chaves de `config`: adiado para junto da Fase 3 (quando `bodyLimit` tiver efeito), evitando sugerir no editor uma chave que ainda não faz nada.
 
-## Fase 3 — `config.bodyLimit` efetivo por rota
+## Fase 3 — `config.bodyLimit` efetivo por rota + formato das strings
 
-- [ ] Codegen passa o `bodyLimit` da rota para o registro FFI da rota; runtime aplica o limite por rota (via `DefaultBodyLimit::max` no `Router`/rota do Axum ou parametrizando o `to_bytes`), com fallback no default de 2 MB. Excesso → `413`.
-- [ ] Testes de runtime: rota com `bodyLimit` menor rejeita corpo acima; rota sem `bodyLimit` herda 2 MB.
-- [ ] `README` + exemplo `hello-rsts`.
+- [x] `bodyLimit` e `timeWindow` viram **string literal** com validação de formato em tempo de compilação (`crates/rsts-core/src/http_config.rs`): `bodyLimit` usa a crate `bytesize` (`"5mb"`, `"512kib"`, `"off"`; MB=SI/MiB=IEC); `timeWindow` usa um parser de duração hand-roll (~40 linhas, `"10s"`/`"1m"`/`"500ms"`/`"10 seconds"`). Diagnósticos `http-config-invalid-body-limit` e `http-config-invalid-time-window` com formato sugerido; não-literal → `E0308`.
+- [x] Runtime aplica o limite **por rota**: `add_route`/`route_function!`/`rsts_http_router_all` recebem `body_limit: i64` (`-1` = default 2 MB, `0` = `off`/ilimitado, `> 0` = bytes), aplicado em `effective_body_limit` no `to_bytes`. Codegen extrai de `config.bodyLimit` (`http_route_body_limit`) e passa o i64 no registro FFI. Excesso → `413`.
+- [x] Testes: `http_config.rs` (parsers), `semantic_success`/`semantic_failures` (formato/tipo), runtime `enforces_per_route_body_limit` (413 acima, 200 no default). Verificado end-to-end compilando um servidor com `bodyLimit: "10b"` e testando via `curl`.
+- [x] `README` (seção de rotas, com o tradeoff de DoS do `"off"`) + exemplo em `hello-rsts/src/http/server.rsts` (`"5mb"`).
+- [ ] **Adiado para tarefa própria**: completion LSP das chaves de `config`. Motivo honesto: **não existe completion para nenhuma chave de opção de rota hoje** (`handler`/`response`/`params`/…). Fazer só para `config` seria inconsistente. Isso é uma feature LSP separada ("completion de chaves de opção de rota"), que deve cobrir todas as chaves de uma vez.
 
 ## Fase 4 — `preHandler` (cadeia de guards)
 

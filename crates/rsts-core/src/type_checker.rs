@@ -5029,8 +5029,7 @@ impl TypeChecker {
         for (field, value) in fields {
             match field.as_str() {
                 "bodyLimit" => {
-                    let actual = self.check_expr(value);
-                    self.require_http_config_integer("bodyLimit", &actual);
+                    self.check_http_config_body_limit(value);
                 }
                 "rateLimit" => {
                     self.check_http_route_rate_limit(value);
@@ -5068,8 +5067,7 @@ impl TypeChecker {
                 }
                 "timeWindow" => {
                     seen_time_window = true;
-                    let actual = self.check_expr(value);
-                    self.require_assignable(&Type::Str, &actual, "timeWindow", "E0308");
+                    self.check_http_config_time_window(value);
                 }
                 _ => {
                     self.check_expr(value);
@@ -5098,8 +5096,8 @@ impl TypeChecker {
     }
 
     /// Accepts any integer-typed value (literal or concrete `i32`/`u32`/`usize`/…).
-    /// `config` byte sizes and counts are commonly written as `1024 * 1024`, which
-    /// infers to `i32`, so a strict `usize`/`u32` annotation would be too rigid.
+    /// The rate-limit `max` count is commonly written as a plain literal, so a
+    /// strict `u32` annotation would be too rigid.
     fn require_http_config_integer(&mut self, field: &str, actual: &ValueType) {
         let is_integer = matches!(
             actual,
@@ -5111,6 +5109,49 @@ impl TypeChecker {
                 "E0308",
                 format!("HTTP route config `{field}` must be an integer"),
                 Some(field),
+            );
+        }
+    }
+
+    /// `bodyLimit` is a string literal like `"5mb"`, `"512kib"`, or `"off"`. The
+    /// format is validated at compile time and lowered to a byte count by codegen.
+    fn check_http_config_body_limit(&mut self, value: &Expr) {
+        let Expr::StrLit(text) = value else {
+            self.check_expr(value);
+            self.error(
+                "E0308",
+                "HTTP route config `bodyLimit` must be a string literal like `\"5mb\"` or `\"off\"`"
+                    .to_string(),
+                Some("bodyLimit"),
+            );
+            return;
+        };
+        if let Err(message) = crate::http_config::parse_body_limit(text) {
+            self.error(
+                "http-config-invalid-body-limit",
+                format!("invalid `bodyLimit`: {message}"),
+                Some("bodyLimit"),
+            );
+        }
+    }
+
+    /// `timeWindow` is a string literal like `"1m"`, `"30s"`, or `"10 seconds"`.
+    fn check_http_config_time_window(&mut self, value: &Expr) {
+        let Expr::StrLit(text) = value else {
+            self.check_expr(value);
+            self.error(
+                "E0308",
+                "HTTP route config `timeWindow` must be a string literal like `\"1m\"` or `\"30s\"`"
+                    .to_string(),
+                Some("timeWindow"),
+            );
+            return;
+        };
+        if let Err(message) = crate::http_config::parse_time_window(text) {
+            self.error(
+                "http-config-invalid-time-window",
+                format!("invalid `timeWindow`: {message}"),
+                Some("timeWindow"),
             );
         }
     }

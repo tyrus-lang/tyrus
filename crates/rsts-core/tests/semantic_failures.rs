@@ -336,7 +336,11 @@ fn rejects_semantically_invalid_programs() {
             "E0609",
         ),
         (
-            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { bodyLimit: 'big' }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { bodyLimit: 'huge' }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "http-config-invalid-body-limit",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { bodyLimit: 5 }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
             "E0308",
         ),
         (
@@ -346,6 +350,10 @@ fn rejects_semantically_invalid_programs() {
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { rateLimit: { max: 'x', timeWindow: '1 minute' } }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
             "E0308",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { rateLimit: { max: 20, timeWindow: '2 fortnights' } }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "http-config-invalid-time-window",
         ),
         ("const values: i32[] = [1, 'two'];", "E0308"),
         ("const values: i32[] = [1]; values[0] = 2;", "E0384"),

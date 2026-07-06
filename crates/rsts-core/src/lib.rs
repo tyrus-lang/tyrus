@@ -29,6 +29,7 @@ pub mod definite_assignment;
 pub mod doc_comments;
 pub mod env;
 pub mod figlet;
+pub mod http_config;
 pub mod keywords;
 pub mod lexer;
 pub mod module_loader;

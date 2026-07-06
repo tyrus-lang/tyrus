@@ -8,6 +8,7 @@ description = "Parser and semantic analysis for the rsts programming language."
 
 [dependencies]
 anstyle.workspace = true
+bytesize.workspace = true
 logos.workspace = true
 regex.workspace = true
 rsts-validators = { path = "../rsts-validators" }

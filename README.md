@@ -1143,6 +1143,21 @@ Custom response headers are not configurable in this API phase; HTTP responses a
 
 Route options may declare `params`, `query`, `headers`, `cookies`, and `body` schemas. The runtime extracts those request parts before the controller runs, parses them as flat JSON-compatible objects, and returns a structured HTTP `400` response with `statusCode`, `error`, `message`, and `issues` when parsing, conversion, or Validator Decorations fail. Path params use `:name` route segments and must match the `params` schema.
 
+Route options may also include a typed `config` object with per-route settings. Both `config` and each of its keys are optional, but a key that is present must be complete. `config.bodyLimit` is a string byte size that overrides the server default request body limit (2 MB): sizes follow the `bytesize` convention where decimal units (`kb`, `mb`, `gb`) are powers of 1000 and binary units (`kib`, `mib`, `gib`) are powers of 1024, and `"off"` disables the limit entirely (accepting any body size — a deliberate denial-of-service tradeoff, use it only for trusted internal routes). A request body over the effective limit is rejected with HTTP `413`. `config.rateLimit` declares `max` (an integer request count) and `timeWindow` (a duration string such as `"1m"`, `"30s"`, `"500ms"`, or the verbose `"10 seconds"`); both keys are required when `rateLimit` is present. The `bodyLimit` and `timeWindow` string formats are validated at compile time. `config.rateLimit` is validated but not yet enforced at runtime.
+
+```typescript
+app.post("/users/:id", {
+    params: UserParams,
+    body: CreateUserBody,
+    response: { 201: CreatedUserResponse },
+    config: {
+        bodyLimit: "5mb",
+        rateLimit: { max: 20, timeWindow: "1 minute" },
+    },
+    handler: createUserHandler,
+});
+```
+
 ```typescript
 interface UserParams {
     id: string;

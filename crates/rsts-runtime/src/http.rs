@@ -121,9 +121,22 @@ fn internal_server_error_response(reason: &str) -> Response<Body> {
         .unwrap()
 }
 
+/// Resolves the per-route body limit encoding coming from codegen into the byte
+/// count passed to `to_bytes`. `-1` (or any negative value) means "use the server
+/// default"; `0` means the limit is disabled (`bodyLimit: "off"`); a positive
+/// value is the explicit byte limit.
+fn effective_body_limit(body_limit: i64) -> usize {
+    match body_limit {
+        0 => usize::MAX,
+        n if n > 0 => usize::try_from(n).unwrap_or(usize::MAX),
+        _ => MAX_REQUEST_BODY,
+    }
+}
+
 async fn invoke(
     handler: HttpHandler,
     route_path: Option<String>,
+    body_limit: i64,
     request: Request,
 ) -> Response<Body> {
     let method = request.method().to_string();
@@ -136,7 +149,7 @@ async fn invoke(
     let query = query_json(&query);
     let headers = headers_json(request.headers());
     let cookies = cookies_json(request.headers());
-    let body = match to_bytes(request.into_body(), MAX_REQUEST_BODY).await {
+    let body = match to_bytes(request.into_body(), effective_body_limit(body_limit)).await {
         Ok(body) => body,
         Err(_) => {
             return Response::builder()
@@ -212,6 +225,7 @@ unsafe fn add_route(
     router: *mut HttpRouter,
     path: *const c_char,
     handler: Option<HttpHandler>,
+    body_limit: i64,
     method: Method,
 ) -> i32 {
     let (Some(router), Some(handler), Ok(path)) = (router.as_mut(), handler, text(path)) else {
@@ -222,7 +236,7 @@ unsafe fn add_route(
         return -1;
     }
     let route_path = path.clone();
-    let service = move |request| invoke(handler, Some(route_path.clone()), request);
+    let service = move |request| invoke(handler, Some(route_path.clone()), body_limit, request);
     let current = std::mem::take(&mut router.router);
     let axum_path = axum_route_path(&path);
     router.router = match method {
@@ -247,8 +261,9 @@ macro_rules! route_function {
             router: *mut HttpRouter,
             path: *const c_char,
             handler: Option<HttpHandler>,
+            body_limit: i64,
         ) -> i32 {
-            add_route(router, path, handler, $method)
+            add_route(router, path, handler, body_limit, $method)
         }
     };
 }
@@ -268,6 +283,7 @@ pub unsafe extern "C" fn rsts_http_router_all(
     router: *mut HttpRouter,
     path: *const c_char,
     handler: Option<HttpHandler>,
+    body_limit: i64,
 ) -> i32 {
     let (Some(router), Some(handler), Ok(path)) = (router.as_mut(), handler, text(path)) else {
         return -1;
@@ -281,7 +297,7 @@ pub unsafe extern "C" fn rsts_http_router_all(
     let axum_path = axum_route_path(&path);
     router.router = current.route(
         &axum_path,
-        any(move |request| invoke(handler, Some(route_path.clone()), request)),
+        any(move |request| invoke(handler, Some(route_path.clone()), body_limit, request)),
     );
     0
 }
@@ -295,7 +311,8 @@ pub unsafe extern "C" fn rsts_http_router_fallback(
         return -1;
     };
     let current = std::mem::take(&mut router.router);
-    router.router = current.fallback(move |request| invoke(handler, None, request));
+    // The fallback has no route config; it uses the server default body limit.
+    router.router = current.fallback(move |request| invoke(handler, None, -1, request));
     0
 }
 
