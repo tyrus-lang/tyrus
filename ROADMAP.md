@@ -157,7 +157,7 @@ Antes de ampliar HTTP, banco de dados, concorrência ou outras plataformas, fech
 - [x] Inferência genérica contextual para callbacks e métodos de coleções, incluindo acumuladores heterogêneos em `reduce`
 - [x] Conjunto funcional de arrays: `map`, `filter`, `reduce`, `reduceRight`, `find`, `findIndex`, `findLast`, `findLastIndex`, `some`, `every`, `forEach`, `sort`, `toSorted`, `flat` e `flatMap`
 - [ ] Generalizar `flat` para profundidade determinada em runtime quando o sistema de tipos suportar representação existencial do resultado
-- [ ] API `Temporal` nativa em Rust alinhada à especificação ECMAScript, sem dependência de Node.js
+- [ ] API de data e hora com **sintaxe** inspirada na proposta `Temporal` do JavaScript (apenas a superfície familiar, não a API `Temporal` em si, que nem foi lançada no JS), gerenciada por uma crate nativa de Rust, sem dependência de Node.js
 - [ ] Biblioteca padrão para strings, coleções e iteradores
 - [ ] Abstração nativa de sistema de arquivos na biblioteca padrão, sem dependência de Node.js
 - [ ] APIs de arquivos com erros tipados equivalentes a `Result`, sem encerrar o processo automaticamente
@@ -351,7 +351,7 @@ Recorte de completude básica para fechar a v0.1.0, seguindo o foco em backend e
 - [ ] Generics como valores, múltiplas constraints e traits/bounds completos
 - [ ] Visibilidade `public`/`private`
 - [ ] Destruição determinística (`Drop`) e slices emprestados
-- [ ] `async`/`await`, concorrência, drivers de banco, `Temporal`
+- [ ] `async`/`await`, concorrência, drivers de banco, data/hora com sintaxe estilo `Temporal` sobre crate nativa de Rust
 - [ ] FFI C, WebAssembly e sistema de pacotes
 
 ---

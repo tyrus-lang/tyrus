@@ -18,7 +18,7 @@
 - O compilador e o Language Server devem compartilhar a mesma análise semântica. Não duplique regras de tipos ou resolução no cliente do editor.
 - Funcionalidades específicas de editor devem usar LSP sempre que forem aplicáveis a mais de um editor.
 - Use o TypeScript 7 como referência principal para sintaxe, sistema de tipos, biblioteca declarativa e experiência de editor, acompanhando o compilador e o Language Server nativos reescritos em Go (`typescript-go`/`tsgo`). Preserve a semântica moderna compatível com TypeScript sem confundir a implementação do compilador de referência com a implementação nativa do rsts em Rust e LLVM.
-- Trate APIs modernas de JavaScript e ECMAScript, incluindo `Temporal`, como recursos da biblioteca padrão/runtime e não como construções exclusivas do compilador TypeScript. Antes de implementá-las, confirme o estágio e a especificação oficial aplicável; forneça uma implementação nativa em Rust, sem depender de Node.js.
+- Trate APIs modernas de JavaScript e ECMAScript como recursos da biblioteca padrão/runtime e não como construções exclusivas do compilador TypeScript; forneça implementação nativa em Rust, sem depender de Node.js. Para data e hora, a referência é a **sintaxe** no estilo da proposta `Temporal` do JavaScript (superfície familiar e ergonômica), não a API `Temporal` em si — que sequer foi lançada no JS. O rsts não implementa o spec do `Temporal`: expõe apenas uma sintaxe parecida e delega o gerenciamento real de datas/horas a uma crate nativa de Rust.
 - Não alegue compatibilidade completa com TypeScript 7 enquanto sintaxe, tipos, runtime ou editor tiverem lacunas. Registre diferenças intencionais, como a imutabilidade profunda de arrays `const`, e mantenha diagnósticos explícitos.
 
 ## Arquitetura
