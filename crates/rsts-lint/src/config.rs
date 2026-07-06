@@ -75,7 +75,7 @@ pub static RULES: &[RuleMeta] = &[
         default: Severity::Warn,
         category: Category::Style,
         fixable: false,
-        implemented: false,
+        implemented: true,
         description: "Warns when an HTTP route path uses action verbs instead of resource-oriented paths.",
     },
     RuleMeta {
@@ -83,7 +83,7 @@ pub static RULES: &[RuleMeta] = &[
         default: Severity::Info,
         category: Category::Style,
         fixable: false,
-        implemented: false,
+        implemented: true,
         description: "Suggests plural resource names in HTTP route paths.",
     },
     RuleMeta {
@@ -91,7 +91,7 @@ pub static RULES: &[RuleMeta] = &[
         default: Severity::Warn,
         category: Category::Style,
         fixable: false,
-        implemented: false,
+        implemented: true,
         description: "Warns when HTTP route paths do not look like resource nouns.",
     },
     RuleMeta {
@@ -131,7 +131,7 @@ pub static RULES: &[RuleMeta] = &[
         default: Severity::Warn,
         category: Category::Safety,
         fixable: false,
-        implemented: false,
+        implemented: true,
         description: "Warns when HTTP responses use raw numeric status codes instead of `HttpStatus` members.",
     },
     RuleMeta {

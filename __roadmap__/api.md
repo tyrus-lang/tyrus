@@ -1834,10 +1834,10 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 - [x] Implementar `service-no-reply`.
 - [x] Implementar `repository-no-http-error`.
 - [ ] Implementar `controller-must-send-response` quando não estiver coberto pelo checker. Item pendente pelo motivo de o checker já cobrir handlers HTTP tipados, mas ainda faltar decidir se o lint deve apenas espelhar esse diagnóstico ou cobrir convenções adicionais de arquivos em `controllers/`.
-- [ ] Implementar `http-no-raw-status-code`. Item pendente pelo motivo de ser uma regra específica de expressão HTTP/status e não do bloco de camadas implementado agora.
-- [ ] Implementar `api-no-verb-in-path`. Item pendente pelo motivo de pertencer ao bloco de regras REST sobre paths e métodos, separado das regras de camadas.
-- [ ] Implementar `api-prefer-resource-nouns`. Item pendente pelo motivo de pertencer ao bloco de regras REST sobre nomenclatura de recursos, separado das regras de camadas.
-- [ ] Implementar `api-prefer-plural-resources`. Item pendente pelo motivo de pertencer ao bloco de regras REST sobre pluralização de recursos, separado das regras de camadas.
+- [x] Implementar `http-no-raw-status-code`.
+- [x] Implementar `api-no-verb-in-path`.
+- [x] Implementar `api-prefer-resource-nouns`.
+- [x] Implementar `api-prefer-plural-resources`.
 - [x] Implementar `no-layer-skip`.
 - [x] Implementar `no-upward-imports`.
 - [ ] Garantir que todas as regras tenham códigos estáveis, mensagens em inglês e testes. Item pendente pelo motivo de a Fase 8 ainda ter regras REST/status/DB sem implementação.

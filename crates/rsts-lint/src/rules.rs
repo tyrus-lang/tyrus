@@ -11,7 +11,11 @@ use std::ops::Range;
 /// Dispatch a rule by name.
 pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
     match rule {
+        "api-no-verb-in-path" => api_no_verb_in_path(ctx),
+        "api-prefer-plural-resources" => api_prefer_plural_resources(ctx),
+        "api-prefer-resource-nouns" => api_prefer_resource_nouns(ctx),
         "controller-no-try-catch" => controller_no_try_catch(ctx),
+        "http-no-raw-status-code" => http_no_raw_status_code(ctx),
         "no-layer-skip" => no_layer_skip(ctx),
         "no-unused-vars" => no_unused_vars(ctx),
         "no-unused-imports" => no_unused_imports(ctx),
@@ -40,6 +44,198 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
 }
 
 // ── Symbol-based rules ────────────────────────────────────────────────────────
+
+const HTTP_ROUTE_METHODS: &[&str] = &[
+    "get", "post", "put", "patch", "delete", "head", "options", "connect", "trace", "all",
+];
+
+const PATH_VERBS: &[&str] = &[
+    "add", "create", "delete", "edit", "fetch", "get", "list", "remove", "save", "search", "set",
+    "update",
+];
+
+const SINGLETON_RESOURCES: &[&str] = &[
+    "auth", "health", "login", "logout", "me", "metrics", "ping", "profile", "status",
+];
+
+#[derive(Debug, Clone)]
+struct RoutePath<'a> {
+    path: &'a str,
+    range: Range<usize>,
+}
+
+fn route_paths<'a>(ctx: &'a LintContext) -> Vec<RoutePath<'a>> {
+    let mut paths = Vec::new();
+    let tokens = ctx.tokens;
+    for index in 0..tokens.len() {
+        if !matches!(tokens[index].token, Token::Dot) {
+            continue;
+        }
+        let is_route_method = matches!(tokens.get(index + 1).map(|token| &token.token), Some(Token::Ident(method)) if HTTP_ROUTE_METHODS.contains(&method.as_str()));
+        if !is_route_method
+            || !matches!(
+                tokens.get(index + 2).map(|token| &token.token),
+                Some(Token::LParen)
+            )
+        {
+            continue;
+        }
+        let Some(path_token) = tokens.get(index + 3) else {
+            continue;
+        };
+        let Token::StringLit(path) = &path_token.token else {
+            continue;
+        };
+        paths.push(RoutePath {
+            path,
+            range: path_token.range.clone(),
+        });
+    }
+    paths
+}
+
+fn route_static_segments(path: &str) -> Vec<&str> {
+    path.trim_matches('/')
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .filter(|segment| !segment.starts_with(':') && !segment.starts_with('{'))
+        .collect()
+}
+
+fn segment_starts_with_verb(segment: &str) -> Option<&'static str> {
+    let original = segment.trim_matches(|ch: char| !ch.is_ascii_alphanumeric());
+    let normalized = segment
+        .trim_matches(|ch: char| !ch.is_ascii_alphanumeric())
+        .to_ascii_lowercase();
+    PATH_VERBS.iter().copied().find(|verb| {
+        normalized == *verb
+            || normalized
+                .strip_prefix(*verb)
+                .is_some_and(|rest| rest.starts_with('-') || rest.starts_with('_'))
+            || original.strip_prefix(*verb).is_some_and(|rest| {
+                rest.chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_uppercase())
+            })
+    })
+}
+
+fn api_no_verb_in_path(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    route_paths(ctx)
+        .into_iter()
+        .filter_map(|route| {
+            let verb = route_static_segments(route.path)
+                .into_iter()
+                .find_map(segment_starts_with_verb)?;
+            Some(RuleDiagnostic {
+                range: route.range,
+                message: format!("avoid action verb `{verb}` in HTTP route path"),
+                help: Some(
+                    "model the route as a resource path and choose the action with the HTTP method"
+                        .to_string(),
+                ),
+                note: None,
+                fix: None,
+            })
+        })
+        .collect()
+}
+
+fn api_prefer_resource_nouns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    route_paths(ctx)
+        .into_iter()
+        .filter_map(|route| {
+            let first = route_static_segments(route.path).into_iter().next()?;
+            let verb = segment_starts_with_verb(first)?;
+            Some(RuleDiagnostic {
+                range: route.range,
+                message: format!("HTTP route path should start with a resource noun, not `{verb}`"),
+                help: Some("prefer paths such as `/users`, `/products`, or `/orders`".to_string()),
+                note: None,
+                fix: None,
+            })
+        })
+        .collect()
+}
+
+fn api_prefer_plural_resources(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    route_paths(ctx)
+        .into_iter()
+        .filter_map(|route| {
+            let first = route_static_segments(route.path).into_iter().next()?;
+            let lower = first.to_ascii_lowercase();
+            if lower.ends_with('s')
+                || SINGLETON_RESOURCES.contains(&lower.as_str())
+                || segment_starts_with_verb(first).is_some()
+            {
+                return None;
+            }
+            Some(RuleDiagnostic {
+                range: route.range,
+                message: format!("prefer plural resource name `{first}s` in HTTP route path"),
+                help: Some(
+                    "use plural collection names such as `/users` for REST resources".to_string(),
+                ),
+                note: None,
+                fix: None,
+            })
+        })
+        .collect()
+}
+
+fn http_no_raw_status_code(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let tokens = ctx.tokens;
+    let mut diagnostics = Vec::new();
+    for index in 0..tokens.len() {
+        if !matches!(tokens[index].token, Token::Dot) {
+            continue;
+        }
+        let is_status_call = matches!(tokens.get(index + 1).map(|token| &token.token), Some(Token::Ident(method)) if method == "status")
+            && matches!(
+                tokens.get(index + 2).map(|token| &token.token),
+                Some(Token::LParen)
+            );
+        if !is_status_call {
+            continue;
+        }
+        let Some(status_token) = tokens.get(index + 3) else {
+            continue;
+        };
+        let Token::IntLit(status) = status_token.token else {
+            continue;
+        };
+        let help = http_status_member(status)
+            .map(|member| format!("use `reply.status(HttpStatus.{member})` instead"))
+            .unwrap_or_else(|| {
+                "use a named `HttpStatus` member instead of a raw number".to_string()
+            });
+        diagnostics.push(RuleDiagnostic {
+            range: status_token.range.clone(),
+            message: format!("avoid raw HTTP status code `{status}`"),
+            help: Some(help),
+            note: None,
+            fix: None,
+        });
+    }
+    diagnostics
+}
+
+fn http_status_member(status: i128) -> Option<&'static str> {
+    match status {
+        200 => Some("Ok"),
+        201 => Some("Created"),
+        202 => Some("Accepted"),
+        204 => Some("NoContent"),
+        400 => Some("BadRequest"),
+        401 => Some("Unauthorized"),
+        403 => Some("Forbidden"),
+        404 => Some("NotFound"),
+        409 => Some("Conflict"),
+        422 => Some("UnprocessableEntity"),
+        500 => Some("InternalServerError"),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum ApiLayer {

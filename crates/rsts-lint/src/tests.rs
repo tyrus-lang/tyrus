@@ -174,6 +174,74 @@ export const getUserController = (reply: HttpReply<UserResponse>): void => {
 }
 
 #[test]
+fn http_no_raw_status_code_fires_on_numeric_reply_status() {
+    let source = r#"
+const getUserController = (reply: HttpReply<UserResponse>): void => {
+    reply.status(200).send({ id: "user-1" });
+    reply.status(HttpStatus.Created).send({ id: "user-2" });
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "http-no-raw-status-code");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(&source[hits[0].range.clone()], "200");
+    assert!(hits[0]
+        .help
+        .as_deref()
+        .unwrap_or("")
+        .contains("HttpStatus.Ok"));
+}
+
+#[test]
+fn api_no_verb_in_path_fires_on_action_paths() {
+    let source = r#"
+const registerRoutes = (app: HttpRouter): void => {
+    app.get("/getUsers", { response: { 200: UserResponse }, handler: getUsersController });
+    app.post("/users/create", { response: { 201: UserResponse }, handler: createUserController });
+    app.get("/users", { response: { 200: UserResponse }, handler: listUsersController });
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "api-no-verb-in-path");
+    assert_eq!(hits.len(), 2, "diagnostics: {diagnostics:#?}");
+    assert!(hits
+        .iter()
+        .any(|diagnostic| &source[diagnostic.range.clone()] == "\"/getUsers\""));
+    assert!(hits
+        .iter()
+        .any(|diagnostic| &source[diagnostic.range.clone()] == "\"/users/create\""));
+}
+
+#[test]
+fn api_prefer_resource_nouns_fires_on_action_first_segment() {
+    let source = r#"
+const registerRoutes = (app: HttpRouter): void => {
+    app.post("/createUser", { response: { 201: UserResponse }, handler: createUserController });
+    app.get("/users/:id", { response: { 200: UserResponse }, handler: getUserController });
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "api-prefer-resource-nouns");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(&source[hits[0].range.clone()], "\"/createUser\"");
+}
+
+#[test]
+fn api_prefer_plural_resources_fires_on_singular_resource() {
+    let source = r#"
+const registerRoutes = (app: HttpRouter): void => {
+    app.get("/user/:id", { response: { 200: UserResponse }, handler: getUserController });
+    app.get("/users", { response: { 200: UserResponse }, handler: listUsersController });
+    app.get("/health", { response: { 200: HealthResponse }, handler: healthController });
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "api-prefer-plural-resources");
+    assert_eq!(hits.len(), 1, "diagnostics: {diagnostics:#?}");
+    assert_eq!(&source[hits[0].range.clone()], "\"/user/:id\"");
+}
+
+#[test]
 fn no_upward_imports_fires_for_lower_layers_importing_higher_layers() {
     let root =
         std::env::temp_dir().join(format!("rsts-lint-upward-imports-{}", std::process::id()));

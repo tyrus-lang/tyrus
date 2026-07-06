@@ -395,6 +395,7 @@ fn compiler_diagnostic(diagnostic: &AnalysisDiagnostic) -> LintDiagnostic {
 
 fn is_lint_owned_analysis_diagnostic(diagnostic: &AnalysisDiagnostic) -> bool {
     diagnostic.code == rsts_core::definite_assignment::USE_BEFORE_ASSIGN
+        || diagnostic.code == "http-no-raw-status-code"
         || (diagnostic.code == rsts_core::definite_assignment::NEVER_ASSIGNED
             && diagnostic
                 .message
