@@ -1814,15 +1814,15 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 
 ### Fase 7 — `rsts new --api`
 
-- [ ] Gerar estrutura `routes/`, `controllers/`, `services/`, `repositories/`, `models/` e `schemas/`.
-- [ ] Gerar `rsts-lint.json` com regras de arquitetura recomendadas.
-- [ ] Gerar exemplo funcional com rota GET.
-- [ ] Gerar exemplo funcional com rota POST.
-- [ ] Gerar schemas com Validator Decorations.
+- [x] Gerar estrutura `routes/`, `controllers/`, `services/`, `repositories/`, `models/` e `schemas/`.
+- [x] Gerar `rsts-lint.json` com regras de arquitetura recomendadas.
+- [x] Gerar exemplo funcional com rota GET.
+- [x] Gerar exemplo funcional com rota POST.
+- [x] Gerar schemas com Validator Decorations.
 - [ ] Gerar controller usando a API oficial de resposta definida nas fases anteriores.
-- [ ] Gerar service sem dependência de `reply`.
-- [ ] Gerar repository como placeholder seguro, sem fingir integração real com banco se ela ainda não existir.
-- [ ] Atualizar testes do comando `rsts new --api`.
+- [x] Gerar service sem dependência de `reply`.
+- [x] Gerar repository como placeholder seguro, sem fingir integração real com banco se ela ainda não existir.
+- [x] Atualizar testes do comando `rsts new --api`.
 
 ### Fase 8 — Regras de arquitetura no `rsts-lint`
 

@@ -484,7 +484,8 @@ So switching `security.envFile` to another name (e.g. `.env.test`) needs no `.gi
 ## CLI Commands
 
 ```bash
-rsts new <name>    # scaffold a new project
+rsts new <name> [--target script|cli|api]
+                   # scaffold a new project for a script, CLI app, or HTTP API
 rsts info          # show name, version, description, and authors
 rsts build [--rotate-seal-key]
                    # compile the project; rotate the sealed-env key when requested
