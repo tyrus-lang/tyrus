@@ -371,7 +371,7 @@ impl ModuleLoader<'_> {
             return Err(rendered);
         }
 
-        let mut declarations = HashMap::new();
+        let mut local_declarations = Vec::new();
         for item in &program.items {
             let Some(name) = item_name(item) else {
                 continue;
@@ -387,15 +387,20 @@ impl ModuleLoader<'_> {
             } else {
                 format!("__rsts_module_{module_id}_{name}")
             };
+            local_declarations.push((name.to_string(), target.clone(), item));
+            symbols.insert(name.to_string(), target);
+        }
+
+        let mut declarations = HashMap::new();
+        for (name, target, item) in local_declarations {
             let info = ExportInfo {
-                target: target.clone(),
+                target,
                 ty: item_type(item).unwrap(),
                 interface_fields: item_interface_fields(item),
                 type_alias_ty: item_type_alias_ty(item),
                 enum_info: item_enum_info(item),
             };
-            declarations.insert(name.to_string(), info);
-            symbols.insert(name.to_string(), target);
+            declarations.insert(name, info);
         }
 
         let mut exports = HashMap::new();
@@ -540,9 +545,56 @@ impl Renamer {
 
     fn rename_item(&mut self, item: Item) -> Item {
         match item {
-            item @ Item::InterfaceDecl { .. } => item,
-            item @ Item::TypeAlias { .. } => item,
-            item @ Item::EnumDecl { .. } => item,
+            Item::InterfaceDecl {
+                name,
+                type_params,
+                mut extends,
+                mut fields,
+                from_type_alias,
+            } => {
+                for ty in &mut extends {
+                    self.rename_type(ty);
+                }
+                for field in &mut fields {
+                    self.rename_type(&mut field.ty);
+                }
+                Item::InterfaceDecl {
+                    name: self.rename_global(&name),
+                    type_params,
+                    extends,
+                    fields,
+                    from_type_alias,
+                }
+            }
+            Item::TypeAlias {
+                name,
+                type_params,
+                mut ty,
+                mut merged_fields,
+            } => {
+                self.rename_type(&mut ty);
+                for field in &mut merged_fields {
+                    self.rename_type(&mut field.ty);
+                }
+                Item::TypeAlias {
+                    name: self.rename_global(&name),
+                    type_params,
+                    ty,
+                    merged_fields,
+                }
+            }
+            Item::EnumDecl {
+                name,
+                mut repr,
+                members,
+            } => {
+                self.rename_type(&mut repr);
+                Item::EnumDecl {
+                    name: self.rename_global(&name),
+                    repr,
+                    members,
+                }
+            }
             Item::FnDecl {
                 name,
                 type_params,

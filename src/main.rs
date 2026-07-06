@@ -451,27 +451,20 @@ fn write_target_sources(root: &Path, target: Target) {
             fs::write(
                 root.join("src/routes/user.rsts"),
                 concat!(
-                    "import { HttpStatus } from \"rsts:http\";\n",
                     "import { createUserController, getUserController } from \"../controllers/user\";\n",
-                    "import { CreateUserBody, UserParams, UserResponse } from \"../schemas/user\";\n",
+                    "import { CreateUserBody, CreateUserRequest, GetUserRequest, UserParams, UserResponse } from \"../schemas/user\";\n",
                     "\n",
                     "export const registerUserRoutes = (app: HttpRouter): void => {\n",
                     "    app.get(\"/users/:id\", {\n",
                     "        params: UserParams,\n",
                     "        response: { 200: UserResponse },\n",
-                    "        handler: (request, reply) => {\n",
-                    "            const user: UserResponse = getUserController(request.params.id);\n",
-                    "            reply.status(HttpStatus.Ok).send(user);\n",
-                    "        },\n",
+                    "        handler: getUserController,\n",
                     "    });\n",
                     "\n",
                     "    app.post(\"/users\", {\n",
                     "        body: CreateUserBody,\n",
                     "        response: { 201: UserResponse },\n",
-                    "        handler: (request, reply) => {\n",
-                    "            const user: UserResponse = createUserController(request.body);\n",
-                    "            reply.status(HttpStatus.Created).send(user);\n",
-                    "        },\n",
+                    "        handler: createUserController,\n",
                     "    });\n",
                     "};\n",
                 ),
@@ -480,16 +473,20 @@ fn write_target_sources(root: &Path, target: Target) {
             fs::write(
                 root.join("src/controllers/user.rsts"),
                 concat!(
+                    "import { HttpReply, HttpStatus } from \"rsts:http\";\n",
                     "import { createUserService, getUserService } from \"../services/user\";\n",
-                    "import { CreateUserBody, UserResponse } from \"../schemas/user\";\n",
+                    "import { CreateUserBody, CreateUserRequest, GetUserRequest, UserParams, UserResponse } from \"../schemas/user\";\n",
                     "\n",
-                    "export const getUserController = (id: string): UserResponse => {\n",
-                    "    return getUserService(id);\n",
-                    "};\n",
+                    "export function getUserController(request: GetUserRequest, reply: HttpReply<UserResponse>): void {\n",
+                    "    const user: UserResponse = getUserService(request.params.id);\n",
+                    "    reply.status(HttpStatus.Ok).send(user);\n",
+                    "}\n",
                     "\n",
-                    "export const createUserController = (body: CreateUserBody): UserResponse => {\n",
-                    "    return createUserService(body);\n",
-                    "};\n",
+                    "export function createUserController(request: CreateUserRequest, reply: HttpReply<UserResponse>): void {\n",
+                    "    const body: CreateUserBody = request.body;\n",
+                    "    const user: UserResponse = createUserService(body);\n",
+                    "    reply.status(HttpStatus.Created).send(user);\n",
+                    "}\n",
                 ),
             )
             .unwrap();
@@ -545,9 +542,17 @@ fn write_target_sources(root: &Path, target: Target) {
                     "    id: string;\n",
                     "}\n",
                     "\n",
+                    "export interface GetUserRequest {\n",
+                    "    readonly params: UserParams;\n",
+                    "}\n",
+                    "\n",
                     "export interface CreateUserBody {\n",
                     "    @minLength(1)\n",
                     "    name: string;\n",
+                    "}\n",
+                    "\n",
+                    "export interface CreateUserRequest {\n",
+                    "    readonly body: CreateUserBody;\n",
                     "}\n",
                     "\n",
                     "export interface UserResponse {\n",
@@ -1257,11 +1262,21 @@ mod tests {
         assert!(routes.contains("app.post(\"/users\""));
         assert!(routes.contains("params: UserParams"));
         assert!(routes.contains("body: CreateUserBody"));
-        assert!(routes.contains("reply.status(HttpStatus.Ok).send(user);"));
-        assert!(routes.contains("reply.status(HttpStatus.Created).send(user);"));
+        assert!(routes.contains("handler: getUserController"));
+        assert!(routes.contains("handler: createUserController"));
+        assert!(!routes.contains("reply.status("));
         let controller = fs::read_to_string(root.join("src/controllers/user.rsts")).unwrap();
+        assert!(controller.contains("from \"rsts:http\""));
+        assert!(controller.contains("HttpReply<UserResponse>"));
         assert!(controller.contains("getUserController"));
         assert!(controller.contains("createUserController"));
+        assert!(controller.contains("request: GetUserRequest"));
+        assert!(controller.contains("request: CreateUserRequest"));
+        assert!(controller.contains("reply.status(HttpStatus.Ok).send(user);"));
+        assert!(controller.contains("reply.status(HttpStatus.Created).send(user);"));
+        let schemas = fs::read_to_string(root.join("src/schemas/user.rsts")).unwrap();
+        assert!(schemas.contains("export interface GetUserRequest"));
+        assert!(schemas.contains("export interface CreateUserRequest"));
         assert!(!root.join("src/prompts").exists());
         fs::remove_dir_all(&root).unwrap();
     }

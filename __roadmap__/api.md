@@ -1820,7 +1820,7 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 - [x] Gerar exemplo funcional com rota GET.
 - [x] Gerar exemplo funcional com rota POST.
 - [x] Gerar schemas com Validator Decorations.
-- [ ] Gerar controller usando a API oficial de resposta definida nas fases anteriores.
+- [x] Gerar controller usando a API oficial de resposta definida nas fases anteriores.
 - [x] Gerar service sem dependência de `reply`.
 - [x] Gerar repository como placeholder seguro, sem fingir integração real com banco se ela ainda não existir.
 - [x] Atualizar testes do comando `rsts new --api`.

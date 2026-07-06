@@ -124,6 +124,64 @@ fn resolves_native_http_status_import() {
 }
 
 #[test]
+fn renames_imported_interface_declarations_with_their_references() {
+    let root = std::env::temp_dir().join(format!(
+        "rsts-module-interface-rename-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("model.rsts"),
+        r#"
+            export interface User {
+                id: string;
+            }
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("repository.rsts"),
+        r#"
+            import { User } from "./model";
+            export function findUser(): User {
+                return { id: "user-1" };
+            }
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.rsts"),
+        r#"
+            import { findUser } from "./repository";
+            import { User } from "./model";
+            const user: User = findUser();
+            console.log(user.id);
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.rsts"), None).unwrap();
+    let renamed_user = program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::InterfaceDecl { name, .. }
+                if name.starts_with("__rsts_module_") && name.ends_with("_User") =>
+            {
+                Some(name.clone())
+            }
+            _ => None,
+        })
+        .expect("expected renamed imported interface");
+    assert!(program.items.iter().any(|item| matches!(
+        item,
+        Item::FnDecl { ret_type, .. } if ret_type == &Type::Named(renamed_user.clone())
+    )));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn rejects_circular_imports() {
     let root = std::env::temp_dir().join(format!("rsts-module-cycle-test-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
