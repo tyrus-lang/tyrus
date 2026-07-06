@@ -115,7 +115,7 @@ pub static RULES: &[RuleMeta] = &[
         default: Severity::Warn,
         category: Category::Safety,
         fixable: false,
-        implemented: false,
+        implemented: true,
         description: "Warns when HTTP controllers catch expected errors instead of letting services map them.",
     },
     RuleMeta {
@@ -211,7 +211,7 @@ pub static RULES: &[RuleMeta] = &[
         default: Severity::Warn,
         category: Category::Safety,
         fixable: false,
-        implemented: false,
+        implemented: true,
         description: "Warns when API code skips the route-controller-service-repository layering.",
     },
     RuleMeta {
@@ -267,7 +267,7 @@ pub static RULES: &[RuleMeta] = &[
         default: Severity::Error,
         category: Category::Safety,
         fixable: false,
-        implemented: false,
+        implemented: true,
         description: "Forbids imports from lower API layers back into higher layers.",
     },
     RuleMeta {
@@ -347,7 +347,7 @@ pub static RULES: &[RuleMeta] = &[
         default: Severity::Warn,
         category: Category::Safety,
         fixable: false,
-        implemented: false,
+        implemented: true,
         description: "Warns when repositories throw HTTP-layer errors instead of database/domain errors.",
     },
     RuleMeta {
@@ -363,7 +363,7 @@ pub static RULES: &[RuleMeta] = &[
         default: Severity::Warn,
         category: Category::Complexity,
         fixable: false,
-        implemented: false,
+        implemented: true,
         description: "Warns when route modules contain business logic instead of declarations.",
     },
     RuleMeta {

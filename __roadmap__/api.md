@@ -1827,20 +1827,20 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 
 ### Fase 8 — Regras de arquitetura no `rsts-lint`
 
-- [ ] Implementar `repository-only-db-access`.
-- [ ] Implementar `controller-no-db-access`.
-- [ ] Implementar `route-no-business-logic`.
-- [ ] Implementar `controller-no-try-catch`.
+- [ ] Implementar `repository-only-db-access`. Item pendente pelo motivo de ainda não existir API oficial de banco para identificar acesso real a banco sem heurística frágil.
+- [ ] Implementar `controller-no-db-access`. Item pendente pelo motivo de ainda não existir API oficial de banco para distinguir acesso direto a banco de chamadas legítimas a repository.
+- [x] Implementar `route-no-business-logic`.
+- [x] Implementar `controller-no-try-catch`.
 - [x] Implementar `service-no-reply`.
-- [ ] Implementar `repository-no-http-error`.
-- [ ] Implementar `controller-must-send-response` quando não estiver coberto pelo checker.
-- [ ] Implementar `http-no-raw-status-code`.
-- [ ] Implementar `api-no-verb-in-path`.
-- [ ] Implementar `api-prefer-resource-nouns`.
-- [ ] Implementar `api-prefer-plural-resources`.
-- [ ] Implementar `no-layer-skip`.
-- [ ] Implementar `no-upward-imports`.
-- [ ] Garantir que todas as regras tenham códigos estáveis, mensagens em inglês e testes.
+- [x] Implementar `repository-no-http-error`.
+- [ ] Implementar `controller-must-send-response` quando não estiver coberto pelo checker. Item pendente pelo motivo de o checker já cobrir handlers HTTP tipados, mas ainda faltar decidir se o lint deve apenas espelhar esse diagnóstico ou cobrir convenções adicionais de arquivos em `controllers/`.
+- [ ] Implementar `http-no-raw-status-code`. Item pendente pelo motivo de ser uma regra específica de expressão HTTP/status e não do bloco de camadas implementado agora.
+- [ ] Implementar `api-no-verb-in-path`. Item pendente pelo motivo de pertencer ao bloco de regras REST sobre paths e métodos, separado das regras de camadas.
+- [ ] Implementar `api-prefer-resource-nouns`. Item pendente pelo motivo de pertencer ao bloco de regras REST sobre nomenclatura de recursos, separado das regras de camadas.
+- [ ] Implementar `api-prefer-plural-resources`. Item pendente pelo motivo de pertencer ao bloco de regras REST sobre pluralização de recursos, separado das regras de camadas.
+- [x] Implementar `no-layer-skip`.
+- [x] Implementar `no-upward-imports`.
+- [ ] Garantir que todas as regras tenham códigos estáveis, mensagens em inglês e testes. Item pendente pelo motivo de a Fase 8 ainda ter regras REST/status/DB sem implementação.
 
 ### Fase 9 — Repository, banco e erros de persistência
 

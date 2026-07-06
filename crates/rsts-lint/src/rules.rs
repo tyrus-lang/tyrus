@@ -11,10 +11,13 @@ use std::ops::Range;
 /// Dispatch a rule by name.
 pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
     match rule {
+        "controller-no-try-catch" => controller_no_try_catch(ctx),
+        "no-layer-skip" => no_layer_skip(ctx),
         "no-unused-vars" => no_unused_vars(ctx),
         "no-unused-imports" => no_unused_imports(ctx),
         "no-unused-functions" => no_unused_functions(ctx),
         "no-duplicate-imports" => no_duplicate_imports(ctx),
+        "no-upward-imports" => no_upward_imports(ctx),
         "prefer-const" => prefer_const(ctx),
         "no-shadow" => no_shadow(ctx),
         "no-null-literal" => no_null_literal(ctx),
@@ -29,12 +32,149 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
         "no-unnecessary-allocation" => no_unnecessary_allocation(ctx),
         "no-uninitialized-variable" => no_uninitialized_variable(ctx),
         "no-string-concat-in-loop" => no_string_concat_in_loop(ctx),
+        "repository-no-http-error" => repository_no_http_error(ctx),
+        "route-no-business-logic" => route_no_business_logic(ctx),
         "service-no-reply" => service_no_reply(ctx),
         _ => Vec::new(),
     }
 }
 
 // ── Symbol-based rules ────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ApiLayer {
+    Routes,
+    Controllers,
+    Services,
+    Repositories,
+}
+
+impl ApiLayer {
+    fn label(self) -> &'static str {
+        match self {
+            ApiLayer::Routes => "routes",
+            ApiLayer::Controllers => "controllers",
+            ApiLayer::Services => "services",
+            ApiLayer::Repositories => "repositories",
+        }
+    }
+}
+
+fn current_api_layer(ctx: &LintContext) -> Option<ApiLayer> {
+    ctx.file.and_then(|file| {
+        file.components()
+            .find_map(|component| layer_from_segment(&component.as_os_str().to_string_lossy()))
+    })
+}
+
+fn layer_from_segment(segment: &str) -> Option<ApiLayer> {
+    match segment {
+        "routes" => Some(ApiLayer::Routes),
+        "controllers" => Some(ApiLayer::Controllers),
+        "services" => Some(ApiLayer::Services),
+        "repositories" => Some(ApiLayer::Repositories),
+        _ => None,
+    }
+}
+
+fn import_api_layer(source: &str) -> Option<ApiLayer> {
+    source
+        .split('/')
+        .filter(|segment| !segment.is_empty() && *segment != "." && *segment != "..")
+        .find_map(layer_from_segment)
+}
+
+fn api_layer_imports<'a>(ctx: &'a LintContext) -> Vec<(&'a rsts_core::analysis::Symbol, ApiLayer)> {
+    ctx.analysis
+        .symbols
+        .iter()
+        .filter_map(|symbol| {
+            if symbol.kind != SymbolKind::Import {
+                return None;
+            }
+            let source = symbol.import_source.as_deref()?;
+            let layer = import_api_layer(source)?;
+            Some((symbol, layer))
+        })
+        .collect()
+}
+
+fn controller_no_try_catch(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    if current_api_layer(ctx) != Some(ApiLayer::Controllers) {
+        return Vec::new();
+    }
+    ctx.tokens
+        .iter()
+        .filter(|token| matches!(token.token, Token::Try | Token::Catch))
+        .map(|token| RuleDiagnostic {
+            range: token.range.clone(),
+            message: "controller module should not catch expected errors".to_string(),
+            help: Some(
+                "let the service return domain results or throw domain errors, then map them at the controller boundary"
+                    .to_string(),
+            ),
+            note: None,
+            fix: None,
+        })
+        .collect()
+}
+
+fn no_layer_skip(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let Some(current) = current_api_layer(ctx) else {
+        return Vec::new();
+    };
+    api_layer_imports(ctx)
+        .into_iter()
+        .filter_map(|(symbol, target)| {
+            let skips_layer = matches!(
+                (current, target),
+                (
+                    ApiLayer::Routes,
+                    ApiLayer::Services | ApiLayer::Repositories
+                ) | (ApiLayer::Controllers, ApiLayer::Repositories)
+            );
+            skips_layer.then(|| RuleDiagnostic {
+                range: symbol.declaration.clone(),
+                message: format!(
+                    "`{}` imports `{}` and skips the expected API layer",
+                    current.label(),
+                    target.label()
+                ),
+                help: Some(
+                    "depend on the next layer down instead of jumping across API layers"
+                        .to_string(),
+                ),
+                note: None,
+                fix: None,
+            })
+        })
+        .collect()
+}
+
+fn no_upward_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let Some(current) = current_api_layer(ctx) else {
+        return Vec::new();
+    };
+    api_layer_imports(ctx)
+        .into_iter()
+        .filter_map(|(symbol, target)| {
+            (target < current).then(|| RuleDiagnostic {
+                range: symbol.declaration.clone(),
+                message: format!(
+                    "`{}` module must not import upward from `{}`",
+                    current.label(),
+                    target.label()
+                ),
+                help: Some(
+                    "move shared code to schemas/models or depend only on lower API layers"
+                        .to_string(),
+                ),
+                note: None,
+                fix: None,
+            })
+        })
+        .collect()
+}
 
 fn is_used(ctx: &LintContext, declaration: &Range<usize>) -> bool {
     ctx.analysis
@@ -255,6 +395,113 @@ fn no_unused_functions(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             fix: None,
         })
         .collect()
+}
+
+fn repository_no_http_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    if current_api_layer(ctx) != Some(ApiLayer::Repositories) {
+        return Vec::new();
+    }
+    let mut diagnostics = Vec::new();
+    for symbol in &ctx.analysis.symbols {
+        if symbol.kind == SymbolKind::Import
+            && symbol.import_source.as_deref() == Some("rsts:http")
+            && symbol.imported_name.as_deref().unwrap_or(&symbol.name) == "HttpError"
+        {
+            diagnostics.push(RuleDiagnostic {
+                range: symbol.declaration.clone(),
+                message: "repository module should not depend on `HttpError`".to_string(),
+                help: Some(
+                    "throw a database/domain error or return null and let the service decide"
+                        .to_string(),
+                ),
+                note: None,
+                fix: None,
+            });
+        }
+    }
+    for reference in &ctx.analysis.references {
+        if reference.name == "HttpError" {
+            diagnostics.push(RuleDiagnostic {
+                range: reference.range.clone(),
+                message: "repository module should not throw `HttpError`".to_string(),
+                help: Some(
+                    "throw a database/domain error or return null and let the service decide"
+                        .to_string(),
+                ),
+                note: None,
+                fix: None,
+            });
+        }
+    }
+    diagnostics
+}
+
+fn route_no_business_logic(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    if current_api_layer(ctx) != Some(ApiLayer::Routes) {
+        return Vec::new();
+    }
+    let mut diagnostics = Vec::new();
+    for (symbol, target) in api_layer_imports(ctx) {
+        if matches!(target, ApiLayer::Services | ApiLayer::Repositories) {
+            diagnostics.push(RuleDiagnostic {
+                range: symbol.declaration.clone(),
+                message: format!(
+                    "route module should not import `{}` directly",
+                    target.label()
+                ),
+                help: Some(
+                    "keep route files declarative and call controllers from route handlers"
+                        .to_string(),
+                ),
+                note: None,
+                fix: None,
+            });
+        }
+    }
+    diagnostics.extend(inline_route_handler_diagnostics(ctx));
+    diagnostics
+}
+
+fn inline_route_handler_diagnostics(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let mut diagnostics = Vec::new();
+    for (index, token) in ctx.tokens.iter().enumerate() {
+        if !matches!(&token.token, Token::Ident(name) if name == "handler") {
+            continue;
+        }
+        let Some(next) = ctx.tokens.get(index + 1) else {
+            continue;
+        };
+        if !matches!(next.token, Token::Colon) {
+            continue;
+        }
+        let mut depth = 0i32;
+        let mut cursor = index + 2;
+        while let Some(candidate) = ctx.tokens.get(cursor) {
+            match candidate.token {
+                Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+                Token::RParen | Token::RBracket | Token::RBrace => {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                }
+                Token::Comma if depth == 0 => break,
+                Token::Arrow => {
+                    diagnostics.push(RuleDiagnostic {
+                        range: token.range.clone(),
+                        message: "route module should not define inline handler business logic".to_string(),
+                        help: Some("move the handler body to a controller and reference the controller from the route".to_string()),
+                        note: None,
+                        fix: None,
+                    });
+                    break;
+                }
+                _ => {}
+            }
+            cursor += 1;
+        }
+    }
+    diagnostics
 }
 
 fn service_no_reply(ctx: &LintContext) -> Vec<RuleDiagnostic> {

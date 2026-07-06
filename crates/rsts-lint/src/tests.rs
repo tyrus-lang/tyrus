@@ -174,6 +174,163 @@ export const getUserController = (reply: HttpReply<UserResponse>): void => {
 }
 
 #[test]
+fn no_upward_imports_fires_for_lower_layers_importing_higher_layers() {
+    let root =
+        std::env::temp_dir().join(format!("rsts-lint-upward-imports-{}", std::process::id()));
+    let services = root.join("src/services");
+    let controllers = root.join("src/controllers");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&services).unwrap();
+    std::fs::create_dir_all(&controllers).unwrap();
+    std::fs::write(
+        controllers.join("user.rsts"),
+        "export const getUserController = (): void => {};\n",
+    )
+    .unwrap();
+    let source = "import { getUserController } from \"../controllers/user\";\n\nexport const getUserService = (): void => {\n    getUserController();\n};\n";
+    std::fs::write(services.join("user.rsts"), source).unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = project_rule_diagnostics(&reports, "no-upward-imports");
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(&source[diagnostics[0].range.clone()], "getUserController");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn no_layer_skip_fires_for_route_and_controller_layer_jumps() {
+    let root = std::env::temp_dir().join(format!("rsts-lint-layer-skip-{}", std::process::id()));
+    let routes = root.join("src/routes");
+    let controllers = root.join("src/controllers");
+    let services = root.join("src/services");
+    let repositories = root.join("src/repositories");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&routes).unwrap();
+    std::fs::create_dir_all(&controllers).unwrap();
+    std::fs::create_dir_all(&services).unwrap();
+    std::fs::create_dir_all(&repositories).unwrap();
+    std::fs::write(
+        services.join("user.rsts"),
+        "export const getUserService = (): string => \"user-1\";\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repositories.join("user.rsts"),
+        "export const findUserRepository = (): string => \"user-1\";\n",
+    )
+    .unwrap();
+    std::fs::write(
+        routes.join("user.rsts"),
+        "import { getUserService } from \"../services/user\";\n\nexport const registerUserRoutes = (): void => {\n    getUserService();\n};\n",
+    )
+    .unwrap();
+    std::fs::write(
+        controllers.join("user.rsts"),
+        "import { findUserRepository } from \"../repositories/user\";\n\nexport const getUserController = (): void => {\n    findUserRepository();\n};\n",
+    )
+    .unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = project_rule_diagnostics(&reports, "no-layer-skip");
+    assert_eq!(diagnostics.len(), 2, "diagnostics: {diagnostics:#?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn route_no_business_logic_fires_for_inline_handlers_and_service_imports() {
+    let root =
+        std::env::temp_dir().join(format!("rsts-lint-route-business-{}", std::process::id()));
+    let routes = root.join("src/routes");
+    let services = root.join("src/services");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&routes).unwrap();
+    std::fs::create_dir_all(&services).unwrap();
+    std::fs::write(
+        services.join("user.rsts"),
+        "export const getUserService = (): string => \"user-1\";\n",
+    )
+    .unwrap();
+    let source = r#"
+import { getUserService } from "../services/user";
+
+export const registerUserRoutes = (app: HttpRouter): void => {
+    app.get("/users", {
+        response: { 200: UserResponse },
+        handler: (request, reply) => {
+            getUserService();
+        },
+    });
+};
+"#;
+    std::fs::write(routes.join("user.rsts"), source).unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = project_rule_diagnostics(&reports, "route-no-business-logic");
+    assert_eq!(diagnostics.len(), 2, "diagnostics: {diagnostics:#?}");
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.message.contains("inline handler")
+            && &source[diagnostic.range.clone()] == "handler"
+    }));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn controller_no_try_catch_fires_in_controller_modules() {
+    let root = std::env::temp_dir().join(format!(
+        "rsts-lint-controller-try-catch-{}",
+        std::process::id()
+    ));
+    let controllers = root.join("src/controllers");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&controllers).unwrap();
+    let source = r#"
+export const getUserController = (): void => {
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+        console.log(error);
+    }
+};
+"#;
+    std::fs::write(controllers.join("user.rsts"), source).unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = project_rule_diagnostics(&reports, "controller-no-try-catch");
+    assert_eq!(diagnostics.len(), 2);
+    assert!(diagnostics
+        .iter()
+        .all(|diagnostic| matches!(&source[diagnostic.range.clone()], "try" | "catch")));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn repository_no_http_error_fires_in_repository_modules() {
+    let root = std::env::temp_dir().join(format!(
+        "rsts-lint-repository-http-error-{}",
+        std::process::id()
+    ));
+    let repositories = root.join("src/repositories");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&repositories).unwrap();
+    let source = r#"
+import { HttpError } from "rsts:http";
+
+export const findUserRepository = (): void => {
+    throw HttpError.NotFound("User not found");
+};
+"#;
+    std::fs::write(repositories.join("user.rsts"), source).unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = project_rule_diagnostics(&reports, "repository-no-http-error");
+    assert_eq!(diagnostics.len(), 2, "diagnostics: {diagnostics:#?}");
+    assert!(diagnostics
+        .iter()
+        .all(|diagnostic| &source[diagnostic.range.clone()] == "HttpError"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn rules_can_be_turned_off() {
     let source = r#"
 const unused: string = "x";
@@ -389,6 +546,17 @@ fn codes<'a>(
     code: &str,
 ) -> Vec<&'a crate::LintDiagnostic> {
     diagnostics.iter().filter(|d| d.code == code).collect()
+}
+
+fn project_rule_diagnostics<'a>(
+    reports: &'a [crate::FileReport],
+    code: &str,
+) -> Vec<&'a crate::LintDiagnostic> {
+    reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter())
+        .filter(|diagnostic| diagnostic.code == code)
+        .collect()
 }
 
 #[test]
