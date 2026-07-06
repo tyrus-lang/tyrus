@@ -371,7 +371,7 @@ pub static RULES: &[RuleMeta] = &[
         default: Severity::Error,
         category: Category::Safety,
         fixable: false,
-        implemented: false,
+        implemented: true,
         description: "Forbids services from depending on `HttpReply` or sending HTTP responses directly.",
     },
     RuleMeta {

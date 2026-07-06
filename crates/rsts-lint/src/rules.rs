@@ -29,6 +29,7 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
         "no-unnecessary-allocation" => no_unnecessary_allocation(ctx),
         "no-uninitialized-variable" => no_uninitialized_variable(ctx),
         "no-string-concat-in-loop" => no_string_concat_in_loop(ctx),
+        "service-no-reply" => service_no_reply(ctx),
         _ => Vec::new(),
     }
 }
@@ -254,6 +255,69 @@ fn no_unused_functions(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             fix: None,
         })
         .collect()
+}
+
+fn service_no_reply(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    if !is_service_file(ctx) {
+        return Vec::new();
+    }
+    let mut diagnostics = Vec::new();
+    for symbol in &ctx.analysis.symbols {
+        if symbol.kind == SymbolKind::Import
+            && symbol.import_source.as_deref() == Some("rsts:http")
+            && matches!(
+                symbol.imported_name.as_deref().unwrap_or(&symbol.name),
+                "HttpReply" | "HttpStatus"
+            )
+        {
+            diagnostics.push(RuleDiagnostic {
+                range: symbol.declaration.clone(),
+                message: format!(
+                    "service module must not depend on HTTP response API `{}`",
+                    symbol.name
+                ),
+                help: Some(
+                    "move response handling to a controller and keep services transport-agnostic"
+                        .to_string(),
+                ),
+                note: None,
+                fix: None,
+            });
+        }
+        if matches!(symbol.kind, SymbolKind::Parameter | SymbolKind::Variable)
+            && symbol.name == "reply"
+        {
+            diagnostics.push(RuleDiagnostic {
+                range: symbol.declaration.clone(),
+                message: "service module must not receive or create `reply`".to_string(),
+                help: Some("return domain data from the service and let the controller send the HTTP response".to_string()),
+                note: None,
+                fix: None,
+            });
+        }
+    }
+    for reference in &ctx.analysis.references {
+        if reference.name == "reply" {
+            diagnostics.push(RuleDiagnostic {
+                range: reference.range.clone(),
+                message: "service module must not use `reply`".to_string(),
+                help: Some(
+                    "return domain data from the service and let the controller send the HTTP response"
+                        .to_string(),
+                ),
+                note: None,
+                fix: None,
+            });
+        }
+    }
+    diagnostics
+}
+
+fn is_service_file(ctx: &LintContext) -> bool {
+    ctx.file.is_some_and(|file| {
+        file.components()
+            .any(|component| component.as_os_str() == "services")
+    })
 }
 
 fn no_shadow(ctx: &LintContext) -> Vec<RuleDiagnostic> {

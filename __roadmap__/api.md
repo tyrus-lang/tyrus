@@ -1831,7 +1831,7 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 - [ ] Implementar `controller-no-db-access`.
 - [ ] Implementar `route-no-business-logic`.
 - [ ] Implementar `controller-no-try-catch`.
-- [ ] Implementar `service-no-reply`.
+- [x] Implementar `service-no-reply`.
 - [ ] Implementar `repository-no-http-error`.
 - [ ] Implementar `controller-must-send-response` quando não estiver coberto pelo checker.
 - [ ] Implementar `http-no-raw-status-code`.

@@ -100,6 +100,80 @@ fn project_lint_loads_configured_env_schema_before_reporting_compiler_diagnostic
 }
 
 #[test]
+fn service_no_reply_fires_in_service_modules() {
+    let root = std::env::temp_dir().join(format!("rsts-lint-service-reply-{}", std::process::id()));
+    let services = root.join("src/services");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&services).unwrap();
+    let source = r#"
+import { HttpReply, HttpStatus } from "rsts:http";
+
+interface UserResponse {
+    id: string;
+}
+
+export const getUserService = (reply: HttpReply<UserResponse>): void => {
+    reply.status(HttpStatus.Ok).send({ id: "user-1" });
+};
+"#;
+    std::fs::write(services.join("user.rsts"), source).unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter())
+        .filter(|diagnostic| diagnostic.code == "service-no-reply")
+        .collect::<Vec<_>>();
+    assert!(
+        diagnostics.len() >= 3,
+        "expected import, parameter, and use diagnostics, got {diagnostics:#?}"
+    );
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.message.contains("HttpReply") && &source[diagnostic.range.clone()] == "HttpReply"
+    }));
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.message.contains("`reply`") && &source[diagnostic.range.clone()] == "reply"
+    }));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn service_no_reply_is_limited_to_service_modules() {
+    let root =
+        std::env::temp_dir().join(format!("rsts-lint-controller-reply-{}", std::process::id()));
+    let controllers = root.join("src/controllers");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&controllers).unwrap();
+    std::fs::write(
+        controllers.join("user.rsts"),
+        r#"
+import { HttpReply, HttpStatus } from "rsts:http";
+
+interface UserResponse {
+    id: string;
+}
+
+export const getUserController = (reply: HttpReply<UserResponse>): void => {
+    reply.status(HttpStatus.Ok).send({ id: "user-1" });
+};
+"#,
+    )
+    .unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter())
+        .filter(|diagnostic| diagnostic.code == "service-no-reply")
+        .collect::<Vec<_>>();
+    assert!(
+        diagnostics.is_empty(),
+        "controller modules must not trigger service-no-reply: {diagnostics:#?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn rules_can_be_turned_off() {
     let source = r#"
 const unused: string = "x";

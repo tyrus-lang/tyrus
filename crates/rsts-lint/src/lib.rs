@@ -31,6 +31,7 @@ pub struct SpannedToken {
 /// Everything a rule may inspect. Built once per file and shared by every rule.
 pub struct LintContext<'a> {
     pub source: &'a str,
+    pub file: Option<&'a Path>,
     pub program: &'a Program,
     pub analysis: &'a DocumentAnalysis,
     pub tokens: &'a [SpannedToken],
@@ -111,6 +112,7 @@ fn lint_source_with_options(
     let tokens = lex(source);
     let analysis = analyze(source);
     lint_source_with_analysis(
+        None,
         source,
         config,
         &tokens,
@@ -127,10 +129,11 @@ fn lint_file_source(
 ) -> Vec<LintDiagnostic> {
     let tokens = lex(source);
     let analysis = analyze_file_source(file, source, env_schema);
-    lint_source_with_analysis(source, config, &tokens, &analysis, true)
+    lint_source_with_analysis(Some(file), source, config, &tokens, &analysis, true)
 }
 
 fn lint_source_with_analysis(
+    file: Option<&Path>,
     source: &str,
     config: &LintConfig,
     tokens: &[SpannedToken],
@@ -147,7 +150,9 @@ fn lint_source_with_analysis(
     } else {
         Vec::new()
     };
-    diagnostics.extend(lint_rules_with_tokens(source, analysis, tokens, config));
+    diagnostics.extend(lint_rules_with_tokens(
+        file, source, analysis, tokens, config,
+    ));
     diagnostics.sort_by_key(|diagnostic| (diagnostic.range.start, diagnostic.range.end));
     diagnostics
 }
@@ -326,10 +331,11 @@ fn lint_rules_with_analysis(
     config: &LintConfig,
 ) -> Vec<LintDiagnostic> {
     let tokens = lex(source);
-    lint_rules_with_tokens(source, analysis, &tokens, config)
+    lint_rules_with_tokens(None, source, analysis, &tokens, config)
 }
 
 fn lint_rules_with_tokens(
+    file: Option<&Path>,
     source: &str,
     analysis: &DocumentAnalysis,
     tokens: &[SpannedToken],
@@ -341,6 +347,7 @@ fn lint_rules_with_tokens(
     };
     let context = LintContext {
         source,
+        file,
         program: &program,
         analysis,
         tokens,
