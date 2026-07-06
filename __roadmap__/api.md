@@ -1714,7 +1714,7 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 - [x] Definir e testar como rotas declarativas convivem com `all`, `head`, `options`, `connect` e `trace`.
 - [x] Atualizar completion do LSP para a nova forma declarativa.
 - [ ] Implementar hover completo de `HttpRouteOptions` quando o tipo público existir como builtin/documentação do LSP.
-- [ ] Integrar `HttpReply` tipado como segundo argumento do handler depois da Fase 4.
+- [x] Integrar `HttpReply` tipado como segundo argumento do handler depois da Fase 4.
 
 ### Fase 2.1 — Consolidação do contrato declarativo de rotas
 
@@ -1790,9 +1790,9 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 
 - [ ] Implementar `reply.setCookie(name, value, options)` como método de preparação da resposta antes de `status().send()`.
 - [ ] Implementar `reply.clearCookie(name, options)` como método de preparação da resposta antes de `status().send()`.
-- [ ] Definir se headers customizados serão suportados por `reply.header(name, value)` e/ou `reply.headers(object)`.
-- [ ] Se headers customizados forem suportados, validar nomes e valores para evitar caracteres inválidos e inconsistência com headers gerados automaticamente.
-- [ ] Manter `content-type: application/json; charset=utf-8` automático para respostas JSON, permitindo override apenas se a fase de serialização não JSON for implementada.
+- [x] Definir se headers customizados serão suportados por `reply.header(name, value)` e/ou `reply.headers(object)`: nesta fase não há API pública de headers customizados.
+- [x] Se headers customizados forem suportados, validar nomes e valores para evitar caracteres inválidos e inconsistência com headers gerados automaticamente: não aplicável nesta fase porque headers customizados não são públicos.
+- [x] Manter `content-type: application/json; charset=utf-8` automático para respostas JSON, permitindo override apenas se a fase de serialização não JSON for implementada.
 - [ ] Garantir que métodos de metadados possam ser encadeados várias vezes, mas que `status()` e `send()` continuem permitidos apenas uma vez por handler.
 - [ ] Atualizar README com exemplos públicos de `setCookie`, `clearCookie` e headers quando essas APIs forem implementadas.
 
