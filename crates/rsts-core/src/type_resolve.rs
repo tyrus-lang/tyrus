@@ -207,6 +207,23 @@ impl GenericDefs {
             "Extract" => return self.exclude_extract(name, &args, diags, true),
             "ReturnType" => return self.return_type(&args, diags),
             "Parameters" => return self.parameters(&args, diags),
+            "HttpReply" if args.len() == 1 => {
+                return Type::Apply {
+                    name: name.to_string(),
+                    args,
+                }
+            }
+            "HttpReply" => {
+                diags.push(ResolveDiag {
+                    code: "generic-arity",
+                    message: format!(
+                        "type `HttpReply` expects 1 type argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    subject: Some(name.to_string()),
+                });
+                return Type::Unknown;
+            }
             // Runtime collections written with generic syntax.
             "Set" if args.len() == 1 => {
                 return Type::Set(Box::new(args.into_iter().next().unwrap()))

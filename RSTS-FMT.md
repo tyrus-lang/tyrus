@@ -1,7 +1,6 @@
 # rsts-fmt Configuration
 
-The formatter reads `rsts-fmt.json` from the project root. All keys are optional;
-defaults are used when a key is absent.
+The formatter reads `rsts-fmt.json` from the project root. All keys are optional; defaults are used when a key is absent.
 
 - [`array_expand`](#array_expand)
 - [`blank_lines`](#blank_lines)
@@ -30,9 +29,7 @@ Controls when an array literal is expanded to multi-line.
 |------------|------------------------------|
 | `"simple"` | `"simple"`, `"expand-all"`   |
 
-- `"simple"` — expand only when at least one element is a complex expression
-  (function call, method call, nested literal, operator, etc.)
-  Example: `["a", "b", "c"]` stays inline; `[foo(1), bar(2)]` expands.
+- `"simple"` — expand only when at least one element is a complex expression (function call, method call, nested literal, operator, etc.) Example: `["a", "b", "c"]` stays inline; `[foo(1), bar(2)]` expands.
 - `"expand-all"` — always expand if there are multiple elements.
 
 ---
@@ -45,9 +42,7 @@ Controls blank lines between top-level items (imports, declarations, statements)
 |--------------|--------------------------|
 | `"collapse"` | `"collapse"`, `"off"`    |
 
-- `"collapse"` — add blank lines between imports and items sections and
-  around control flow blocks (if, while, for) inside function bodies.
-  Original blank lines between other statements are preserved.
+- `"collapse"` — add blank lines between imports and items sections and around control flow blocks (if, while, for) inside function bodies. Original blank lines between other statements are preserved.
 - `"off"` — the formatter does not add blank lines. Existing single blank lines are preserved, while repeated blank lines are collapsed.
 
 ---
@@ -67,9 +62,7 @@ When enabled, adds a blank line before and after block statements (if, for, for.
 
 ## `blank_lines_around_decorations`
 
-When enabled, adds a blank line around `interface`/`type` fields that carry
-validator decorations, so each decorated field stands on its own. Decorators are
-always printed on their own line above the field regardless of this setting.
+When enabled, adds a blank line around `interface`/`type` fields that carry validator decorations, so each decorated field stands on its own. Decorators are always printed on their own line above the field regardless of this setting.
 
 | Default | Values          |
 |---------|-----------------|
@@ -115,10 +108,7 @@ Whether to print a space between curly braces and their content.
 
 ## `brace_style`
 
-Controls placement of the opening brace of code blocks: function bodies and
-control-flow statements (`if`/`else`, `while`, `do`/`while`, `for`, `for...of`,
-`for...in`, `switch`, `match`, `try`/`catch`/`finally`). It does not affect
-object literals or `interface`/`type`/`enum` declarations.
+Controls placement of the opening brace of code blocks: function bodies and control-flow statements (`if`/`else`, `while`, `do`/`while`, `for`, `for...of`, `for...in`, `switch`, `match`, `try`/`catch`/`finally`). It does not affect object literals or `interface`/`type`/`enum` declarations.
 
 | Default        | Values                          |
 |----------------|---------------------------------|
@@ -132,8 +122,7 @@ object literals or `interface`/`type`/`enum` declarations.
   }
   ```
 
-- `"next-line"` — opening brace drops to its own line, and continuation
-  keywords (`else`, `catch`, `finally`, `while`) start a new line too:
+- `"next-line"` — opening brace drops to its own line, and continuation keywords (`else`, `catch`, `finally`, `while`) start a new line too:
 
   ```typescript
   if (cond)
@@ -181,25 +170,20 @@ Number of spaces per indentation level (used when `indent_style` is `"spaces"`).
 
 ## `imports_sort`
 
-Controls whether import declarations are sorted alphabetically and grouped by
-source type.
+Controls whether import declarations are sorted alphabetically and grouped by source type.
 
 | Default | Values          |
 |---------|-----------------|
 | `true`  | `true`, `false` |
 
-- `true` — sort imports alphabetically by module path, ignoring
-  `./`, `../`, `../../` prefixes. Language module imports (`rsts:…`) are
-  always placed at the top, followed by a blank line, then code imports.
+- `true` — sort imports alphabetically by module path, ignoring `./`, `../`, `../../` prefixes. Language module imports (`rsts:…`) are always placed at the top, followed by a blank line, then code imports.
 - `false` — preserve the original import order from the source file.
 
 ---
 
 ## `line_width`
 
-Maximum line length in characters. Arrays, object literals, function-call
-arguments, and ternary expressions that exceed this limit are automatically
-expanded to multi-line.
+Maximum line length in characters. Arrays, object literals, function-call arguments, and ternary expressions that exceed this limit are automatically expanded to multi-line.
 
 | Default | Values |
 |---------|--------|
@@ -215,8 +199,7 @@ Controls when an object literal is expanded to multi-line.
 |------------|------------------------------|
 | `"simple"` | `"simple"`, `"expand-all"`   |
 
-- `"simple"` — expand only when at least one value is a complex expression.
-  Example: `{ x: 1, y: 2 }` stays inline; `{ x: foo(1) }` expands.
+- `"simple"` — expand only when at least one value is a complex expression. Example: `{ x: 1, y: 2 }` stays inline; `{ x: foo(1) }` expands.
 - `"expand-all"` — always expand if there are multiple fields.
 
 ---
@@ -257,8 +240,7 @@ Preferred quotation mark for string literals.
 
 ## `remove_unused_imports`
 
-Removes unused import specifiers when enabled. If all specifiers in an import
-declaration are unused, the whole import declaration is removed.
+Removes unused import specifiers when enabled. If all specifiers in an import declaration are unused, the whole import declaration is removed.
 
 | Default | Values          |
 |---------|-----------------|
@@ -271,8 +253,7 @@ declaration are unused, the whole import declaration is removed.
 
 ## `trailing_comma`
 
-Controls whether a trailing comma is added after the last element in
-multi-line arrays and objects.
+Controls whether a trailing comma is added after the last element in multi-line arrays and objects.
 
 | Default | Values                |
 |---------|-----------------------|

@@ -9,6 +9,7 @@ description = "Language Server Protocol implementation for rsts."
 [dependencies]
 logos.workspace = true
 rsts-core = { path = "../rsts-core" }
+rsts-fmt = { path = "../rsts-fmt" }
 rsts-lint = { path = "../rsts-lint" }
 serde_json.workspace = true
 tokio.workspace = true

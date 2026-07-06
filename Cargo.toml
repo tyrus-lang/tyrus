@@ -17,7 +17,11 @@ members = [
     "crates/rsts-validators",
     "crates/rsts-fmt",
     "crates/rsts-lint",
+    "xtask",
 ]
+# The Zed extension is a separate WASM crate (targets wasm32, depends on
+# zed_extension_api); it is not part of this workspace.
+exclude = ["editors/zed"]
 resolver = "2"
 
 [workspace.package]

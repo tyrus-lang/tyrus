@@ -112,7 +112,7 @@ fn accepts_definitely_assigned_deferred_variables() {
         // Assigned from a function result (e.g. an API call).
         "const fetch = (): i32 => { return 1; }; const run = (): void => { let x: i32; x = fetch(); console.log(x); };",
         // Assigned inside a closure — not tracked, so never falsely flagged.
-        "const run = (): void => { let x: i32; const set = (): void => { x = 5; }; set(); console.log(x); };",
+        "const run = (): void => { let x: i32; const assign = (): void => { x = 5; }; assign(); console.log(x); };",
     ];
     for source in ok {
         assert!(
@@ -128,7 +128,7 @@ fn const_cannot_be_deferred() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     let error = Parser::new(tokens).parse_program().unwrap_err();
-    assert!(error.contains("const"), "got: {error}");
+    assert!(error.message.contains("const"), "got: {error}");
 }
 
 #[test]
@@ -224,8 +224,92 @@ fn rejects_semantically_invalid_programs() {
             "E0308",
         ),
         (
-            "interface Request { name?: string; } interface Response { ok: boolean; } const handler = (request: &Request): Response => ({ ok: true }); const app: HttpRouter = __rsts_http_createRouter(); app.post('/users', handler);",
+            "interface Request { name?: string; } interface Response { ok: boolean; } const handler = (request: &Request): Response => ({ ok: true }); const app: HttpRouter = __rsts_http_createRouter(); app.post('/users', { response: { 200: Response }, handler: handler });",
+            "http-reply-required",
+        ),
+        (
+            "interface Request { name: string; } interface Response { ok: boolean; } const handler = (request: &Request): Response => ({ ok: true }); const app: HttpRouter = __rsts_http_createRouter(); app.post('/users', { response: { 200: Response } });",
+            "E2741",
+        ),
+        (
+            "interface Request { name: string; } interface Response { ok: boolean; } const handler = (request: &Request): Response => ({ ok: true }); const app: HttpRouter = __rsts_http_createRouter(); app.post('/users', { response: { ok: Response }, handler: handler });",
             "E0308",
+        ),
+        (
+            "interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.post('/users', { body: MissingBody, response: { 200: Response }, handler: (request) => ({ ok: true }) });",
+            "E0308",
+        ),
+        (
+            "interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.post('/users', { response: { 200: Response }, handler: (request) => ({ ok: request.body.name }) });",
+            "E0609",
+        ),
+        (
+            "interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 99: Response }, handler: (request) => ({ ok: true }) });",
+            "E0308",
+        ),
+        (
+            "interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response, 200: Response }, handler: (request) => ({ ok: true }) });",
+            "E2300",
+        ),
+        (
+            "interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users/:id', { response: { 200: Response }, handler: (request) => ({ ok: true }) });",
+            "E2741",
+        ),
+        (
+            "interface Params { userId: string; } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users/:id', { params: Params, response: { 200: Response }, handler: (request) => ({ ok: true }) });",
+            "E2741",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(200).send({ ok: true }); } });",
+            "http-no-raw-status-code",
+        ),
+        (
+            "enum HttpStatus { Ok = 200, Created = 201 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Created).send({ ok: true }); } });",
+            "http-undeclared-response-status",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send('wrong'); } });",
+            "http-response-type-mismatch",
+        ),
+        (
+            "enum HttpStatus { NoContent = 204 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.delete('/users', { response: { 204: Response }, handler: (request, reply) => { reply.status(HttpStatus.NoContent).send({ ok: true }); } });",
+            "http-response-type-mismatch",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok); } });",
+            "http-missing-send",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { const ok: boolean = true; } });",
+            "http-missing-response",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); reply.status(HttpStatus.Ok).send({ ok: false }); } });",
+            "http-response-already-sent",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }).send({ ok: false }); } });",
+            "http-response-already-sent",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).status(HttpStatus.Ok).send({ ok: true }); } });",
+            "http-status-already-set",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { const found: boolean = true; if (found) { reply.status(HttpStatus.Ok).send({ ok: true }); } } });",
+            "http-missing-response",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { const found: boolean = true; if (found) { reply.status(HttpStatus.Ok).send({ ok: true }); } else { const ok: boolean = false; } } });",
+            "http-missing-response",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { return; } });",
+            "http-missing-response",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { const found: boolean = true; if (found) { reply.status(HttpStatus.Ok).send({ ok: true }); } reply.status(HttpStatus.Ok).send({ ok: false }); } });",
+            "http-response-already-sent",
         ),
         ("const values: i32[] = [1, 'two'];", "E0308"),
         ("const values: i32[] = [1]; values[0] = 2;", "E0384"),

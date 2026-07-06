@@ -1,9 +1,6 @@
 # rsts-lint Configuration
 
-The linter reads `rsts-lint.json` from the project root. The file is a flat
-JSON object mapping rule names to severities. There is no `extends`, no
-`presets`, and no `rules` key. Rules omitted from the file use their built-in
-default severity.
+The linter reads `rsts-lint.json` from the project root. The file is a flat JSON object mapping rule names to severities. There is no `extends`, no `presets`, and no `rules` key. Rules omitted from the file use their built-in default severity.
 
 ## Commands
 
@@ -13,9 +10,7 @@ Run the linter for the current project:
 rsts lint
 ```
 
-By default, the command lints every `.rsts` file under `src`. It reads
-`rsts-lint.json` from the project root when the file exists; otherwise it uses
-the built-in default severities.
+By default, the command lints every `.rsts` file under `src`. It reads `rsts-lint.json` from the project root when the file exists; otherwise it uses the built-in default severities.
 
 Create or update `rsts-lint.json` without changing existing rule severities:
 
@@ -23,9 +18,7 @@ Create or update `rsts-lint.json` without changing existing rule severities:
 rsts lint --init
 ```
 
-If the file does not exist, this writes the default lint configuration. If the
-file already exists, it adds any missing implemented rules and keeps the
-severities already configured by the project.
+If the file does not exist, this writes the default lint configuration. If the file already exists, it adds any missing implemented rules and keeps the severities already configured by the project.
 
 Create or reset `rsts-lint.json` to the default severities:
 
@@ -33,9 +26,7 @@ Create or reset `rsts-lint.json` to the default severities:
 rsts lint --default
 ```
 
-This overwrites `rsts-lint.json` with the built-in defaults for implemented
-rules. Use it when the project should discard its current lint severity
-overrides.
+This overwrites `rsts-lint.json` with the built-in defaults for implemented rules. Use it when the project should discard its current lint severity overrides.
 
 Severities:
 
@@ -96,8 +87,7 @@ Example:
 
 ## `exhaustive-match`
 
-Requires `match` over a closed type (enum, union, literal union, boolean) to cover
-every case. Enforced by the compiler (E0004).
+Requires `match` over a closed type (enum, union, literal union, boolean) to cover every case. Enforced by the compiler (E0004).
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|
@@ -240,8 +230,7 @@ enum Ratio {
 
 ## `no-force-unwrap`
 
-Forbids forced unwrap (`expr!`) on optional values. Enforced by the compiler
-(`E0716`).
+Forbids forced unwrap (`expr!`) on optional values. Enforced by the compiler (`E0716`).
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|
@@ -267,8 +256,7 @@ if (name) {
 
 ## `no-heterogeneous-enum`
 
-Forbids mixing value types within a primitive enum. Enforced by the compiler
-(E0702).
+Forbids mixing value types within a primitive enum. Enforced by the compiler (E0702).
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|
@@ -287,8 +275,7 @@ enum Mixed {
 
 ## `no-implicit-enum-primitive-cast`
 
-Forbids implicit conversion of an enum to its underlying primitive. Enforced by
-the compiler (E0308).
+Forbids implicit conversion of an enum to its underlying primitive. Enforced by the compiler (E0308).
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|
@@ -320,8 +307,7 @@ Warns when a large or non-Copy value is moved in a potentially surprising way.
 
 ## `no-null-literal`
 
-Forbids the `null` keyword. Nullable values use `T?`; absence is produced by
-optional fields, optional parameters, and external boundaries.
+Forbids the `null` keyword. Nullable values use `T?`; absence is produced by optional fields, optional parameters, and external boundaries.
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|
@@ -399,10 +385,7 @@ for (let i: i32 = 0; i < items.length; i++) {
 
 ## `no-uninitialized-variable`
 
-Surfaces the compiler's definite-assignment diagnostics for deferred `let x: T;`
-declarations: a variable used before it is assigned (`E0381`) or declared and
-never assigned (`E0382`). The same diagnostics appear in the editor and, for
-`E0381`, fail `rsts build`.
+Surfaces the compiler's definite-assignment diagnostics for deferred `let x: T;` declarations: a variable used before it is assigned (`E0381`) or declared and never assigned (`E0382`). The same diagnostics appear in the editor and, for `E0381`, fail `rsts build`.
 
 | Default | Category    | Autofix |
 |---------|-------------|---------|
@@ -463,8 +446,7 @@ print(user.clone());
 
 ## `no-unreachable-code`
 
-Detects code that can never execute because it follows `return`, `break`,
-`continue`, or `throw`.
+Detects code that can never execute because it follows `return`, `break`, `continue`, or `throw`.
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|
@@ -481,8 +463,7 @@ console.log("never");
 
 ## `no-unsafe-finally`
 
-Detects `return`, `throw`, `break`, or `continue` inside a `finally` block,
-which can override the try/catch result.
+Detects `return`, `throw`, `break`, or `continue` inside a `finally` block, which can override the try/catch result.
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|
@@ -502,8 +483,7 @@ try {
 
 ## `no-useless-null-check`
 
-Detects a null check on a value that can never be null. This rule is kept for
-legacy configurations; new code is blocked earlier by `no-null-literal`.
+Detects a null check on a value that can never be null. This rule is kept for legacy configurations; new code is blocked earlier by `no-null-literal`.
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|
@@ -513,8 +493,7 @@ legacy configurations; new code is blocked earlier by `no-null-literal`.
 
 ## `no-unused-functions`
 
-Detects non-exported functions that are never called. Exported functions are
-treated as public API.
+Detects non-exported functions that are never called. Exported functions are treated as public API.
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|
@@ -534,8 +513,7 @@ Detects imported names that are never used.
 
 ## `no-unused-vars`
 
-Detects declared variables that are never used. Prefix a name with `_` to mark
-it intentionally unused.
+Detects declared variables that are never used. Prefix a name with `_` to mark it intentionally unused.
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|
@@ -595,8 +573,7 @@ console.log(name);
 
 ## `prefer-nullish-coalescing`
 
-Suggests `??` instead of a ternary that falls back on null. This rule is kept
-for legacy configurations; new code is blocked earlier by `no-null-literal`.
+Suggests `??` instead of a ternary that falls back on null. This rule is kept for legacy configurations; new code is blocked earlier by `no-null-literal`.
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|
@@ -612,8 +589,7 @@ const value: string = name ?? "default";
 
 ## `use-caught-error`
 
-Detects a caught error that is never used. Rename it to `_error` to mark it
-intentionally ignored.
+Detects a caught error that is never used. Rename it to `_error` to mark it intentionally ignored.
 
 | Default | Category      | Autofix |
 |---------|---------------|---------|

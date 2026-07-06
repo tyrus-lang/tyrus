@@ -20,14 +20,11 @@ A funcao e tratada como uma Keyword global de primeira classe pelo compilador, f
 
 Exemplo de uso no codigo do usuario:
 
-fn carregarDados() {
-    console.log("Iniciando leitura do disco...");
+fn carregarDados() { console.log("Iniciando leitura do disco...");
     
-    // Execucao direta e sincrona. O compilador nao exige 'await'
-    sleep(2000); 
+    // Execucao direta e sincrona. O compilador nao exige 'await' sleep(2000);
     
-    console.log("Leitura concluida apos 2 segundos.");
-}
+    console.log("Leitura concluida apos 2 segundos."); }
 
 ---
 

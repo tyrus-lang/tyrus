@@ -27,9 +27,16 @@
 - `crates/rsts-codegen`: geração de LLVM IR e código nativo.
 - `crates/rsts-lsp`: implementação independente de editor do Language Server.
 - `editors/vscode`: cliente TypeScript do VS Code, gramática e empacotamento.
+- `editors/neovim`: filetype e `syntax/rsts.vim` (gerado) + config de cliente LSP.
+- `editors/zed`: extensão do Zed (crate WASM à parte, fora do workspace) que registra o `rsts lsp` e referencia a grammar tree-sitter.
+- `editors/tree-sitter-rsts`: grammar tree-sitter (Zed/Neovim); `queries/highlights.scm` é gerado pelo `xtask`.
+- `editors/intellij`: instruções para IntelliJ/WebStorm via LSP4IJ (sem plugin próprio por enquanto).
+- `xtask`: gera os artefatos estáticos de editor a partir de `rsts_core::keywords` (fonte única).
 - `src`: CLI e integração dos componentes.
 - `scripts/rsts`: testa, compila e instala o compilador e o Language Server.
 - `scripts/code`: valida, empacota e reinstala somente a extensão do VS Code.
+- `scripts/editors`: regenera os artefatos de todos os editores (xtask + tree-sitter) e reinstala a extensão do VS Code.
+- Enums nativos exportados por módulos `rsts:*` devem seguir o padrão de `HttpStatus`: registrar o export no módulo nativo, fornecer `ResolvedEnum`, integrar analyzer/checker/codegen/LSP, cobrir alias de import e documentar apenas a API pública no `README.md`.
 
 ## Toolchain
 
@@ -37,80 +44,39 @@
 
 ## Runtime e código gerado
 
-- Mensagens de erro, falha de validação e abort do programa gerado devem ser
-  escritas em **stderr** e encerrar o processo com status diferente de zero.
-  Reserve o stdout exclusivamente para a saída normal do programa (`console.log`).
-  O stderr também carrega a "chrome" de interação com o terminal (UI de prompts
-  interativos, progress), não apenas erros/warnings: é dado de interface, não a
-  saída de dados do programa. Assim o stdout permanece limpo para captura em pipe
-  (`x=$(programa)`), seguindo a convenção de `git`/`npm`/`cargo`.
-  Todo abort de runtime deve passar por um helper de runtime: checagens de
-  segurança inseridas pelo compilador (overflow, divisão por zero, range de
-  narrowing, unwrap de `null`, expoente negativo) usam `rsts_panic`; falhas de
-  validator decorations usam `rsts_panic_validation`. Não emita erro de runtime
-  via `puts`/`printf` (stdout).
-- O compilador linka a staticlib canônica `target/<profile>/librsts_runtime.a`.
-  Após alterar `crates/rsts-runtime`, regenere-a antes de compilar/rodar binários
-  gerados: use um build com `--workspace` (por exemplo `cargo build --workspace`
-  ou `cargo test --workspace`) ou `cargo build -p rsts-runtime`. Um `cargo build`
-  simples na raiz **não** atualiza essa staticlib, pois compila apenas o pacote
-  `rsts` e suas dependências como `rlib`. O fluxo de instalação `scripts/rsts` já
-  regenera e instala a staticlib explicitamente.
+- Mensagens de erro, falha de validação e abort do programa gerado devem ser escritas em **stderr** e encerrar o processo com status diferente de zero. Reserve o stdout exclusivamente para a saída normal do programa (`console.log`). O stderr também carrega a "chrome" de interação com o terminal (UI de prompts interativos, progress), não apenas erros/warnings: é dado de interface, não a saída de dados do programa. Assim o stdout permanece limpo para captura em pipe (`x=$(programa)`), seguindo a convenção de `git`/`npm`/`cargo`. Todo abort de runtime deve passar por um helper de runtime: checagens de segurança inseridas pelo compilador (overflow, divisão por zero, range de narrowing, unwrap de `null`, expoente negativo) usam `rsts_panic`; falhas de validator decorations usam `rsts_panic_validation`. Não emita erro de runtime via `puts`/`printf` (stdout).
+- O compilador linka a staticlib canônica `target/<profile>/librsts_runtime.a`. Após alterar `crates/rsts-runtime`, regenere-a antes de compilar/rodar binários gerados: use um build com `--workspace` (por exemplo `cargo build --workspace` ou `cargo test --workspace`) ou `cargo build -p rsts-runtime`. Um `cargo build` simples na raiz **não** atualiza essa staticlib, pois compila apenas o pacote `rsts` e suas dependências como `rlib`. O fluxo de instalação `scripts/rsts` já regenera e instala a staticlib explicitamente.
 
 ## Qualidade
 
 - Adicione ou atualize testes para toda mudança comportamental.
-- Para cada nova funcionalidade da linguagem, runtime, biblioteca padrão ou
-  integração, adicione ou atualize um exemplo executável em `../hello-rsts`.
-  Organize o exemplo em uma pasta temática dentro de `src`, mantenha todo o seu
-  conteúdo em inglês e exponha uma função que possa ser importada pelo
-  `src/main.rsts`. Exemplos não substituem testes automatizados.
-- Todo exemplo em `../hello-rsts` deve ser autoverificável: imediatamente após
-  cada `console.log` que imprime um valor processado pela funcionalidade, emita
-  `console.log("assert:", <valor esperado>);` com o valor esperado escrito como
-  literal. Assim a saída fica em pares (valor calculado seguido do valor
-  esperado) e dá para conferir a olho se o programa produziu o resultado certo.
-  Use o segundo argumento do `console.log` (não interpolação em template) para o
-  valor esperado, pois ele preserva a renderização nativa de cada tipo (por
-  exemplo `boolean` como `true`/`false`). Isto é um recurso de demonstração e não
-  substitui os testes automatizados.
-- Para cada nova funcionalidade, atualize o `README.md` principal quando ela
-  alterar a superfície da linguagem, CLI, runtime, biblioteca padrão ou fluxo de
-  uso. Verifique também se a extensão do VS Code precisa de atualização em
-  gramática, snippets, completion, hover, schema, documentação ou empacotamento.
-- Execute `cargo fmt --all -- --check`, `cargo test --workspace` e
-  `cargo check --workspace --all-targets` após mudanças em Rust.
-- Execute `npm run check` e `npm run build` em `editors/vscode` após mudanças na
-  extensão.
-- Diagnósticos devem possuir código estável, mensagem em inglês e intervalo de
-  origem preciso.
+- Para cada nova funcionalidade da linguagem, runtime, biblioteca padrão ou integração, adicione ou atualize um exemplo executável em `../hello-rsts`. Organize o exemplo em uma pasta temática dentro de `src`, mantenha todo o seu conteúdo em inglês e exponha uma função que possa ser importada pelo `src/main.rsts`. Exemplos não substituem testes automatizados.
+- Todo exemplo em `../hello-rsts` deve ser autoverificável: imediatamente após cada `console.log` que imprime um valor processado pela funcionalidade, emita `console.log("assert:", <valor esperado>);` com o valor esperado escrito como literal. Assim a saída fica em pares (valor calculado seguido do valor esperado) e dá para conferir a olho se o programa produziu o resultado certo. Use o segundo argumento do `console.log` (não interpolação em template) para o valor esperado, pois ele preserva a renderização nativa de cada tipo (por exemplo `boolean` como `true`/`false`). Isto é um recurso de demonstração e não substitui os testes automatizados.
+- Para cada nova funcionalidade, atualize o `README.md` principal quando ela alterar a superfície da linguagem, CLI, runtime, biblioteca padrão ou fluxo de uso.
+- **Editores compartilham a inteligência via LSP e artefatos gerados; não implemente regra de linguagem por editor.** Toda semântica (diagnósticos, hover, completion, rename, references, signature help, semantic tokens) vive no compilador e no `rsts-lsp`, que servem VS Code, Neovim, Zed e IntelliJ/WebStorm. Não há "editar a extensão do VS Code e replicar nas outras": uma mudança de linguagem entra no `rsts-core`/`rsts-lsp` e chega a todos automaticamente.
+- **Artefatos estáticos de editor são gerados, nunca editados à mão**: o pattern de reservadas do TextMate (VS Code), o `syntax/rsts.vim` (Neovim) e o `queries/highlights.scm` (tree-sitter/Zed) são gerados de `rsts_core::keywords` pelo `xtask`. Após alterar `RESERVED_FUTURE`/`ACTIVE_KEYWORDS`/`PRIMITIVE_TYPES`/`LITERAL_KEYWORDS`, rode `cargo run -p xtask` e verifique com `cargo run -p xtask -- --check`. Só edite à mão a "chrome" específica de um editor (cliente TS do VS Code, config de LSP, `extension.toml`, etc.).
+- Após alterar a grammar tree-sitter (`editors/tree-sitter-rsts/grammar.js`), rode `tree-sitter generate` e valide parseando o corpus do `hello-rsts` sem nós de `ERROR`. Para reinstalar/atualizar todos os editores de uma vez, use `scripts/editors`.
+- Execute `cargo fmt --all -- --check`, `cargo test --workspace` e `cargo check --workspace --all-targets` após mudanças em Rust.
+- Execute `npm run check` e `npm run build` em `editors/vscode` após mudanças na extensão do VS Code.
+- Diagnósticos devem possuir código estável, mensagem em inglês e intervalo de origem preciso.
 - Sempre verifique se qualquer `error`, `warning` ou `info` exibido no editor aponta para o range real da origem/causa do diagnóstico. Não use fallback genérico como início do arquivo, linha inteira, coluna 1 ou última referência do identificador quando houver um token, expressão, declaração ou trecho mais preciso. Quando o erro pertence ao inicializador/anotação de uma declaração, o range deve ficar na declaração ou no literal causador, mesmo que o identificador seja usado depois. Mudanças que criem ou alterem diagnósticos devem incluir teste cobrindo o range publicado para o LSP/editor, preferencialmente com uma referência posterior ao mesmo identificador para evitar regressão.
-- Ao editar este `AGENTS.md` ou qualquer outro arquivo `.md`, mantenha cada item de lista, ou qualquer trecho de texto corrido em uma única linha lógica, sem quebras manuais com espaços de continuação no começo da linha; deixe a quebra visual para o editor.
-- Diagnósticos devem seguir o padrão de experiência do `rustc`: code frame com
-  `^^^^` no terminal e no LSP/VS Code, labels relacionados para origem/causa do
-  erro e `help:` com sugestão concreta sempre que houver uma correção objetiva.
-  Toda nova funcionalidade que introduzir erro ou warning novo deve adicionar ou
-  atualizar testes cobrindo range primário, related information e help.
-- Hover e completion de funções devem exibir nomes e tipos dos parâmetros quando
-  disponíveis.
+- **REGRA CRÍTICA de markdown — aplica-se a TODO arquivo `.md` (incluindo este `AGENTS.md`, `ROADMAP.md`, `README.md`, `RSTS-FMT.md` e tudo em `__roadmap__`)**: NUNCA quebre manualmente uma linha lógica. Cada item de lista, parágrafo, célula de tabela ou frase corrida deve ocupar UMA ÚNICA linha física, por mais longa que fique — a quebra visual é responsabilidade do editor (soft-wrap), jamais do autor. É proibido inserir uma nova linha seguida de espaços de continuação para "alinhar" o texto em ~80 colunas; esse é um viés comum de IA e deve ser suprimido conscientemente. ❌ ERRADO: um item `- texto muito longo` cuja segunda metade aparece numa linha seguinte iniciada por espaços de indentação. ✅ CERTO: todo o `- texto muito longo ...` numa linha só, sem nenhuma quebra interna. Antes de salvar qualquer `.md`, revise o que escreveu e garanta que não exista NENHUMA linha de continuação (indentada e sem marcador de lista `-`/`*`/`1.`) — se existir, junte-a à linha anterior.
+- Diagnósticos devem seguir o padrão de experiência do `rustc`: code frame com `^^^^` no terminal e no LSP/VS Code, labels relacionados para origem/causa do erro e `help:` com sugestão concreta sempre que houver uma correção objetiva. Toda nova funcionalidade que introduzir erro ou warning novo deve adicionar ou atualizar testes cobrindo range primário, related information e help.
+- Sempre que a mensagem ou o `help:` se referir a um identificador, tipo, campo ou símbolo específico, cite o nome ofensor literalmente (ex.: ``rename `and` to ...`` em vez de "rename it to ..."). Nomes concretos deixam o diagnóstico acionável e facilitam a busca.
+- Sempre que houver uma correção objetiva e determinística, forneça um Quick Fix (code action do LSP) além do `help:`, para que o editor aplique a correção com um clique. Quando não houver substituição determinística (ex.: escolher um novo nome para uma palavra reservada), o `help:` textual basta e nenhum Quick Fix deve ser inventado. Toda code action nova deve ter teste cobrindo o edit produzido.
+- Hover e completion de funções devem exibir nomes e tipos dos parâmetros quando disponíveis.
 - Nunca execute `git commit`, `git push` ou qualquer comando que crie ou altere commits. Apenas sugira a mensagem de commit em texto e deixe o commit inteiramente a cargo do usuário, mesmo que a tarefa pareça concluída.
 - Quando sugerir mensagens de commit, escreva-as sempre em inglês (são conteúdo do repositório), usando Conventional Commits com o prefixo apropriado (`feat:`, `fix:`, `docs:`, `test:`, `refactor:` ou `chore:`), porém sem escopo e apenas com a mensagem curta em uma única linha, sem corpo. Exemplo: `feat: add .env syntax highlighting`.
-- Preserve alterações existentes do usuário e não modifique arquivos fora do
-  escopo da tarefa.
+- Preserve alterações existentes do usuário e não modifique arquivos fora do escopo da tarefa.
 - Nunca edite ou modifique um `.gitignore` existente. A única exceção é o comando `rsts new`, que cria o `.gitignore` inicial de um projeto novo; nenhum outro fluxo (build, LSP, etc.) deve tocar no `.gitignore`.
 
 ## Configuração do formatador (`rsts-fmt`)
 
-- Toda nova propriedade do `rsts-fmt` deve ser documentada em `RSTS-FMT.md` e
-  incluída no boilerplate gerado por `rsts new` em `src/main.rs`.
-- O enum correspondente em `crates/rsts-fmt/src/config.rs` deve usar
-  `#[serde(rename_all = "kebab-case")]` e implementar `Default`.
-- Novas variantes de enum devem ser adicionadas ao `RSTS-FMT.md` e ao JSON de
-  exemplo em `src/main.rs`.
-- Toda nova propriedade do `rsts-fmt` deve ter hover e completion via JSON
-  Schema em `editors/vscode/schemas/rsts-fmt.schema.json`.
-- Propriedades do `rsts-fmt` devem ser mantidas em **ordem alfabética** nos
-  seguintes locais:
+- Toda nova propriedade do `rsts-fmt` deve ser documentada em `RSTS-FMT.md` e incluída no boilerplate gerado por `rsts new` em `src/main.rs`.
+- O enum correspondente em `crates/rsts-fmt/src/config.rs` deve usar `#[serde(rename_all = "kebab-case")]` e implementar `Default`.
+- Novas variantes de enum devem ser adicionadas ao `RSTS-FMT.md` e ao JSON de exemplo em `src/main.rs`.
+- Toda nova propriedade do `rsts-fmt` deve ter hover e completion via JSON Schema em `editors/vscode/schemas/rsts-fmt.schema.json`.
+- Propriedades do `rsts-fmt` devem ser mantidas em **ordem alfabética** nos seguintes locais:
   - `RSTS-FMT.md` (seções)
   - `src/main.rs` (boilerplate do `rsts new`)
   - `../hello-rsts/rsts-fmt.json`

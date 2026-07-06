@@ -324,7 +324,10 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
     // rsts-lint.json
     fs::write(
         root.join("rsts-lint.json"),
-        rsts_lint::config::default_config_json(),
+        match target {
+            Target::Api => api_lint_config_json(),
+            Target::Script | Target::Cli => rsts_lint::config::default_config_json(),
+        },
     )
     .unwrap();
 
@@ -427,23 +430,156 @@ fn write_target_sources(root: &Path, target: Target) {
             .unwrap();
         }
         Target::Api => {
+            fs::create_dir_all(root.join("src/routes")).unwrap();
+            fs::create_dir_all(root.join("src/controllers")).unwrap();
+            fs::create_dir_all(root.join("src/services")).unwrap();
+            fs::create_dir_all(root.join("src/repositories")).unwrap();
+            fs::create_dir_all(root.join("src/models")).unwrap();
+            fs::create_dir_all(root.join("src/schemas")).unwrap();
             fs::write(
                 root.join("src/main.rsts"),
                 concat!(
                     "import { createRouter } from \"rsts:http\";\n",
-                    "\n",
-                    "const health = (request: &HttpRequest): HttpResponse => {\n",
-                    "    return { status: 200, body: '{ \"status\": \"ok\" }' };\n",
-                    "};\n",
+                    "import { registerUserRoutes } from \"./routes/user\";\n",
                     "\n",
                     "const app: HttpRouter = createRouter();\n",
-                    "app.get(\"/health\", health);\n",
+                    "registerUserRoutes(app);\n",
                     "app.listen(3000);\n",
+                ),
+            )
+            .unwrap();
+            fs::write(
+                root.join("src/routes/user.rsts"),
+                concat!(
+                    "import { HttpStatus } from \"rsts:http\";\n",
+                    "import { createUserController, getUserController } from \"../controllers/user\";\n",
+                    "import { CreateUserBody, UserParams, UserResponse } from \"../schemas/user\";\n",
+                    "\n",
+                    "export const registerUserRoutes = (app: HttpRouter): void => {\n",
+                    "    app.get(\"/users/:id\", {\n",
+                    "        params: UserParams,\n",
+                    "        response: { 200: UserResponse },\n",
+                    "        handler: (request, reply) => {\n",
+                    "            const user: UserResponse = getUserController(request.params.id);\n",
+                    "            reply.status(HttpStatus.Ok).send(user);\n",
+                    "        },\n",
+                    "    });\n",
+                    "\n",
+                    "    app.post(\"/users\", {\n",
+                    "        body: CreateUserBody,\n",
+                    "        response: { 201: UserResponse },\n",
+                    "        handler: (request, reply) => {\n",
+                    "            const user: UserResponse = createUserController(request.body);\n",
+                    "            reply.status(HttpStatus.Created).send(user);\n",
+                    "        },\n",
+                    "    });\n",
+                    "};\n",
+                ),
+            )
+            .unwrap();
+            fs::write(
+                root.join("src/controllers/user.rsts"),
+                concat!(
+                    "import { createUserService, getUserService } from \"../services/user\";\n",
+                    "import { CreateUserBody, UserResponse } from \"../schemas/user\";\n",
+                    "\n",
+                    "export const getUserController = (id: string): UserResponse => {\n",
+                    "    return getUserService(id);\n",
+                    "};\n",
+                    "\n",
+                    "export const createUserController = (body: CreateUserBody): UserResponse => {\n",
+                    "    return createUserService(body);\n",
+                    "};\n",
+                ),
+            )
+            .unwrap();
+            fs::write(
+                root.join("src/services/user.rsts"),
+                concat!(
+                    "import { User } from \"../models/user\";\n",
+                    "import { createUserRepository, findUserByIdRepository } from \"../repositories/user\";\n",
+                    "import { CreateUserBody, UserResponse } from \"../schemas/user\";\n",
+                    "\n",
+                    "export const getUserService = (id: string): UserResponse => {\n",
+                    "    const user: User = findUserByIdRepository(id);\n",
+                    "    return { id: user.id, name: user.name };\n",
+                    "};\n",
+                    "\n",
+                    "export const createUserService = (body: CreateUserBody): UserResponse => {\n",
+                    "    const user: User = createUserRepository(body);\n",
+                    "    return { id: user.id, name: user.name };\n",
+                    "};\n",
+                ),
+            )
+            .unwrap();
+            fs::write(
+                root.join("src/repositories/user.rsts"),
+                concat!(
+                    "import { User } from \"../models/user\";\n",
+                    "import { CreateUserBody } from \"../schemas/user\";\n",
+                    "\n",
+                    "export const findUserByIdRepository = (id: string): User => {\n",
+                    "    return { id: id, name: \"Ada Lovelace\" };\n",
+                    "};\n",
+                    "\n",
+                    "export const createUserRepository = (body: CreateUserBody): User => {\n",
+                    "    return { id: \"user-1\", name: body.name };\n",
+                    "};\n",
+                ),
+            )
+            .unwrap();
+            fs::write(
+                root.join("src/models/user.rsts"),
+                concat!(
+                    "export interface User {\n",
+                    "    id: string;\n",
+                    "    name: string;\n",
+                    "}\n",
+                ),
+            )
+            .unwrap();
+            fs::write(
+                root.join("src/schemas/user.rsts"),
+                concat!(
+                    "export interface UserParams {\n",
+                    "    id: string;\n",
+                    "}\n",
+                    "\n",
+                    "export interface CreateUserBody {\n",
+                    "    @minLength(1)\n",
+                    "    name: string;\n",
+                    "}\n",
+                    "\n",
+                    "export interface UserResponse {\n",
+                    "    id: string;\n",
+                    "    name: string;\n",
+                    "}\n",
                 ),
             )
             .unwrap();
         }
     }
+}
+
+fn api_lint_config_json() -> String {
+    concat!(
+        "{\n",
+        "    \"api-no-verb-in-path\": \"warn\",\n",
+        "    \"api-prefer-plural-resources\": \"info\",\n",
+        "    \"api-prefer-resource-nouns\": \"warn\",\n",
+        "    \"controller-must-send-response\": \"error\",\n",
+        "    \"controller-no-db-access\": \"error\",\n",
+        "    \"controller-no-try-catch\": \"warn\",\n",
+        "    \"http-no-raw-status-code\": \"warn\",\n",
+        "    \"no-layer-skip\": \"warn\",\n",
+        "    \"no-upward-imports\": \"error\",\n",
+        "    \"repository-no-http-error\": \"warn\",\n",
+        "    \"repository-only-db-access\": \"error\",\n",
+        "    \"route-no-business-logic\": \"warn\",\n",
+        "    \"service-no-reply\": \"error\"\n",
+        "}\n",
+    )
+    .to_string()
 }
 
 // ── rsts fmt ─────────────────────────────────────────────────────────────────
@@ -1104,7 +1240,39 @@ mod tests {
         let main = fs::read_to_string(root.join("src/main.rsts")).unwrap();
         assert!(main.contains("from \"rsts:http\""));
         assert!(main.contains("createRouter"));
+        assert!(main.contains("registerUserRoutes(app);"));
+        for layer in [
+            "routes",
+            "controllers",
+            "services",
+            "repositories",
+            "models",
+            "schemas",
+        ] {
+            assert!(root.join("src").join(layer).is_dir());
+            assert!(root.join("src").join(layer).join("user.rsts").is_file());
+        }
+        let routes = fs::read_to_string(root.join("src/routes/user.rsts")).unwrap();
+        assert!(routes.contains("app.get(\"/users/:id\""));
+        assert!(routes.contains("app.post(\"/users\""));
+        assert!(routes.contains("params: UserParams"));
+        assert!(routes.contains("body: CreateUserBody"));
+        assert!(routes.contains("reply.status(HttpStatus.Ok).send(user);"));
+        assert!(routes.contains("reply.status(HttpStatus.Created).send(user);"));
+        let controller = fs::read_to_string(root.join("src/controllers/user.rsts")).unwrap();
+        assert!(controller.contains("getUserController"));
+        assert!(controller.contains("createUserController"));
         assert!(!root.join("src/prompts").exists());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn api_target_lint_config_contains_recommended_architecture_rules() {
+        let config = api_lint_config_json();
+        let value: serde_json::Value = serde_json::from_str(&config).unwrap();
+        assert_eq!(value["controller-must-send-response"], "error");
+        assert_eq!(value["service-no-reply"], "error");
+        assert_eq!(value["api-no-verb-in-path"], "warn");
+        rsts_lint::config::LintConfig::from_json(&config).unwrap();
     }
 }

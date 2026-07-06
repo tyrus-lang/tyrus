@@ -754,9 +754,9 @@ fn monomorphizes_explicit_and_inferred_generic_calls() {
         const identity = <T>(value: T): T => value;
 
         const main = (): void => {
-            const number: i32 = identity<i32>(42);
+            const count: i32 = identity<i32>(42);
             const message: string = identity("rsts");
-            console.log(number);
+            console.log(count);
             console.log(message);
         };
     "#;
@@ -1011,8 +1011,13 @@ fn emits_lazy_optional_method_calls() {
 #[test]
 fn emits_native_http_router_calls() {
     let source = r#"
-        const handler = (request: &HttpRequest): HttpResponse => {
-            return { status: 200, body: '{ "status": "ok" }' };
+        interface HealthRequest {}
+        interface HealthResponse {
+            status: string;
+        }
+        enum HttpStatus { Ok = 200 }
+        const handler = (request: HealthRequest, reply: HttpReply<HealthResponse>): void => {
+            reply.status(HttpStatus.Ok).send({ status: "ok" });
         };
         const app: HttpRouter = __rsts_http_createRouter();
         app.cors({
@@ -1023,8 +1028,8 @@ fn emits_native_http_router_calls() {
             credentials: false,
             maxAge: 3600
         });
-        app.get("/health", handler);
-        app.options("/health", handler);
+        app.get("/health", { response: { 200: HealthResponse }, handler: handler });
+        app.options("/health", { response: { 200: HealthResponse }, handler: handler });
         app.listen(3000);
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -1060,11 +1065,19 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
             name: string;
             adult: boolean;
         }
-        const createUser = (request: &CreateUserRequest): UserResponse => {
-            return { id: "user-1", name: request.name, adult: true };
+        type CreateUserRouteRequest = {
+            body: CreateUserRequest;
+        };
+        enum HttpStatus { Created = 201 }
+        const createUser = (request: CreateUserRouteRequest, reply: HttpReply<UserResponse>): void => {
+            reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true });
         };
         const app: HttpRouter = __rsts_http_createRouter();
-        app.post("/users", createUser);
+        app.post("/users", {
+            body: CreateUserRequest,
+            response: { 201: UserResponse },
+            handler: createUser
+        });
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
     let program = Parser::new(tokens).parse_program().unwrap();
@@ -1086,6 +1099,174 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
     assert!(ir.contains("@rsts_validate_UserResponse_ok"));
     assert!(ir.contains("@rsts_json_builder_add_string"));
     assert!(ir.contains("@rsts_http_set_validation_error"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn emits_http_inline_declarative_route_handlers() {
+    let source = r#"
+        interface UserParams {
+            id: string;
+        }
+        interface CreateUserBody {
+            name: string;
+        }
+        interface UserQuery {
+            active: boolean;
+        }
+        interface AuthHeaders {
+            authorization: string;
+        }
+        interface UserCookies {
+            session: string;
+        }
+        interface UserResponse {
+            id: string;
+            name: string;
+        }
+        enum HttpStatus { Created = 201 }
+        const app: HttpRouter = __rsts_http_createRouter();
+        app.post("/users/:id", {
+            params: UserParams,
+            query: UserQuery,
+            headers: AuthHeaders,
+            cookies: UserCookies,
+            body: CreateUserBody,
+            response: { 201: UserResponse },
+            handler: (request, reply) => {
+                const active: boolean = request.query.active;
+                const authorization: string = request.headers.authorization;
+                const session: string = request.cookies.session;
+                console.log(active);
+                console.log(authorization);
+                console.log(session);
+                reply.status(HttpStatus.Created).send({
+                    id: request.params.id,
+                    name: request.body.name
+                });
+            }
+        });
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-http-inline-schema-test-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "http_inline_schema_test",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+
+    assert!(ir.contains("@__rsts_http_inline_handler_"));
+    assert!(ir.contains("@rsts_json_get_string"));
+    assert!(ir.contains("@rsts_json_get_bool"));
+    assert!(ir.contains("@rsts_validate_UserParams_ok"));
+    assert!(ir.contains("@rsts_validate_UserQuery_ok"));
+    assert!(ir.contains("@rsts_validate_AuthHeaders_ok"));
+    assert!(ir.contains("@rsts_validate_UserCookies_ok"));
+    assert!(ir.contains("@rsts_validate_CreateUserBody_ok"));
+    assert!(ir.contains("@rsts_validate_UserResponse_ok"));
+    assert!(ir.contains("i32 201"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn emits_http_reply_status_send_handlers() {
+    let source = r#"
+        enum HttpStatus { Created = 201 }
+        interface CreateUserBody {
+            name: string;
+        }
+        interface UserResponse {
+            id: string;
+            name: string;
+        }
+        const app: HttpRouter = __rsts_http_createRouter();
+        app.post("/users", {
+            body: CreateUserBody,
+            response: { 201: UserResponse },
+            handler: (request, reply) => {
+                reply.status(HttpStatus.Created).send({
+                    id: "user-1",
+                    name: request.body.name
+                });
+            }
+        });
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-http-reply-schema-test-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "http_reply_schema_test",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+
+    assert!(ir.contains("@__rsts_http_inline_handler_"));
+    assert!(ir.contains("@__rsts_http_callback___rsts_http_inline_handler_"));
+    assert!(ir.contains("http.reply.status.ptr"));
+    assert!(ir.contains("http.reply.body.ptr"));
+    assert!(ir.contains("@rsts_validate_CreateUserBody_ok"));
+    assert!(ir.contains("@rsts_validate_UserResponse_ok"));
+    assert!(ir.contains("i32 201"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn emits_http_named_declarative_route_handlers() {
+    let source = r#"
+        interface UserParams {
+            id: string;
+        }
+        interface UserResponse {
+            id: string;
+        }
+        type GetUserRequest = {
+            params: UserParams;
+        };
+        enum HttpStatus { Ok = 200 }
+        const getUser = (request: GetUserRequest, reply: HttpReply<UserResponse>): void => {
+            reply.status(HttpStatus.Ok).send({ id: request.params.id });
+        };
+        const app: HttpRouter = __rsts_http_createRouter();
+        app.get("/users/:id", {
+            params: UserParams,
+            response: { 200: UserResponse },
+            handler: getUser
+        });
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-http-named-schema-test-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "http_named_schema_test",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+
+    assert!(ir.contains("@__rsts_http_callback_getUser"));
+    assert!(ir.contains("@rsts_validate_UserParams_ok"));
+    assert!(ir.contains("@rsts_validate_UserResponse_ok"));
     std::fs::remove_file(ir_path).unwrap();
 }
 

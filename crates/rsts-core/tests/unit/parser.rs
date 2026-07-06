@@ -60,7 +60,10 @@ fn parses_regexp_constructor_expression() {
 fn deferred_let_without_annotation_is_rejected() {
     let tokens = Token::lexer("let x;").filter_map(Result::ok).collect();
     let error = Parser::new(tokens).parse_program().unwrap_err();
-    assert!(error.contains("type annotation required"), "got: {error}");
+    assert!(
+        error.message.contains("type annotation required"),
+        "got: {error}"
+    );
 }
 
 #[test]
@@ -78,15 +81,21 @@ fn rejects_null_as_a_type() {
         .filter_map(Result::ok)
         .collect();
     let error = Parser::new(tokens).parse_program().unwrap_err();
-    assert!(error.contains("`null` is not a type"), "got: {error}");
-    assert!(error.contains("T?"), "got: {error}");
+    assert!(
+        error.message.contains("`null` is not a type"),
+        "got: {error}"
+    );
+    assert!(error.message.contains("T?"), "got: {error}");
 
     // Inside a union too.
     let tokens = Token::lexer("type MaybeName = string | null;")
         .filter_map(Result::ok)
         .collect();
     let error = Parser::new(tokens).parse_program().unwrap_err();
-    assert!(error.contains("`null` is not a type"), "got: {error}");
+    assert!(
+        error.message.contains("`null` is not a type"),
+        "got: {error}"
+    );
 }
 
 #[test]
@@ -798,6 +807,22 @@ fn object_literal_allows_keyword_property_names() {
 }
 
 #[test]
+fn object_literal_allows_numeric_property_names() {
+    let program = parse("const responses = { 200: OkResponse, 404: ErrorResponse };");
+    let Item::Stmt(Stmt::VarDecl {
+        value: Some(value), ..
+    }) = &program.items[0]
+    else {
+        panic!("expected variable declaration");
+    };
+    let Expr::ObjectLit(fields) = value else {
+        panic!("expected object literal");
+    };
+    let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["200", "404"]);
+}
+
+#[test]
 fn function_type_parameters_may_be_named() {
     // `(x: i32) => i32` (named) and `(i32) => i32` (unnamed) both parse to the
     // same function type; parameter names are documentary and discarded.
@@ -891,4 +916,49 @@ fn parses_generic_interfaces_aliases_and_extends() {
     assert_eq!(type_params.len(), 2);
     assert!(matches!(ty, Type::Tuple(elements)
         if elements.as_slice() == [Type::Generic("A".into()), Type::Generic("B".into())]));
+}
+
+#[test]
+fn deeply_nested_input_errors_instead_of_overflowing() {
+    // Thousands of nested parentheses must fail with a clean error, never crash
+    // the parser via stack overflow (a DoS vector).
+    let source = format!(
+        "const x: i32 = {}1{};\n",
+        "(".repeat(5000),
+        ")".repeat(5000)
+    );
+    let tokens = crate::lexer::lex(&source).unwrap();
+    let error = Parser::new(tokens)
+        .parse_program()
+        .expect_err("deep nesting should be rejected");
+    assert!(error.message.contains("nested too deeply"), "got: {error}");
+}
+
+#[test]
+fn deeply_nested_types_error_instead_of_overflowing() {
+    // Nested array types must also be bounded.
+    let source = format!("const x: i32{} = 1;\n", "[]".repeat(5000));
+    let tokens = crate::lexer::lex(&source).unwrap();
+    let error = Parser::new(tokens)
+        .parse_program()
+        .expect_err("deep type nesting should be rejected");
+    assert!(error.message.contains("nested too deeply"), "got: {error}");
+}
+
+#[test]
+fn moderately_nested_input_still_parses() {
+    // Nesting well within the limit is accepted.
+    let source = format!("const x: i32 = {}1{};\n", "(".repeat(20), ")".repeat(20));
+    let tokens = crate::lexer::lex(&source).unwrap();
+    assert!(Parser::new(tokens).parse_program().is_ok());
+}
+
+#[test]
+fn oversized_input_is_rejected() {
+    // A token stream past the limit fails cleanly instead of exhausting memory.
+    let tokens = vec![crate::lexer::Token::Semicolon; crate::parser::MAX_TOKENS + 1];
+    let error = Parser::new(tokens)
+        .parse_program()
+        .expect_err("oversized input should be rejected");
+    assert!(error.message.contains("too large"), "got: {error}");
 }

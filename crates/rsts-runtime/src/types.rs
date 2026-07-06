@@ -7,6 +7,10 @@ pub struct HttpRequest {
     pub method: *const c_char,
     pub path: *const c_char,
     pub body: *const c_char,
+    pub params: *const c_char,
+    pub query: *const c_char,
+    pub headers: *const c_char,
+    pub cookies: *const c_char,
 }
 
 #[repr(C)]

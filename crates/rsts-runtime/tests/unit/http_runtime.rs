@@ -15,6 +15,22 @@ unsafe extern "C" fn not_found_handler(_: *const HttpRequest, response: *mut Htt
     (*response).body = NOT_FOUND_BODY.as_ptr().cast();
 }
 
+unsafe extern "C" fn echo_request_parts_handler(
+    request: *const HttpRequest,
+    response: *mut HttpResponse,
+) {
+    let request = &*request;
+    let params = CStr::from_ptr(request.params).to_str().unwrap();
+    let query = CStr::from_ptr(request.query).to_str().unwrap();
+    let headers = CStr::from_ptr(request.headers).to_str().unwrap();
+    let cookies = CStr::from_ptr(request.cookies).to_str().unwrap();
+    let body = format!(
+        "{{\"params\":{params},\"query\":{query},\"headers\":{headers},\"cookies\":{cookies}}}"
+    );
+    (*response).status = 200;
+    (*response).body = CString::new(body).unwrap().into_raw();
+}
+
 fn native_array(values: &[*const c_char]) -> RstsStringArray {
     RstsStringArray {
         data: values.as_ptr(),
@@ -65,6 +81,40 @@ async fn dispatches_registered_routes_and_fallbacks() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    unsafe { rsts_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn exposes_route_request_parts_as_json() {
+    let router = rsts_http_router_new();
+    let route = CString::new("/users/:id").unwrap();
+    unsafe {
+        assert_eq!(
+            rsts_http_router_get(router, route.as_ptr(), Some(echo_request_parts_handler)),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/users/42?active=true&page=2")
+                .header("authorization", "Bearer token")
+                .header("cookie", "session=abc; theme=dark")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let body = std::str::from_utf8(body.as_ref()).unwrap();
+    assert!(body.contains(r#""params":{"id":42}"#));
+    assert!(body.contains(r#""query":{"active":true,"page":2}"#));
+    assert!(body.contains(r#""authorization":"Bearer token""#));
+    assert!(body.contains(r#""cookies":{"session":"abc","theme":"dark"}"#));
 
     unsafe { rsts_http_router_free(router) };
 }

@@ -173,13 +173,10 @@ Toda essa implementação permanece interna.
 
 ## Decisão
 
-O usuário nunca precisa conhecer Axum, utoipa ou Swagger.
-Ele apenas escreve rotas tipadas e a rsts gera toda a documentação automaticamente.
+O usuário nunca precisa conhecer Axum, utoipa ou Swagger. Ele apenas escreve rotas tipadas e a rsts gera toda a documentação automaticamente.
 
 ### OpenAPI e Documentação
 
-- [ ] Mapear validators para campos nativos do OpenAPI, como `minLength` e
-      `minimum`.
+- [ ] Mapear validators para campos nativos do OpenAPI, como `minLength` e `minimum`.
 - [ ] Emitir extensões `x-rsts-validator` para regras customizadas, como `@cpf`.
-- [ ] Documentar diferenças entre validators que viram OpenAPI nativo e
-      validators que exigem extensão.
+- [ ] Documentar diferenças entre validators que viram OpenAPI nativo e validators que exigem extensão.

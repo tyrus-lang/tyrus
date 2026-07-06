@@ -35,11 +35,9 @@
 ```
 
 Mecanismo de Segurança e Isolamento de Módulos (Sandbox)
-1. Objetivo
-Garantir o isolamento estrito de dependências de terceiros executadas no ecossistema rsts, impedindo que bibliotecas maliciosas ou vulneráveis burlem as diretivas de segurança do arquivo rsts.json através do uso de qualquer submódulo nativo da linguagem (como rsts:http, rsts:fs, rsts:os, entre outros).
+1. Objetivo Garantir o isolamento estrito de dependências de terceiros executadas no ecossistema rsts, impedindo que bibliotecas maliciosas ou vulneráveis burlem as diretivas de segurança do arquivo rsts.json através do uso de qualquer submódulo nativo da linguagem (como rsts:http, rsts:fs, rsts:os, entre outros).
 
-2. Arquitetura do Bloqueio por Contexto de Chamada
-O sistema de permissões do rsts não atua de forma global ou genérica no processo do Sistema Operacional. Em vez disso, a Runtime desenvolvida em Rust aplica uma validação baseada em Contexto de Execução através da análise em tempo real da pilha de chamadas (Call Stack Trace).
+2. Arquitetura do Bloqueio por Contexto de Chamada O sistema de permissões do rsts não atua de forma global ou genérica no processo do Sistema Operacional. Em vez disso, a Runtime desenvolvida em Rust aplica uma validação baseada em Contexto de Execução através da análise em tempo real da pilha de chamadas (Call Stack Trace).
 
 O motor diferencia estritamente dois cenários de execução:
 
@@ -47,8 +45,7 @@ Contexto de Aplicação: Códigos desenvolvidos diretamente na raiz do projeto (
 
 Contexto de Biblioteca: Códigos oriundos da árvore de dependências instaladas (módulos de terceiros).
 
-3. Fluxo de Validação de Recursos Nativos
-Sempre que qualquer código invocar uma API nativa do sistema, o núcleo da Runtime em Rust interceptará a operação antes de delegá-la ao Sistema Operacional, executando os seguintes passos:
+3. Fluxo de Validação de Recursos Nativos Sempre que qualquer código invocar uma API nativa do sistema, o núcleo da Runtime em Rust interceptará a operação antes de delegá-la ao Sistema Operacional, executando os seguintes passos:
 
 Rastreamento de Origem: O núcleo em Rust inspeciona a pilha de execução para identificar o arquivo exato e a biblioteca de terceiro que disparou a chamada do método.
 
@@ -58,12 +55,6 @@ Casamento de Padrões (Pattern Matching): * Se a biblioteca possuir a flag de pe
 
 Se a biblioteca possuir a respectiva flag configurada como false (ou se a chave estiver ausente, assumindo o padrão restritivo da linguagem), a operação é imediatamente bloqueada.
 
-4. Tratamento de Exceções e Falhas (Fail-Fast)
-Caso uma biblioteca tente realizar um bypass de segurança consumindo módulos nativos sem autorização prévia e explícita no rsts.json, a Runtime disparará um erro fatal (panic!) no milissegundo zero da tentativa. O processo é abortado imediatamente para proteger o ambiente de execução, gerando um log limpo e auditável no terminal do usuário:
+4. Tratamento de Exceções e Falhas (Fail-Fast) Caso uma biblioteca tente realizar um bypass de segurança consumindo módulos nativos sem autorização prévia e explícita no rsts.json, a Runtime disparará um erro fatal (panic!) no milissegundo zero da tentativa. O processo é abortado imediatamente para proteger o ambiente de execução, gerando um log limpo e auditável no terminal do usuário:
 
-Bash
-[ERRO DE SEGURANÇA - rsts]
-Acesso ao recurso nativo negado para o módulo: rsts:[modulo_solicitado]
-Origem da chamada: dependência de terceiro ["nome-da-lib"]
-Motivo: A diretiva de permissão necessária está configurada como 'false' ou ausente no rsts.json do projeto.
-Com este modelo, nenhuma API do núcleo do rsts opera como uma porta aberta. Todas as fronteiras entre o código de terceiros e o sistema operacional são rigidamente controladas e vigiadas pelo núcleo em Rust.
+Bash [ERRO DE SEGURANÇA - rsts] Acesso ao recurso nativo negado para o módulo: rsts:[modulo_solicitado] Origem da chamada: dependência de terceiro ["nome-da-lib"] Motivo: A diretiva de permissão necessária está configurada como 'false' ou ausente no rsts.json do projeto. Com este modelo, nenhuma API do núcleo do rsts opera como uma porta aberta. Todas as fronteiras entre o código de terceiros e o sistema operacional são rigidamente controladas e vigiadas pelo núcleo em Rust.

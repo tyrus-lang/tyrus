@@ -53,12 +53,16 @@ fn resolves_native_http_router_import() {
     fs::write(
         root.join("main.rsts"),
         r#"
-            import { createRouter } from "rsts:http";
-            const handler = (request: &HttpRequest): HttpResponse => {
-                return { status: 200, body: '{ "status": "ok" }' };
+            import { createRouter, HttpReply, HttpStatus } from "rsts:http";
+            interface HealthRequest {}
+            interface HealthResponse {
+                status: string;
+            }
+            const handler = (request: HealthRequest, reply: HttpReply<HealthResponse>): void => {
+                reply.status(HttpStatus.Ok).send({ status: "ok" });
             };
             const app: HttpRouter = createRouter();
-            app.get("/health", handler);
+            app.get("/health", { response: { 200: HealthResponse }, handler: handler });
             app.listen(3000);
         "#,
     )
@@ -72,6 +76,50 @@ fn resolves_native_http_router_import() {
             ..
         }) if callee == "__rsts_http_createRouter"
     )));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn resolves_native_http_status_import() {
+    let root = std::env::temp_dir().join(format!(
+        "rsts-http-status-module-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.rsts"),
+        r#"
+            import { HttpStatus as Status } from "rsts:http";
+            const code: Status = Status.Created;
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.rsts"), None).unwrap();
+    assert!(program.items.iter().any(|item| matches!(
+        item,
+        Item::EnumDecl { name, .. } if name == "HttpStatus"
+    )));
+    let Item::Stmt(Stmt::VarDecl {
+        ty,
+        value: Some(value),
+        ..
+    }) = program
+        .items
+        .iter()
+        .find(|item| matches!(item, Item::Stmt(Stmt::VarDecl { .. })))
+        .expect("expected status binding")
+    else {
+        panic!("expected status binding");
+    };
+    assert_eq!(ty, &Type::Named("HttpStatus".to_string()));
+    assert!(matches!(
+        value,
+        Expr::FieldAccess { object, field }
+            if matches!(object.as_ref(), Expr::Ident(name) if name == "HttpStatus")
+                && field == "Created"
+    ));
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -116,4 +164,28 @@ fn rejects_invalid_arguments_across_modules_with_source_location() {
     assert!(error.contains("error[E0308]"));
     assert!(error.contains("main.rsts:2:1"));
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn import_escaping_the_project_root_is_rejected() {
+    let base = std::env::temp_dir().join(format!("rsts-traversal-{}", std::process::id()));
+    let proj = base.join("proj");
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&proj).unwrap();
+    // `proj` is the project root.
+    fs::write(proj.join("rsts.json"), "{}").unwrap();
+    // A module sitting OUTSIDE the project.
+    fs::write(base.join("secret.rsts"), "export const secret: i32 = 1;").unwrap();
+    // The entry tries to reach it with `../`.
+    fs::write(
+        proj.join("main.rsts"),
+        "import { secret } from \"../secret\";\nconst x: i32 = secret;\n",
+    )
+    .unwrap();
+
+    let error = load_program(&proj.join("main.rsts"), None)
+        .expect_err("an import escaping the project root must be rejected");
+    assert!(error.contains("outside the project root"), "got: {error}");
+
+    let _ = fs::remove_dir_all(&base);
 }

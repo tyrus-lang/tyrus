@@ -2,9 +2,118 @@
 
 use super::*;
 
-async fn invoke(handler: HttpHandler, request: Request) -> Response<Body> {
+fn empty_json_object() -> String {
+    "{}".to_string()
+}
+
+fn http_text_value(value: &str) -> serde_json::Value {
+    if value == "true" {
+        return serde_json::Value::Bool(true);
+    }
+    if value == "false" {
+        return serde_json::Value::Bool(false);
+    }
+    if let Ok(value) = value.parse::<i64>() {
+        return serde_json::Value::Number(value.into());
+    }
+    if let Ok(value) = value.parse::<u64>() {
+        return serde_json::Value::Number(value.into());
+    }
+    if let Ok(value) = value.parse::<f64>() {
+        if let Some(number) = serde_json::Number::from_f64(value) {
+            return serde_json::Value::Number(number);
+        }
+    }
+    serde_json::Value::String(value.to_string())
+}
+
+fn object_json(object: serde_json::Map<String, serde_json::Value>) -> String {
+    serde_json::Value::Object(object).to_string()
+}
+
+fn path_params_json(route_path: &str, request_path: &str) -> String {
+    let mut object = serde_json::Map::new();
+    for (route, value) in route_path.split('/').zip(request_path.split('/')) {
+        if let Some(name) = route.strip_prefix(':') {
+            if !name.is_empty() {
+                object.insert(name.to_string(), http_text_value(value));
+            }
+        }
+    }
+    object_json(object)
+}
+
+fn query_json(query: &str) -> String {
+    let mut object = serde_json::Map::new();
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let mut parts = pair.splitn(2, '=');
+        let Some(key) = parts.next().filter(|key| !key.is_empty()) else {
+            continue;
+        };
+        let value = parts.next().unwrap_or_default();
+        object.insert(key.to_string(), http_text_value(value));
+    }
+    object_json(object)
+}
+
+fn headers_json(headers: &axum::http::HeaderMap) -> String {
+    let mut object = serde_json::Map::new();
+    for (name, value) in headers {
+        if let Ok(value) = value.to_str() {
+            object.insert(
+                name.as_str().to_ascii_lowercase(),
+                serde_json::Value::String(value.to_string()),
+            );
+        }
+    }
+    object_json(object)
+}
+
+fn cookies_json(headers: &axum::http::HeaderMap) -> String {
+    let mut object = serde_json::Map::new();
+    let Some(cookie) = headers.get("cookie").and_then(|value| value.to_str().ok()) else {
+        return object_json(object);
+    };
+    for cookie in cookie.split(';') {
+        let mut parts = cookie.trim().splitn(2, '=');
+        let Some(name) = parts.next().filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        object.insert(
+            name.to_string(),
+            serde_json::Value::String(parts.next().unwrap_or_default().to_string()),
+        );
+    }
+    object_json(object)
+}
+
+fn axum_route_path(path: &str) -> String {
+    path.split('/')
+        .map(|segment| {
+            segment
+                .strip_prefix(':')
+                .map(|name| format!("{{{name}}}"))
+                .unwrap_or_else(|| segment.to_string())
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+async fn invoke(
+    handler: HttpHandler,
+    route_path: Option<String>,
+    request: Request,
+) -> Response<Body> {
     let method = request.method().to_string();
     let path = request.uri().path().to_string();
+    let query = request.uri().query().unwrap_or_default().to_string();
+    let params = route_path
+        .as_deref()
+        .map(|route_path| path_params_json(route_path, &path))
+        .unwrap_or_else(empty_json_object);
+    let query = query_json(&query);
+    let headers = headers_json(request.headers());
+    let cookies = cookies_json(request.headers());
     let body = match to_bytes(request.into_body(), MAX_REQUEST_BODY).await {
         Ok(body) => body,
         Err(_) => {
@@ -18,10 +127,18 @@ async fn invoke(handler: HttpHandler, request: Request) -> Response<Body> {
     let method = CString::new(method).unwrap();
     let path = CString::new(path).unwrap();
     let body = CString::new(body.as_ref()).unwrap_or_else(|_| CString::new("").unwrap());
+    let params = CString::new(params).unwrap_or_else(|_| CString::new("{}").unwrap());
+    let query = CString::new(query).unwrap_or_else(|_| CString::new("{}").unwrap());
+    let headers = CString::new(headers).unwrap_or_else(|_| CString::new("{}").unwrap());
+    let cookies = CString::new(cookies).unwrap_or_else(|_| CString::new("{}").unwrap());
     let request = HttpRequest {
         method: method.as_ptr(),
         path: path.as_ptr(),
         body: body.as_ptr(),
+        params: params.as_ptr(),
+        query: query.as_ptr(),
+        headers: headers.as_ptr(),
+        cookies: cookies.as_ptr(),
     };
     let mut response = HttpResponse {
         status: 500,
@@ -74,18 +191,20 @@ unsafe fn add_route(
         eprintln!("error: HTTP route `{path}` must start with `/`");
         return -1;
     }
-    let service = move |request| invoke(handler, request);
+    let route_path = path.clone();
+    let service = move |request| invoke(handler, Some(route_path.clone()), request);
     let current = std::mem::take(&mut router.router);
+    let axum_path = axum_route_path(&path);
     router.router = match method {
-        Method::GET => current.route(&path, get(service)),
-        Method::POST => current.route(&path, post(service)),
-        Method::PUT => current.route(&path, put(service)),
-        Method::PATCH => current.route(&path, patch(service)),
-        Method::DELETE => current.route(&path, delete(service)),
-        Method::HEAD => current.route(&path, head(service)),
-        Method::OPTIONS => current.route(&path, options(service)),
-        Method::CONNECT => current.route(&path, connect(service)),
-        Method::TRACE => current.route(&path, trace(service)),
+        Method::GET => current.route(&axum_path, get(service)),
+        Method::POST => current.route(&axum_path, post(service)),
+        Method::PUT => current.route(&axum_path, put(service)),
+        Method::PATCH => current.route(&axum_path, patch(service)),
+        Method::DELETE => current.route(&axum_path, delete(service)),
+        Method::HEAD => current.route(&axum_path, head(service)),
+        Method::OPTIONS => current.route(&axum_path, options(service)),
+        Method::CONNECT => current.route(&axum_path, connect(service)),
+        Method::TRACE => current.route(&axum_path, trace(service)),
         _ => return -1,
     };
     0
@@ -128,7 +247,12 @@ pub unsafe extern "C" fn rsts_http_router_all(
         return -1;
     }
     let current = std::mem::take(&mut router.router);
-    router.router = current.route(&path, any(move |request| invoke(handler, request)));
+    let route_path = path.clone();
+    let axum_path = axum_route_path(&path);
+    router.router = current.route(
+        &axum_path,
+        any(move |request| invoke(handler, Some(route_path.clone()), request)),
+    );
     0
 }
 
@@ -141,7 +265,7 @@ pub unsafe extern "C" fn rsts_http_router_fallback(
         return -1;
     };
     let current = std::mem::take(&mut router.router);
-    router.router = current.fallback(move |request| invoke(handler, request));
+    router.router = current.fallback(move |request| invoke(handler, None, request));
     0
 }
 
@@ -168,7 +292,7 @@ pub unsafe extern "C" fn rsts_http_router_listen(router: *mut HttpRouter, port: 
                 return -1;
             }
         };
-        println!("Server started at http://localhost:{port}");
+        eprintln!("Server started at http://localhost:{port}");
         let app = match &router.cors {
             Some(cors) => router.router.clone().layer(cors.clone()),
             None => router.router.clone(),
@@ -195,7 +319,7 @@ pub unsafe extern "C" fn rsts_http_set_validation_error(
     let message = text(message).unwrap_or_else(|_| "validation failed".to_string());
     let escaped =
         serde_json::to_string(&message).unwrap_or_else(|_| "\"validation failed\"".to_string());
-    let body = format!("{{\"error\":\"validation\",\"message\":{escaped}}}");
+    let body = format!("{{\"error\":\"validation\",\"message\":{escaped},\"issues\":[]}}");
     response.status = status;
     response.body = CString::new(body)
         .map(CString::into_raw)

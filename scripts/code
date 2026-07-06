@@ -11,6 +11,9 @@ if ! command -v "${code_command}" >/dev/null 2>&1; then
     exit 1
 fi
 
+echo "==> Regenerating editor artifacts from the compiler lexicon"
+(cd "${project_dir}" && cargo run --quiet -p xtask)
+
 cd "${extension_dir}"
 
 echo "==> Installing extension dependencies"

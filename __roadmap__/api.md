@@ -76,12 +76,6 @@ my-api/
 
     schemas/
       user.rsts
-
-    config/
-      env.rsts
-
-    errors/
-      database.rsts
 ```
 
 Como cada camada já possui sua própria pasta, não é necessário repetir o nome da camada no arquivo.
@@ -687,8 +681,7 @@ Erro:
 error[http-response-already-sent]: response was already sent
 ```
 
-Fase inicial: implementar como lint.
-Fase futura: implementar com análise de fluxo no checker.
+Fase inicial: implementar como lint. Fase futura: implementar com análise de fluxo no checker.
 
 ---
 
@@ -744,14 +737,51 @@ Erro de body/params/query deve retornar automaticamente:
 
 ## Error handler global
 
-O runtime HTTP da rsts deve capturar erros lançados por services, controllers, validators e runtime.
+O runtime HTTP da rsts deve separar erro de linguagem/runtime de erro esperado da API.
 
-### `HttpError`
+### Erro de linguagem/runtime
+
+Erro de linguagem/runtime representa falha inesperada ou falha de segurança da execução:
+
+- overflow;
+- divisão por zero;
+- unwrap de `null`;
+- panic interno;
+- bug do código gerado;
+- erro inesperado que escapou do controller.
+
+Fora de HTTP, esse erro deve abortar em `stderr` com status diferente de zero. Dentro de HTTP, esse erro deve virar `500 Internal Server Error` sem vazar detalhes internos para o cliente.
+
+### Erro esperado da API como valor
+
+Erro esperado da API não deve usar `throw` como caminho principal. Ele deve ser criado como valor com `HttpError` e enviado pelo controller usando `reply.error(...)`.
+
+`HttpError` é parte da API pública de `rsts:http` e deve ser importado pelo desenvolvedor:
 
 ```rsts
-throw HttpError.NotFound("User not found");
-throw HttpError.Conflict("User already exists");
-throw HttpError.BadRequest("Invalid input");
+import { HttpError, HttpStatus } from "rsts:http";
+```
+
+Exemplo de uso no controller:
+
+```rsts
+if (user == null) {
+    return reply.error(HttpError.NotFound("User not found"));
+}
+```
+
+O desenvolvedor digita `HttpError.NotFound("User not found")`; o status code já vem embutido no construtor `NotFound`.
+
+Atalhos oficiais iniciais:
+
+```rsts
+HttpError.BadRequest("Invalid input");
+HttpError.Unauthorized("Invalid token");
+HttpError.Forbidden("Access denied");
+HttpError.NotFound("User not found");
+HttpError.Conflict("User already exists");
+HttpError.UnprocessableEntity("Invalid user data");
+HttpError.InternalServerError("Internal server error");
 ```
 
 Resposta:
@@ -759,12 +789,131 @@ Resposta:
 ```json
 {
   "statusCode": 404,
-  "error": "Not Found",
+  "error": "not_found",
   "message": "User not found"
 }
 ```
 
+`HttpError` não é classe, não usa `new Error`, não é exception e não é panic. É uma factory nativa/stdlib da rsts para criar um valor de erro HTTP esperado.
+
+### `HttpError.custom`
+
+Quando os atalhos oficiais não cobrirem o caso do domínio, o desenvolvedor pode criar um erro específico com `custom`.
+
+Assinatura:
+
+```rsts
+HttpError.custom(status: HttpStatus, errorCode: string, message: string)
+```
+
+Exemplo:
+
+```rsts
+return reply.error(
+    HttpError.custom(
+        HttpStatus.TooManyRequests,
+        "rate_limit_exceeded",
+        "Too many requests"
+    )
+);
+```
+
+Parâmetros:
+
+- `status`: status HTTP importado de `rsts:http`, por exemplo `HttpStatus.TooManyRequests`.
+- `errorCode`: código estável do erro para máquinas, clientes e frontend tratarem sem depender do texto.
+- `message`: mensagem humana do erro.
+
+Resposta gerada:
+
+```json
+{
+  "statusCode": 429,
+  "error": "rate_limit_exceeded",
+  "message": "Too many requests"
+}
+```
+
+Atalho equivalente:
+
+```rsts
+HttpError.NotFound("User not found")
+```
+
+é equivalente a:
+
+```rsts
+HttpError.custom(HttpStatus.NotFound, "not_found", "User not found")
+```
+
+### Validação do `errorCode`
+
+O segundo parâmetro de `HttpError.custom` deve ser chamado de `errorCode` na documentação, no hover, na completion e nos diagnósticos.
+
+Quando o `errorCode` for literal, ele deve ser validado em compile-time pelo checker e também no editor via LSP/VS Code.
+
+Regra:
+
+```text
+^[a-z][a-z0-9_]*$
+```
+
+Permitido:
+
+- começa com letra minúscula;
+- usa apenas ASCII `a-z`, `0-9` e `_`;
+- usa snake_case.
+
+Proibido:
+
+- acentos;
+- espaços;
+- hífen;
+- camelCase;
+- PascalCase;
+- começar com número;
+- qualquer caractere fora de ASCII `a-z`, `0-9` e `_`.
+
+Válidos:
+
+```rsts
+"rate_limit_exceeded"
+"subscription_expired"
+"invalid_user_data"
+"email_already_exists"
+```
+
+Inválidos:
+
+```rsts
+"RateLimitExceeded"
+"rate-limit-exceeded"
+"usuário_invalido"
+"123_error"
+"invalid user"
+```
+
+Diagnóstico:
+
+```text
+error[http-invalid-error-code]: HTTP error code must be snake_case ASCII
+
+help: use "rate_limit_exceeded"
+```
+
+O campo no JSON de resposta deve continuar se chamando `error`, mesmo que o parâmetro da API se chame `errorCode`.
+
 ### `DatabaseError`
+
+`DatabaseError` representa erro técnico de persistência. O repository pode retornar ou propagar esse erro internamente, mas ele não deve ser retornado diretamente ao cliente.
+
+O service deve transformar erro técnico em erro esperado de API quando houver significado de negócio claro:
+
+```rsts
+if (databaseError.code == "unique_constraint") {
+    return HttpError.Conflict("User already exists");
+}
+```
 
 Se um `DatabaseError` escapar até o runtime HTTP, ele deve ser tratado como 500, sem vazar detalhes internos.
 
@@ -825,7 +974,7 @@ row não decodificada
 ### 0 linhas
 
 ```text
-return null
+return null (não tem null no rsts, o que fazer nesse caso?)
 ```
 
 para métodos `find*`.
@@ -1013,6 +1162,8 @@ Hyper
 Tokio
 ```
 
+(Me explique o que vai fazer o Axum, Tower, Hyper e Tokio)
+
 Isso não aparece no `rsts.json`.
 
 Não usar:
@@ -1036,6 +1187,9 @@ Deve gerar exemplo funcional com:
 
 - rota GET;
 - rota POST;
+- rota PUT;
+- rota PATCH;
+- rota DELETE;
 - schemas;
 - controller;
 - service;
@@ -1467,3 +1621,272 @@ export const getUsers = async (
 - `schemas/` é a pasta oficial para DTOs/contratos de entrada e saída.
 - `models/` é a pasta oficial para entidades/modelos de domínio.
 - `rsts-lint` deve validar regras de arquitetura.
+
+### Decisões da Fase 0
+
+- A API antiga baseada em `handler(request: &HttpRequest): HttpResponse` deve ser removida da superfície pública.
+- A única API pública oficial para rotas deve ser declarativa, no estilo Fastify com ZodTypeProvider.
+- Toda rota deve usar objeto de configuração com `params`, `query`, `headers`, `cookies`, `body`, `response` e `handler` quando aplicável.
+- Os schemas devem ficar em `schemas/` e ser interfaces rsts com Validator Decorations.
+- A validação deve acontecer no router antes do controller; se `params`, `query`, `headers`, `cookies` ou `body` falharem, o controller não deve ser chamado.
+- O controller deve receber um objeto de request tipado inferido pelo router a partir dos schemas declarados na rota, sem repetir manualmente os mesmos argumentos do objeto da rota.
+- A resposta deve usar `reply.status(HttpStatus.X).send(data)` com `HttpStatus`; status code numérico cru não deve ser a API recomendada.
+- `response` deve começar completo, aceitando mapeamento por status code desde a primeira implementação da API nova.
+- A validação de response deve ocorrer em compile-time quando possível e em runtime quando necessário; falha de response deve virar erro interno sem vazar detalhe.
+- Toda implementação final da nova API HTTP deve ser documentada no `README.md`; a documentação da API antiga deve ser removida ou substituída.
+
+Exemplo oficial desejado:
+
+```rsts
+router.post("/users", {
+    body: CreateUserBody,
+    params: CreateUserParams,
+    headers: AuthHeaders,
+    response: {
+        201: UserResponse,
+        400: ValidationError,
+        409: GenericError,
+        500: GenericError,
+    },
+    handler: createUser,
+});
+```
+
+Controller com request tipado inferido pelo router:
+
+```rsts
+export const createUser = async (
+    request,
+    reply: HttpReply<UserResponse>
+) => {
+    const user = await createUserService(request.body);
+    reply.status(HttpStatus.Created).send(user);
+};
+```
+
+Regra de inferência:
+
+```text
+request.body    -> CreateUserBody
+request.params  -> CreateUserParams
+request.headers -> AuthHeaders
+```
+
+---
+
+## Passo-a-passo de implementação com checks
+
+Este checklist deve guiar a implementação incremental da arquitetura API, evitando tentar entregar toda a superfície de uma vez. Marque cada item somente depois de implementado, testado, documentado e validado com exemplo executável quando a mudança alterar a superfície pública da linguagem.
+
+### Fase 0 — Decisão de contrato HTTP
+
+- [x] Decidir remover a API antiga baseada em `handler(request: &HttpRequest): HttpResponse` da superfície pública.
+- [x] Decidir que a API oficial será declarativa, no estilo Fastify com ZodTypeProvider.
+- [x] Decidir que `reply.status(...).send(...)` com `HttpStatus` será a API oficial de resposta.
+- [x] Decidir que `router.get(path, handler)` não continuará como API pública paralela.
+- [x] Decidir que schemas de `body`, `params`, `query`, `headers`, `cookies` e `response` serão declarados no objeto da rota.
+- [x] Decidir que a validação no router deve bloquear a chamada do controller em caso de falha.
+- [x] Decidir que `response` deve suportar mapeamento completo por status code desde a primeira versão da API nova.
+- [x] Confirmar que Axum/Tokio/Hyper/Tower seguem como detalhe interno e não entram no `rsts.json`.
+- [x] Atualizar `README.md` para remover a documentação da API antiga quando a nova API estiver implementada.
+
+### Fase 1 — Substituir a API HTTP antiga pela nova base pública
+
+- [x] Remover ou tornar interno o suporte público a `HttpRequest` e `HttpResponse` como modelo principal de handler.
+- [x] Implementar `createRouter` como ponto de entrada da API declarativa.
+- [x] Garantir que métodos HTTP aceitem apenas `router.method(path, routeOptions)` na superfície pública.
+- [x] Garantir diagnósticos estáveis para método HTTP inexistente, aridade inválida, objeto de rota inválido, handler incompatível e path inválido.
+- [x] Garantir que falhas de startup HTTP sejam emitidas em stderr e retornem status diferente de zero.
+- [x] Garantir que saída normal do servidor não suje stdout quando isso prejudicar scripts e captura por pipe.
+- [x] Adicionar ou atualizar testes de semantic analysis para todos os métodos de `HttpRouter`.
+- [x] Adicionar ou atualizar testes de codegen/runtime para rotas GET, POST, CORS e porta inválida.
+- [x] Atualizar o exemplo de API em `rsts new --api` para refletir exatamente a API pública suportada nesta fase.
+
+### Fase 2 — Contrato declarativo de rotas
+
+- [x] Implementar suporte semântico para `router.get(path, { response, handler: handler })` como forma declarativa mínima.
+- [x] Implementar suporte semântico para `params`, `query`, `headers`, `cookies`, `body` e `response` no objeto de rota.
+- [x] Implementar request de controller tipado por inferência a partir dos schemas declarados na rota.
+- [x] Validar que `handler` recebe o request inferido e retorna um dos schemas declarados em `response`.
+- [x] Suportar `response` como objeto mapeado por status code, por exemplo `{ 200: UserResponse, 404: GenericError }`.
+- [x] Rejeitar campos desconhecidos no objeto de rota com diagnóstico preciso.
+- [x] Rejeitar schema inexistente ou incompatível com diagnóstico preciso.
+- [x] Definir e testar como rotas declarativas convivem com `all`, `head`, `options`, `connect` e `trace`.
+- [x] Atualizar completion do LSP para a nova forma declarativa.
+- [ ] Implementar hover completo de `HttpRouteOptions` quando o tipo público existir como builtin/documentação do LSP.
+- [ ] Integrar `HttpReply` tipado como segundo argumento do handler depois da Fase 4.
+
+### Fase 2.1 — Consolidação do contrato declarativo de rotas
+
+- [x] Criar um contrato interno de rota compartilhado entre checker, codegen e runtime com `method`, `path`, `params`, `query`, `headers`, `cookies`, `body`, `response` e `handler`.
+- [x] Validar status code em `response` com faixa HTTP válida `100..=599`.
+- [x] Rejeitar status code duplicado em `response` com diagnóstico preciso.
+- [x] Validar que path params declarados na rota, por exemplo `/users/:id`, existem no schema `params`.
+- [x] Validar que campos obrigatórios do schema `params` existem no path quando a rota usa path params.
+- [x] Definir que campos extras obrigatórios em `params` são erro antes da extração runtime.
+- [x] Normalizar headers no runtime de forma case-insensitive, preservando schema escrito em formato estável, preferencialmente lowercase.
+- [x] Definir normalização de `query` e `cookies`: `query` usa o último valor repetido, valor ausente vira string vazia, e `cookies` são strings extraídas do header `Cookie`.
+- [x] Definir formato único do erro automático `400` para falhas de parse, conversão e Validator Decorations.
+- [x] Decidir e documentar que a API pública aceita handler nomeado e handler inline.
+- [x] Implementar suporte de codegen/runtime para handler nomeado, por exemplo `handler: getUser`.
+- [x] Implementar suporte de codegen/runtime para handler inline, por exemplo `handler: (request) => ({ id: request.params.id })`.
+- [x] Adicionar testes semânticos, codegen e runtime cobrindo handler nomeado e inline.
+- [x] Atualizar `README.md` com exemplos dos dois estilos de handler.
+
+### Fase 3 — Extração e validação de entrada HTTP
+
+- [x] Implementar extração de path params para rotas como `/users/:id`.
+- [x] Implementar parsing e tipagem de query string.
+- [x] Implementar parsing de body JSON com erro 400 padronizado quando o JSON for inválido.
+- [x] Integrar Validator Decorations em `params`.
+- [x] Integrar Validator Decorations em `query`.
+- [x] Integrar Validator Decorations em `body`.
+- [x] Integrar Validator Decorations em `headers`.
+- [x] Integrar Validator Decorations em `cookies`.
+- [x] Retornar 400 automático com corpo JSON padronizado para falhas de parse, conversão e validação de entrada.
+- [x] Incluir campo `issues` no erro automático `400`, inicialmente vazio até os validators retornarem detalhes estruturados por campo.
+- [ ] Preencher `issues` com `field`, `validator` e `message` quando os predicates de Validator Decorations expuserem essa informação sem abortar.
+- [x] Garantir que validação de entrada não aborte o processo e responda HTTP corretamente.
+- [ ] Adicionar testes runtime de ponta a ponta para sucesso e falha de `params`, `query`, `headers`, `cookies` e `body`.
+
+### Fase 4 — `HttpStatus`, `HttpReply<T>` e resposta tipada
+
+- [x] Implementar `HttpStatus` como enum nativo exportado por `rsts:http` com os status iniciais suportados.
+- [x] Implementar `HttpReply<T>` como tipo público.
+- [x] Implementar `reply.status(HttpStatus.X).send(value)`.
+- [x] Validar no checker que `send(value)` recebe o schema correspondente ao status informado.
+- [x] Validar no checker que `reply.status(200)` gera erro ou warning forte, pois a API oficial deve usar `HttpStatus`.
+- [x] Implementar `reply.status(HttpStatus.NoContent).send()` sem body.
+- [x] Definir comportamento para headers de resposta antes de estabilizar a API: nesta fase não há API pública para headers de resposta; o runtime continua enviando JSON com `content-type` padrão.
+- [x] Definir que cada handler HTTP pode ter apenas um `reply.status(...)` e um `reply.send(...)`; cookies, headers e outros metadados devem entrar na mesma chain antes de `status().send()`.
+- [x] Garantir que response schema valide a saída antes de enviar ao cliente.
+- [x] Garantir que status não declarado no objeto `response` gere diagnóstico.
+- [x] Adicionar testes positivos e negativos para `HttpReply<T>`.
+
+### Fase 5.1 — Análise sequencial de controllers e remoção do retorno direto
+
+- [x] Remover o retorno direto de schema como API pública de handlers HTTP.
+- [x] Exigir handlers no formato `(request, reply): void` para rotas declarativas.
+- [x] Manter `reply.status(HttpStatus.X).send(value)` como único caminho público de resposta de sucesso.
+- [x] Detectar controller sequencial que termina sem `send()`.
+- [x] Detectar `reply.status(...)` sem `.send(...)`.
+- [x] Detectar duplo `send()` em caminhos claramente sequenciais.
+- [x] Adicionar diagnósticos específicos `http-reply-required`, `http-missing-response`, `http-missing-send` e `http-response-already-sent`.
+- [x] Atualizar testes positivos e negativos para o contrato público com `HttpReply<T>`.
+- [x] Documentar no `README.md` que handlers HTTP usam `(request, reply): void` e não retornam objetos de resposta diretamente.
+
+### Fase 5.2 — Análise completa de fluxo de controllers
+
+- [ ] Inferir `Promise<void>` para controllers async que usam `reply`; pendente até o compilador preservar `async`/`await` na AST e no checker.
+- [x] Tratar branches simples com `if`, `else`, `return` e `throw`.
+- [x] Garantir que todos os caminhos de sucesso em branches enviem uma resposta.
+- [x] Detectar duplo `send()` mesmo em branches mutuamente exclusivos, pois a API pública aceita apenas uma finalização de resposta por handler.
+- [x] Detectar duplo `status()` no mesmo handler.
+- [ ] Começar casos complexos como lint quando a análise de fluxo do checker ainda não for suficiente.
+- [x] Garantir diagnóstico com range/label útil para os casos implementados nesta fase.
+- [ ] Adicionar `help:` objetivo para diagnósticos HTTP quando `CheckDiagnostic` suportar help estruturado como `AnalysisDiagnostic`.
+
+### Fase 5.3 — Metadados de resposta no `HttpReply`
+
+- [ ] Implementar `reply.setCookie(name, value, options)` como método de preparação da resposta antes de `status().send()`.
+- [ ] Implementar `reply.clearCookie(name, options)` como método de preparação da resposta antes de `status().send()`.
+- [ ] Definir se headers customizados serão suportados por `reply.header(name, value)` e/ou `reply.headers(object)`.
+- [ ] Se headers customizados forem suportados, validar nomes e valores para evitar caracteres inválidos e inconsistência com headers gerados automaticamente.
+- [ ] Manter `content-type: application/json; charset=utf-8` automático para respostas JSON, permitindo override apenas se a fase de serialização não JSON for implementada.
+- [ ] Garantir que métodos de metadados possam ser encadeados várias vezes, mas que `status()` e `send()` continuem permitidos apenas uma vez por handler.
+- [ ] Atualizar README com exemplos públicos de `setCookie`, `clearCookie` e headers quando essas APIs forem implementadas.
+
+### Fase 6 — `HttpError` e error handler global
+
+- [ ] Implementar `HttpError` como valor esperado de API importado de `rsts:http`, não como classe, exception ou panic.
+- [ ] Implementar construtores como `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `UnprocessableEntity` e `InternalServerError`.
+- [ ] Implementar `HttpError.custom(status: HttpStatus, errorCode: string, message: string)`.
+- [ ] Implementar `reply.error(HttpError.X(...))` como caminho oficial para encerrar controller com erro esperado.
+- [ ] Garantir que cada construtor oficial carregue status code e `errorCode` padrão embutidos.
+- [ ] Validar `errorCode` literal em compile-time com a regra `^[a-z][a-z0-9_]*$`.
+- [ ] Publicar diagnóstico `http-invalid-error-code` com range no literal e `help:` quando houver sugestão objetiva.
+- [ ] Adicionar hover, completion e validação no LSP/VS Code para `HttpError`, seus construtores e o parâmetro `errorCode`.
+- [ ] Padronizar JSON de erro com `statusCode`, `error` e `message`.
+- [ ] Garantir que erro inesperado vire 500 sem vazar detalhes internos.
+- [ ] Garantir que falhas de Validator Decorations continuem virando 400 em contexto HTTP.
+- [ ] Definir política de log interno para erro 500 sem poluir stdout.
+- [ ] Adicionar testes para `HttpError`, `HttpError.custom`, `reply.error`, `errorCode` inválido, erro inesperado e validação HTTP.
+
+### Fase 7 — `rsts new --api`
+
+- [x] Gerar estrutura `routes/`, `controllers/`, `services/`, `repositories/`, `models/` e `schemas/`.
+- [x] Gerar `rsts-lint.json` com regras de arquitetura recomendadas.
+- [x] Gerar exemplo funcional com rota GET.
+- [x] Gerar exemplo funcional com rota POST.
+- [x] Gerar schemas com Validator Decorations.
+- [ ] Gerar controller usando a API oficial de resposta definida nas fases anteriores.
+- [x] Gerar service sem dependência de `reply`.
+- [x] Gerar repository como placeholder seguro, sem fingir integração real com banco se ela ainda não existir.
+- [x] Atualizar testes do comando `rsts new --api`.
+
+### Fase 8 — Regras de arquitetura no `rsts-lint`
+
+- [ ] Implementar `repository-only-db-access`.
+- [ ] Implementar `controller-no-db-access`.
+- [ ] Implementar `route-no-business-logic`.
+- [ ] Implementar `controller-no-try-catch`.
+- [ ] Implementar `service-no-reply`.
+- [ ] Implementar `repository-no-http-error`.
+- [ ] Implementar `controller-must-send-response` quando não estiver coberto pelo checker.
+- [ ] Implementar `http-no-raw-status-code`.
+- [ ] Implementar `api-no-verb-in-path`.
+- [ ] Implementar `api-prefer-resource-nouns`.
+- [ ] Implementar `api-prefer-plural-resources`.
+- [ ] Implementar `no-layer-skip`.
+- [ ] Implementar `no-upward-imports`.
+- [ ] Garantir que todas as regras tenham códigos estáveis, mensagens em inglês e testes.
+
+### Fase 9 — Repository, banco e erros de persistência
+
+- [ ] Definir API oficial de banco antes de exigir regras fortes sobre repositories.
+- [ ] Implementar `DatabaseError` somente depois de existir uma integração mínima de banco ou contrato oficial de repository.
+- [ ] Definir helpers de decode de rows para modelos rsts.
+- [ ] Garantir normalização para `T`, `T?` ou `throw DatabaseError`.
+- [ ] Impedir vazamento de payload bruto do banco por lint inicialmente.
+- [ ] Mapear constraint violation, timeout, conexão, decode inválido e contagem inesperada de linhas.
+- [ ] Documentar que service transforma erro técnico em significado HTTP de negócio.
+
+### Fase 10 — Documentação, exemplos e DX
+
+- [ ] Atualizar README com a nova API HTTP declarativa.
+- [ ] Remover ou substituir a documentação do modelo antigo `HttpRequest`/`HttpResponse`.
+- [ ] Criar exemplo executável em `../hello-rsts` para API HTTP com schemas.
+- [ ] Garantir que o exemplo seja autoverificável onde isso for aplicável.
+- [ ] Atualizar snippets, completion e hover da extensão VS Code.
+- [ ] Atualizar documentação dos diagnósticos novos.
+- [ ] Validar que mensagens de erro, warnings e helps estão em inglês.
+
+### Fase 11 — OpenAPI e Swagger UI
+
+- [ ] Gerar schemas OpenAPI a partir de interfaces usadas em rotas.
+- [ ] Gerar parâmetros OpenAPI a partir de `params` e `query`.
+- [ ] Gerar request body OpenAPI a partir de `body`.
+- [ ] Inferir status de sucesso a partir de `reply.status(HttpStatus.X).send(...)`.
+- [ ] Gerar respostas de erro padrão 400, 401, 403, 404, 409, 422 e 500 quando aplicável.
+- [ ] Gerar Swagger UI somente depois do contrato OpenAPI estar estável.
+- [ ] Garantir que OpenAPI não bloqueie a evolução inicial da API HTTP.
+
+### Fase 12 — Recursos avançados para backlog posterior
+
+- [ ] Avaliar `fetch` nativo depois que async, erros e runtime HTTP estiverem estáveis.
+- [ ] Avaliar rate limit global e por rota depois da API declarativa de rotas estar estável.
+- [ ] Avaliar cache por rota depois de existir contrato claro de resposta e headers.
+- [ ] Avaliar Redis/Moka somente depois de existir política de cache, invalidação e serialização.
+- [ ] Evitar configurar Axum/Tokio diretamente no `rsts.json`; configurações futuras devem ser semânticas da rsts, não do backend interno.
+
+### Checks globais antes de marcar qualquer fase como concluída
+
+- [ ] A fase tem testes automatizados cobrindo sucesso e falha.
+- [ ] A fase tem diagnósticos com código estável, mensagem em inglês e range preciso quando houver erro novo.
+- [ ] A fase não quebra exemplos existentes sem uma decisão explícita de migração.
+- [ ] A fase atualiza README quando altera API pública, CLI, runtime, biblioteca padrão ou fluxo de uso.
+- [ ] A fase atualiza LSP/VS Code quando altera sintaxe, tipos, completions, hovers ou diagnósticos.
+- [ ] A fase atualiza ou adiciona exemplo executável em `../hello-rsts` quando altera superfície da linguagem ou runtime.
+- [ ] A fase passa em `cargo fmt --all -- --check`.
+- [ ] A fase passa em `cargo test --workspace`.
+- [ ] A fase passa em `cargo check --workspace --all-targets`.

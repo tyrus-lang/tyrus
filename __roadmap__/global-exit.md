@@ -14,6 +14,5 @@ Este documento especifica a inclusão da função global 'exit' utilizando o sis
 
 Como o compilador já garante a validação via decoradores, o Rust apenas recebe o valor seguro e executa o encerramento.
 
-No exit(code):
-  std::process::exit(code as i32);
+No exit(code): std::process::exit(code as i32);
   

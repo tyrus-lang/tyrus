@@ -1507,6 +1507,7 @@ version = "0.1.0"
 dependencies = [
  "logos",
  "rsts-core",
+ "rsts-fmt",
  "rsts-lint",
  "serde_json",
  "tokio",
@@ -2327,6 +2328,13 @@ dependencies = [
  "rand_core",
  "serde",
  "zeroize",
+]
+
+[[package]]
+name = "xtask"
+version = "0.1.0"
+dependencies = [
+ "rsts-core",
 ]
 
 [[package]]

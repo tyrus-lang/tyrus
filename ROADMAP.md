@@ -1,15 +1,10 @@
 # Roadmap da linguagem rsts
 
-Objetivo: oferecer binários nativos rápidos e segurança de memória inspirada em
-Rust, preservando uma sintaxe familiar para quem desenvolve em TypeScript. O
-foco inicial é software de backend e ferramentas de linha de comando, não o
-JavaScript executado em navegadores.
+Objetivo: oferecer binários nativos rápidos e segurança de memória inspirada em Rust, preservando uma sintaxe familiar para quem desenvolve em TypeScript. O foco inicial é software de backend e ferramentas de linha de comando, não o JavaScript executado em navegadores.
 
 ## Prioridade imediata: completude básica da linguagem
 
-Antes de ampliar HTTP, banco de dados, concorrência ou outras plataformas,
-fechar as construções cotidianas abaixo. Esses itens devem permanecer à frente
-de funcionalidades grandes enquanto ainda houver lacunas básicas.
+Antes de ampliar HTTP, banco de dados, concorrência ou outras plataformas, fechar as construções cotidianas abaixo. Esses itens devem permanecer à frente de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 ## Implementado
 
@@ -29,8 +24,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Laços `while`
 - [x] Laços `for` no formato TypeScript
 - [x] Escopos léxicos em blocos
-- [x] Tipos opcionais `T?`, `??`, `?.` e unwrap `!`, sem aceitar `null` como
-      literal de usuário
+- [x] Tipos opcionais `T?`, `??`, `?.` e unwrap `!`, sem aceitar `null` como literal de usuário
 - [x] Ownership básico e invalidação após move para valores não `Copy`
 - [x] Empréstimos imutáveis `&T` e mutáveis `&mut T`
 - [x] Verificações básicas de exclusividade de empréstimos em compilação
@@ -45,9 +39,7 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] Resolução de nomes, tabela de símbolos e spans para todos os nós semânticos
 - [x] Verificação de tipos em expressões, operadores, atribuições, chamadas e retornos
 - [x] Verificação de assinaturas importadas entre módulos
-- [x] Interfaces estruturais, object literals, propriedades opcionais, checagem
-      de excesso de propriedades, atualização imutável e acesso tipado a
-      propriedades
+- [x] Interfaces estruturais, object literals, propriedades opcionais, checagem de excesso de propriedades, atualização imutável e acesso tipado a propriedades
 - [x] Comentários de linha `//` e de bloco `/* ... */`, incluindo syntax highlighting no VS Code
 - [x] Comentários de documentação `/** ... */` com extração estruturada, hover e completion no Language Server
 - [x] Métodos funcionais de arrays com callbacks síncronos tipados e inferência contextual
@@ -137,7 +129,19 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 - [x] ABI tipada para callbacks síncronos, com liberação de ambientes temporários e preservação de closures armazenadas
 - [x] Captura de recursos não-`Copy`, escolha entre move/borrow e validação de closures que escapam do escopo
 - [ ] Compatibilidade progressiva com a superfície moderna do TypeScript 7, com matriz explícita de recursos suportados, divergentes e pendentes
-- [ ] Imports default e por namespace, reexports e resolução de pacotes externos
+- [x] Imports nomeados com alias: `import { add as sum } from "./math"`
+- [ ] Import default: `import sum from "./math"`
+- [ ] Import por namespace: `import * as math from "./math"`
+- [ ] Imports mistos quando fizerem sentido para a semântica do rsts: `import sum, { minus } from "./math"`
+- [ ] Export nomeado por declaração já existente deve continuar como forma mínima: `export const sum = ...`, `export function sum(...) { ... }`, `export interface User { ... }` e `export type User = ...`
+- [ ] Export separado de bindings já declarados: `const sum = ...; export { sum };`
+- [ ] Export múltiplo separado: `export { sum, minus };`
+- [ ] Export com alias: `export { sum as add };`
+- [ ] Export default por referência: `const sum = ...; export default sum;`
+- [ ] Export default por declaração: `export default function sum(...) { ... }` e `export default const sum = ...`
+- [ ] Export misto default e nomeado quando adotado pela gramática: `export default sum, { minus };`
+- [ ] Reexports de módulos locais: `export { sum } from "./math"` e `export * from "./math"`
+- [ ] Resolução de pacotes externos
 - [ ] Visibilidade pública e privada
 - [ ] Macros e metaprogramação (macros higiênicas ou equivalente)
 - [ ] Sistema de atributos/decorators (`@test`, `@deprecated`, serialization hints etc.)
@@ -316,19 +320,13 @@ de funcionalidades grandes enquanto ainda houver lacunas básicas.
 
 ## Critério de segurança
 
-Os itens atuais de ownership e borrowing são uma base, não equivalem ainda às
-garantias completas do Rust. A linguagem só deverá se declarar segura para uso
-em produção depois de validar lifetimes, destruição, concorrência, FFI, análise
-de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativos.
+Os itens atuais de ownership e borrowing são uma base, não equivalem ainda às garantias completas do Rust. A linguagem só deverá se declarar segura para uso em produção depois de validar lifetimes, destruição, concorrência, FFI, análise de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativos.
 
 ---
 
 ## Entrega da v0.1.0
 
-Recorte de completude básica para fechar a v0.1.0, seguindo o foco em backend e
-ferramentas de linha de comando. Os fundamentos já implementados estão marcados
-nas seções acima; abaixo ficam apenas os tópicos que faltam ou que estão
-parcialmente prontos, com o que já existe marcado.
+Recorte de completude básica para fechar a v0.1.0, seguindo o foco em backend e ferramentas de linha de comando. Os fundamentos já implementados estão marcados nas seções acima; abaixo ficam apenas os tópicos que faltam ou que estão parcialmente prontos, com o que já existe marcado.
 
 ### Tier 1 — essencial (bloqueia programas do dia a dia)
 
@@ -356,4 +354,3 @@ parcialmente prontos, com o que já existe marcado.
 - [ ] FFI C, WebAssembly e sistema de pacotes
 
 ---
-

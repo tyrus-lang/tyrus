@@ -1263,3 +1263,165 @@ fn generic_unknown_type_diagnostic_anchors_to_the_type_name() {
         .expect("expected an unknown-generic diagnostic");
     assert_eq!(&source[diagnostic.range.clone()], "Missing");
 }
+
+#[test]
+fn future_reserved_keyword_as_binding_name_is_rejected() {
+    // `and` is reserved for a future feature; using it as a binding name is an
+    // E0003 error anchored to the keyword, even with a later reference.
+    let source = "const and = 1;\nconsole.log(and);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0003")
+        .expect("expected a reserved-keyword diagnostic");
+    let start = source.find("and").unwrap();
+    assert_eq!(diagnostic.range, start..start + "and".len());
+    assert!(diagnostic.message.contains("reserved for future use"));
+    // The help must name the offending identifier, not say a generic "it".
+    assert!(
+        diagnostic.help.iter().any(|line| line.contains("`and`")),
+        "help should cite the name: {:?}",
+        diagnostic.help
+    );
+}
+
+#[test]
+fn active_keyword_as_binding_name_is_rejected() {
+    // `interface` is an active keyword; as a binding name it is an E0003 error
+    // anchored to the keyword token.
+    let source = "const interface = 1;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0003")
+        .expect("expected a reserved-keyword diagnostic");
+    let start = source.find("interface").unwrap();
+    assert_eq!(diagnostic.range, start..start + "interface".len());
+    assert!(diagnostic.message.contains("reserved keyword"));
+    assert!(!diagnostic.help.is_empty());
+}
+
+#[test]
+fn reserved_word_as_object_key_is_allowed() {
+    // A reserved word is still valid as an object-literal key; no E0003.
+    let source = "const config = { and: 1, class: 2 };\nconsole.log(config.and);\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E0003"),
+        "object keys must not trigger E0003: {:?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn reserved_keyword_rejected_across_binding_sites() {
+    // Each snippet places a still-reserved word in a distinct declaration
+    // position; all must report E0003 at parse time.
+    let cases = [
+        "function and(): void {}\n",                         // function name
+        "function foo(is: i32): void {}\n",                  // function parameter
+        "type or = i32;\n",                                  // type alias name
+        "interface get {}\n",                                // interface name
+        "enum Color { get }\n",                              // enum variant name
+        "const run = (): void => { const [set] = [1]; };\n", // array destructure
+        "const run = (): void => { const { class: y } = obj; };\n", // object destructure
+        "const run = (): void => { for (const or of [1]) { console.log(or); } };\n", // for-of variable
+        "import { foo as class } from \"rsts:fs\";\n",                               // import alias
+    ];
+    for source in cases {
+        let analysis = analyze(source);
+        assert!(
+            analysis
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "E0003"),
+            "expected E0003 for {source:?}, got {:?}",
+            analysis.diagnostics
+        );
+    }
+}
+
+#[test]
+fn non_reserved_type_names_are_ordinary_identifiers() {
+    // TypeScript type names rsts does not have are not reserved; `number` in
+    // particular is the `rsts:cli` prompt and must stay importable/usable.
+    let source = "const run = (): void => { const number: i32 = 1; const object: i32 = 2; console.log(number + object); };\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E0003"),
+        "type names must not be reserved: {:?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn reserved_word_in_reference_position_is_rejected() {
+    // A future-reserved word used as a value is E0003 (not a generic
+    // "cannot find name"), anchored to the word, even with a later reference.
+    let source = "const run = (): void => { console.log(and); console.log(and); };\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0003")
+        .expect("expected a reserved-keyword diagnostic");
+    let start = source.find("and").unwrap();
+    assert_eq!(diagnostic.range, start..start + "and".len());
+    assert!(diagnostic.message.contains("reserved for future use"));
+}
+
+#[test]
+fn reserved_word_as_arrow_parameter_is_rejected() {
+    // Parenthesized and shorthand arrow parameters both reject reserved words
+    // via the reference-position check after backtracking.
+    for source in ["const f = (and): void => {};\n", "const f = and => and;\n"] {
+        let analysis = analyze(source);
+        assert!(
+            analysis
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "E0003"),
+            "expected E0003 for {source:?}, got {:?}",
+            analysis.diagnostics
+        );
+    }
+}
+
+#[test]
+fn speculative_backtrack_does_not_leak_reserved_error() {
+    // `(x as f64)` speculatively parses as arrow parameters, hits `as` (a
+    // keyword) mid-guess, then backtracks to a parenthesized expression. The
+    // stashed error must not leak: this valid program has no E0003.
+    let source = "const run = (): void => { const x: i32 = 42; const a: i32 = (x as f64) as i32; console.log(a); };\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E0003"),
+        "valid type assertion must not report E0003: {:?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn call_site_range_spans_through_closing_paren() {
+    let source = "const run = (): void => { greet(a, b); };\n";
+    let analysis = analyze(source);
+    let call = analysis
+        .call_sites
+        .iter()
+        .find(|call| call.callee == "greet")
+        .expect("expected a call site");
+    let start = source.find("greet").unwrap();
+    let end = source.find("b)").unwrap() + "b)".len();
+    assert_eq!(call.range, start..end);
+}

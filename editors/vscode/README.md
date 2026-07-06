@@ -16,6 +16,9 @@ The extension currently provides:
 - hover information for variables, parameters, functions, imports, and inferred
   expression types;
 - go to definition within the current file and across imported local modules;
+- find all references to a symbol across the whole project;
+- **Rename Symbol** (`F2`) across the project — updates the definition, every `import` (the imported name, keeping any `as` alias), and every use in one refactor. Typing over a name by hand only edits that spot; use `F2` (or right-click → "Rename Symbol") to propagate the rename to the imports;
+- signature help showing parameter names while filling in a call;
 - completion for local symbols, imported symbols, native exports, and function
   call snippets;
 - member completion for arrays, strings, `RegExp`, and `HttpRouter`;
@@ -28,9 +31,10 @@ The extension currently provides:
 - syntax highlighting and LSP diagnostics for optional object properties,
   excess object properties, and immutable object updates;
 - parameter name inlay hints at call sites;
+- semantic highlighting for words reserved for future language features;
 - automatic imports for project exports and native exports;
 - Quick Fix code actions for identifiers that can be imported;
-- document formatting for the current editor buffer through `rsts fmt --stdout`;
+- document formatting through the language server (`rsts-fmt`), gated by `rsts.format.enable`;
 - JSON Schema validation, hover, and completion for `rsts-fmt.json`.
 
 ## Configuration

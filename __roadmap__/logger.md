@@ -41,39 +41,11 @@ O comportamento visual muda dinamicamente com base no destino do log:
 
 Abaixo esta a estrutura exata do bloco 'logger' dentro do rsts.json, vindo desativado por padrao no boilerplate do projeto:
 
-{
-  "compilerOptions": {},
-  "envSealed": true,
-  "logger": {
-    "active": true,
-    "level": "info",
-    "format": "json",
-    "redact": [
-      {
-        "context": "user",
-        "props": ["token", "password"]
-      }
-    ],
-    "file": {
-      "active": true,
-      "path": "./logs/app.log.json",
-      "rotate": {
-        "maxSize": "10MB",
-        "maxFiles": 5,
-        "onRotate": {
-          "active": true,
-          "path": "./src/hooks/on-rotate.rsts"
-        }
-      }
-    }
-  }
-}
+{ "compilerOptions": {}, "envSealed": true, "logger": { "active": true, "level": "info", "format": "json", "redact": [ { "context": "user", "props": ["token", "password"] } ], "file": { "active": true, "path": "./logs/app.log.json", "rotate": { "maxSize": "10MB", "maxFiles": 5, "onRotate": { "active": true, "path": "./src/hooks/on-rotate.rsts" } } } } }
 
-Mecanica do Smart Redact (Redacao por Contexto):
-O motor em Rust inspeciona recursivamente o objeto enviado ao log. Se a palavra chave definida em 'context' (ex: "user") for encontrada em qualquer escopo (rota, nome do modelo, chaves internas de req/res), o filtro limpa automaticamente todas as propriedades listadas em 'props' (ex: "token" e "password"), substituindo seus valores por "[REDACTED]" em todas as profundidades do JSON.
+Mecanica do Smart Redact (Redacao por Contexto): O motor em Rust inspeciona recursivamente o objeto enviado ao log. Se a palavra chave definida em 'context' (ex: "user") for encontrada em qualquer escopo (rota, nome do modelo, chaves internas de req/res), o filtro limpa automaticamente todas as propriedades listadas em 'props' (ex: "token" e "password"), substituindo seus valores por "[REDACTED]" em todas as profundidades do JSON.
 
-Mecanica de Rotacao Nativa:
-Quando o arquivo ativo definido em 'file.path' atinge o 'maxSize', o Rust fecha o arquivo, renomeia adicionando um index incremental (ex: app.log.1.json) e abre um novo arquivo limpo. O 'maxFiles' limita a quantidade de arquivos historicos guardados para impedir o esgotamento do disco.
+Mecanica de Rotacao Nativa: Quando o arquivo ativo definido em 'file.path' atinge o 'maxSize', o Rust fecha o arquivo, renomeia adicionando um index incremental (ex: app.log.1.json) e abre um novo arquivo limpo. O 'maxFiles' limita a quantidade de arquivos historicos guardados para impedir o esgotamento do disco.
 
 ---
 
@@ -85,46 +57,19 @@ O exemplo abaixo demonstra o envio do arquivo JSON de log bruto diretamente para
 
 Codigo do Arquivo: ./src/hooks/on-rotate.rsts
 
-import { fs } from "rsts:fs";
-import { S3 } from "rsts:aws";
+import { fs } from "rsts:fs"; import { S3 } from "rsts:aws";
 
-const { 
-    AWS_ACCESS_KEY_ID, 
-    AWS_SECRET_ACCESS_KEY, 
-    AWS_REGION, 
-    AWS_LOG_BUCKET_NAME 
-} = process.env;
+const { AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_LOG_BUCKET_NAME } = process.env;
 
-async function main() {
-    try {
-        const s3 = new S3({
-            accessKeyId: AWS_ACCESS_KEY_ID,
-            secretAccessKey: AWS_SECRET_ACCESS_KEY,
-            region: AWS_REGION
-        });
+async function main() { try { const s3 = new S3({ accessKeyId: AWS_ACCESS_KEY_ID, secretAccessKey: AWS_SECRET_ACCESS_KEY, region: AWS_REGION });
 
-        // Le o arquivo de log JSON rotacionado em texto puro
-        const logText = await fs.readTextFile(rotatedFile.path);
+        // Le o arquivo de log JSON rotacionado em texto puro const logText = await fs.readTextFile(rotatedFile.path);
 
-        // Upload com geracao de Signature V4 automatica pelo core em Rust
-        const success = await s3.putObject({
-            bucket: AWS_LOG_BUCKET_NAME,
-            key: raw-logs/${rotatedFile.name},
-            body: logText,
-            contentType: "application/x-ndjson"
-        });
+        // Upload com geracao de Signature V4 automatica pelo core em Rust const success = await s3.putObject({ bucket: AWS_LOG_BUCKET_NAME, key: raw-logs/${rotatedFile.name}, body: logText, contentType: "application/x-ndjson" });
 
-        // Se a ingestao na AWS deu certo, limpa o arquivo do disco local imediatamente
-        if (success) {
-            await fs.remove(rotatedFile.path);
-        } else {
-            System.err("AWS Log Bucket ingestion failed.");
-        }
+        // Se a ingestao na AWS deu certo, limpa o arquivo do disco local imediatamente if (success) { await fs.remove(rotatedFile.path); } else { System.err("AWS Log Bucket ingestion failed."); }
 
-    } catch (error) {
-        System.err(Log transmission failure: ${error.message});
-    }
-}
+    } catch (error) { System.err(Log transmission failure: ${error.message}); } }
 
 ---
 
@@ -134,18 +79,8 @@ O desenvolvedor importa obrigatoriamente o utilitario do modulo rsts:utils para 
 
 import { logger } from "rsts:utils";
 
-// Exemplo 1: Log de texto simples
-logger.info("Application context initialized successfully");
+// Exemplo 1: Log de texto simples logger.info("Application context initialized successfully");
 
-// Exemplo 2: Log estruturado com metadados para analise
-logger.warn({ 
-    userId: "usr_7712", 
-    cartValue: 450.00 
-}, "Checkout session retried by user");
+// Exemplo 2: Log estruturado com metadados para analise logger.warn({ userId: "usr_7712", cartValue: 450.00 }, "Checkout session retried by user");
 
-// Exemplo 3: Captura manual de erros com passagem de contexto
-try {
-    executeFinancialTransaction();
-} catch (error) {
-    logger.error({ error, gateway: "stripe" }, "Payment processing failed");
-}
+// Exemplo 3: Captura manual de erros com passagem de contexto try { executeFinancialTransaction(); } catch (error) { logger.error({ error, gateway: "stripe" }, "Payment processing failed"); }

@@ -32,6 +32,34 @@ impl<'ctx> Codegen<'ctx> {
                         optional: false,
                         decorators: Vec::new(),
                     },
+                    Field {
+                        name: "params".to_string(),
+                        ty: Type::Str,
+                        readonly: false,
+                        optional: false,
+                        decorators: Vec::new(),
+                    },
+                    Field {
+                        name: "query".to_string(),
+                        ty: Type::Str,
+                        readonly: false,
+                        optional: false,
+                        decorators: Vec::new(),
+                    },
+                    Field {
+                        name: "headers".to_string(),
+                        ty: Type::Str,
+                        readonly: false,
+                        optional: false,
+                        decorators: Vec::new(),
+                    },
+                    Field {
+                        name: "cookies".to_string(),
+                        ty: Type::Str,
+                        readonly: false,
+                        optional: false,
+                        decorators: Vec::new(),
+                    },
                 ],
             ),
             (
@@ -579,6 +607,10 @@ impl<'ctx> Codegen<'ctx> {
                     .into()
             }
             Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner) => self.llvm_type(inner),
+            Type::Apply { name, .. } if name == "HttpReply" || name == "__HttpReplyStatus" => self
+                .context
+                .ptr_type(inkwell::AddressSpace::default())
+                .into(),
             Type::Function { .. } | Type::GenericFunction { .. } => self
                 .context
                 .struct_type(
@@ -714,6 +746,9 @@ impl<'ctx> Codegen<'ctx> {
             Type::Lit(expr) => self.type_layout(&self.lit_underlying_type(expr)),
             Type::TypeQuery(expr) => self.type_layout(&self.type_query_underlying_type(expr)),
             Type::Infer | Type::Void | Type::Unknown | Type::Never => (0, 1),
+            Type::Apply { name, .. } if name == "HttpReply" || name == "__HttpReplyStatus" => {
+                (8, 8)
+            }
             Type::Apply { .. } | Type::KeyOf(_) | Type::Conditional { .. } | Type::InferVar(_) => {
                 unreachable!("unresolved utility type reached codegen layout")
             }
@@ -743,6 +778,9 @@ impl<'ctx> Codegen<'ctx> {
             // A named enum lowers to its underlying representation.
             Type::Named(name) if self.enums.contains_key(name) => self.enums[name].repr.clone(),
             Type::Named(name) => self.type_aliases.get(name).cloned().unwrap_or(substituted),
+            Type::Apply { name, .. } if name == "HttpReply" || name == "__HttpReplyStatus" => {
+                substituted
+            }
             _ => substituted,
         }
     }

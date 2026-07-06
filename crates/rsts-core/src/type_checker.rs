@@ -69,6 +69,25 @@ enum ObjectBindingInference {
     None,
 }
 
+#[derive(Debug, Clone, Default)]
+struct HttpRouteContract {
+    request_fields: Vec<Field>,
+    responses: Vec<(u16, Type)>,
+    params_schema: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct FunctionBodyMetadata {
+    params: Vec<Param>,
+    body: Vec<Stmt>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HttpReplyFlowPath {
+    sent: bool,
+    open: bool,
+}
+
 #[derive(Debug, Clone)]
 struct DiscriminantNarrowing {
     name: String,
@@ -170,6 +189,7 @@ pub struct TypeChecker {
     generic_defs: crate::type_resolve::GenericDefs,
     enums: HashMap<String, ResolvedEnum>,
     fn_param_metadata: HashMap<String, Vec<Param>>,
+    fn_body_metadata: HashMap<String, FunctionBodyMetadata>,
     loop_depth: usize,
     /// Stack of catch clause types for nested try/catch blocks.
     try_catch_type: Vec<Type>,
@@ -211,6 +231,7 @@ impl TypeChecker {
             generic_defs: crate::type_resolve::GenericDefs::default(),
             enums: HashMap::new(),
             fn_param_metadata: HashMap::new(),
+            fn_body_metadata: HashMap::new(),
             loop_depth: 0,
             try_catch_type: Vec::new(),
             branch_depth: 0,
@@ -230,6 +251,7 @@ impl TypeChecker {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
         )
         .diagnostics
     }
@@ -239,8 +261,14 @@ impl TypeChecker {
         program: &Program,
         import_types: &HashMap<String, Type>,
     ) -> Vec<CheckDiagnostic> {
-        self.analyze_program_with_imports(program, import_types, &HashMap::new(), &HashMap::new())
-            .diagnostics
+        self.analyze_program_with_imports(
+            program,
+            import_types,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .diagnostics
     }
 
     pub fn analyze_program_with_imports(
@@ -249,6 +277,7 @@ impl TypeChecker {
         import_types: &HashMap<String, Type>,
         import_interfaces: &HashMap<String, Vec<Field>>,
         import_type_aliases: &HashMap<String, Type>,
+        import_enums: &HashMap<String, ResolvedEnum>,
     ) -> CheckResult {
         self.interfaces.insert(
             "HttpRequest".to_string(),
@@ -269,6 +298,34 @@ impl TypeChecker {
                 },
                 crate::ast::Field {
                     name: "body".to_string(),
+                    ty: Type::Str,
+                    readonly: false,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                crate::ast::Field {
+                    name: "params".to_string(),
+                    ty: Type::Str,
+                    readonly: false,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                crate::ast::Field {
+                    name: "query".to_string(),
+                    ty: Type::Str,
+                    readonly: false,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                crate::ast::Field {
+                    name: "headers".to_string(),
+                    ty: Type::Str,
+                    readonly: false,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                crate::ast::Field {
+                    name: "cookies".to_string(),
                     ty: Type::Str,
                     readonly: false,
                     optional: false,
@@ -355,6 +412,11 @@ impl TypeChecker {
             self.type_aliases
                 .entry(name.clone())
                 .or_insert_with(|| ty.clone());
+        }
+        for (name, enum_info) in import_enums {
+            self.enums
+                .entry(name.clone())
+                .or_insert_with(|| enum_info.clone());
         }
         self.generic_defs = crate::type_resolve::GenericDefs::collect(program);
         for item in &program.items {
@@ -456,10 +518,17 @@ impl TypeChecker {
                     type_params,
                     params,
                     ret_type,
-                    ..
+                    body,
                 } => {
                     self.validate_param_decorators(params);
                     self.fn_param_metadata.insert(name.clone(), params.clone());
+                    self.fn_body_metadata.insert(
+                        name.clone(),
+                        FunctionBodyMetadata {
+                            params: params.clone(),
+                            body: body.clone(),
+                        },
+                    );
                     let parameter_types = params.iter().map(|param| param.ty.clone()).collect();
                     let ty = if type_params.is_empty() {
                         Type::Function {
@@ -489,18 +558,29 @@ impl TypeChecker {
                     name,
                     ty,
                     value,
-                }) => self.declare(
-                    name,
-                    Symbol {
-                        ty: ValueType::known(ty),
-                        mutable: *mutable,
-                        kind: SymbolKind::Variable,
-                        used: false,
-                        array_len: value
-                            .as_ref()
-                            .and_then(|value| array_literal_len(ty, value)),
-                    },
-                ),
+                }) => {
+                    if let Some(Expr::ArrowFn { params, body, .. }) = value {
+                        self.fn_body_metadata.insert(
+                            name.clone(),
+                            FunctionBodyMetadata {
+                                params: params.clone(),
+                                body: body.clone(),
+                            },
+                        );
+                    }
+                    self.declare(
+                        name,
+                        Symbol {
+                            ty: ValueType::known(ty),
+                            mutable: *mutable,
+                            kind: SymbolKind::Variable,
+                            used: false,
+                            array_len: value
+                                .as_ref()
+                                .and_then(|value| array_literal_len(ty, value)),
+                        },
+                    );
+                }
                 _ => {}
             }
         }
@@ -1268,12 +1348,14 @@ impl TypeChecker {
                     ),
                     (Some(Type::Void), None) => {}
                     (Some(Type::Void), Some(expr)) => {
-                        self.check_expr(expr);
-                        self.error(
-                            "E0069",
-                            "a void function cannot return a value".to_string(),
-                            None,
-                        );
+                        let actual = self.check_expr(expr);
+                        if !matches!(actual, ValueType::Known(Type::Void) | ValueType::Error) {
+                            self.error(
+                                "E0069",
+                                "a void function cannot return a value".to_string(),
+                                None,
+                            );
+                        }
                     }
                     (Some(Type::Infer), Some(expr)) => {
                         let actual = self.check_expr(expr);
@@ -3567,14 +3649,24 @@ impl TypeChecker {
             return optional_value_type(ValueType::Known(return_type), optional_receiver);
         }
         if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpRouter") {
-            let handler = Type::Function {
-                params: vec![Type::Ref(Box::new(Type::Named("HttpRequest".to_string())))],
-                ret: Box::new(Type::Named("HttpResponse".to_string())),
-            };
+            let is_route = matches!(
+                method,
+                "get"
+                    | "post"
+                    | "put"
+                    | "patch"
+                    | "delete"
+                    | "head"
+                    | "options"
+                    | "connect"
+                    | "trace"
+                    | "all"
+            );
+            if is_route {
+                self.check_http_route_options(method, args);
+                return ValueType::Known(Type::Void);
+            }
             let expected = match method {
-                "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "connect"
-                | "trace" | "all" => Some(vec![Type::Str, handler]),
-                "fallback" => Some(vec![handler]),
                 "cors" => Some(vec![Type::Named("CorsOptions".to_string())]),
                 "listen" => Some(vec![Type::I32]),
                 _ => None,
@@ -3620,7 +3712,7 @@ impl TypeChecker {
                                 | "all"
                                 | "fallback"
                         )
-                        && self.is_http_schema_handler(&actual)
+                        && self.is_legacy_http_schema_handler(&actual)
                     {
                         continue;
                     }
@@ -3628,6 +3720,11 @@ impl TypeChecker {
                 }
             }
             return ValueType::Known(Type::Void);
+        }
+        if let Some(reply_result) =
+            self.check_http_reply_method(&object_ty, method, args, optional_receiver)
+        {
+            return reply_result;
         }
         // A field whose type is a function may be called directly
         // (`obj.onClick(x)`), not only through an intermediate variable.
@@ -4112,7 +4209,7 @@ impl TypeChecker {
         self.require_assignable_with_range_preference(expected, actual, subject, code, false);
     }
 
-    fn is_http_schema_handler(&self, actual: &ValueType) -> bool {
+    fn is_legacy_http_schema_handler(&self, actual: &ValueType) -> bool {
         let ValueType::Known(Type::Function { params, ret }) = actual else {
             return false;
         };
@@ -4632,7 +4729,9 @@ impl TypeChecker {
         // annotated with the same expanded union type.
         if let ValueType::Known(Type::Named(actual_name)) = actual {
             if let Some(alias) = self.type_aliases.get(actual_name) {
-                if transparent_type(expected) == transparent_type(alias) {
+                if transparent_type(expected) == transparent_type(alias)
+                    || self.is_assignable(expected, &ValueType::Known(alias.clone()))
+                {
                     return true;
                 }
             }
@@ -4718,6 +4817,16 @@ impl TypeChecker {
                 _ => false,
             };
         }
+        if let Type::Object(expected_fields) = transparent_type(expected) {
+            return match actual {
+                ValueType::Known(Type::Named(name)) => {
+                    self.interfaces.get(name).is_some_and(|actual_fields| {
+                        object_type_fields_assignable(expected_fields, actual_fields)
+                    })
+                }
+                _ => is_assignable(expected, actual),
+            };
+        }
         is_assignable(expected, actual)
     }
 
@@ -4762,6 +4871,652 @@ impl TypeChecker {
                     .iter()
                     .any(|field| field.name == *actual_name)
             })
+    }
+
+    fn check_http_route_options(&mut self, method: &str, args: &[Expr]) {
+        if args.len() != 2 {
+            self.error(
+                "E0061",
+                format!(
+                    "method `{method}` expects 2 argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        if let Some(path) = args.first() {
+            let actual = self.check_expr(path);
+            self.require_assignable(&Type::Str, &actual, method, "E0308");
+        }
+        let path_params = args
+            .first()
+            .and_then(|path| match path {
+                Expr::StrLit(path) => Some(http_path_params(path)),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let Some(options) = args.get(1) else {
+            return;
+        };
+        let Expr::ObjectLit(fields) = options else {
+            self.check_expr(options);
+            self.error(
+                "E0308",
+                "HTTP routes expect a route options object with a `handler` field".to_string(),
+                Some(method),
+            );
+            return;
+        };
+        let mut handler = None;
+        let mut contract = HttpRouteContract::default();
+        for (field, value) in fields {
+            match field.as_str() {
+                "handler" => {
+                    handler = Some(value);
+                }
+                "body" | "params" | "query" | "headers" | "cookies" => {
+                    if let Some(schema) = self.check_http_schema_reference(field, value) {
+                        if field == "params" {
+                            if let Type::Named(name) = &schema {
+                                contract.params_schema = Some(name.clone());
+                            }
+                        }
+                        contract.request_fields.push(Field {
+                            name: field.clone(),
+                            ty: schema,
+                            readonly: true,
+                            optional: false,
+                            decorators: Vec::new(),
+                        });
+                    }
+                }
+                "response" => {
+                    contract.responses = self.check_http_response_schema_reference(value);
+                }
+                _ => {
+                    self.check_expr(value);
+                    self.error(
+                        "E0609",
+                        format!("unknown HTTP route option `{field}`"),
+                        Some(field),
+                    );
+                }
+            }
+        }
+        self.check_http_path_params(method, &path_params, contract.params_schema.as_deref());
+        let Some(handler) = handler else {
+            self.error(
+                "E2741",
+                "HTTP route options object is missing required field `handler`".to_string(),
+                Some(method),
+            );
+            return;
+        };
+        if contract.responses.is_empty() {
+            self.error(
+                "E2741",
+                "HTTP route options object is missing required field `response`".to_string(),
+                Some(method),
+            );
+        }
+        self.check_http_route_handler(method, handler, &contract);
+    }
+
+    fn check_http_path_params(
+        &mut self,
+        method: &str,
+        path_params: &[String],
+        params_schema: Option<&str>,
+    ) {
+        let mut seen = HashSet::new();
+        for param in path_params {
+            if !seen.insert(param) {
+                self.error(
+                    "E2300",
+                    format!("duplicate HTTP path param `{param}`"),
+                    Some(param),
+                );
+            }
+        }
+        let Some(schema_name) = params_schema else {
+            if let Some(param) = path_params.first() {
+                self.error(
+                    "E2741",
+                    format!(
+                        "HTTP route `{method}` path declares `:{param}` but route options are missing `params` schema"
+                    ),
+                    Some(param),
+                );
+            }
+            return;
+        };
+        let Some(fields) = self.interfaces.get(schema_name).cloned() else {
+            return;
+        };
+        for param in path_params {
+            if !fields.iter().any(|field| field.name == *param) {
+                self.error(
+                    "E2741",
+                    format!(
+                        "HTTP route path param `:{param}` is missing from params schema `{schema_name}`"
+                    ),
+                    Some(param),
+                );
+            }
+        }
+        for field in fields.iter().filter(|field| !field.optional) {
+            if !path_params.iter().any(|param| param == &field.name) {
+                self.error(
+                    "E2741",
+                    format!(
+                        "required params schema field `{}` is missing from HTTP route path",
+                        field.name
+                    ),
+                    Some(&field.name),
+                );
+            }
+        }
+    }
+
+    fn check_http_route_handler(
+        &mut self,
+        method: &str,
+        handler: &Expr,
+        contract: &HttpRouteContract,
+    ) {
+        let request_ty = Type::Object(contract.request_fields.clone());
+        let response_ty = http_response_union_type(&contract.responses);
+        let reply_ty = Type::Apply {
+            name: "HttpReply".to_string(),
+            args: vec![http_response_map_type(&contract.responses)],
+        };
+        let reply_expected = Type::Function {
+            params: vec![request_ty.clone(), reply_ty],
+            ret: Box::new(Type::Void),
+        };
+        let direct_expected = Type::Function {
+            params: vec![request_ty.clone()],
+            ret: Box::new(response_ty),
+        };
+        let actual = match handler {
+            Expr::ArrowFn { params, .. } if params.len() == 1 => {
+                self.check_expr_as(handler, &direct_expected)
+            }
+            Expr::ArrowFn { params, .. } if params.len() == 2 => {
+                self.check_expr_as(handler, &reply_expected)
+            }
+            _ => self.check_expr_as(handler, &reply_expected),
+        };
+        if self.is_direct_http_route_handler(handler, &actual, &direct_expected) {
+            self.error(
+                "http-reply-required",
+                "HTTP route `handler` must use `(request, reply)` and send responses with `reply.status(HttpStatus.X).send(value)`".to_string(),
+                Some(method),
+            );
+            return;
+        }
+        let inline_reply_handler =
+            matches!(handler, Expr::ArrowFn { params, .. } if params.len() == 2);
+        if inline_reply_handler || self.is_http_reply_handler_assignable(&reply_expected, &actual) {
+            self.check_http_reply_flow(handler);
+            return;
+        }
+        self.error(
+            "E0308",
+            "HTTP route `handler` must accept the inferred route request plus `HttpReply` and return `void`".to_string(),
+            Some(method),
+        );
+    }
+
+    fn is_http_reply_handler_assignable(&self, expected: &Type, actual: &ValueType) -> bool {
+        let Type::Function {
+            params: expected_params,
+            ret: expected_ret,
+        } = expected
+        else {
+            return false;
+        };
+        let ValueType::Known(Type::Function {
+            params: actual_params,
+            ret: actual_ret,
+        }) = actual
+        else {
+            return false;
+        };
+        if expected_params.len() != actual_params.len() || expected_params.len() != 2 {
+            return false;
+        }
+        let request_matches = self.is_assignable(
+            &actual_params[0],
+            &ValueType::Known(expected_params[0].clone()),
+        );
+        let reply_matches = self.is_assignable(
+            &expected_params[1],
+            &ValueType::Known(actual_params[1].clone()),
+        );
+        let return_matches = transparent_type(expected_ret) == transparent_type(actual_ret);
+        request_matches && reply_matches && return_matches
+    }
+
+    fn is_direct_http_route_handler(
+        &self,
+        handler: &Expr,
+        actual: &ValueType,
+        direct_expected: &Type,
+    ) -> bool {
+        matches!(handler, Expr::ArrowFn { params, .. } if params.len() == 1)
+            || matches!(
+                handler,
+                Expr::Ident(name)
+                    if self
+                        .fn_body_metadata
+                        .get(name)
+                        .is_some_and(|metadata| metadata.params.len() == 1)
+            )
+            || self.is_assignable(direct_expected, actual)
+            || self.is_legacy_http_schema_handler(actual)
+    }
+
+    fn check_http_reply_flow(&mut self, handler: &Expr) {
+        let metadata = match handler {
+            Expr::ArrowFn { params, body, .. } => Some((params.clone(), body.clone())),
+            Expr::Ident(name) => self
+                .fn_body_metadata
+                .get(name)
+                .map(|metadata| (metadata.params.clone(), metadata.body.clone())),
+            _ => None,
+        };
+        let Some((params, body)) = metadata else {
+            return;
+        };
+        let Some(reply_name) = params.get(1).and_then(http_named_param) else {
+            return;
+        };
+        let status_count = http_reply_status_count_in_block(&body, &reply_name);
+        let send_count = http_reply_send_count_in_block(&body, &reply_name);
+        if status_count > 1 {
+            self.error(
+                "http-status-already-set",
+                "HTTP route handler can set the reply status only once".to_string(),
+                Some("status"),
+            );
+        }
+        if send_count > 1 {
+            self.error(
+                "http-response-already-sent",
+                "HTTP route handler can call `reply.send(...)` only once".to_string(),
+                Some("send"),
+            );
+        }
+        let paths = self.analyze_http_reply_flow_block(
+            &body,
+            &reply_name,
+            vec![HttpReplyFlowPath {
+                sent: false,
+                open: true,
+            }],
+        );
+        if paths.iter().any(|path| path.open && !path.sent) {
+            self.error(
+                "http-missing-response",
+                "HTTP route handler must send a response with `reply.status(...).send(...)` on every success path".to_string(),
+                Some(&reply_name),
+            );
+        }
+    }
+
+    fn analyze_http_reply_flow_block(
+        &mut self,
+        body: &[Stmt],
+        reply_name: &str,
+        mut paths: Vec<HttpReplyFlowPath>,
+    ) -> Vec<HttpReplyFlowPath> {
+        for statement in body {
+            if paths.iter().all(|path| !path.open) {
+                break;
+            }
+            match statement {
+                Stmt::Expr(expr) if http_reply_send_chain_count(expr, reply_name) > 0 => {
+                    let send_count = http_reply_send_chain_count(expr, reply_name);
+                    let mut reported = false;
+                    for path in paths.iter_mut().filter(|path| path.open) {
+                        if (path.sent || send_count > 1) && !reported {
+                            self.error(
+                                "http-response-already-sent",
+                                "HTTP response was already sent on this controller path"
+                                    .to_string(),
+                                Some("send"),
+                            );
+                            reported = true;
+                        }
+                        path.sent = true;
+                    }
+                }
+                Stmt::Expr(expr) if http_reply_status_without_send_expr(expr, reply_name) => {
+                    self.error(
+                        "http-missing-send",
+                        "`reply.status(...)` must be completed with `.send(...)`".to_string(),
+                        Some("status"),
+                    );
+                }
+                Stmt::Return(None) => {
+                    let has_missing_response = paths.iter().any(|path| path.open && !path.sent);
+                    if has_missing_response {
+                        self.error(
+                            "http-missing-response",
+                            "HTTP route handler returns before sending a response".to_string(),
+                            Some("return"),
+                        );
+                    }
+                    for path in paths.iter_mut().filter(|path| path.open) {
+                        path.open = false;
+                    }
+                }
+                Stmt::Return(Some(expr)) => {
+                    let returns_reply_send = http_reply_send_chain_count(expr, reply_name) > 0;
+                    let has_missing_response = paths
+                        .iter()
+                        .any(|path| path.open && !path.sent && !returns_reply_send);
+                    if has_missing_response {
+                        self.error(
+                            "http-missing-response",
+                            "HTTP route handler returns before sending a response".to_string(),
+                            Some("return"),
+                        );
+                    }
+                    if returns_reply_send {
+                        let send_count = http_reply_send_chain_count(expr, reply_name);
+                        let mut reported = false;
+                        for path in paths.iter_mut().filter(|path| path.open) {
+                            if (path.sent || send_count > 1) && !reported {
+                                self.error(
+                                    "http-response-already-sent",
+                                    "HTTP response was already sent on this controller path"
+                                        .to_string(),
+                                    Some("send"),
+                                );
+                                reported = true;
+                            }
+                            path.sent = true;
+                        }
+                    }
+                    for path in paths.iter_mut().filter(|path| path.open) {
+                        path.open = false;
+                    }
+                }
+                Stmt::Throw(_) => {
+                    for path in paths.iter_mut().filter(|path| path.open) {
+                        path.open = false;
+                    }
+                }
+                Stmt::Expr(Expr::If {
+                    then_block,
+                    else_block,
+                    ..
+                }) => {
+                    let open_paths = paths
+                        .iter()
+                        .copied()
+                        .filter(|path| path.open)
+                        .collect::<Vec<_>>();
+                    let closed_paths = paths
+                        .iter()
+                        .copied()
+                        .filter(|path| !path.open)
+                        .collect::<Vec<_>>();
+                    let mut next_paths = self.analyze_http_reply_flow_block(
+                        then_block,
+                        reply_name,
+                        open_paths.clone(),
+                    );
+                    if let Some(else_block) = else_block {
+                        next_paths.extend(
+                            self.analyze_http_reply_flow_block(else_block, reply_name, open_paths),
+                        );
+                    } else {
+                        next_paths.extend(open_paths);
+                    }
+                    next_paths.extend(closed_paths);
+                    paths = merge_http_reply_flow_paths(next_paths);
+                }
+                _ => {}
+            }
+        }
+        merge_http_reply_flow_paths(paths)
+    }
+
+    fn check_http_reply_method(
+        &mut self,
+        object_ty: &ValueType,
+        method: &str,
+        args: &[Expr],
+        optional_receiver: bool,
+    ) -> Option<ValueType> {
+        match method {
+            "status" => {
+                let reply = http_reply_payload(transparent_value_type(object_ty)?)?;
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`reply.status` expects 1 argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                let status = args.first().and_then(|arg| self.http_status_code_arg(arg));
+                if let Some(arg) = args.first() {
+                    if status.is_none() {
+                        self.check_expr(arg);
+                    }
+                }
+                let Some(status) = status else {
+                    return Some(ValueType::Error);
+                };
+                let Some(schema) = http_reply_schema_for_status(reply, status) else {
+                    self.error(
+                        "http-undeclared-response-status",
+                        format!("HTTP response status `{status}` is not declared in the route `response` object"),
+                        expression_subject(args.first().unwrap()),
+                    );
+                    return Some(ValueType::Error);
+                };
+                Some(optional_value_type(
+                    ValueType::Known(Type::Apply {
+                        name: "__HttpReplyStatus".to_string(),
+                        args: vec![Type::Lit(Box::new(Expr::IntLit(status as i128))), schema],
+                    }),
+                    optional_receiver,
+                ))
+            }
+            "send" => {
+                let object_ty = transparent_value_type(object_ty)?;
+                let (status, schema) = match http_reply_status_payload(object_ty) {
+                    Some(payload) => payload,
+                    None => (200, http_reply_payload(object_ty)?.clone()),
+                };
+                if status == 204 {
+                    if !args.is_empty() {
+                        self.error(
+                            "http-response-type-mismatch",
+                            "`reply.send` for HttpStatus.NoContent does not accept a body"
+                                .to_string(),
+                            Some(method),
+                        );
+                    }
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return Some(ValueType::Known(Type::Void));
+                }
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`reply.send` expects 1 argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                    return Some(ValueType::Known(Type::Void));
+                }
+                if let Some(arg) = args.first() {
+                    let actual = self.check_expr_as(arg, &schema);
+                    if !self.is_assignable(&schema, &actual) {
+                        self.error(
+                            "http-response-type-mismatch",
+                            format!(
+                                "`reply.send` expects `{}`, found `{}`",
+                                schema,
+                                actual.display()
+                            ),
+                            expression_subject(arg),
+                        );
+                    }
+                }
+                Some(ValueType::Known(Type::Void))
+            }
+            _ => None,
+        }
+    }
+
+    fn http_status_code_arg(&mut self, arg: &Expr) -> Option<u16> {
+        match arg {
+            Expr::FieldAccess { object, field } => {
+                let Expr::Ident(enum_name) = object.as_ref() else {
+                    self.error(
+                        "http-no-raw-status-code",
+                        "`reply.status` expects `HttpStatus.<Name>`".to_string(),
+                        expression_subject(arg),
+                    );
+                    return None;
+                };
+                let Some(enum_info) = self.enums.get(enum_name) else {
+                    self.error(
+                        "http-no-raw-status-code",
+                        "`reply.status` expects `HttpStatus.<Name>`".to_string(),
+                        expression_subject(arg),
+                    );
+                    return None;
+                };
+                let Some((_, Expr::IntLit(value))) =
+                    enum_info.members.iter().find(|(member, _)| member == field)
+                else {
+                    self.error(
+                        "E0609",
+                        format!("no member `{field}` on enum `{enum_name}`"),
+                        Some(field),
+                    );
+                    return None;
+                };
+                u16::try_from(*value).ok()
+            }
+            Expr::IntLit(_) | Expr::UIntLit(_) => {
+                self.error(
+                    "http-no-raw-status-code",
+                    "`reply.status` expects `HttpStatus.<Name>`, not a raw numeric status code"
+                        .to_string(),
+                    expression_subject(arg),
+                );
+                None
+            }
+            _ => {
+                self.error(
+                    "http-no-raw-status-code",
+                    "`reply.status` expects `HttpStatus.<Name>`".to_string(),
+                    expression_subject(arg),
+                );
+                None
+            }
+        }
+    }
+
+    fn check_http_schema_reference(&mut self, field: &str, value: &Expr) -> Option<Type> {
+        let Expr::Ident(name) = value else {
+            self.check_expr(value);
+            self.error(
+                "E0308",
+                format!("HTTP route `{field}` schema must be a named interface"),
+                Some(field),
+            );
+            return None;
+        };
+        if !self.is_supported_http_schema(name) {
+            self.error(
+                "E0308",
+                format!("HTTP route `{field}` schema `{name}` is not a supported interface"),
+                Some(name),
+            );
+            return None;
+        }
+        Some(Type::Named(name.clone()))
+    }
+
+    fn check_http_response_schema_reference(&mut self, value: &Expr) -> Vec<(u16, Type)> {
+        match value {
+            Expr::Ident(_) => self
+                .check_http_schema_reference("response", value)
+                .map(|ty| vec![(200, ty)])
+                .unwrap_or_default(),
+            Expr::ObjectLit(responses) => {
+                if responses.is_empty() {
+                    self.error(
+                        "E2741",
+                        "HTTP route `response` object must declare at least one status code"
+                            .to_string(),
+                        Some("response"),
+                    );
+                }
+                let mut schemas = Vec::new();
+                let mut seen = HashSet::new();
+                for (status, schema) in responses {
+                    let status_code = match status.parse::<u16>() {
+                        Ok(status_code) => status_code,
+                        Err(_) => {
+                            self.error(
+                                "E0308",
+                                format!(
+                                    "HTTP response key `{status}` must be a numeric status code"
+                                ),
+                                Some(status),
+                            );
+                            continue;
+                        }
+                    };
+                    if !(100..=599).contains(&status_code) {
+                        self.error(
+                            "E0308",
+                            format!("HTTP response status code `{status_code}` must be in range 100..=599"),
+                            Some(status),
+                        );
+                        continue;
+                    }
+                    if !seen.insert(status_code) {
+                        self.error(
+                            "E2300",
+                            format!("duplicate HTTP response status code `{status_code}`"),
+                            Some(status),
+                        );
+                        continue;
+                    }
+                    if let Some(schema) = self.check_http_schema_reference("response", schema) {
+                        schemas.push((status_code, schema));
+                    }
+                }
+                schemas
+            }
+            _ => {
+                self.check_expr(value);
+                self.error(
+                    "E0308",
+                    "HTTP route `response` must be a schema interface or a status-code object"
+                        .to_string(),
+                    Some("response"),
+                );
+                Vec::new()
+            }
+        }
     }
 
     fn excess_object_field(&self, expected: &Type, actual: &ValueType) -> Option<String> {
@@ -5441,6 +6196,300 @@ fn field_value_type(field: &crate::ast::Field) -> Type {
     }
 }
 
+fn http_path_params(path: &str) -> Vec<String> {
+    path.split('/')
+        .filter_map(|segment| segment.strip_prefix(':'))
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            name.split(|ch| matches!(ch, '?' | '#' | '.'))
+                .next()
+                .unwrap_or(name)
+                .to_string()
+        })
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+fn http_response_union_type(responses: &[(u16, Type)]) -> Type {
+    match responses {
+        [] => Type::Unknown,
+        [(_, ty)] => ty.clone(),
+        responses => Type::Union(responses.iter().map(|(_, ty)| ty.clone()).collect()),
+    }
+}
+
+fn http_response_map_type(responses: &[(u16, Type)]) -> Type {
+    Type::Object(
+        responses
+            .iter()
+            .map(|(status, ty)| Field {
+                name: status.to_string(),
+                ty: ty.clone(),
+                readonly: true,
+                optional: false,
+                decorators: Vec::new(),
+            })
+            .collect(),
+    )
+}
+
+fn http_reply_payload(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Apply { name, args } if name == "HttpReply" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn http_named_param(param: &Param) -> Option<String> {
+    match &param.pattern {
+        ParamPattern::Name(name) => Some(name.clone()),
+        ParamPattern::Array(_) | ParamPattern::Object(_) => None,
+    }
+}
+
+fn http_reply_send_chain_count(expr: &Expr, reply_name: &str) -> usize {
+    match expr {
+        Expr::MethodCall { object, method, .. } if method == "send" => {
+            let inner_count = http_reply_send_chain_count(object, reply_name);
+            if inner_count > 0 || http_reply_chain_rooted_expr(object, reply_name) {
+                inner_count + 1
+            } else {
+                inner_count
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn http_reply_send_count_in_block(body: &[Stmt], reply_name: &str) -> usize {
+    body.iter()
+        .map(|statement| http_reply_send_count_in_stmt(statement, reply_name))
+        .sum()
+}
+
+fn http_reply_send_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
+    match statement {
+        Stmt::Expr(Expr::If {
+            then_block,
+            else_block,
+            ..
+        }) => {
+            http_reply_send_count_in_block(then_block, reply_name)
+                + else_block
+                    .as_deref()
+                    .map(|body| http_reply_send_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::Expr(expr) | Stmt::Return(Some(expr)) | Stmt::Throw(expr) => {
+            http_reply_send_chain_count(expr, reply_name)
+        }
+        Stmt::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            http_reply_send_count_in_block(try_body, reply_name)
+                + http_reply_send_count_in_block(catch_body, reply_name)
+                + finally_body
+                    .as_deref()
+                    .map(|body| http_reply_send_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::While { body, .. }
+        | Stmt::DoWhile { body, .. }
+        | Stmt::For { body, .. }
+        | Stmt::ForOf { body, .. }
+        | Stmt::ForIn { body, .. } => http_reply_send_count_in_block(body, reply_name),
+        Stmt::Switch { cases, default, .. } => {
+            cases
+                .iter()
+                .map(|case| http_reply_send_count_in_block(&case.body, reply_name))
+                .sum::<usize>()
+                + default
+                    .as_deref()
+                    .map(|body| http_reply_send_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::Match { arms, default, .. } => {
+            arms.iter()
+                .map(|arm| http_reply_send_count_in_block(&arm.body, reply_name))
+                .sum::<usize>()
+                + default
+                    .as_deref()
+                    .map(|body| http_reply_send_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::Return(None)
+        | Stmt::Break
+        | Stmt::Continue
+        | Stmt::VarDecl { .. }
+        | Stmt::ArrayDestructure { .. }
+        | Stmt::ObjectDestructure { .. }
+        | Stmt::Assign { .. }
+        | Stmt::IndexAssign { .. } => 0,
+    }
+}
+
+fn http_reply_status_count_in_block(body: &[Stmt], reply_name: &str) -> usize {
+    body.iter()
+        .map(|statement| http_reply_status_count_in_stmt(statement, reply_name))
+        .sum()
+}
+
+fn http_reply_status_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
+    match statement {
+        Stmt::Expr(Expr::If {
+            then_block,
+            else_block,
+            ..
+        }) => {
+            http_reply_status_count_in_block(then_block, reply_name)
+                + else_block
+                    .as_deref()
+                    .map(|body| http_reply_status_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::Expr(expr) | Stmt::Return(Some(expr)) | Stmt::Throw(expr) => {
+            http_reply_status_count_in_expr(expr, reply_name)
+        }
+        Stmt::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            http_reply_status_count_in_block(try_body, reply_name)
+                + http_reply_status_count_in_block(catch_body, reply_name)
+                + finally_body
+                    .as_deref()
+                    .map(|body| http_reply_status_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::While { body, .. }
+        | Stmt::DoWhile { body, .. }
+        | Stmt::For { body, .. }
+        | Stmt::ForOf { body, .. }
+        | Stmt::ForIn { body, .. } => http_reply_status_count_in_block(body, reply_name),
+        Stmt::Switch { cases, default, .. } => {
+            cases
+                .iter()
+                .map(|case| http_reply_status_count_in_block(&case.body, reply_name))
+                .sum::<usize>()
+                + default
+                    .as_deref()
+                    .map(|body| http_reply_status_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::Match { arms, default, .. } => {
+            arms.iter()
+                .map(|arm| http_reply_status_count_in_block(&arm.body, reply_name))
+                .sum::<usize>()
+                + default
+                    .as_deref()
+                    .map(|body| http_reply_status_count_in_block(body, reply_name))
+                    .unwrap_or(0)
+        }
+        Stmt::Return(None)
+        | Stmt::Break
+        | Stmt::Continue
+        | Stmt::VarDecl { .. }
+        | Stmt::ArrayDestructure { .. }
+        | Stmt::ObjectDestructure { .. }
+        | Stmt::Assign { .. }
+        | Stmt::IndexAssign { .. } => 0,
+    }
+}
+
+fn http_reply_status_count_in_expr(expr: &Expr, reply_name: &str) -> usize {
+    match expr {
+        Expr::MethodCall { object, method, .. } if method == "status" => {
+            let inner_count = http_reply_status_count_in_expr(object, reply_name);
+            if http_reply_chain_rooted_expr(object, reply_name) {
+                inner_count + 1
+            } else {
+                inner_count
+            }
+        }
+        Expr::MethodCall { object, .. } | Expr::OptionalMethodCall { object, .. } => {
+            http_reply_status_count_in_expr(object, reply_name)
+        }
+        _ => 0,
+    }
+}
+
+fn http_reply_status_without_send_expr(expr: &Expr, reply_name: &str) -> bool {
+    http_reply_status_expr(expr, reply_name)
+}
+
+fn http_reply_status_expr(expr: &Expr, reply_name: &str) -> bool {
+    match expr {
+        Expr::MethodCall { object, method, .. } if method == "status" => {
+            http_reply_chain_rooted_expr(object, reply_name)
+        }
+        _ => false,
+    }
+}
+
+fn http_reply_chain_rooted_expr(expr: &Expr, reply_name: &str) -> bool {
+    match expr {
+        Expr::Ident(name) if name == reply_name => true,
+        Expr::MethodCall { object, .. } | Expr::OptionalMethodCall { object, .. } => {
+            http_reply_chain_rooted_expr(object, reply_name)
+        }
+        _ => false,
+    }
+}
+
+fn merge_http_reply_flow_paths(paths: Vec<HttpReplyFlowPath>) -> Vec<HttpReplyFlowPath> {
+    paths.into_iter().fold(Vec::new(), |mut merged, path| {
+        if !merged.iter().any(|candidate| candidate == &path) {
+            merged.push(path);
+        }
+        merged
+    })
+}
+
+fn http_reply_status_payload(ty: &Type) -> Option<(u16, Type)> {
+    let Type::Apply { name, args } = ty else {
+        return None;
+    };
+    if name != "__HttpReplyStatus" || args.len() != 2 {
+        return None;
+    }
+    let status = match args.first()? {
+        Type::Lit(expr) => match expr.as_ref() {
+            Expr::IntLit(value) => u16::try_from(*value).ok()?,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some((status, args.get(1)?.clone()))
+}
+
+fn http_reply_schema_for_status(reply: &Type, status: u16) -> Option<Type> {
+    match transparent_type(reply) {
+        Type::Object(fields) => fields
+            .iter()
+            .find(|field| field.name == status.to_string())
+            .map(field_value_type),
+        other => Some(other.clone()),
+    }
+}
+
+fn http_reply_payload_assignable(expected: &Type, actual: &Type) -> bool {
+    match transparent_type(expected) {
+        Type::Object(fields) => fields
+            .iter()
+            .map(field_value_type)
+            .any(|schema| is_assignable(&schema, &ValueType::Known(actual.clone()))),
+        Type::Union(variants) => variants
+            .iter()
+            .any(|variant| is_assignable(variant, &ValueType::Known(actual.clone()))),
+        other => is_assignable(other, &ValueType::Known(actual.clone())),
+    }
+}
+
 /// Resolve the inferred type of a `const`/`let` initializer written without an
 /// annotation. Integer literals default to `i32`, widening to `i64` and then
 /// `i128` as needed; float literals default to `f64`. Every other value uses
@@ -5595,6 +6644,17 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                 return is_assignable(expected, &ValueType::Known(*inner.clone()));
             }
             match expected {
+                Type::Apply { name, args } if name == "HttpReply" && args.len() == 1 => {
+                    return match actual {
+                        Type::Apply {
+                            name: actual_name,
+                            args: actual_args,
+                        } if actual_name == "HttpReply" && actual_args.len() == 1 => {
+                            http_reply_payload_assignable(&args[0], &actual_args[0])
+                        }
+                        _ => false,
+                    };
+                }
                 Type::Readonly(inner) => is_assignable(inner, &ValueType::Known(actual.clone())),
                 Type::Optional(inner) => match actual {
                     Type::Optional(actual_inner) => {

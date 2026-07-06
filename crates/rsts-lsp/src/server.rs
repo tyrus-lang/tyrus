@@ -13,6 +13,15 @@ impl LanguageServer for Backend {
             .or_else(|| params.root_uri.and_then(|uri| uri.to_file_path().ok()));
         *self.workspace_root.write().await = root;
 
+        // The client mirrors `rsts.format.enable` here; formatting is only
+        // advertised when enabled, so disabling it removes the capability.
+        let format_enable = params
+            .initialization_options
+            .as_ref()
+            .and_then(|options| options.get("formatEnable"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true);
+
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
                 text_document_sync: Some(TextDocumentSyncCapability::Kind(
@@ -20,6 +29,13 @@ impl LanguageServer for Backend {
                 )),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
                 definition_provider: Some(OneOf::Left(true)),
+                references_provider: Some(OneOf::Left(true)),
+                rename_provider: Some(OneOf::Left(true)),
+                signature_help_provider: Some(SignatureHelpOptions {
+                    trigger_characters: Some(vec!["(".to_string(), ",".to_string()]),
+                    retrigger_characters: None,
+                    work_done_progress_options: WorkDoneProgressOptions::default(),
+                }),
                 completion_provider: Some(CompletionOptions {
                     resolve_provider: Some(false),
                     trigger_characters: Some(vec![
@@ -31,12 +47,18 @@ impl LanguageServer for Backend {
                     ..CompletionOptions::default()
                 }),
                 inlay_hint_provider: Some(OneOf::Left(true)),
+                document_formatting_provider: format_enable.then_some(OneOf::Left(true)),
                 code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
                 semantic_tokens_provider: Some(
                     SemanticTokensServerCapabilities::SemanticTokensOptions(
                         SemanticTokensOptions {
                             legend: SemanticTokensLegend {
-                                token_types: vec![SemanticTokenType::new("parameter")],
+                                // Index order must match SEMANTIC_TOKEN_PARAMETER
+                                // and SEMANTIC_TOKEN_KEYWORD below.
+                                token_types: vec![
+                                    SemanticTokenType::PARAMETER,
+                                    SemanticTokenType::KEYWORD,
+                                ],
                                 token_modifiers: vec![],
                             },
                             full: Some(SemanticTokensFullOptions::Bool(true)),
@@ -63,6 +85,28 @@ impl LanguageServer for Backend {
 
     async fn shutdown(&self) -> Result<()> {
         Ok(())
+    }
+
+    async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
+        let uri = params.text_document.uri;
+        if !is_rsts_uri(&uri) {
+            return Ok(None);
+        }
+        let Some(source) = self.documents.read().await.get(&uri).cloned() else {
+            return Ok(None);
+        };
+        // `rsts-fmt.json` lives at the workspace root; fall back to the
+        // document's own directory when no workspace is open.
+        let config_dir = self.workspace_root.read().await.clone().or_else(|| {
+            uri.to_file_path()
+                .ok()
+                .and_then(|path| path.parent().map(Path::to_path_buf))
+        });
+        let config = match config_dir {
+            Some(dir) => rsts_fmt::config::Config::load(&dir),
+            None => rsts_fmt::config::Config::default(),
+        };
+        Ok(format_document_edits(&source, &config))
     }
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
@@ -296,6 +340,166 @@ impl LanguageServer for Backend {
             })
         };
         Ok(location.map(GotoDefinitionResponse::Scalar))
+    }
+
+    async fn references(&self, params: ReferenceParams) -> Result<Option<Vec<Location>>> {
+        let text_document = params.text_document_position;
+        let uri = text_document.text_document.uri;
+        if !is_rsts_uri(&uri) {
+            return Ok(None);
+        }
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let offset = position_to_byte_offset(&source, text_document.position);
+        let analysis = analyze(&source);
+        let Some(symbol) = analysis.symbol_at(offset) else {
+            return Ok(None);
+        };
+        // Exported/imported symbols are searched across the whole project;
+        // a local symbol only ever occurs in its own file.
+        if let Some((defining_uri, name)) = self.resolve_symbol_target(&uri, symbol).await {
+            let mut locations = Vec::new();
+            for (file_uri, ranges) in self
+                .cross_file_occurrences(&defining_uri, &name, false)
+                .await
+            {
+                let Some(file_source) = self.source(&file_uri).await else {
+                    continue;
+                };
+                for range in ranges {
+                    locations.push(Location {
+                        uri: file_uri.clone(),
+                        range: byte_range_to_lsp(&file_source, range),
+                    });
+                }
+            }
+            return Ok(Some(locations));
+        }
+        let declaration = symbol.declaration.clone();
+        let ranges = symbol_occurrence_ranges(&analysis, symbol)
+            .into_iter()
+            .filter(|range| params.context.include_declaration || *range != declaration);
+        let locations = ranges
+            .map(|range| Location {
+                uri: uri.clone(),
+                range: byte_range_to_lsp(&source, range),
+            })
+            .collect();
+        Ok(Some(locations))
+    }
+
+    async fn rename(&self, params: RenameParams) -> Result<Option<WorkspaceEdit>> {
+        let uri = params.text_document_position.text_document.uri;
+        if !is_rsts_uri(&uri) {
+            return Ok(None);
+        }
+        let new_name = params.new_name;
+        // Renaming to a reserved keyword would immediately be an E0003 error.
+        if rsts_core::keywords::reserved_kind(&new_name).is_some() {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(format!(
+                "`{new_name}` is a reserved keyword and cannot be used as an identifier"
+            )));
+        }
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let offset = position_to_byte_offset(&source, params.text_document_position.position);
+        let analysis = analyze(&source);
+        let Some(symbol) = analysis.symbol_at(offset) else {
+            return Ok(None);
+        };
+        let mut changes: std::collections::HashMap<Url, Vec<TextEdit>> =
+            std::collections::HashMap::new();
+        if let Some((defining_uri, name)) = self.resolve_symbol_target(&uri, symbol).await {
+            // Exported/imported symbol: edit every file that defines or imports
+            // it, splitting aliases so `import { foo as bar }` keeps `bar`.
+            for (file_uri, ranges) in self
+                .cross_file_occurrences(&defining_uri, &name, true)
+                .await
+            {
+                let Some(file_source) = self.source(&file_uri).await else {
+                    continue;
+                };
+                let edits = ranges
+                    .into_iter()
+                    .map(|range| TextEdit {
+                        range: byte_range_to_lsp(&file_source, range),
+                        new_text: new_name.clone(),
+                    })
+                    .collect();
+                changes.insert(file_uri, edits);
+            }
+        } else {
+            let edits = symbol_occurrence_ranges(&analysis, symbol)
+                .into_iter()
+                .map(|range| TextEdit {
+                    range: byte_range_to_lsp(&source, range),
+                    new_text: new_name.clone(),
+                })
+                .collect();
+            changes.insert(uri, edits);
+        }
+        Ok(Some(WorkspaceEdit {
+            changes: Some(changes),
+            document_changes: None,
+            change_annotations: None,
+        }))
+    }
+
+    async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {
+        let text_document = params.text_document_position_params;
+        let uri = text_document.text_document.uri;
+        if !is_rsts_uri(&uri) {
+            return Ok(None);
+        }
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let offset = position_to_byte_offset(&source, text_document.position);
+        let analysis = self.analyze_document(&uri, &source).await;
+        // The innermost call whose span encloses the cursor.
+        let Some(call) = analysis
+            .call_sites
+            .iter()
+            .filter(|call| call.range.start <= offset && offset <= call.range.end)
+            .min_by_key(|call| call.range.end - call.range.start)
+        else {
+            return Ok(None);
+        };
+        let Some(names) = self
+            .call_parameter_names(&uri, &analysis, &call.callee)
+            .await
+        else {
+            return Ok(None);
+        };
+        let mut label = format!("{}(", call.callee);
+        let mut parameters = Vec::with_capacity(names.len());
+        for (index, name) in names.iter().enumerate() {
+            if index > 0 {
+                label.push_str(", ");
+            }
+            // Identifiers are ASCII, so byte length equals the UTF-16 offset.
+            let start = label.len() as u32;
+            label.push_str(name);
+            let end = label.len() as u32;
+            parameters.push(ParameterInformation {
+                label: ParameterLabel::LabelOffsets([start, end]),
+                documentation: None,
+            });
+        }
+        label.push(')');
+        let active = signature_active_parameter(call, offset, names.len());
+        Ok(Some(SignatureHelp {
+            signatures: vec![SignatureInformation {
+                label,
+                documentation: None,
+                parameters: Some(parameters),
+                active_parameter: Some(active),
+            }],
+            active_signature: Some(0),
+            active_parameter: Some(active),
+        }))
     }
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
@@ -652,44 +856,28 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let analysis = analyze(&source);
-        // Highlight parameter uses (in the body) and their declarations (in the
-        // signature) — the grammar only colors the first parameter, so the
-        // declarations are surfaced here for every one.
-        let mut sorted = analysis.parameter_refs(&source);
-        sorted.extend(
-            analysis
-                .symbols
-                .iter()
-                .filter(|symbol| symbol.kind == SymbolKind::Parameter)
-                .map(|symbol| symbol.declaration.clone()),
-        );
-        sorted.sort_by_key(|range| range.start);
-        sorted.dedup();
-        let mut tokens = Vec::new();
-        let mut prev_line = 0u32;
-        let mut prev_char = 0u32;
-        for range in sorted {
-            let pos = byte_offset_to_position(&source, range.start);
-            let length = (range.end - range.start) as u32;
-            let delta_line = pos.line - prev_line;
-            let delta_start = if delta_line == 0 {
-                pos.character - prev_char
-            } else {
-                pos.character
-            };
-            tokens.push(SemanticToken {
-                delta_line,
-                delta_start,
-                length,
-                token_type: 0,
-                token_modifiers_bitset: 0,
-            });
-            prev_line = pos.line;
-            prev_char = pos.character;
+        let mut entries: Vec<(std::ops::Range<usize>, u32)> = Vec::new();
+        // Parameter uses (in the body) and their declarations (in the signature)
+        // — the grammar only colors the first parameter, so the declarations are
+        // surfaced here for every one.
+        for range in analysis.parameter_refs(&source) {
+            entries.push((range, SEMANTIC_TOKEN_PARAMETER));
+        }
+        for symbol in analysis
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.kind == SymbolKind::Parameter)
+        {
+            entries.push((symbol.declaration.clone(), SEMANTIC_TOKEN_PARAMETER));
+        }
+        // Words reserved for future features, from the compiler's single source,
+        // so every editor colors them without duplicating the list.
+        for range in reserved_keyword_ranges(&source) {
+            entries.push((range, SEMANTIC_TOKEN_KEYWORD));
         }
         Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {
             result_id: None,
-            data: tokens,
+            data: encode_semantic_tokens(&source, entries),
         })))
     }
 }

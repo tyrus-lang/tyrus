@@ -929,12 +929,16 @@ fn completes_http_router_methods() {
         Some("app")
     );
     let items = http_router_completion_items();
-    assert_eq!(items.len(), 13);
+    assert_eq!(items.len(), 12);
     let get = items.iter().find(|item| item.label == "get").unwrap();
     assert_eq!(get.kind, Some(CompletionItemKind::METHOD));
     assert_eq!(
+        get.detail.as_deref(),
+        Some("(path: string, options: HttpRouteOptions) => void")
+    );
+    assert_eq!(
         get.insert_text.as_deref(),
-        Some("get(${1:path}, ${2:handler})")
+        Some("get(${1:path}, ${2:options})")
     );
 }
 
@@ -1206,6 +1210,28 @@ fn exposes_native_module_signatures() {
         native_import_detail("rsts:http", "createRouter"),
         Some("() => HttpRouter")
     );
+    assert_eq!(
+        native_import_type("rsts:http", "HttpStatus")
+            .unwrap()
+            .to_string(),
+        "HttpStatus"
+    );
+    assert_eq!(
+        native_import_detail("rsts:http", "HttpStatus"),
+        Some("enum HttpStatus")
+    );
+    assert_eq!(
+        native_import_type("rsts:http", "HttpReply")
+            .unwrap()
+            .to_string(),
+        "HttpReply"
+    );
+    assert_eq!(
+        native_import_detail("rsts:http", "HttpReply"),
+        Some("type HttpReply<T>")
+    );
+    assert!(native_import_type("rsts:http", "serve").is_none());
+    assert!(native_import_detail("rsts:http", "serve").is_none());
     // rsts:cli prompts resolve to their options-object function signatures.
     assert_eq!(
         native_import_type("rsts:cli", "multiselect")
@@ -1231,6 +1257,12 @@ fn exposes_native_module_signatures() {
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "select"));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "HttpStatus" && export.kind == SymbolKind::Enum));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "HttpReply" && export.kind == SymbolKind::TypeAlias));
 }
 
 #[test]
@@ -1705,4 +1737,193 @@ fn figlet_completion_offers_builtin_fonts() {
     assert!(figlet_font_completion_items(no_font, no_font.len()).is_none());
     let style_text = "const a = styleText(\"";
     assert!(figlet_font_completion_items(style_text, style_text.len()).is_none());
+}
+
+#[test]
+fn format_document_edits_replaces_whole_document_when_unformatted() {
+    let config = rsts_fmt::config::Config::default();
+    let source = "const   x:i32   =1;\n";
+    let expected = rsts_fmt::format_source(source, &config);
+    assert_ne!(expected, source, "sample must be reformatted by rsts-fmt");
+    let edits = crate::positions::format_document_edits(source, &config)
+        .expect("unformatted input should produce an edit");
+    assert_eq!(edits.len(), 1);
+    assert_eq!(
+        edits[0].range.start,
+        tower_lsp::lsp_types::Position::new(0, 0)
+    );
+    assert_eq!(edits[0].new_text, expected);
+}
+
+#[test]
+fn format_document_edits_is_noop_when_already_formatted() {
+    let config = rsts_fmt::config::Config::default();
+    let formatted = rsts_fmt::format_source("const x: i32 = 1;\n", &config);
+    assert!(crate::positions::format_document_edits(&formatted, &config).is_none());
+}
+
+#[test]
+fn reserved_keyword_ranges_marks_reserved_words_outside_member_position() {
+    // `and` used as a name is reserved and highlighted.
+    let source = "const and = 1;\n";
+    let ranges = crate::positions::reserved_keyword_ranges(source);
+    let start = source.find("and").unwrap();
+    assert_eq!(ranges, vec![start..start + "and".len()]);
+
+    // A plain identifier is not reserved.
+    assert!(crate::positions::reserved_keyword_ranges("const value = 1;\n").is_empty());
+}
+
+#[test]
+fn reserved_keyword_ranges_skips_member_access() {
+    // `get`/`set` are reserved but valid as member names; not highlighted.
+    let source = "const x = obj.get;\nconst y = obj?.set;\n";
+    assert!(crate::positions::reserved_keyword_ranges(source).is_empty());
+}
+
+#[test]
+fn encode_semantic_tokens_delta_encodes_by_type() {
+    // Two keywords on the same line: `class` (0..5) and `public` (6..12).
+    let source = "class public\n";
+    let entries = vec![
+        (0usize..5usize, crate::positions::SEMANTIC_TOKEN_KEYWORD),
+        (6usize..12usize, crate::positions::SEMANTIC_TOKEN_KEYWORD),
+    ];
+    let tokens = crate::positions::encode_semantic_tokens(source, entries);
+    assert_eq!(tokens.len(), 2);
+    assert_eq!(tokens[0].delta_line, 0);
+    assert_eq!(tokens[0].delta_start, 0);
+    assert_eq!(tokens[0].length, 5);
+    assert_eq!(
+        tokens[0].token_type,
+        crate::positions::SEMANTIC_TOKEN_KEYWORD
+    );
+    // Second token is delta-encoded from the first's start (6 - 0 = 6).
+    assert_eq!(tokens[1].delta_line, 0);
+    assert_eq!(tokens[1].delta_start, 6);
+    assert_eq!(tokens[1].length, 6);
+}
+
+#[test]
+fn symbol_occurrence_ranges_includes_declaration_and_references() {
+    let source = "const greeting = 1;\nconsole.log(greeting);\nconsole.log(greeting);\n";
+    let analysis = analyze(source);
+    let decl = source.find("greeting").unwrap();
+    let symbol = analysis.symbol_at(decl).expect("symbol at declaration");
+    let ranges = crate::positions::symbol_occurrence_ranges(&analysis, symbol);
+    let expected: Vec<_> = source
+        .match_indices("greeting")
+        .map(|(index, _)| index..index + "greeting".len())
+        .collect();
+    assert_eq!(expected.len(), 3, "declaration + two uses");
+    assert_eq!(ranges, expected);
+}
+
+#[test]
+fn signature_active_parameter_tracks_the_cursor() {
+    let source = "const run = (): void => { greet(x, y); };\n";
+    let analysis = analyze(source);
+    let call = analysis
+        .call_sites
+        .iter()
+        .find(|call| call.callee == "greet")
+        .expect("call site");
+    let first_arg = source.find("(x").unwrap() + 1;
+    assert_eq!(
+        crate::positions::signature_active_parameter(call, first_arg, 2),
+        0
+    );
+    let second_arg = source.find("y)").unwrap();
+    assert_eq!(
+        crate::positions::signature_active_parameter(call, second_arg, 2),
+        1
+    );
+}
+
+#[test]
+fn symbol_occurrence_ranges_covers_parameter_uses() {
+    // Parameters resolve through `references` like any other symbol, so rename
+    // and find-references work from a parameter too.
+    let source = "const add = (amount: i32): i32 => amount + amount;\n";
+    let analysis = analyze(source);
+    let decl = source.find("amount").unwrap();
+    let symbol = analysis.symbol_at(decl).expect("parameter symbol");
+    let ranges = crate::positions::symbol_occurrence_ranges(&analysis, symbol);
+    let expected: Vec<_> = source
+        .match_indices("amount")
+        .map(|(index, _)| index..index + "amount".len())
+        .collect();
+    assert_eq!(expected.len(), 3, "declaration + two uses");
+    assert_eq!(ranges, expected);
+}
+
+#[test]
+fn cross_file_rename_renames_non_aliased_imports_everywhere() {
+    let math_uri = Url::from_file_path("/proj/math.rsts").unwrap();
+    let main_uri = Url::from_file_path("/proj/main.rsts").unwrap();
+    let math_src = "export const add = (a: i32, b: i32): i32 => a + b;\n";
+    let main_src = "import { add } from \"./math\";\nconst r: i32 = add(1, 2);\nconsole.log(r);\n";
+    let files = vec![
+        (math_uri.clone(), math_src.to_string()),
+        (main_uri.clone(), main_src.to_string()),
+    ];
+    let occ = crate::positions::cross_file_occurrences_in(&files, &math_uri, "add", true);
+    let texts = |uri: &Url, src: &str| -> Vec<String> {
+        occ.iter()
+            .find(|(candidate, _)| candidate == uri)
+            .map(|(_, ranges)| ranges.iter().map(|r| src[r.clone()].to_string()).collect())
+            .unwrap_or_default()
+    };
+    assert_eq!(texts(&math_uri, math_src), vec!["add"]);
+    assert_eq!(texts(&main_uri, main_src), vec!["add", "add"]);
+}
+
+#[test]
+fn cross_file_rename_splits_aliased_imports() {
+    let math_uri = Url::from_file_path("/proj/math.rsts").unwrap();
+    let main_uri = Url::from_file_path("/proj/main.rsts").unwrap();
+    let math_src = "export const add = (a: i32, b: i32): i32 => a + b;\n";
+    let main_src =
+        "import { add as plus } from \"./math\";\nconst r: i32 = plus(1, 2);\nconsole.log(r);\n";
+    let files = vec![
+        (math_uri.clone(), math_src.to_string()),
+        (main_uri.clone(), main_src.to_string()),
+    ];
+    let main_texts = |rename: bool| -> Vec<String> {
+        crate::positions::cross_file_occurrences_in(&files, &math_uri, "add", rename)
+            .iter()
+            .find(|(uri, _)| uri == &main_uri)
+            .map(|(_, ranges)| {
+                ranges
+                    .iter()
+                    .map(|r| main_src[r.clone()].to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // Rename touches only the imported specifier; the alias `plus` stays.
+    assert_eq!(main_texts(true), vec!["add"]);
+    // References also surface the alias binding and its uses.
+    assert_eq!(main_texts(false), vec!["add", "plus", "plus"]);
+}
+
+#[test]
+fn nearest_project_root_walks_up_to_rsts_json() {
+    let base = std::env::temp_dir().join(format!("rsts-proj-{}", std::process::id()));
+    let nested = base.join("src").join("feature");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(base.join("rsts.json"), "{}").unwrap();
+
+    let file = nested.join("mod.rsts");
+    assert_eq!(
+        crate::workspace::nearest_project_root(&file),
+        Some(base.clone())
+    );
+    // No rsts.json above a bare temp path.
+    assert_eq!(
+        crate::workspace::nearest_project_root(&std::env::temp_dir().join("loose.rsts")),
+        None
+    );
+
+    std::fs::remove_dir_all(&base).ok();
 }

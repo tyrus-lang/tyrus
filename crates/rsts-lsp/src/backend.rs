@@ -207,11 +207,12 @@ impl Backend {
                 ..AnalyzeContext::default()
             },
         );
-        let (import_types, import_interfaces, import_type_aliases) =
+        let (import_types, import_interfaces, import_type_aliases, import_enums) =
             self.add_import_diagnostics(uri, &mut analysis).await;
         if !import_types.is_empty()
             || !import_interfaces.is_empty()
             || !import_type_aliases.is_empty()
+            || !import_enums.is_empty()
         {
             let import_diagnostics = analysis
                 .diagnostics
@@ -225,6 +226,7 @@ impl Backend {
                     import_types: Some(&import_types),
                     import_interfaces: Some(&import_interfaces),
                     import_type_aliases: Some(&import_type_aliases),
+                    import_enums: Some(&import_enums),
                     env_schema: env_schema.as_ref(),
                 },
             );
@@ -285,12 +287,19 @@ impl Backend {
         HashMap<String, Type>,
         HashMap<String, Vec<Field>>,
         HashMap<String, Type>,
+        HashMap<String, rsts_core::ast::ResolvedEnum>,
     ) {
         let mut import_types = HashMap::new();
         let mut import_interfaces = HashMap::new();
         let mut import_type_aliases = HashMap::new();
+        let mut import_enums = HashMap::new();
         let Ok(document_path) = uri.to_file_path() else {
-            return (import_types, import_interfaces, import_type_aliases);
+            return (
+                import_types,
+                import_interfaces,
+                import_type_aliases,
+                import_enums,
+            );
         };
         for import in analysis
             .symbols
@@ -303,7 +312,19 @@ impl Backend {
             let imported = import.imported_name.as_deref().unwrap_or(&import.name);
             if source.starts_with("rsts:") {
                 if let Some(ty) = native_import_type(source, imported) {
+                    let ty = if rsts_core::module_loader::native_export_enum(source, imported)
+                        .is_some()
+                    {
+                        Type::Named(import.name.clone())
+                    } else {
+                        ty
+                    };
                     import_types.insert(import.name.clone(), ty);
+                    if let Some(enum_info) =
+                        rsts_core::module_loader::native_export_enum(source, imported)
+                    {
+                        import_enums.insert(import.name.clone(), enum_info);
+                    }
                 } else {
                     analysis.diagnostics.push(AnalysisDiagnostic {
                         code: "E0432".to_string(),
@@ -374,7 +395,12 @@ impl Backend {
                 });
             }
         }
-        (import_types, import_interfaces, import_type_aliases)
+        (
+            import_types,
+            import_interfaces,
+            import_type_aliases,
+            import_enums,
+        )
     }
 
     pub(super) async fn exported_symbols(&self) -> Vec<IndexedExport> {
@@ -633,6 +659,81 @@ impl Backend {
             uri: target_uri,
             range: byte_range_to_lsp(&target_source, target_symbol.declaration.clone()),
         })
+    }
+
+    /// The project directory that owns `uri`: the nearest ancestor with an
+    /// `rsts.json`, else the editor's workspace root, else the file's own
+    /// directory. Scoping project-wide scans to the `rsts.json` project keeps
+    /// them precise in a monorepo. `None` only when the file has no path.
+    pub(super) async fn project_root_for(&self, uri: &Url) -> Option<PathBuf> {
+        if let Ok(path) = uri.to_file_path() {
+            if let Some(root) = nearest_project_root(&path) {
+                return Some(root);
+            }
+            if let Some(workspace) = self.workspace_root.read().await.clone() {
+                return Some(workspace);
+            }
+            return path.parent().map(Path::to_path_buf);
+        }
+        self.workspace_root.read().await.clone()
+    }
+
+    /// Resolves the symbol under the cursor to a project-wide identity
+    /// `(defining file, exported name)` when it is exported or imported. Returns
+    /// `None` for a local symbol (whose references never leave the file) and for
+    /// native `rsts:` imports (not user-renameable).
+    pub(super) async fn resolve_symbol_target(
+        &self,
+        uri: &Url,
+        symbol: &Symbol,
+    ) -> Option<(Url, String)> {
+        if symbol.kind == SymbolKind::Import {
+            let source = symbol.import_source.as_deref()?;
+            if source.starts_with("rsts:") {
+                return None;
+            }
+            let document = uri.to_file_path().ok()?;
+            let target = resolve_import_path(&document, source)?;
+            let target_uri = Url::from_file_path(target).ok()?;
+            let exported = symbol
+                .imported_name
+                .clone()
+                .unwrap_or_else(|| symbol.name.clone());
+            return Some((target_uri, exported));
+        }
+        if symbol.exported {
+            return Some((uri.clone(), symbol.name.clone()));
+        }
+        None
+    }
+
+    /// Project-wide occurrences of the exported symbol `(defining_uri, name)`,
+    /// grouped by file. In the defining file: the declaration and its local
+    /// uses. In an importer: the imported specifier (the `foo` in
+    /// `import { foo as bar }`) plus, unless `rename` splits an alias, the local
+    /// uses. When `rename` is true an aliased importer contributes only the
+    /// specifier, so the alias `bar` and its uses keep their name.
+    pub(super) async fn cross_file_occurrences(
+        &self,
+        defining_uri: &Url,
+        exported_name: &str,
+        rename: bool,
+    ) -> Vec<(Url, Vec<std::ops::Range<usize>>)> {
+        let Some(root) = self.project_root_for(defining_uri).await else {
+            return Vec::new();
+        };
+        let mut paths = Vec::new();
+        collect_rsts_files(&root, &mut paths);
+        let mut files = Vec::new();
+        for path in paths {
+            let Ok(file_uri) = Url::from_file_path(&path) else {
+                continue;
+            };
+            if let Some(source) = self.source(&file_uri).await {
+                files.push((file_uri, source));
+            }
+        }
+        cross_file_occurrences_in(&files, defining_uri, exported_name, rename)
     }
 
     pub(super) async fn call_parameter_names(

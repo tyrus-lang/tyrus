@@ -216,8 +216,13 @@ fn accepts_interface_typed_objects() {
 fn accepts_http_router_configuration() {
     assert_well_typed(
         r#"
-            const health = (request: &HttpRequest): HttpResponse => {
-                return { status: 200, body: '{ "status": "ok" }' };
+            interface HealthRequest {}
+            interface HealthResponse {
+                status: string;
+            }
+            enum HttpStatus { Ok = 200 }
+            const health = (request: HealthRequest, reply: HttpReply<HealthResponse>): void => {
+                reply.status(HttpStatus.Ok).send({ status: "ok" });
             };
             const app: HttpRouter = __rsts_http_createRouter();
             app.cors({
@@ -228,14 +233,13 @@ fn accepts_http_router_configuration() {
                 credentials: true,
                 maxAge: 3600
             });
-            app.get("/health", health);
-            app.post("/health", health);
-            app.head("/health", health);
-            app.options("/health", health);
-            app.connect("/health", health);
-            app.trace("/health", health);
-            app.all("/all", health);
-            app.fallback(health);
+            app.get("/health", { response: { 200: HealthResponse }, handler: health });
+            app.post("/health", { response: { 200: HealthResponse }, handler: health });
+            app.head("/health", { response: { 200: HealthResponse }, handler: health });
+            app.options("/health", { response: { 200: HealthResponse }, handler: health });
+            app.connect("/health", { response: { 200: HealthResponse }, handler: health });
+            app.trace("/health", { response: { 200: HealthResponse }, handler: health });
+            app.all("/all", { response: { 200: HealthResponse }, handler: health });
             app.listen(3000);
         "#,
     );
@@ -257,11 +261,137 @@ fn accepts_http_router_schema_handlers() {
                 name: string;
                 adult: boolean;
             }
-            const createUser = (request: &CreateUserRequest): UserResponse => {
-                return { id: "user-1", name: request.name, adult: true };
+            type CreateUserRouteRequest = {
+                body: CreateUserRequest;
+            };
+            enum HttpStatus { Created = 201 }
+            const createUser = (request: CreateUserRouteRequest, reply: HttpReply<UserResponse>): void => {
+                reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true });
             };
             const app: HttpRouter = __rsts_http_createRouter();
-            app.post("/users", createUser);
+            app.post("/users", {
+                body: CreateUserRequest,
+                response: { 201: UserResponse },
+                handler: createUser
+            });
+        "#,
+    );
+}
+
+#[test]
+fn accepts_http_router_inferred_route_request_handlers() {
+    assert_well_typed(
+        r#"
+            interface CreateUserBody {
+                name: string;
+            }
+            interface UserParams {
+                id: i64;
+            }
+            interface AuthHeaders {
+                authorization: string;
+            }
+            interface UserResponse {
+                id: string;
+                name: string;
+            }
+            interface DeleteParams {
+                id: string;
+            }
+            enum HttpStatus { Created = 201 }
+            const app: HttpRouter = __rsts_http_createRouter();
+            app.post("/users/:id", {
+                params: UserParams,
+                headers: AuthHeaders,
+                body: CreateUserBody,
+                response: { 201: UserResponse },
+                handler: (request, reply) => {
+                    const id: i64 = request.params.id;
+                    const token: string = request.headers.authorization;
+                    console.log(token);
+                    reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name });
+                }
+            });
+        "#,
+    );
+}
+
+#[test]
+fn accepts_http_reply_status_send_handlers() {
+    assert_well_typed(
+        r#"
+            enum HttpStatus { Ok = 200, Created = 201, NoContent = 204 }
+            interface CreateUserBody {
+                name: string;
+            }
+            interface UserResponse {
+                id: string;
+                name: string;
+            }
+            interface DeleteParams {
+                id: string;
+            }
+            const app: HttpRouter = __rsts_http_createRouter();
+            app.post("/users", {
+                body: CreateUserBody,
+                response: { 201: UserResponse, 204: UserResponse },
+                handler: (request, reply) => {
+                    reply.status(HttpStatus.Created).send({
+                        id: "user-1",
+                        name: request.body.name
+                    });
+                }
+            });
+            app.delete("/users/:id", {
+                params: DeleteParams,
+                response: { 204: UserResponse },
+                handler: (request, reply) => {
+                    reply.status(HttpStatus.NoContent).send();
+                }
+            });
+        "#,
+    );
+}
+
+#[test]
+fn accepts_http_reply_branch_flow_handlers() {
+    assert_well_typed(
+        r#"
+            enum HttpStatus { Ok = 200, NotFound = 404 }
+            interface UserResponse {
+                id: string;
+            }
+            const app: HttpRouter = __rsts_http_createRouter();
+            app.get("/users", {
+                response: { 200: UserResponse },
+                handler: (request, reply) => {
+                    const invalid: boolean = false;
+                    if (invalid) {
+                        throw "invalid";
+                    }
+                    reply.status(HttpStatus.Ok).send({ id: "user-1" });
+                }
+            });
+            app.get("/fallback", {
+                response: { 200: UserResponse },
+                handler: (request, reply) => {
+                    const cached: boolean = true;
+                    if (cached) {
+                        console.log("cached");
+                    }
+                    reply.status(HttpStatus.Ok).send({ id: "fresh" });
+                }
+            });
+            app.get("/throw", {
+                response: { 200: UserResponse },
+                handler: (request, reply) => {
+                    const invalid: boolean = false;
+                    if (invalid) {
+                        throw "invalid";
+                    }
+                    return reply.status(HttpStatus.Ok).send({ id: "ok" });
+                }
+            });
         "#,
     );
 }

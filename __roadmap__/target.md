@@ -10,9 +10,4 @@ O comportamento do gerador de código é ditado pela propriedade "target" no man
 * script -> Scripts executáveis para rotinas locais lineares e automações gerais.
 * lib    -> Bibliotecas de código reutilizável estruturadas para o futuro Registry.
 
-COMANDOS DE INICIALIZAÇÃO NA CLI:
-$ rsts init api
-$ rsts init web
-$ rsts init cli
-$ rsts init script
-$ rsts init lib
+COMANDOS DE INICIALIZAÇÃO NA CLI: $ rsts init api $ rsts init web $ rsts init cli $ rsts init script $ rsts init lib
