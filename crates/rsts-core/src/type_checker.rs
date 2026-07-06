@@ -4981,6 +4981,9 @@ impl TypeChecker {
                 "response" => {
                     contract.responses = self.check_http_response_schema_reference(value);
                 }
+                "config" => {
+                    self.check_http_route_config(value);
+                }
                 _ => {
                     self.check_expr(value);
                     self.error(
@@ -5008,6 +5011,108 @@ impl TypeChecker {
             );
         }
         self.check_http_route_handler(method, handler, &contract);
+    }
+
+    /// Type-checks the route `config` object (`bodyLimit`, `rateLimit`). This is
+    /// the contract only: the fields are validated for shape and type but do not
+    /// yet affect the runtime.
+    fn check_http_route_config(&mut self, value: &Expr) {
+        let Expr::ObjectLit(fields) = value else {
+            self.check_expr(value);
+            self.error(
+                "E0308",
+                "HTTP route `config` must be an object literal".to_string(),
+                Some("config"),
+            );
+            return;
+        };
+        for (field, value) in fields {
+            match field.as_str() {
+                "bodyLimit" => {
+                    let actual = self.check_expr(value);
+                    self.require_http_config_integer("bodyLimit", &actual);
+                }
+                "rateLimit" => {
+                    self.check_http_route_rate_limit(value);
+                }
+                _ => {
+                    self.check_expr(value);
+                    self.error(
+                        "E0609",
+                        format!("unknown HTTP route config option `{field}`"),
+                        Some(field),
+                    );
+                }
+            }
+        }
+    }
+
+    fn check_http_route_rate_limit(&mut self, value: &Expr) {
+        let Expr::ObjectLit(fields) = value else {
+            self.check_expr(value);
+            self.error(
+                "E0308",
+                "HTTP route config `rateLimit` must be an object literal".to_string(),
+                Some("rateLimit"),
+            );
+            return;
+        };
+        let mut seen_max = false;
+        let mut seen_time_window = false;
+        for (field, value) in fields {
+            match field.as_str() {
+                "max" => {
+                    seen_max = true;
+                    let actual = self.check_expr(value);
+                    self.require_http_config_integer("max", &actual);
+                }
+                "timeWindow" => {
+                    seen_time_window = true;
+                    let actual = self.check_expr(value);
+                    self.require_assignable(&Type::Str, &actual, "timeWindow", "E0308");
+                }
+                _ => {
+                    self.check_expr(value);
+                    self.error(
+                        "E0609",
+                        format!("unknown HTTP route rateLimit option `{field}`"),
+                        Some(field),
+                    );
+                }
+            }
+        }
+        if !seen_max {
+            self.error(
+                "E2741",
+                "HTTP route config `rateLimit` is missing required field `max`".to_string(),
+                Some("rateLimit"),
+            );
+        }
+        if !seen_time_window {
+            self.error(
+                "E2741",
+                "HTTP route config `rateLimit` is missing required field `timeWindow`".to_string(),
+                Some("rateLimit"),
+            );
+        }
+    }
+
+    /// Accepts any integer-typed value (literal or concrete `i32`/`u32`/`usize`/…).
+    /// `config` byte sizes and counts are commonly written as `1024 * 1024`, which
+    /// infers to `i32`, so a strict `usize`/`u32` annotation would be too rigid.
+    fn require_http_config_integer(&mut self, field: &str, actual: &ValueType) {
+        let is_integer = matches!(
+            actual,
+            ValueType::IntegerLiteral | ValueType::UnsignedIntegerLiteral
+        ) || value_type_to_type(actual)
+            .is_some_and(|ty| is_integer_type(transparent_type(&ty)));
+        if !is_integer && !matches!(actual, ValueType::Error | ValueType::Unknown) {
+            self.error(
+                "E0308",
+                format!("HTTP route config `{field}` must be an integer"),
+                Some(field),
+            );
+        }
     }
 
     fn check_http_path_params(

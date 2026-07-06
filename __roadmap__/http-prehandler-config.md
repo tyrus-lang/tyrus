@@ -20,9 +20,10 @@ Recurso derivado da discussão de design de rotas. Objetivo: rotas com uma cadei
 
 ## Fase 2 — `config` tipado (`bodyLimit`, `rateLimit`) só como contrato
 
-- [ ] Parser/analyzer aceitam o campo `config` no objeto de opções de rota, tipado por uma interface nativa `RouteConfig` exportada (padrão dos enums nativos: registrar no módulo, `Resolved*`, analyzer/checker/LSP, alias de import, documentar no `README`).
-- [ ] `config.bodyLimit` e `config.rateLimit` são validados por tipo (LSP hover/completion), mas ainda **sem efeito** em runtime nesta fase — só o contrato e os diagnósticos.
-- [ ] Testes de análise cobrindo `config` válido, chave desconhecida e tipo errado (range preciso do diagnóstico).
+- [x] Type checker aceita `config` no objeto de opções de rota (`check_http_route_config`/`check_http_route_rate_limit` em `crates/rsts-core/src/type_checker.rs`). Decisão de design: validação **inline** (como as demais opções de rota — `body`/`params`/`response` também são special-cased inline, não uma interface exportada), em vez de uma interface nativa `RouteConfig`. Fica coerente com o resto do contrato de rota e evita a máquina de módulo nativo/`Resolved*`/alias, que aqui seria overkill.
+- [x] `config.bodyLimit` aceita **qualquer inteiro** (não `usize` estrito, porque `1024 * 1024` infere `i32`); `config.rateLimit` exige `max` (inteiro) e `timeWindow` (string). Sem efeito em runtime nesta fase — só contrato e diagnósticos. Codegen ignora `config` graciosamente (`_ => {}` em `http_route_contract`), verificado compilando uma rota real.
+- [x] Testes: `semantic_success.rs` (config válido) e `semantic_failures.rs` (chave desconhecida `E0609`, `bodyLimit` tipo errado `E0308`, `rateLimit` sem `timeWindow` `E2741`, `max` tipo errado `E0308`), com ranges ancorados no campo ofensor. Exemplo em `hello-rsts/src/http/server.rsts`.
+- [ ] LSP completion/hover das chaves de `config`: adiado para junto da Fase 3 (quando `bodyLimit` tiver efeito), evitando sugerir no editor uma chave que ainda não faz nada.
 
 ## Fase 3 — `config.bodyLimit` efetivo por rota
 

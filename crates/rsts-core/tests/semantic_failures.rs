@@ -331,6 +331,22 @@ fn rejects_semantically_invalid_programs() {
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { const found: boolean = true; if (found) { reply.status(HttpStatus.Ok).send({ ok: true }); } reply.status(HttpStatus.Ok).send({ ok: false }); } });",
             "http-response-already-sent",
         ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { bogus: 1 }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0609",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { bodyLimit: 'big' }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0308",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { rateLimit: { max: 20 } }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E2741",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __rsts_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { rateLimit: { max: 'x', timeWindow: '1 minute' } }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0308",
+        ),
         ("const values: i32[] = [1, 'two'];", "E0308"),
         ("const values: i32[] = [1]; values[0] = 2;", "E0384"),
         ("const values: i32[] = [1]; values.push(2);", "E0384"),

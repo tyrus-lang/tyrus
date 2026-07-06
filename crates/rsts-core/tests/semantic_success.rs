@@ -233,7 +233,14 @@ fn accepts_http_router_configuration() {
                 credentials: true,
                 maxAge: 3600
             });
-            app.get("/health", { response: { 200: HealthResponse }, handler: health });
+            app.get("/health", {
+                response: { 200: HealthResponse },
+                config: {
+                    bodyLimit: 1024 * 1024,
+                    rateLimit: { max: 20, timeWindow: "1 minute" }
+                },
+                handler: health
+            });
             app.post("/health", { response: { 200: HealthResponse }, handler: health });
             app.head("/health", { response: { 200: HealthResponse }, handler: health });
             app.options("/health", { response: { 200: HealthResponse }, handler: health });
