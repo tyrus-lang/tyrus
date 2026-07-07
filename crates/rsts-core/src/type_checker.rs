@@ -5013,7 +5013,7 @@ impl TypeChecker {
                 Some(method),
             );
         }
-        self.check_http_route_handler(method, handler, &contract);
+        self.check_http_route_handler(handler, &contract);
     }
 
     /// Type-checks the route `config` object (`bodyLimit`, `rateLimit`). This is
@@ -5215,12 +5215,7 @@ impl TypeChecker {
         }
     }
 
-    fn check_http_route_handler(
-        &mut self,
-        method: &str,
-        handler: &Expr,
-        contract: &HttpRouteContract,
-    ) {
+    fn check_http_route_handler(&mut self, handler: &Expr, contract: &HttpRouteContract) {
         let request_ty = Type::Object(contract.request_fields.clone());
         let response_ty = http_response_union_type(&contract.responses);
         let reply_ty = Type::Apply {
