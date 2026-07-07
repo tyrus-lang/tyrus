@@ -1563,3 +1563,25 @@ fn accepts_conditional_and_function_utility_types() {
         "#,
     );
 }
+
+#[test]
+fn coerces_literal_return_to_union_member() {
+    // `return false` must coerce to the `false` literal member of the union,
+    // just like `const x: false = false` does, instead of widening to `boolean`.
+    assert_well_typed(
+        r#"
+            interface Payload {
+                value: i32;
+            }
+            const guard = (deny: boolean): Payload | false => {
+                if (deny) {
+                    return { value: 1 };
+                }
+                return false;
+            };
+            const run = (): void => {
+                const result: Payload | false = guard(true);
+            };
+        "#,
+    );
+}

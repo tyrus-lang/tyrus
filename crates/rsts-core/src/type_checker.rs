@@ -1402,7 +1402,10 @@ impl TypeChecker {
                         }
                     }
                     (Some(expected), Some(expr)) => {
-                        let actual = self.check_expr(expr);
+                        // Check against the declared return type so literals coerce
+                        // to it (e.g. `return false` to a `false` literal member of
+                        // a union), matching how variable annotations coerce.
+                        let actual = self.check_expr_as(expr, &expected);
                         self.require_assignable(&expected, &actual, "return", "E0308");
                     }
                     (Some(expected), None) => self.error(
