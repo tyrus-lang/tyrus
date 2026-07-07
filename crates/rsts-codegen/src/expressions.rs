@@ -767,6 +767,8 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(val)
             }
 
+            Expr::Await(_) => Err("await codegen is not implemented yet".to_string()),
+
             Expr::Unwrap(inner) => {
                 let Type::Optional(value_type) = self
                     .expr_type_hint(inner)
@@ -3218,6 +3220,7 @@ impl<'ctx> Codegen<'ctx> {
             Expr::TypeAssert { ty, .. } => Some(ty.clone()),
             Expr::ConstAssert(inner) => self.expr_type_hint(inner),
             Expr::Spread(inner) => self.expr_type_hint(inner),
+            Expr::Await(inner) => self.expr_type_hint(inner),
             Expr::In { .. } => Some(Type::Bool),
         }
     }

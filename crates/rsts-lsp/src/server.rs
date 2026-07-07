@@ -789,6 +789,10 @@ impl LanguageServer for Backend {
             if is_validator_diagnostic(&diagnostic) {
                 push_validator_code_actions(&mut actions, &uri, &source, &diagnostic);
             }
+            if diagnostic_code_is(&diagnostic, "no-unnecessary-await") {
+                push_remove_unnecessary_await_code_action(&mut actions, &uri, &source, &diagnostic);
+                continue;
+            }
             if let Some(name) = diagnostic
                 .message
                 .strip_prefix("use of undeclared identifier `")
@@ -991,6 +995,56 @@ fn push_replace_diagnostic_range_code_action(
             )])),
             ..WorkspaceEdit::default()
         }),
+        ..CodeAction::default()
+    }));
+}
+
+fn diagnostic_code_is(diagnostic: &Diagnostic, expected: &str) -> bool {
+    matches!(
+        diagnostic.code.as_ref(),
+        Some(NumberOrString::String(code)) if code == expected
+    )
+}
+
+pub(super) fn push_remove_unnecessary_await_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let tokens = rsts_lint::lex(source);
+    let Some((index, await_token)) = tokens.iter().enumerate().find(|(_, token)| {
+        matches!(token.token, rsts_core::lexer::Token::Await)
+            && byte_range_to_lsp(source, token.range.clone()) == diagnostic.range
+    }) else {
+        push_replace_diagnostic_range_code_action(
+            actions,
+            uri,
+            diagnostic,
+            "Remove unnecessary `await`".to_string(),
+            String::new(),
+        );
+        return;
+    };
+    let end = tokens
+        .get(index + 1)
+        .map(|token| token.range.start)
+        .unwrap_or(await_token.range.end);
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: "Remove unnecessary `await`".to_string(),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: byte_range_to_lsp(source, await_token.range.start..end),
+                    new_text: String::new(),
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
         ..CodeAction::default()
     }));
 }

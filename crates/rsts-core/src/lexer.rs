@@ -313,6 +313,9 @@ pub enum Token {
     #[token("async")]
     Async,
 
+    #[token("await")]
+    Await,
+
     #[token("typeof")]
     Typeof,
 
@@ -739,6 +742,7 @@ fn can_start_regex_literal(previous: Option<&Token>) -> bool {
             | Token::Eq
             | Token::Arrow
             | Token::Return
+            | Token::Await
             | Token::AtSign
             | Token::Question
             | Token::NullCoalesce

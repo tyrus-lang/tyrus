@@ -275,6 +275,7 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
         | Expr::PostfixDecr(inner)
         | Expr::Unwrap(inner)
         | Expr::Typeof(inner)
+        | Expr::Await(inner)
         | Expr::Spread(inner)
         | Expr::TypeAssert { value: inner, .. }
         | Expr::ConstAssert(inner) => contains_outer_topic(inner),
@@ -665,6 +666,9 @@ pub enum Expr {
     // Typeof: typeof expr
     Typeof(Box<Expr>),
 
+    // Await: await expr
+    Await(Box<Expr>),
+
     // Spread: ...expr (in arrays, calls, or destructure)
     Spread(Box<Expr>),
 
@@ -700,6 +704,7 @@ pub enum Expr {
 
     // (params): RetType => { body }
     ArrowFn {
+        is_async: bool,
         type_params: Vec<TypeParam>,
         params: Vec<Param>,
         ret_type: Type,
@@ -948,6 +953,7 @@ pub enum Item {
     /// const name = (params): RetType => { body };
     FnDecl {
         name: String,
+        is_async: bool,
         type_params: Vec<TypeParam>,
         params: Vec<Param>,
         ret_type: Type,

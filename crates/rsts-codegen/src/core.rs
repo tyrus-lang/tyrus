@@ -969,6 +969,7 @@ impl<'ctx> Codegen<'ctx> {
             match item {
                 Item::FnDecl {
                     name,
+                    is_async: _,
                     type_params,
                     params,
                     ret_type,
@@ -1311,6 +1312,7 @@ impl<'ctx> Codegen<'ctx> {
             Item::EnumDecl { .. } => Ok(()),
             Item::FnDecl {
                 name,
+                is_async: _,
                 type_params,
                 params,
                 ret_type,

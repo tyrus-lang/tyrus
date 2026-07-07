@@ -339,6 +339,7 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
         | Expr::PostfixDecr(inner)
         | Expr::Unwrap(inner)
         | Expr::Typeof(inner)
+        | Expr::Await(inner)
         | Expr::Spread(inner)
         | Expr::ConstAssert(inner) => collect_expr_names(inner, used),
         Expr::Ternary {
@@ -403,6 +404,7 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
             }
         }
         Expr::ArrowFn {
+            is_async: _,
             type_params,
             params,
             ret_type,

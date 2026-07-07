@@ -597,6 +597,7 @@ impl Renamer {
             }
             Item::FnDecl {
                 name,
+                is_async,
                 type_params,
                 mut params,
                 mut ret_type,
@@ -617,6 +618,7 @@ impl Renamer {
                 self.pop_scope();
                 Item::FnDecl {
                     name: renamed,
+                    is_async,
                     type_params,
                     params,
                     ret_type,
@@ -896,6 +898,9 @@ impl Renamer {
             Expr::In { key, object } => {
                 self.rename_expr(key);
                 self.rename_expr(object);
+            }
+            Expr::Await(inner) => {
+                self.rename_expr(inner);
             }
             Expr::StrLit(_)
             | Expr::RegexLit { .. }

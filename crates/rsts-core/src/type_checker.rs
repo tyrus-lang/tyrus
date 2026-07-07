@@ -548,6 +548,7 @@ impl TypeChecker {
             match item {
                 Item::FnDecl {
                     name,
+                    is_async: _,
                     type_params,
                     params,
                     ret_type,
@@ -1892,6 +1893,7 @@ impl TypeChecker {
             }
         }
         let ty = if let Expr::ArrowFn {
+            is_async: _,
             type_params,
             params,
             ret_type,
@@ -2691,6 +2693,7 @@ impl TypeChecker {
                 ValueType::Known(const_assertion_type(value))
             }
             Expr::Spread(inner) => self.check_expr(inner),
+            Expr::Await(inner) => self.check_expr(inner),
             Expr::In { key, object } => {
                 let key_ty = self.check_expr(key);
                 self.check_expr(object);
@@ -8164,6 +8167,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         | Expr::BitNot(inner)
         | Expr::Unwrap(inner)
         | Expr::Typeof(inner)
+        | Expr::Await(inner)
         | Expr::Spread(inner)
         | Expr::ConstAssert(inner)
         | Expr::PrefixIncr(inner)

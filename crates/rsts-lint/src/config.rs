@@ -247,6 +247,14 @@ pub static RULES: &[RuleMeta] = &[
         description: "Surfaces deferred `let x: T;` bindings that are used before assignment or never assigned (compiler diagnostics E0381/E0382).",
     },
     RuleMeta {
+        name: "no-unnecessary-await",
+        default: Severity::Warn,
+        category: Category::Style,
+        fixable: true,
+        implemented: true,
+        description: "Warns when `await` does not change the observable result and can be removed.",
+    },
+    RuleMeta {
         name: "no-unnecessary-allocation",
         default: Severity::Info,
         category: Category::Performance,

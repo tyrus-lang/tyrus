@@ -6,8 +6,8 @@ Este plano define a implementação incremental de `async`/`await` e `Promise<T>
 
 - [x] `async` já existe como token ativo no lexer.
 - [x] O parser já consome `async` antes de `function`, function expressions e arrow functions em alguns caminhos.
-- [ ] O AST ainda não preserva se uma função é `async`.
-- [ ] `await` ainda está reservado para uso futuro e não é expressão válida.
+- [x] O AST preserva se uma função é `async` em declarações, arrows e function expressions.
+- [x] `await` já é keyword ativa e expressão parseável.
 - [ ] `Promise<T>` ainda não existe como tipo semântico nativo.
 - [ ] O checker ainda não valida `async`, `await`, `Promise<T>` ou inferência de retorno assíncrono.
 - [ ] O codegen ainda não baixa funções assíncronas, suspensão, continuação, polling ou integração com runtime assíncrono.
@@ -20,14 +20,15 @@ Este plano define a implementação incremental de `async`/`await` e `Promise<T>
 - `await` só é válido dentro de funções `async`; usar `await` fora desse contexto deve gerar diagnóstico estável com range no token `await`.
 - Função marcada como `async` sempre retorna `Promise<T>` na superfície de tipos; `async (): T => value` deve ser rejeitado ou normalizado apenas depois de uma decisão explícita, evitando ambiguidade entre retorno síncrono e assíncrono.
 - `return value` dentro de `async function f(): Promise<T>` deve validar `value` contra `T`, não contra `Promise<T>`, espelhando TypeScript.
-- `return await expr` é permitido, mas deve ter lint futuro para casos redundantes quando não houver `try`/`catch` ou transformação necessária.
+- `return await expr` é permitido, mas deve gerar warning de lint quando for redundante fora de tratamento assíncrono de erro; o lint deve oferecer Quick Fix determinístico para remover `await`.
 - `Promise<void>` é o retorno oficial de funções assíncronas sem valor útil; controllers HTTP `async` que usam `reply` devem inferir ou aceitar `Promise<void>`.
 - `Promise<T>` é um tipo nativo da linguagem, não uma classe JavaScript e não depende de Node.js.
 - O runtime assíncrono deve ser nativo em Rust, com Tokio como detalhe interno quando aplicável; o usuário não configura Tokio diretamente no `rsts.json`.
 - O stdout continua reservado para saída normal do programa; erros de runtime assíncrono, panic, cancelamento ou falha de executor devem ir para stderr.
 - O borrow checker deve tratar valores capturados por tarefas assíncronas de forma explícita: nenhum borrow de stack pode sobreviver ao frame que o criou sem garantia formal.
 - O primeiro corte pode rejeitar capturas não suportadas e escapes complexos com diagnóstico claro, em vez de tentar implementar toda a semântica de suspensão de uma vez.
-- A implementação deve evitar prometer compatibilidade completa com JavaScript/TypeScript enquanto não houver microtask queue, thenables, `Promise.all`, `Promise.race`, cancelamento e interoperabilidade definidos.
+- A biblioteca pública de `Promise` deve preservar a sintaxe de TypeScript/JavaScript sempre que possível e implementar todos os métodos estáticos e de instância relevantes, incluindo `resolve`, `reject`, `all`, `allSettled`, `any`, `race`, `withResolvers` quando aplicável à especificação usada, `then`, `catch` e `finally`, com runtime nativo em Rust por baixo.
+- A implementação deve evitar prometer compatibilidade completa com JavaScript/TypeScript enquanto não houver microtask queue, thenables, cancelamento e interoperabilidade definidos.
 - APIs nativas futuras como SQLite, ORM, Redis, fetch e filesystem assíncrono devem consumir o mesmo contrato `Promise<T>`.
 
 ## Modelo semântico proposto
@@ -52,27 +53,28 @@ Este plano define a implementação incremental de `async`/`await` e `Promise<T>
 - `promise-unknown-type`: `Promise` usado com aridade inválida ou tipo desconhecido.
 - `async-borrow-across-await`: borrow ou referência local atravessa ponto de suspensão sem garantia de vida útil.
 - `async-unsupported-capture`: closure/função async captura valor que ainda não pode ser movido com segurança para o frame assíncrono.
+- `no-unnecessary-await`: lint warning para `return await expr` redundante, com Quick Fix para remover `await`.
 
 ## Fase 1 — AST e parser preservando `async`
 
-- [ ] Adicionar flag `is_async` ou equivalente em declarações de função, function expressions e arrow functions no AST.
+- [x] Adicionar flag `is_async` ou equivalente em declarações de função, function expressions e arrow functions no AST.
 - [ ] Preservar `async` em `export const f = async (...) => {}`.
-- [ ] Preservar `async` em `async function f(...) {}`.
-- [ ] Preservar `async` em `const f = async function (...) {}`.
+- [x] Preservar `async` em `async function f(...) {}`.
+- [x] Preservar `async` em `const f = async function (...) {}`.
 - [ ] Garantir que `async` não possa ser usado como identificador comum quando a gramática interpreta função assíncrona.
-- [ ] Atualizar formatter para imprimir `async` de forma estável.
-- [ ] Atualizar testes de parser e formatter.
-- [ ] Atualizar LSP/semantic tokens se `async` precisar de classificação específica além de keyword.
+- [x] Atualizar formatter para imprimir `async` de forma estável.
+- [x] Atualizar testes de parser e formatter.
+- [x] Atualizar LSP/semantic tokens se `async` precisar de classificação específica além de keyword.
 
 ## Fase 2 — Reservar e parsear `await`
 
-- [ ] Mover `await` de palavra reservada futura para token/keyword ativo.
-- [ ] Implementar `Expr::Await` ou estrutura equivalente no AST.
-- [ ] Definir precedência de `await` compatível com TypeScript.
-- [ ] Parsear `await call()`, `await value.method()`, `await (expr)` e `return await expr`.
+- [x] Mover `await` de palavra reservada futura para token/keyword ativo.
+- [x] Implementar `Expr::Await` ou estrutura equivalente no AST.
+- [x] Definir precedência de `await` compatível com TypeScript.
+- [x] Parsear `await call()`, `await value.method()`, `await (expr)` e `return await expr`.
 - [ ] Rejeitar `await` em posições inválidas com diagnóstico de parser preciso.
-- [ ] Atualizar formatter para `await`.
-- [ ] Atualizar testes de parser, formatter e ranges de diagnóstico.
+- [x] Atualizar formatter para `await`.
+- [ ] Atualizar testes de parser, formatter e ranges de diagnóstico. Item pendente porque parser e formatter já têm testes, mas ainda falta teste de range de diagnóstico específico para posições inválidas de `await`.
 
 ## Fase 3 — Tipo nativo `Promise<T>`
 
@@ -164,16 +166,19 @@ Este plano define a implementação incremental de `async`/`await` e `Promise<T>
 - [ ] Diagnósticos de `await` devem aparecer no editor com range preciso.
 - [ ] Quick Fix pode sugerir adicionar `async` quando `await` aparece dentro de função não-async, se a mudança for determinística e segura.
 - [ ] Quick Fix pode sugerir trocar retorno declarado `T` por `Promise<T>` em função `async`, se a assinatura for local e editável.
+- [x] Lint `no-unnecessary-await` deve avisar `return await expr` redundante e oferecer Quick Fix no CLI e LSP para remover `await`.
 
-## Fase 12 — Biblioteca Promise avançada
+## Fase 12 — Biblioteca Promise compatível com TypeScript/JavaScript
 
-- [ ] Avaliar `Promise.resolve`.
-- [ ] Avaliar `Promise.reject` depois de definir erro assíncrono.
-- [ ] Avaliar `Promise.all`.
-- [ ] Avaliar `Promise.race`.
-- [ ] Avaliar `Promise.allSettled`.
-- [ ] Avaliar `Promise.any`.
-- [ ] Avaliar métodos `then`, `catch` e `finally`.
+- [ ] Implementar `Promise.resolve`.
+- [ ] Implementar `Promise.reject` depois de definir erro assíncrono.
+- [ ] Implementar `Promise.all`.
+- [ ] Implementar `Promise.race`.
+- [ ] Implementar `Promise.allSettled`.
+- [ ] Implementar `Promise.any`.
+- [ ] Implementar `Promise.withResolvers` se a especificação ECMAScript usada pelo rsts incluir esse método no momento da implementação.
+- [ ] Implementar métodos `then`, `catch` e `finally`.
+- [ ] Definir suporte ou rejeição explícita de thenables externos.
 - [ ] Documentar diferenças intencionais para JavaScript/TypeScript quando houver.
 
 ## Fora de escopo neste primeiro ciclo

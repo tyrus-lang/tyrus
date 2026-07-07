@@ -415,6 +415,9 @@ impl BorrowChecker {
                 self.collect_reference_origins(key, origins);
                 self.collect_reference_origins(object, origins);
             }
+            Expr::Await(inner) => {
+                self.collect_reference_origins(inner, origins);
+            }
             Expr::If { .. } | Expr::ArrowFn { .. } => {}
             Expr::IntLit(_)
             | Expr::UIntLit(_)
@@ -1288,6 +1291,9 @@ impl BorrowChecker {
             Expr::ConstAssert(inner) => {
                 self.check_expr_read(inner);
             }
+            Expr::Await(inner) => {
+                self.check_expr_read(inner);
+            }
 
             Expr::In { key, object } => {
                 self.check_expr_read(key);
@@ -1442,6 +1448,7 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
             | Expr::Neg(v)
             | Expr::BitNot(v)
             | Expr::Typeof(v)
+            | Expr::Await(v)
             | Expr::Unwrap(v)
             | Expr::Spread(v) => expr_refs(v, names),
             Expr::TypeAssert { value, .. } | Expr::ConstAssert(value) => expr_refs(value, names),

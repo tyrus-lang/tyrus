@@ -460,6 +460,53 @@ fn parses_contextually_typed_arrow_functions() {
 }
 
 #[test]
+fn preserves_async_function_markers() {
+    let program = parse("async function load(): Promise<i32> { return 1; } const compute = async (): Promise<i32> => 2; const main = (): void => { const nested = async function (): Promise<i32> { return 3; }; };");
+    let Item::FnDecl {
+        is_async, ret_type, ..
+    } = &program.items[0]
+    else {
+        panic!("expected async function declaration");
+    };
+    assert!(*is_async);
+    assert_eq!(
+        ret_type,
+        &Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::I32],
+        }
+    );
+    let Item::FnDecl { is_async, .. } = &program.items[1] else {
+        panic!("expected async arrow declaration");
+    };
+    assert!(*is_async);
+    let Item::FnDecl { body, .. } = &program.items[2] else {
+        panic!("expected main function");
+    };
+    let Stmt::VarDecl {
+        value: Some(Expr::ArrowFn { is_async, .. }),
+        ..
+    } = &body[0]
+    else {
+        panic!("expected async function expression");
+    };
+    assert!(*is_async);
+}
+
+#[test]
+fn parses_await_expression() {
+    let program =
+        parse("async function load(value: Promise<i32>): Promise<i32> { return await value; }");
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    assert!(matches!(
+        &body[0],
+        Stmt::Return(Some(Expr::Await(inner))) if matches!(inner.as_ref(), Expr::Ident(name) if name == "value")
+    ));
+}
+
+#[test]
 fn parses_modulo_and_right_associative_exponentiation() {
     let program = parse("const value: i32 = 10 % 4 * 2 ** 3 ** 2;");
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[0] else {

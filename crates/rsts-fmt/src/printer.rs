@@ -241,6 +241,7 @@ impl Printer {
             }
             Item::FnDecl {
                 name,
+                is_async,
                 type_params,
                 params,
                 ret_type,
@@ -249,6 +250,9 @@ impl Printer {
                 self.push("const ");
                 self.push(name);
                 self.push(" = ");
+                if *is_async {
+                    self.push("async ");
+                }
                 self.print_type_params(type_params);
                 self.push("(");
                 self.print_params(params);
@@ -1221,6 +1225,10 @@ impl Printer {
                 self.push("typeof ");
                 self.print_expr(inner);
             }
+            Expr::Await(inner) => {
+                self.push("await ");
+                self.print_expr(inner);
+            }
             Expr::PrefixIncr(inner) => {
                 self.push("++");
                 self.print_expr(inner);
@@ -1317,11 +1325,15 @@ impl Printer {
                 self.print_args_or_list(args);
             }
             Expr::ArrowFn {
+                is_async,
                 type_params,
                 params,
                 ret_type,
                 body,
             } => {
+                if *is_async {
+                    self.push("async ");
+                }
                 self.print_type_params(type_params);
                 self.push("(");
                 self.print_params(params);
@@ -1751,6 +1763,7 @@ impl Printer {
                 | Expr::Not(..)
                 | Expr::Neg(..)
                 | Expr::Typeof(..)
+                | Expr::Await(..)
                 | Expr::Ternary { .. }
                 | Expr::Spread(..)
         )
@@ -1935,6 +1948,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         Expr::Neg(inner) => 1 + expr_inline_len(inner),
         Expr::BitNot(inner) => 1 + expr_inline_len(inner),
         Expr::Typeof(inner) => 7 + expr_inline_len(inner),
+        Expr::Await(inner) => 6 + expr_inline_len(inner),
         Expr::PrefixIncr(inner) => 2 + expr_inline_len(inner),
         Expr::PrefixDecr(inner) => 2 + expr_inline_len(inner),
         Expr::PostfixIncr(inner) => expr_inline_len(inner) + 2,
@@ -2125,6 +2139,25 @@ mod tests {
     fn formats_fn_decl() {
         let result = fmt("const main=():void=>{return 1;};");
         assert_eq!(result, "const main = (): void => {\n    return 1;\n};\n");
+    }
+
+    #[test]
+    fn formats_async_fn_decl() {
+        let result = fmt("const load=async():Promise<i32> =>{return 1;};");
+        assert_eq!(
+            result,
+            "const load = async (): Promise<i32> => {\n    return 1;\n};\n"
+        );
+    }
+
+    #[test]
+    fn formats_await_expression() {
+        let result =
+            fmt("const load=async(value:Promise<i32>):Promise<i32> =>{return await value;};");
+        assert_eq!(
+            result,
+            "const load = async (value: Promise<i32>): Promise<i32> => {\n    return await value;\n};\n"
+        );
     }
 
     #[test]

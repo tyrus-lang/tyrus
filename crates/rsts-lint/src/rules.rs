@@ -34,6 +34,7 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
         "no-duplicate-case" => no_duplicate_case(ctx),
         "prefer-nullish-coalescing" => prefer_nullish_coalescing(ctx),
         "no-unnecessary-allocation" => no_unnecessary_allocation(ctx),
+        "no-unnecessary-await" => no_unnecessary_await(ctx),
         "no-uninitialized-variable" => no_uninitialized_variable(ctx),
         "no-string-concat-in-loop" => no_string_concat_in_loop(ctx),
         "repository-no-http-error" => repository_no_http_error(ctx),
@@ -832,6 +833,35 @@ fn prefer_const(ctx: &LintContext) -> Vec<RuleDiagnostic> {
                 message: "replace `let` with `const`".to_string(),
                 range: let_range,
                 replacement: "const".to_string(),
+            }),
+        });
+    }
+    diagnostics
+}
+
+fn no_unnecessary_await(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let mut diagnostics = Vec::new();
+    for window in ctx.tokens.windows(3) {
+        let [return_token, await_token, next_token] = window else {
+            continue;
+        };
+        if !matches!(return_token.token, Token::Return)
+            || !matches!(await_token.token, Token::Await)
+        {
+            continue;
+        }
+        diagnostics.push(RuleDiagnostic {
+            range: await_token.range.clone(),
+            message: "`return await` is unnecessary outside async error handling".to_string(),
+            help: Some("remove `await` and return the promise directly".to_string()),
+            note: Some(
+                "keep `return await` inside `try`/`catch` when it is needed to observe rejection locally"
+                    .to_string(),
+            ),
+            fix: Some(LintFix {
+                message: "remove unnecessary `await`".to_string(),
+                range: await_token.range.start..next_token.range.start,
+                replacement: String::new(),
             }),
         });
     }

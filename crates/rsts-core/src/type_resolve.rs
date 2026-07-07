@@ -1006,6 +1006,7 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             }
         }
         Expr::ArrowFn {
+            is_async: _,
             type_params,
             params,
             ret_type,
@@ -1116,6 +1117,7 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
         | Expr::PostfixDecr(inner)
         | Expr::Unwrap(inner)
         | Expr::Typeof(inner)
+        | Expr::Await(inner)
         | Expr::Spread(inner)
         | Expr::ConstAssert(inner) => normalize_expr(inner, defs, diags),
         Expr::StrLit(_)

@@ -380,6 +380,7 @@ impl Analyzer {
             | Expr::BitNot(inner)
             | Expr::Unwrap(inner)
             | Expr::Typeof(inner)
+            | Expr::Await(inner)
             | Expr::Spread(inner)
             | Expr::ConstAssert(inner)
             | Expr::PrefixIncr(inner)

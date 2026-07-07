@@ -1015,6 +1015,7 @@ impl Parser {
         }
         // [async] function name<T>(params): RetType { body }
         if matches!(self.peek(), Some(Token::Async) | Some(Token::Function)) {
+            let is_async = matches!(self.peek(), Some(Token::Async));
             if matches!(self.peek(), Some(Token::Async)) {
                 self.advance(); // consume async
             }
@@ -1025,6 +1026,7 @@ impl Parser {
                 self.skip_semicolon();
                 return Ok(Item::FnDecl {
                     name,
+                    is_async,
                     type_params,
                     params,
                     ret_type,
@@ -1060,6 +1062,7 @@ impl Parser {
                 self.skip_semicolon();
                 return Ok(Item::FnDecl {
                     name,
+                    is_async: false,
                     type_params,
                     params,
                     ret_type,
@@ -1074,6 +1077,7 @@ impl Parser {
                 && matches!(self.peek2(), Some(Token::Async) | Some(Token::Function))
             {
                 self.advance(); // consume =
+                let is_async = matches!(self.peek(), Some(Token::Async));
                 if matches!(self.peek(), Some(Token::Async)) {
                     self.advance(); // consume async
                 }
@@ -1087,6 +1091,7 @@ impl Parser {
                     self.skip_semicolon();
                     return Ok(Item::FnDecl {
                         name,
+                        is_async,
                         type_params,
                         params,
                         ret_type,
@@ -1098,6 +1103,7 @@ impl Parser {
                 self.skip_semicolon();
                 return Ok(Item::FnDecl {
                     name,
+                    is_async,
                     type_params,
                     params,
                     ret_type,
@@ -1278,6 +1284,7 @@ impl Parser {
                         name,
                         ty: Type::Infer,
                         value: Some(Expr::ArrowFn {
+                            is_async: false,
                             type_params,
                             params,
                             ret_type,
@@ -1774,6 +1781,12 @@ impl Parser {
             return Ok(Expr::BitNot(Box::new(expr)));
         }
 
+        if matches!(self.peek(), Some(Token::Await)) {
+            self.advance();
+            let expr = self.parse_unary()?;
+            return Ok(Expr::Await(Box::new(expr)));
+        }
+
         if matches!(self.peek(), Some(Token::New)) {
             return self.parse_new_expression();
         }
@@ -2046,16 +2059,28 @@ impl Parser {
 
             // [async] function [name](params): RetType { body }  — function expression
             Some(Token::Function) | Some(Token::Async) => {
+                let is_async = matches!(self.peek(), Some(Token::Async));
                 if matches!(self.peek(), Some(Token::Async)) {
                     self.advance(); // consume async
                 }
-                self.expect(&Token::Function)?;
-                // consume optional function name
-                if matches!(self.peek(), Some(Token::Ident(_))) {
+                if matches!(self.peek(), Some(Token::Function)) {
                     self.advance();
+                    // consume optional function name
+                    if matches!(self.peek(), Some(Token::Ident(_))) {
+                        self.advance();
+                    }
+                    let (type_params, params, ret_type, body) = self.parse_fn_body_parts()?;
+                    return Ok(Expr::ArrowFn {
+                        is_async,
+                        type_params,
+                        params,
+                        ret_type,
+                        body,
+                    });
                 }
-                let (type_params, params, ret_type, body) = self.parse_fn_body_parts()?;
+                let (type_params, params, ret_type, body) = self.parse_arrow_fn_parts()?;
                 Ok(Expr::ArrowFn {
+                    is_async,
                     type_params,
                     params,
                     ret_type,
@@ -2144,6 +2169,7 @@ impl Parser {
                 let mark = self.mark();
                 if let Ok((type_params, params, ret_type, body)) = self.parse_arrow_fn_parts() {
                     return Ok(Expr::ArrowFn {
+                        is_async: false,
                         type_params,
                         params,
                         ret_type,
@@ -2179,6 +2205,7 @@ impl Parser {
                         vec![Stmt::Return(Some(self.parse_expr()?))]
                     };
                     return Ok(Expr::ArrowFn {
+                        is_async: false,
                         type_params: Vec::new(),
                         params: vec![Param {
                             decorators: Vec::new(),

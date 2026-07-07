@@ -30,6 +30,7 @@ pub enum ReservedKind {
 pub const ACTIVE_KEYWORDS: &[&str] = &[
     "as",
     "async",
+    "await",
     "boolean",
     "break",
     "case",
@@ -109,7 +110,6 @@ pub const RESERVED_FUTURE: &[&str] = &[
     "abstract",
     "and",
     "asserts",
-    "await",
     "class",
     "constructor",
     "debugger",
