@@ -1600,6 +1600,18 @@ fn push_checker_diagnostic(
         .split('`')
         .nth(1)
         .and_then(|name| {
+            if message.contains("crosses `await`") {
+                return symbols
+                    .iter()
+                    .find(|symbol| symbol.name == name)
+                    .map(|symbol| symbol.declaration.clone())
+                    .or_else(|| {
+                        references
+                            .iter()
+                            .find(|reference| reference.name == name)
+                            .map(|reference| reference.range.clone())
+                    });
+            }
             let reference = if message.contains("use of moved value") {
                 references
                     .iter()
@@ -1648,6 +1660,8 @@ fn checker_diagnostic_code(fallback: &str, message: &str) -> String {
         || message.contains("while it is mutably borrowed")
     {
         "E0502".to_string()
+    } else if message.contains("crosses `await`") {
+        "async-borrow-across-await".to_string()
     } else {
         fallback.to_string()
     }

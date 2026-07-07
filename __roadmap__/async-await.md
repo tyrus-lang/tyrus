@@ -10,6 +10,7 @@ Este plano define a implementação incremental de `async`/`await` e `Promise<T>
 - [x] `await` já é keyword ativa e expressão parseável.
 - [x] `Promise<T>` existe como tipo semântico nativo no checker/resolver.
 - [x] O checker valida `async`, `await`, `Promise<T>` e inferência inicial de retorno assíncrono.
+- [x] O borrow checker já trata `await` como ponto de suspensão e rejeita referências vivas atravessando esse ponto.
 - [ ] O codegen ainda não baixa funções assíncronas, suspensão, continuação, polling ou integração com runtime assíncrono.
 - [ ] O runtime ainda não expõe uma ABI canônica para futures/promises geradas pela linguagem.
 - [ ] O LSP ainda não fornece toda a DX específica para `Promise<T>`, `async` e `await`. Item pendente porque completion de `Promise` e Quick Fix de `no-unnecessary-await` existem, mas ainda faltam hover/signature/inlay específicos para funções async.
@@ -110,13 +111,13 @@ Este plano define a implementação incremental de `async`/`await` e `Promise<T>
 
 ## Fase 6 — Borrow checker e segurança de suspensão
 
-- [ ] Identificar pontos de suspensão (`await`) no corpo da função.
-- [ ] Rejeitar borrow de variável local que atravessa `await` quando o frame assíncrono não puder provar a vida útil.
-- [ ] Rejeitar captura de referência local em função async escapável.
-- [ ] Permitir valores `Copy` atravessando `await`.
-- [ ] Permitir owned values movidos para o frame assíncrono quando não usados depois de forma inválida.
-- [ ] Garantir diagnóstico `async-borrow-across-await` com range no borrow e related information no `await`.
-- [ ] Adicionar testes de borrow checker para casos aceitos e rejeitados.
+- [x] Identificar pontos de suspensão (`await`) no corpo da função.
+- [x] Rejeitar borrow de variável local que atravessa `await` quando o frame assíncrono não puder provar a vida útil.
+- [x] Rejeitar captura de referência local em função async escapável.
+- [x] Permitir valores `Copy` atravessando `await`.
+- [x] Permitir owned values movidos para o frame assíncrono quando não usados depois de forma inválida.
+- [ ] Garantir diagnóstico `async-borrow-across-await` com range no borrow e related information no `await`. Item pendente porque o código estável e o range primário no borrow já são publicados pela análise/LSP, mas ainda falta related information apontando para o `await`.
+- [x] Adicionar testes de borrow checker para casos aceitos e rejeitados.
 
 ## Fase 7 — Modelo runtime e ABI de Promise
 

@@ -202,6 +202,100 @@ fn releases_stored_borrows_after_branch_scope() {
 }
 
 #[test]
+fn rejects_stored_borrow_across_await() {
+    let errors = errors_for(
+        r#"
+            async function main(ready: Promise<void>): Promise<void> {
+                const name: string = "Ada";
+                const borrowed: &string = &name;
+                await ready;
+                console.log(borrowed);
+            }
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("borrow `borrowed` of `name` crosses `await`")),
+        "expected async borrow crossing error, got {errors:?}"
+    );
+}
+
+#[test]
+fn rejects_reference_parameter_across_await() {
+    let errors = errors_for(
+        r#"
+            async function main(name: &string, ready: Promise<void>): Promise<void> {
+                await ready;
+                console.log(name);
+            }
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("borrow `name` of `name` crosses `await`")),
+        "expected async reference parameter crossing error, got {errors:?}"
+    );
+}
+
+#[test]
+fn rejects_async_closure_capturing_reference_across_await() {
+    let errors = errors_for(
+        r#"
+            const main = (ready: Promise<void>): void => {
+                const name: string = "Ada";
+                const borrowed: &string = &name;
+                const run: () => Promise<void> = async (): Promise<void> => {
+                    await ready;
+                    console.log(borrowed);
+                };
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("borrow `borrowed` of `borrowed` crosses `await`")),
+        "expected async closure capture crossing error, got {errors:?}"
+    );
+}
+
+#[test]
+fn accepts_owned_and_copy_values_across_await() {
+    let errors = errors_for(
+        r#"
+            async function main(ready: Promise<void>): Promise<void> {
+                const name: string = "Ada";
+                const count: i32 = 1;
+                await ready;
+                console.log(name);
+                console.log(count);
+            }
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn accepts_borrow_that_ends_before_await() {
+    let errors = errors_for(
+        r#"
+            async function main(ready: Promise<void>): Promise<void> {
+                const name: string = "Ada";
+                if (true) {
+                    const borrowed: &string = &name;
+                    console.log(borrowed);
+                }
+                await ready;
+                console.log(name);
+            }
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
 fn rejects_use_after_conditional_move() {
     let errors = errors_for(
         r#"

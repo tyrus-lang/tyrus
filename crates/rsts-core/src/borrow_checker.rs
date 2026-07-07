@@ -54,6 +54,9 @@ pub struct BorrowChecker {
     errors: Vec<String>,
     warnings: Vec<String>,
     external_names: HashSet<String>,
+    /// Nesting of the current async function context. Nested non-async
+    /// functions reset this to zero while their body is checked.
+    async_depth: usize,
     /// True while checking the callback argument of a known-synchronous array method.
     /// Closures in this position borrow their captures by reference (stack env) rather
     /// than moving them, so non-Copy captures must not be invalidated in the outer scope.
@@ -73,6 +76,7 @@ impl BorrowChecker {
             errors: vec![],
             warnings: vec![],
             external_names: HashSet::new(),
+            async_depth: 0,
             in_non_escaping_callback: false,
         }
     }
@@ -485,6 +489,32 @@ impl BorrowChecker {
             || (origin.source_is_parameter && is_reference_type(&origin.source_ty))
     }
 
+    fn validate_no_borrow_across_await(&mut self) {
+        if self.async_depth == 0 {
+            return;
+        }
+        let mut crossing_borrows = Vec::new();
+        for scope in &self.scopes {
+            for (name, var) in scope {
+                if var.scope_level == 0 {
+                    continue;
+                }
+                if let Some(active) = &var.active_borrow {
+                    crossing_borrows.push((name.clone(), active.source.clone()));
+                } else if is_reference_type(&var.ty) {
+                    crossing_borrows.push((name.clone(), name.clone()));
+                }
+            }
+        }
+        crossing_borrows.sort();
+        crossing_borrows.dedup();
+        for (borrow, source) in crossing_borrows {
+            self.error(format!(
+                "error: borrow `{borrow}` of `{source}` crosses `await`"
+            ));
+        }
+    }
+
     // ── Public API ────────────────────────────────────────────────────────────
 
     pub fn check_program(&mut self, program: &Program) -> Vec<String> {
@@ -536,11 +566,14 @@ impl BorrowChecker {
             Item::EnumDecl { .. } => {}
             Item::FnDecl {
                 name: _,
+                is_async,
                 params,
                 ret_type: _,
                 body,
                 ..
             } => {
+                let previous_async_depth = self.async_depth;
+                self.async_depth = if *is_async { 1 } else { 0 };
                 self.push_scope();
                 for p in params {
                     match &p.pattern {
@@ -578,6 +611,7 @@ impl BorrowChecker {
                     self.check_stmt(stmt);
                 }
                 self.pop_scope();
+                self.async_depth = previous_async_depth;
             }
             Item::Stmt(stmt) => self.check_stmt(stmt),
         }
@@ -1194,11 +1228,18 @@ impl BorrowChecker {
                 self.refresh_persistent_borrows();
             }
 
-            Expr::ArrowFn { params, body, .. } => {
+            Expr::ArrowFn {
+                is_async,
+                params,
+                body,
+                ..
+            } => {
                 // Determine escape status from the flag set by the call site.
                 // Reset immediately so that nested closures default to escaping.
                 let is_escaping = !self.in_non_escaping_callback;
                 self.in_non_escaping_callback = false;
+                let previous_async_depth = self.async_depth;
+                self.async_depth = if *is_async { 1 } else { 0 };
 
                 // Collect captures that resolve to variables in the outer scope.
                 let capture_names = closure_capture_names(params, body);
@@ -1272,6 +1313,7 @@ impl BorrowChecker {
                     self.check_stmt(stmt);
                 }
                 self.pop_scope();
+                self.async_depth = previous_async_depth;
 
                 // After the body is checked, invalidate non-Copy captures in the outer
                 // scope — they were moved into the closure's heap-allocated environment.
@@ -1293,6 +1335,7 @@ impl BorrowChecker {
             }
             Expr::Await(inner) => {
                 self.check_expr_read(inner);
+                self.validate_no_borrow_across_await();
             }
 
             Expr::In { key, object } => {

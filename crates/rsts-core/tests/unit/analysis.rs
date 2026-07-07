@@ -604,6 +604,28 @@ fn positions_moved_value_errors_at_the_invalid_use() {
 }
 
 #[test]
+fn async_borrow_across_await_diagnostic_uses_borrow_binding_range() {
+    let source = r#"
+        async function main(ready: Promise<void>): Promise<void> {
+            const name: string = "Ada";
+            const borrowed: &string = &name;
+            await ready;
+            console.log(borrowed);
+        }
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-borrow-across-await")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let declaration = source.find("borrowed").unwrap();
+    assert_eq!(&source[diagnostic.range.clone()], "borrowed");
+    assert_eq!(diagnostic.range.start, declaration);
+    assert!(diagnostic.message.contains("crosses `await`"));
+}
+
+#[test]
 fn positions_unreachable_match_arm_warnings_at_the_pattern() {
     let source = r#"
         type Status = "ready" | "failed";
