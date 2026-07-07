@@ -681,6 +681,7 @@ pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
         ("unknown", "top type"),
         ("never", "bottom type"),
         ("Array", "generic array type"),
+        ("Promise", "native async result type"),
         ("HttpRouter", "native HTTP router type"),
         ("CorsOptions", "native CORS options type"),
     ]

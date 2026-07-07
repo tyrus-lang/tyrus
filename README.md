@@ -2251,6 +2251,18 @@ Generics use native monomorphization. The compiler infers or validates each conc
 
 Generic function values and trait-style bounds remain pending. Contextual callback inference and generic collection methods are supported by native arrays. The remaining gaps prevent the current subset from being described as full TypeScript generic compatibility.
 
+### Async and Promise
+
+rsts recognizes TypeScript-style `async` functions, `await` expressions, and the native `Promise<T>` type in the parser, formatter, type checker, linter, and LSP. An `async` function must declare or infer a `Promise<T>` return type, `return value` inside that function is checked against the payload `T`, and `await expr` is only valid inside an async function when `expr` has type `Promise<T>`.
+
+```typescript
+async function load(value: Promise<i32>): Promise<i32> {
+    return await value;
+}
+```
+
+`return await expr` is allowed, but `rsts lint` reports `no-unnecessary-await` when it can be removed safely and offers a Quick Fix in the LSP. Native async runtime lowering, Promise construction APIs, executor integration, and Promise methods such as `Promise.all`, `Promise.race`, `then`, `catch`, and `finally` are still pending; code that reaches codegen with `await` is rejected until the runtime ABI is implemented.
+
 ### Modules
 
 Local modules use named imports and declaration exports. Relative imports may include the `.rsts` extension or omit it:

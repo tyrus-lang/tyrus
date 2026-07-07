@@ -224,6 +224,23 @@ impl GenericDefs {
                 });
                 return Type::Unknown;
             }
+            "Promise" if args.len() == 1 => {
+                return Type::Apply {
+                    name: name.to_string(),
+                    args,
+                }
+            }
+            "Promise" => {
+                diags.push(ResolveDiag {
+                    code: "promise-unknown-type",
+                    message: format!(
+                        "type `Promise` expects 1 type argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    subject: Some(name.to_string()),
+                });
+                return Type::Unknown;
+            }
             // Runtime collections written with generic syntax.
             "Set" if args.len() == 1 => {
                 return Type::Set(Box::new(args.into_iter().next().unwrap()))

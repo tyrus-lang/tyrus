@@ -1190,6 +1190,7 @@ fn completes_keywords_literals_and_types() {
         "unknown",
         "never",
         "Array",
+        "Promise",
         "HttpRouter",
         "User",
         "Result",

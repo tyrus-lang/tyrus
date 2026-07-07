@@ -208,6 +208,9 @@ pub struct TypeChecker {
     env_fields: Option<Vec<Field>>,
     /// Pipeline topic bindings. The innermost value is used by `%`.
     topic_stack: Vec<ValueType>,
+    /// Nesting of async function bodies. `await` is only legal while this is
+    /// non-zero.
+    async_depth: usize,
 }
 
 impl Default for TypeChecker {
@@ -238,6 +241,7 @@ impl TypeChecker {
             fn_depth: 0,
             env_fields: None,
             topic_stack: Vec::new(),
+            async_depth: 0,
         }
     }
 
@@ -548,7 +552,7 @@ impl TypeChecker {
             match item {
                 Item::FnDecl {
                     name,
-                    is_async: _,
+                    is_async,
                     type_params,
                     params,
                     ret_type,
@@ -564,16 +568,21 @@ impl TypeChecker {
                         },
                     );
                     let parameter_types = params.iter().map(|param| param.ty.clone()).collect();
+                    let symbol_return = if *is_async && matches!(ret_type, Type::Infer) {
+                        promise_of(Type::Infer)
+                    } else {
+                        ret_type.clone()
+                    };
                     let ty = if type_params.is_empty() {
                         Type::Function {
                             params: parameter_types,
-                            ret: Box::new(ret_type.clone()),
+                            ret: Box::new(symbol_return),
                         }
                     } else {
                         Type::GenericFunction {
                             type_params: type_params.clone(),
                             params: parameter_types,
-                            ret: Box::new(ret_type.clone()),
+                            ret: Box::new(symbol_return),
                         }
                     };
                     self.declare(
@@ -674,6 +683,7 @@ impl TypeChecker {
             }
             Item::FnDecl {
                 name,
+                is_async,
                 params,
                 ret_type,
                 body,
@@ -681,9 +691,14 @@ impl TypeChecker {
             } => {
                 if matches!(ret_type, Type::Infer) {
                     self.inferred_returns.push(Vec::new());
-                    self.check_function(params, ret_type, body);
+                    self.check_function(params, ret_type, body, *is_async);
                     let inferred = self.inferred_returns.pop().unwrap_or_default();
                     let inferred_ret = infer_callback_return(&inferred).unwrap_or(Type::Void);
+                    let inferred_ret = if *is_async {
+                        promise_of(inferred_ret)
+                    } else {
+                        inferred_ret
+                    };
                     // Update the hoisted symbol with the inferred return type.
                     let fn_type = Type::Function {
                         params: params.iter().map(|p| p.ty.clone()).collect(),
@@ -695,19 +710,22 @@ impl TypeChecker {
                         }
                     }
                 } else {
-                    self.check_function(params, ret_type, body);
+                    self.check_function(params, ret_type, body, *is_async);
                 }
             }
             Item::Stmt(Stmt::VarDecl {
                 name, ty, value, ..
             }) => {
                 if let Some(value) = value {
+                    let expected_ty =
+                        (!matches!(ty, Type::Infer)).then(|| self.resolve_type_annotation(ty));
                     let actual = if matches!(ty, Type::Infer) {
                         self.check_expr(value)
                     } else {
-                        self.check_expr_as(value, ty)
+                        self.check_expr_as(value, expected_ty.as_ref().unwrap())
                     };
-                    let resolved_ty = self.resolve_declared_type(name, ty, value, &actual);
+                    let resolved_ty = expected_ty
+                        .unwrap_or_else(|| self.resolve_declared_type(name, ty, value, &actual));
                     self.require_assignable_on_declaration(&resolved_ty, &actual, name, "E0308");
                     if matches!(ty, Type::Infer) {
                         if let Expr::ObjectLit(fields) = value {
@@ -757,19 +775,47 @@ impl TypeChecker {
                 params: params.iter().map(|p| self.resolve_type_query(p)).collect(),
                 ret: Box::new(self.resolve_type_query(ret)),
             },
+            Type::Apply { name, args } => Type::Apply {
+                name: name.clone(),
+                args: args
+                    .iter()
+                    .map(|arg| self.resolve_type_query(arg))
+                    .collect(),
+            },
             _ => ty.clone(),
         }
     }
 
-    fn check_function(&mut self, params: &[Param], ret_type: &Type, body: &[Stmt]) {
-        let previous_return = self.expected_return.replace(ret_type.clone());
+    fn check_function(&mut self, params: &[Param], ret_type: &Type, body: &[Stmt], is_async: bool) {
+        let ret_type = self.resolve_type_annotation(ret_type);
+        let expected_return = if is_async {
+            if matches!(&ret_type, Type::Infer) {
+                Type::Infer
+            } else if let Some(payload) = promise_payload(&ret_type) {
+                payload.clone()
+            } else {
+                self.error(
+                    "async-missing-promise-return",
+                    format!("async function must return `Promise<T>`, found `{ret_type}`"),
+                    None,
+                );
+                ret_type.clone()
+            }
+        } else {
+            ret_type.clone()
+        };
+        let previous_return = self.expected_return.replace(expected_return.clone());
         self.push_scope();
         self.fn_depth += 1;
+        if is_async {
+            self.async_depth += 1;
+        }
         for param in params {
+            let annotation_type = self.resolve_type_annotation(&param.ty);
             let param_type = if param.optional && param.default_value.is_none() && !param.rest {
-                Type::Optional(Box::new(param.ty.clone()))
+                Type::Optional(Box::new(annotation_type.clone()))
             } else {
-                param.ty.clone()
+                annotation_type.clone()
             };
             match &param.pattern {
                 ParamPattern::Name(name) => {
@@ -788,8 +834,8 @@ impl TypeChecker {
                     self.declare_validator_facts(name, facts);
                     // Type-check default value if present
                     if let Some(default) = &param.default_value {
-                        let actual = self.check_expr_as(default, &param.ty);
-                        self.require_assignable(&param.ty, &actual, name, "E0308");
+                        let actual = self.check_expr_as(default, &annotation_type);
+                        self.require_assignable(&annotation_type, &actual, name, "E0308");
                     }
                 }
                 ParamPattern::Array(names) => {
@@ -867,12 +913,15 @@ impl TypeChecker {
         for statement in body {
             self.check_stmt(statement);
         }
-        if !matches!(ret_type, Type::Void | Type::Infer) && !block_always_returns(body) {
+        if !matches!(expected_return, Type::Void | Type::Infer) && !block_always_returns(body) {
             self.error(
                 "E0310",
                 format!("function with return type `{ret_type}` does not return on every path"),
                 None,
             );
+        }
+        if is_async {
+            self.async_depth -= 1;
         }
         self.fn_depth -= 1;
         self.pop_scope();
@@ -912,12 +961,15 @@ impl TypeChecker {
                 // Without an annotation, check the initializer with no expected
                 // type so literals keep their natural type (a string/boolean
                 // literal would otherwise coerce to the `Infer` placeholder).
+                let expected_ty =
+                    (!matches!(ty, Type::Infer)).then(|| self.resolve_type_annotation(ty));
                 let actual = if matches!(ty, Type::Infer) {
                     self.check_expr(value)
                 } else {
-                    self.check_expr_as(value, ty)
+                    self.check_expr_as(value, expected_ty.as_ref().unwrap())
                 };
-                let resolved_ty = self.resolve_declared_type(name, ty, value, &actual);
+                let resolved_ty = expected_ty
+                    .unwrap_or_else(|| self.resolve_declared_type(name, ty, value, &actual));
                 self.require_assignable_on_declaration(&resolved_ty, &actual, name, "E0308");
                 if matches!(ty, Type::Infer) {
                     if let Expr::ObjectLit(fields) = value {
@@ -1713,6 +1765,23 @@ impl TypeChecker {
         }
     }
 
+    fn resolve_type_annotation(&mut self, ty: &Type) -> Type {
+        if matches!(ty, Type::Infer) {
+            return Type::Infer;
+        }
+        let ty = self.resolve_type_query(ty);
+        let mut resolve_diags = Vec::new();
+        let resolved = self.generic_defs.resolve(&ty, &mut resolve_diags);
+        for diagnostic in resolve_diags {
+            self.error(
+                diagnostic.code,
+                diagnostic.message,
+                diagnostic.subject.as_deref(),
+            );
+        }
+        self.resolve_type_query(&resolved)
+    }
+
     /// Resolve the concrete type of a variable binding, inferring it from the
     /// initializer when the annotation was omitted (`Type::Infer`) and resolving
     /// named aliases otherwise. Emits E0310 when an omitted annotation cannot be
@@ -1786,9 +1855,14 @@ impl TypeChecker {
                 }
             }
         } else {
-            match ty {
-                Type::Named(alias) => self.type_aliases.get(alias).cloned().unwrap_or(ty.clone()),
-                _ => ty.clone(),
+            let resolved = self.resolve_type_annotation(ty);
+            match &resolved {
+                Type::Named(alias) => self
+                    .type_aliases
+                    .get(alias)
+                    .cloned()
+                    .unwrap_or_else(|| resolved.clone()),
+                _ => resolved,
             }
         }
     }
@@ -1893,14 +1967,14 @@ impl TypeChecker {
             }
         }
         let ty = if let Expr::ArrowFn {
-            is_async: _,
+            is_async,
             type_params,
             params,
             ret_type,
             body,
         } = expr
         {
-            self.check_arrow(type_params, params, ret_type, body, expected)
+            self.check_arrow(type_params, params, ret_type, body, expected, *is_async)
         } else {
             self.check_expr_inner(expr)
         };
@@ -1922,6 +1996,7 @@ impl TypeChecker {
         declared_return: &Type,
         body: &[Stmt],
         expected: Option<&Type>,
+        is_async: bool,
     ) -> ValueType {
         let expected_function = match expected {
             Some(Type::Function { params, ret }) => Some((params.as_slice(), ret.as_ref())),
@@ -1981,11 +2056,20 @@ impl TypeChecker {
 
         self.inferred_returns.push(Vec::new());
         let outer_topics = std::mem::take(&mut self.topic_stack);
-        self.check_function(&resolved_params, &return_type, body);
+        self.check_function(&resolved_params, &return_type, body, is_async);
         self.topic_stack = outer_topics;
         let inferred = self.inferred_returns.pop().unwrap_or_default();
         let return_type = if matches!(return_type, Type::Infer) {
             infer_callback_return(&inferred).unwrap_or(Type::Void)
+        } else {
+            return_type
+        };
+        let return_type = if is_async {
+            if promise_payload(&return_type).is_some() {
+                return_type
+            } else {
+                promise_of(return_type)
+            }
         } else {
             return_type
         };
@@ -2693,7 +2777,39 @@ impl TypeChecker {
                 ValueType::Known(const_assertion_type(value))
             }
             Expr::Spread(inner) => self.check_expr(inner),
-            Expr::Await(inner) => self.check_expr(inner),
+            Expr::Await(inner) => {
+                if self.async_depth == 0 {
+                    self.error(
+                        "async-await-outside-async",
+                        "`await` can only be used inside an async function".to_string(),
+                        Some("await"),
+                    );
+                }
+                let actual = self.check_expr(inner);
+                match actual {
+                    ValueType::Known(ty) => match promise_payload(&ty) {
+                        Some(payload) => ValueType::Known(payload.clone()),
+                        None => {
+                            self.error(
+                                "async-await-non-promise",
+                                format!("`await` expects `Promise<T>`, found `{ty}`"),
+                                expression_subject(inner),
+                            );
+                            ValueType::Error
+                        }
+                    },
+                    ValueType::Error => ValueType::Error,
+                    ValueType::Unknown => ValueType::Unknown,
+                    other => {
+                        self.error(
+                            "async-await-non-promise",
+                            format!("`await` expects `Promise<T>`, found `{}`", other.display()),
+                            expression_subject(inner),
+                        );
+                        ValueType::Error
+                    }
+                }
+            }
             Expr::In { key, object } => {
                 let key_ty = self.check_expr(key);
                 self.check_expr(object);
@@ -4881,6 +4997,20 @@ impl TypeChecker {
                 _ => is_assignable(expected, actual),
             };
         }
+        if let Some(expected_payload) = promise_payload(expected) {
+            return match actual {
+                ValueType::Error | ValueType::Unknown => true,
+                ValueType::Known(actual_ty) => {
+                    promise_payload(actual_ty).is_some_and(|actual_payload| {
+                        self.is_assignable(
+                            expected_payload,
+                            &ValueType::Known(actual_payload.clone()),
+                        )
+                    })
+                }
+                _ => false,
+            };
+        }
         is_assignable(expected, actual)
     }
 
@@ -6496,6 +6626,20 @@ fn transparent_type(ty: &Type) -> &Type {
     }
 }
 
+fn promise_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "Promise" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn promise_of(payload: Type) -> Type {
+    Type::Apply {
+        name: "Promise".to_string(),
+        args: vec![payload],
+    }
+}
+
 fn readonly_array_element(ty: &Type) -> Option<(&Box<Type>, bool)> {
     match ty {
         Type::Array(element) => Some((element, false)),
@@ -7185,6 +7329,17 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                             args: actual_args,
                         } if actual_name == "HttpReply" && actual_args.len() == 1 => {
                             http_reply_payload_assignable(&args[0], &actual_args[0])
+                        }
+                        _ => false,
+                    };
+                }
+                Type::Apply { name, args } if name == "Promise" && args.len() == 1 => {
+                    return match actual {
+                        Type::Apply {
+                            name: actual_name,
+                            args: actual_args,
+                        } if actual_name == "Promise" && actual_args.len() == 1 => {
+                            is_assignable(&args[0], &ValueType::Known(actual_args[0].clone()))
                         }
                         _ => false,
                     };

@@ -828,6 +828,55 @@ fn rejects_missing_return_path() {
 }
 
 #[test]
+fn accepts_async_function_returning_promise_payload() {
+    let source = r#"
+        async function load(): Promise<i32> {
+            return 42;
+        }
+
+        const useLoad = async (value: Promise<i32>): Promise<i32> => {
+            return await value;
+        };
+
+        const inferred = async () => 42;
+        const inferredVoid = async (): Promise<void> => {};
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_promise_with_wrong_arity() {
+    assert_error(
+        "const value: Promise<i32, string> = 1;",
+        "promise-unknown-type",
+    );
+}
+
+#[test]
+fn rejects_async_function_without_promise_return() {
+    assert_error(
+        "async function load(): i32 { return 42; }",
+        "async-missing-promise-return",
+    );
+}
+
+#[test]
+fn rejects_await_outside_async_function() {
+    assert_error(
+        "const load = (value: Promise<i32>): i32 => await value;",
+        "async-await-outside-async",
+    );
+}
+
+#[test]
+fn rejects_await_on_non_promise_value() {
+    assert_error(
+        "async function load(value: i32): Promise<i32> { return await value; }",
+        "async-await-non-promise",
+    );
+}
+
+#[test]
 fn rejects_undeclared_identifier() {
     assert_error("missing();", "E0425");
 }

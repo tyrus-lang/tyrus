@@ -8,11 +8,11 @@ Este plano define a implementação incremental de `async`/`await` e `Promise<T>
 - [x] O parser já consome `async` antes de `function`, function expressions e arrow functions em alguns caminhos.
 - [x] O AST preserva se uma função é `async` em declarações, arrows e function expressions.
 - [x] `await` já é keyword ativa e expressão parseável.
-- [ ] `Promise<T>` ainda não existe como tipo semântico nativo.
-- [ ] O checker ainda não valida `async`, `await`, `Promise<T>` ou inferência de retorno assíncrono.
+- [x] `Promise<T>` existe como tipo semântico nativo no checker/resolver.
+- [x] O checker valida `async`, `await`, `Promise<T>` e inferência inicial de retorno assíncrono.
 - [ ] O codegen ainda não baixa funções assíncronas, suspensão, continuação, polling ou integração com runtime assíncrono.
 - [ ] O runtime ainda não expõe uma ABI canônica para futures/promises geradas pela linguagem.
-- [ ] O LSP ainda não fornece hover/completion/diagnósticos específicos para `Promise<T>`, `async` e `await`.
+- [ ] O LSP ainda não fornece toda a DX específica para `Promise<T>`, `async` e `await`. Item pendente porque completion de `Promise` e Quick Fix de `no-unnecessary-await` existem, mas ainda faltam hover/signature/inlay específicos para funções async.
 
 ## Decisões de arquitetura
 
@@ -58,7 +58,7 @@ Este plano define a implementação incremental de `async`/`await` e `Promise<T>
 ## Fase 1 — AST e parser preservando `async`
 
 - [x] Adicionar flag `is_async` ou equivalente em declarações de função, function expressions e arrow functions no AST.
-- [ ] Preservar `async` em `export const f = async (...) => {}`.
+- [x] Preservar `async` em `export const f = async (...) => {}`.
 - [x] Preservar `async` em `async function f(...) {}`.
 - [x] Preservar `async` em `const f = async function (...) {}`.
 - [ ] Garantir que `async` não possa ser usado como identificador comum quando a gramática interpreta função assíncrona.
@@ -78,35 +78,35 @@ Este plano define a implementação incremental de `async`/`await` e `Promise<T>
 
 ## Fase 3 — Tipo nativo `Promise<T>`
 
-- [ ] Adicionar `Promise<T>` como tipo nativo reconhecido pelo type resolver.
-- [ ] Validar aridade exatamente 1 para `Promise<T>`.
-- [ ] Garantir hover e completion para `Promise`.
-- [ ] Garantir que `Promise` importado ou declarado pelo usuário não conflite silenciosamente com o tipo nativo.
-- [ ] Definir renderização de tipo para `Promise<T>` em diagnósticos, hover e inlay hints.
-- [ ] Adicionar testes de sucesso e falha para `Promise<T>`.
+- [x] Adicionar `Promise<T>` como tipo nativo reconhecido pelo type resolver.
+- [x] Validar aridade exatamente 1 para `Promise<T>`.
+- [ ] Garantir hover e completion para `Promise`. Item pendente porque completion já sugere `Promise`, mas ainda falta validar hover específico quando o símbolo não vem de declaração do usuário.
+- [ ] Garantir que `Promise` importado ou declarado pelo usuário não conflite silenciosamente com o tipo nativo. Item pendente porque `Promise<T>` já é nativo, mas ainda falta diagnóstico dedicado para shadowing/import conflitante.
+- [x] Definir renderização de tipo para `Promise<T>` em diagnósticos, hover e inlay hints.
+- [x] Adicionar testes de sucesso e falha para `Promise<T>`.
 
 ## Fase 4 — Type checker de funções `async`
 
-- [ ] Validar que função `async` declara ou infere retorno `Promise<T>`.
-- [ ] Inferir `Promise<T>` a partir de `return value` quando o retorno foi omitido.
-- [ ] Inferir `Promise<void>` para função `async` sem retorno de valor.
-- [ ] Checar `return value` contra o payload `T` de `Promise<T>`.
-- [ ] Checar `return;` apenas para `Promise<void>`.
-- [ ] Checar queda pelo fim da função para `Promise<void>` e rejeitar para `Promise<T>` não-void.
+- [x] Validar que função `async` declara ou infere retorno `Promise<T>`.
+- [x] Inferir `Promise<T>` a partir de `return value` quando o retorno foi omitido.
+- [x] Inferir `Promise<void>` para função `async` sem retorno de valor.
+- [x] Checar `return value` contra o payload `T` de `Promise<T>`.
+- [x] Checar `return;` apenas para `Promise<void>`.
+- [x] Checar queda pelo fim da função para `Promise<void>` e rejeitar para `Promise<T>` não-void.
 - [ ] Rejeitar função não-async que retorna `Promise<T>` apenas quando o valor retornado não for realmente uma promessa.
-- [ ] Adicionar diagnósticos com range no `async`, no tipo declarado ou no `return` ofensor conforme a causa real.
-- [ ] Adicionar testes semânticos de sucesso e falha.
+- [ ] Adicionar diagnósticos com range no `async`, no tipo declarado ou no `return` ofensor conforme a causa real. Item pendente porque os códigos semânticos já existem, mas ainda falta teste LSP dedicado de range primário/related/help para cada caso.
+- [x] Adicionar testes semânticos de sucesso e falha.
 
 ## Fase 5 — Type checker de `await`
 
-- [ ] Validar que `await` só aparece dentro de função `async`.
-- [ ] Validar que a expressão aguardada tem tipo `Promise<T>`.
-- [ ] Fazer `await Promise<T>` produzir `T`.
+- [x] Validar que `await` só aparece dentro de função `async`.
+- [x] Validar que a expressão aguardada tem tipo `Promise<T>`.
+- [x] Fazer `await Promise<T>` produzir `T`.
 - [ ] Propagar narrowing após `const value = await promise`.
-- [ ] Validar `await` em `if`, `return`, inicializadores e argumentos de chamada.
-- [ ] Rejeitar `await` em contexto global neste corte.
-- [ ] Adicionar diagnósticos com range no `await` e related information na expressão aguardada quando útil.
-- [ ] Adicionar testes semânticos e de análise/LSP.
+- [x] Validar `await` em `if`, `return`, inicializadores e argumentos de chamada.
+- [x] Rejeitar `await` em contexto global neste corte.
+- [ ] Adicionar diagnósticos com range no `await` e related information na expressão aguardada quando útil. Item pendente porque os erros semânticos existem, mas ainda falta cobrir range/related information no LSP.
+- [ ] Adicionar testes semânticos e de análise/LSP. Item pendente porque testes semânticos foram adicionados, mas ainda faltam testes de análise/LSP para os diagnósticos novos.
 
 ## Fase 6 — Borrow checker e segurança de suspensão
 
@@ -160,7 +160,7 @@ Este plano define a implementação incremental de `async`/`await` e `Promise<T>
 ## Fase 11 — LSP e DX
 
 - [ ] Hover de função async deve mostrar retorno `Promise<T>`.
-- [ ] Completion deve sugerir `Promise` e preservar snippets de função async.
+- [ ] Completion deve sugerir `Promise` e preservar snippets de função async. Item pendente porque `Promise` já é sugerido, mas snippets dedicados de função async ainda não foram adicionados.
 - [ ] Signature help deve mostrar payload correto quando uma função retorna `Promise<T>`.
 - [ ] Inlay hints devem renderizar `Promise<T>` para retornos inferidos.
 - [ ] Diagnósticos de `await` devem aparecer no editor com range preciso.
