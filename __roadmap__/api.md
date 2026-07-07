@@ -1891,3 +1891,66 @@ Este checklist deve guiar a implementação incremental da arquitetura API, evit
 - [ ] A fase passa em `cargo fmt --all -- --check`.
 - [ ] A fase passa em `cargo test --workspace`.
 - [ ] A fase passa em `cargo check --workspace --all-targets`.
+
+---
+
+## Estado atual e pendências de implementação (HTTP)
+
+Complemento com o que já existe e o que falta na superfície HTTP, consolidando as decisões de design tomadas. O detalhamento em fases do `preHandler`/`config` vive em `__roadmap__/http-prehandler-config.md`; aqui fica o panorama.
+
+### Já implementado
+
+- Validator Decoration `@statusCode` (range HTTP 100–599) para campos numéricos de status.
+- `config` tipado por rota (contrato + diagnósticos): `config.bodyLimit` (string `bytesize`, ex.: `"5mb"`/`"512kib"`/`"off"`; MB=SI/MiB=IEC) já é **efetivo em runtime** por rota (excesso → `413`, default 2 MB); `config.rateLimit` (`max` inteiro + `timeWindow` string) é **validado mas ainda não efetivo**.
+- Formato das strings validado em tempo de compilação: `bodyLimit` (via `bytesize`) e `timeWindow` (parser de duração hand-roll: `"10s"`/`"1m"`/`"500ms"`/`"10 seconds"`), com diagnósticos `http-config-invalid-body-limit` e `http-config-invalid-time-window`.
+- Runtime do `preHandler` (executor da cadeia + FFI): `HttpPreHandler = fn(*const HttpRequest, *mut HttpResponse) -> i32` (`1` aborta/`0` passa); `invoke` roda a cadeia antes do handler e o primeiro que aborta short-circuita via `finalize_response` (escritor único). Testado.
+
+### `preHandler` — falta o checker (4b) e o codegen do wrapper (4c)
+
+Design final fechado (modelo de retorno, sem `null`):
+
+- Assinatura: `preHandler: [(request: HttpRequest, reply) => HttpResponse | true]`.
+- `return true` → passou pelo preHandler (segue pro router). `return reply.status(X).send(Y)` (um `HttpResponse`) → aborta com a resposta do dev. `return false` (ou qualquer coisa fora de `HttpResponse | true`) → erro nos três lugares (terminal, compilador, editor).
+- `return` é **obrigatório** por construção: o tipo `HttpResponse | true` exige valor em todo caminho (`E0310`/`E0069`), então `reply.send()` sem `return` não compila. É o comportamento desejado (diferente do controller, onde `return` é opcional).
+- Quem envia é sempre o **runtime** (escritor único); o preHandler não envia na hora, só retorna o valor pro router.
+- Falta: (4b) aceitar/validar o slot `preHandler` como array de `(HttpRequest, reply) => HttpResponse | true` (1º corte: referência de função nomeada; arrows inline e closures de fábrica como `verifyRoles([Roles.ADMIN])` vêm depois); (4c) gerar por preHandler um wrapper que discrimina a união do retorno (`HttpResponse` → escreve no slot + `1`; `true` → `0`) e montar o array global.
+
+### Adaptação do `reply` no `preHandler`
+
+- No **controller** o `reply.status(X).send(Y)` **envia** (efeito colateral) e a expressão `.send()` é `void`; o `return` é opcional. Fica **como está** (sem refatoração).
+- No **preHandler** o `.send()` precisa **devolver um `HttpResponse`** para o `return reply...send()` entregar ao router. É a única adaptação da cadeia existente (`setCookie`/`clearCookie`/`status`/`send`); o resto reusa o que já existe.
+
+### Headers de resposta — NÃO implementado
+
+- Hoje a resposta só envia: **status** (`.status`), **body** (`.send`) e **cookies** (`.setCookie`/`.clearCookie` → headers `set-cookie`). O `content-type` é fixo (`application/json; charset=utf-8`).
+- **Falta uma API de headers de resposta arbitrários** (ex.: `reply.header("X-Request-Id", id)`, `Cache-Control`, `Strict-Transport-Security`, etc.). Enquanto não existir, o dev não consegue setar headers customizados na resposta.
+- Ao implementar: validar/rejeitar `\r\n` no valor (CRLF injection) — ver `__roadmap__/security.md`.
+- Depende disso o `postHandler`/`onResponse` (pós-resposta), hoje descartado justamente por falta de headers configuráveis.
+
+### Cookies — ideias futuras
+
+- `reply.setCookies([...])` — definir vários cookies de uma vez (hoje só `setCookie` unitário).
+- `reply.clearCookies()` — apagar todos os cookies de uma vez (hoje só `clearCookie(name)` unitário).
+
+### `rateLimit` efetivo (Fase 5) — NÃO implementado
+
+- **Default no `rsts.json`** com o valor da API inteira (ou `"off"`), sobrescrevível por endpoint em `config.rateLimit`.
+- Limitador por janela (`max` por `timeWindow`), estado concorrente por chave (IP/rota) seguro sob requests paralelos; estouro → `429`.
+- **Ordem (segurança)**: `rateLimit` roda **antes** da leitura do corpo (`to_bytes`), **não** como `preHandler` — senão um cliente sob limite ainda bufferiza o corpo antes do `429` (amplificação de DoS, pior com `bodyLimit: "off"`). É uma checagem dedicada no início do `invoke`.
+
+### Upload de corpo binário — NÃO implementado
+
+- Hoje o corpo do request é entregue ao handler como texto (`CString`); bytes nulos quebram uploads binários. Suportar corpo binário (`Uint8Array`/`ArrayBuffer` ou stream) com limite configurável (default 2 MB). Ver `ROADMAP.md`.
+
+### Bugs conhecidos a corrigir
+
+- **`pre_handlers_len` como `i64` no FFI de rota**: o codegen passa o comprimento como `i64`, o padrão do codebase usa `usize`. ABI-safe em 64-bit; trocar por inteiro pointer-sized por consistência.
+- **Narrowing ao comparar campo de `HttpRequest` com `===`**: `request.cookies === "{}"` num guard falha no codegen (`discriminant narrowing requires a union value, found HttpRequest`). Afeta guards reais que inspecionam o request.
+- **Range impreciso no `E0308` de retorno em união**: `return X` que não bate com o tipo de retorno em união ancora no primeiro `return` da função, não no ofensor.
+- **Coerção de tipo literal no `return` com alias via `check_program` cru**: `type Pass = false; ... : T | Pass ... return false` só resolve no pipeline completo (`analyze`/`rsts build`); o `check_program` direto não resolve o alias na coerção (a forma inline `T | false` funciona nos dois). O fix de coerção de literal no `return` já foi feito para a forma inline.
+
+### Decisões registradas
+
+- **Controller mantém `return` opcional** (modelo void que envia via `reply`); não será forçado o `return` no controller.
+- **preHandler força `return`** (via tipo `HttpResponse | true`), padronizando `(request, reply)` como parâmetros nos dois, mas com modelos diferentes (controller envia; preHandler retorna).
+- Sem `null` em nenhum ponto da API (o rsts não tem `null` como valor).
