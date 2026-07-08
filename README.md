@@ -112,8 +112,22 @@ source.rsts
  Codegen ────────────────── LLVM IR (.ll)
     │
     ▼
- clang-17 ───────────────── native binary (./target/<name>)
+clang-17 ───────────────── native binary (./target/<name>)
 ```
+
+---
+
+## Documentation Site
+
+The documentation site lives in `docs/` and is built with VitePress from the repository root.
+
+```bash
+npm run docs:dev
+npm run docs:build
+npm run docs:preview
+```
+
+`docs:dev` starts the local documentation server, `docs:build` creates the static production build, and `docs:preview` serves the built output locally.
 
 ---
 

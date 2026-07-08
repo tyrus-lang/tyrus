@@ -9,7 +9,7 @@ hero:
   actions:
     - theme: brand
       text: Read the Docs
-      link: /markdown-examples
+      link: /guide/getting-started
     - theme: alt
       text: Runtime Examples
       link: /api-examples
