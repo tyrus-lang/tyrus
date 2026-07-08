@@ -1,64 +1,148 @@
-Como fazer o Versionamento no VitePress
-Para ter as docs da v0.1.0 e da v0.2.0 coexistindo de forma limpa, você só precisa organizar sua pasta docs separando as versões em subpastas.
+PLANO DE IMPLEMENTAÇÃO CORRIGIDO: VITEPRESS MULTI-VERSÃO
+Este plano estabelece a arquitetura de documentação versionada para o projeto, eliminando a duplicação de arquivos no repositório através de builds dinâmicos baseados em Git Tags.
 
-Veja como fica a estrutura de arquivos no seu monorepo:
+1. Estrutura do Repositório (Totalmente Limpa)
+A pasta docs/ conterá apenas os arquivos da versão mais recente do projeto. Nenhuma pasta de versão antiga deve ser commitada.
 
 Plaintext
-docs/
-├── .vitepress/
-│   └── config.js          # Configuração central do menu e navbar
-├── index.md               # Landing page principal (sempre atualizada)
-│   
-├── v0.1.0/                # Documentação congelada da v0.1.0
-│   ├── introducao.md
-│   └── chunk.md
-│   
-└── v0.2.0/                # Documentação da nova v0.2.0
-    ├── introducao.md
-    ├── chunk.md
-    └── operador-or.md     # Feature nova!
-Como o usuário navega entre as versões?
-No arquivo de configuração do VitePress (config.js), você cria um menu suspenso (Dropdown) na barra superior do site. O usuário clica e escolhe a versão que quer ler.
+.
+├── docs/                  # Apenas os arquivos da versão ATUAL (Latest)
+│   ├── .vitepress/
+│   │   └── config.ts      # Configuração central do VitePress
+│   ├── index.md           # Home da documentação
+│   ├── guia/
+│   │   └── introducao.md
+│   └── api/
+├── scripts/
+│   └── build-docs.js      # O "segredo": script para compilar as versões
+├── package.json
+└── README.md
+2. Configuração do Menu de Versões (docs/.vitepress/config.ts)
+Para que o usuário consiga navegar entre as versões, adicionamos um menu do tipo dropdown na barra de navegação principal. As versões antigas apontarão para subpastas que serão criadas apenas no momento do build.
 
-O código de configuração para gerar esse menu é extremamente simples:
+TypeScript
+import { defineConfig } from 'vitepress'
 
-JavaScript
-// docs/.vitepress/config.js
-export default {
-  title: 'rsts',
+export default defineConfig({
+  title: "Sua Documentação",
+  description: "Desenvolvida com VitePress",
   themeConfig: {
+    // Configuração do menu superior
     nav: [
-      { text: 'Guia', link: '/v0.2.0/introducao' },
+      { text: 'Guia', link: '/guia/introducao' },
       {
         text: 'Versões',
         items: [
-          { text: 'v0.2.0 (Atual)', link: '/v0.2.0/introducao' },
-          { text: 'v0.1.0', link: '/v0.1.0/introducao' }
+          { text: 'v0.2.0 (Atual)', link: '/' },
+          { text: 'v0.1.0', link: '/v0.1.0/', target: '_self' }
         ]
       }
     ],
-    // Você pode ter menus laterais (sidebars) diferentes para cada versão!
     sidebar: {
-      '/v0.1.0/': [
-        { text: 'Introdução', link: '/v0.1.0/introducao' },
-        { text: 'Modificador @chunk', link: '/v0.1.0/chunk' }
-      ],
-      '/v0.2.0/': [
-        { text: 'Introdução', link: '/v0.2.0/introducao' },
-        { text: 'Modificador @chunk', link: '/v0.2.0/chunk' },
-        { text: 'Operador OR', link: '/v0.2.0/operador-or' }
+      '/guia/': [
+        {
+          text: 'Começando',
+          items: [
+            { text: 'Introdução', link: '/guia/introducao' }
+          ]
+        }
       ]
     }
   }
+})
+3. O Script de Build Multi-Versão (scripts/build-docs.js)
+Em vez de rodar apenas o vitepress build, o seu servidor de deploy (GitHub Actions, Vercel, Netlify, etc.) vai rodar este script Node.js.
+
+Ele faz o build da versão atual na raiz do deploy e, em seguida, usa o Git para extrair o estado do código nas tags passadas, compilando cada uma delas para dentro de sua respectiva subpasta usando a flag --base.
+
+JavaScript
+const { execSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+// 1. Defina quais versões antigas (Git Tags) você quer gerar no build
+const versoesAntigas = ['v0.1.0']; 
+
+const pastaDist = path.join(__dirname, '../docs/.vitepress/dist');
+
+async function main() {
+  console.log('🚀 Iniciando build da documentação multi-versão...');
+
+  // 2. Limpa builds anteriores se existirem
+  if (fs.existsSync(pastaDist)) {
+    fs.rmSync(pastaDist, { recursive: true, force: true });
+  }
+
+  // 3. Build da versão ATUAL (vai direto para o root da pasta dist)
+  console.log('📦 Compilando a versão atual (Latest)...');
+  execSync('npx vitepress build docs', { stdio: 'inherit' });
+
+  // 4. Loop para buildar cada versão antiga a partir do histórico do Git
+  for (const tag of versoesAntigas) {
+    console.log(`📦 Extraindo e compilando a versão antiga: ${tag}...`);
+    
+    const pastaTemp = path.join(__dirname, `../.temp-${tag}`);
+    
+    try {
+      // Cria uma pasta temporária para isolar os arquivos daquela tag
+      fs.mkdirSync(pastaTemp, { recursive: true });
+      
+      // Usa o Git Archive para extrair a pasta docs daquela tag específica sem deslogar do branch atual
+      execSync(`git archive ${tag} docs | tar -x -C ${pastaTemp}`);
+      
+      // Monta o caminho final onde o HTML dessa versão vai morar (ex: docs/.vitepress/dist/v0.1.0)
+      const saidaVersao = path.join(pastaDist, tag);
+
+      // Executa o build do VitePress apontando para a pasta temporária
+      // Injeta o --base correto para os assets não quebrarem de caminho (/v0.1.0/)
+      execSync(`npx vitepress build ${path.join(pastaTemp, 'docs')} --outDir ${saidaVersao} --base /${tag}/`, {
+        stdio: 'inherit'
+      });
+
+    } catch (error) {
+      console.error(`❌ Erro ao buildar a versão ${tag}:`, error.message);
+    } finally {
+      // Garante a limpeza da pasta temporária
+      if (fs.existsSync(pastaTemp)) {
+        fs.rmSync(pastaTemp, { recursive: true, force: true });
+      }
+    }
+  }
+
+  console.log('✨ Build concluído com sucesso! Pasta dist pronta para produção.');
 }
-Por que essa abordagem do VitePress é excelente?
-Total Liberdade: Se a sintaxe do @chunk mudar radicalmente da v0.1.0 para a v0.2.0, você altera o arquivo correspondente dentro da pasta daquela versão sem medo de quebrar o passado.
 
-SEO Amigável: O Google vai indexar seus links como rsts.dev/v0.1.0/chunk e rsts.dev/v0.2.0/chunk automaticamente.
+main();
+4. Atualização do package.json
+Substitua o comando de build padrão do VitePress para chamar o script automatizado que criamos acima.
 
-Simplicidade de Build: Para o Cloudflare Pages, continua sendo apenas uma pasta cheia de arquivos Markdown que ele vai transformar em HTML estático em segundos.
+JSON
+{
+  "scripts": {
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "node scripts/build-docs.js",
+    "docs:preview": "vitepress preview docs"
+  },
+  "dependencies": {
+    "vitepress": "^1.0.0",
+    "vue": "^3.0.0"
+  }
+}
+Como Fica o Resultado no Deploy Local ou Produção
+Após rodar o comando npm run docs:build, a sua pasta estática final gerada pelo VitePress (.vitepress/dist) terá exatamente esta anatomia estrutural automática, sem você precisar sujar o seu código-fonte:
 
-Você prefere começar o projeto já com essa estrutura de pastas de versão (/v0.1.0/) logo no Dia 1, ou prefere criar as páginas soltas na raiz e só mover para uma pasta de versão quando a v0.2.0 de fato nascer?
+Plaintext
+docs/.vitepress/dist/
+├── assets/                # Assets da versão atual
+├── guia/
+│   └── introducao.html    # HTML da versão atual
+├── index.html             # Home da versão atual
+│
+└── v0.1.0/                # Pasta criada isoladamente pelo script
+    ├── assets/            # Assets específicos da v0.1.0
+    ├── guia/
+    │   └── introducao.html
+    └── index.html
 
 JavaScript
 import { defineConfig } from 'vitepress'
