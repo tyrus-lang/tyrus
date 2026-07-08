@@ -2,11 +2,13 @@
   "name": "rsts",
   "version": "1.0.0",
   "description": "**TypeScript syntax. Rust semantics.**",
+  "private": true,
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
+    "docs:build:versions": "vitepress build docs",
     "docs:preview": "vitepress preview docs"
   },
   "repository": {
@@ -16,7 +18,7 @@
   "keywords": [],
   "author": "TitenQ <titenq@gmail.com> (https://github.com/titenq)",
   "license": "GPL-3.0",
-  "type": "commonjs",
+  "type": "module",
   "bugs": {
     "url": "https://github.com/titenq/rsts/issues"
   },

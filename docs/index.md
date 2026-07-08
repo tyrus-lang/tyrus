@@ -5,21 +5,20 @@ layout: home
 hero:
   name: "rsts"
   text: "TypeScript syntax. Rust semantics."
-  tagline: My great project tagline
+  tagline: A native language for reliable backend systems.
   actions:
     - theme: brand
-      text: Markdown Examples
+      text: Read the Docs
       link: /markdown-examples
     - theme: alt
-      text: API Examples
+      text: Runtime Examples
       link: /api-examples
 
 features:
-  - title: Feature A
-    details: Lorem ipsum dolor sit amet, consectetur adipiscing elit
-  - title: Feature B
-    details: Lorem ipsum dolor sit amet, consectetur adipiscing elit
-  - title: Feature C
-    details: Lorem ipsum dolor sit amet, consectetur adipiscing elit
+  - title: Familiar syntax
+    details: TypeScript-inspired syntax with native compilation.
+  - title: Rust-inspired semantics
+    details: Compile-time safety checks for ownership, nullability, and control flow.
+  - title: Backend first
+    details: Built-in direction for HTTP APIs, tooling, and native runtime modules.
 ---
-
