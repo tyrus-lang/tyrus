@@ -319,6 +319,10 @@ Antes de ampliar HTTP, banco de dados, concorrência ou outras plataformas, fech
 - [ ] Detecção de vazamento de referências
 - [ ] Validação de ponteiros raw em debug
 
+## Editores de código
+
+- [ ] No VS Code em Command Palletes tem a opção rust analyzer: Restart server, queria essa mesma opção pra o rsts: Restart server e pesquisar por outras opções
+
 ## Critério de segurança
 
 Os itens atuais de ownership e borrowing são uma base, não equivalem ainda às garantias completas do Rust. A linguagem só deverá se declarar segura para uso em produção depois de validar lifetimes, destruição, concorrência, FFI, análise de fluxo e todos os caminhos de controle com uma suíte ampla de testes negativos.

@@ -2261,9 +2261,11 @@ async function load(value: Promise<i32>): Promise<i32> {
 }
 ```
 
-`return await expr` is allowed, but `rsts lint` reports `no-unnecessary-await` when it can be removed safely and offers a Quick Fix in the LSP. Native async runtime lowering, Promise construction APIs, executor integration, and Promise methods such as `Promise.all`, `Promise.race`, `then`, `catch`, and `finally` are still pending; code that reaches codegen with `async`, `await`, or `Promise<T>` is rejected with an explicit unsupported-codegen error until the runtime ABI is implemented.
+`return await expr` is allowed, but `rsts lint` reports `no-unnecessary-await` when it can be removed safely and offers a Quick Fix in the LSP. Native async lowering, Promise construction APIs, executor integration, and Promise methods such as `Promise.all`, `Promise.race`, `then`, `catch`, and `finally` are still pending; code that reaches codegen with `async`, `await`, or `Promise<T>` is rejected with an explicit unsupported-codegen error until lowering and executor support are implemented.
 
 The borrow checker treats `await` as a suspension point. Stored references and reference parameters that are still live across `await` are rejected with `async-borrow-across-await`; owned values and `Copy` values may cross the suspension point in this semantic-only phase.
+
+The native runtime already reserves the internal `Promise<T>` ABI as an opaque `RstsPromise*` handle with stable states for pending, fulfilled, rejected, and cancelled. Fulfilled promises own an opaque payload pointer plus an optional destructor; rejected and cancelled promises carry a UTF-8 error message. `rsts_promise_await` returns the fulfilled payload pointer and reports rejected, cancelled, or prematurely awaited pending promises to stderr with a non-zero exit. This ABI is internal to generated code for now; user-facing Promise construction and async lowering remain pending.
 
 ### Modules
 
