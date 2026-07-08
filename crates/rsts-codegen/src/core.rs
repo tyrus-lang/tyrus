@@ -906,6 +906,7 @@ impl<'ctx> Codegen<'ctx> {
         let mut program = program.clone();
         rsts_core::type_resolve::normalize_program(&mut program);
         let program = &program;
+        validate_async_codegen_support(program)?;
         // Generic definitions used to merge interface inheritance consistently
         // with the type checker.
         let generic_defs = rsts_core::type_resolve::GenericDefs::collect(program);
@@ -1746,4 +1747,389 @@ fn merged_union_fields(variants: &[Type]) -> Vec<Field> {
         }
     }
     fields
+}
+
+fn validate_async_codegen_support(program: &Program) -> Result<(), String> {
+    for item in &program.items {
+        validate_codegen_item(item)?;
+    }
+    Ok(())
+}
+
+fn validate_codegen_item(item: &Item) -> Result<(), String> {
+    match item {
+        Item::InterfaceDecl { fields, .. } => {
+            for field in fields {
+                validate_codegen_type(&field.ty)?;
+            }
+        }
+        Item::TypeAlias { ty, .. } => validate_codegen_type(ty)?,
+        Item::EnumDecl { .. } => {}
+        Item::FnDecl {
+            is_async,
+            params,
+            ret_type,
+            body,
+            ..
+        } => {
+            if *is_async {
+                return Err("error: async function codegen is not implemented yet".to_string());
+            }
+            for param in params {
+                validate_codegen_type(&param.ty)?;
+                if let Some(default_value) = &param.default_value {
+                    validate_codegen_expr(default_value)?;
+                }
+            }
+            validate_codegen_type(ret_type)?;
+            validate_codegen_stmts(body)?;
+        }
+        Item::Stmt(stmt) => validate_codegen_stmt(stmt)?,
+    }
+    Ok(())
+}
+
+fn validate_codegen_stmts(stmts: &[Stmt]) -> Result<(), String> {
+    for stmt in stmts {
+        validate_codegen_stmt(stmt)?;
+    }
+    Ok(())
+}
+
+fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
+    match stmt {
+        Stmt::VarDecl { ty, value, .. } => {
+            validate_codegen_type(ty)?;
+            if let Some(value) = value {
+                validate_codegen_expr(value)?;
+            }
+        }
+        Stmt::Assign { value, .. } | Stmt::Return(Some(value)) | Stmt::Throw(value) => {
+            validate_codegen_expr(value)?
+        }
+        Stmt::IndexAssign { index, value, .. } => {
+            validate_codegen_expr(index)?;
+            validate_codegen_expr(value)?;
+        }
+        Stmt::Return(None) | Stmt::Break | Stmt::Continue => {}
+        Stmt::While { cond, body } => {
+            validate_codegen_expr(cond)?;
+            validate_codegen_stmts(body)?;
+        }
+        Stmt::DoWhile { body, cond } => {
+            validate_codegen_stmts(body)?;
+            validate_codegen_expr(cond)?;
+        }
+        Stmt::For {
+            init,
+            cond,
+            update,
+            body,
+        } => {
+            validate_codegen_stmt(init)?;
+            validate_codegen_expr(cond)?;
+            validate_codegen_stmt(update)?;
+            validate_codegen_stmts(body)?;
+        }
+        Stmt::ForOf { iterable, body, .. } => {
+            validate_codegen_expr(iterable)?;
+            validate_codegen_stmts(body)?;
+        }
+        Stmt::ForIn { object, body, .. } => {
+            validate_codegen_expr(object)?;
+            validate_codegen_stmts(body)?;
+        }
+        Stmt::ArrayDestructure {
+            bindings, value, ..
+        }
+        | Stmt::ObjectDestructure {
+            bindings, value, ..
+        } => {
+            for binding in bindings {
+                validate_codegen_type(&binding.ty)?;
+            }
+            validate_codegen_expr(value)?;
+        }
+        Stmt::Expr(expr) => validate_codegen_expr(expr)?,
+        Stmt::Switch {
+            expr,
+            cases,
+            default,
+        } => {
+            validate_codegen_expr(expr)?;
+            for case in cases {
+                validate_codegen_expr(&case.value)?;
+                validate_codegen_stmts(&case.body)?;
+            }
+            if let Some(default) = default {
+                validate_codegen_stmts(default)?;
+            }
+        }
+        Stmt::Match {
+            expr,
+            arms,
+            default,
+        } => {
+            validate_codegen_expr(expr)?;
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    validate_codegen_expr(guard)?;
+                }
+                validate_codegen_stmts(&arm.body)?;
+            }
+            if let Some(default) = default {
+                validate_codegen_stmts(default)?;
+            }
+        }
+        Stmt::TryCatch {
+            try_body,
+            catch_type,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            validate_codegen_stmts(try_body)?;
+            validate_codegen_type(catch_type)?;
+            validate_codegen_stmts(catch_body)?;
+            if let Some(finally_body) = finally_body {
+                validate_codegen_stmts(finally_body)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
+    match expr {
+        Expr::Await(_) => return Err("error: await codegen is not implemented yet".to_string()),
+        Expr::ArrowFn {
+            is_async,
+            params,
+            ret_type,
+            body,
+            ..
+        } => {
+            if *is_async {
+                return Err("error: async function codegen is not implemented yet".to_string());
+            }
+            for param in params {
+                validate_codegen_type(&param.ty)?;
+                if let Some(default_value) = &param.default_value {
+                    validate_codegen_expr(default_value)?;
+                }
+            }
+            validate_codegen_type(ret_type)?;
+            validate_codegen_stmts(body)?;
+        }
+        Expr::ObjectLit(fields) => {
+            for (_, value) in fields {
+                validate_codegen_expr(value)?;
+            }
+        }
+        Expr::ArrayLit(values) => {
+            for value in values {
+                validate_codegen_expr(value)?;
+            }
+        }
+        Expr::ObjectUpdate { base, fields } => {
+            validate_codegen_expr(base)?;
+            for (_, value) in fields {
+                validate_codegen_expr(value)?;
+            }
+        }
+        Expr::FieldAccess { object, .. } => validate_codegen_expr(object)?,
+        Expr::IndexAccess { object, index } => {
+            validate_codegen_expr(object)?;
+            validate_codegen_expr(index)?;
+        }
+        Expr::Unwrap(inner)
+        | Expr::Not(inner)
+        | Expr::Neg(inner)
+        | Expr::BitNot(inner)
+        | Expr::Typeof(inner)
+        | Expr::Spread(inner)
+        | Expr::ConstAssert(inner)
+        | Expr::PrefixIncr(inner)
+        | Expr::PrefixDecr(inner)
+        | Expr::PostfixIncr(inner)
+        | Expr::PostfixDecr(inner) => validate_codegen_expr(inner)?,
+        Expr::TypeAssert { value, ty } => {
+            validate_codegen_expr(value)?;
+            validate_codegen_type(ty)?;
+        }
+        Expr::BinOp { left, right, .. } | Expr::Pipeline { left, right } => {
+            validate_codegen_expr(left)?;
+            validate_codegen_expr(right)?;
+        }
+        Expr::TemplateLit(parts) => {
+            for part in parts {
+                if let TemplatePart::Expr(expr) = part {
+                    validate_codegen_expr(expr)?;
+                }
+            }
+        }
+        Expr::FnCall {
+            args, type_args, ..
+        } => {
+            for ty in type_args {
+                validate_codegen_type(ty)?;
+            }
+            for arg in args {
+                validate_codegen_expr(arg)?;
+            }
+        }
+        Expr::NewRegex { pattern, flags } => {
+            validate_codegen_expr(pattern)?;
+            if let Some(flags) = flags {
+                validate_codegen_expr(flags)?;
+            }
+        }
+        Expr::NewSet { ty, initial } => {
+            if let Some(ty) = ty {
+                validate_codegen_type(ty)?;
+            }
+            if let Some(initial) = initial {
+                validate_codegen_expr(initial)?;
+            }
+        }
+        Expr::NewMap {
+            key,
+            value,
+            initial,
+        } => {
+            if let Some(key) = key {
+                validate_codegen_type(key)?;
+            }
+            if let Some(value) = value {
+                validate_codegen_type(value)?;
+            }
+            if let Some(initial) = initial {
+                validate_codegen_expr(initial)?;
+            }
+        }
+        Expr::MethodCall { object, args, .. } | Expr::OptionalMethodCall { object, args, .. } => {
+            validate_codegen_expr(object)?;
+            for arg in args {
+                validate_codegen_expr(arg)?;
+            }
+        }
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            validate_codegen_expr(cond)?;
+            validate_codegen_expr(then_expr)?;
+            validate_codegen_expr(else_expr)?;
+        }
+        Expr::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            validate_codegen_expr(cond)?;
+            validate_codegen_stmts(then_block)?;
+            if let Some(else_block) = else_block {
+                validate_codegen_stmts(else_block)?;
+            }
+        }
+        Expr::In { key, object } => {
+            validate_codegen_expr(key)?;
+            validate_codegen_expr(object)?;
+        }
+        Expr::Ident(_)
+        | Expr::IntLit(_)
+        | Expr::UIntLit(_)
+        | Expr::FloatLit(_)
+        | Expr::StrLit(_)
+        | Expr::RegexLit { .. }
+        | Expr::BoolLit(_)
+        | Expr::Null
+        | Expr::Borrow { .. }
+        | Expr::Topic => {}
+    }
+    Ok(())
+}
+
+fn validate_codegen_type(ty: &Type) -> Result<(), String> {
+    match ty {
+        Type::Apply { name, args } if name == "Promise" => {
+            if args.len() == 1 {
+                Err("error: Promise<T> codegen is not implemented yet".to_string())
+            } else {
+                Err(format!(
+                    "error: Promise<T> codegen is not implemented yet; `Promise` received {} type argument(s)",
+                    args.len()
+                ))
+            }
+        }
+        Type::Array(inner)
+        | Type::Optional(inner)
+        | Type::Ref(inner)
+        | Type::MutRef(inner)
+        | Type::Readonly(inner)
+        | Type::KeyOf(inner) => validate_codegen_type(inner),
+        Type::Tuple(elements) | Type::Union(elements) => {
+            for element in elements {
+                validate_codegen_type(element)?;
+            }
+            Ok(())
+        }
+        Type::Object(fields) => {
+            for field in fields {
+                validate_codegen_type(&field.ty)?;
+            }
+            Ok(())
+        }
+        Type::Function { params, ret } | Type::GenericFunction { params, ret, .. } => {
+            for param in params {
+                validate_codegen_type(param)?;
+            }
+            validate_codegen_type(ret)
+        }
+        Type::Apply { args, .. } => {
+            for arg in args {
+                validate_codegen_type(arg)?;
+            }
+            Ok(())
+        }
+        Type::Conditional {
+            check,
+            bound,
+            then,
+            otherwise,
+        } => {
+            validate_codegen_type(check)?;
+            validate_codegen_type(bound)?;
+            validate_codegen_type(then)?;
+            validate_codegen_type(otherwise)
+        }
+        Type::Lit(expr) | Type::TypeQuery(expr) => validate_codegen_expr(expr),
+        Type::Map(key, value) => {
+            validate_codegen_type(key)?;
+            validate_codegen_type(value)
+        }
+        Type::Set(value) => validate_codegen_type(value),
+        Type::Infer
+        | Type::I32
+        | Type::I64
+        | Type::I128
+        | Type::Isize
+        | Type::U32
+        | Type::U64
+        | Type::U128
+        | Type::Usize
+        | Type::F32
+        | Type::F64
+        | Type::F128
+        | Type::Bool
+        | Type::Str
+        | Type::Regex
+        | Type::Named(_)
+        | Type::Generic(_)
+        | Type::Unknown
+        | Type::Never
+        | Type::Void
+        | Type::InferVar(_) => Ok(()),
+    }
 }

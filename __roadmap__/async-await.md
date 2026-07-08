@@ -11,6 +11,7 @@ Este plano define a implementação incremental de `async`/`await` e `Promise<T>
 - [x] `Promise<T>` existe como tipo semântico nativo no checker/resolver.
 - [x] O checker valida `async`, `await`, `Promise<T>` e inferência inicial de retorno assíncrono.
 - [x] O borrow checker já trata `await` como ponto de suspensão e rejeita referências vivas atravessando esse ponto.
+- [x] O codegen rejeita `async`, `await` e `Promise<T>` com erro explícito enquanto a ABI/runtime assíncrona não existe.
 - [ ] O codegen ainda não baixa funções assíncronas, suspensão, continuação, polling ou integração com runtime assíncrono.
 - [ ] O runtime ainda não expõe uma ABI canônica para futures/promises geradas pela linguagem.
 - [ ] O LSP ainda não fornece toda a DX específica para `Promise<T>`, `async` e `await`. Item pendente porque completion de `Promise` e Quick Fix de `no-unnecessary-await` existem, mas ainda faltam hover/signature/inlay específicos para funções async.
@@ -121,6 +122,7 @@ Este plano define a implementação incremental de `async`/`await` e `Promise<T>
 
 ## Fase 7 — Modelo runtime e ABI de Promise
 
+- [x] Adicionar guarda pré-codegen para impedir que `Promise<T>`, `async` ou `await` cheguem ao LLVM antes da ABI existir.
 - [ ] Definir representação ABI de `Promise<T>` gerada pelo codegen.
 - [ ] Definir estado interno: pending, fulfilled, rejected/cancelled se suportado neste corte.
 - [ ] Definir como erro assíncrono é representado sem exception JavaScript.

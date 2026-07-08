@@ -4,6 +4,43 @@ use rsts_core::borrow_checker::BorrowChecker;
 use rsts_core::lexer::Token;
 use rsts_core::parser::Parser;
 
+fn compile_error(source: &str) -> String {
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-codegen-error-{}", std::process::id()));
+    compile(&program, "codegen_error", output.to_str().unwrap(), false).unwrap_err()
+}
+
+#[test]
+fn rejects_async_function_before_llvm_codegen() {
+    let error = compile_error(
+        r#"
+            async function load(): Promise<i32> {
+                return 1;
+            }
+        "#,
+    );
+    assert!(error.contains("async function codegen is not implemented yet"));
+}
+
+#[test]
+fn rejects_promise_type_before_llvm_codegen() {
+    let error = compile_error("const pending: Promise<i32> = 1;");
+    assert!(error.contains("Promise<T> codegen is not implemented yet"));
+}
+
+#[test]
+fn rejects_await_expression_before_llvm_codegen() {
+    let error = compile_error(
+        r#"
+            const main = (): void => {
+                const value = await ready;
+            };
+        "#,
+    );
+    assert!(error.contains("await codegen is not implemented yet"));
+}
+
 #[test]
 fn emits_context_typed_numeric_literals() {
     let source = r#"
