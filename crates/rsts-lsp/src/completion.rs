@@ -538,6 +538,16 @@ pub(super) fn keyword_completion_items() -> Vec<CompletionItem> {
         ),
         snippet_completion_item("else", "conditional branch", "else {\n    $0\n}"),
         snippet_completion_item(
+            "asyncfn",
+            "async function declaration",
+            "async function ${1:name}(${2}): Promise<${3:void}> {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "asyncconst",
+            "async arrow function",
+            "const ${1:name} = async (${2}): Promise<${3:void}> => {\n    $0\n};",
+        ),
+        snippet_completion_item(
             "while",
             "while loop",
             "while (${1:condition}) {\n    $0\n}",
@@ -620,6 +630,8 @@ pub(super) fn keyword_completion_items() -> Vec<CompletionItem> {
             ("extends", "generic constraint"),
             ("from", "import source"),
             ("as", "import alias"),
+            ("async", "async function marker"),
+            ("await", "await a Promise<T>"),
             ("new", "constructor expression"),
             ("null", "null literal"),
             ("true", "boolean literal"),
@@ -829,7 +841,8 @@ pub(super) fn inferred_type_hints(
             continue;
         }
         let Some(symbol) = analysis.symbols.iter().find(|symbol| {
-            symbol.kind == SymbolKind::Variable && symbol.declaration == *name_range
+            matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Function)
+                && symbol.declaration == *name_range
         }) else {
             continue;
         };

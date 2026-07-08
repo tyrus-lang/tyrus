@@ -467,12 +467,10 @@ impl LanguageServer for Backend {
         else {
             return Ok(None);
         };
-        let Some(names) = self
-            .call_parameter_names(&uri, &analysis, &call.callee)
-            .await
-        else {
+        let Some(signature) = self.call_signature(&uri, &analysis, &call.callee).await else {
             return Ok(None);
         };
+        let names = signature.parameters;
         let mut label = format!("{}(", call.callee);
         let mut parameters = Vec::with_capacity(names.len());
         for (index, name) in names.iter().enumerate() {
@@ -489,6 +487,14 @@ impl LanguageServer for Backend {
             });
         }
         label.push(')');
+        if let Some(ret) = signature
+            .detail
+            .as_deref()
+            .and_then(signature_return_type_from_detail)
+        {
+            label.push_str(": ");
+            label.push_str(&ret);
+        }
         let active = signature_active_parameter(call, offset, names.len());
         Ok(Some(SignatureHelp {
             signatures: vec![SignatureInformation {
@@ -1482,6 +1488,13 @@ pub(super) fn diagnostic_change_async_return_type_help(message: &str) -> Option<
         .strip_prefix("change the return type to `")
         .and_then(|value| value.strip_suffix('`'))
         .map(str::to_string)
+}
+
+pub(super) fn signature_return_type_from_detail(detail: &str) -> Option<String> {
+    detail
+        .rsplit_once("=>")
+        .map(|(_, ret)| ret.trim().to_string())
+        .filter(|ret| !ret.is_empty())
 }
 
 fn diagnostic_help_strings(diagnostic: &Diagnostic) -> Vec<String> {

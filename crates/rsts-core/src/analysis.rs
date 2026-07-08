@@ -435,6 +435,15 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         import_type_aliases,
         import_enums,
     );
+    for symbol in symbols
+        .iter_mut()
+        .filter(|symbol| matches!(symbol.kind, SymbolKind::Function | SymbolKind::Variable))
+    {
+        if let Some(ty) = check_result.resolved_symbols.get(&symbol.name) {
+            symbol.ty = display_symbol_type(symbol, ty);
+            symbol.semantic_type = Some(ty.clone());
+        }
+    }
     // Type-resolution diagnostics share the checker's subject-based range
     // resolution below, so anchor them to the offending type name.
     for diagnostic in resolve_diagnostics {
@@ -1825,6 +1834,46 @@ fn http_error_code_suggestion(subject: &str) -> Option<&str> {
         .strip_prefix("http-error-code:")
         .and_then(|tail| tail.split_once(':'))
         .map(|(_, suggestion)| suggestion)
+}
+
+fn display_symbol_type(symbol: &Symbol, ty: &Type) -> String {
+    match ty {
+        Type::Function { params, ret } => {
+            format!("({}) => {ret}", display_function_params(symbol, params))
+        }
+        Type::GenericFunction {
+            type_params,
+            params,
+            ret,
+        } => {
+            let type_params = type_params
+                .iter()
+                .map(|param| param.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "<{type_params}>({}) => {ret}",
+                display_function_params(symbol, params)
+            )
+        }
+        _ => ty.to_string(),
+    }
+}
+
+fn display_function_params(symbol: &Symbol, params: &[Type]) -> String {
+    params
+        .iter()
+        .enumerate()
+        .map(|(index, ty)| {
+            let name = symbol
+                .parameters
+                .get(index)
+                .and_then(|param| param.pattern.binding_names().first().copied())
+                .unwrap_or("param");
+            format!("{name}: {ty}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn locate_async_return_annotation(

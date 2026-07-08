@@ -39,6 +39,7 @@ pub struct CheckResult {
     pub diagnostics: Vec<CheckDiagnostic>,
     pub expressions: Vec<InferredExpression>,
     pub contextual_parameters: Vec<InferredParameter>,
+    pub resolved_symbols: HashMap<String, Type>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -635,10 +636,24 @@ impl TypeChecker {
         // Deferred `let x: T;` declarations must be assigned before they are read.
         self.diagnostics
             .extend(crate::definite_assignment::check(program));
+        let resolved_symbols = self
+            .scopes
+            .first()
+            .map(|scope| {
+                scope
+                    .iter()
+                    .filter_map(|(name, symbol)| match &symbol.ty {
+                        ValueType::Known(ty) => Some((name.clone(), ty.clone())),
+                        _ => None,
+                    })
+                    .collect::<HashMap<_, _>>()
+            })
+            .unwrap_or_default();
         CheckResult {
             diagnostics: self.diagnostics,
             expressions: self.expressions,
             contextual_parameters: self.contextual_parameters,
+            resolved_symbols,
         }
     }
 

@@ -14,7 +14,7 @@ Este plano define a implementação incremental de `async`/`await` e `Promise<T>
 - [x] O codegen rejeita `async`, `await` e `Promise<T>` com erro explícito enquanto lowering/executor assíncrono não existem.
 - [ ] O codegen ainda não baixa funções assíncronas, suspensão, continuação, polling ou integração com runtime assíncrono.
 - [x] O runtime expõe uma ABI canônica inicial para `Promise<T>` como handle opaco com estados estáveis, payload possuído e erro textual.
-- [ ] O LSP ainda não fornece toda a DX específica para `Promise<T>`, `async` e `await`. Item pendente porque completion de `Promise` e Quick Fix de `no-unnecessary-await` existem, mas ainda faltam hover/signature/inlay específicos para funções async.
+- [ ] O LSP ainda não fornece toda a DX específica para `Promise<T>`, `async` e `await`. Item pendente porque completion, hover, signature help, inlay hints e Quick Fix de retorno `Promise<T>` existem, mas ainda falta Quick Fix seguro para adicionar `async` em funções não-assíncronas com `await`.
 
 ## Decisões de arquitetura
 
@@ -162,10 +162,10 @@ Este plano define a implementação incremental de `async`/`await` e `Promise<T>
 
 ## Fase 11 — LSP e DX
 
-- [ ] Hover de função async deve mostrar retorno `Promise<T>`.
-- [ ] Completion deve sugerir `Promise` e preservar snippets de função async. Item pendente porque `Promise` já é sugerido, mas snippets dedicados de função async ainda não foram adicionados.
-- [ ] Signature help deve mostrar payload correto quando uma função retorna `Promise<T>`.
-- [ ] Inlay hints devem renderizar `Promise<T>` para retornos inferidos.
+- [x] Hover de função async deve mostrar retorno `Promise<T>`.
+- [x] Completion deve sugerir `Promise` e preservar snippets de função async.
+- [x] Signature help deve mostrar payload correto quando uma função retorna `Promise<T>`.
+- [x] Inlay hints devem renderizar `Promise<T>` para retornos inferidos.
 - [x] Diagnósticos de `await` devem aparecer no editor com range preciso.
 - [ ] Quick Fix pode sugerir adicionar `async` quando `await` aparece dentro de função não-async, se a mudança for determinística e segura.
 - [x] Quick Fix pode sugerir trocar retorno declarado `T` por `Promise<T>` em função `async`, se a assinatura for local e editável.

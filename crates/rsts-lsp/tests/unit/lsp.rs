@@ -76,6 +76,20 @@ fn hover_markdown_includes_documentation() {
 }
 
 #[test]
+fn async_hover_markdown_shows_inferred_promise_return() {
+    let source = "async function load(value: i32) { return value + 1; }\n";
+    let analysis = analyze(source);
+    let symbol = analysis.symbol_named("load").unwrap();
+    let markdown = hover_markdown(
+        &symbol.name,
+        &symbol.ty,
+        None,
+        symbol.documentation.as_ref(),
+    );
+    assert!(markdown.contains("```rsts\nload: (value: i32) => Promise<i32>\n```"));
+}
+
+#[test]
 fn auto_import_skips_already_imported_even_when_file_is_broken() {
     // Mid-edit: the body does not parse, but the existing import must still be
     // detected so no duplicate is added.
@@ -302,6 +316,14 @@ fn async_return_type_help_supports_quick_fix_replacement() {
 }
 
 #[test]
+fn signature_return_type_parser_keeps_promise_payload() {
+    assert_eq!(
+        crate::server::signature_return_type_from_detail("(value: i32) => Promise<i32>").as_deref(),
+        Some("Promise<i32>")
+    );
+}
+
+#[test]
 fn validator_quick_fix_removes_full_decorator() {
     let source = "interface User { @email() @email(\"invalid e-mail\") email: string; }\n";
     let start = source.rfind("@email").unwrap();
@@ -449,6 +471,17 @@ fn inferred_type_hints_use_pipeline_initializer_types() {
             "missing inferred pipeline type hint for `{expected}`"
         );
     }
+}
+
+#[test]
+fn inferred_type_hints_render_async_arrow_promise_return() {
+    let source = "const load = async (value: i32) => value + 1;\n";
+    let analysis = analyze(source);
+    let hints = inferred_type_hints(source, &analysis);
+    let offset = source.find("load").unwrap() + "load".len();
+    assert!(hints
+        .iter()
+        .any(|(hint_offset, ty)| *hint_offset == offset && ty == "(value: i32) => Promise<i32>"));
 }
 
 #[test]
@@ -1171,8 +1204,22 @@ fn member_completion_offers_regexp_members() {
 fn completes_keywords_literals_and_types() {
     let keywords = keyword_completion_items();
     for expected in [
-        "type", "match", "ifelse", "forof", "forin", "trycatch", "when", "readonly", "of", "new",
-        "null", "true",
+        "type",
+        "match",
+        "ifelse",
+        "forof",
+        "forin",
+        "trycatch",
+        "when",
+        "readonly",
+        "of",
+        "new",
+        "null",
+        "true",
+        "async",
+        "await",
+        "asyncfn",
+        "asyncconst",
     ] {
         assert!(
             keywords.iter().any(|item| item.label == expected),
@@ -1195,6 +1242,24 @@ fn completes_keywords_literals_and_types() {
     assert_eq!(
         forin.insert_text.as_deref(),
         Some("for (const ${1:key} in ${2:object}) {\n    $0\n}")
+    );
+    let asyncfn = keywords
+        .iter()
+        .find(|item| item.label == "asyncfn")
+        .unwrap();
+    assert_eq!(asyncfn.kind, Some(CompletionItemKind::SNIPPET));
+    assert_eq!(
+        asyncfn.insert_text.as_deref(),
+        Some("async function ${1:name}(${2}): Promise<${3:void}> {\n    $0\n}")
+    );
+    let asyncconst = keywords
+        .iter()
+        .find(|item| item.label == "asyncconst")
+        .unwrap();
+    assert_eq!(asyncconst.kind, Some(CompletionItemKind::SNIPPET));
+    assert_eq!(
+        asyncconst.insert_text.as_deref(),
+        Some("const ${1:name} = async (${2}): Promise<${3:void}> => {\n    $0\n};")
     );
     let console = keywords
         .iter()

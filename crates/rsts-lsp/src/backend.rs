@@ -19,6 +19,11 @@ pub(super) struct ObjectInterfaceCandidate {
     pub(super) uri: Url,
 }
 
+pub(super) struct CallSignature {
+    pub(super) parameters: Vec<String>,
+    pub(super) detail: Option<String>,
+}
+
 impl Backend {
     pub(super) fn new(client: Client) -> Self {
         Self {
@@ -742,24 +747,24 @@ impl Backend {
         analysis: &DocumentAnalysis,
         callee: &str,
     ) -> Option<Vec<String>> {
+        self.call_signature(document_uri, analysis, callee)
+            .await
+            .map(|signature| signature.parameters)
+    }
+
+    pub(super) async fn call_signature(
+        &self,
+        document_uri: &Url,
+        analysis: &DocumentAnalysis,
+        callee: &str,
+    ) -> Option<CallSignature> {
         let Some(symbol) = analysis.symbol_named(callee) else {
             return None;
         };
         if symbol.kind != SymbolKind::Import {
-            return (symbol.kind == SymbolKind::Function).then(|| {
-                symbol
-                    .parameters
-                    .iter()
-                    .map(|parameter| {
-                        parameter
-                            .pattern
-                            .binding_names()
-                            .first()
-                            .copied()
-                            .unwrap_or("param")
-                            .to_string()
-                    })
-                    .collect()
+            return (symbol.kind == SymbolKind::Function).then(|| CallSignature {
+                parameters: parameter_names(symbol),
+                detail: Some(symbol.ty.clone()),
             });
         }
 
@@ -769,7 +774,14 @@ impl Backend {
             .as_deref()
             .and_then(|module| native_parameter_names(module, imported))
         {
-            return Some(parameters);
+            return Some(CallSignature {
+                parameters,
+                detail: symbol
+                    .import_source
+                    .as_deref()
+                    .and_then(|module| native_import_detail(module, imported))
+                    .map(str::to_string),
+            });
         }
         let Some(location) = self.imported_definition(document_uri, symbol).await else {
             return None;
@@ -780,22 +792,27 @@ impl Backend {
         analyze(&target_source)
             .symbol_named(imported)
             .filter(|target| target.kind == SymbolKind::Function)
-            .map(|target| {
-                target
-                    .parameters
-                    .iter()
-                    .map(|parameter| {
-                        parameter
-                            .pattern
-                            .binding_names()
-                            .first()
-                            .copied()
-                            .unwrap_or("param")
-                            .to_string()
-                    })
-                    .collect()
+            .map(|target| CallSignature {
+                parameters: parameter_names(target),
+                detail: Some(target.ty.clone()),
             })
     }
+}
+
+fn parameter_names(symbol: &Symbol) -> Vec<String> {
+    symbol
+        .parameters
+        .iter()
+        .map(|parameter| {
+            parameter
+                .pattern
+                .binding_names()
+                .first()
+                .copied()
+                .unwrap_or("param")
+                .to_string()
+        })
+        .collect()
 }
 
 pub(super) fn anonymous_object_binding_fields(

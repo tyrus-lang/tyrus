@@ -365,6 +365,26 @@ fn infers_exported_block_arrow_function_symbol_type() {
 }
 
 #[test]
+fn infers_async_function_symbol_type_as_promise() {
+    let source = "async function load(value: i32) { return value + 1; }\n";
+    let analysis = analyze(source);
+    let symbol = analysis.symbol_named("load").unwrap();
+
+    assert_eq!(symbol.ty, "(value: i32) => Promise<i32>");
+    assert!(matches!(symbol.semantic_type, Some(Type::Function { .. })));
+}
+
+#[test]
+fn infers_async_arrow_symbol_type_as_promise() {
+    let source = "const load = async (value: i32) => value + 1;\n";
+    let analysis = analyze(source);
+    let symbol = analysis.symbol_named("load").unwrap();
+
+    assert_eq!(symbol.ty, "(value: i32) => Promise<i32>");
+    assert!(matches!(symbol.semantic_type, Some(Type::Function { .. })));
+}
+
+#[test]
 fn exposes_function_call_argument_ranges() {
     let source = "const sum = (left: i32, right: i32): i32 => left + right; sum(20, 22);";
     let analysis = analyze(source);
