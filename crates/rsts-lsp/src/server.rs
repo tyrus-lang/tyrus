@@ -823,6 +823,14 @@ impl LanguageServer for Backend {
                         format!("Change callback parameter type to `{ty}`"),
                         ty,
                     );
+                } else if let Some(ty) = diagnostic_change_async_return_type_help(&help) {
+                    push_replace_diagnostic_range_code_action(
+                        &mut actions,
+                        &uri,
+                        &diagnostic,
+                        format!("Change return type to `{ty}`"),
+                        ty,
+                    );
                 } else if let Some((name, module)) = diagnostic_object_import_help(&help) {
                     push_object_interface_code_action(
                         &mut actions,
@@ -1465,6 +1473,13 @@ pub(super) fn diagnostic_object_export_help(message: &str) -> Option<(String, St
 pub(super) fn diagnostic_change_callback_parameter_type_help(message: &str) -> Option<String> {
     message
         .strip_prefix("change the callback parameter type to `")
+        .and_then(|value| value.strip_suffix('`'))
+        .map(str::to_string)
+}
+
+pub(super) fn diagnostic_change_async_return_type_help(message: &str) -> Option<String> {
+    message
+        .strip_prefix("change the return type to `")
         .and_then(|value| value.strip_suffix('`'))
         .map(str::to_string)
 }

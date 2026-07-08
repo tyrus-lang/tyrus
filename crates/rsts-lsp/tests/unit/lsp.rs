@@ -273,6 +273,35 @@ fn callback_parameter_type_help_supports_quick_fix_replacement() {
 }
 
 #[test]
+fn async_return_type_help_supports_quick_fix_replacement() {
+    let source = "async function load(): i32 { return 42; }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-missing-promise-return")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///workspace/src/main.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let replacement = lsp
+        .data
+        .as_ref()
+        .and_then(|data| data.get("help"))
+        .and_then(|help| help.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|help| help.as_str())
+        .find_map(crate::server::diagnostic_change_async_return_type_help)
+        .expect("async return type help should be parsed");
+
+    let start = position_to_byte_offset(source, lsp.range.start);
+    let end = position_to_byte_offset(source, lsp.range.end);
+    let mut fixed = source.to_string();
+    fixed.replace_range(start..end, &replacement);
+    assert!(fixed.contains("async function load(): Promise<i32>"));
+}
+
+#[test]
 fn validator_quick_fix_removes_full_decorator() {
     let source = "interface User { @email() @email(\"invalid e-mail\") email: string; }\n";
     let start = source.rfind("@email").unwrap();

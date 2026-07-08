@@ -166,9 +166,9 @@ Este plano define a implementação incremental de `async`/`await` e `Promise<T>
 - [ ] Completion deve sugerir `Promise` e preservar snippets de função async. Item pendente porque `Promise` já é sugerido, mas snippets dedicados de função async ainda não foram adicionados.
 - [ ] Signature help deve mostrar payload correto quando uma função retorna `Promise<T>`.
 - [ ] Inlay hints devem renderizar `Promise<T>` para retornos inferidos.
-- [ ] Diagnósticos de `await` devem aparecer no editor com range preciso.
+- [x] Diagnósticos de `await` devem aparecer no editor com range preciso.
 - [ ] Quick Fix pode sugerir adicionar `async` quando `await` aparece dentro de função não-async, se a mudança for determinística e segura.
-- [ ] Quick Fix pode sugerir trocar retorno declarado `T` por `Promise<T>` em função `async`, se a assinatura for local e editável.
+- [x] Quick Fix pode sugerir trocar retorno declarado `T` por `Promise<T>` em função `async`, se a assinatura for local e editável.
 - [x] Lint `no-unnecessary-await` deve avisar `return await expr` redundante e oferecer Quick Fix no CLI e LSP para remover `await`.
 
 ## Fase 12 — Biblioteca Promise compatível com TypeScript/JavaScript

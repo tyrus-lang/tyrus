@@ -481,6 +481,8 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let mut process_env_sites_used: Vec<Range<usize>> = Vec::new();
     let mut style_text_sites_used: Vec<Range<usize>> = Vec::new();
     let mut figlet_sites_used: Vec<Range<usize>> = Vec::new();
+    let mut async_return_sites_used: Vec<Range<usize>> = Vec::new();
+    let mut await_sites_used: Vec<Range<usize>> = Vec::new();
     for diagnostic in check_result.diagnostics {
         let mut range = diagnostic
             .subject
@@ -582,6 +584,18 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 if let Some(enriched) = enrich_duplicate_declaration(subject, &range, &symbols) {
                     related = enriched.related;
                 }
+            }
+        }
+        if diagnostic.code == "async-missing-promise-return" {
+            if let Some(precise) =
+                locate_async_return_annotation(&tokens, &mut async_return_sites_used)
+            {
+                range = precise;
+            }
+        }
+        if diagnostic.code == "async-await-outside-async" {
+            if let Some(precise) = locate_token(Token::Await, &tokens, &mut await_sites_used) {
+                range = precise;
             }
         }
         if matches!(
@@ -1792,6 +1806,9 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
         "http-status-already-set" => Some(
             "set the HTTP status once and chain metadata methods before `status(...)`".to_string(),
         ),
+        "async-missing-promise-return" => subject
+            .filter(|ty| !ty.starts_with("Promise<"))
+            .map(|ty| format!("change the return type to `Promise<{ty}>`")),
         "http-invalid-error-code" => {
             let suggested = subject.and_then(http_error_code_suggestion);
             Some(match suggested {
@@ -1808,6 +1825,100 @@ fn http_error_code_suggestion(subject: &str) -> Option<&str> {
         .strip_prefix("http-error-code:")
         .and_then(|tail| tail.split_once(':'))
         .map(|(_, suggestion)| suggestion)
+}
+
+fn locate_async_return_annotation(
+    tokens: &[SpannedToken],
+    used: &mut Vec<Range<usize>>,
+) -> Option<Range<usize>> {
+    for (index, token) in tokens.iter().enumerate() {
+        if token.token != Token::Async {
+            continue;
+        }
+        let mut cursor = index + 1;
+        if matches!(
+            tokens.get(cursor).map(|token| &token.token),
+            Some(Token::Function)
+        ) {
+            cursor += 1;
+            if matches!(
+                tokens.get(cursor).map(|token| &token.token),
+                Some(Token::Ident(_))
+            ) {
+                cursor += 1;
+            }
+        }
+        let Some(params_start) = tokens[cursor..]
+            .iter()
+            .position(|token| token.token == Token::LParen)
+            .map(|offset| cursor + offset)
+        else {
+            continue;
+        };
+        let Some(params_end) = matching_token(tokens, params_start, Token::LParen, Token::RParen)
+        else {
+            continue;
+        };
+        let Some(colon_index) = tokens[params_end + 1..]
+            .iter()
+            .position(|token| token.token == Token::Colon)
+            .map(|offset| params_end + 1 + offset)
+        else {
+            continue;
+        };
+        let Some(end_index) = tokens[colon_index + 1..]
+            .iter()
+            .position(|token| matches!(token.token, Token::LBrace | Token::Arrow))
+            .map(|offset| colon_index + 1 + offset)
+        else {
+            continue;
+        };
+        if end_index <= colon_index + 1 {
+            continue;
+        }
+        let range = tokens[colon_index + 1].range.start..tokens[end_index - 1].range.end;
+        if used.iter().any(|claimed| claimed == &range) {
+            continue;
+        }
+        used.push(range.clone());
+        return Some(range);
+    }
+    None
+}
+
+fn locate_token(
+    needle: Token,
+    tokens: &[SpannedToken],
+    used: &mut Vec<Range<usize>>,
+) -> Option<Range<usize>> {
+    for token in tokens.iter().filter(|token| token.token == needle) {
+        if used.iter().any(|claimed| claimed == &token.range) {
+            continue;
+        }
+        used.push(token.range.clone());
+        return Some(token.range.clone());
+    }
+    None
+}
+
+fn matching_token(
+    tokens: &[SpannedToken],
+    start: usize,
+    open: Token,
+    close: Token,
+) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate().skip(start) {
+        if token.token == open {
+            depth += 1;
+        } else if token.token == close {
+            depth = depth.checked_sub(1)?;
+            if depth == 0 {
+                return Some(index);
+            }
+        }
+    }
+    None
 }
 
 fn locate_string_literal(subject: Option<&str>, tokens: &[SpannedToken]) -> Option<Range<usize>> {

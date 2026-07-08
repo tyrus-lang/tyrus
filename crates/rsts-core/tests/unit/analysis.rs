@@ -1101,6 +1101,49 @@ fn force_unwrap_diagnostic_is_error_with_help() {
         .any(|help| help.contains("if (value)")));
 }
 
+#[test]
+fn async_missing_promise_return_diagnostic_points_at_return_type_with_help() {
+    let source = "async function load(): i32 { return 42; }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-missing-promise-return")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("i32").unwrap();
+    assert_eq!(diagnostic.range, expected..expected + "i32".len());
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "change the return type to `Promise<i32>`"));
+}
+
+#[test]
+fn async_arrow_missing_promise_return_diagnostic_points_at_return_type() {
+    let source = "const load = async (): i32 => 42;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-missing-promise-return")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("i32").unwrap();
+    assert_eq!(diagnostic.range, expected..expected + "i32".len());
+}
+
+#[test]
+fn await_outside_async_diagnostic_points_at_await_keyword() {
+    let source = "const load = (value: Promise<i32>): i32 => await value;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-await-outside-async")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("await").unwrap();
+    assert_eq!(diagnostic.range, expected..expected + "await".len());
+}
+
 fn env_schema_fixture(env_source: &str) -> crate::env::EnvSchema {
     let (vars, diagnostics) = crate::env::parse_env_source(env_source);
     assert!(

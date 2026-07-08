@@ -794,10 +794,11 @@ impl TypeChecker {
             } else if let Some(payload) = promise_payload(&ret_type) {
                 payload.clone()
             } else {
+                let ret_type_subject = ret_type.to_string();
                 self.error(
                     "async-missing-promise-return",
                     format!("async function must return `Promise<T>`, found `{ret_type}`"),
-                    None,
+                    Some(&ret_type_subject),
                 );
                 ret_type.clone()
             }
