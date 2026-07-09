@@ -22,3 +22,31 @@ features:
   - title: Backend first
     details: Built-in direction for HTTP APIs, tooling, and native runtime modules.
 ---
+
+<div class="vp-doc">
+
+## rsts in Action
+
+::: code-group
+
+```rsts [Function]
+function add(left: i32, right: i32): i32 {
+    return left + right;
+}
+```
+
+```rsts [Optional]
+const name: string? = getName();
+const label: string = name ?? "anonymous";
+```
+
+```rsts [Interface]
+interface User {
+    id: i32;
+    email: string;
+}
+```
+
+:::
+
+</div>

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 48" role="img" aria-label="rsts logo">
+  <rect width="48" height="48" rx="10" fill="#111827"/>
+  <path d="M13 13h22v6H22v5h11v6H22v5h13v6H13V13Z" fill="#38bdf8"/>
+  <path d="M12 11h24v3H12v-3Z" fill="#f97316"/>
+  <text x="60" y="32" fill="#e5e7eb" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="24" font-weight="700">rsts</text>
+</svg>
