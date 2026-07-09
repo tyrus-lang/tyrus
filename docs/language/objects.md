@@ -1,0 +1,101 @@
+---
+title: Objects and Interfaces
+description: Interfaces, type aliases, optional and readonly fields, object updates, unions, and type utilities.
+---
+
+# Objects and Interfaces
+
+rsts uses TypeScript-style object syntax, but named interfaces and object aliases lower to native struct layouts.
+
+## Interfaces
+
+```rsts
+interface User {
+    readonly id: i32;
+    name: string;
+    nickname?: string;
+    active: boolean;
+}
+
+const user: User = {
+    id: 1,
+    name: "Ada",
+    active: true,
+};
+
+const renamed: User = {
+    ...user,
+    name: "Grace",
+};
+```
+
+`readonly` prevents field reassignment. Optional fields read as `T?` and must be handled with narrowing or `??`. Object literals are checked for missing, extra and incorrectly typed fields. Object spread creates immutable updates with the same interface layout as the source object.
+
+## Nominal Native Layout
+
+Unlike TypeScript, rsts does not treat every matching object shape as interchangeable. Interfaces are native named product types, so passing a `CompleteUser` where `SummaryUser` is expected requires an explicit conversion object.
+
+```rsts
+interface SummaryUser {
+    id: i32;
+}
+
+interface CompleteUser {
+    id: i32;
+    name: string;
+}
+
+const complete: CompleteUser = { id: 99, name: "TitenQ" };
+const summary: SummaryUser = { id: complete.id };
+```
+
+## Type Aliases
+
+```rsts
+type Point = {
+    x: i32;
+    y: i32;
+};
+```
+
+For object shapes, `type` and `interface` are equivalent in native layout. A `type` alias can also name unions, tuples, function types and utility types.
+
+## Type Utilities
+
+rsts provides compile-time utilities such as `keyof`, `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, K>`, `Omit<T, K>`, `Record<K, T>`, conditional types, `infer`, `ReturnType<T>`, `Parameters<T>`, `Exclude<T, U>` and `Extract<T, U>`.
+
+```rsts
+interface Account {
+    id: i32;
+    email: string;
+    active: boolean;
+}
+
+type AccountKey = keyof Account;
+type AccountPatch = Partial<Account>;
+type PublicAccount = Omit<Account, "active">;
+type Handler = (i32) => string;
+type HandlerResult = ReturnType<Handler>;
+```
+
+## Union Types
+
+```rsts
+type Shape =
+    | { kind: "circle"; radius: f64 }
+    | { kind: "square"; size: f64 }
+    | { kind: "rect"; width: f64; height: f64 };
+
+const printShape = (shape: Shape): void => {
+    if (shape.kind === "circle") {
+        console.log(shape.radius);
+    } else if (shape.kind === "square") {
+        console.log(shape.size);
+    } else {
+        console.log(shape.width);
+        console.log(shape.height);
+    }
+};
+```
+
+Tagged unions narrow through literal discriminant checks. The compiler tracks positive and negative branches so each branch exposes the fields available for the narrowed variant set.

@@ -1,0 +1,63 @@
+---
+title: Validator Decorations
+description: Anotaciones nativas de validación para interfaces, tipos de objeto, parámetros de función, fronteras HTTP y comprobaciones de runtime.
+---
+
+# Validator Decorations
+
+Validator Decorations son anotaciones nativas de validación de rsts. Pueden adjuntarse a campos de interface, campos de tipos de objeto y parámetros de función. El compilador verifica que cada validator exista, apunte a un tipo compatible y reciba argumentos literales del tipo esperado.
+
+## Ejemplo
+
+```rsts
+interface UserInput {
+    @minLength(3)
+    name: string;
+
+    @email("invalid e-mail")
+    primaryEmail: string;
+
+    @min(18)
+    age: i32;
+}
+
+const divide = (a: f64, @notEqual(0, "division by zero is not allowed") b: f64): f64 => a / b;
+```
+
+La validación en tiempo de compilación corre cuando el compilador ve un valor literal. La validación en runtime se emite para valores dinámicos en parámetros decorados, literales de objeto y updates de objeto.
+
+## Familias de Validators
+
+| Familia | Ejemplos |
+| --- | --- |
+| Numéricos | `@min`, `@max`, `@range`, `@positive`, `@negative`, `@nonNegative`, `@nonPositive`, `@multipleOf`, `@powerOfTwo`, `@integer`, `@safeInteger`, `@port`, `@statusCode` |
+| String | `@minLength`, `@maxLength`, `@length`, `@notEmpty`, `@notBlank`, `@isTrimmed`, `@isLowercase`, `@isUppercase`, `@startsWith`, `@endsWith`, `@includes`, `@regex` |
+| Formato | `@email`, `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6`, `@e164`, `@cep`, `@cpf`, `@cnpj` |
+| Arrays y valores | `@minItems`, `@maxItems`, `@lengthItems`, `@notEmptyItems`, `@unique`, `@in`, `@notIn`, `@equal`, `@notEqual`, `@notNull`, `@optional`, `@required` |
+| Frontera HTTP | `@body()` |
+
+## Operación del Validator
+
+```rsts
+interface ProductFilter {
+    @min(5)
+    pageSize: i32;
+}
+
+const buildFilter = (pageSize: i32): ProductFilter => {
+    return { pageSize: pageSize };
+};
+```
+
+Para interfaces nombradas, codegen emite un validator nativo oculto como `rsts_validate_ProductFilter` y lo llama desde literales de objeto tipados y updates de objeto. Parámetros de función decorados también reciben validators nativos ocultos. Comprobaciones de runtime que fallan llaman `rsts_panic_validation`, imprimen en stderr y terminan el proceso.
+
+## Validators con RegExp
+
+```rsts
+interface SlugInput {
+    @regex(/^[a-z0-9-]+$/)
+    slug: string;
+}
+```
+
+`@regex` usa el tipo nativo `RegExp`. Las flags soportadas son `i`, `m`, `s` y `x`; look-around y backreferences no son soportados intencionalmente porque el runtime usa Rust `regex`.

@@ -1,0 +1,69 @@
+---
+title: Funções, Closures e Generics
+description: Arrow functions, valores de função, closures, funções genéricas, constraints e monomorfização.
+---
+
+# Funções, Closures e Generics
+
+rsts usa arrow functions no estilo TypeScript e valores de função nativos.
+
+## Funções
+
+```rsts
+const add = (a: i32, b: i32): i32 => {
+    return a + b;
+};
+
+const double = (n: i32): i32 => n * 2;
+
+const greet = (name: string): void => {
+    console.log("hello");
+    console.log(name);
+};
+```
+
+Assinaturas de função incluem tipos de parâmetros e retorno. Corpos de expressão retornam implicitamente. Uma função non-`void` deve retornar um valor em todo caminho alcançável.
+
+## Valores de Função
+
+```rsts
+const double: (i32) => i32 = (value: i32): i32 => value * 2;
+const result: i32 = double(21);
+```
+
+Valores de função podem ser armazenados e chamados. Eles podem capturar valores lexicais, sujeitos às regras de ownership e lifetime.
+
+## Parâmetros Mutáveis
+
+```rsts
+const increment = (mut n: i32): i32 => {
+    n += 1;
+    return n;
+};
+```
+
+`mut` permite reatribuição dentro do corpo da função sem tornar o binding do chamador mutável.
+
+## Closures
+
+```rsts
+const factor: i32 = 3;
+const offset: i32 = 2;
+const transform: (i32) => i32 = (value: i32): i32 => value * factor + offset;
+console.log(transform(10));
+```
+
+Valores de função usam uma representação nativa de closure com ponteiro de função e ponteiro de ambiente. Callbacks síncronos de arrays funcionais podem capturar valores lexicais sem transferir ownership do recurso capturado.
+
+## Generics
+
+```rsts
+const identity = <T>(value: T): T => value;
+const first = <T extends string>(value: T): T => value;
+
+const number: i32 = identity<i32>(42);
+const message: string = identity("rsts");
+const constrained: string = first("native");
+```
+
+Funções genéricas usam monomorfização nativa: o compilador emite uma especialização LLVM por combinação concreta de tipos. A substituição genérica funciona em arrays, referências, opcionais e tipos de função.

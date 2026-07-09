@@ -1,0 +1,63 @@
+---
+title: Variables de Entorno
+description: Archivos .env tipados, validación, diagnósticos, artefactos sealed y acceso mediante process.env.
+---
+
+# Variables de Entorno
+
+Cuando `rsts.json` define `security.envFile`, el compilador lee ese archivo `.env` y expone variables mediante `process.env` con tipos estáticos. El binario no embebe secrets. El compilador y el Language Server comparten el mismo análisis.
+
+## Configuración
+
+```json
+{
+  "security": {
+    "envFile": ".env",
+    "envSealed": false
+  }
+}
+```
+
+## .env Tipado
+
+```dotenv
+@type(string)
+@in(["development", "production", "test", "staging"])
+RSTS_ENV=development
+
+@type(u32)
+@port("PORT must be a registered port between 1024 and 49151")
+PORT=3000
+
+@type(string)
+SECRET=key=with=multiple=equals
+```
+
+El parser separa en el primer `=`, exige valor, elimina comillas opcionales, soporta interpolación `${VAR}`, ignora comentarios y líneas en blanco, acepta `export KEY=value` y trata `#` inline como parte del valor. Toda variable debe tener `@type`, raw o comentado como `# @type(...)` para compatibilidad con otros loaders de `.env`.
+
+## Acceso
+
+```rsts
+const environment = process.env.RSTS_ENV;
+const port = process.env.PORT;
+const { RSTS_ENV, PORT } = process.env;
+console.log(`[${environment}] listening on ${port}`);
+```
+
+Member access y destructuring se tipan desde la declaración del `.env`. El acceso indexado como `process.env["PORT"]` se rechaza para que el compilador conserve garantías estáticas.
+
+## Diagnósticos
+
+Diagnósticos comunes incluyen `env-missing-type`, `env-missing-value`, `env-unknown-type`, `env-undefined-reference`, `env-cyclic-reference`, `env-export-raw-decorator`, `env-index-access`, `env-syntax`, `env-duplicate-variable`, `env-value-invalid`, `env-undeclared-variable`, `env-not-configured`, `env-invalid-process-use` y `env-file-missing`.
+
+## Resolución en Runtime
+
+Los valores en runtime se resuelven en este orden: el entorno real del proceso gana, y el archivo `.env` es fallback. La inicialización valida presencia, `@type` y Validator Decorations compatibles antes de ejecutar código de usuario. Los fallos imprimen en stderr y terminan con status distinto de cero.
+
+## Env Sealed
+
+Define `security.envSealed` como `true` para cifrar la fuente del env en `target/.env.sealed` con `age`. El binario generado pasa a exigir `.env.sealed` junto al ejecutable y rechaza fingerprints o claves incompatibles. Usa `rsts build --rotate-seal-key` para generar un nuevo par de claves y reseal.
+
+## .env.example
+
+rsts mantiene un espejo seguro `<envFile>.example` junto al archivo de env, preservando orden y decorators mientras limpia valores después de `=`. Este archivo está pensado para commit.

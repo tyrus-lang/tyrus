@@ -1,0 +1,69 @@
+---
+title: Funciones, Closures y Generics
+description: Arrow functions, valores de función, closures, funciones genéricas, constraints y monomorfización.
+---
+
+# Funciones, Closures y Generics
+
+rsts usa arrow functions estilo TypeScript y valores de función nativos.
+
+## Funciones
+
+```rsts
+const add = (a: i32, b: i32): i32 => {
+    return a + b;
+};
+
+const double = (n: i32): i32 => n * 2;
+
+const greet = (name: string): void => {
+    console.log("hello");
+    console.log(name);
+};
+```
+
+Las firmas de función incluyen tipos de parámetros y retorno. Los cuerpos de expresión retornan implícitamente. Una función non-`void` debe retornar un valor en todo camino alcanzable.
+
+## Valores de Función
+
+```rsts
+const double: (i32) => i32 = (value: i32): i32 => value * 2;
+const result: i32 = double(21);
+```
+
+Los valores de función pueden almacenarse y llamarse. Pueden capturar valores léxicos, sujetos a reglas de ownership y lifetime.
+
+## Parámetros Mutables
+
+```rsts
+const increment = (mut n: i32): i32 => {
+    n += 1;
+    return n;
+};
+```
+
+`mut` permite reasignación dentro del cuerpo de la función sin volver mutable el binding del llamador.
+
+## Closures
+
+```rsts
+const factor: i32 = 3;
+const offset: i32 = 2;
+const transform: (i32) => i32 = (value: i32): i32 => value * factor + offset;
+console.log(transform(10));
+```
+
+Los valores de función usan una representación nativa de closure con puntero de función y puntero de entorno. Callbacks síncronos de arrays funcionales pueden capturar valores léxicos sin transferir ownership del recurso capturado.
+
+## Generics
+
+```rsts
+const identity = <T>(value: T): T => value;
+const first = <T extends string>(value: T): T => value;
+
+const number: i32 = identity<i32>(42);
+const message: string = identity("rsts");
+const constrained: string = first("native");
+```
+
+Las funciones genéricas usan monomorfización nativa: el compilador emite una especialización LLVM por combinación concreta de tipos. La sustitución genérica funciona en arrays, referencias, opcionales y tipos de función.

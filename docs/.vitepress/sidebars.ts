@@ -6,12 +6,23 @@ const labels: Record<DocsLocale, Record<string, string>> = {
   en: {
     docs: 'Docs',
     guideOverview: 'Overview',
+    architecture: 'Architecture',
+    configuration: 'Project Configuration',
+    environment: 'Environment Variables',
     gettingStarted: 'Getting Started',
     syntaxOverview: 'Syntax Overview',
     changelog: 'Changelog',
     language: 'Language',
     types: 'Types',
+    ownership: 'Ownership and Borrowing',
+    objects: 'Objects and Interfaces',
+    functionsGenerics: 'Functions and Generics',
+    collections: 'Collections',
     controlFlow: 'Control Flow',
+    operators: 'Operators',
+    patternMatching: 'Pattern Matching',
+    validators: 'Validators',
+    regexp: 'RegExp',
     asyncAwait: 'Async and Await',
     errors: 'Errors and Diagnostics',
     nativeModules: 'Native Modules',
@@ -27,12 +38,23 @@ const labels: Record<DocsLocale, Record<string, string>> = {
   pt: {
     docs: 'Docs',
     guideOverview: 'Visão geral',
+    architecture: 'Arquitetura',
+    configuration: 'Configuração do projeto',
+    environment: 'Variáveis de ambiente',
     gettingStarted: 'Primeiros passos',
     syntaxOverview: 'Visão geral da sintaxe',
     changelog: 'Changelog',
     language: 'Linguagem',
     types: 'Tipos',
+    ownership: 'Ownership e borrowing',
+    objects: 'Objetos e interfaces',
+    functionsGenerics: 'Funções e generics',
+    collections: 'Coleções',
     controlFlow: 'Fluxo de controle',
+    operators: 'Operadores',
+    patternMatching: 'Pattern matching',
+    validators: 'Validators',
+    regexp: 'RegExp',
     asyncAwait: 'Async e Await',
     errors: 'Erros e diagnósticos',
     nativeModules: 'Módulos nativos',
@@ -48,12 +70,23 @@ const labels: Record<DocsLocale, Record<string, string>> = {
   es: {
     docs: 'Docs',
     guideOverview: 'Vista general',
+    architecture: 'Arquitectura',
+    configuration: 'Configuración del proyecto',
+    environment: 'Variables de entorno',
     gettingStarted: 'Primeros pasos',
     syntaxOverview: 'Vista general de la sintaxis',
     changelog: 'Changelog',
     language: 'Lenguaje',
     types: 'Tipos',
+    ownership: 'Ownership y borrowing',
+    objects: 'Objetos e interfaces',
+    functionsGenerics: 'Funciones y generics',
+    collections: 'Colecciones',
     controlFlow: 'Flujo de control',
+    operators: 'Operadores',
+    patternMatching: 'Pattern matching',
+    validators: 'Validators',
+    regexp: 'RegExp',
     asyncAwait: 'Async y Await',
     errors: 'Errores y diagnósticos',
     nativeModules: 'Módulos nativos',
@@ -78,6 +111,9 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
       collapsed: false,
       items: [
         { text: t.guideOverview, link: withLocale('/docs/') },
+        { text: t.architecture, link: withLocale('/docs/architecture') },
+        { text: t.configuration, link: withLocale('/docs/configuration') },
+        { text: t.environment, link: withLocale('/docs/environment') },
         { text: t.gettingStarted, link: withLocale('/docs/getting-started') },
         { text: t.syntaxOverview, link: withLocale('/docs/syntax') },
         { text: t.changelog, link: withLocale('/changelog') }
@@ -88,7 +124,15 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
       collapsed: true,
       items: [
         { text: t.types, link: withLocale('/language/types') },
+        { text: t.ownership, link: withLocale('/language/ownership') },
+        { text: t.objects, link: withLocale('/language/objects') },
+        { text: t.functionsGenerics, link: withLocale('/language/functions-generics') },
+        { text: t.collections, link: withLocale('/language/collections') },
         { text: t.controlFlow, link: withLocale('/language/control-flow') },
+        { text: t.operators, link: withLocale('/language/operators') },
+        { text: t.patternMatching, link: withLocale('/language/pattern-matching') },
+        { text: t.validators, link: withLocale('/language/validators') },
+        { text: t.regexp, link: withLocale('/language/regexp') },
         { text: t.asyncAwait, link: withLocale('/language/async-await') },
         { text: t.errors, link: withLocale('/language/errors') }
       ]
@@ -112,6 +156,20 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/http/') }
+          ]
+        },
+        {
+          text: 'rsts:cli',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/cli/') }
+          ]
+        },
+        {
+          text: 'rsts:utils',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/utils/') }
           ]
         }
       ]

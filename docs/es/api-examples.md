@@ -1,49 +1,109 @@
 ---
-outline: deep
+title: Ejemplos de la API de Runtime
+description: Ejemplos prácticos de rsts con interfaces, validators, pattern matching, pipelines y módulos nativos.
 ---
 
-# Ejemplos de API de Runtime
+# Ejemplos de la API de Runtime
 
-Esta página demuestra el uso de algunas APIs de runtime proporcionadas por VitePress.
+Estos ejemplos muestran el estilo esperado en programas rsts: sintaxis TypeScript-like, tipos explícitos cuando ayudan a la lectura, módulos de runtime nativos y semántica de seguridad basada en Rust.
 
-La API principal `useData()` puede usarse para acceder a datos de site, theme y page de la página actual. Funciona tanto en archivos `.md` como en archivos `.vue`:
+## Interface y validators
 
-```md
-<script setup>
-import { useData } from 'vitepress'
+```typescript
+interface CreateUserInput {
+    @minLength(3)
+    name: string;
 
-const { theme, page, frontmatter } = useData()
-</script>
+    @email("invalid e-mail")
+    email: string;
 
-## Results
+    @min(18)
+    age: i32;
+}
 
-### Theme Data
-<pre>{{ theme }}</pre>
-
-### Page Data
-<pre>{{ page }}</pre>
-
-### Page Frontmatter
-<pre>{{ frontmatter }}</pre>
+const input: CreateUserInput = {
+    name: "Ada",
+    email: "ada@example.com",
+    age: 37,
+};
 ```
 
-<script setup>
-import { useData } from 'vitepress'
+Validator decorations se verifican en tiempo de compilación para valores literales y en runtime para valores dinámicos.
 
-const { site, theme, page, frontmatter } = useData()
-</script>
+## Pattern matching
 
-## Resultados
+```typescript
+enum PaymentStatus {
+    Pending,
+    Paid,
+    Refused,
+}
 
-### Datos del Tema
-<pre>{{ theme }}</pre>
+const label = match (status) {
+    when (PaymentStatus.Pending) => "pending";
+    when (PaymentStatus.Paid) => "paid";
+    when (PaymentStatus.Refused) => "refused";
+};
 
-### Datos de la Página
-<pre>{{ page }}</pre>
+console.log(label);
+```
 
-### Frontmatter de la Página
-<pre>{{ frontmatter }}</pre>
+`match` sobre conjuntos cerrados se verifica por exhaustividad.
 
-## Más
+## Operador pipeline
 
-Consulta la documentación de la [lista completa de APIs de runtime](https://vitepress.dev/reference/runtime-api#usedata).
+```typescript
+const normalize = (value: string): string => value.trim().toLowerCase();
+const slugify = (value: string): string => value.replace(" ", "-");
+
+const slug = " RSTS Docs "
+    |> normalize(%)
+    |> slugify(%);
+
+console.log(slug);
+```
+
+El placeholder `%` marca dónde se pasa el valor del pipeline a la siguiente llamada.
+
+## Módulo de archivos
+
+```typescript
+import { readFileSync, writeFileSync } from "rsts:fs";
+
+const contents: string = readFileSync("README.md");
+writeFileSync("target/readme-copy.md", contents);
+```
+
+`rsts:fs` está implementado por el runtime nativo, no por Node.js.
+
+## Controller HTTP
+
+```typescript
+import { HttpStatus } from "rsts:http";
+
+interface HealthResponse {
+    ok: boolean;
+}
+
+export function health(reply: HttpReply): void {
+    const response: HealthResponse = { ok: true };
+    reply.status(HttpStatus.Ok).send(response);
+}
+```
+
+Las reglas de lint para API prefieren `HttpStatus`, exigen que caminos exitosos del controller envíen respuesta y mantienen separadas las capas route, controller, service y repository.
+
+## Helpers CLI
+
+```typescript
+import { confirm, prompt, styleText } from "rsts:cli";
+
+const projectName: string = prompt("Project name");
+const install: boolean = confirm("Install dependencies?");
+
+console.error(styleText("green", "created"));
+console.log(projectName);
+console.log(install);
+```
+
+UI chrome de terminal va a stderr para mantener stdout útil para salida de datos.

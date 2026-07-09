@@ -1,0 +1,63 @@
+---
+title: Environment Variables
+description: Typed .env files, validation, diagnostics, sealed env artifacts, and process.env access.
+---
+
+# Environment Variables
+
+When `rsts.json` sets `security.envFile`, the compiler reads that `.env` file and exposes variables through `process.env` with static types. The binary does not embed secrets. The compiler and Language Server share the same analysis.
+
+## Configuration
+
+```json
+{
+  "security": {
+    "envFile": ".env",
+    "envSealed": false
+  }
+}
+```
+
+## Typed .env
+
+```dotenv
+@type(string)
+@in(["development", "production", "test", "staging"])
+RSTS_ENV=development
+
+@type(u32)
+@port("PORT must be a registered port between 1024 and 49151")
+PORT=3000
+
+@type(string)
+SECRET=key=with=multiple=equals
+```
+
+The parser splits at the first `=`, requires a value, strips optional quotes, supports `${VAR}` interpolation, ignores comments and blank lines, accepts `export KEY=value`, and treats inline `#` as part of the value. Every variable must have `@type`, either raw or commented as `# @type(...)` for compatibility with other `.env` loaders.
+
+## Access
+
+```rsts
+const environment = process.env.RSTS_ENV;
+const port = process.env.PORT;
+const { RSTS_ENV, PORT } = process.env;
+console.log(`[${environment}] listening on ${port}`);
+```
+
+Member access and destructuring are typed from the `.env` declaration. Indexed access such as `process.env["PORT"]` is rejected so the compiler can keep static guarantees.
+
+## Diagnostics
+
+Common diagnostics include `env-missing-type`, `env-missing-value`, `env-unknown-type`, `env-undefined-reference`, `env-cyclic-reference`, `env-export-raw-decorator`, `env-index-access`, `env-syntax`, `env-duplicate-variable`, `env-value-invalid`, `env-undeclared-variable`, `env-not-configured`, `env-invalid-process-use`, and `env-file-missing`.
+
+## Runtime Resolution
+
+Runtime values resolve in this order: the real process environment wins, and the `.env` file is the fallback. Startup validates presence, `@type`, and compatible Validator Decorations before user code runs. Failures print to stderr and exit non-zero.
+
+## Sealed Env
+
+Set `security.envSealed` to `true` to encrypt the env source into `target/.env.sealed` with `age`. The generated binary then requires `.env.sealed` next to the executable and rejects mismatched fingerprints or keys. Use `rsts build --rotate-seal-key` to generate a new key pair and reseal.
+
+## .env.example
+
+rsts keeps a safe `<envFile>.example` mirror next to the env file, preserving order and decorators while clearing values after `=`. This file is intended to be committed.

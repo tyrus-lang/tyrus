@@ -1,15 +1,11 @@
 ---
 title: Formatter
-description: Overview of the rsts formatter and formatting configuration.
+description: Complete rsts-fmt command and configuration reference.
 ---
 
 # Formatter
 
-The rsts formatter normalizes source files according to project configuration.
-
-## Configuration
-
-Formatting options are documented in the repository `RSTS-FMT.md` file and should be mirrored here as the documentation site matures.
+`rsts fmt` formats `.rsts` source files from the project root. The formatter reads `rsts-fmt.json` when it exists; every key is optional and omitted keys use the built-in default.
 
 ## Commands
 
@@ -21,8 +17,79 @@ rsts fmt --init
 rsts fmt --default
 ```
 
-`--check` reports whether files are already formatted. `--stdout` prints formatted output for explicit paths. `--init` adds missing options to `rsts-fmt.json` while preserving existing values. `--default` resets `rsts-fmt.json` to default values.
+`rsts fmt` rewrites project files in place. `--check` verifies formatting without writing files and is the CI-friendly mode. `--stdout` prints formatted output for explicit paths. `--init` creates or updates `rsts-fmt.json` by adding missing options while preserving existing values. `--default` resets `rsts-fmt.json` to the full default configuration.
 
-## Status
+## Example Configuration
 
-The formatter is part of the repository tooling and should stay documented alongside `RSTS-FMT.md` until the website becomes the canonical user-facing reference.
+```json
+{
+  "array_expand": "simple",
+  "blank_lines": "collapse",
+  "blank_lines_around_blocks": true,
+  "blank_lines_around_decorations": true,
+  "brace_spacing": true,
+  "brace_style": "same-line",
+  "final_newline": true,
+  "indent_style": "spaces",
+  "indent_width": 4,
+  "imports_sort": true,
+  "line_width": 80,
+  "object_expand": "simple",
+  "pipeline_chain_layout": "line-by-line",
+  "quote_style": "double",
+  "remove_unused_imports": true,
+  "trailing_comma": "es5"
+}
+```
+
+## Options
+
+| Option | Default | Values | Purpose |
+|--------|---------|--------|---------|
+| `array_expand` | `"simple"` | `"simple"`, `"expand-all"` | Controls when array literals expand to multiple lines. |
+| `blank_lines` | `"collapse"` | `"collapse"`, `"off"` | Controls blank lines between imports, declarations, statements, and control-flow blocks. |
+| `blank_lines_around_blocks` | `true` | `true`, `false` | Adds blank lines before and after block statements and function declarations. |
+| `blank_lines_around_decorations` | `true` | `true`, `false` | Adds separation around decorated interface/type fields. |
+| `brace_spacing` | `true` | `true`, `false` | Prints object literals as `{ x: 1 }` or `{x: 1}`. |
+| `brace_style` | `"same-line"` | `"same-line"`, `"next-line"` | Controls opening braces for function bodies and control-flow blocks. |
+| `final_newline` | `true` | `true`, `false` | Ensures the file ends with a trailing newline. |
+| `indent_style` | `"spaces"` | `"spaces"`, `"tab"` | Selects spaces or tabs for indentation. |
+| `indent_width` | `4` | integer `>= 0` | Number of spaces per indentation level when `indent_style` is `"spaces"`. |
+| `imports_sort` | `true` | `true`, `false` | Sorts imports by module path and keeps `rsts:*` module imports first. |
+| `line_width` | `80` | integer `>= 0` | Expands arrays, objects, call arguments, and ternaries that exceed the configured width. |
+| `object_expand` | `"simple"` | `"simple"`, `"expand-all"` | Controls when object literals expand to multiple lines. |
+| `pipeline_chain_layout` | `"line-by-line"` | `"line-by-line"`, `"inline"` | Controls layout for chains that use more than one `|>`. |
+| `quote_style` | `"double"` | `"double"`, `"single"` | Selects preferred string literal quotes. |
+| `remove_unused_imports` | `true` | `true`, `false` | Removes unused import specifiers or entire unused import declarations. |
+| `trailing_comma` | `"es5"` | `"es5"`, `"all"`, `"none"` | Controls trailing commas in multi-line arrays and objects. |
+
+## Decorated Fields
+
+`blank_lines_around_decorations` keeps validator-heavy interfaces readable.
+
+```typescript
+interface ProductFilter {
+    @notEmpty()
+    query: string;
+
+    @min(5)
+    pageSize: i32;
+}
+```
+
+## Pipeline Layout
+
+`pipeline_chain_layout` is useful for functional transformations because each step stays easy to scan.
+
+```typescript
+const result = value
+    |> normalize
+    |> validate(%)
+    |> save(%);
+```
+
+Set it to `"inline"` when the project prefers compact short chains.
+
+```typescript
+const result = value |> normalize |> validate(%) |> save(%);
+```

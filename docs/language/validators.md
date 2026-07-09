@@ -1,0 +1,63 @@
+---
+title: Validator Decorations
+description: Native validation annotations for interfaces, object types, function parameters, HTTP boundaries, and runtime checks.
+---
+
+# Validator Decorations
+
+Validator Decorations are native validation annotations for rsts. They can be attached to interface fields, object type fields and function parameters. The compiler checks that each validator exists, targets a compatible type and receives literal arguments of the expected kind.
+
+## Example
+
+```rsts
+interface UserInput {
+    @minLength(3)
+    name: string;
+
+    @email("invalid e-mail")
+    primaryEmail: string;
+
+    @min(18)
+    age: i32;
+}
+
+const divide = (a: f64, @notEqual(0, "division by zero is not allowed") b: f64): f64 => a / b;
+```
+
+Compile-time validation runs when the compiler sees a literal value. Runtime validation is emitted for dynamic values in decorated parameters, object literals and object updates.
+
+## Validator Families
+
+| Family | Examples |
+| --- | --- |
+| Numeric | `@min`, `@max`, `@range`, `@positive`, `@negative`, `@nonNegative`, `@nonPositive`, `@multipleOf`, `@powerOfTwo`, `@integer`, `@safeInteger`, `@port`, `@statusCode` |
+| String | `@minLength`, `@maxLength`, `@length`, `@notEmpty`, `@notBlank`, `@isTrimmed`, `@isLowercase`, `@isUppercase`, `@startsWith`, `@endsWith`, `@includes`, `@regex` |
+| Format | `@email`, `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6`, `@e164`, `@cep`, `@cpf`, `@cnpj` |
+| Arrays and values | `@minItems`, `@maxItems`, `@lengthItems`, `@notEmptyItems`, `@unique`, `@in`, `@notIn`, `@equal`, `@notEqual`, `@notNull`, `@optional`, `@required` |
+| HTTP boundary | `@body()` |
+
+## Validator Operation
+
+```rsts
+interface ProductFilter {
+    @min(5)
+    pageSize: i32;
+}
+
+const buildFilter = (pageSize: i32): ProductFilter => {
+    return { pageSize: pageSize };
+};
+```
+
+For named interfaces, codegen emits a hidden native validator such as `rsts_validate_ProductFilter` and calls it from typed object literals and object updates. Decorated function parameters also get hidden native validators. Failed runtime checks call `rsts_panic_validation`, print to stderr and stop the process.
+
+## RegExp Validators
+
+```rsts
+interface SlugInput {
+    @regex(/^[a-z0-9-]+$/)
+    slug: string;
+}
+```
+
+`@regex` uses the native `RegExp` type. Supported flags are `i`, `m`, `s` and `x`; look-around and backreferences are intentionally not supported because the runtime uses Rust `regex`.

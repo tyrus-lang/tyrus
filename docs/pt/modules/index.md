@@ -1,28 +1,32 @@
 ---
-title: Módulos Nativos
-description: Estrutura da documentação para módulos nativos expostos pelo rsts.
+title: Módulos nativos
+description: APIs de runtime expostas por caminhos de import estáveis rsts:*.
 ---
 
-# Módulos Nativos
+# Módulos nativos
 
-Módulos nativos expõem funcionalidades de runtime por caminhos de import estáveis `rsts:*`.
+Módulos nativos expõem funcionalidades de runtime por caminhos de import estáveis `rsts:*`. Eles mantêm a API no código fonte em estilo TypeScript-like enquanto a implementação é baseada em Rust e linkada em binários nativos.
 
-Módulos nativos são implementados pelo compilador e pelo runtime do rsts. Eles devem ser documentados apenas quando seus imports públicos, tipos, erros e comportamento de code generation estiverem estáveis o suficiente para usuários dependerem deles.
+## Módulos disponíveis
 
-## Padrão de Página de Módulo
+| Módulo | Finalidade |
+|--------|------------|
+| [`rsts:fs`](./fs/) | Leitura e escrita síncrona de arquivos para programas nativos. |
+| [`rsts:http`](./http/) | Servidor HTTP, rotas, resposta, status e helpers orientados a API. |
+| [`rsts:cli`](./cli/) | Prompts de terminal, estilos, spinners e helpers de apresentação CLI. |
+| [`rsts:utils`](./utils/) | Pequenas utilidades de runtime como acesso ao ambiente. |
 
-Cada módulo nativo deve usar a mesma estrutura de página:
+## Estilo de import
 
-- Página de overview com imports suportados e status de estabilidade.
-- Uma página por função pública, método, enum ou tipo exportado.
-- Comportamento de erros e diagnósticos quando a API puder falhar.
-- Pequenos exemplos executáveis depois que a API estiver estável.
+```typescript
+import { readFileSync } from "rsts:fs";
+import { HttpStatus } from "rsts:http";
+import { prompt } from "rsts:cli";
+import { env } from "rsts:utils";
+```
 
-## Módulos Atuais
+Imports `rsts:*` são resolvidos pelo compilador. Eles não são pacotes npm e não dependem de Node.js.
 
-- [rsts:fs](./fs/)
-- [rsts:http](./http/)
+## Fronteira de runtime
 
-## Estabilidade
-
-A árvore de módulos já está disponível para manter links e estrutura de busca estáveis. Páginas individuais de funções ainda podem ser placeholders quando a API de runtime não estiver finalizada.
+Módulos nativos devem documentar imports públicos, tipos de retorno, comportamento de erro e diagnósticos antes de serem tratados como estáveis. APIs que imprimem UI chrome de terminal usam stderr para manter stdout reservado à saída normal do programa.

@@ -1,28 +1,32 @@
 ---
 title: Native Modules
-description: Documentation structure for native modules exposed by rsts.
+description: Runtime APIs exposed through stable rsts:* import paths.
 ---
 
 # Native Modules
 
-Native modules expose runtime functionality through stable `rsts:*` import paths.
+Native modules expose runtime functionality through stable `rsts:*` import paths. They keep the source-level API TypeScript-like while the implementation is backed by Rust and linked into native binaries.
 
-Native modules are implemented by the rsts compiler and runtime. They should be documented only when their public imports, types, errors, and code generation behavior are stable enough for users to rely on.
+## Available Modules
 
-## Module Page Pattern
+| Module | Purpose |
+|--------|---------|
+| [`rsts:fs`](./fs/) | Synchronous file reads and writes for native programs. |
+| [`rsts:http`](./http/) | HTTP server, route, response, status, and API-oriented helpers. |
+| [`rsts:cli`](./cli/) | Terminal prompts, styling, spinners, and CLI presentation helpers. |
+| [`rsts:utils`](./utils/) | Small runtime utilities such as environment access. |
 
-Each native module should use the same page structure:
+## Import Style
 
-- Overview page with supported imports and stability status.
-- One page per public function, method, enum, or exported type.
-- Error behavior and diagnostics when the API can fail.
-- Small executable examples once the API is stable.
+```typescript
+import { readFileSync } from "rsts:fs";
+import { HttpStatus } from "rsts:http";
+import { prompt } from "rsts:cli";
+import { env } from "rsts:utils";
+```
 
-## Current Modules
+`rsts:*` imports are resolved by the compiler. They are not npm packages and they do not require Node.js.
 
-- [rsts:fs](./fs/)
-- [rsts:http](./http/)
+## Runtime Boundary
 
-## Stability
-
-The module tree is available now so links and search structure are stable. Individual function pages may still be placeholders when the runtime API is not finalized.
+Native modules should document their public imports, return types, error behavior, and diagnostics before being considered stable. APIs that print terminal UI chrome use stderr so stdout remains reserved for normal program output.

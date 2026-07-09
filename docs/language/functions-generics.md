@@ -1,0 +1,69 @@
+---
+title: Functions, Closures, and Generics
+description: Arrow functions, function values, closures, generic functions, constraints, and monomorphization.
+---
+
+# Functions, Closures, and Generics
+
+rsts uses TypeScript-style arrow functions and native function values.
+
+## Functions
+
+```rsts
+const add = (a: i32, b: i32): i32 => {
+    return a + b;
+};
+
+const double = (n: i32): i32 => n * 2;
+
+const greet = (name: string): void => {
+    console.log("hello");
+    console.log(name);
+};
+```
+
+Function signatures include parameter and return types. Expression bodies return implicitly. A non-`void` function must return a value on every reachable path.
+
+## Function Values
+
+```rsts
+const double: (i32) => i32 = (value: i32): i32 => value * 2;
+const result: i32 = double(21);
+```
+
+Function values can be stored and called. They may capture lexical values, subject to ownership and lifetime rules.
+
+## Mutable Parameters
+
+```rsts
+const increment = (mut n: i32): i32 => {
+    n += 1;
+    return n;
+};
+```
+
+`mut` allows reassignment inside the function body without making the caller binding mutable.
+
+## Closures
+
+```rsts
+const factor: i32 = 3;
+const offset: i32 = 2;
+const transform: (i32) => i32 = (value: i32): i32 => value * factor + offset;
+console.log(transform(10));
+```
+
+Function values use a native closure representation with a function pointer and an environment pointer. Synchronous functional-array callbacks can capture lexical values without transferring ownership of the captured resource.
+
+## Generics
+
+```rsts
+const identity = <T>(value: T): T => value;
+const first = <T extends string>(value: T): T => value;
+
+const number: i32 = identity<i32>(42);
+const message: string = identity("rsts");
+const constrained: string = first("native");
+```
+
+Generic functions use native monomorphization: the compiler emits one LLVM specialization per concrete type combination. Generic substitution works through arrays, references, optionals and function types.

@@ -1,49 +1,109 @@
 ---
-outline: deep
+title: Runtime API Examples
+description: Practical rsts examples for interfaces, validators, pattern matching, pipelines, and native modules.
 ---
 
 # Runtime API Examples
 
-This page demonstrates usage of some of the runtime APIs provided by VitePress.
+These examples show the style expected from rsts programs: TypeScript-like syntax, explicit types where they help readers, native runtime modules, and Rust-backed safety semantics.
 
-The main `useData()` API can be used to access site, theme, and page data for the current page. It works in both `.md` and `.vue` files:
+## Interface and Validators
 
-```md
-<script setup>
-import { useData } from 'vitepress'
+```typescript
+interface CreateUserInput {
+    @minLength(3)
+    name: string;
 
-const { theme, page, frontmatter } = useData()
-</script>
+    @email("invalid e-mail")
+    email: string;
 
-## Results
+    @min(18)
+    age: i32;
+}
 
-### Theme Data
-<pre>{{ theme }}</pre>
-
-### Page Data
-<pre>{{ page }}</pre>
-
-### Page Frontmatter
-<pre>{{ frontmatter }}</pre>
+const input: CreateUserInput = {
+    name: "Ada",
+    email: "ada@example.com",
+    age: 37,
+};
 ```
 
-<script setup>
-import { useData } from 'vitepress'
+Validator decorations are checked at compile time for literal values and at runtime for dynamic values.
 
-const { site, theme, page, frontmatter } = useData()
-</script>
+## Pattern Matching
 
-## Results
+```typescript
+enum PaymentStatus {
+    Pending,
+    Paid,
+    Refused,
+}
 
-### Theme Data
-<pre>{{ theme }}</pre>
+const label = match (status) {
+    when (PaymentStatus.Pending) => "pending";
+    when (PaymentStatus.Paid) => "paid";
+    when (PaymentStatus.Refused) => "refused";
+};
 
-### Page Data
-<pre>{{ page }}</pre>
+console.log(label);
+```
 
-### Page Frontmatter
-<pre>{{ frontmatter }}</pre>
+`match` over closed sets is checked for exhaustiveness.
 
-## More
+## Pipeline Operator
 
-Check out the documentation for the [full list of runtime APIs](https://vitepress.dev/reference/runtime-api#usedata).
+```typescript
+const normalize = (value: string): string => value.trim().toLowerCase();
+const slugify = (value: string): string => value.replace(" ", "-");
+
+const slug = " RSTS Docs "
+    |> normalize(%)
+    |> slugify(%);
+
+console.log(slug);
+```
+
+The placeholder `%` marks where the piped value is passed to the next call.
+
+## File Module
+
+```typescript
+import { readFileSync, writeFileSync } from "rsts:fs";
+
+const contents: string = readFileSync("README.md");
+writeFileSync("target/readme-copy.md", contents);
+```
+
+`rsts:fs` is implemented by the native runtime, not by Node.js.
+
+## HTTP Controller
+
+```typescript
+import { HttpStatus } from "rsts:http";
+
+interface HealthResponse {
+    ok: boolean;
+}
+
+export function health(reply: HttpReply): void {
+    const response: HealthResponse = { ok: true };
+    reply.status(HttpStatus.Ok).send(response);
+}
+```
+
+API lint rules prefer `HttpStatus`, require successful controller paths to send a response, and keep route, controller, service, and repository layers separated.
+
+## CLI Helpers
+
+```typescript
+import { confirm, prompt, styleText } from "rsts:cli";
+
+const projectName: string = prompt("Project name");
+const install: boolean = confirm("Install dependencies?");
+
+console.error(styleText("green", "created"));
+console.log(projectName);
+console.log(install);
+```
+
+Terminal UI chrome goes to stderr so stdout remains useful for data output.
