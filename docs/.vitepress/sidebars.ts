@@ -15,6 +15,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     errors: 'Errors and Diagnostics',
     nativeModules: 'Native Modules',
     tooling: 'Tooling',
+    documentation: 'Documentation',
     formatter: 'Formatter',
     linter: 'Linter',
     languageServer: 'Language Server',
@@ -34,6 +35,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     errors: 'Erros e diagnósticos',
     nativeModules: 'Módulos nativos',
     tooling: 'Ferramentas',
+    documentation: 'Documentação',
     formatter: 'Formatador',
     linter: 'Linter',
     languageServer: 'Language Server',
@@ -53,6 +55,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     errors: 'Errores y diagnósticos',
     nativeModules: 'Módulos nativos',
     tooling: 'Herramientas',
+    documentation: 'Documentación',
     formatter: 'Formateador',
     linter: 'Linter',
     languageServer: 'Language Server',
@@ -114,6 +117,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
       collapsed: false,
       items: [
         { text: 'CLI', link: withLocale('/tooling/cli') },
+        { text: t.documentation, link: withLocale('/tooling/documentation') },
         { text: t.formatter, link: withLocale('/tooling/formatter') },
         { text: t.linter, link: withLocale('/tooling/linter') },
         { text: t.languageServer, link: withLocale('/tooling/lsp') }

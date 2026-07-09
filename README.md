@@ -138,6 +138,8 @@ Documentation release flow:
 - Run `npm run docs:build:versions` to build the current docs at `/` and archived releases under `/<tag>/`.
 - Publish `docs/.vitepress/dist` as the static site output.
 
+The documentation maintenance checklist and review policy live in `docs/tooling/documentation.md`.
+
 ---
 
 ### Stage-by-stage breakdown
