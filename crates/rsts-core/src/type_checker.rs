@@ -456,6 +456,7 @@ impl TypeChecker {
                 .entry(name.clone())
                 .or_insert_with(|| enum_info.clone());
         }
+        self.validate_native_promise_name_conflicts(program);
         self.generic_defs = crate::type_resolve::GenericDefs::collect(program);
         for item in &program.items {
             match item {
@@ -654,6 +655,37 @@ impl TypeChecker {
             expressions: self.expressions,
             contextual_parameters: self.contextual_parameters,
             resolved_symbols,
+        }
+    }
+
+    fn validate_native_promise_name_conflicts(&mut self, program: &Program) {
+        for import in &program.imports {
+            for specifier in &import.specifiers {
+                if specifier.local == "Promise" {
+                    self.error_on_declaration(
+                        "promise-native-shadow",
+                        "`Promise<T>` is a native async result type and cannot be imported or aliased by user code".to_string(),
+                        Some("Promise"),
+                    );
+                }
+            }
+        }
+        for item in &program.items {
+            let name = match item {
+                Item::InterfaceDecl { name, .. }
+                | Item::TypeAlias { name, .. }
+                | Item::EnumDecl { name, .. }
+                | Item::FnDecl { name, .. } => Some(name),
+                Item::Stmt(Stmt::VarDecl { name, .. }) => Some(name),
+                _ => None,
+            };
+            if name.is_some_and(|name| name == "Promise") {
+                self.error_on_declaration(
+                    "promise-native-shadow",
+                    "`Promise<T>` is a native async result type and cannot be redeclared by user code".to_string(),
+                    Some("Promise"),
+                );
+            }
         }
     }
 

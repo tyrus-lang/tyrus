@@ -1152,6 +1152,33 @@ fn async_arrow_missing_promise_return_diagnostic_points_at_return_type() {
 }
 
 #[test]
+fn promise_shadow_diagnostic_points_at_user_declaration() {
+    let source = "type Promise<T> = T;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "promise-native-shadow")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("Promise").unwrap();
+    assert_eq!(diagnostic.range, expected..expected + "Promise".len());
+    assert!(diagnostic.message.contains("native async result type"));
+}
+
+#[test]
+fn promise_import_shadow_diagnostic_points_at_local_alias() {
+    let source = "import { LocalPromise as Promise } from \"./promise\";\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "promise-native-shadow")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("Promise }").unwrap();
+    assert_eq!(diagnostic.range, expected..expected + "Promise".len());
+}
+
+#[test]
 fn await_outside_async_diagnostic_points_at_await_keyword() {
     let source = "const load = (value: Promise<i32>): i32 => await value;\n";
     let analysis = analyze(source);

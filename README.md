@@ -2278,7 +2278,7 @@ Generic function values and trait-style bounds remain pending. Contextual callba
 
 ### Async and Promise
 
-rsts recognizes TypeScript-style `async` functions, `await` expressions, and the native `Promise<T>` type in the parser, formatter, type checker, linter, and LSP. An `async` function must declare or infer a `Promise<T>` return type, `return value` inside that function is checked against the payload `T`, and `await expr` is only valid inside an async function when `expr` has type `Promise<T>`.
+rsts recognizes TypeScript-style `async` functions, `await` expressions, and the native `Promise<T>` type in the parser, formatter, type checker, linter, and LSP. An `async` function must declare or infer a `Promise<T>` return type, `return value` inside that function is checked against the payload `T`, and `await expr` is only valid inside an async function when `expr` has type `Promise<T>`. `Promise` is reserved for the native async result type: importing, aliasing, or redeclaring it in user code is rejected with `promise-native-shadow`.
 
 ```typescript
 async function load(value: Promise<i32>): Promise<i32> {

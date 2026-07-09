@@ -853,6 +853,24 @@ fn rejects_promise_with_wrong_arity() {
 }
 
 #[test]
+fn rejects_user_declared_promise_type_name() {
+    assert_error("type Promise<T> = T;", "promise-native-shadow");
+    assert_error(
+        "interface Promise<T> { value: T; }",
+        "promise-native-shadow",
+    );
+    assert_error("const Promise = 1;", "promise-native-shadow");
+}
+
+#[test]
+fn rejects_imported_promise_alias() {
+    assert_error(
+        "import { LocalPromise as Promise } from \"./promise\";\n",
+        "promise-native-shadow",
+    );
+}
+
+#[test]
 fn rejects_async_function_without_promise_return() {
     assert_error(
         "async function load(): i32 { return 42; }",
