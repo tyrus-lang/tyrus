@@ -1,13 +1,12 @@
 ---
-title: Spanish Documentation
-description: Entry point reserved for Spanish rsts documentation.
-search: false
+title: Documentación en Español
+description: Documentación inicial del lenguaje rsts en español.
 ---
 
-# Spanish Documentation
+# Documentación en Español
 
-This locale route is ready for Spanish documentation. The current repository language policy keeps documentation content in English until localized content is explicitly allowed.
+La documentación en español se está preparando en paralelo con la documentación principal en inglés. Esta ruta sirve como punto inicial para guías, referencia del lenguaje, módulos nativos y herramientas.
 
-## Start Here
+## Empieza aquí
 
-Use the English documentation while this locale is being prepared.
+Mientras las páginas traducidas aún no existan, usa la documentación en inglés como fuente canónica. Las traducciones deben seguir la estructura de navegación de la documentación principal y apuntar al inglés cuando una página equivalente todavía no esté disponible.
