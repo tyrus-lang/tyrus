@@ -786,6 +786,33 @@ fn diagnostics_include_related_information() {
 }
 
 #[test]
+fn await_non_promise_diagnostic_exposes_await_range_and_related_expression() {
+    let source = "async function load(value: i32): Promise<i32> { return await value; }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-await-non-promise")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let await_start = source.find("await").unwrap();
+    let value_start = source.rfind("value").unwrap();
+    assert_eq!(
+        lsp.range,
+        byte_range_to_lsp(source, await_start..await_start + "await".len())
+    );
+    let related = lsp.related_information.unwrap();
+    assert_eq!(related.len(), 1);
+    assert_eq!(related[0].location.uri, uri);
+    assert_eq!(
+        related[0].location.range,
+        byte_range_to_lsp(source, value_start..value_start + "value".len())
+    );
+    assert!(related[0].message.contains("not a `Promise<T>`"));
+}
+
+#[test]
 fn null_literal_diagnostic_is_exposed_in_lsp() {
     let source = "const value = null;\n";
     let analysis = analyze(source);

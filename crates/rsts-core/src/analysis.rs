@@ -607,6 +607,17 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 range = precise;
             }
         }
+        if diagnostic.code == "async-await-non-promise" {
+            if let Some(await_range) = locate_token(Token::Await, &tokens, &mut await_sites_used) {
+                if range != await_range {
+                    related.push(AnalysisRelatedInformation {
+                        range: range.clone(),
+                        message: "awaited expression is not a `Promise<T>`".to_string(),
+                    });
+                }
+                range = await_range;
+            }
+        }
         if matches!(
             diagnostic.code,
             "styletext-arity" | "styletext-non-literal-style" | "styletext-incomplete"
@@ -1818,6 +1829,9 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
         "async-missing-promise-return" => subject
             .filter(|ty| !ty.starts_with("Promise<"))
             .map(|ty| format!("change the return type to `Promise<{ty}>`")),
+        "async-await-non-promise" => {
+            Some("remove `await` or change the expression to return `Promise<T>`".to_string())
+        }
         "http-invalid-error-code" => {
             let suggested = subject.and_then(http_error_code_suggestion);
             Some(match suggested {

@@ -1191,6 +1191,28 @@ fn await_outside_async_diagnostic_points_at_await_keyword() {
     assert_eq!(diagnostic.range, expected..expected + "await".len());
 }
 
+#[test]
+fn await_non_promise_diagnostic_points_at_await_with_related_expression() {
+    let source = "async function load(value: i32): Promise<i32> { return await value; }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-await-non-promise")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let await_start = source.find("await").unwrap();
+    let value_start = source.rfind("value").unwrap();
+    assert_eq!(diagnostic.range, await_start..await_start + "await".len());
+    assert!(diagnostic.related.iter().any(|related| {
+        related.range == (value_start..value_start + "value".len())
+            && related.message.contains("not a `Promise<T>`")
+    }));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("return `Promise<T>`")));
+}
+
 fn env_schema_fixture(env_source: &str) -> crate::env::EnvSchema {
     let (vars, diagnostics) = crate::env::parse_env_source(env_source);
     assert!(
