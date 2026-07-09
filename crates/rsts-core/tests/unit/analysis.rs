@@ -640,9 +640,14 @@ fn async_borrow_across_await_diagnostic_uses_borrow_binding_range() {
         .find(|diagnostic| diagnostic.code == "async-borrow-across-await")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let declaration = source.find("borrowed").unwrap();
+    let await_start = source.find("await").unwrap();
     assert_eq!(&source[diagnostic.range.clone()], "borrowed");
     assert_eq!(diagnostic.range.start, declaration);
     assert!(diagnostic.message.contains("crosses `await`"));
+    assert!(diagnostic.related.iter().any(|related| {
+        related.range == (await_start..await_start + "await".len())
+            && related.message.contains("suspension point")
+    }));
 }
 
 #[test]
@@ -1211,6 +1216,27 @@ fn await_non_promise_diagnostic_points_at_await_with_related_expression() {
         .help
         .iter()
         .any(|help| help.contains("return `Promise<T>`")));
+}
+
+#[test]
+fn await_missing_expression_diagnostic_points_at_await_keyword() {
+    let source = "async function load(): Promise<void> { await; }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-await-missing-expression")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("await").unwrap();
+    assert_eq!(diagnostic.range, expected..expected + "await".len());
+    assert_eq!(
+        diagnostic.message,
+        "`await` must be followed by an expression"
+    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "write an expression after `await` or remove `await`"));
 }
 
 fn env_schema_fixture(env_source: &str) -> crate::env::EnvSchema {

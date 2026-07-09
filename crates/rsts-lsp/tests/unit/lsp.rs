@@ -813,6 +813,53 @@ fn await_non_promise_diagnostic_exposes_await_range_and_related_expression() {
 }
 
 #[test]
+fn await_missing_expression_diagnostic_exposes_await_range() {
+    let source = "async function load(): Promise<void> { await; }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-await-missing-expression")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let await_start = source.find("await").unwrap();
+    assert_eq!(
+        lsp.range,
+        byte_range_to_lsp(source, await_start..await_start + "await".len())
+    );
+    assert_eq!(lsp.message, "`await` must be followed by an expression");
+}
+
+#[test]
+fn async_borrow_across_await_diagnostic_exposes_related_await() {
+    let source = r#"
+        async function main(ready: Promise<void>): Promise<void> {
+            const name: string = "Ada";
+            const borrowed: &string = &name;
+            await ready;
+            console.log(borrowed);
+        }
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-borrow-across-await")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let await_start = source.find("await").unwrap();
+    let related = lsp.related_information.unwrap();
+    assert_eq!(related.len(), 1);
+    assert_eq!(
+        related[0].location.range,
+        byte_range_to_lsp(source, await_start..await_start + "await".len())
+    );
+    assert!(related[0].message.contains("suspension point"));
+}
+
+#[test]
 fn null_literal_diagnostic_is_exposed_in_lsp() {
     let source = "const value = null;\n";
     let analysis = analyze(source);

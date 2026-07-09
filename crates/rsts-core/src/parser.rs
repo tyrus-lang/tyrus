@@ -284,6 +284,62 @@ impl Parser {
         Ok(())
     }
 
+    fn stash_await_missing_expression_error(&mut self, span: Option<Range<usize>>) -> String {
+        let message = "`await` must be followed by an expression".to_string();
+        self.pending_error = Some(ParseError {
+            message: message.clone(),
+            code: Some("async-await-missing-expression"),
+            span,
+            help: vec!["write an expression after `await` or remove `await`".to_string()],
+        });
+        message
+    }
+
+    fn can_start_unary_expression(token: &Token) -> bool {
+        matches!(
+            token,
+            Token::PlusPlus
+                | Token::MinusMinus
+                | Token::Bang
+                | Token::Minus
+                | Token::Plus
+                | Token::Tilde
+                | Token::Await
+                | Token::New
+                | Token::Ampersand
+                | Token::StringLit(_)
+                | Token::RegexLit(_)
+                | Token::TemplateLit(_)
+                | Token::IntLit(_)
+                | Token::IntOverflowLit(_)
+                | Token::FloatLit(_)
+                | Token::FloatOverflowLit
+                | Token::True
+                | Token::False
+                | Token::Null
+                | Token::Percent
+                | Token::Typeof
+                | Token::Function
+                | Token::Async
+                | Token::LBrace
+                | Token::LBracket
+                | Token::LParen
+                | Token::Ident(_)
+                | Token::TyI32
+                | Token::TyI64
+                | Token::TyI128
+                | Token::TyIsize
+                | Token::TyU32
+                | Token::TyU64
+                | Token::TyU128
+                | Token::TyUsize
+                | Token::TyF32
+                | Token::TyF64
+                | Token::TyF128
+                | Token::If
+        )
+    }
+
     pub fn position(&self) -> usize {
         self.pos.min(self.tokens.len().saturating_sub(1))
     }
@@ -1782,7 +1838,11 @@ impl Parser {
         }
 
         if matches!(self.peek(), Some(Token::Await)) {
+            let span = self.token_ranges.get(self.pos).cloned();
             self.advance();
+            if !self.peek().is_some_and(Self::can_start_unary_expression) {
+                return Err(self.stash_await_missing_expression_error(span));
+            }
             let expr = self.parse_unary()?;
             return Ok(Expr::Await(Box::new(expr)));
         }

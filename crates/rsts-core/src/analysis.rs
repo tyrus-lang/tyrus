@@ -618,6 +618,14 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 range = await_range;
             }
         }
+        if diagnostic.code == "async-borrow-across-await" {
+            if let Some(await_range) = locate_token_after(Token::Await, &tokens, range.end) {
+                related.push(AnalysisRelatedInformation {
+                    range: await_range,
+                    message: "borrow is still live at this suspension point".to_string(),
+                });
+            }
+        }
         if matches!(
             diagnostic.code,
             "styletext-arity" | "styletext-non-literal-style" | "styletext-incomplete"
@@ -716,6 +724,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             &mut diagnostics,
             &symbols,
             &references,
+            &tokens,
             DiagnosticSeverity::Error,
             "E0500",
             message,
@@ -726,6 +735,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             &mut diagnostics,
             &symbols,
             &references,
+            &tokens,
             DiagnosticSeverity::Warning,
             "W0500",
             message.clone(),
@@ -1616,6 +1626,7 @@ fn push_checker_diagnostic(
     diagnostics: &mut Vec<AnalysisDiagnostic>,
     symbols: &[Symbol],
     references: &[Reference],
+    tokens: &[SpannedToken],
     severity: DiagnosticSeverity,
     code: &str,
     message: String,
@@ -1628,8 +1639,6 @@ fn push_checker_diagnostic(
     {
         return;
     }
-    let related = checker_related_information(&message, references);
-    let help = checker_help(&code, &message, &related, symbols);
     let quoted = message
         .split('`')
         .nth(1)
@@ -1664,6 +1673,16 @@ fn push_checker_diagnostic(
                 })
         })
         .unwrap_or(0..0);
+    let mut related = checker_related_information(&message, references);
+    if code == "async-borrow-across-await" {
+        if let Some(await_range) = locate_token_after(Token::Await, tokens, quoted.end) {
+            related.push(AnalysisRelatedInformation {
+                range: await_range,
+                message: "borrow is still live at this suspension point".to_string(),
+            });
+        }
+    }
+    let help = checker_help(&code, &message, &related, symbols);
     diagnostics.push(AnalysisDiagnostic {
         code,
         range: quoted,
@@ -1962,6 +1981,17 @@ fn locate_token(
         return Some(token.range.clone());
     }
     None
+}
+
+fn locate_token_after(
+    needle: Token,
+    tokens: &[SpannedToken],
+    after: usize,
+) -> Option<Range<usize>> {
+    tokens
+        .iter()
+        .find(|token| token.token == needle && token.range.start >= after)
+        .map(|token| token.range.clone())
 }
 
 fn matching_token(
