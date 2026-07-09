@@ -96,10 +96,11 @@ API lint rules prefer `HttpStatus`, require successful controller paths to send 
 ## CLI Helpers
 
 ```typescript
-import { confirm, prompt, styleText } from "rsts:cli";
+import { confirm, input } from "rsts:cli";
+import { styleText } from "rsts:utils";
 
-const projectName: string = prompt("Project name");
-const install: boolean = confirm("Install dependencies?");
+const projectName: string = input({ message: "Project name?" });
+const install: boolean = confirm({ message: "Install dependencies?", default: true });
 
 console.error(styleText("green", "created"));
 console.log(projectName);

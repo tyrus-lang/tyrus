@@ -13,16 +13,16 @@ Native modules expose runtime functionality through stable `rsts:*` import paths
 |--------|---------|
 | [`rsts:fs`](./fs/) | Synchronous file reads and writes for native programs. |
 | [`rsts:http`](./http/) | HTTP server, route, response, status, and API-oriented helpers. |
-| [`rsts:cli`](./cli/) | Terminal prompts, styling, spinners, and CLI presentation helpers. |
-| [`rsts:utils`](./utils/) | Small runtime utilities such as environment access. |
+| [`rsts:cli`](./cli/) | Interactive terminal prompt helpers. |
+| [`rsts:utils`](./utils/) | Native text helpers such as ANSI styling and FIGlet banners. |
 
 ## Import Style
 
 ```typescript
 import { readFileSync } from "rsts:fs";
 import { HttpStatus } from "rsts:http";
-import { prompt } from "rsts:cli";
-import { env } from "rsts:utils";
+import { input } from "rsts:cli";
+import { styleText } from "rsts:utils";
 ```
 
 `rsts:*` imports are resolved by the compiler. They are not npm packages and they do not require Node.js.

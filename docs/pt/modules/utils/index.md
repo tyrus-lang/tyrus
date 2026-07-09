@@ -1,31 +1,25 @@
 ---
 title: rsts:utils
-description: Helpers utilitários nativos expostos pelo rsts.
+description: Helpers nativos de texto expostos pelo rsts.
 ---
 
 # rsts:utils
 
-`rsts:utils` agrupa helpers nativos pequenos que são úteis em aplicações sem depender de Node.js.
+`rsts:utils` expõe helpers nativos de texto validados pelo compilador e implementados sem Node.js.
 
 ## Imports
 
-```typescript
-import { env } from "rsts:utils";
+```rsts
+import { figlet, styleText } from "rsts:utils";
 ```
 
-## Acesso ao ambiente
+## Itens exportados
 
-Veja [Acesso ao ambiente](./env.md) para a referência focada.
+| Item | Assinatura | Finalidade |
+|------|------------|------------|
+| [`styleText`](./style-text.md) | `styleText(format, text) => string` | Aplica estilos ANSI de terminal ao texto. |
+| [`figlet`](./figlet.md) | `(text: string, font?: "standard" | "small" | "big" | "slant") => string` | Renderiza texto como arte ASCII FIGlet. |
 
-Use `env` para leituras explícitas de variáveis de ambiente.
-
-```typescript
-import { env } from "rsts:utils";
-
-const mode: string = env("APP_MODE") ?? "development";
-console.log(mode);
-```
-
-## Fronteira de runtime
-
-APIs utilitárias devem manter sintaxe TypeScript-like no código fonte e delegar o trabalho para runtime baseado em Rust. APIs que podem falhar devem documentar o comportamento de erro antes de serem tratadas como estáveis.
+::: tip Variáveis de ambiente não são importadas de rsts:utils
+Acesso tipado ao ambiente usa `process.env` configurado por `security.envFile`; veja [Variáveis de ambiente](../../docs/environment.md).
+:::

@@ -1,67 +1,30 @@
 ---
 title: rsts:cli
-description: Helpers nativos de UI de terminal para programas CLI en rsts.
+description: Helpers nativos de prompt interactivo para programas CLI en rsts.
 ---
 
 # rsts:cli
 
-`rsts:cli` contiene helpers nativos para programas interactivos de terminal. Las salidas que pertenecen a la interfaz del terminal se escriben en stderr para mantener stdout limpio para datos y pipelines de shell.
+`rsts:cli` contiene helpers nativos de prompt para programas interactivos de terminal. La UI de prompt es chrome de terminal y debe quedarse en stderr para mantener stdout limpio para salida de datos.
 
 ## Imports
 
-```typescript
-import { confirm, figlet, prompt, select, spinner, styleText } from "rsts:cli";
+```rsts
+import { confirm, input, integer, multiselect, number, password, select } from "rsts:cli";
 ```
 
-## Prompts
+## Ítems exportados
 
-Consulta la página [Prompts](./prompts.md) para la referencia enfocada.
+| Ítem | Firma | Finalidad |
+|------|-------|-----------|
+| [`input`](./input.md) | `(options: InputOptions) => string` | Lee un valor de texto. |
+| [`password`](./password.md) | `(options: PasswordOptions) => string` | Lee un valor secreto oculto, opcionalmente con confirmación. |
+| [`confirm`](./confirm.md) | `(options: ConfirmOptions) => boolean` | Lee una respuesta sí/no. |
+| [`select`](./select.md) | `(options: SelectOptions) => string` | Permite elegir una opción. |
+| [`multiselect`](./multiselect.md) | `(options: MultiSelectOptions) => string[]` | Permite elegir múltiples opciones. |
+| [`number`](./number.md) | `(options: NumberOptions) => f64` | Lee un número de punto flotante. |
+| [`integer`](./integer.md) | `(options: IntegerOptions) => i64` | Lee un entero. |
 
-Usa prompts para flujos interactivos pequeños que necesitan entrada tipada del usuario.
-
-```typescript
-import { confirm, prompt, select } from "rsts:cli";
-
-const name: string = prompt("Project name");
-const template: string = select("Template", ["api", "cli", "minimal"]);
-const install: boolean = confirm("Install dependencies?");
-
-console.log(name);
-console.log(template);
-console.log(install);
-```
-
-## Estilo en el terminal
-
-Consulta la página [Estilo en el terminal](./terminal-styling.md) para ejemplos de `styleText`, `figlet` y `spinner`.
-
-`styleText` formatea texto de terminal sin obligar a los programas a mezclar UI chrome en stdout.
-
-```typescript
-import { styleText } from "rsts:cli";
-
-console.error(styleText("green", "ready"));
-console.error(styleText(["bold", "cyan"], "rsts"));
-```
-
-## Figlet
-
-`figlet` renderiza texto en banner para herramientas CLI.
-
-```typescript
-import { figlet } from "rsts:cli";
-
-console.error(figlet("rsts"));
-```
-
-## Spinner
-
-Usa `spinner` para trabajo CLI largo. Mantén los resultados finales legibles por máquina en stdout.
-
-```typescript
-import { spinner } from "rsts:cli";
-
-const progress = spinner("Building");
-progress.start();
-progress.succeed("Built");
-```
+::: tip El estilo de texto queda en rsts:utils
+Usa [`styleText`](../utils/style-text.md) y [`figlet`](../utils/figlet.md) de `rsts:utils` para banners y estilo ANSI.
+:::

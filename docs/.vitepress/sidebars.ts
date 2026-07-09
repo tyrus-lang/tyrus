@@ -36,8 +36,19 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     vscode: 'VS Code',
     languageServer: 'Language Server',
     prompts: 'Prompts',
-    terminalStyling: 'Terminal Styling',
-    environmentAccess: 'Environment Access',
+    input: 'input',
+    password: 'password',
+    confirm: 'confirm',
+    select: 'select',
+    multiselect: 'multiselect',
+    number: 'number',
+    integer: 'integer',
+    styleText: 'styleText',
+    figlet: 'figlet',
+    createRouter: 'createRouter',
+    httpStatus: 'HttpStatus',
+    httpReply: 'HttpReply',
+    httpError: 'HttpError',
     examples: 'Examples',
     markdownExamples: 'Markdown Examples',
     runtimeApiExamples: 'Runtime API Examples'
@@ -75,8 +86,19 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     vscode: 'VS Code',
     languageServer: 'Language Server',
     prompts: 'Prompts',
-    terminalStyling: 'Estilo no terminal',
-    environmentAccess: 'Acesso ao ambiente',
+    input: 'input',
+    password: 'password',
+    confirm: 'confirm',
+    select: 'select',
+    multiselect: 'multiselect',
+    number: 'number',
+    integer: 'integer',
+    styleText: 'styleText',
+    figlet: 'figlet',
+    createRouter: 'createRouter',
+    httpStatus: 'HttpStatus',
+    httpReply: 'HttpReply',
+    httpError: 'HttpError',
     examples: 'Exemplos',
     markdownExamples: 'Exemplos de Markdown',
     runtimeApiExamples: 'Exemplos da API de Runtime'
@@ -114,8 +136,19 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     vscode: 'VS Code',
     languageServer: 'Language Server',
     prompts: 'Prompts',
-    terminalStyling: 'Estilo en el terminal',
-    environmentAccess: 'Acceso al entorno',
+    input: 'input',
+    password: 'password',
+    confirm: 'confirm',
+    select: 'select',
+    multiselect: 'multiselect',
+    number: 'number',
+    integer: 'integer',
+    styleText: 'styleText',
+    figlet: 'figlet',
+    createRouter: 'createRouter',
+    httpStatus: 'HttpStatus',
+    httpReply: 'HttpReply',
+    httpError: 'HttpError',
     examples: 'Ejemplos',
     markdownExamples: 'Ejemplos de Markdown',
     runtimeApiExamples: 'Ejemplos de la API de Runtime'
@@ -179,7 +212,11 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           text: 'rsts:http',
           collapsed: true,
           items: [
-            { text: t.guideOverview, link: withLocale('/modules/http/') }
+            { text: t.guideOverview, link: withLocale('/modules/http/') },
+            { text: t.createRouter, link: withLocale('/modules/http/create-router') },
+            { text: t.httpStatus, link: withLocale('/modules/http/http-status') },
+            { text: t.httpReply, link: withLocale('/modules/http/http-reply') },
+            { text: t.httpError, link: withLocale('/modules/http/http-error') }
           ]
         },
         {
@@ -187,8 +224,13 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/cli/') },
-            { text: t.prompts, link: withLocale('/modules/cli/prompts') },
-            { text: t.terminalStyling, link: withLocale('/modules/cli/terminal-styling') }
+            { text: t.input, link: withLocale('/modules/cli/input') },
+            { text: t.password, link: withLocale('/modules/cli/password') },
+            { text: t.confirm, link: withLocale('/modules/cli/confirm') },
+            { text: t.select, link: withLocale('/modules/cli/select') },
+            { text: t.multiselect, link: withLocale('/modules/cli/multiselect') },
+            { text: t.number, link: withLocale('/modules/cli/number') },
+            { text: t.integer, link: withLocale('/modules/cli/integer') }
           ]
         },
         {
@@ -196,7 +238,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/utils/') },
-            { text: t.environmentAccess, link: withLocale('/modules/utils/env') }
+            { text: t.styleText, link: withLocale('/modules/utils/style-text') },
+            { text: t.figlet, link: withLocale('/modules/utils/figlet') }
           ]
         }
       ]

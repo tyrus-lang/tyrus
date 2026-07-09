@@ -1,31 +1,25 @@
 ---
 title: rsts:utils
-description: Native utility helpers exposed by rsts.
+description: Native text utility helpers exposed by rsts.
 ---
 
 # rsts:utils
 
-`rsts:utils` groups small native helpers that are useful across applications without depending on Node.js.
+`rsts:utils` exposes native text helpers that are validated by the compiler and implemented without Node.js.
 
 ## Imports
 
-```typescript
-import { env } from "rsts:utils";
+```rsts
+import { figlet, styleText } from "rsts:utils";
 ```
 
-## Environment Access
+## Exported Items
 
-See [Environment Access](./env.md) for the focused reference.
+| Item | Signature | Purpose |
+|------|-----------|---------|
+| [`styleText`](./style-text.md) | `styleText(format, text) => string` | Applies ANSI terminal styles to text. |
+| [`figlet`](./figlet.md) | `(text: string, font?: "standard" | "small" | "big" | "slant") => string` | Renders text as FIGlet ASCII art. |
 
-Use `env` for explicit environment variable reads.
-
-```typescript
-import { env } from "rsts:utils";
-
-const mode: string = env("APP_MODE") ?? "development";
-console.log(mode);
-```
-
-## Runtime Boundary
-
-Utility APIs should keep TypeScript-like syntax at the source level while delegating work to Rust-backed runtime code. APIs that can fail should document their error behavior before being treated as stable.
+::: tip Environment variables are not imported from rsts:utils
+Typed environment access uses `process.env` configured through `security.envFile`; see [Environment Variables](../../docs/environment.md).
+:::

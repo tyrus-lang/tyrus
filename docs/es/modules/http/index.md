@@ -5,54 +5,23 @@ description: APIs HTTP nativas para services rsts y proyectos API generados.
 
 # rsts:http
 
-`rsts:http` es la superficie HTTP nativa para servidor y rutas. Está pensado para proyectos API generados con `rsts new --target api` y para services explícitos que necesitan helpers tipados de request y response.
+`rsts:http` es la superficie HTTP nativa para servidor y rutas. Está pensado para proyectos API generados con `rsts new --target api` y services explícitos que necesitan helpers tipados de request y response.
 
 ## Imports
 
-```typescript
-import { HttpStatus, serve } from "rsts:http";
+```rsts
+import { createRouter, HttpError, HttpReply, HttpStatus } from "rsts:http";
 ```
 
-## Status codes
+## Ítems exportados
 
-Prefiere miembros de `HttpStatus` en lugar de códigos numéricos crudos. La regla de lint `http-no-raw-status-code` avisa cuando una respuesta usa un entero directamente.
+| Ítem | Firma | Finalidad |
+|------|-------|-----------|
+| [`createRouter`](./create-router.md) | `() => HttpRouter` | Crea un router HTTP nativo. |
+| [`HttpStatus`](./http-status.md) | `enum HttpStatus` | Códigos HTTP nombrados. |
+| [`HttpReply`](./http-reply.md) | `type HttpReply<T>` | API de reply tipada para controllers. |
+| [`HttpError`](./http-error.md) | `HttpError.*(...)` | Constructores tipados de error HTTP. |
 
-```typescript
-import { HttpStatus } from "rsts:http";
-
-export function health(reply: HttpReply): void {
-    reply.status(HttpStatus.Ok).send({ ok: true });
-}
-```
-
-## Replies
-
-Los controllers deben completar todo camino exitoso con la API oficial de reply.
-
-```typescript
-export function createUserController(reply: HttpReply): void {
-    reply.status(HttpStatus.Created).send({ id: 1 });
-}
-```
-
-`controller-must-send-response` valida esto en tiempo de lint para proyectos con target API.
-
-## Capas de API
-
-Los proyectos API generados siguen capas route, controller, service y repository. Los archivos de route declaran ruteo HTTP, los controllers traducen fronteras HTTP, los services contienen comportamiento de negocio y los repositories concentran acceso directo a la base de datos.
-
-```typescript
-// routes/users.rsts
-router.post("/users", createUserController);
-
-// controllers/users.rsts
-export function createUserController(reply: HttpReply): void {
-    reply.status(HttpStatus.Created).send({ ok: true });
-}
-```
-
-Las reglas de lint de API mantienen las capas separadas: los controllers no deben acceder a la base de datos directamente, los services no deben depender de `HttpReply` y los repositories no deben lanzar errores de la capa HTTP.
-
-## Errores
-
-Las fallas de runtime y validación deben pasar por helpers de runtime y escribir diagnósticos en stderr. Los cuerpos normales de respuesta siguen siendo parte de la respuesta HTTP, no de stdout del terminal.
+::: warning Mantén capas separadas
+Las reglas de lint de API esperan que routes declaren ruteo, controllers traduzcan fronteras HTTP, services contengan comportamiento de negocio y repositories concentren acceso directo a la base de datos.
+:::
