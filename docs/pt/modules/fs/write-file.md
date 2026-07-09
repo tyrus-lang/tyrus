@@ -1,8 +1,12 @@
 ---
 title: writeFile
-description: Rota localizada reservada para a documentação de writeFile no módulo rsts:fs.
+description: Placeholder de documentação para escrever arquivos por rsts:fs.
 ---
 
 # writeFile
 
-Esta página ainda não foi traduzida. Use a página canônica em inglês enquanto a tradução é preparada: [writeFile](/modules/fs/write-file).
+`writeFile` escreve conteúdo de arquivos pelo módulo nativo de filesystem.
+
+## Status
+
+A assinatura final e os exemplos devem ser documentados quando a superfície da API for confirmada. Até lá, não trate esta página como contrato de API estável.

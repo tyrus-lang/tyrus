@@ -1,8 +1,29 @@
 ---
 title: Language Server
-description: Rota localizada reservada para a documentação do Language Server do rsts.
+description: Visão geral do suporte de editor pelo Language Server do rsts.
 ---
 
 # Language Server
 
-Esta página ainda não foi traduzida. Use a página canônica em inglês enquanto a tradução é preparada: [Language Server](/tooling/lsp).
+O Language Server do rsts fornece inteligência compartilhada de editor para integrações com VS Code, Neovim, Zed e IntelliJ/WebStorm.
+
+## Recursos
+
+- Diagnósticos
+- Hover
+- Completion
+- Signature help
+- Code actions
+- Semantic tokens
+
+## Inicie o Server
+
+```bash
+rsts lsp
+```
+
+O server se comunica por stdio. Integrações de editor devem iniciar `rsts lsp` e depender dos diagnósticos compartilhados do compilador em vez de duplicar regras da linguagem em cada cliente de editor.
+
+## Diagnósticos e Fixes
+
+Diagnósticos do compilador e do linter devem preservar códigos estáveis, ranges precisos, informações relacionadas e ajuda concreta. Quando o compilador ou linter tiver uma edição determinística, o Language Server deve expô-la como code action.

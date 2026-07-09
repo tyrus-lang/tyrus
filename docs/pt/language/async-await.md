@@ -1,8 +1,26 @@
 ---
 title: Async e Await
-description: Rota localizada reservada para a documentação de async e await do rsts.
+description: Status atual em nível de linguagem de funções async, expressões await e Promise<T> em rsts.
 ---
 
 # Async e Await
 
-Esta página ainda não foi traduzida. Use a página canônica em inglês enquanto a tradução é preparada: [Async and Await](/language/async-await).
+rsts suporta parsing e type checking para `async`, `await` e `Promise<T>`.
+
+## Status
+
+- `async function f(): Promise<T>` é aceito pelo parser e pelo checker.
+- `await value` exige que `value` seja `Promise<T>` e produz `T`.
+- Code generation atualmente rejeita construções async com um diagnóstico explícito até que o lowering async e a execução no runtime sejam implementados.
+
+## Exemplo
+
+```rsts
+async function load(): Promise<i32> {
+    return 42;
+}
+```
+
+## Status de Runtime
+
+Async e await são experimentais na documentação da v0.1.0. Eles são documentados aqui para que usuários entendam a direção da sintaxe, mas exemplos de produção não devem depender de lowering async nativo até que o trabalho de runtime esteja completo.

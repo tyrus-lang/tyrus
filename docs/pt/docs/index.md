@@ -1,8 +1,13 @@
 ---
 title: Docs
-description: Rota localizada reservada para o guia da linguagem rsts.
+description: Ponto de entrada para aprender rsts da instalação ao primeiro programa útil.
 ---
 
 # Docs
 
-Esta página ainda não foi traduzida. Use a página canônica em inglês enquanto a tradução é preparada: [Docs](/docs/).
+Esta seção apresenta o rsts a partir de um ponto de partida prático: instalar o compilador, criar um pequeno programa, executá-lo e entender as escolhas de sintaxe que diferem de TypeScript e Rust.
+
+## Comece Aqui
+
+- [Primeiros Passos](./getting-started.md)
+- [Visão Geral da Sintaxe](./syntax.md)

@@ -1,8 +1,49 @@
 ---
-title: Ejemplos de la API de Runtime
-description: Ruta localizada reservada para ejemplos de la API de Runtime de rsts.
+outline: deep
 ---
 
-# Ejemplos de la API de Runtime
+# Ejemplos de API de Runtime
 
-Esta página aún no ha sido traducida. Usa la página canónica en inglés mientras se prepara la traducción: [Runtime API Examples](/api-examples).
+Esta página demuestra el uso de algunas APIs de runtime proporcionadas por VitePress.
+
+La API principal `useData()` puede usarse para acceder a datos de site, theme y page de la página actual. Funciona tanto en archivos `.md` como en archivos `.vue`:
+
+```md
+<script setup>
+import { useData } from 'vitepress'
+
+const { theme, page, frontmatter } = useData()
+</script>
+
+## Results
+
+### Theme Data
+<pre>{{ theme }}</pre>
+
+### Page Data
+<pre>{{ page }}</pre>
+
+### Page Frontmatter
+<pre>{{ frontmatter }}</pre>
+```
+
+<script setup>
+import { useData } from 'vitepress'
+
+const { site, theme, page, frontmatter } = useData()
+</script>
+
+## Resultados
+
+### Datos del Tema
+<pre>{{ theme }}</pre>
+
+### Datos de la Página
+<pre>{{ page }}</pre>
+
+### Frontmatter de la Página
+<pre>{{ frontmatter }}</pre>
+
+## Más
+
+Consulta la documentación de la [lista completa de APIs de runtime](https://vitepress.dev/reference/runtime-api#usedata).

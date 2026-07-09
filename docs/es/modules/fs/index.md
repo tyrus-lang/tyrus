@@ -1,8 +1,17 @@
 ---
 title: rsts:fs
-description: Ruta localizada reservada para la documentación del módulo nativo rsts:fs.
+description: Vista general de la superficie del módulo nativo de filesystem en rsts.
 ---
 
 # rsts:fs
 
-Esta página aún no ha sido traducida. Usa la página canónica en inglés mientras se prepara la traducción: [rsts:fs](/modules/fs/).
+`rsts:fs` es la superficie del módulo nativo de filesystem para operaciones con archivos.
+
+## Funciones
+
+- [readFile](./read-file.md)
+- [writeFile](./write-file.md)
+
+## Status
+
+Esta página de módulo establece la estructura pública de documentación para APIs de filesystem. Las firmas de función y los ejemplos ejecutables deben tratarse como pendientes hasta que la API de runtime sea finalizada.

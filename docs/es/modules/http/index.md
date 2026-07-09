@@ -1,8 +1,12 @@
 ---
 title: rsts:http
-description: Ruta localizada reservada para la documentación del módulo nativo rsts:http.
+description: Vista general de las APIs HTTP nativas documentadas para rsts.
 ---
 
 # rsts:http
 
-Esta página aún no ha sido traducida. Usa la página canónica en inglés mientras se prepara la traducción: [rsts:http](/modules/http/).
+`rsts:http` es la superficie nativa de APIs HTTP para recursos de servidor y manejo de rutas.
+
+## Status
+
+Este módulo todavía está evolucionando. Las páginas detalladas deben agregarse solo cuando declaraciones de ruta, extracción de request, helpers de response, comportamiento de validación y errores de runtime sean lo suficientemente estables para documentarse como API orientada al usuario.

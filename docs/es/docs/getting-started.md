@@ -1,8 +1,71 @@
 ---
 title: Primeros Pasos
-description: Ruta localizada reservada para la guía de primeros pasos de rsts.
+description: Instala rsts, crea un pequeño programa y ejecútalo localmente.
 ---
 
 # Primeros Pasos
 
-Esta página aún no ha sido traducida. Usa la página canónica en inglés mientras se prepara la traducción: [Getting Started](/docs/getting-started).
+rsts es un lenguaje compilado nativo con sintaxis TypeScript-like y reglas de seguridad inspiradas en Rust. La documentación actual describe el build del repositorio y el flujo local de la CLI para v0.1.0.
+
+## Prerrequisitos
+
+- Rust y Cargo instalados con `rustup`.
+- LLVM 17 y Clang 17.
+- La CLI `rsts` compilada desde este repositorio.
+
+## Compila el Compilador
+
+```bash
+cargo build --release
+```
+
+Esto compila los paquetes del repositorio. Después de cambios en el runtime, prefiere un build del workspace para regenerar la biblioteca estática del runtime.
+
+## Ejecuta el Script de Instalación Local
+
+```bash
+./scripts/rsts
+```
+
+El script de instalación compila el compilador, el runtime y el Language Server, y luego instala el punto de entrada de la CLI usado por los ejemplos locales.
+
+## Crea un Proyecto
+
+```bash
+rsts new hello-rsts
+cd hello-rsts
+rsts run
+```
+
+`rsts new` también puede recibir un target explícitamente:
+
+```bash
+rsts new hello-api --target api
+```
+
+Los targets soportados son `script`, `cli` y `api`. El proyecto generado incluye `rsts.json`, configuración del formatter, configuración del linter y archivos fuente para el target seleccionado.
+
+## Primer Programa
+
+Crea un pequeño archivo en el punto de entrada del proyecto generado:
+
+```rsts
+function add(left: i32, right: i32): i32 {
+    return left + right;
+}
+
+console.log(add(20, 22));
+console.log("assert:", 42);
+```
+
+Ejecútalo con:
+
+```bash
+rsts run
+```
+
+La primera línea imprime el valor calculado y la segunda línea imprime el valor esperado para una verificación visual rápida.
+
+## Siguiente Paso
+
+Lee la [vista general de la sintaxis](./syntax.md) para ver cómo rsts mantiene código con forma de TypeScript mientras aplica comprobaciones nativas de seguridad.

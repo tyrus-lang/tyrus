@@ -1,8 +1,85 @@
----
-title: Ejemplos de Markdown
-description: Ruta localizada reservada para ejemplos de Markdown de la documentación de rsts.
----
+# Ejemplos de Extensiones de Markdown
 
-# Ejemplos de Markdown
+Esta página demuestra algunas de las extensiones de markdown integradas proporcionadas por VitePress.
 
-Esta página aún no ha sido traducida. Usa la página canónica en inglés mientras se prepara la traducción: [Markdown Examples](/markdown-examples).
+## Syntax Highlighting
+
+VitePress proporciona Syntax Highlighting con [Shiki](https://github.com/shikijs/shiki), incluyendo recursos adicionales como resaltado de líneas:
+
+**Entrada**
+
+````md
+```js{4}
+export default {
+  data () {
+    return {
+      msg: 'Highlighted!'
+    }
+  }
+}
+```
+````
+
+**Salida**
+
+```js{4}
+export default {
+  data () {
+    return {
+      msg: 'Highlighted!'
+    }
+  }
+}
+```
+
+## Containers Personalizados
+
+**Entrada**
+
+```md
+::: info
+This is an info box.
+:::
+
+::: tip
+This is a tip.
+:::
+
+::: warning
+This is a warning.
+:::
+
+::: danger
+This is a dangerous warning.
+:::
+
+::: details
+This is a details block.
+:::
+```
+
+**Salida**
+
+::: info
+This is an info box.
+:::
+
+::: tip
+This is a tip.
+:::
+
+::: warning
+This is a warning.
+:::
+
+::: danger
+This is a dangerous warning.
+:::
+
+::: details
+This is a details block.
+:::
+
+## Más
+
+Consulta la documentación de la [lista completa de extensiones de markdown](https://vitepress.dev/guide/markdown).
