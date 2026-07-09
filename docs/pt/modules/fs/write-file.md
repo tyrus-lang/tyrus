@@ -1,12 +1,35 @@
 ---
-title: writeFile
-description: Placeholder de documentação para escrever arquivos por rsts:fs.
+title: writeFileSync
+description: Escreva arquivos UTF-8 pelo módulo nativo rsts:fs.
 ---
 
-# writeFile
+# writeFileSync
 
-`writeFile` escreve conteúdo de arquivos pelo módulo nativo de filesystem.
+`writeFileSync` escreve dados string em um arquivo pelo módulo nativo de filesystem.
 
-## Status
+```rsts
+import { writeFileSync } from "rsts:fs";
 
-A assinatura final e os exemplos devem ser documentados quando a superfície da API for confirmada. Até lá, não trate esta página como contrato de API estável.
+writeFileSync("message.txt", "hello from rsts", "utf8");
+```
+
+## Assinatura
+
+```typescript
+writeFileSync(path: string, data: string, encoding?: string): void
+```
+
+O argumento opcional `encoding` aceita `"utf8"` e `"utf-8"`. Quando omitido, UTF-8 é usado.
+
+::: warning Mantenha stdout limpo
+Use escrita de arquivos para artefatos e `console.log` para saída normal do programa. Erros de filesystem em runtime são escritos em stderr.
+:::
+
+## Copiar um arquivo
+
+```rsts
+import { readFileSync, writeFileSync } from "rsts:fs";
+
+const source: string = readFileSync("README.md", "utf8");
+writeFileSync("target/readme-copy.md", source, "utf8");
+```

@@ -1,35 +1,99 @@
 ---
 title: Control Flow
-description: Overview of conditionals, loops, switch, match, return, throw, and try/catch/finally in rsts.
+description: Conditionals, loops, switch, match, return, throw, and try/catch/finally in rsts.
 ---
 
 # Control Flow
 
-rsts supports familiar statement forms for branching, looping, and early exits.
+rsts supports familiar statement forms for branching, looping, and early exits. The syntax is TypeScript-like, while the checker validates initialization, ownership, and return paths.
 
 ## Conditionals
 
 ```rsts
 if (enabled) {
     console.log("enabled");
+} else if (fallback) {
+    console.log("fallback");
 } else {
     console.log("disabled");
 }
 ```
 
-## Loops
+The condition must be `boolean`.
+
+## while
 
 ```rsts
-for (const item of items) {
-    console.log(item);
+let index: u32 = 0;
+
+while (index < 3) {
+    console.log(index);
+    index += 1;
 }
 ```
 
-Looping forms follow familiar JavaScript and TypeScript shapes where supported by the compiler. Prefer small, explicit loops when documenting examples for v0.1.0.
+## do...while
 
-## Exhaustive Control Flow
+```rsts
+let attempts: u32 = 0;
 
-The checker validates return paths and rejects functions with non-void returns that can fall through without returning a value.
+do {
+    attempts += 1;
+    console.log(attempts);
+} while (attempts < 3);
+```
+
+`do...while` runs the body at least once.
+
+## Classic for
+
+```rsts
+for (let index: u32 = 0; index < 3; index += 1) {
+    console.log(index);
+}
+```
+
+## for...of
+
+```rsts
+const names: string[] = ["Ada", "Grace", "Linus"];
+
+for (const name of names) {
+    console.log(name);
+}
+```
+
+Use `for...of` for arrays and iterable runtime values.
+
+## for...in
+
+```rsts
+const labels: string[] = ["zero", "one"];
+
+for (const index in labels) {
+    console.log(index);
+}
+```
+
+Use `for...in` when the index/key is the value you need. For arrays, indexes use `usize` in the native collection API.
+
+## break and continue
+
+```rsts
+for (let index: u32 = 0; index < 10; index += 1) {
+    if (index === 2) {
+        continue;
+    }
+
+    if (index === 5) {
+        break;
+    }
+
+    console.log(index);
+}
+```
+
+## return
 
 ```rsts
 function label(enabled: boolean): string {
@@ -41,6 +105,24 @@ function label(enabled: boolean): string {
 }
 ```
 
-## Experimental Areas
+The checker rejects functions with non-`void` returns that can fall through without returning a value.
 
-`throw`, `try`, `catch`, `finally`, and richer exhaustive matching are part of the language direction, but this page should only document stable behavior once the parser, checker, runtime behavior, and diagnostics are all implemented.
+## switch and match
+
+Use [`switch`](./switch.md) for literal dispatch over primitive values. Use [`match`](./pattern-matching.md) for destructuring, narrowing, and exhaustiveness over closed domains.
+
+## throw and try/catch/finally
+
+```rsts
+try {
+    run();
+} catch (error) {
+    console.error(error);
+} finally {
+    cleanup();
+}
+```
+
+::: warning Avoid unsafe finally flow
+Returning, throwing, breaking, or continuing from `finally` can override the original control flow and is reported by lint rules.
+:::

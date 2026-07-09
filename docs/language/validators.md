@@ -26,6 +26,35 @@ const divide = (a: f64, @notEqual(0, "division by zero is not allowed") b: f64):
 
 Compile-time validation runs when the compiler sees a literal value. Runtime validation is emitted for dynamic values in decorated parameters, object literals and object updates.
 
+## Error Messages
+
+Every validator has a default error message. You can override it by passing your own string literal message as the last argument accepted by that validator.
+
+```rsts
+interface SignupInput {
+    @minLength(3)
+    username: string;
+
+    @minLength(8, "password must have at least 8 characters")
+    password: string;
+
+    @email("use a valid company e-mail")
+    email: string;
+}
+```
+
+The same rule works on decorated function parameters.
+
+```rsts
+const divide = (value: f64, @notEqual(0, "division by zero is not allowed") divisor: f64): f64 => {
+    return value / divisor;
+};
+```
+
+::: tip Prefer user-facing custom messages at boundaries
+Default messages are useful during development. Custom messages are better for API boundaries, CLI prompts, and validation failures that may be shown to users.
+:::
+
 ## Validator Families
 
 | Family | Examples |

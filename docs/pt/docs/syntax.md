@@ -40,7 +40,7 @@ Interfaces descrevem formatos de objetos. Literais de objeto são checados estru
 ## Módulos
 
 ```rsts
-import { readFile } from "rsts:fs";
+import { readFileSync } from "rsts:fs";
 ```
 
 APIs nativas de runtime são importadas por nomes de módulo estáveis `rsts:*` quando a superfície está implementada.

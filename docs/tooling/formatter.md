@@ -77,6 +77,29 @@ interface ProductFilter {
 }
 ```
 
+## Before and After
+
+```rsts
+import { add } from "./math";
+import { readFileSync } from "rsts:fs";
+const result = { value:add(1,2),source:readFileSync("README.md","utf8") };
+```
+
+```rsts
+import { readFileSync } from "rsts:fs";
+
+import { add } from "./math";
+
+const result = {
+    value: add(1, 2),
+    source: readFileSync("README.md", "utf8"),
+};
+```
+
+::: tip Use `--check` in CI
+`rsts fmt --check` verifies formatting without writing files, which makes it the right command for pull requests and release pipelines.
+:::
+
 ## Pipeline Layout
 
 `pipeline_chain_layout` is useful for functional transformations because each step stays easy to scan.

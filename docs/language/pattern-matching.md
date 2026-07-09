@@ -1,6 +1,6 @@
 ---
 title: Pattern Matching
-description: match expressions, guarded arms, wildcard arms, switch statements, union narrowing, and exhaustiveness.
+description: match expressions, guarded arms, wildcard arms, union narrowing, and exhaustiveness.
 ---
 
 # Pattern Matching
@@ -38,16 +38,6 @@ Supported patterns include literal matches, wildcard `_`, capture bindings, guar
 
 For closed subjects such as enum, boolean, literal union and tagged union values, `match` should cover every variant or include `_`. Unreachable arms are reported as warnings.
 
-## Switch
-
-```rsts
-const name: string = "bob";
-
-switch (name) {
-    case "alice": { console.log("alice"); }
-    case "bob": { console.log("bob"); }
-    default: { console.log("unknown"); }
-}
-```
-
-`switch` matches literal cases. `match` is preferred when destructuring, narrowing or exhaustiveness matters.
+::: tip Switch has a dedicated page
+Use [`switch`](./switch.md) for literal dispatch over primitive values. Use `match` when destructuring, narrowing or exhaustiveness matters.
+:::

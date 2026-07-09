@@ -15,6 +15,8 @@ import { env } from "rsts:utils";
 
 ## Acceso al entorno
 
+Consulta [Acceso al entorno](./env.md) para la referencia enfocada.
+
 Usa `env` para lecturas explícitas de variables de entorno.
 
 ```typescript

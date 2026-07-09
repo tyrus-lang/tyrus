@@ -1,0 +1,101 @@
+---
+title: VS Code
+description: rsts editing experience in VS Code with diagnostics, completion, hover, inlay hints, semantic tokens, and Quick Fixes.
+---
+
+# VS Code
+
+The VS Code extension is a client for the shared `rsts lsp` server. It should feel like a native language experience while keeping semantic rules in the compiler and Language Server.
+
+## Install and Open
+
+Build or install the extension from `editors/vscode`, then open a project that contains `.rsts` files.
+
+```bash
+cd editors/vscode
+npm run package
+code --install-extension rsts-language-support-*.vsix
+```
+
+::: tip Shared intelligence
+VS Code, Neovim, Zed, and IntelliJ/WebStorm should receive the same diagnostics and code intelligence from `rsts lsp`.
+:::
+
+## Diagnostics
+
+Compiler and linter diagnostics appear as squiggles in the editor and in the Problems panel.
+
+```rsts
+const maxUsers: u32 = "100"; // [!code error]
+let retries: i32 = 3; // [!code warning]
+console.log(retries);
+```
+
+Expected editor feedback:
+
+| Source | Severity | Example |
+|--------|----------|---------|
+| Compiler | Error | `expected i32, found string` |
+| Linter | Warning | `retries is never reassigned` |
+| Formatter/lint config schema | Error or warning | Unknown or invalid `rsts-fmt.json` and `rsts-lint.json` keys. |
+
+## Completion
+
+Completion includes local symbols, imported symbols, native module exports, keywords, primitive types, validator decorators, object fields, and members for arrays, strings, `RegExp`, `HttpRouter`, `HttpStatus`, and `HttpError`.
+
+```rsts
+import { HttpStatus } from "rsts:http";
+
+reply.status(HttpStatus.); // [!code focus]
+```
+
+## Hover and Signature Help
+
+Hover shows inferred types, native import signatures, interface fields, validator documentation, and diagnostics. Signature help shows parameter names and the active argument while filling a call.
+
+```rsts
+import { readFileSync } from "rsts:fs";
+
+const contents = readFileSync("README.md", "utf8");
+```
+
+::: details Example hover
+```text
+readFileSync: (path: string, encoding: string) => string
+```
+:::
+
+## Inlay Hints
+
+The Language Server provides parameter-name inlay hints and inferred-type hints.
+
+```rsts
+const names = ["Ada", "Grace"];
+sendEmail("ada@example.com", "Welcome");
+```
+
+Expected hints:
+
+```text
+const names: string[] = ["Ada", "Grace"];
+sendEmail(to: "ada@example.com", subject: "Welcome");
+```
+
+## Quick Fixes
+
+Quick Fixes are available when the edit is deterministic.
+
+```diff
+- let retries: i32 = 3;
++ const retries: i32 = 3;
+```
+
+Examples include importing a missing symbol, removing unused imports, and applying `prefer-const`.
+
+## Semantic Highlighting
+
+Semantic tokens improve coloring for symbols, primitive types, native types, interfaces, type aliases, keywords, literal keywords, and words reserved for future language features.
+
+::: warning Highlighting is not semantic validation
+Syntax colors help readability, but compiler and linter diagnostics are the source of truth for correctness.
+:::

@@ -1,35 +1,99 @@
 ---
-title: Flujo de Control
-description: Vista general de condicionales, loops, switch, match, return, throw y try/catch/finally en rsts.
+title: Flujo de control
+description: Condicionales, loops, switch, match, return, throw y try/catch/finally en rsts.
 ---
 
-# Flujo de Control
+# Flujo de control
 
-rsts soporta formas familiares de statements para branches, loops y salidas anticipadas.
+rsts soporta formas familiares de statements para branches, loops y salidas anticipadas. La sintaxis es TypeScript-like, mientras el checker valida inicialización, ownership y caminos de retorno.
 
 ## Condicionales
 
 ```rsts
 if (enabled) {
     console.log("enabled");
+} else if (fallback) {
+    console.log("fallback");
 } else {
     console.log("disabled");
 }
 ```
 
-## Loops
+La condición debe ser `boolean`.
+
+## while
 
 ```rsts
-for (const item of items) {
-    console.log(item);
+let index: u32 = 0;
+
+while (index < 3) {
+    console.log(index);
+    index += 1;
 }
 ```
 
-Las formas de loop siguen formatos familiares de JavaScript y TypeScript cuando el compilador las soporta. Prefiere loops pequeños y explícitos al documentar ejemplos para v0.1.0.
+## do...while
 
-## Flujo de Control Exhaustivo
+```rsts
+let attempts: u32 = 0;
 
-El checker valida caminos de retorno y rechaza funciones con retornos non-void que pueden llegar al final sin retornar un valor.
+do {
+    attempts += 1;
+    console.log(attempts);
+} while (attempts < 3);
+```
+
+`do...while` ejecuta el cuerpo al menos una vez.
+
+## for clásico
+
+```rsts
+for (let index: u32 = 0; index < 3; index += 1) {
+    console.log(index);
+}
+```
+
+## for...of
+
+```rsts
+const names: string[] = ["Ada", "Grace", "Linus"];
+
+for (const name of names) {
+    console.log(name);
+}
+```
+
+Usa `for...of` para arrays y valores iterables de runtime.
+
+## for...in
+
+```rsts
+const labels: string[] = ["zero", "one"];
+
+for (const index in labels) {
+    console.log(index);
+}
+```
+
+Usa `for...in` cuando el índice/clave es el valor que necesitas. Para arrays, los índices usan `usize` en la API nativa de colecciones.
+
+## break y continue
+
+```rsts
+for (let index: u32 = 0; index < 10; index += 1) {
+    if (index === 2) {
+        continue;
+    }
+
+    if (index === 5) {
+        break;
+    }
+
+    console.log(index);
+}
+```
+
+## return
 
 ```rsts
 function label(enabled: boolean): string {
@@ -41,6 +105,24 @@ function label(enabled: boolean): string {
 }
 ```
 
-## Áreas Experimentales
+El checker rechaza funciones con retorno non-`void` que pueden terminar sin devolver un valor.
 
-`throw`, `try`, `catch`, `finally` y matching exhaustivo más rico forman parte de la dirección del lenguaje, pero esta página debe documentar solo comportamiento estable cuando parser, checker, comportamiento de runtime y diagnósticos estén todos implementados.
+## switch y match
+
+Usa [`switch`](./switch.md) para dispatch literal sobre valores primitivos. Usa [`match`](./pattern-matching.md) para destructuring, narrowing y exhaustividad sobre dominios cerrados.
+
+## throw y try/catch/finally
+
+```rsts
+try {
+    run();
+} catch (error) {
+    console.error(error);
+} finally {
+    cleanup();
+}
+```
+
+::: warning Evita flujo inseguro en finally
+Retornar, lanzar, dar break o continue en `finally` puede sobrescribir el flujo original y es reportado por reglas de lint.
+:::

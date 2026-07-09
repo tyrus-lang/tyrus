@@ -1,34 +1,101 @@
 ---
-title: Errores y Diagnósticos
-description: Cómo rsts reporta diagnósticos del compilador, linter, runtime y editor.
+title: Errores y diagnósticos
+description: Diagnósticos de compilador, linter, runtime y editor con ejemplos.
 ---
 
-# Errores y Diagnósticos
+# Errores y diagnósticos
 
-Los diagnósticos de rsts usan códigos estables, rangos de origen precisos y ayuda accionable siempre que sea posible.
+Los diagnósticos de rsts usan códigos estables, rangos de origen precisos, labels relacionados y ayuda accionable cuando existe una corrección concreta. El mismo análisis del compilador alimenta la CLI y el Language Server.
 
-## Diagnósticos del Compilador
+::: tip Lee el rango primero
+Los diagnósticos deben apuntar al token, expresión, declaración o inicializador que causó el problema. Cuando el editor muestra un squiggle, empieza por el rango resaltado.
+:::
 
-Los diagnósticos del compilador son emitidos por el análisis semántico compartido usado tanto por la CLI como por el Language Server.
+## Errores del compilador
 
-Los errores del compilador deben apuntar al token, expresión, declaración o inicializador de origen que causó el problema. Cuando existe una corrección objetiva, los diagnósticos deben incluir ayuda accionable y el Language Server debe exponer un quick fix correspondiente.
+Los errores de tipo detienen la compilación antes de la generación de código LLVM.
 
-## Diagnósticos del Linter
-
-El linter reporta problemas de estilo y arquitectura por separado de los errores del compilador.
-
-```bash
-rsts lint
-rsts lint --fix
-rsts lint --format json
+```rsts
+const maxUsers: u32 = "100"; // [!code error]
 ```
 
-## Fallos de Runtime
+```text
+error[E0308]: mismatched types
+  --> src/main.rsts:1:19
+   |
+ 1 | const maxUsers: u32 = "100";
+   |                       ^^^^^ expected `u32`, found `string`
+   |
+help: convert the value before assigning it to `maxUsers`
+```
 
-Los programas generados escriben fallos de runtime en stderr y terminan con status distinto de cero.
+## Errores de borrow y move
 
-Los fallos de runtime incluyen comprobaciones de seguridad insertadas, como overflow aritmético, división por cero, narrowing inválido, unwrap inválido de `null` y fallos de validación. La salida normal del programa permanece en stdout.
+Los valores non-Copy se mueven por default. Después de un move, el binding anterior queda inválido.
 
-## Diagnósticos del Editor
+```rsts
+const name: string = "Ada";
+const moved: string = name;
+console.log(name); // [!code error]
+```
 
-Los diagnósticos del editor vienen del Language Server. Las integraciones de VS Code, Neovim, Zed e IntelliJ/WebStorm deben compartir la misma inteligencia del compilador y del linter en vez de duplicar reglas del lenguaje en cada cliente de editor.
+::: warning Ownership se aplica antes del runtime
+Los errores de move y borrow son fallas de compilación. El binario generado nunca necesita un garbage collector para recuperarse de estos errores.
+:::
+
+## Warnings del linter
+
+Los warnings de lint reportan código válido, pero riesgoso, ruidoso o inconsistente con la arquitectura del proyecto.
+
+```rsts
+let retries: u32 = 3; // [!code warning]
+console.log(retries);
+```
+
+```text
+warning[prefer-const]: `retries` is never reassigned
+  --> src/main.rsts:1:1
+   |
+ 1 | let retries: u32 = 3;
+   | ^^^
+   |
+help: use `const` for `retries`
+```
+
+Cuando la corrección es determinística, el Language Server expone la misma edición como Quick Fix.
+
+## Fallas de runtime
+
+Los programas generados escriben fallas de runtime en stderr y terminan con status distinto de cero. La salida normal de `console.log` permanece en stdout.
+
+```rsts
+const divisor: i32 = 0;
+const value: i32 = 10 / divisor; // [!code error]
+```
+
+```text
+runtime error: division by zero
+```
+
+Las fallas de runtime incluyen comprobaciones de seguridad insertadas por el compilador, como overflow, división por cero, narrowing inválido, unwrap forzado de optional y fallas de validación.
+
+## Fallas de validación
+
+Validator decorations pueden fallar en tiempo de compilación para literales y en runtime para valores dinámicos.
+
+```rsts
+interface UserInput {
+    @minLength(3)
+    name: string;
+}
+
+const input: UserInput = { name: "Al" }; // [!code error]
+```
+
+::: danger Aborts de validación usan stderr
+Las fallas de validación en runtime llaman al helper de panic de validación del runtime, imprimen el diagnóstico en stderr y terminan el proceso con status distinto de cero.
+:::
+
+## Diagnósticos en el editor
+
+VS Code, Neovim, Zed e IntelliJ/WebStorm deben recibir diagnósticos desde `rsts lsp`. Los clientes específicos de editor no deben reimplementar reglas de tipo.

@@ -15,6 +15,8 @@ import { confirm, figlet, prompt, select, spinner, styleText } from "rsts:cli";
 
 ## Prompts
 
+Veja a página [Prompts](./prompts.md) para a referência focada.
+
 Use prompts para fluxos interativos pequenos que precisam de entrada tipada do usuário.
 
 ```typescript
@@ -30,6 +32,8 @@ console.log(install);
 ```
 
 ## Estilo no terminal
+
+Veja a página [Estilo no terminal](./terminal-styling.md) para exemplos de `styleText`, `figlet` e `spinner`.
 
 `styleText` formata texto de terminal sem obrigar programas a misturar UI chrome no stdout.
 

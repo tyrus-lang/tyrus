@@ -15,6 +15,8 @@ import { env } from "rsts:utils";
 
 ## Environment Access
 
+See [Environment Access](./env.md) for the focused reference.
+
 Use `env` for explicit environment variable reads.
 
 ```typescript

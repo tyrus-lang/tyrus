@@ -18,10 +18,13 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     objects: 'Objects and Interfaces',
     functionsGenerics: 'Functions and Generics',
     collections: 'Collections',
+    comments: 'Comments',
+    strings: 'Strings',
     controlFlow: 'Control Flow',
     operators: 'Operators',
     patternMatching: 'Pattern Matching',
-    validators: 'Validators',
+    switchStatement: 'Switch',
+    validators: 'Validator Decorations',
     regexp: 'RegExp',
     asyncAwait: 'Async and Await',
     errors: 'Errors and Diagnostics',
@@ -30,7 +33,11 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     documentation: 'Documentation',
     formatter: 'Formatter',
     linter: 'Linter',
+    vscode: 'VS Code',
     languageServer: 'Language Server',
+    prompts: 'Prompts',
+    terminalStyling: 'Terminal Styling',
+    environmentAccess: 'Environment Access',
     examples: 'Examples',
     markdownExamples: 'Markdown Examples',
     runtimeApiExamples: 'Runtime API Examples'
@@ -50,10 +57,13 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     objects: 'Objetos e interfaces',
     functionsGenerics: 'Funções e generics',
     collections: 'Coleções',
+    comments: 'Comentários',
+    strings: 'Strings',
     controlFlow: 'Fluxo de controle',
     operators: 'Operadores',
     patternMatching: 'Pattern matching',
-    validators: 'Validators',
+    switchStatement: 'Switch',
+    validators: 'Validator Decorations',
     regexp: 'RegExp',
     asyncAwait: 'Async e Await',
     errors: 'Erros e diagnósticos',
@@ -62,7 +72,11 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     documentation: 'Documentação',
     formatter: 'Formatador',
     linter: 'Linter',
+    vscode: 'VS Code',
     languageServer: 'Language Server',
+    prompts: 'Prompts',
+    terminalStyling: 'Estilo no terminal',
+    environmentAccess: 'Acesso ao ambiente',
     examples: 'Exemplos',
     markdownExamples: 'Exemplos de Markdown',
     runtimeApiExamples: 'Exemplos da API de Runtime'
@@ -82,10 +96,13 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     objects: 'Objetos e interfaces',
     functionsGenerics: 'Funciones y generics',
     collections: 'Colecciones',
+    comments: 'Comentarios',
+    strings: 'Strings',
     controlFlow: 'Flujo de control',
     operators: 'Operadores',
     patternMatching: 'Pattern matching',
-    validators: 'Validators',
+    switchStatement: 'Switch',
+    validators: 'Validator Decorations',
     regexp: 'RegExp',
     asyncAwait: 'Async y Await',
     errors: 'Errores y diagnósticos',
@@ -94,7 +111,11 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     documentation: 'Documentación',
     formatter: 'Formateador',
     linter: 'Linter',
+    vscode: 'VS Code',
     languageServer: 'Language Server',
+    prompts: 'Prompts',
+    terminalStyling: 'Estilo en el terminal',
+    environmentAccess: 'Acceso al entorno',
     examples: 'Ejemplos',
     markdownExamples: 'Ejemplos de Markdown',
     runtimeApiExamples: 'Ejemplos de la API de Runtime'
@@ -128,9 +149,12 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
         { text: t.objects, link: withLocale('/language/objects') },
         { text: t.functionsGenerics, link: withLocale('/language/functions-generics') },
         { text: t.collections, link: withLocale('/language/collections') },
+        { text: t.comments, link: withLocale('/language/comments') },
+        { text: t.strings, link: withLocale('/language/strings') },
         { text: t.controlFlow, link: withLocale('/language/control-flow') },
         { text: t.operators, link: withLocale('/language/operators') },
         { text: t.patternMatching, link: withLocale('/language/pattern-matching') },
+        { text: t.switchStatement, link: withLocale('/language/switch') },
         { text: t.validators, link: withLocale('/language/validators') },
         { text: t.regexp, link: withLocale('/language/regexp') },
         { text: t.asyncAwait, link: withLocale('/language/async-await') },
@@ -147,8 +171,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/fs/') },
-            { text: 'readFile', link: withLocale('/modules/fs/read-file') },
-            { text: 'writeFile', link: withLocale('/modules/fs/write-file') }
+            { text: 'readFileSync', link: withLocale('/modules/fs/read-file') },
+            { text: 'writeFileSync', link: withLocale('/modules/fs/write-file') }
           ]
         },
         {
@@ -162,14 +186,17 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           text: 'rsts:cli',
           collapsed: true,
           items: [
-            { text: t.guideOverview, link: withLocale('/modules/cli/') }
+            { text: t.guideOverview, link: withLocale('/modules/cli/') },
+            { text: t.prompts, link: withLocale('/modules/cli/prompts') },
+            { text: t.terminalStyling, link: withLocale('/modules/cli/terminal-styling') }
           ]
         },
         {
           text: 'rsts:utils',
           collapsed: true,
           items: [
-            { text: t.guideOverview, link: withLocale('/modules/utils/') }
+            { text: t.guideOverview, link: withLocale('/modules/utils/') },
+            { text: t.environmentAccess, link: withLocale('/modules/utils/env') }
           ]
         }
       ]
@@ -182,6 +209,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
         { text: t.documentation, link: withLocale('/tooling/documentation') },
         { text: t.formatter, link: withLocale('/tooling/formatter') },
         { text: t.linter, link: withLocale('/tooling/linter') },
+        { text: t.vscode, link: withLocale('/tooling/vscode') },
         { text: t.languageServer, link: withLocale('/tooling/lsp') }
       ]
     },

@@ -1,61 +1,128 @@
 ---
 title: Types
-description: Overview of primitive, optional, object, array, tuple, union, and function types in rsts.
+description: Primitive, numeric, optional, object, array, tuple, union, and function types in rsts.
 ---
 
 # Types
 
-rsts uses TypeScript-shaped type annotations with native semantics enforced by the compiler.
+rsts uses TypeScript-shaped type annotations with native semantics enforced by the compiler. Values can often be inferred from initializers, but explicit annotations are encouraged at API boundaries and when numeric width matters.
+
+::: tip Inference is local and predictable
+`const answer = 42;` is inferred from the literal. Use `const answer: i64 = 42;` when the width is part of the contract.
+:::
 
 ## Primitive Types
 
-Common primitives include `i32`, `i64`, `f32`, `f64`, `boolean`, `string`, `void`, `unknown`, and `never`.
+| Type | Use it for | Example |
+|------|------------|---------|
+| `boolean` | Truth values and branch conditions. | `const enabled: boolean = true;` |
+| `i8` | Very small signed integers and binary protocols. | `const delta: i8 = -8;` |
+| `i16` | Compact signed integers. | `const offset: i16 = -1024;` |
+| `i32` | Default signed integer for counters, IDs, and most arithmetic. | `const count: i32 = 42;` |
+| `i64` | Large signed integers, timestamps, and persisted identifiers. | `const micros: i64 = 1720000000000;` |
+| `i128` | Very large signed integer calculations. | `const ledger: i128 = 9000000000000000000;` |
+| `isize` | Pointer-sized signed indexes and native-size values. | `const offset: isize = -1;` |
+| `u8` | Bytes and compact unsigned values. | `const byte: u8 = 255;` |
+| `u16` | Unsigned protocol fields and compact counters. | `const packetCode: u16 = 2048;` |
+| `u32` | Unsigned counters and sizes that fit in 32 bits. | `const size: u32 = 4096;` |
+| `u64` | Large unsigned counters and identifiers. | `const sequence: u64 = 10000000000;` |
+| `u128` | Very large unsigned integer calculations. | `const mask: u128 = 340282366920938463463374607431768211455;` |
+| `usize` | Pointer-sized unsigned indexes, lengths, and capacities. | `const length: usize = names.length;` |
+| `f32` | Compact floating-point values where precision tradeoffs are acceptable. | `const ratio: f32 = 0.75;` |
+| `f64` | Default floating-point calculations. | `const total: f64 = 19.99;` |
+| `f128` | Extended floating-point calculations and native min/max constants. | `const largest: f128 = f128.MAX;` |
+| `string` | Owned UTF-8 text. | `const label: string = "rsts";` |
+| `void` | Functions that do not return a value. | `function log(): void { console.log("ok"); }` |
+| `unknown` | Values that must be narrowed before use. | `const payload: unknown = readInput();` |
+| `never` | Code paths that do not return normally. | `function fail(message: string): never { throw message; }` |
+
+## Numeric Types
+
+Use signed integers (`i*`) when values can be negative. Use unsigned integers (`u*`) for bytes, sizes, protocol fields, and values that must never be negative. Use `f32`/`f64` for fractional values, not money or exact counters.
 
 ```rsts
-const answer: i32 = 42;
-const enabled: boolean = true;
-const label: string = "rsts";
+const inferredInteger = 42;
+const inferredFloat = 3.14;
+const explicitId: i64 = 42;
+const byte: u8 = 255;
+const price: f64 = 19.99;
 ```
 
+::: warning Numeric width is part of the type
+Passing an `i64` where an `i32` is expected requires an explicit narrowing conversion. The compiler rejects implicit narrowing because it can lose data.
+:::
+
+```rsts
+function takesI32(value: i32): void {
+    console.log(value);
+}
+
+const large: i64 = 9000;
+takesI32(large); // [!code error]
+takesI32(large as i32);
+```
+
+## Numeric Constants
+
+Numeric types expose `MIN` and `MAX` constants through type-name property syntax.
+
+```rsts
+const lower: i64 = i64.MIN;
+const upper: u128 = u128.MAX;
+const lengthLimit: usize = usize.MAX;
+const pointerFloor: isize = isize.MIN;
+const largestFloat: f128 = f128.MAX;
+```
+
+Unsigned integer `MIN` is always zero. Pointer-sized types (`isize`, `usize`) follow the target architecture.
+
 ## Optional Types
+
+`T?` represents a value that may be absent. rsts has no `undefined`, and normal code should not use the `null` literal.
 
 ```rsts
 const name: string? = getName();
 const label: string = name ?? "anonymous";
 ```
 
-Optional values must be checked, narrowed, or explicitly handled before use.
+::: danger Handle optional values before use
+Forced unwrap with `value!` is rejected by the default lint rules because it can turn absence into a runtime failure.
+:::
 
 ## Object Types
 
 ```rsts
 interface Account {
-    id: i32;
+    id: i64;
     email: string;
+    displayName?: string;
 }
+
+const account: Account = {
+    id: 1,
+    email: "ada@example.com",
+};
 ```
 
-Object literals are checked structurally against interface declarations.
+Object literals are checked structurally against interface declarations. Optional fields are accessed as optional values.
 
 ## Arrays and Tuples
-
-Arrays and tuples use TypeScript-shaped annotations and native checks.
 
 ```rsts
 const scores: i32[] = [10, 20, 30];
 const point: [i32, i32] = [10, 20];
 ```
 
-## Function Types
+Arrays hold a repeated element type. Tuples hold a fixed shape with a known type per position.
 
-Function signatures include parameter and return types.
+## Function Types
 
 ```rsts
 function double(value: i32): i32 {
     return value * 2;
 }
+
+const predicate: (value: i32) => boolean = (value: i32): boolean => value > 10;
 ```
 
-## Status
-
-The type checker is the source of truth for both CLI diagnostics and Language Server diagnostics. Some advanced TypeScript patterns may parse before they have complete native code generation.
+Function signatures include parameter and return types. The compiler uses those signatures for call checking, completion, hover, and signature help.

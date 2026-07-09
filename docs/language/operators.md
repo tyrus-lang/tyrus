@@ -36,15 +36,44 @@ const value: i64 = 5
 
 Without `%`, the left value is inserted as the first argument of the right call. With `%`, the left value is inserted exactly at the topic position. The operator is compile-time sugar and has no runtime pipeline object.
 
-## Ternary and Typeof
+## Ternary
 
 ```rsts
 const label: string = score >= 90 ? "A" : "B";
-const typeName: string = typeof label;
-type LabelType = typeof label;
 ```
 
-The ternary condition must be `boolean` and both branches must have the same type. `typeof` returns native rsts type names at runtime and can also be used as a type query.
+The ternary condition must be `boolean` and both branches must have the same type.
+
+## typeof
+
+The `typeof` operator returns a `string` describing the native rsts type of a value at runtime. Numeric types keep their native names instead of collapsing to JavaScript's `"number"`.
+
+```rsts
+const t1: string = typeof 42;
+const t2: string = typeof "hello";
+const t3: string = typeof true;
+const t4: string = typeof [1, 2];
+```
+
+`typeof` can also be used as a type query.
+
+```rsts
+const count: i32 = 42;
+type CountType = typeof count;
+const other: CountType = 7;
+```
+
+`typeof` comparisons narrow union values in control flow.
+
+```rsts
+function print(value: string | i32): void {
+    if (typeof value === "string") {
+        console.log(value.length);
+    } else if (typeof value === "i32") {
+        console.log(value + 1);
+    }
+}
+```
 
 ## Type Assertions
 
@@ -61,7 +90,7 @@ Primitive numeric assertions follow LLVM conversion semantics. Non-primitive ass
 ```rsts
 const label: string = (42).toString();
 const flag: string = String(true);
-const port: i64? = parseInt("8080/tcp");
+const parsedCount: i64? = parseInt("42 items");
 const ratio: f64? = parseFloat("3.5e2!");
 const strict: f64? = Number("2.5abc");
 ```

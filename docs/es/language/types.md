@@ -1,61 +1,128 @@
 ---
 title: Tipos
-description: Vista general de tipos primitivos, opcionales, objeto, array, tupla, union y función en rsts.
+description: Tipos primitivos, numéricos, opcionales, objeto, array, tupla, union y función en rsts.
 ---
 
 # Tipos
 
-rsts usa anotaciones de tipo con forma TypeScript y semántica nativa aplicada por el compilador.
+rsts usa anotaciones de tipo con forma TypeScript y semántica nativa aplicada por el compilador. Los valores normalmente pueden inferirse desde los inicializadores, pero las anotaciones explícitas son recomendables en fronteras de API y cuando el ancho numérico importa.
 
-## Tipos Primitivos
+::: tip La inferencia es local y predecible
+`const answer = 42;` se infiere desde el literal. Usa `const answer: i64 = 42;` cuando el ancho forma parte del contrato.
+:::
 
-Primitivos comunes incluyen `i32`, `i64`, `f32`, `f64`, `boolean`, `string`, `void`, `unknown` y `never`.
+## Tipos primitivos
+
+| Tipo | Úsalo para | Ejemplo |
+|------|------------|---------|
+| `boolean` | Valores de verdad y condiciones de branch. | `const enabled: boolean = true;` |
+| `i8` | Enteros con signo muy pequeños y protocolos binarios. | `const delta: i8 = -8;` |
+| `i16` | Enteros con signo compactos. | `const offset: i16 = -1024;` |
+| `i32` | Entero con signo default para contadores, IDs y la mayoría de la aritmética. | `const count: i32 = 42;` |
+| `i64` | Enteros con signo grandes, timestamps e identificadores persistidos. | `const micros: i64 = 1720000000000;` |
+| `i128` | Cálculos enteros con signo muy grandes. | `const ledger: i128 = 9000000000000000000;` |
+| `isize` | Índices con signo pointer-sized y valores de tamaño nativo. | `const offset: isize = -1;` |
+| `u8` | Bytes y valores unsigned compactos. | `const byte: u8 = 255;` |
+| `u16` | Campos de protocolo unsigned y contadores compactos. | `const packetCode: u16 = 2048;` |
+| `u32` | Contadores y tamaños unsigned que caben en 32 bits. | `const size: u32 = 4096;` |
+| `u64` | Contadores e identificadores unsigned grandes. | `const sequence: u64 = 10000000000;` |
+| `u128` | Cálculos enteros unsigned muy grandes. | `const mask: u128 = 340282366920938463463374607431768211455;` |
+| `usize` | Índices, longitudes y capacidades unsigned pointer-sized. | `const length: usize = names.length;` |
+| `f32` | Valores de punto flotante compactos cuando el tradeoff de precisión es aceptable. | `const ratio: f32 = 0.75;` |
+| `f64` | Cálculos de punto flotante default. | `const total: f64 = 19.99;` |
+| `f128` | Cálculos de punto flotante extendidos y constantes nativas min/max. | `const largest: f128 = f128.MAX;` |
+| `string` | Texto UTF-8 con ownership. | `const label: string = "rsts";` |
+| `void` | Funciones que no devuelven valor. | `function log(): void { console.log("ok"); }` |
+| `unknown` | Valores que necesitan narrowing antes del uso. | `const payload: unknown = readInput();` |
+| `never` | Caminos de código que no retornan normalmente. | `function fail(message: string): never { throw message; }` |
+
+## Tipos numéricos
+
+Usa enteros con signo (`i*`) cuando los valores pueden ser negativos. Usa enteros unsigned (`u*`) para bytes, tamaños, campos de protocolo y valores que nunca pueden ser negativos. Usa `f32`/`f64` para valores fraccionarios, no para dinero ni contadores exactos.
 
 ```rsts
-const answer: i32 = 42;
-const enabled: boolean = true;
-const label: string = "rsts";
+const inferredInteger = 42;
+const inferredFloat = 3.14;
+const explicitId: i64 = 42;
+const byte: u8 = 255;
+const price: f64 = 19.99;
 ```
 
-## Tipos Opcionales
+::: warning El ancho numérico forma parte del tipo
+Pasar un `i64` donde se espera un `i32` exige conversión explícita de narrowing. El compilador rechaza narrowing implícito porque puede perder datos.
+:::
+
+```rsts
+function takesI32(value: i32): void {
+    console.log(value);
+}
+
+const large: i64 = 9000;
+takesI32(large); // [!code error]
+takesI32(large as i32);
+```
+
+## Constantes numéricas
+
+Los tipos numéricos exponen constantes `MIN` y `MAX` mediante sintaxis de propiedad en el nombre del tipo.
+
+```rsts
+const lower: i64 = i64.MIN;
+const upper: u128 = u128.MAX;
+const lengthLimit: usize = usize.MAX;
+const pointerFloor: isize = isize.MIN;
+const largestFloat: f128 = f128.MAX;
+```
+
+`MIN` de entero unsigned siempre es cero. Los tipos pointer-sized (`isize`, `usize`) siguen la arquitectura del target.
+
+## Tipos opcionales
+
+`T?` representa un valor que puede estar ausente. rsts no tiene `undefined`, y el código normal no debe usar el literal `null`.
 
 ```rsts
 const name: string? = getName();
 const label: string = name ?? "anonymous";
 ```
 
-Los valores opcionales deben comprobarse, narrowed o tratarse explícitamente antes de usarse.
+::: danger Trata valores opcionales antes del uso
+El unwrap forzado con `value!` es rechazado por las reglas default de lint porque puede convertir ausencia en falla de runtime.
+:::
 
-## Tipos de Objeto
+## Tipos de objeto
 
 ```rsts
 interface Account {
-    id: i32;
+    id: i64;
     email: string;
+    displayName?: string;
 }
+
+const account: Account = {
+    id: 1,
+    email: "ada@example.com",
+};
 ```
 
-Los literales de objeto se comprueban estructuralmente contra declaraciones de interface.
+Los literales de objeto se comprueban estructuralmente contra declaraciones de interface. Los campos opcionales se acceden como valores opcionales.
 
-## Arrays y Tuplas
-
-Arrays y tuplas usan anotaciones con forma TypeScript y comprobaciones nativas.
+## Arrays y tuplas
 
 ```rsts
 const scores: i32[] = [10, 20, 30];
 const point: [i32, i32] = [10, 20];
 ```
 
-## Tipos de Función
+Los arrays guardan un tipo de elemento repetido. Las tuplas guardan una forma fija con un tipo conocido por posición.
 
-Las firmas de función incluyen tipos de parámetros y retorno.
+## Tipos de función
 
 ```rsts
 function double(value: i32): i32 {
     return value * 2;
 }
+
+const predicate: (value: i32) => boolean = (value: i32): boolean => value > 10;
 ```
 
-## Status
-
-El type checker es la fuente de verdad tanto para diagnósticos de la CLI como para diagnósticos del Language Server. Algunos patrones avanzados de TypeScript pueden parsearse antes de tener code generation nativo completo.
+Las firmas de función incluyen tipos de parámetros y retorno. El compilador usa esas firmas para comprobación de llamadas, completion, hover y signature help.

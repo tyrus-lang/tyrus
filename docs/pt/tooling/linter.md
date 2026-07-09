@@ -135,3 +135,14 @@ export function createUserController(reply: HttpReply): void {
 ## Quick Fixes
 
 Regras expõem Quick Fixes quando a edição é determinística. `prefer-const` pode reescrever `let` para `const`; `no-unused-imports` pode remover specifiers de import não usados. Regras que exigem uma decisão de design, como renomear uma variável sombreada, reportam ajuda mas não inventam uma edição.
+
+```diff
+- import { readFileSync, writeFileSync } from "rsts:fs";
++ import { readFileSync } from "rsts:fs";
+
+const text: string = readFileSync("README.md", "utf8");
+```
+
+::: warning Regras de arquitetura intencionalmente não têm autofix
+Regras como `controller-no-db-access` e `service-no-reply` identificam problemas de design. Elas exigem mover código para a camada correta, não uma edição mecânica.
+:::

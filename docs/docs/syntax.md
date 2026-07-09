@@ -40,7 +40,7 @@ Interfaces describe object shapes. Object literals are checked structurally agai
 ## Modules
 
 ```rsts
-import { readFile } from "rsts:fs";
+import { readFileSync } from "rsts:fs";
 ```
 
 Native runtime APIs are imported through stable `rsts:*` module names when the surface is implemented.

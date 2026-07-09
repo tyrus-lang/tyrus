@@ -1,12 +1,38 @@
 ---
-title: readFile
-description: Placeholder de documentación para leer archivos mediante rsts:fs.
+title: readFileSync
+description: Lee archivos UTF-8 mediante el módulo nativo rsts:fs.
 ---
 
-# readFile
+# readFileSync
 
-`readFile` lee contenido de archivos mediante el módulo nativo de filesystem.
+`readFileSync` lee un archivo mediante el módulo nativo de filesystem y devuelve su contenido como string.
 
-## Status
+```rsts
+import { readFileSync } from "rsts:fs";
 
-La firma final y los ejemplos deben documentarse cuando la superficie de la API sea confirmada. Hasta entonces, no trates esta página como un contrato de API estable.
+const readme: string = readFileSync("README.md", "utf8");
+console.log(readme);
+```
+
+## Firma
+
+```typescript
+readFileSync(path: string, encoding: string): string
+```
+
+`encoding` acepta `"utf8"` y `"utf-8"`.
+
+::: danger Falla de runtime
+Si el archivo no puede leerse, el programa generado escribe el error de filesystem en stderr y termina con status distinto de cero.
+:::
+
+## Con tipos explícitos
+
+```rsts
+import { readFileSync } from "rsts:fs";
+
+const path: string = "config.json";
+const contents: string = readFileSync(path, "utf8");
+
+console.log(contents);
+```
