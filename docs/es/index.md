@@ -3,9 +3,10 @@ title: Documentación en Español
 description: Documentación inicial del lenguaje rsts en español.
 layout: home
 hero:
-  name: "rsts"
-  text: "Sintaxis TypeScript. Semántica Rust."
-  tagline: Un lenguaje nativo para sistemas backend confiables.
+  text: '<span class="hero-line">Sintaxis TypeScript.</span><span class="hero-line">Semántica Rust.</span>'
+  image:
+    src: /rsts-logo.png
+    alt: Logotipo de rsts
   actions:
     - theme: brand
       text: Leer la Documentación

@@ -3,9 +3,10 @@
 layout: home
 
 hero:
-  name: "rsts"
-  text: "TypeScript syntax. Rust semantics."
-  tagline: A native language for reliable backend systems.
+  text: '<span class="hero-line">TypeScript syntax.</span><span class="hero-line">Rust semantics.</span>'
+  image:
+    src: /rsts-logo.png
+    alt: rsts logo
   actions:
     - theme: brand
       text: Read the Docs

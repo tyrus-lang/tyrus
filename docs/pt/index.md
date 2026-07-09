@@ -3,9 +3,10 @@ title: Documentação em Português Brasileiro
 description: Documentação inicial da linguagem rsts em português brasileiro.
 layout: home
 hero:
-  name: "rsts"
-  text: "Sintaxe TypeScript. Semântica Rust."
-  tagline: Uma linguagem nativa para sistemas backend confiáveis.
+  text: '<span class="hero-line">Sintaxe TypeScript.</span><span class="hero-line">Semântica Rust.</span>'
+  image:
+    src: /rsts-logo.png
+    alt: Logotipo do rsts
   actions:
     - theme: brand
       text: Ler a Documentação
