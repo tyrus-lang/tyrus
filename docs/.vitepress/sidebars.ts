@@ -16,6 +16,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     nativeModules: 'Native Modules',
     tooling: 'Tooling',
     formatter: 'Formatter',
+    linter: 'Linter',
     languageServer: 'Language Server',
     examples: 'Examples',
     markdownExamples: 'Markdown Examples',
@@ -34,6 +35,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     nativeModules: 'Módulos nativos',
     tooling: 'Ferramentas',
     formatter: 'Formatador',
+    linter: 'Linter',
     languageServer: 'Language Server',
     examples: 'Exemplos',
     markdownExamples: 'Exemplos de Markdown',
@@ -52,6 +54,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     nativeModules: 'Módulos nativos',
     tooling: 'Herramientas',
     formatter: 'Formateador',
+    linter: 'Linter',
     languageServer: 'Language Server',
     examples: 'Ejemplos',
     markdownExamples: 'Ejemplos de Markdown',
@@ -112,6 +115,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
       items: [
         { text: 'CLI', link: withLocale('/tooling/cli') },
         { text: t.formatter, link: withLocale('/tooling/formatter') },
+        { text: t.linter, link: withLocale('/tooling/linter') },
         { text: t.languageServer, link: withLocale('/tooling/lsp') }
       ]
     },

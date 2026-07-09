@@ -14,4 +14,4 @@ description: Overview of the native filesystem module surface in rsts.
 
 ## Status
 
-This page is a documentation placeholder for the module structure. Function pages should be filled as the public API is stabilized.
+This module page establishes the public documentation structure for filesystem APIs. Function signatures and executable examples should be treated as pending until the runtime API is finalized.

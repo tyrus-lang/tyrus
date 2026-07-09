@@ -20,3 +20,7 @@ async function load(): Promise<i32> {
     return 42;
 }
 ```
+
+## Runtime Status
+
+Async and await are experimental in v0.1.0 documentation. They are documented here so users understand the syntax direction, but production examples should not depend on native async lowering until the runtime work is complete.

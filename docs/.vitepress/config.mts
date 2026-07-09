@@ -61,6 +61,7 @@ export default defineConfig({
   title: 'rsts',
   description: 'TypeScript syntax. Rust semantics.',
   cleanUrls: true,
+  ignoreDeadLinks: false,
   appearance: 'dark',
   locales: {
     root: {
