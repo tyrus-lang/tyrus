@@ -1,6 +1,6 @@
 import type { DefaultTheme } from 'vitepress'
 
-export const sidebar: DefaultTheme.Sidebar = [
+const mainSidebar: DefaultTheme.SidebarItem[] = [
   {
     text: 'Guide',
     collapsed: false,
@@ -61,3 +61,12 @@ export const sidebar: DefaultTheme.Sidebar = [
     ]
   }
 ]
+
+export const sidebar: DefaultTheme.Sidebar = {
+  '/api-examples': mainSidebar,
+  '/guide/': mainSidebar,
+  '/language/': mainSidebar,
+  '/markdown-examples': mainSidebar,
+  '/modules/': mainSidebar,
+  '/tooling/': mainSidebar
+}

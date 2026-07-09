@@ -1,6 +1,7 @@
 ---
 title: Brazilian Portuguese Documentation
 description: Entry point reserved for Brazilian Portuguese rsts documentation.
+search: false
 ---
 
 # Brazilian Portuguese Documentation

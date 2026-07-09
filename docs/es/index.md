@@ -1,6 +1,7 @@
 ---
 title: Spanish Documentation
 description: Entry point reserved for Spanish rsts documentation.
+search: false
 ---
 
 # Spanish Documentation

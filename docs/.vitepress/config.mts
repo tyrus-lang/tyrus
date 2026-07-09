@@ -25,7 +25,7 @@ export default defineConfig({
     }
   },
   head: [
-    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
+    ['link', { rel: 'icon', type: 'image/png', href: '/favicon.png' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:title', content: 'rsts - TypeScript syntax. Rust semantics.' }],
     ['meta', { property: 'og:description', content: 'A native language for reliable backend systems.' }],
@@ -35,9 +35,31 @@ export default defineConfig({
   ],
   themeConfig: {
     // https://vitepress.dev/reference/default-theme-config
-    logo: '/logo.svg',
+    logo: { src: '/rsts-logo.png', alt: 'rsts' },
     nav,
     sidebar,
+    search: {
+      provider: 'local',
+      options: {
+        detailedView: true,
+        translations: {
+          button: {
+            buttonText: 'Search',
+            buttonAriaLabel: 'Search documentation'
+          },
+          modal: {
+            noResultsText: 'No results for',
+            resetButtonTitle: 'Clear search',
+            displayDetails: 'Display detailed list',
+            footer: {
+              selectText: 'to select',
+              navigateText: 'to navigate',
+              closeText: 'to close'
+            }
+          }
+        }
+      }
+    },
 
     socialLinks: [
       { icon: 'github', link: 'https://github.com/titenq/rsts' }
