@@ -10,14 +10,14 @@ hero:
   actions:
     - theme: brand
       text: Read the Docs
-      link: /guide/getting-started
+      link: /docs/getting-started
     - theme: alt
       text: Runtime Examples
       link: /api-examples
 
 features:
   - title: Familiar syntax
-    details: TypeScript-inspired syntax with native compilation.
+    details: TypeScript-like syntax with native compilation.
   - title: Rust-inspired semantics
     details: Compile-time safety checks for ownership, nullability, and control flow.
   - title: Backend first

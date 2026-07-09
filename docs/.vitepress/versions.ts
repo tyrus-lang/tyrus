@@ -34,6 +34,7 @@ export const docsVersions: DocsVersion[] = [
 export function createVersionItems(locale: DocsLocale): DefaultTheme.NavItemWithLink[] {
   return docsVersions.map((version) => ({
     text: version.label[locale],
-    link: version.link[locale]
+    link: version.link[locale],
+    activeMatch: version.current ? '/__current-version-is-selected-from-the-menu-only__' : version.link[locale]
   }))
 }

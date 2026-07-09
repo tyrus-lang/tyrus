@@ -21,7 +21,7 @@ export function createNav(locale: DocsLocale): DefaultTheme.NavItem[] {
   const withLocale = (path: string) => locale === 'en' ? path : `/${locale}${path}`
 
   return [
-    { text: t.docs, link: withLocale('/guide/getting-started') },
+    { text: t.docs, link: withLocale('/docs/') },
     {
       text: t.versions,
       items: createVersionItems(locale)

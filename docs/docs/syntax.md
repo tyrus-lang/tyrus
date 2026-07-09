@@ -1,6 +1,6 @@
 ---
 title: Syntax Overview
-description: A short overview of the TypeScript-inspired syntax used by rsts.
+description: A short overview of the TypeScript-like syntax used by rsts.
 ---
 
 # Syntax Overview

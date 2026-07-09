@@ -5,7 +5,7 @@ description: Install rsts, create a small program, and run it locally.
 
 # Getting Started
 
-rsts is a native compiled language with TypeScript-inspired syntax and Rust-inspired safety rules. The current documentation describes the repository build and local CLI workflow for v0.1.0.
+rsts is a native compiled language with TypeScript-like syntax and Rust-inspired safety rules. The current documentation describes the repository build and local CLI workflow for v0.1.0.
 
 ## Prerequisites
 

@@ -4,10 +4,11 @@ type DocsLocale = 'en' | 'pt' | 'es'
 
 const labels: Record<DocsLocale, Record<string, string>> = {
   en: {
-    guide: 'Guide',
+    docs: 'Docs',
     guideOverview: 'Overview',
     gettingStarted: 'Getting Started',
     syntaxOverview: 'Syntax Overview',
+    changelog: 'Changelog',
     language: 'Language',
     types: 'Types',
     controlFlow: 'Control Flow',
@@ -24,10 +25,11 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     runtimeApiExamples: 'Runtime API Examples'
   },
   pt: {
-    guide: 'Guia',
+    docs: 'Docs',
     guideOverview: 'Visão geral',
     gettingStarted: 'Primeiros passos',
     syntaxOverview: 'Visão geral da sintaxe',
+    changelog: 'Changelog',
     language: 'Linguagem',
     types: 'Tipos',
     controlFlow: 'Fluxo de controle',
@@ -44,10 +46,11 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     runtimeApiExamples: 'Exemplos da API de Runtime'
   },
   es: {
-    guide: 'Guía',
+    docs: 'Docs',
     guideOverview: 'Vista general',
     gettingStarted: 'Primeros pasos',
     syntaxOverview: 'Vista general de la sintaxis',
+    changelog: 'Changelog',
     language: 'Lenguaje',
     types: 'Tipos',
     controlFlow: 'Flujo de control',
@@ -71,17 +74,18 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
 
   return [
     {
-      text: t.guide,
+      text: t.docs,
       collapsed: false,
       items: [
-        { text: t.guideOverview, link: withLocale('/guide/') },
-        { text: t.gettingStarted, link: withLocale('/guide/getting-started') },
-        { text: t.syntaxOverview, link: withLocale('/guide/syntax') }
+        { text: t.guideOverview, link: withLocale('/docs/') },
+        { text: t.gettingStarted, link: withLocale('/docs/getting-started') },
+        { text: t.syntaxOverview, link: withLocale('/docs/syntax') },
+        { text: t.changelog, link: withLocale('/changelog') }
       ]
     },
     {
       text: t.language,
-      collapsed: false,
+      collapsed: true,
       items: [
         { text: t.types, link: withLocale('/language/types') },
         { text: t.controlFlow, link: withLocale('/language/control-flow') },
@@ -91,7 +95,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
     },
     {
       text: t.nativeModules,
-      collapsed: false,
+      collapsed: true,
       items: [
         { text: t.guideOverview, link: withLocale('/modules/') },
         {
@@ -114,7 +118,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
     },
     {
       text: t.tooling,
-      collapsed: false,
+      collapsed: true,
       items: [
         { text: 'CLI', link: withLocale('/tooling/cli') },
         { text: t.documentation, link: withLocale('/tooling/documentation') },
@@ -141,17 +145,20 @@ const esSidebar = createMainSidebar('es')
 export const sidebar: DefaultTheme.Sidebar = {
   '/api-examples': mainSidebar,
   '/es/api-examples': esSidebar,
-  '/es/guide/': esSidebar,
+  '/es/changelog': esSidebar,
+  '/es/docs/': esSidebar,
   '/es/language/': esSidebar,
   '/es/markdown-examples': esSidebar,
   '/es/modules/': esSidebar,
   '/es/tooling/': esSidebar,
-  '/guide/': mainSidebar,
+  '/changelog': mainSidebar,
+  '/docs/': mainSidebar,
   '/language/': mainSidebar,
   '/markdown-examples': mainSidebar,
   '/modules/': mainSidebar,
   '/pt/api-examples': ptSidebar,
-  '/pt/guide/': ptSidebar,
+  '/pt/changelog': ptSidebar,
+  '/pt/docs/': ptSidebar,
   '/pt/language/': ptSidebar,
   '/pt/markdown-examples': ptSidebar,
   '/pt/modules/': ptSidebar,
@@ -163,7 +170,8 @@ export function createSidebar(locale: DocsLocale): DefaultTheme.Sidebar {
   if (locale === 'pt') {
     return {
       '/pt/api-examples': ptSidebar,
-      '/pt/guide/': ptSidebar,
+      '/pt/changelog': ptSidebar,
+      '/pt/docs/': ptSidebar,
       '/pt/language/': ptSidebar,
       '/pt/markdown-examples': ptSidebar,
       '/pt/modules/': ptSidebar,
@@ -174,7 +182,8 @@ export function createSidebar(locale: DocsLocale): DefaultTheme.Sidebar {
   if (locale === 'es') {
     return {
       '/es/api-examples': esSidebar,
-      '/es/guide/': esSidebar,
+      '/es/changelog': esSidebar,
+      '/es/docs/': esSidebar,
       '/es/language/': esSidebar,
       '/es/markdown-examples': esSidebar,
       '/es/modules/': esSidebar,

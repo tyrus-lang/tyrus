@@ -66,6 +66,36 @@
   max-height: 260px;
 }
 
+.VPNavBarTranslations .vpi-languages,
+.VPNavBarExtra .vpi-more-horizontal {
+  width: 56px;
+  height: 18px;
+  background-color: transparent;
+  background-image: url('/us.svg'), url('/br.svg'), url('/es.svg');
+  background-position: left center, center center, right center;
+  background-repeat: no-repeat;
+  background-size: 18px 18px;
+}
+
+.VPNavBarTranslations .vpi-languages::before,
+.VPNavBarExtra .vpi-more-horizontal::before {
+  display: none;
+}
+
+.VPNavScreenTranslations .icon.lang {
+  width: 56px;
+  height: 18px;
+  background-color: transparent;
+  background-image: url('/us.svg'), url('/br.svg'), url('/es.svg');
+  background-position: left center, center center, right center;
+  background-repeat: no-repeat;
+  background-size: 18px 18px;
+}
+
+.VPNavScreenTranslations .icon.lang::before {
+  display: none;
+}
+
 @media (max-width: 959px) {
   .VPHome {
     padding-top: 8px;

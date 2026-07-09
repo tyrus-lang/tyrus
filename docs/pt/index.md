@@ -10,7 +10,7 @@ hero:
   actions:
     - theme: brand
       text: Ler a Documentação
-      link: /pt/guide/getting-started
+      link: /pt/docs/getting-started
     - theme: alt
       text: Exemplos de Runtime
       link: /pt/api-examples

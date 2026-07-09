@@ -1,9 +1,9 @@
 ---
-title: Guide
+title: Docs
 description: Entry point for learning rsts from installation to the first useful program.
 ---
 
-# Guide
+# Docs
 
 This section introduces rsts from a practical starting point: installing the compiler, creating a small program, running it, and understanding the syntax choices that differ from TypeScript and Rust.
 
