@@ -11,6 +11,7 @@ rsts supports parsing and type checking for `async`, `await`, and `Promise<T>`.
 
 - `async function f(): Promise<T>` is accepted by the parser and checker.
 - `await value` requires `value` to be `Promise<T>` and produces `T`.
+- The Language Server offers Quick Fixes for redundant `return await` and for adding `async` to an enclosing non-async function when the edit is deterministic.
 - Code generation currently rejects async constructs with an explicit diagnostic until async lowering and runtime execution are implemented.
 
 ## Example

@@ -799,6 +799,10 @@ impl LanguageServer for Backend {
                 push_remove_unnecessary_await_code_action(&mut actions, &uri, &source, &diagnostic);
                 continue;
             }
+            if diagnostic_code_is(&diagnostic, "async-await-outside-async") {
+                push_add_async_code_action(&mut actions, &uri, &source, &diagnostic);
+                continue;
+            }
             if let Some(name) = diagnostic
                 .message
                 .strip_prefix("use of undeclared identifier `")
@@ -1061,6 +1065,98 @@ pub(super) fn push_remove_unnecessary_await_code_action(
         is_preferred: Some(true),
         ..CodeAction::default()
     }));
+}
+
+pub(super) fn push_add_async_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let tokens = rsts_lint::lex(source);
+    let Some((await_index, _)) = tokens.iter().enumerate().find(|(_, token)| {
+        matches!(token.token, rsts_core::lexer::Token::Await)
+            && byte_range_to_lsp(source, token.range.clone()) == diagnostic.range
+    }) else {
+        return;
+    };
+    let Some(function_token) = enclosing_non_async_function_token(&tokens, await_index) else {
+        return;
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: "Add `async` to enclosing function".to_string(),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: byte_range_to_lsp(
+                        source,
+                        function_token.range.start..function_token.range.start,
+                    ),
+                    new_text: "async ".to_string(),
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+fn enclosing_non_async_function_token(
+    tokens: &[rsts_lint::SpannedToken],
+    await_index: usize,
+) -> Option<&rsts_lint::SpannedToken> {
+    for function_index in (0..await_index).rev() {
+        let function_token = &tokens[function_index];
+        if !matches!(function_token.token, rsts_core::lexer::Token::Function) {
+            continue;
+        }
+        if function_index > 0
+            && matches!(
+                tokens[function_index - 1].token,
+                rsts_core::lexer::Token::Async
+            )
+        {
+            continue;
+        }
+        if !await_is_inside_function_body(tokens, function_index, await_index) {
+            continue;
+        }
+        return Some(function_token);
+    }
+    None
+}
+
+fn await_is_inside_function_body(
+    tokens: &[rsts_lint::SpannedToken],
+    function_index: usize,
+    await_index: usize,
+) -> bool {
+    let Some(body_start) = tokens[function_index + 1..await_index]
+        .iter()
+        .position(|token| matches!(token.token, rsts_core::lexer::Token::LBrace))
+        .map(|offset| function_index + 1 + offset)
+    else {
+        return false;
+    };
+    let mut depth = 0usize;
+    for token in &tokens[body_start..=await_index] {
+        match token.token {
+            rsts_core::lexer::Token::LBrace => depth += 1,
+            rsts_core::lexer::Token::RBrace => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return false;
+                }
+            }
+            rsts_core::lexer::Token::Await => return depth > 0,
+            _ => {}
+        }
+    }
+    false
 }
 
 fn push_object_interface_code_action(
