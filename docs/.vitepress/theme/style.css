@@ -67,33 +67,42 @@
 }
 
 .VPNavBarTranslations .vpi-languages,
-.VPNavBarExtra .vpi-more-horizontal {
-  width: 56px;
-  height: 18px;
-  background-color: transparent;
-  background-image: url('/us.svg'), url('/br.svg'), url('/es.svg');
-  background-position: left center, center center, right center;
-  background-repeat: no-repeat;
-  background-size: 18px 18px;
+.VPNavScreenTranslations .icon.lang {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  margin-right: 2px;
+  background: none;
+  color: transparent;
+  font-size: 0;
+  mask: none;
+  -webkit-mask: none;
 }
 
 .VPNavBarTranslations .vpi-languages::before,
-.VPNavBarExtra .vpi-more-horizontal::before {
-  display: none;
-}
-
-.VPNavScreenTranslations .icon.lang {
-  width: 56px;
-  height: 18px;
-  background-color: transparent;
-  background-image: url('/us.svg'), url('/br.svg'), url('/es.svg');
-  background-position: left center, center center, right center;
-  background-repeat: no-repeat;
-  background-size: 18px 18px;
-}
-
 .VPNavScreenTranslations .icon.lang::before {
   display: none;
+}
+
+.VPNavBarTranslations .vpi-languages::after,
+.VPNavScreenTranslations .icon.lang::after {
+  position: absolute;
+  inset: 2px;
+  background-image: url('/us.svg');
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+  content: "";
+}
+
+html[lang="pt-BR"] .VPNavBarTranslations .vpi-languages::after,
+html[lang="pt-BR"] .VPNavScreenTranslations .icon.lang::after {
+  background-image: url('/br.svg');
+}
+
+html[lang="es"] .VPNavBarTranslations .vpi-languages::after,
+html[lang="es"] .VPNavScreenTranslations .icon.lang::after {
+  background-image: url('/es.svg');
 }
 
 @media (max-width: 959px) {
