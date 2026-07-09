@@ -1,6 +1,60 @@
 import { defineConfig } from 'vitepress'
-import { nav } from './nav'
-import { sidebar } from './sidebars'
+import { createNav, nav } from './nav'
+import { createSidebar, sidebar } from './sidebars'
+import rstsGrammar from '../../editors/vscode/syntaxes/rsts.tmLanguage.json'
+
+const logo = { src: '/rsts-logo.png', alt: 'rsts' }
+
+const searchTranslations = {
+  en: {
+    button: {
+      buttonText: 'Search',
+      buttonAriaLabel: 'Search documentation'
+    },
+    modal: {
+      noResultsText: 'No results for',
+      resetButtonTitle: 'Clear search',
+      displayDetails: 'Display detailed list',
+      footer: {
+        selectText: 'to select',
+        navigateText: 'to navigate',
+        closeText: 'to close'
+      }
+    }
+  },
+  pt: {
+    button: {
+      buttonText: 'Buscar',
+      buttonAriaLabel: 'Buscar na documentação'
+    },
+    modal: {
+      noResultsText: 'Nenhum resultado para',
+      resetButtonTitle: 'Limpar busca',
+      displayDetails: 'Exibir lista detalhada',
+      footer: {
+        selectText: 'para selecionar',
+        navigateText: 'para navegar',
+        closeText: 'para fechar'
+      }
+    }
+  },
+  es: {
+    button: {
+      buttonText: 'Buscar',
+      buttonAriaLabel: 'Buscar en la documentación'
+    },
+    modal: {
+      noResultsText: 'Sin resultados para',
+      resetButtonTitle: 'Limpiar búsqueda',
+      displayDetails: 'Mostrar lista detallada',
+      footer: {
+        selectText: 'para seleccionar',
+        navigateText: 'para navegar',
+        closeText: 'para cerrar'
+      }
+    }
+  }
+}
 
 // https://vitepress.dev/reference/site-config
 export default defineConfig({
@@ -16,12 +70,28 @@ export default defineConfig({
     pt: {
       label: 'Brazilian Portuguese',
       lang: 'pt-BR',
-      link: '/pt/'
+      link: '/pt/',
+      themeConfig: {
+        nav: createNav('pt'),
+        sidebar: createSidebar('pt'),
+        outline: {
+          level: [2, 3],
+          label: 'Nesta página'
+        }
+      }
     },
     es: {
       label: 'Spanish',
       lang: 'es',
-      link: '/es/'
+      link: '/es/',
+      themeConfig: {
+        nav: createNav('es'),
+        sidebar: createSidebar('es'),
+        outline: {
+          level: [2, 3],
+          label: 'En esta página'
+        }
+      }
     }
   },
   head: [
@@ -33,29 +103,41 @@ export default defineConfig({
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:image', content: 'https://rsts.dev/og-image.svg' }]
   ],
+  markdown: {
+    languages: [
+      'typescript',
+      'javascript',
+      'bash',
+      'markdown',
+      {
+        ...rstsGrammar,
+        id: 'rsts'
+      }
+    ],
+    languageLabel: {
+      rsts: 'rsts'
+    },
+    defaultHighlightLang: 'typescript'
+  },
   themeConfig: {
     // https://vitepress.dev/reference/default-theme-config
-    logo: { src: '/rsts-logo.png', alt: 'rsts' },
+    logo,
     nav,
     sidebar,
     search: {
       provider: 'local',
       options: {
         detailedView: true,
-        translations: {
-          button: {
-            buttonText: 'Search',
-            buttonAriaLabel: 'Search documentation'
+        translations: searchTranslations.en,
+        locales: {
+          root: {
+            translations: searchTranslations.en
           },
-          modal: {
-            noResultsText: 'No results for',
-            resetButtonTitle: 'Clear search',
-            displayDetails: 'Display detailed list',
-            footer: {
-              selectText: 'to select',
-              navigateText: 'to navigate',
-              closeText: 'to close'
-            }
+          pt: {
+            translations: searchTranslations.pt
+          },
+          es: {
+            translations: searchTranslations.es
           }
         }
       }

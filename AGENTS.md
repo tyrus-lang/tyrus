@@ -8,8 +8,8 @@
 ## Idioma do repositório
 
 - Todo conteúdo do repositório deve ser escrito em inglês: código, identificadores, comentários, mensagens, diagnósticos, documentação, exemplos, fixtures, testes e saída de scripts.
-- As únicas exceções são `ROADMAP.md`, este `AGENTS.md`, os arquivos de planejamento em `../rsts-roadmaps` e os arquivos Markdown localizados em português brasileiro e espanhol dentro de `docs/pt` e `docs/es`.
-- Não introduza textos de interface ou demonstração em português fora dessas exceções e não introduza textos em espanhol fora de `docs/es`.
+- As únicas exceções são `ROADMAP.md`, este `AGENTS.md`, os arquivos de planejamento em `../rsts-roadmaps`, os arquivos Markdown localizados em português brasileiro e espanhol dentro de `docs/pt` e `docs/es`, e textos localizados na configuração i18n do VitePress em `docs/.vitepress`.
+- Não introduza textos de interface ou demonstração em português fora dessas exceções e não introduza textos em espanhol fora dessas exceções.
 
 ## Direção da linguagem
 

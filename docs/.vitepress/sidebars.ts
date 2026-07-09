@@ -1,72 +1,170 @@
 import type { DefaultTheme } from 'vitepress'
 
-const mainSidebar: DefaultTheme.SidebarItem[] = [
-  {
-    text: 'Guide',
-    collapsed: false,
-    items: [
-      { text: 'Overview', link: '/guide/' },
-      { text: 'Getting Started', link: '/guide/getting-started' },
-      { text: 'Syntax Overview', link: '/guide/syntax' }
-    ]
+type DocsLocale = 'en' | 'pt' | 'es'
+
+const labels: Record<DocsLocale, Record<string, string>> = {
+  en: {
+    guide: 'Guide',
+    guideOverview: 'Overview',
+    gettingStarted: 'Getting Started',
+    syntaxOverview: 'Syntax Overview',
+    language: 'Language',
+    types: 'Types',
+    controlFlow: 'Control Flow',
+    asyncAwait: 'Async and Await',
+    errors: 'Errors and Diagnostics',
+    nativeModules: 'Native Modules',
+    tooling: 'Tooling',
+    formatter: 'Formatter',
+    languageServer: 'Language Server',
+    examples: 'Examples',
+    markdownExamples: 'Markdown Examples',
+    runtimeApiExamples: 'Runtime API Examples'
   },
-  {
-    text: 'Language',
-    collapsed: false,
-    items: [
-      { text: 'Types', link: '/language/types' },
-      { text: 'Control Flow', link: '/language/control-flow' },
-      { text: 'Async and Await', link: '/language/async-await' },
-      { text: 'Errors and Diagnostics', link: '/language/errors' }
-    ]
+  pt: {
+    guide: 'Guia',
+    guideOverview: 'Visão geral',
+    gettingStarted: 'Primeiros passos',
+    syntaxOverview: 'Visão geral da sintaxe',
+    language: 'Linguagem',
+    types: 'Tipos',
+    controlFlow: 'Fluxo de controle',
+    asyncAwait: 'Async e Await',
+    errors: 'Erros e diagnósticos',
+    nativeModules: 'Módulos nativos',
+    tooling: 'Ferramentas',
+    formatter: 'Formatador',
+    languageServer: 'Language Server',
+    examples: 'Exemplos',
+    markdownExamples: 'Exemplos de Markdown',
+    runtimeApiExamples: 'Exemplos da API de Runtime'
   },
-  {
-    text: 'Native Modules',
-    collapsed: false,
-    items: [
-      { text: 'Overview', link: '/modules/' },
-      {
-        text: 'rsts:fs',
-        collapsed: true,
-        items: [
-          { text: 'Overview', link: '/modules/fs/' },
-          { text: 'readFile', link: '/modules/fs/read-file' },
-          { text: 'writeFile', link: '/modules/fs/write-file' }
-        ]
-      },
-      {
-        text: 'rsts:http',
-        collapsed: true,
-        items: [
-          { text: 'Overview', link: '/modules/http/' }
-        ]
-      }
-    ]
-  },
-  {
-    text: 'Tooling',
-    collapsed: false,
-    items: [
-      { text: 'CLI', link: '/tooling/cli' },
-      { text: 'Formatter', link: '/tooling/formatter' },
-      { text: 'Language Server', link: '/tooling/lsp' }
-    ]
-  },
-  {
-    text: 'Examples',
-    collapsed: true,
-    items: [
-      { text: 'Markdown Examples', link: '/markdown-examples' },
-      { text: 'Runtime API Examples', link: '/api-examples' }
-    ]
+  es: {
+    guide: 'Guía',
+    guideOverview: 'Vista general',
+    gettingStarted: 'Primeros pasos',
+    syntaxOverview: 'Vista general de la sintaxis',
+    language: 'Lenguaje',
+    types: 'Tipos',
+    controlFlow: 'Flujo de control',
+    asyncAwait: 'Async y Await',
+    errors: 'Errores y diagnósticos',
+    nativeModules: 'Módulos nativos',
+    tooling: 'Herramientas',
+    formatter: 'Formateador',
+    languageServer: 'Language Server',
+    examples: 'Ejemplos',
+    markdownExamples: 'Ejemplos de Markdown',
+    runtimeApiExamples: 'Ejemplos de la API de Runtime'
   }
-]
+}
+
+function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
+  const t = labels[locale]
+  const withLocale = (path: string) => locale === 'en' ? path : `/${locale}${path}`
+
+  return [
+    {
+      text: t.guide,
+      collapsed: false,
+      items: [
+        { text: t.guideOverview, link: withLocale('/guide/') },
+        { text: t.gettingStarted, link: withLocale('/guide/getting-started') },
+        { text: t.syntaxOverview, link: withLocale('/guide/syntax') }
+      ]
+    },
+    {
+      text: t.language,
+      collapsed: false,
+      items: [
+        { text: t.types, link: withLocale('/language/types') },
+        { text: t.controlFlow, link: withLocale('/language/control-flow') },
+        { text: t.asyncAwait, link: withLocale('/language/async-await') },
+        { text: t.errors, link: withLocale('/language/errors') }
+      ]
+    },
+    {
+      text: t.nativeModules,
+      collapsed: false,
+      items: [
+        { text: t.guideOverview, link: withLocale('/modules/') },
+        {
+          text: 'rsts:fs',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/fs/') },
+            { text: 'readFile', link: withLocale('/modules/fs/read-file') },
+            { text: 'writeFile', link: withLocale('/modules/fs/write-file') }
+          ]
+        },
+        {
+          text: 'rsts:http',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/http/') }
+          ]
+        }
+      ]
+    },
+    {
+      text: t.tooling,
+      collapsed: false,
+      items: [
+        { text: 'CLI', link: withLocale('/tooling/cli') },
+        { text: t.formatter, link: withLocale('/tooling/formatter') },
+        { text: t.languageServer, link: withLocale('/tooling/lsp') }
+      ]
+    },
+    {
+      text: t.examples,
+      collapsed: true,
+      items: [
+        { text: t.markdownExamples, link: withLocale('/markdown-examples') },
+        { text: t.runtimeApiExamples, link: withLocale('/api-examples') }
+      ]
+    }
+  ]
+}
+
+const mainSidebar = createMainSidebar('en')
+const ptSidebar = createMainSidebar('pt')
+const esSidebar = createMainSidebar('es')
 
 export const sidebar: DefaultTheme.Sidebar = {
   '/api-examples': mainSidebar,
+  '/es/': esSidebar,
   '/guide/': mainSidebar,
   '/language/': mainSidebar,
   '/markdown-examples': mainSidebar,
   '/modules/': mainSidebar,
+  '/pt/': ptSidebar,
   '/tooling/': mainSidebar
+}
+
+export function createSidebar(locale: DocsLocale): DefaultTheme.Sidebar {
+  if (locale === 'pt') {
+    return {
+      '/pt/': ptSidebar,
+      '/pt/api-examples': ptSidebar,
+      '/pt/guide/': ptSidebar,
+      '/pt/language/': ptSidebar,
+      '/pt/markdown-examples': ptSidebar,
+      '/pt/modules/': ptSidebar,
+      '/pt/tooling/': ptSidebar
+    }
+  }
+
+  if (locale === 'es') {
+    return {
+      '/es/': esSidebar,
+      '/es/api-examples': esSidebar,
+      '/es/guide/': esSidebar,
+      '/es/language/': esSidebar,
+      '/es/markdown-examples': esSidebar,
+      '/es/modules/': esSidebar,
+      '/es/tooling/': esSidebar
+    }
+  }
+
+  return sidebar
 }
