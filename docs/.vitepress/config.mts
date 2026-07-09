@@ -104,6 +104,10 @@ export default defineConfig({
     ['meta', { name: 'twitter:image', content: 'https://rsts.dev/og-image.svg' }]
   ],
   markdown: {
+    theme: {
+      light: 'light-plus',
+      dark: 'dark-plus'
+    },
     languages: [
       'typescript',
       'javascript',

@@ -132,19 +132,28 @@ const esSidebar = createMainSidebar('es')
 
 export const sidebar: DefaultTheme.Sidebar = {
   '/api-examples': mainSidebar,
-  '/es/': esSidebar,
+  '/es/api-examples': esSidebar,
+  '/es/guide/': esSidebar,
+  '/es/language/': esSidebar,
+  '/es/markdown-examples': esSidebar,
+  '/es/modules/': esSidebar,
+  '/es/tooling/': esSidebar,
   '/guide/': mainSidebar,
   '/language/': mainSidebar,
   '/markdown-examples': mainSidebar,
   '/modules/': mainSidebar,
-  '/pt/': ptSidebar,
+  '/pt/api-examples': ptSidebar,
+  '/pt/guide/': ptSidebar,
+  '/pt/language/': ptSidebar,
+  '/pt/markdown-examples': ptSidebar,
+  '/pt/modules/': ptSidebar,
+  '/pt/tooling/': ptSidebar,
   '/tooling/': mainSidebar
 }
 
 export function createSidebar(locale: DocsLocale): DefaultTheme.Sidebar {
   if (locale === 'pt') {
     return {
-      '/pt/': ptSidebar,
       '/pt/api-examples': ptSidebar,
       '/pt/guide/': ptSidebar,
       '/pt/language/': ptSidebar,
@@ -156,7 +165,6 @@ export function createSidebar(locale: DocsLocale): DefaultTheme.Sidebar {
 
   if (locale === 'es') {
     return {
-      '/es/': esSidebar,
       '/es/api-examples': esSidebar,
       '/es/guide/': esSidebar,
       '/es/language/': esSidebar,

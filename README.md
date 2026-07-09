@@ -124,10 +124,19 @@ The documentation site lives in `docs/` and is built with VitePress from the rep
 ```bash
 npm run docs:dev
 npm run docs:build
+npm run docs:build:versions
 npm run docs:preview
 ```
 
-`docs:dev` starts the local documentation server, `docs:build` creates the static production build, and `docs:preview` serves the built output locally.
+`docs:dev` starts the local documentation server, `docs:build` creates the static production build, `docs:build:versions` builds the current documentation and any configured archived releases, and `docs:preview` serves the built output locally. Version metadata lives in `docs/.vitepress/versions.ts`.
+
+Documentation release flow:
+
+- Update the current docs in `docs/`.
+- Create the release tag after the docs for that release are final.
+- When a newer release becomes the default documentation, add the previous release to `previousDocsVersions` in `docs/.vitepress/versions.ts`.
+- Run `npm run docs:build:versions` to build the current docs at `/` and archived releases under `/<tag>/`.
+- Publish `docs/.vitepress/dist` as the static site output.
 
 ---
 

@@ -1,12 +1,51 @@
 ---
 title: Documentação em Português Brasileiro
 description: Documentação inicial da linguagem rsts em português brasileiro.
+layout: home
+hero:
+  name: "rsts"
+  text: "Sintaxe TypeScript. Semântica Rust."
+  tagline: Uma linguagem nativa para sistemas backend confiáveis.
+  actions:
+    - theme: brand
+      text: Ler a Documentação
+      link: /pt/guide/getting-started
+    - theme: alt
+      text: Exemplos de Runtime
+      link: /pt/api-examples
+features:
+  - title: Sintaxe familiar
+    details: Sintaxe inspirada em TypeScript com compilação nativa.
+  - title: Semântica inspirada em Rust
+    details: Verificações em tempo de compilação para ownership, nullability e fluxo de controle.
+  - title: Foco em backend
+    details: Direção integrada para APIs HTTP, ferramentas e módulos nativos de runtime.
 ---
 
-# Documentação em Português Brasileiro
+<div class="vp-doc">
 
-A documentação em português brasileiro está sendo preparada em paralelo com a documentação principal em inglês. Esta rota serve como ponto inicial para guias, referência da linguagem, módulos nativos e ferramentas.
+## rsts em Ação
 
-## Comece por aqui
+::: code-group
 
-Enquanto as páginas traduzidas ainda não existem, use a documentação em inglês como fonte canônica. As traduções devem acompanhar a estrutura de navegação da documentação principal e apontar para o inglês quando uma página equivalente ainda não estiver disponível.
+```rsts [Função]
+function add(left: i32, right: i32): i32 {
+    return left + right;
+}
+```
+
+```rsts [Opcional]
+const name: string? = getName();
+const label: string = name ?? "anonymous";
+```
+
+```rsts [Interface]
+interface User {
+    id: i32;
+    email: string;
+}
+```
+
+:::
+
+</div>
