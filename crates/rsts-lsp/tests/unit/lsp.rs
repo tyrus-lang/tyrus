@@ -1325,6 +1325,61 @@ fn completes_keywords_literals_and_types() {
 }
 
 #[test]
+fn native_promise_hover_describes_current_support() {
+    let source = "const value: Promise<i32> = getValue();\n";
+    let offset = source.find("Promise").unwrap();
+    let (range, markdown) = crate::server::native_promise_hover_at(source, offset).unwrap();
+    assert_eq!(range, offset..offset + "Promise".len());
+    assert!(markdown.contains("Promise<T>"));
+    assert!(markdown.contains("type-checked today"));
+    assert!(markdown.contains("still pending"));
+}
+
+#[test]
+fn promise_static_completion_lists_planned_javascript_methods() {
+    let source = "const value = Promise.";
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+    for expected in [
+        "resolve",
+        "reject",
+        "all",
+        "allSettled",
+        "any",
+        "race",
+        "withResolvers",
+    ] {
+        assert!(
+            items.iter().any(|item| item.label == expected),
+            "missing Promise static completion `{expected}`"
+        );
+    }
+    assert!(items
+        .iter()
+        .find(|item| item.label == "all")
+        .and_then(|item| item.documentation.as_ref())
+        .is_some());
+}
+
+#[test]
+fn promise_instance_completion_lists_planned_javascript_methods() {
+    let source = "const task: Promise<i32> = getTask();\ntask.";
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+    for expected in ["then", "catch", "finally"] {
+        assert!(
+            items.iter().any(|item| item.label == expected),
+            "missing Promise instance completion `{expected}`"
+        );
+    }
+    let then = items.iter().find(|item| item.label == "then").unwrap();
+    assert!(then
+        .detail
+        .as_deref()
+        .is_some_and(|detail| detail.contains("value: i32")));
+}
+
+#[test]
 fn rejects_empty_or_synthetic_inlay_argument_ranges() {
     let source = "const main = (): void => {\n    formatMessage(message);\n};";
     let valid = source.find("message").unwrap()..source.find("message").unwrap() + "message".len();

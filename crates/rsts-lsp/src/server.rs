@@ -240,6 +240,15 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, range)),
             }));
         }
+        if let Some((range, markdown)) = native_promise_hover_at(&source, offset) {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }),
+                range: Some(byte_range_to_lsp(&source, range)),
+            }));
+        }
         let Some(symbol) = analysis.symbol_at(offset) else {
             return Ok(analysis.type_at(offset).map(|expression| Hover {
                 contents: HoverContents::Markup(MarkupContent {
@@ -1065,6 +1074,31 @@ pub(super) fn push_remove_unnecessary_await_code_action(
         is_preferred: Some(true),
         ..CodeAction::default()
     }));
+}
+
+pub(super) fn native_promise_hover_at(
+    source: &str,
+    offset: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
+    let tokens = rsts_lint::lex(source);
+    let token = tokens.iter().find(|token| {
+        token.range.start <= offset
+            && offset <= token.range.end
+            && matches!(&token.token, rsts_core::lexer::Token::Ident(name) if name == "Promise")
+    })?;
+    Some((
+        token.range.clone(),
+        [
+            "Native async result type.",
+            "",
+            "```rsts",
+            "Promise<T>",
+            "```",
+            "",
+            "`Promise<T>` is parsed and type-checked today. Native async lowering, executor integration, and Promise method codegen are still pending.",
+        ]
+        .join("\n"),
+    ))
 }
 
 pub(super) fn push_add_async_code_action(

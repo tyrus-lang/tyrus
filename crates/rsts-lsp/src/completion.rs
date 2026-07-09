@@ -337,6 +337,15 @@ pub(super) fn member_completion_items(
     {
         return Some(array_static_completion_items());
     }
+    if receiver == "Promise"
+        && !analysis
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "Promise")
+        && declared_type.is_none()
+    {
+        return Some(promise_static_completion_items());
+    }
     let receiver_type = analysis
         .symbols
         .iter()
@@ -377,6 +386,61 @@ pub(super) fn array_static_completion_items() -> Vec<CompletionItem> {
     }]
 }
 
+pub(super) fn promise_static_completion_items() -> Vec<CompletionItem> {
+    [
+        (
+            "resolve",
+            "<T>(value: T) => Promise<T>",
+            "resolve(${1:value})",
+        ),
+        (
+            "reject",
+            "<T>(reason: string) => Promise<T>",
+            "reject(${1:reason})",
+        ),
+        (
+            "all",
+            "<T>(values: Promise<T>[]) => Promise<T[]>",
+            "all(${1:values})",
+        ),
+        (
+            "allSettled",
+            "<T>(values: Promise<T>[]) => Promise<PromiseSettledResult<T>[]>",
+            "allSettled(${1:values})",
+        ),
+        (
+            "any",
+            "<T>(values: Promise<T>[]) => Promise<T>",
+            "any(${1:values})",
+        ),
+        (
+            "race",
+            "<T>(values: Promise<T>[]) => Promise<T>",
+            "race(${1:values})",
+        ),
+        (
+            "withResolvers",
+            "<T>() => PromiseWithResolvers<T>",
+            "withResolvers<${1:T}>()",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(format!("planned {detail}")),
+        documentation: Some(Documentation::String(
+            "Planned native Promise API; runtime/codegen support is not implemented yet."
+                .to_string(),
+        )),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_promise_static_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
+}
+
 pub(super) fn console_completion_items() -> Vec<CompletionItem> {
     [
         ("log", "write to stdout", "log($0);"),
@@ -403,11 +467,49 @@ fn member_completion_items_for_type(ty: &Type) -> Option<Vec<CompletionItem>> {
         Type::Set(_) => Some(set_completion_items()),
         Type::Str => Some(string_completion_items()),
         Type::Regex => Some(regex_completion_items()),
+        Type::Apply { name, args } if name == "Promise" && args.len() == 1 => {
+            Some(promise_completion_items(&args[0]))
+        }
         Type::Lit(expr) if matches!(expr.as_ref(), rsts_core::ast::Expr::StrLit(_)) => {
             Some(string_completion_items())
         }
         _ => None,
     }
+}
+
+pub(super) fn promise_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    [
+        (
+            "then",
+            format!("(onFulfilled: (value: {payload}) => U) => Promise<U>"),
+            "then(${1:onFulfilled})",
+        ),
+        (
+            "catch",
+            "catch(onRejected: (reason: string) => T) => Promise<T>".to_string(),
+            "catch(${1:onRejected})",
+        ),
+        (
+            "finally",
+            "finally(onFinally: () => void) => Promise<T>".to_string(),
+            "finally(${1:onFinally})",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(format!("planned {detail}")),
+        documentation: Some(Documentation::String(
+            "Planned native Promise API; runtime/codegen support is not implemented yet."
+                .to_string(),
+        )),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_promise_instance_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
 }
 
 fn declared_receiver_type(source: &str, offset: usize, receiver: &str) -> Option<Type> {
@@ -499,6 +601,16 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     {
         let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
         return Some(Type::Set(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("Promise<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let payload = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![payload],
+        });
     }
     if let Some(inner) = source.strip_suffix('?') {
         return parse_completion_type(inner).map(|ty| Type::Optional(Box::new(ty)));
