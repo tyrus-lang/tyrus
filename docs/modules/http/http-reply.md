@@ -25,7 +25,7 @@ export function showUser(reply: HttpReply<UserResponse>): void {
 
 ## Usage
 
-```typescript
+```rsts
 reply.status(status: HttpStatus).send(body: T): void
 ```
 

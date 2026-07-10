@@ -1,45 +1,39 @@
 ---
 title: RegExp
-description: Expresiones regulares nativas en rsts.
+description: Expresiones regulares nativas, literales, constructor, flags, métodos, integración con string, validators y limitaciones.
 ---
 
 # RegExp
 
-rsts acepta literales de expresión regular al estilo JavaScript y los compila hacia llamadas nativas del runtime.
+`RegExp` es un tipo nativo de rsts. Conserva la sintaxis al estilo TypeScript mientras usa un motor de runtime implementado en Rust.
 
-```typescript
-const slug = /^[a-z0-9-]+$/;
+## Construcción
 
-if (slug.test("release-010")) {
-    console.log("valid slug");
-}
+```rsts
+const literal: RegExp = /^[a-z0-9-]+$/i;
+const dynamic: RegExp = new RegExp("^[a-z0-9-]+$", "i");
 ```
 
-## Literales
+Los patrones literales y los argumentos literales del constructor se validan durante la comprobación de tipos. Los valores dinámicos pasados al constructor los valida el runtime antes de usarlos.
 
-Usa `/pattern/flags` para crear una expresión regular. La sintaxis conserva la forma familiar de JavaScript, mientras la ejecución queda en el runtime nativo.
+## Flags
 
-```typescript
-const email = /^[^@]+@[^@]+\.[^@]+$/i;
-const ok: boolean = email.test("docs@rsts.dev");
-```
+Las flags admitidas son `i` para coincidencia sin distinción entre mayúsculas y minúsculas, `m` para anclas multilínea, `s` para dot-all y `x` para el modo free-spacing. Las flags `g`, `u`, `y` y `d` de JavaScript no se admiten de forma intencional.
 
 ## Métodos
 
-El método más importante es `test`, que devuelve `boolean`.
+```rsts
+const email: RegExp = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
+const result: string[]? = email.exec("hello@example.com");
 
-```typescript
-const version = /^v\d+\.\d+\.\d+$/;
-console.log(version.test("v0.1.0"));
-```
-
-## Uso con validators
-
-Usa RegExp cuando la validación necesita expresar una regla textual objetiva. Para modelos de datos, prefiere validators declarativos cuando ya cubren el caso.
-
-```typescript
-interface PackageName {
-    @regex(/^[a-z][a-z0-9-]*$/)
-    value: string;
+if (result) {
+    console.log(result[0]);
+    console.log(result[1]);
 }
 ```
+
+`test(str)` devuelve `boolean`. `exec(str)` devuelve `string[]?`. `execAll(str)` devuelve `string[][]?`. Los métodos de string como `.match(re)`, `.matchAll(re)`, `.search(re)`, `.replace(re, replacement)` y `.split(re)` aceptan `RegExp`.
+
+## Limitaciones
+
+rsts no replica el `RegExp` de JavaScript byte a byte. No existe `lastIndex` mutable, ni flag `g`, ni hooks de símbolos well-known, ni objeto `RegExpExecArray`, ni look-around o backreferences.

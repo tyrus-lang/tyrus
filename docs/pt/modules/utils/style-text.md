@@ -17,7 +17,7 @@ console.error(styleText.bold.red("failed"));
 
 ## Assinatura
 
-```typescript
+```rsts
 styleText(format, text): string
 ```
 

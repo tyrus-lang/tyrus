@@ -19,6 +19,6 @@ const name: string = input({
 
 ## Firma
 
-```typescript
+```rsts
 input(options: InputOptions): string
 ```

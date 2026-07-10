@@ -16,7 +16,7 @@ console.log(readme);
 
 ## Firma
 
-```typescript
+```rsts
 readFileSync(path: string, encoding: string): string
 ```
 

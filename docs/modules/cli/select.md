@@ -18,6 +18,6 @@ const target: string = select({
 
 ## Signature
 
-```typescript
+```rsts
 select(options: SelectOptions): string
 ```

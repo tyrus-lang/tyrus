@@ -20,6 +20,6 @@ const workers: i64 = integer({
 
 ## Firma
 
-```typescript
+```rsts
 integer(options: IntegerOptions): i64
 ```

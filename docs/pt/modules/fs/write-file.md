@@ -15,7 +15,7 @@ writeFileSync("message.txt", "hello from rsts", "utf8");
 
 ## Assinatura
 
-```typescript
+```rsts
 writeFileSync(path: string, data: string, encoding?: string): void
 ```
 

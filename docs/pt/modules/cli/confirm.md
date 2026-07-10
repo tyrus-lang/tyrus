@@ -20,6 +20,6 @@ const ok: boolean = confirm({
 
 ## Assinatura
 
-```typescript
+```rsts
 confirm(options: ConfirmOptions): boolean
 ```

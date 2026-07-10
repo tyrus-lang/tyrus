@@ -18,6 +18,6 @@ const target: string = select({
 
 ## Firma
 
-```typescript
+```rsts
 select(options: SelectOptions): string
 ```

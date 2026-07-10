@@ -17,7 +17,7 @@ console.error(styleText.bold.red("failed"));
 
 ## Firma
 
-```typescript
+```rsts
 styleText(format, text): string
 ```
 

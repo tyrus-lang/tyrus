@@ -18,6 +18,6 @@ const ratio: f64 = number({
 
 ## Signature
 
-```typescript
+```rsts
 number(options: NumberOptions): f64
 ```

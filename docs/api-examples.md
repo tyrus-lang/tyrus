@@ -9,7 +9,7 @@ These examples show the style expected from rsts programs: TypeScript-like synta
 
 ## Interface and Validators
 
-```typescript
+```rsts
 interface CreateUserInput {
     @minLength(3)
     name: string;
@@ -32,7 +32,7 @@ Validator decorations are checked at compile time for literal values and at runt
 
 ## Pattern Matching
 
-```typescript
+```rsts
 enum PaymentStatus {
     Pending,
     Paid,
@@ -52,7 +52,7 @@ console.log(label);
 
 ## Pipeline Operator
 
-```typescript
+```rsts
 const normalize = (value: string): string => value.trim().toLowerCase();
 const slugify = (value: string): string => value.replace(" ", "-");
 
@@ -67,7 +67,7 @@ The placeholder `%` marks where the piped value is passed to the next call.
 
 ## File Module
 
-```typescript
+```rsts
 import { readFileSync, writeFileSync } from "rsts:fs";
 
 const contents: string = readFileSync("README.md");
@@ -78,7 +78,7 @@ writeFileSync("target/readme-copy.md", contents);
 
 ## HTTP Controller
 
-```typescript
+```rsts
 import { HttpStatus } from "rsts:http";
 
 interface HealthResponse {
@@ -95,7 +95,7 @@ API lint rules prefer `HttpStatus`, require successful controller paths to send 
 
 ## CLI Helpers
 
-```typescript
+```rsts
 import { confirm, input } from "rsts:cli";
 import { styleText } from "rsts:utils";
 

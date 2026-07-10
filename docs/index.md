@@ -1,4 +1,6 @@
 ---
+title: English Documentation
+description: rsts language documentation in English.
 layout: home
 hero:
   text: '<span class="hero-line">TypeScript syntax.</span><span class="hero-line">Rust semantics.</span>'

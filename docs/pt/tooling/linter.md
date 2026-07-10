@@ -95,7 +95,7 @@ O arquivo é um objeto JSON plano que mapeia nomes de regras para severidades. N
 
 `exhaustive-match` mantém `match` correto para enums, unions literais, booleanos e outros conjuntos fechados.
 
-```typescript
+```rsts
 enum Status {
     Success,
     Error,
@@ -111,7 +111,7 @@ match (status) {
 
 rsts não usa o literal `null` em código normal. Expresse ausência com `T?`, campos opcionais, parâmetros opcionais e `??`.
 
-```typescript
+```rsts
 interface Message {
     text?: string;
 }
@@ -124,7 +124,7 @@ const text: string = message.text ?? "default";
 
 Projetos criados com `rsts new --target api` recebem defaults de lint orientados a API. Módulos de rota declaram rotas, controllers traduzem fronteiras HTTP, services contêm comportamento de negócio e repositories concentram acesso direto ao banco.
 
-```typescript
+```rsts
 import { HttpStatus } from "rsts:http";
 
 export function createUserController(reply: HttpReply): void {

@@ -18,6 +18,6 @@ const features: string[] = multiselect({
 
 ## Firma
 
-```typescript
+```rsts
 multiselect(options: MultiSelectOptions): string[]
 ```

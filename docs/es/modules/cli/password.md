@@ -19,6 +19,6 @@ const secret: string = password({
 
 ## Firma
 
-```typescript
+```rsts
 password(options: PasswordOptions): string
 ```

@@ -19,6 +19,6 @@ app.get("/health", (reply: HttpReply<{ ok: boolean }>): void => {
 
 ## Firma
 
-```typescript
+```rsts
 createRouter(): HttpRouter
 ```

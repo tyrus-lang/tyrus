@@ -16,7 +16,7 @@ console.error(styleText("cyan", banner));
 
 ## Firma
 
-```typescript
+```rsts
 figlet(text: string, font?: "standard" | "small" | "big" | "slant"): string
 ```
 

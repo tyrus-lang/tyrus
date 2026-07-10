@@ -18,7 +18,7 @@ Módulos nativos expõem funcionalidades de runtime por caminhos de import está
 
 ## Estilo de import
 
-```typescript
+```rsts
 import { readFileSync } from "rsts:fs";
 import { HttpStatus } from "rsts:http";
 import { input } from "rsts:cli";

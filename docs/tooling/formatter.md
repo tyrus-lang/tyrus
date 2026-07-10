@@ -67,7 +67,7 @@ rsts fmt --default
 
 `blank_lines_around_decorations` keeps validator-heavy interfaces readable.
 
-```typescript
+```rsts
 interface ProductFilter {
     @notEmpty()
     query: string;
@@ -104,7 +104,7 @@ const result = {
 
 `pipeline_chain_layout` is useful for functional transformations because each step stays easy to scan.
 
-```typescript
+```rsts
 const result = value
     |> normalize
     |> validate(%)
@@ -113,6 +113,6 @@ const result = value
 
 Set it to `"inline"` when the project prefers compact short chains.
 
-```typescript
+```rsts
 const result = value |> normalize |> validate(%) |> save(%);
 ```

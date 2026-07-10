@@ -18,7 +18,7 @@ Native modules expose runtime functionality through stable `rsts:*` import paths
 
 ## Import Style
 
-```typescript
+```rsts
 import { readFileSync } from "rsts:fs";
 import { HttpStatus } from "rsts:http";
 import { input } from "rsts:cli";

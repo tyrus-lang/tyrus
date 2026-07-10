@@ -95,7 +95,7 @@ The file is a flat JSON object that maps rule names to severities. There is no `
 
 `exhaustive-match` keeps `match` expressions honest for enums, literal unions, booleans, and other closed sets.
 
-```typescript
+```rsts
 enum Status {
     Success,
     Error,
@@ -111,7 +111,7 @@ match (status) {
 
 rsts does not use the `null` literal in normal code. Express absence with `T?`, optional fields, optional parameters, and `??`.
 
-```typescript
+```rsts
 interface Message {
     text?: string;
 }
@@ -124,7 +124,7 @@ const text: string = message.text ?? "default";
 
 Projects created with `rsts new --target api` receive API-oriented lint defaults. Route modules declare routes, controllers translate HTTP boundaries, services contain business behavior, and repositories own direct database access.
 
-```typescript
+```rsts
 import { HttpStatus } from "rsts:http";
 
 export function createUserController(reply: HttpReply): void {

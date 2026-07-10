@@ -19,6 +19,6 @@ const name: string = input({
 
 ## Assinatura
 
-```typescript
+```rsts
 input(options: InputOptions): string
 ```

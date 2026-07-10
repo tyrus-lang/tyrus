@@ -16,7 +16,7 @@ console.log(readme);
 
 ## Signature
 
-```typescript
+```rsts
 readFileSync(path: string, encoding: string): string
 ```
 
