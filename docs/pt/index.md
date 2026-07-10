@@ -37,7 +37,7 @@ features:
 <div>
 
 ```rsts
-import { HttpStatus } from "rsts:http";
+import { HttpReply, HttpStatus } from "rsts:http";
 
 interface CreateUserInput {
     @email("invalid e-mail")
@@ -47,9 +47,13 @@ interface CreateUserInput {
     name: string;
 }
 
-export function createUser(reply: HttpReply): void {
-    reply.status(HttpStatus.Created).send({ ok: true });
+interface CreatedUser {
+    ok: boolean;
 }
+
+export const createUser = (request: EmptyRequest, reply: HttpReply<CreatedUser>): void => {
+    reply.status(HttpStatus.Created).send({ ok: true });
+};
 ```
 
 </div>

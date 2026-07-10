@@ -1585,3 +1585,23 @@ fn coerces_literal_return_to_union_member() {
         "#,
     );
 }
+
+#[test]
+fn coerces_numeric_literals_to_optional_annotations() {
+    // A bare literal is assignable to `T?` whenever it is assignable to `T`.
+    // String and boolean literals already were, because they reach the checker
+    // as known types; numeric literals carry their own `ValueType` and were
+    // compared against `T?` directly.
+    assert_well_typed(
+        r#"
+            const count: i32? = 5;
+            const ratio: f64? = 1.5;
+            const offset: isize? = -1;
+            const length: usize? = 3;
+            const name: string? = "ada";
+            const enabled: boolean? = true;
+            console.log(count ?? 0);
+            console.log(ratio ?? 0.0);
+        "#,
+    );
+}

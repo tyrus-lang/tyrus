@@ -33,19 +33,18 @@ Validator decorations are checked at compile time for literal values and at runt
 ## Pattern Matching
 
 ```rsts
-enum PaymentStatus {
-    Pending,
-    Paid,
-    Refused,
-}
+type PaymentStatus = { tag: "pending" } | { tag: "paid"; amount: i32 };
 
-const label = match (status) {
-    when (PaymentStatus.Pending) => "pending";
-    when (PaymentStatus.Paid) => "paid";
-    when (PaymentStatus.Refused) => "refused";
+const describe = (status: PaymentStatus): void => {
+    match (status) {
+        when ({ tag: "pending" }) => {
+            console.log("pending");
+        }
+        when ({ tag: "paid", amount }) => {
+            console.log(amount);
+        }
+    }
 };
-
-console.log(label);
 ```
 
 `match` over closed sets is checked for exhaustiveness.
@@ -70,8 +69,8 @@ The placeholder `%` marks where the piped value is passed to the next call.
 ```rsts
 import { readFileSync, writeFileSync } from "rsts:fs";
 
-const contents: string = readFileSync("README.md");
-writeFileSync("target/readme-copy.md", contents);
+const contents: string = readFileSync("README.md", "utf8");
+writeFileSync("target/readme-copy.md", contents, "utf8");
 ```
 
 `rsts:fs` is implemented by the native runtime, not by Node.js.
@@ -79,16 +78,16 @@ writeFileSync("target/readme-copy.md", contents);
 ## HTTP Controller
 
 ```rsts
-import { HttpStatus } from "rsts:http";
+import { HttpReply, HttpStatus } from "rsts:http";
 
 interface HealthResponse {
     ok: boolean;
 }
 
-export function health(reply: HttpReply): void {
+export const health = (request: EmptyRequest, reply: HttpReply<HealthResponse>): void => {
     const response: HealthResponse = { ok: true };
     reply.status(HttpStatus.Ok).send(response);
-}
+};
 ```
 
 API lint rules prefer `HttpStatus`, require successful controller paths to send a response, and keep route, controller, service, and repository layers separated.

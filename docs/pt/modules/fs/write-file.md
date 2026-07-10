@@ -16,10 +16,10 @@ writeFileSync("message.txt", "hello from rsts", "utf8");
 ## Assinatura
 
 ```rsts
-writeFileSync(path: string, data: string, encoding?: string): void
+writeFileSync(path: string, data: string, encoding: string): void
 ```
 
-O argumento opcional `encoding` aceita `"utf8"` e `"utf-8"`. Quando omitido, UTF-8 é usado.
+O argumento `encoding` é obrigatório e aceita `"utf8"` e `"utf-8"`.
 
 ::: warning Mantenha stdout limpo
 Use escrita de arquivos para artefatos e `console.log` para saída normal do programa. Erros de filesystem em runtime são escritos em stderr.

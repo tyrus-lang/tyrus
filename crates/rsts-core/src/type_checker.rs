@@ -6674,6 +6674,16 @@ fn transparent_type(ty: &Type) -> &Type {
     }
 }
 
+/// The type a bare literal has to satisfy. A literal is assignable to `T?`
+/// exactly when it is assignable to `T`, so the optional layer is peeled here
+/// the same way `Known` values peel it in `is_assignable`.
+fn literal_target_type(ty: &Type) -> &Type {
+    match transparent_type(ty) {
+        Type::Optional(inner) => transparent_type(inner),
+        ty => ty,
+    }
+}
+
 fn promise_payload(ty: &Type) -> Option<&Type> {
     match transparent_type(ty) {
         Type::Apply { name, args } if name == "Promise" && args.len() == 1 => args.first(),
@@ -7329,23 +7339,23 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
     match actual {
         ValueType::Error | ValueType::Unknown => true,
         ValueType::IntegerLiteral => {
-            !matches!(transparent_type(expected), Type::Lit(_))
-                && is_integer_type(transparent_type(expected))
+            !matches!(literal_target_type(expected), Type::Lit(_))
+                && is_integer_type(literal_target_type(expected))
         }
         ValueType::NegativeIntegerLiteral => {
-            !matches!(transparent_type(expected), Type::Lit(_))
+            !matches!(literal_target_type(expected), Type::Lit(_))
                 && matches!(
-                    transparent_type(expected),
+                    literal_target_type(expected),
                     Type::I32 | Type::I64 | Type::I128 | Type::Isize
                 )
         }
         ValueType::UnsignedIntegerLiteral => {
-            !matches!(transparent_type(expected), Type::Lit(_))
-                && matches!(transparent_type(expected), Type::U128 | Type::Usize)
+            !matches!(literal_target_type(expected), Type::Lit(_))
+                && matches!(literal_target_type(expected), Type::U128 | Type::Usize)
         }
         ValueType::FloatLiteral => {
-            !matches!(transparent_type(expected), Type::Lit(_))
-                && is_float_type(transparent_type(expected))
+            !matches!(literal_target_type(expected), Type::Lit(_))
+                && is_float_type(literal_target_type(expected))
         }
         ValueType::Null => {
             matches!(expected, Type::Optional(_))

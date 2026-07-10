@@ -153,7 +153,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn contextual_expr_type_hint(
+    pub(super) fn contextual_expr_type_hint(
         &self,
         expression: &Expr,
         bindings: &HashMap<String, Type>,

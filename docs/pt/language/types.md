@@ -40,7 +40,7 @@ Use inteiros assinados (`i*`) quando valores podem ser negativos. Use inteiros u
 const inferredInteger = 42;
 const inferredFloat = 3.14;
 const explicitId: i64 = 42;
-const byte: u8 = 255;
+const byte: u32 = 255;
 const price: f64 = 19.99;
 ```
 
@@ -82,7 +82,7 @@ const label: string = name ?? "anonymous";
 ```
 
 ::: danger Trate valores opcionais antes do uso
-Unwrap forçado com `value!` é rejeitado pelas regras default de lint porque pode transformar ausência em falha de runtime.
+Unwrap forçado com `value!` é rejeitado pelo compilador (`E0716`) porque pode transformar ausência em falha de runtime. Faça narrowing do valor com `if (value)` ou forneça um fallback com `??`.
 :::
 
 ## Tipos de objeto

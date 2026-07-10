@@ -40,7 +40,7 @@ Use signed integers (`i*`) when values can be negative. Use unsigned integers (`
 const inferredInteger = 42;
 const inferredFloat = 3.14;
 const explicitId: i64 = 42;
-const byte: u8 = 255;
+const byte: u32 = 255;
 const price: f64 = 19.99;
 ```
 
@@ -82,7 +82,7 @@ const label: string = name ?? "anonymous";
 ```
 
 ::: danger Handle optional values before use
-Forced unwrap with `value!` is rejected by the default lint rules because it can turn absence into a runtime failure.
+Forced unwrap with `value!` is rejected by the compiler (`E0716`) because it can turn absence into a runtime failure. Narrow the value with `if (value)` or supply a fallback with `??`.
 :::
 
 ## Object Types

@@ -68,14 +68,27 @@ Use `for...of` for arrays and iterable runtime values.
 ## for...in
 
 ```rsts
-const labels: string[] = ["zero", "one"];
+interface Config {
+    host: string;
+    port: i32;
+}
 
-for (const index in labels) {
-    console.log(index);
+const config: Config = { host: "localhost", port: 8080 };
+
+for (const key in config) {
+    console.log(key);
 }
 ```
 
-Use `for...in` when the index/key is the value you need. For arrays, indexes use `usize` in the native collection API.
+`for...in` iterates over the field names of an object. An array is not an object type, so reach for `keys()` with `for...of` when the index is the value you need; array indexes are `usize` in the native collection API.
+
+```rsts
+const labels: string[] = ["zero", "one"];
+
+for (const index of labels.keys()) {
+    console.log(index);
+}
+```
 
 ## break and continue
 
@@ -116,7 +129,7 @@ Use [`switch`](./switch.md) for literal dispatch over primitive values. Use [`ma
 ```rsts
 try {
     run();
-} catch (error) {
+} catch (error: string) {
     console.error(error);
 } finally {
     cleanup();

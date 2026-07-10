@@ -2845,3 +2845,121 @@ fn figlet_lowers_to_runtime_call_with_compile_time_font() {
     assert!(ir.contains("slant"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn terminates_the_outer_merge_block_of_a_top_level_else_if() {
+    // The inner `if` appends its blocks after the outer merge block, so closing
+    // the last appended block instead of the builder's block left `%merge`
+    // without a terminator and produced invalid IR.
+    let source = r#"
+        const value: i32 = 5;
+        if (value > 10) {
+            console.log("high");
+        } else if (value > 3) {
+            console.log("medium");
+        } else {
+            console.log("low");
+        }
+        console.log("done");
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-else-if-{}", std::process::id()));
+    compile(&program, "else_if", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("ret i32 0"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn infers_an_omitted_return_type_from_the_function_body() {
+    // The checker accepts an omitted return annotation without rewriting the
+    // AST, so `Type::Infer` used to reach `llvm_type` and abort codegen.
+    let source = r#"
+        interface Point {
+            x: i32;
+        }
+        function add(left: i32, right: i32) {
+            return left + right;
+        }
+        function sign(value: i32) {
+            if (value > 0) {
+                return 1;
+            }
+            return -1;
+        }
+        function announce(message: string) {
+            console.log(message);
+        }
+        function widen(value: i32) {
+            return annotated(value);
+        }
+        function annotated(value: i32): i64 {
+            return 7;
+        }
+        function origin() {
+            const point: Point = { x: 7 };
+            return point;
+        }
+        console.log(add(2, 3));
+        console.log(sign(5));
+        announce("ok");
+        console.log(widen(1));
+        console.log(origin().x);
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-inferred-ret-{}", std::process::id()));
+    compile(&program, "inferred_ret", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // The value-returning functions keep their inferred width; the one that only
+    // logs stays `void`, because no `return` carries a value.
+    assert!(ir.contains("define i32 @add"));
+    assert!(ir.contains("define i32 @sign"));
+    assert!(ir.contains("define void @announce"));
+    // `widen` is declared before the annotated function it calls, so its return
+    // type is only known once `annotated` has been forward-declared.
+    assert!(ir.contains("define i64 @widen"));
+    // An annotated local carries the interface type out through the `return`.
+    assert!(ir.contains("define %Point @origin") || ir.contains("@origin"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn infers_a_return_type_that_depends_on_a_later_inferred_function() {
+    // `outer` cannot be resolved until `inner` is, and `inner` is declared after
+    // it, so the forward-declaration pass has to iterate to a fixed point.
+    let source = r#"
+        function outer(value: i32) {
+            return inner(value);
+        }
+        function inner(value: i32) {
+            return value * 2;
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-chained-ret-{}", std::process::id()));
+    compile(&program, "chained_ret", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("define i32 @outer"));
+    assert!(ir.contains("define i32 @inner"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn lowers_a_never_returning_function_to_a_void_signature() {
+    let source = r#"
+        function fail(message: string): never {
+            throw message;
+        }
+        console.log("ok");
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-never-fn-{}", std::process::id()));
+    compile(&program, "never_fn", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("define void @fail"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}

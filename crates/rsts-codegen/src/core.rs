@@ -822,7 +822,9 @@ impl<'ctx> Codegen<'ctx> {
         let param_types: Vec<_> = params.iter().map(|ty| self.llvm_type(ty).into()).collect();
 
         match ret_type {
-            Type::Void => self.context.void_type().fn_type(&param_types, false),
+            // A `never` function never returns, so it has no return value to
+            // represent; its body ends in `unreachable`.
+            Type::Void | Type::Never => self.context.void_type().fn_type(&param_types, false),
             ty => self.llvm_type(ty).fn_type(&param_types, false),
         }
     }
@@ -840,7 +842,7 @@ impl<'ctx> Codegen<'ctx> {
                 .map(|ty| BasicMetadataTypeEnum::from(self.llvm_type(ty))),
         );
         match ret_type {
-            Type::Void => self.context.void_type().fn_type(&param_types, false),
+            Type::Void | Type::Never => self.context.void_type().fn_type(&param_types, false),
             ty => self.llvm_type(ty).fn_type(&param_types, false),
         }
     }
@@ -986,12 +988,17 @@ impl<'ctx> Codegen<'ctx> {
                         },
                     );
                 }
+                // Functions with an explicit return type are declared in this
+                // pass; the ones that need inference come after, so a call to an
+                // annotated function already resolves.
                 Item::FnDecl {
                     name,
                     params,
                     ret_type,
                     ..
-                } => self.forward_declare_fn(name, params, ret_type),
+                } if !matches!(ret_type, Type::Infer) => {
+                    self.forward_declare_fn(name, params, ret_type)
+                }
                 Item::Stmt(Stmt::VarDecl {
                     name, ty, value, ..
                 }) => {
@@ -1004,6 +1011,58 @@ impl<'ctx> Codegen<'ctx> {
                 Item::TypeAlias { .. } => {}
                 _ => {}
             }
+        }
+
+        // Second pass: functions whose return type is inferred from the body.
+        // Inferring one can unlock another that calls it, so repeat until a
+        // round declares nothing new; whatever is left cannot be inferred and is
+        // reported by `resolved_fn_ret_type`.
+        let mut pending: Vec<&Item> = program
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    Item::FnDecl { type_params, ret_type, .. }
+                        if type_params.is_empty() && matches!(ret_type, Type::Infer)
+                )
+            })
+            .collect();
+        while !pending.is_empty() {
+            let round = std::mem::take(&mut pending);
+            let before = round.len();
+            let mut deferred = Vec::new();
+            for item in round {
+                let Item::FnDecl {
+                    name,
+                    params,
+                    ret_type,
+                    body,
+                    ..
+                } = item
+                else {
+                    continue;
+                };
+                match self.resolved_fn_ret_type(name, params, ret_type, body) {
+                    Ok(ret_type) => self.forward_declare_fn(name, params, &ret_type),
+                    Err(_) => deferred.push(item),
+                }
+            }
+            if deferred.len() == before {
+                // No progress this round, so the first failure is a real one.
+                if let Some(Item::FnDecl {
+                    name,
+                    params,
+                    ret_type,
+                    body,
+                    ..
+                }) = deferred.first()
+                {
+                    self.resolved_fn_ret_type(name, params, ret_type, body)?;
+                }
+                break;
+            }
+            pending = deferred;
         }
 
         for item in &program.items {
@@ -1026,6 +1085,61 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|e| format!("error writing IR: {e}"))?;
 
         Ok(())
+    }
+
+    /// The concrete return type of a function declaration. An omitted return
+    /// annotation reaches codegen as [`Type::Infer`], because the checker infers
+    /// it without rewriting the AST, so it is resolved from the body here. The
+    /// declaration and the body must agree on this type, so both call sites go
+    /// through this function.
+    ///
+    /// Inference sees the parameters, the annotated locals, and whatever is
+    /// already forward-declared. When that is not enough, an explicit annotation
+    /// is required rather than a guess, which would desynchronise the signature
+    /// from the body and produce invalid IR.
+    pub(super) fn resolved_fn_ret_type(
+        &self,
+        name: &str,
+        params: &[Param],
+        ret_type: &Type,
+        body: &[Stmt],
+    ) -> Result<Type, String> {
+        if !matches!(ret_type, Type::Infer) {
+            return Ok(ret_type.clone());
+        }
+        let Some(returned) = first_value_return(body) else {
+            return Ok(Type::Void);
+        };
+        let mut bindings = params
+            .iter()
+            .filter_map(|param| {
+                let name = param.pattern.binding_names().first().copied()?;
+                Some((name.to_string(), param.ty.clone()))
+            })
+            .collect::<std::collections::HashMap<_, _>>();
+        for stmt in body {
+            if let Stmt::VarDecl {
+                name, ty, value, ..
+            } = stmt
+            {
+                let ty = if matches!(ty, Type::Infer) {
+                    value
+                        .as_ref()
+                        .and_then(|value| self.contextual_expr_type_hint(value, &bindings))
+                } else {
+                    Some(ty.clone())
+                };
+                if let Some(ty) = ty {
+                    bindings.insert(name.clone(), ty);
+                }
+            }
+        }
+        self.contextual_expr_type_hint(returned, &bindings)
+            .ok_or_else(|| {
+                format!(
+                    "error: cannot infer the return type of `{name}`; annotate it explicitly, as in `function {name}(...): <type>`"
+                )
+            })
     }
 
     pub(super) fn forward_declare_fn(&mut self, name: &str, params: &[Param], ret_type: &Type) {
@@ -1322,6 +1436,7 @@ impl<'ctx> Codegen<'ctx> {
                 if !type_params.is_empty() {
                     return Ok(());
                 }
+                let ret_type = &self.resolved_fn_ret_type(name, params, ret_type, body)?;
                 let fn_val = *self
                     .fns
                     .get(name)
@@ -1693,16 +1808,67 @@ impl<'ctx> Codegen<'ctx> {
         let Some(main) = self.module.get_function("main") else {
             return;
         };
-        let Some(last_block) = main.get_last_basic_block() else {
+        // Close the block the builder is emitting into, which is not always the
+        // last block appended to `main`: a nested `else if` appends the inner
+        // branch blocks after the outer merge block, leaving that merge block
+        // last in the builder but not last in the function.
+        let block = self
+            .builder
+            .get_insert_block()
+            .filter(|block| block.get_parent() == Some(main))
+            .or_else(|| main.get_last_basic_block());
+        let Some(block) = block else {
             return;
         };
-        if last_block.get_terminator().is_none() {
-            self.builder.position_at_end(last_block);
+        if block.get_terminator().is_none() {
+            self.builder.position_at_end(block);
             self.builder
                 .build_return(Some(&self.context.i32_type().const_zero()))
                 .unwrap();
         }
     }
+}
+
+/// The expression of the first `return` that carries a value, looking through
+/// nested blocks. A function whose returns are all bare (or absent) is `void`.
+fn first_value_return(body: &[Stmt]) -> Option<&Expr> {
+    fn in_expr(expr: &Expr) -> Option<&Expr> {
+        match expr {
+            Expr::If {
+                then_block,
+                else_block,
+                ..
+            } => first_value_return(then_block)
+                .or_else(|| else_block.as_deref().and_then(first_value_return)),
+            _ => None,
+        }
+    }
+
+    body.iter().find_map(|stmt| match stmt {
+        Stmt::Return(value) => value.as_ref(),
+        Stmt::Expr(expr) => in_expr(expr),
+        Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => first_value_return(body),
+        Stmt::For { body, .. } | Stmt::ForOf { body, .. } | Stmt::ForIn { body, .. } => {
+            first_value_return(body)
+        }
+        Stmt::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => first_value_return(try_body)
+            .or_else(|| first_value_return(catch_body))
+            .or_else(|| finally_body.as_deref().and_then(first_value_return)),
+        Stmt::Switch { cases, default, .. } => cases
+            .iter()
+            .find_map(|case| first_value_return(&case.body))
+            .or_else(|| default.as_deref().and_then(first_value_return)),
+        Stmt::Match { arms, default, .. } => arms
+            .iter()
+            .find_map(|arm| first_value_return(&arm.body))
+            .or_else(|| default.as_deref().and_then(first_value_return)),
+        _ => None,
+    })
 }
 
 /// With opaque pointers (LLVM 15+), all address-space-0 pointer types are

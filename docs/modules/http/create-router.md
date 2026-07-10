@@ -5,16 +5,27 @@ description: Create an HTTP router through rsts:http.
 
 # createRouter
 
-`createRouter` creates a native HTTP router.
+`createRouter` creates a native HTTP router. Routes are declared with a route object: `response` maps each status code to the interface that describes its payload, and `handler` receives `(request, reply)`. Every status a handler sends must be declared in `response`, so `reply.status(...).send(...)` is validated against the schema.
 
 ```rsts
-import { createRouter, HttpReply, HttpStatus } from "rsts:http";
+import { createRouter, HttpStatus } from "rsts:http";
+
+interface HealthResponse {
+    ok: boolean;
+}
 
 const app: HttpRouter = createRouter();
 
-app.get("/health", (reply: HttpReply<{ ok: boolean }>): void => {
-    reply.status(HttpStatus.Ok).send({ ok: true });
+app.get("/health", {
+    response: {
+        200: HealthResponse
+    },
+    handler: (request, reply) => {
+        reply.status(HttpStatus.Ok).send({ ok: true });
+    }
 });
+
+app.listen(3333);
 ```
 
 ## Signature

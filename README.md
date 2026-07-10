@@ -1051,7 +1051,7 @@ Synchronous UTF-8 file operations use the same method names as Node.js:
 ```typescript
 import { readFileSync, writeFileSync } from "rsts:fs";
 
-writeFileSync("message.txt", "hello from rsts");
+writeFileSync("message.txt", "hello from rsts", "utf8");
 const message: string = readFileSync("message.txt", "utf8");
 console.log(message);
 ```
@@ -2012,13 +2012,13 @@ if (words) {
 
 ```typescript
 const input: string = "hello@example.com";
-const match: string[]? = input.match(/^([a-z]+)@([a-z]+)\.([a-z]{2,})$/);
+const matched: string[]? = input.match(/^([a-z]+)@([a-z]+)\.([a-z]{2,})$/);
 const index: i32 = input.search(/@/);
 const masked: string = input.replace(/@.+$/, "@example.test");
 const parts: string[] = input.split(/@/);
 
-if (match) {
-    console.log(match[0]);
+if (matched) {
+    console.log(matched[0]);
 }
 
 console.log(index);     // 5
@@ -2114,7 +2114,7 @@ Functional methods contextually infer callback parameter and return types. A cal
 ```typescript
 const values: i32[] = [1, 2, 3, 4];
 const doubled: i32[] = values.map(value => value * 2);
-const selected: i32[] = doubled.filter((value, index) => value > index);
+const selected: i32[] = doubled.filter((value, index) => value > (index as i32));
 const total: i32 = selected.reduce((sum, value) => sum + value, 0);
 const found: i32? = selected.find(value => value === 8);
 const expanded: i32[] = values.flatMap(value => [value, value * 10]);
@@ -2437,14 +2437,16 @@ Bitwise operators require integer operands (`i32` or `i64`) and produce an integ
 const a: i32 = 5;   // 0101
 const b: i32 = 3;   // 0011
 
-const and: i32 = a & b;   // 0001 → 1
-const or: i32  = a | b;   // 0111 → 7
-const xor: i32 = a ^ b;   // 0110 → 6
-const not: i32 = ~a;      // ...11111010 → -6
+const bitAnd: i32 = a & b;   // 0001 → 1
+const bitOr: i32  = a | b;   // 0111 → 7
+const bitXor: i32 = a ^ b;   // 0110 → 6
+const bitNot: i32 = ~a;      // ...11111010 → -6
 
 const shl: i32 = a << 1;  // 1010 → 10
-const shr: i32 = (-16) >> 2;   // -4 (sign-extending)
-const ushr: i32 = (-16) >>> 2; // 1073741820 (zero-fill)
+
+const negative: i32 = -16;
+const shr: i32 = negative >> 2;   // -4 (sign-extending)
+const ushr: i32 = negative >>> 2; // 1073741820 (zero-fill)
 ```
 
 Compound assignment forms are supported for mutable variables:
@@ -2511,9 +2513,13 @@ The operator is left-associative and binds looser than arithmetic, so `a + b |> 
 Variables are scoped to their enclosing block `{ }`. Accessing a variable outside its scope is a compile-time error:
 
 ```typescript
-{
+const enabled: boolean = true;
+
+if (enabled) {
     const x: i32 = 10;
+    console.log(x);
 }
+
 console.log(x);  // ERROR: x is out of scope
 ```
 

@@ -44,7 +44,7 @@ switch (role) {
 
 ## Switch vs Match
 
-Usa [`match`](./pattern-matching.md) cuando el branch necesita destructuring, guarded arms o exhaustividad sobre un conjunto cerrado.
+Usa [`match`](./pattern-matching.md) cuando el branch necesita destructuring, guarded arms o narrowing sobre una tagged union. Usa `switch` para hacer dispatch sobre un enum o un valor literal.
 
 ```rsts
 enum PaymentStatus {
@@ -53,13 +53,21 @@ enum PaymentStatus {
     Refused,
 }
 
-match (status) {
-    when (PaymentStatus.Pending) => console.log("pending");
-    when (PaymentStatus.Paid) => console.log("paid");
-    when (PaymentStatus.Refused) => console.log("refused");
+const status: PaymentStatus = PaymentStatus.Paid;
+
+switch (status) {
+    case PaymentStatus.Pending: {
+        console.log("pending");
+    }
+    case PaymentStatus.Paid: {
+        console.log("paid");
+    }
+    case PaymentStatus.Refused: {
+        console.log("refused");
+    }
 }
 ```
 
-::: warning Exhaustividad
-`switch` no es la principal herramienta de exhaustividad. Prefiere `match` para enums, unions literales, tagged unions y otros dominios cerrados.
+::: warning Los patrones de match no son miembros de enum
+Un patrón de `match` es un wildcard, un binding, un object pattern o un literal. Un miembro de enum como `PaymentStatus.Paid` no es un patrón, así que haz el dispatch sobre un enum con `switch` y reserva `match` para tagged unions y guarded arms.
 :::

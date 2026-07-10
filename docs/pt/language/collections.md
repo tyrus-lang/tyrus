@@ -30,7 +30,7 @@ Tanto `T[]` quanto `Array<T>` são aceitos. Leituras e escritas indexadas fazem 
 ```rsts
 const values: i32[] = [1, 2, 3, 4];
 const doubled: i32[] = values.map(value => value * 2);
-const selected: i32[] = doubled.filter((value, index) => value > index);
+const selected: i32[] = doubled.filter((value, index) => value > (index as i32));
 const total: i32 = selected.reduce((sum, value) => sum + value, 0);
 const found: i32? = selected.find(value => value === 8);
 const expanded: i32[] = values.flatMap(value => [value, value * 10]);

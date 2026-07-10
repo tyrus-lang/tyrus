@@ -93,18 +93,21 @@ El archivo es un objeto JSON plano que mapea nombres de reglas a severidades. No
 
 ## Match exhaustivo
 
-`exhaustive-match` mantiene `match` correcto para enums, unions literales, booleanos y otros conjuntos cerrados.
+`exhaustive-match` exige que un `match` sobre un tipo cerrado — una tagged union, una union literal o un booleano — cubra todos los casos. Es aplicado por el compilador como `E0004`, así que reporta incluso con la regla de lint deshabilitada.
 
 ```rsts
-enum Status {
-    Success,
-    Error,
-}
+type Result = { tag: "success"; data: string } | { tag: "error"; code: i32 };
 
-match (status) {
-    when (Status.Success) => console.log("ok");
-    when (Status.Error) => console.log("error");
-}
+const handle = (result: Result): void => {
+    match (result) {
+        when ({ tag: "success", data }) => {
+            console.log(data);
+        }
+        when ({ tag: "error", code }) => {
+            console.log(code);
+        }
+    }
+};
 ```
 
 ## Código nullable
@@ -125,11 +128,15 @@ const text: string = message.text ?? "default";
 Los proyectos creados con `rsts new --target api` reciben defaults de lint orientados a API. Los módulos de ruta declaran rutas, los controllers traducen fronteras HTTP, los services contienen comportamiento de negocio y los repositories concentran acceso directo a la base de datos.
 
 ```rsts
-import { HttpStatus } from "rsts:http";
+import { HttpReply, HttpStatus } from "rsts:http";
 
-export function createUserController(reply: HttpReply): void {
-    reply.status(HttpStatus.Created).send({ ok: true });
+interface CreatedUserResponse {
+    ok: boolean;
 }
+
+export const createUserController = (request: EmptyRequest, reply: HttpReply<CreatedUserResponse>): void => {
+    reply.status(HttpStatus.Created).send({ ok: true });
+};
 ```
 
 ## Quick Fixes
