@@ -107,7 +107,7 @@ export default defineConfig({
   markdown: {
     theme: {
       light: 'light-plus',
-      dark: 'dark-plus'
+      dark: 'monokai'
     },
     languages: [
       'typescript',
