@@ -699,7 +699,7 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.build_unconditional_branch(cond_bb).unwrap();
         self.builder.position_at_end(cond_bb);
-        let cond_val = self.emit_expr(cond)?.into_int_value();
+        let cond_val = self.emit_condition_value(cond)?;
         self.builder
             .build_conditional_branch(cond_val, body_bb, end_bb)
             .unwrap();
@@ -751,7 +751,7 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         self.builder.position_at_end(cond_bb);
-        let cond_val = self.emit_expr(cond)?.into_int_value();
+        let cond_val = self.emit_condition_value(cond)?;
         self.builder
             .build_conditional_branch(cond_val, body_bb, end_bb)
             .unwrap();
@@ -778,7 +778,7 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.build_unconditional_branch(cond_bb).unwrap();
         self.builder.position_at_end(cond_bb);
-        let cond_val = self.emit_expr(cond)?.into_int_value();
+        let cond_val = self.emit_condition_value(cond)?;
         self.builder
             .build_conditional_branch(cond_val, body_bb, end_bb)
             .unwrap();
@@ -1164,7 +1164,10 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    fn emit_condition_value(&mut self, cond: &Expr) -> Result<IntValue<'ctx>, String> {
+    /// Emits `cond` as an `i1` truth value. An optional condition is truthy when
+    /// present, so it lowers to a null check; anything else is already a boolean.
+    /// Shared by `if`/`while`/`for`, the ternary condition, `!`, and `&&`/`||`.
+    pub(super) fn emit_condition_value(&mut self, cond: &Expr) -> Result<IntValue<'ctx>, String> {
         let value = self.emit_expr(cond)?;
         if matches!(self.expr_type_hint(cond), Some(Type::Optional(_))) {
             return Ok(self
@@ -1175,14 +1178,14 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value.into_int_value())
     }
 
-    fn detect_optional_presence_narrowing(cond: &Expr) -> Option<String> {
+    pub(super) fn detect_optional_presence_narrowing(cond: &Expr) -> Option<String> {
         match cond {
             Expr::Ident(name) => Some(name.clone()),
             _ => None,
         }
     }
 
-    fn optional_present_type(&self, name: &str) -> Option<Type> {
+    pub(super) fn optional_present_type(&self, name: &str) -> Option<Type> {
         let (_, ty) = self.load_var(name)?;
         match ty {
             Type::Optional(inner) => Some(*inner),

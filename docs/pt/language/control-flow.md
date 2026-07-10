@@ -19,7 +19,24 @@ if (enabled) {
 }
 ```
 
-A condição deve ser `boolean`.
+A condição é um `boolean`, ou um `T?` usado como teste de presença: um opcional é verdadeiro quando tem valor. O mesmo vale para `while`, `for`, o ternário `? :`, `&&`, `||` e `!`. No ramo em que o opcional é sabidamente presente — o corpo de um `if`, o lado verdadeiro de um ternário ou o lado direito de um `&&` — ele é estreitado para o tipo não-opcional.
+
+## Condições e statements de curto-circuito
+
+```rsts
+const user: User? = find();
+
+// Ternary and `&&` narrow the optional to its present type in the truthy branch.
+const label: string = user ? user.name : "anonymous";
+const isAda: boolean = user && user.name === "Ada";
+
+// A logical expression statement runs the right side for its side effect.
+const enabled: boolean = ready();
+enabled && notify();
+invalid() || abort();
+```
+
+`cond && effect();` e `cond || effect();` também são statements válidos: rodam o lado direito pelo efeito de curto-circuito, então o lado direito pode retornar `void`.
 
 ## while
 

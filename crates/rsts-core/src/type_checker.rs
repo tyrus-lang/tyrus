@@ -1573,7 +1573,9 @@ impl TypeChecker {
             Stmt::While { cond, body } => {
                 self.invalidate_loop_mutations(body);
                 let condition = self.check_expr(cond);
-                self.require_bool(&condition, "while condition");
+                if !is_optional_value(&condition) {
+                    self.require_bool(&condition, "while condition");
+                }
                 self.control_stack.push(ControlContext::Loop);
                 self.branch_depth += 1;
                 self.check_block(body);
@@ -1588,7 +1590,9 @@ impl TypeChecker {
                 self.branch_depth -= 1;
                 self.control_stack.pop();
                 let condition = self.check_expr(cond);
-                self.require_bool(&condition, "do-while condition");
+                if !is_optional_value(&condition) {
+                    self.require_bool(&condition, "do-while condition");
+                }
             }
             Stmt::For {
                 init,
@@ -1600,7 +1604,9 @@ impl TypeChecker {
                 self.invalidate_loop_mutations(body);
                 self.check_stmt(init);
                 let condition = self.check_expr(cond);
-                self.require_bool(&condition, "for condition");
+                if !is_optional_value(&condition) {
+                    self.require_bool(&condition, "for condition");
+                }
                 self.check_stmt(update);
                 self.control_stack.push(ControlContext::Loop);
                 self.branch_depth += 1;
@@ -1699,7 +1705,24 @@ impl TypeChecker {
                 self.pop_scope();
             }
             Stmt::Expr(expr) => {
-                self.check_expr(expr);
+                // A logical expression statement (`cond && effect();`) runs the
+                // right side for its short-circuit side effect, so — unlike the
+                // expression form — the right operand need not be boolean.
+                if let Expr::BinOp {
+                    op: op @ (BinOp::And | BinOp::Or),
+                    left,
+                    right,
+                } = expr
+                {
+                    let left_ty = self.check_expr(left);
+                    if !is_optional_value(&left_ty) {
+                        self.require_bool(&left_ty, "left logical operand");
+                    }
+                    let narrow = null_narrowing(left);
+                    self.check_expr_narrowed(right, narrow.as_ref(), matches!(op, BinOp::And));
+                } else {
+                    self.check_expr(expr);
+                }
             }
             Stmt::Switch {
                 expr,
@@ -2554,7 +2577,10 @@ impl TypeChecker {
             }
             Expr::Not(inner) => {
                 let actual = self.check_expr(inner);
-                self.require_bool(&actual, "operand of `!`");
+                // `!opt` tests absence, so an optional operand is accepted.
+                if !is_optional_value(&actual) {
+                    self.require_bool(&actual, "operand of `!`");
+                }
                 ValueType::Known(Type::Bool)
             }
             Expr::Neg(inner) => {
@@ -2674,9 +2700,14 @@ impl TypeChecker {
                 else_expr,
             } => {
                 let condition = self.check_expr(cond);
-                self.require_bool(&condition, "ternary condition");
-                let then_ty = self.check_expr(then_expr);
-                let else_ty = self.check_expr(else_expr);
+                if !is_optional_value(&condition) {
+                    self.require_bool(&condition, "ternary condition");
+                }
+                // An optional condition narrows its variable to the present type
+                // in the branch where it is truthy, exactly like an `if` body.
+                let narrow = null_narrowing(cond);
+                let then_ty = self.check_expr_narrowed(then_expr, narrow.as_ref(), true);
+                let else_ty = self.check_expr_narrowed(else_expr, narrow.as_ref(), false);
                 if is_same_value_type(&then_ty, &else_ty) {
                     then_ty
                 } else if let Some(else_concrete) = concrete_value_type(&else_ty) {
@@ -2963,6 +2994,23 @@ impl TypeChecker {
     }
 
     fn check_binary(&mut self, op: &BinOp, left: &Expr, right: &Expr) -> ValueType {
+        // `&&`/`||` short-circuit, so the right operand is checked with the
+        // left's narrowing applied; both accept optional operands (present/
+        // absent truthiness), like an `if` condition.
+        if matches!(op, BinOp::And | BinOp::Or) {
+            let left_ty = self.check_expr(left);
+            if !is_optional_value(&left_ty) {
+                self.require_bool(&left_ty, "left logical operand");
+            }
+            let narrow = null_narrowing(left);
+            let right_ty =
+                self.check_expr_narrowed(right, narrow.as_ref(), matches!(op, BinOp::And));
+            if !is_optional_value(&right_ty) {
+                self.require_bool(&right_ty, "right logical operand");
+            }
+            self.warn_validator_fact_condition(op, left, right);
+            return ValueType::Known(Type::Bool);
+        }
         let left_ty = self.check_expr(left);
         let right_ty = self.check_expr(right);
         match op {
@@ -3003,8 +3051,7 @@ impl TypeChecker {
                 ValueType::Known(Type::Bool)
             }
             BinOp::And | BinOp::Or => {
-                self.require_bool(&left_ty, "left logical operand");
-                self.require_bool(&right_ty, "right logical operand");
+                // Handled above with short-circuit narrowing.
                 ValueType::Known(Type::Bool)
             }
             BinOp::BitAnd
@@ -4023,6 +4070,36 @@ impl TypeChecker {
         }
         self.branch_depth -= 1;
         self.pop_scope();
+    }
+
+    /// Checks a single expression with an optional-presence narrowing applied,
+    /// used by ternary branches and `&&`/`||` right operands: they narrow the
+    /// same way an `if` body does, but over an expression rather than a block.
+    fn check_expr_narrowed(
+        &mut self,
+        expr: &Expr,
+        null_narrowing: Option<&(String, bool)>,
+        positive_branch: bool,
+    ) -> ValueType {
+        self.push_scope();
+        if let Some((name, non_null_in_then)) = null_narrowing {
+            if *non_null_in_then == positive_branch {
+                if let Some(symbol) = self.lookup(name).cloned() {
+                    if let ValueType::Known(Type::Optional(inner)) = symbol.ty.clone() {
+                        self.declare(
+                            name,
+                            Symbol {
+                                ty: ValueType::Known(*inner),
+                                ..symbol
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        let ty = self.check_expr(expr);
+        self.pop_scope();
+        ty
     }
 
     fn narrowed_discriminant_type(

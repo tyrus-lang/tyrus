@@ -705,8 +705,9 @@ impl<'ctx> Codegen<'ctx> {
                 .ok_or_else(|| "error: `%` can only be used on the right side of `|>`".to_string()),
 
             Expr::Not(inner) => {
-                let val = self.emit_expr(inner)?;
-                let bool_val = val.into_int_value();
+                // `!opt` tests absence, so the operand lowers through the shared
+                // truthiness helper (optional → present check) before negation.
+                let bool_val = self.emit_condition_value(inner)?;
                 let result = self.builder.build_not(bool_val, "not").unwrap();
                 Ok(result.into())
             }
@@ -2272,11 +2273,64 @@ impl<'ctx> Codegen<'ctx> {
                 then_block,
                 else_block,
             } => self.emit_if_stmt(cond, then_block, else_block.as_deref(), fn_val),
+            // A logical expression statement (`cond && effect();`) short-circuits
+            // for effect, so the right side is emitted without producing a value.
+            Expr::BinOp {
+                op: op @ (BinOp::And | BinOp::Or),
+                left,
+                right,
+            } => self.emit_logical_side_effect(op, left, right, fn_val),
             _ => {
                 self.emit_expr(expr)?;
                 Ok(())
             }
         }
+    }
+
+    fn emit_logical_side_effect(
+        &mut self,
+        op: &BinOp,
+        left: &Expr,
+        right: &Expr,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let left_value = self.emit_condition_value(left)?;
+        let right_block = self
+            .context
+            .append_basic_block(fn_val, "logical.stmt.right");
+        let merge_block = self
+            .context
+            .append_basic_block(fn_val, "logical.stmt.merge");
+        match op {
+            BinOp::And => self
+                .builder
+                .build_conditional_branch(left_value, right_block, merge_block)
+                .unwrap(),
+            BinOp::Or => self
+                .builder
+                .build_conditional_branch(left_value, merge_block, right_block)
+                .unwrap(),
+            _ => unreachable!(),
+        };
+        self.builder.position_at_end(right_block);
+        // `&&` narrows an optional left to its present type in the right side.
+        self.push_scope();
+        if matches!(op, BinOp::And) {
+            if let Some(name) = Self::detect_optional_presence_narrowing(left) {
+                if let Some(concrete) = self.optional_present_type(&name) {
+                    self.store_concrete_type(&name, concrete);
+                }
+            }
+        }
+        self.emit_expr_for_side_effects(right, fn_val)?;
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            self.builder
+                .build_unconditional_branch(merge_block)
+                .unwrap();
+        }
+        self.builder.position_at_end(merge_block);
+        Ok(())
     }
 
     // ── Binary operations ─────────────────────────────────────────────────────
@@ -2705,7 +2759,7 @@ impl<'ctx> Codegen<'ctx> {
         left: &Expr,
         right: &Expr,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let left_value = self.emit_expr_as(left, &Type::Bool)?.into_int_value();
+        let left_value = self.emit_condition_value(left)?;
         let function = self
             .builder
             .get_insert_block()
@@ -2728,7 +2782,18 @@ impl<'ctx> Codegen<'ctx> {
         };
 
         self.builder.position_at_end(right_block);
-        let right_value = self.emit_expr_as(right, &Type::Bool)?.into_int_value();
+        // `&&` evaluates the right operand only when the left is truthy, so an
+        // optional left narrows to its present type in the right operand.
+        self.push_scope();
+        if matches!(op, BinOp::And) {
+            if let Some(name) = Self::detect_optional_presence_narrowing(left) {
+                if let Some(concrete) = self.optional_present_type(&name) {
+                    self.store_concrete_type(&name, concrete);
+                }
+            }
+        }
+        let right_value = self.emit_condition_value(right)?;
+        self.pop_scope();
         self.builder
             .build_unconditional_branch(merge_block)
             .unwrap();
@@ -3671,7 +3736,7 @@ impl<'ctx> Codegen<'ctx> {
             .get_insert_block()
             .and_then(|b| b.get_parent())
             .ok_or("internal: ternary outside function")?;
-        let cond_val = self.emit_expr(cond)?.into_int_value();
+        let cond_val = self.emit_condition_value(cond)?;
 
         let then_bb = self.context.append_basic_block(current_fn, "tern.then");
         let else_bb = self.context.append_basic_block(current_fn, "tern.else");
@@ -3682,7 +3747,16 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
 
         self.builder.position_at_end(then_bb);
+        // An optional-presence condition narrows the variable to its present
+        // type in the truthy branch, so `u ? u.field : x` reads `u` as `T`.
+        self.push_scope();
+        if let Some(name) = Self::detect_optional_presence_narrowing(cond) {
+            if let Some(concrete) = self.optional_present_type(&name) {
+                self.store_concrete_type(&name, concrete);
+            }
+        }
         let then_val = self.emit_expr(then_expr)?;
+        self.pop_scope();
         let then_end = self.builder.get_insert_block().unwrap();
         self.builder.build_unconditional_branch(merge_bb).unwrap();
 

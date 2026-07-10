@@ -1411,6 +1411,7 @@ impl Parser {
 
             Some(Token::Ident(_)) => {
                 // Could be: assign (x = ...), compound assign (x += ...) or expr stmt
+                let stmt_start = self.mark();
                 let name = match self.advance() {
                     Some(Token::Ident(s)) => s.clone(),
                     _ => unreachable!(),
@@ -1504,9 +1505,12 @@ impl Parser {
                     return Ok(Stmt::Assign { name, op, value });
                 }
 
-                // It's an expression starting with an Ident. Continue parsing
-                // calls/postfix operators from the already-consumed identifier.
-                let expr = self.parse_expr_from_ident_stmt(name)?;
+                // Not an assignment: reparse from the start as a full expression
+                // so an expression statement supports the complete operator
+                // grammar (e.g. `cond && effect();`, `x > 0 || abort();`), not
+                // just call/postfix chains.
+                self.reset(stmt_start);
+                let expr = self.parse_expr()?;
                 self.skip_semicolon();
                 Ok(Stmt::Expr(expr))
             }
@@ -2453,84 +2457,6 @@ impl Parser {
         }
 
         Ok(Expr::Ident(name))
-    }
-
-    /// Parses the remainder of an expression statement whose first identifier
-    /// was consumed while checking whether the statement was an assignment.
-    fn parse_expr_from_ident_stmt(&mut self, name: String) -> Result<Expr, String> {
-        let mut expr = self.parse_expr_from_ident(name)?;
-
-        loop {
-            match self.peek() {
-                Some(Token::Dot) => {
-                    self.advance();
-                    let method = match self.advance() {
-                        Some(Token::Ident(s)) => s.clone(),
-                        Some(token) if keyword_as_name(token).is_some() => {
-                            keyword_as_name(token).unwrap().to_string()
-                        }
-                        other => return Err(format!("Expected method name, found {other:?}")),
-                    };
-                    self.expect(&Token::LParen)?;
-                    let args = self.parse_args()?;
-                    expr = Expr::MethodCall {
-                        object: Box::new(expr),
-                        method,
-                        args,
-                    };
-                }
-                Some(Token::OptChain) => {
-                    self.advance();
-                    let member = match self.advance() {
-                        Some(Token::Ident(s)) => s.clone(),
-                        Some(token) if keyword_as_name(token).is_some() => {
-                            keyword_as_name(token).unwrap().to_string()
-                        }
-                        other => {
-                            return Err(format!("Expected member name after ?., found {other:?}"))
-                        }
-                    };
-                    if matches!(self.peek(), Some(Token::LParen)) {
-                        self.advance();
-                        let args = self.parse_args()?;
-                        expr = Expr::OptionalMethodCall {
-                            object: Box::new(expr),
-                            method: member,
-                            args,
-                        };
-                    } else {
-                        expr = Expr::OptionalFieldAccess {
-                            object: Box::new(expr),
-                            field: member,
-                        };
-                    }
-                }
-                Some(Token::LBracket) => {
-                    self.advance();
-                    let index = self.parse_expr()?;
-                    self.expect(&Token::RBracket)?;
-                    expr = Expr::IndexAccess {
-                        object: Box::new(expr),
-                        index: Box::new(index),
-                    };
-                }
-                Some(Token::Bang) => {
-                    self.advance();
-                    expr = Expr::Unwrap(Box::new(expr));
-                }
-                _ => break,
-            }
-        }
-
-        if matches!(self.peek(), Some(Token::PlusPlus)) {
-            self.advance();
-            expr = Expr::PostfixIncr(Box::new(expr));
-        } else if matches!(self.peek(), Some(Token::MinusMinus)) {
-            self.advance();
-            expr = Expr::PostfixDecr(Box::new(expr));
-        }
-
-        Ok(expr)
     }
 
     fn parse_args(&mut self) -> Result<Vec<Expr>, String> {

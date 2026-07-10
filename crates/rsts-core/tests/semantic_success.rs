@@ -1741,3 +1741,53 @@ fn uses_named_functions_as_first_class_values() {
         "#,
     );
 }
+
+#[test]
+fn accepts_optionals_as_conditions_with_narrowing() {
+    // An optional is truthy when present in every condition position — `if`,
+    // `while`, ternary, `&&`/`||`, and `!` — and narrows to the present type in
+    // the branch where it is known present, like an `if` body.
+    assert_well_typed(
+        r#"
+            interface User {
+                name: string;
+            }
+            const find = (ok: boolean): User? => {
+                if (ok) {
+                    return { name: "Ada" };
+                }
+                return;
+            };
+            const run = (): void => {
+                const user: User? = find(true);
+                const label: string = user ? user.name : "anon";
+                const shown: boolean = user && user.name === "Ada";
+                const missing: boolean = !user;
+                console.log(label, shown, missing);
+                while (user) {
+                    console.log("present");
+                    break;
+                }
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_logical_expression_statements() {
+    // `cond && effect();` and `cond || effect();` run the right side for its
+    // short-circuit side effect; the right side may be `void`.
+    assert_well_typed(
+        r#"
+            const save = (): void => {
+                console.log("saved");
+            };
+            const run = (x: i32): void => {
+                const isAdmin: boolean = x > 0;
+                isAdmin && save();
+                isAdmin || save();
+                x > 0 && save();
+            };
+        "#,
+    );
+}

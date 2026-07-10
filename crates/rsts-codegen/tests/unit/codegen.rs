@@ -3082,3 +3082,28 @@ fn materializes_a_named_function_passed_as_an_argument() {
     assert!(ir.contains("@__rsts_fnval_double"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn lowers_optional_conditions_and_logical_statements() {
+    // An optional used as a condition lowers to a presence check, and a logical
+    // expression statement short-circuits for effect without producing a value.
+    let source = r#"
+        function effect(): void {
+            console.log("ran");
+        }
+        function run(name: string?): void {
+            const label: string = name ? name : "anon";
+            console.log(label);
+            name && effect();
+        }
+        run("hi");
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-optcond-{}", std::process::id()));
+    compile(&program, "opt_cond", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("optional.is_present"));
+    assert!(ir.contains("logical.stmt.right"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}

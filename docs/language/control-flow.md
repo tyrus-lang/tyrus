@@ -19,7 +19,24 @@ if (enabled) {
 }
 ```
 
-The condition must be `boolean`.
+The condition is a `boolean`, or a `T?` used as a presence test: an optional is truthy when it holds a value. The same applies to `while`, `for`, the ternary `? :`, `&&`, `||`, and `!`. In the branch where the optional is known present — an `if` body, the truthy side of a ternary, or the right side of `&&` — it narrows to its non-optional type.
+
+## Conditions and short-circuit statements
+
+```rsts
+const user: User? = find();
+
+// Ternary and `&&` narrow the optional to its present type in the truthy branch.
+const label: string = user ? user.name : "anonymous";
+const isAda: boolean = user && user.name === "Ada";
+
+// A logical expression statement runs the right side for its side effect.
+const enabled: boolean = ready();
+enabled && notify();
+invalid() || abort();
+```
+
+`cond && effect();` and `cond || effect();` are also valid statements: they run the right side for its short-circuit side effect, so the right side may return `void`.
 
 ## while
 
