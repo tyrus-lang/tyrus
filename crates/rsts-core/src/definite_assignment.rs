@@ -10,7 +10,7 @@
 //! Diagnostics are emitted with severity `Warning` (shown yellow in the editor)
 //! and code `E0381`; the build promotes that code to a hard error.
 
-use crate::ast::{Expr, Item, Program, Stmt};
+use crate::ast::{Expr, Item, Program, Stmt, Type};
 use crate::type_checker::{CheckDiagnostic, CheckSeverity};
 use std::collections::HashSet;
 
@@ -21,6 +21,15 @@ pub const USE_BEFORE_ASSIGN: &str = "E0381";
 /// `let` that never receives a value anywhere. Editor-only (a warning); it is
 /// not a hard error because an unread, unassigned variable is merely dead code.
 pub const NEVER_ASSIGNED: &str = "E0382";
+
+/// Whether `ty` is an optional type (`T?`), looking through a `readonly` view.
+fn is_optional(ty: &Type) -> bool {
+    match ty {
+        Type::Optional(_) => true,
+        Type::Readonly(inner) => is_optional(inner),
+        _ => false,
+    }
+}
 
 /// Check every function body (and the top level) and return one diagnostic per
 /// deferred variable that may be read before assignment.
@@ -132,10 +141,19 @@ impl Analyzer {
         out: &mut Vec<CheckDiagnostic>,
     ) -> bool {
         match statement {
-            Stmt::VarDecl { name, value, .. } => {
+            Stmt::VarDecl {
+                name, ty, value, ..
+            } => {
                 match value {
                     Some(value) => {
                         self.reads(value, assigned, out);
+                        assigned.insert(name.clone());
+                        self.ever_assigned.insert(name.clone());
+                    }
+                    None if is_optional(ty) => {
+                        // An optional binding without an initializer is empty,
+                        // which is a valid, readable state (rsts has no `null`
+                        // literal), so it is not a deferred use-before-assign.
                         assigned.insert(name.clone());
                         self.ever_assigned.insert(name.clone());
                     }

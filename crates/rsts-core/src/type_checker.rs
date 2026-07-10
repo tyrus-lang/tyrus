@@ -1521,11 +1521,18 @@ impl TypeChecker {
                         let actual = self.check_expr_as(expr, &expected);
                         self.require_assignable(&expected, &actual, "return", "E0308");
                     }
-                    (Some(expected), None) => self.error(
-                        "E0069",
-                        format!("expected return value of type `{expected}`"),
-                        None,
-                    ),
+                    (Some(expected), None) => {
+                        // A bare `return;` in a function whose return type is
+                        // optional yields the absent value — rsts has no `null`
+                        // literal, so this is how absence is produced explicitly.
+                        if !matches!(transparent_type(&expected), Type::Optional(_)) {
+                            self.error(
+                                "E0069",
+                                format!("expected return value of type `{expected}`"),
+                                None,
+                            );
+                        }
+                    }
                 }
             }
             Stmt::Break => match self.control_stack.last() {
@@ -4897,6 +4904,17 @@ impl TypeChecker {
         // borrowed expectations to the structural reference check.
         if matches!(expected, Type::Ref(_) | Type::MutRef(_)) {
             return is_assignable(expected, actual);
+        }
+        // A present value of `T` inhabits `T?`, so unwrap the optional and check
+        // the inner type here (the free `is_assignable` cannot resolve interfaces
+        // for a structural object/array value). Absence and optional-to-optional
+        // are handled by the free function.
+        if let Type::Optional(inner) = transparent_type(expected) {
+            return match actual {
+                ValueType::Null => true,
+                ValueType::Known(Type::Optional(_)) => is_assignable(expected, actual),
+                _ => self.is_assignable(inner, actual),
+            };
         }
         if let Type::Named(name) = transparent_type(expected) {
             if matches!(actual, ValueType::Known(Type::Named(actual)) if actual == name) {

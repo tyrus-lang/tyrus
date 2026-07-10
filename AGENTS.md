@@ -14,7 +14,7 @@
 ## Direção da linguagem
 
 - O rsts combina sintaxe familiar de TypeScript com semântica, segurança e geração de código nativo inspiradas em Rust.
-- Preserve sintaxe TypeScript sempre que ela não comprometer as garantias da linguagem. Exemplos: `T?`, `null`, `??` e narrowing em vez de expor diretamente `Option<T>`, `Some` e `None`.
+- Preserve sintaxe TypeScript sempre que ela não comprometer as garantias da linguagem. Exemplos: `T?`, `??`, `?.` e narrowing em vez de expor diretamente `Option<T>`, `Some`, `None` ou o próprio `null`. O rsts não tem `null` nem `undefined` como valores: ausência não é um valor, e sim o estado de um `T?` sem valor. Ela é produzida de forma explícita por omissão de campo ou parâmetro opcional, por um `return;` vazio numa função que retorna `T?`, por um binding opcional declarado sem inicializador (`let x: T?;`, que começa vazio e legível via `??`/`?.`/narrowing) e por métodos nativos que não encontram resultado (`array.find` etc.). O literal `null` permanece proibido em qualquer posição de valor.
 - O compilador e o Language Server devem compartilhar a mesma análise semântica. Não duplique regras de tipos ou resolução no cliente do editor.
 - Funcionalidades específicas de editor devem usar LSP sempre que forem aplicáveis a mais de um editor.
 - Use o TypeScript 7 como referência principal para sintaxe, sistema de tipos, biblioteca declarativa e experiência de editor, acompanhando o compilador e o Language Server nativos reescritos em Go (`typescript-go`/`tsgo`). Preserve a semântica moderna compatível com TypeScript sem confundir a implementação do compilador de referência com a implementação nativa do rsts em Rust e LLVM.

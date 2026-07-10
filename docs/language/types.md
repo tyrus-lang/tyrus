@@ -74,11 +74,26 @@ Unsigned integer `MIN` is always zero. Pointer-sized types (`isize`, `usize`) fo
 
 ## Optional Types
 
-`T?` represents a value that may be absent. rsts has no `undefined`, and normal code should not use the `null` literal.
+`T?` represents a value that may be absent. rsts has no `undefined` and no `null` value: absence is not a value, it is the state of a `T?` that has no value.
 
 ```rsts
 const name: string? = getName();
 const label: string = name ?? "anonymous";
+```
+
+Because absence is not a value, you produce it in one of four ways: omit an optional field or optional parameter, write a bare `return;` in a function whose return type is `T?`, declare an optional binding without an initializer (`let x: T?;` starts empty), or call a native method that finds nothing (`array.find`). There is no `null` literal to write.
+
+```rsts
+const findAccount = (found: boolean): Account? => {
+    if (found) {
+        return { id: 1 };
+    }
+    return; // absence, with no `null` value
+};
+
+let pending: i32?;          // starts empty
+const size: usize? = pending?.length;
+console.log(size ?? 0);
 ```
 
 Read members of an optional value with `?.`. The access short-circuits when the receiver is absent, and its result stays optional: `name?.length` is `usize?`, not `usize`.

@@ -1628,3 +1628,62 @@ fn types_optional_field_access_as_an_optional_of_the_field_type() {
         "#,
     );
 }
+
+#[test]
+fn produces_absence_without_a_null_literal() {
+    // rsts has no `null` literal; absence of a `T?` is produced by a bare
+    // `return;` in an optional-returning function, by an uninitialized optional
+    // binding, and by omitting an optional field.
+    assert_well_typed(
+        r#"
+            interface User {
+                id: i32;
+                nickname?: string;
+            }
+            const findUser = (found: boolean): User? => {
+                if (found) {
+                    return { id: 1 };
+                }
+                return;
+            };
+            const run = (): void => {
+                const user: User? = findUser(false);
+                console.log(user?.id ?? -1);
+
+                let pending: i32?;
+                console.log(pending ?? 0);
+                pending = 5;
+                console.log(pending ?? 0);
+
+                const partial: User = { id: 2 };
+                console.log(partial.nickname ?? "anon");
+            };
+        "#,
+    );
+}
+
+#[test]
+fn assigns_object_and_array_literals_to_optional_annotations() {
+    // A present value of `T` inhabits `T?`, so a structural literal coerces to an
+    // optional annotation in declarations, returns, and arguments.
+    assert_well_typed(
+        r#"
+            interface Point {
+                x: i32;
+                y: i32;
+            }
+            const origin: Point? = { x: 0, y: 0 };
+            const makePoint = (): Point? => {
+                return { x: 1, y: 2 };
+            };
+            const takesPoint = (p: Point?): void => {
+                console.log(p?.x ?? -1);
+            };
+            const run = (): void => {
+                takesPoint({ x: 3, y: 4 });
+                console.log(origin?.x ?? -1);
+                console.log(makePoint()?.y ?? -1);
+            };
+        "#,
+    );
+}

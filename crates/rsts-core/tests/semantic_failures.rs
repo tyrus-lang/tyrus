@@ -786,3 +786,31 @@ fn rejects_a_wrong_type_for_an_optional_field_access() {
     );
     assert!(codes.contains(&"E0308"), "unexpected codes: {codes:?}");
 }
+
+#[test]
+fn rejects_bare_return_in_a_non_optional_function() {
+    // `return;` only yields absence for an optional return type; a function
+    // returning a concrete type must return a value.
+    let codes = error_codes("const f = (): i32 => { return; };");
+    assert!(codes.contains(&"E0069"), "unexpected codes: {codes:?}");
+}
+
+#[test]
+fn still_rejects_the_null_literal() {
+    // The absence mechanisms never reintroduce a `null` value.
+    let codes = error_codes("const f = (): i32? => { return null; };");
+    assert!(
+        codes.contains(&"unsupported-null-literal"),
+        "unexpected codes: {codes:?}"
+    );
+}
+
+#[test]
+fn rejects_arithmetic_on_an_uninitialized_optional() {
+    // An empty optional binding is readable, but only through `??`/`?.`/narrowing
+    // — it is not a number, so arithmetic on it is still rejected.
+    let codes = error_codes(
+        "const run = (): void => { let x: i32?; const y: i32 = x + 1; console.log(y); };",
+    );
+    assert!(codes.contains(&"E0369"), "unexpected codes: {codes:?}");
+}

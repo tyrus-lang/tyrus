@@ -32,7 +32,20 @@ impl<'ctx> Codegen<'ctx> {
                         self.builder.build_alloca(union_ty, name).unwrap()
                     } else {
                         let llvm_ty = self.llvm_type(&resolved);
-                        self.builder.build_alloca(llvm_ty, name).unwrap()
+                        let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
+                        // An optional binding declared without an initializer
+                        // starts empty (absent), represented as a null pointer,
+                        // so a read observes absence instead of uninitialized
+                        // memory. rsts has no `null` literal, so this deferred
+                        // form is one of the ways to produce an empty optional.
+                        if matches!(transparent_codegen_type(&resolved), Type::Optional(_)) {
+                            let null = self
+                                .context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .const_null();
+                            self.builder.build_store(alloca, null).unwrap();
+                        }
+                        alloca
                     };
                     self.store_var(name, alloca, resolved);
                     return Ok(());
@@ -242,10 +255,23 @@ impl<'ctx> Codegen<'ctx> {
                         self.builder.build_return(Some(&val)).unwrap();
                     }
                     None => {
+                        let returns_optional = matches!(
+                            self.return_types.last(),
+                            Some(ty) if matches!(transparent_codegen_type(ty), Type::Optional(_))
+                        );
                         if fn_val.get_name().to_bytes() == b"main" {
                             self.builder
                                 .build_return(Some(&self.context.i32_type().const_zero()))
                                 .unwrap();
+                        } else if returns_optional {
+                            // `return;` in an optional-returning function yields
+                            // the absent value (a null pointer). rsts has no
+                            // `null` literal, so this is how absence is returned.
+                            let null = self
+                                .context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .const_null();
+                            self.builder.build_return(Some(&null)).unwrap();
                         } else {
                             self.builder.build_return(None).unwrap();
                         }

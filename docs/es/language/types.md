@@ -74,11 +74,26 @@ const largestFloat: f128 = f128.MAX;
 
 ## Tipos opcionales
 
-`T?` representa un valor que puede estar ausente. rsts no tiene `undefined`, y el código normal no debe usar el literal `null`.
+`T?` representa un valor que puede estar ausente. rsts no tiene `undefined` ni valor `null`: la ausencia no es un valor, sino el estado de un `T?` que no tiene valor.
 
 ```rsts
 const name: string? = getName();
 const label: string = name ?? "anonymous";
+```
+
+Como la ausencia no es un valor, la produces de cuatro formas: omitir un campo o parámetro opcional, escribir un `return;` vacío en una función cuyo retorno es `T?`, declarar un binding opcional sin inicializador (`let x: T?;` empieza vacío) o llamar a un método nativo que no encuentra nada (`array.find`). No hay literal `null` para escribir.
+
+```rsts
+const findAccount = (found: boolean): Account? => {
+    if (found) {
+        return { id: 1 };
+    }
+    return; // absence, with no `null` value
+};
+
+let pending: i32?;          // starts empty
+const size: usize? = pending?.length;
+console.log(size ?? 0);
 ```
 
 Lee miembros de un valor opcional con `?.`. El acceso hace short-circuit cuando el receiver está ausente, y su resultado sigue siendo opcional: `name?.length` es `usize?`, no `usize`.

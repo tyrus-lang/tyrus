@@ -3006,3 +3006,29 @@ fn switch_coerces_case_literals_to_the_subject_width() {
     assert!(!ir.contains("icmp eq i32"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn produces_empty_optionals_as_null_pointers() {
+    // A bare `return;` in an optional function and an uninitialized optional
+    // binding both lower to a null pointer (the runtime shape of absence),
+    // guarded on read by the null check that `??` compiles to.
+    let source = r#"
+        function findValue(found: boolean): i32? {
+            if (found) {
+                return 7;
+            }
+            return;
+        }
+        let pending: i32?;
+        console.log(pending ?? 0);
+        console.log(findValue(false) ?? -1);
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-empty-opt-{}", std::process::id()));
+    compile(&program, "empty_opt", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // `findValue` returns a pointer, and the absent path returns null.
+    assert!(ir.contains("ret ptr null"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
