@@ -15,6 +15,10 @@ function normalizePath(p) {
   return resolved;
 }
 
+function unquote(p) {
+  return p.replace(/^"|"$/g, '');
+}
+
 function checkSynchronization() {
   console.log('🔍 Executing translation integrity check...');
 
@@ -22,7 +26,7 @@ function checkSynchronization() {
   let statusOutput;
   try {
     gitRoot = normalizePath(execSync('git rev-parse --show-toplevel', { encoding: 'utf8' }).trim());
-    statusOutput = execSync('git status --porcelain', { encoding: 'utf8' });
+    statusOutput = execSync('git status --porcelain -uall', { encoding: 'utf8' });
   } catch (e) {
     console.error('🚨 Error: This script must be run inside a Git repository.');
     process.exit(1);
@@ -33,37 +37,61 @@ function checkSynchronization() {
   const changes = {};
   const lines = statusOutput.split('\n');
 
-  lines.forEach(line => {
-    if (line.length < 4) return;
-    
-    const relativeGitPath = line.substring(3).trim().replace(/^"|"$/g, '');
+  function record(relativeGitPath, kind) {
     const absolutePath = normalizePath(path.resolve(gitRoot, relativeGitPath));
 
-    if (absolutePath.endsWith('.md') && absolutePath.startsWith(prefix)) {
-      const relativeToDocs = absolutePath.substring(prefix.length);
-      
-      if (relativeToDocs.startsWith('.fragments') || relativeToDocs.startsWith('scripts')) {
+    if (!absolutePath.endsWith('.md') || !absolutePath.startsWith(prefix)) return;
+
+    const relativeToDocs = absolutePath.substring(prefix.length);
+
+    if (relativeToDocs.startsWith('.fragments') || relativeToDocs.startsWith('scripts')) {
+      return;
+    }
+
+    const parts = relativeToDocs.split('/');
+    let lang = 'en';
+
+    if (parts[0] === 'pt') {
+      lang = 'pt';
+      parts.shift();
+    } else if (parts[0] === 'es') {
+      lang = 'es';
+      parts.shift();
+    }
+
+    const canonical = parts.join('/');
+
+    if (!changes[canonical]) {
+      changes[canonical] = { en: null, pt: null, es: null };
+    }
+    changes[canonical][lang] = kind;
+  }
+
+  lines.forEach(line => {
+    if (line.length < 4) return;
+
+    const index = line.charAt(0);
+    const worktree = line.charAt(1);
+    const pathField = line.substring(3).trim();
+
+    // Renames and copies are reported as "old -> new": the source disappears, the target appears.
+    if ('RC'.includes(index) || 'RC'.includes(worktree)) {
+      const arrow = pathField.indexOf(' -> ');
+      if (arrow !== -1) {
+        record(unquote(pathField.substring(0, arrow)), 'deleted');
+        record(unquote(pathField.substring(arrow + 4)), 'added');
         return;
       }
-
-      const parts = relativeToDocs.split('/');
-      let lang = 'en';
-      
-      if (parts[0] === 'pt') {
-        lang = 'pt';
-        parts.shift();
-      } else if (parts[0] === 'es') {
-        lang = 'es';
-        parts.shift();
-      }
-
-      const canonical = parts.join('/');
-
-      if (!changes[canonical]) {
-        changes[canonical] = { en: false, pt: false, es: false };
-      }
-      changes[canonical][lang] = true;
     }
+
+    let kind = 'modified';
+    if (index === 'D' || worktree === 'D') {
+      kind = 'deleted';
+    } else if (index === 'A' || index === '?') {
+      kind = 'added';
+    }
+
+    record(unquote(pathField), kind);
   });
 
   const modifiedCanonicalPaths = Object.keys(changes);
@@ -91,10 +119,20 @@ function checkSynchronization() {
     if (!exists.en || !exists.pt || !exists.es) {
       if (exists.en || exists.pt || exists.es) {
         hasError = true;
-        console.error(`\n🚨 [Deletion Mismatch] File "${canonicalPath}" was removed from one directory but still exists in others:`);
-        console.error(`   - Root (en): ${exists.en ? '🚨 Forgot to delete' : '🗑️ Deleted'}`);
-        console.error(`   - Folder /pt: ${exists.pt ? '🚨 Forgot to delete' : '🗑️ Deleted'}`);
-        console.error(`   - Folder /es: ${exists.es ? '🚨 Forgot to delete' : '🗑️ Deleted'}`);
+        const kinds = changes[canonicalPath];
+        const isAddition = kinds.en === 'added' || kinds.pt === 'added' || kinds.es === 'added';
+
+        if (isAddition) {
+          console.error(`\n🚨 [Addition Mismatch] File "${canonicalPath}" was created in one directory but is missing in others:`);
+          console.error(`   - Root (en): ${exists.en ? '✨ Created' : '🚨 Missing translation'}`);
+          console.error(`   - Folder /pt: ${exists.pt ? '✨ Created' : '🚨 Missing translation'}`);
+          console.error(`   - Folder /es: ${exists.es ? '✨ Created' : '🚨 Missing translation'}`);
+        } else {
+          console.error(`\n🚨 [Deletion Mismatch] File "${canonicalPath}" was removed from one directory but still exists in others:`);
+          console.error(`   - Root (en): ${exists.en ? '🚨 Forgot to delete' : '🗑️ Deleted'}`);
+          console.error(`   - Folder /pt: ${exists.pt ? '🚨 Forgot to delete' : '🗑️ Deleted'}`);
+          console.error(`   - Folder /es: ${exists.es ? '🚨 Forgot to delete' : '🗑️ Deleted'}`);
+        }
       }
       return;
     }
