@@ -1791,3 +1791,33 @@ fn accepts_logical_expression_statements() {
         "#,
     );
 }
+
+#[test]
+fn accepts_for_of_with_destructuring() {
+    // `for (const [a, b] of …)` and `for (const { x, y } of …)` desugar into a
+    // loop over a synthetic item that is destructured in the body, so the
+    // bindings take their types from the element type.
+    assert_well_typed(
+        r#"
+            interface Point {
+                x: i32;
+                y: i32;
+            }
+            const run = (): void => {
+                const pairs: [i32, i32][] = [[1, 2], [3, 4]];
+                for (const [a, b] of pairs) {
+                    console.log(a + b);
+                }
+                const points: Point[] = [{ x: 1, y: 2 }];
+                for (const { x, y } of points) {
+                    console.log(x * y);
+                }
+                const scores = new Map<string, i32>();
+                scores.set("ada", 1);
+                for (const [name, score] of scores.entries()) {
+                    console.log(name, score);
+                }
+            };
+        "#,
+    );
+}

@@ -80,7 +80,21 @@ for (const name of names) {
 }
 ```
 
-Use `for...of` for arrays and iterable runtime values.
+Use `for...of` for arrays and iterable runtime values. The binding may destructure each element with an array/tuple pattern `[a, b]` or an object pattern `{ x, y }`, which pairs well with a `Map`'s `[key, value]` entries.
+
+```rsts
+const pairs: [i32, i32][] = [[1, 2], [3, 4]];
+for (const [a, b] of pairs) {
+    console.log(a + b);
+}
+
+const scores = new Map<string, i32>();
+scores.set("ada", 1);
+for (const [name, score] of scores.entries()) {
+    console.log(name, score);
+}
+```
+
 
 ## for...in
 

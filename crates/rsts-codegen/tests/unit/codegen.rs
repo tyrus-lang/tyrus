@@ -3107,3 +3107,22 @@ fn lowers_optional_conditions_and_logical_statements() {
     assert!(ir.contains("logical.stmt.right"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn lowers_for_of_with_destructuring() {
+    // The desugaring binds each element to a synthetic item, then destructures
+    // it in the loop body, so both bindings are read inside the loop.
+    let source = r#"
+        const pairs: [i32, i32][] = [[1, 2], [3, 4]];
+        for (const [a, b] of pairs) {
+            console.log(a + b);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-forof-destr-{}", std::process::id()));
+    compile(&program, "forof_destr", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("forof"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}

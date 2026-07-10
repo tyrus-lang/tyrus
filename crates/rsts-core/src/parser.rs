@@ -1244,6 +1244,42 @@ impl Parser {
                     let mark = self.mark();
                     let mutable = matches!(self.peek(), Some(Token::Let));
                     self.advance();
+                    // `for (const [a, b] of xs)` / `for (const { x, y } of xs)`:
+                    // desugar into `for (const __item of xs) { const <pattern> =
+                    // __item; ... }`, reusing the destructuring machinery.
+                    if matches!(self.peek(), Some(Token::LBracket) | Some(Token::LBrace)) {
+                        let is_object = matches!(self.peek(), Some(Token::LBrace));
+                        let bindings = if is_object {
+                            self.parse_object_destructure_bindings(mutable)?
+                        } else {
+                            self.parse_array_destructure_bindings(mutable)?
+                        };
+                        self.expect(&Token::Of)?;
+                        let iterable = self.parse_expr()?;
+                        self.expect(&Token::RParen)?;
+                        let mut body = self.parse_block()?;
+                        let item = format!("__rsts_forof_item_{}", self.pos);
+                        let destructure = if is_object {
+                            Stmt::ObjectDestructure {
+                                mutable,
+                                bindings,
+                                value: Expr::Ident(item.clone()),
+                            }
+                        } else {
+                            Stmt::ArrayDestructure {
+                                mutable,
+                                bindings,
+                                value: Expr::Ident(item.clone()),
+                            }
+                        };
+                        body.insert(0, destructure);
+                        return Ok(Stmt::ForOf {
+                            mutable: false,
+                            name: item,
+                            iterable,
+                            body,
+                        });
+                    }
                     let name_span = self.token_ranges.get(self.pos).cloned();
                     if let Some(Token::Ident(name)) = self.peek().cloned() {
                         self.advance();
