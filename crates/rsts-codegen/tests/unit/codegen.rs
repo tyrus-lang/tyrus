@@ -2983,3 +2983,26 @@ fn lowers_a_never_returning_function_to_a_void_signature() {
     assert!(ir.contains("define void @fail"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn switch_coerces_case_literals_to_the_subject_width() {
+    // A wider subject with narrow integer-literal cases used to emit
+    // `icmp eq i64 ..., i32 ...`, which is invalid IR. The literals must be
+    // widened to the subject type first.
+    let source = r#"
+        const value: i64 = 2;
+        switch (value) {
+            case 1: { console.log("one"); }
+            case 2: { console.log("two"); }
+            default: { console.log("other"); }
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-switch-i64-{}", std::process::id()));
+    compile(&program, "switch_i64", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("icmp eq i64"));
+    assert!(!ir.contains("icmp eq i32"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}

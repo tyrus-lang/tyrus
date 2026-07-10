@@ -455,7 +455,14 @@ impl<'ctx> Codegen<'ctx> {
                     };
 
                     self.builder.position_at_end(current_cont);
-                    let case_val = self.emit_expr(&case.value)?;
+                    // Coerce an integer-literal case to the subject's width so the
+                    // comparison does not mix, say, an `i64` subject with an `i32`
+                    // literal. Enum subjects already share the member's repr.
+                    let case_val = if is_integer_type(&subject_type) {
+                        self.emit_expr_as(&case.value, &subject_type)?
+                    } else {
+                        self.emit_expr(&case.value)?
+                    };
                     let eq = self
                         .builder
                         .build_int_compare(
