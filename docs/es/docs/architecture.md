@@ -9,12 +9,7 @@ rsts se implementa como un pipeline de compilador nativo. El código fuente pasa
 
 ## Pipeline del Compilador
 
-```text
-source.rsts
-    |
-    v
-Lexer -> Parser -> Type Checker -> Borrow Checker -> Codegen -> clang-17 -> native binary
-```
+<!-- @include: ../../.fragments/compiler-pipeline.md -->
 
 El lexer transforma texto fuente en tokens. El parser construye la AST. El type checker resuelve scopes, imports, tipos inferidos, assignability, generics, formas de objeto y diagnósticos. El borrow checker aplica ownership y borrowing inspirados en Rust. Codegen emite LLVM IR y llama al runtime nativo para console I/O, HTTP, filesystem, prompts, validación y otras APIs standard.
 

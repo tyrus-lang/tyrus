@@ -16,14 +16,10 @@ rsts uses TypeScript-shaped type annotations with native semantics enforced by t
 | Type | Use it for | Example |
 |------|------------|---------|
 | `boolean` | Truth values and branch conditions. | `const enabled: boolean = true;` |
-| `i8` | Very small signed integers and binary protocols. | `const delta: i8 = -8;` |
-| `i16` | Compact signed integers. | `const offset: i16 = -1024;` |
 | `i32` | Default signed integer for counters, IDs, and most arithmetic. | `const count: i32 = 42;` |
 | `i64` | Large signed integers, timestamps, and persisted identifiers. | `const micros: i64 = 1720000000000;` |
 | `i128` | Very large signed integer calculations. | `const ledger: i128 = 9000000000000000000;` |
 | `isize` | Pointer-sized signed indexes and native-size values. | `const offset: isize = -1;` |
-| `u8` | Bytes and compact unsigned values. | `const byte: u8 = 255;` |
-| `u16` | Unsigned protocol fields and compact counters. | `const packetCode: u16 = 2048;` |
 | `u32` | Unsigned counters and sizes that fit in 32 bits. | `const size: u32 = 4096;` |
 | `u64` | Large unsigned counters and identifiers. | `const sequence: u64 = 10000000000;` |
 | `u128` | Very large unsigned integer calculations. | `const mask: u128 = 340282366920938463463374607431768211455;` |

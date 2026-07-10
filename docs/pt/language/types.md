@@ -16,14 +16,10 @@ rsts usa anotações de tipo com forma TypeScript e semântica nativa aplicada p
 | Tipo | Use para | Exemplo |
 |------|----------|---------|
 | `boolean` | Valores de verdade e condições de branch. | `const enabled: boolean = true;` |
-| `i8` | Inteiros assinados muito pequenos e protocolos binários. | `const delta: i8 = -8;` |
-| `i16` | Inteiros assinados compactos. | `const offset: i16 = -1024;` |
 | `i32` | Inteiro assinado default para contadores, IDs e a maioria da aritmética. | `const count: i32 = 42;` |
 | `i64` | Inteiros assinados grandes, timestamps e identificadores persistidos. | `const micros: i64 = 1720000000000;` |
 | `i128` | Cálculos inteiros assinados muito grandes. | `const ledger: i128 = 9000000000000000000;` |
 | `isize` | Índices assinados pointer-sized e valores de tamanho nativo. | `const offset: isize = -1;` |
-| `u8` | Bytes e valores unsigned compactos. | `const byte: u8 = 255;` |
-| `u16` | Campos de protocolo unsigned e contadores compactos. | `const packetCode: u16 = 2048;` |
 | `u32` | Contadores e tamanhos unsigned que cabem em 32 bits. | `const size: u32 = 4096;` |
 | `u64` | Contadores e identificadores unsigned grandes. | `const sequence: u64 = 10000000000;` |
 | `u128` | Cálculos inteiros unsigned muito grandes. | `const mask: u128 = 340282366920938463463374607431768211455;` |
