@@ -44,6 +44,27 @@ const increment = (mut n: i32): i32 => {
 
 `mut` allows reassignment inside the function body without making the caller binding mutable.
 
+## Rest Parameters
+
+```rsts
+const sum = (...values: i32[]): i32 => {
+    let total: i32 = 0;
+
+    for (const value of values) {
+        total += value;
+    }
+
+    return total;
+};
+
+const numbers: i32[] = [1, 2, 3];
+console.log(sum(1, 2, 3));   // individual arguments
+console.log(sum(...numbers)); // spread of an array
+console.log(sum());          // no arguments
+```
+
+A rest parameter (`...name: T[]`) must be the last parameter and collects the trailing arguments into an array. It accepts individual arguments, a `...spread` of an existing array, no arguments at all, and any combination alongside leading fixed parameters. Individual arguments are checked against the element type; a spread argument is checked against the whole array type.
+
 ## Closures
 
 ```rsts

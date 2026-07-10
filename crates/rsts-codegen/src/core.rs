@@ -1157,17 +1157,10 @@ impl<'ctx> Codegen<'ctx> {
             .collect();
         let codegen_ret_type = self.resolve_type(ret_type);
 
-        let is_varargs = params.last().is_some_and(|p| p.rest);
-        let fn_type = if is_varargs {
-            let types: Vec<_> = codegen_types
-                .iter()
-                .map(|ty| self.llvm_type(ty).into())
-                .collect();
-            match &codegen_ret_type {
-                Type::Void => self.context.void_type().fn_type(&types, true),
-                ty => self.llvm_type(ty).fn_type(&types, true),
-            }
-        } else if name == "main" && matches!(codegen_ret_type, Type::Void) {
+        // A rest parameter is a single array parameter (its `T[]` type is already
+        // in `codegen_types`); the call site collects the trailing arguments into
+        // that array, so no LLVM varargs are involved.
+        let fn_type = if name == "main" && matches!(codegen_ret_type, Type::Void) {
             let types: Vec<_> = codegen_types
                 .iter()
                 .map(|ty| self.llvm_type(ty).into())
@@ -1467,12 +1460,10 @@ impl<'ctx> Codegen<'ctx> {
                 // body always receives a concrete value or a null pointer (for
                 // optional params without a default).
                 let mut fixed_param_count = 0;
-                for (i, param) in params.iter().enumerate() {
-                    if param.rest {
-                        // Rest parameter is handled separately below.
-                        fixed_param_count = i;
-                        break;
-                    }
+                for param in params.iter() {
+                    // A rest parameter is received as an ordinary array argument,
+                    // so it flows through the `Name` case below like any array
+                    // parameter — no special collection is needed.
                     let storage_type = if param.optional && param.default_value.is_none() {
                         Type::Optional(Box::new(param.ty.clone()))
                     } else {
@@ -1604,96 +1595,6 @@ impl<'ctx> Codegen<'ctx> {
                             fixed_param_count += 1;
                         }
                     }
-                }
-
-                // Handle rest param: collect remaining varargs into array
-                if let Some(rest_param) = params.last().filter(|p| p.rest) {
-                    let ParamPattern::Name(rest_name) = &rest_param.pattern else {
-                        return Err("error: rest parameter must be a simple name".to_string());
-                    };
-                    let Type::Array(element) = &rest_param.ty else {
-                        return Err("error: rest parameter must have an array type".to_string());
-                    };
-                    let rest_count = fn_val.count_params() - fixed_param_count as u32;
-                    let i64_type = self.context.i64_type();
-                    let element_llvm = self.llvm_type(element);
-                    let array_struct = self.llvm_type(&rest_param.ty).into_struct_type();
-                    let data_ptr = if rest_count > 0 {
-                        let size = element_llvm.size_of().ok_or_else(|| {
-                            "error: rest element type has no native size".to_string()
-                        })?;
-                        let total_size = self
-                            .builder
-                            .build_int_mul(
-                                i64_type.const_int(rest_count as u64, false),
-                                size,
-                                "rest_size",
-                            )
-                            .unwrap();
-                        let malloc = self.declare_libc_fn(
-                            "malloc",
-                            &[self.context.i64_type().into()],
-                            Some(
-                                self.context
-                                    .ptr_type(inkwell::AddressSpace::default())
-                                    .into(),
-                            ),
-                        );
-                        self.builder
-                            .build_call(malloc, &[total_size.into()], "rest_data")
-                            .unwrap()
-                            .try_as_basic_value()
-                            .basic()
-                            .unwrap()
-                            .into_pointer_value()
-                    } else {
-                        self.context
-                            .ptr_type(inkwell::AddressSpace::default())
-                            .const_null()
-                    };
-                    for j in 0..rest_count {
-                        let arg_val = fn_val.get_nth_param(fixed_param_count as u32 + j).unwrap();
-                        let slot = unsafe {
-                            self.builder
-                                .build_gep(
-                                    element_llvm,
-                                    data_ptr,
-                                    &[i64_type.const_int(j as u64, false)],
-                                    "rest_elem",
-                                )
-                                .unwrap()
-                        };
-                        self.builder.build_store(slot, arg_val).unwrap();
-                    }
-                    let rest_alloca = self.builder.build_alloca(array_struct, rest_name).unwrap();
-                    let rest_undef = array_struct.get_undef();
-                    let with_data = self
-                        .builder
-                        .build_insert_value(rest_undef, data_ptr, 0, "rest_data")
-                        .unwrap()
-                        .into_struct_value();
-                    let with_len = self
-                        .builder
-                        .build_insert_value(
-                            with_data,
-                            i64_type.const_int(rest_count as u64, false),
-                            1,
-                            "rest_len",
-                        )
-                        .unwrap()
-                        .into_struct_value();
-                    let with_cap = self
-                        .builder
-                        .build_insert_value(
-                            with_len,
-                            i64_type.const_int(rest_count as u64, false),
-                            2,
-                            "rest_cap",
-                        )
-                        .unwrap()
-                        .into_struct_value();
-                    self.builder.build_store(rest_alloca, with_cap).unwrap();
-                    self.store_var(rest_name, rest_alloca, rest_param.ty.clone());
                 }
 
                 for stmt in body {

@@ -1687,3 +1687,32 @@ fn assigns_object_and_array_literals_to_optional_annotations() {
         "#,
     );
 }
+
+#[test]
+fn accepts_rest_parameter_call_forms() {
+    // A rest parameter accepts individual arguments (checked against the element
+    // type), a spread of a matching array, no arguments, and a mix of fixed and
+    // rest arguments.
+    assert_well_typed(
+        r#"
+            const sum = (...xs: i32[]): i32 => {
+                let total: i32 = 0;
+                for (const x of xs) {
+                    total += x;
+                }
+                return total;
+            };
+            const withBase = (base: i32, ...xs: i32[]): i32 => {
+                return base + sum(...xs);
+            };
+            const run = (): void => {
+                console.log(sum(1, 2, 3));
+                console.log(sum());
+                const values: i32[] = [4, 5];
+                console.log(sum(...values));
+                console.log(withBase(10, 1, 2));
+                console.log(withBase(10, ...values));
+            };
+        "#,
+    );
+}

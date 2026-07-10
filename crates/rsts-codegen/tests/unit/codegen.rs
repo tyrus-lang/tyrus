@@ -3032,3 +3032,31 @@ fn produces_empty_optionals_as_null_pointers() {
     assert!(ir.contains("ret ptr null"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn lowers_rest_parameters_to_a_single_array_argument() {
+    // Rest parameters used to compile to fragile LLVM varargs (garbage values,
+    // and invalid IR for the empty call). They now take a single array
+    // parameter, collected at the call site, so the function is not variadic.
+    let source = r#"
+        function sum(...xs: i32[]): i32 {
+            let total: i32 = 0;
+            for (const x of xs) {
+                total += x;
+            }
+            return total;
+        }
+        const values: i32[] = [1, 2, 3];
+        console.log(sum(1, 2, 3));
+        console.log(sum());
+        console.log(sum(...values));
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-rest-{}", std::process::id()));
+    compile(&program, "rest_params", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // `sum` takes a single array-struct parameter, not LLVM varargs.
+    assert!(ir.contains("define i32 @sum({ ptr, i64, i64 }"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}

@@ -814,3 +814,12 @@ fn rejects_arithmetic_on_an_uninitialized_optional() {
     );
     assert!(codes.contains(&"E0369"), "unexpected codes: {codes:?}");
 }
+
+#[test]
+fn rejects_a_rest_argument_of_the_wrong_element_type() {
+    // Individual rest arguments are checked against the element type.
+    let codes = error_codes(
+        "const sum = (...xs: i32[]): i32 => { return 0; }; const run = (): void => { console.log(sum(1, \"x\", 3)); };",
+    );
+    assert!(codes.contains(&"E0308"), "unexpected codes: {codes:?}");
+}

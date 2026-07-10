@@ -3219,7 +3219,15 @@ impl TypeChecker {
                 Some(callee),
             );
         }
-        for (index, arg) in args.iter().enumerate() {
+        // Fixed (non-rest) parameters are checked positionally. When the last
+        // parameter is a rest `T[]`, it is excluded here and every argument from
+        // that position on is checked against the rest element type below.
+        let fixed_count = if has_rest {
+            sig_params.len().saturating_sub(1)
+        } else {
+            sig_params.len()
+        };
+        for (index, arg) in args.iter().enumerate().take(fixed_count) {
             let expected = sig_params.get(index);
             let actual = expected
                 .map(|expected| self.check_expr_as(arg, expected))
@@ -3239,30 +3247,42 @@ impl TypeChecker {
             }
         }
         self.validate_decorated_call_arguments(callee, args);
-        // If the function has extra args beyond sig_params (rest), validate
-        // against the rest param's element type.
-        let rest_element_type = self
-            .fn_param_metadata
-            .get(callee)
-            .and_then(|p| p.last())
-            .filter(|p| p.rest)
-            .and_then(|p| match &p.ty {
+        // Rest arguments: an individual value must match the element type, while
+        // a `...spread` argument provides a whole array of that element type.
+        if has_rest {
+            let rest_array_type = sig_params.last().cloned();
+            let rest_element = rest_array_type.as_ref().and_then(|ty| match ty {
                 Type::Array(element) => Some(element.as_ref().clone()),
                 _ => None,
             });
-        if let Some(rest_element) = &rest_element_type {
-            for (index, arg) in args.iter().enumerate().skip(sig_params.len()) {
-                let actual = self.check_expr(arg);
-                if !self.is_assignable(rest_element, &actual) {
-                    self.error(
-                        "E0308",
-                        format!(
-                            "type mismatch for argument {} of `{callee}`: expected `{rest_element}`, found `{}`",
-                            index + 1,
-                            actual.display()
-                        ),
-                        expression_subject(arg).or(Some(callee)),
-                    );
+            for (index, arg) in args.iter().enumerate().skip(fixed_count) {
+                let label = format!("argument {} of `{callee}`", index + 1);
+                if let Expr::Spread(inner) = arg {
+                    let actual = self.check_expr(inner);
+                    if let Some(expected) = &rest_array_type {
+                        if !self.is_assignable(expected, &actual) {
+                            self.error(
+                                "E0308",
+                                format!(
+                                    "type mismatch for spread `{label}`: expected `{expected}`, found `{}`",
+                                    actual.display()
+                                ),
+                                expression_subject(inner).or(Some(callee)),
+                            );
+                        }
+                    }
+                } else if let Some(rest_element) = &rest_element {
+                    let actual = self.check_expr_as(arg, rest_element);
+                    if !self.is_assignable(rest_element, &actual) {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "type mismatch for `{label}`: expected `{rest_element}`, found `{}`",
+                                actual.display()
+                            ),
+                            expression_subject(arg).or(Some(callee)),
+                        );
+                    }
                 }
             }
         }

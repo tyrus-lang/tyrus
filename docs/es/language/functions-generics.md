@@ -44,6 +44,27 @@ const increment = (mut n: i32): i32 => {
 
 `mut` permite reasignación dentro del cuerpo de la función sin volver mutable el binding del llamador.
 
+## Parámetros Rest
+
+```rsts
+const sum = (...values: i32[]): i32 => {
+    let total: i32 = 0;
+
+    for (const value of values) {
+        total += value;
+    }
+
+    return total;
+};
+
+const numbers: i32[] = [1, 2, 3];
+console.log(sum(1, 2, 3));   // individual arguments
+console.log(sum(...numbers)); // spread of an array
+console.log(sum());          // no arguments
+```
+
+Un parámetro rest (`...nombre: T[]`) debe ser el último parámetro y recolecta los argumentos finales en un array. Acepta argumentos individuales, un `...spread` de un array existente, ningún argumento, y cualquier combinación junto a parámetros fijos iniciales. Los argumentos individuales se comprueban contra el tipo del elemento; un argumento spread se comprueba contra el tipo del array completo.
+
 ## Closures
 
 ```rsts

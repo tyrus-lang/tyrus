@@ -855,7 +855,12 @@ impl<'ctx> Codegen<'ctx> {
                 let mut compiled_args =
                     Vec::with_capacity(expected_params.as_ref().map_or(args.len(), |p| p.len()));
                 if let Some(expected) = &expected_params {
-                    for (index, param_type) in expected.iter().enumerate() {
+                    let fixed_count = if has_rest {
+                        expected.len().saturating_sub(1)
+                    } else {
+                        expected.len()
+                    };
+                    for (index, param_type) in expected.iter().take(fixed_count).enumerate() {
                         let value = if let Some(arg) = args.get(index) {
                             self.emit_expr_as(arg, param_type)?
                         } else if has_param_meta {
@@ -903,12 +908,17 @@ impl<'ctx> Codegen<'ctx> {
                         };
                         compiled_args.push(value.into());
                     }
-                    // Handle rest params: emit any extra args directly
                     if has_rest {
-                        for arg in args.iter().skip(expected.len()) {
-                            let value = self.emit_expr(arg)?;
-                            compiled_args.push(value.into());
-                        }
+                        // The rest parameter is one array argument; collect the
+                        // trailing call arguments into an array literal and emit
+                        // that, reusing array codegen (individual values,
+                        // `...spread` elements, and the empty case all work).
+                        let rest_type = &expected[fixed_count];
+                        let rest_elements: Vec<Expr> =
+                            args.iter().skip(fixed_count).cloned().collect();
+                        let rest_array = Expr::ArrayLit(rest_elements);
+                        let value = self.emit_expr_as(&rest_array, rest_type)?;
+                        compiled_args.push(value.into());
                     }
                 } else {
                     for arg in args.iter() {
