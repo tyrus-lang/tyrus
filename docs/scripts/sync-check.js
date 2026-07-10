@@ -1,4 +1,4 @@
-import { execSync } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -7,153 +7,278 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DOCS_ROOT = path.resolve(__dirname, '..');
 
-function normalizePath(p) {
-  let resolved = path.resolve(p).replace(/\\/g, '/');
-  if (resolved.match(/^[A-Za-z]:/)) {
-    resolved = resolved.charAt(0).toLowerCase() + resolved.slice(1);
-  }
-  return resolved;
+const LANGS = ['en', 'pt', 'es'];
+const TRANSLATIONS = ['pt', 'es'];
+const IGNORED = ['.vitepress', '.fragments', 'scripts', 'public'];
+const MAX_REPORTED = 12;
+
+const localeRoot = (lang) => (lang === 'en' ? DOCS_ROOT : path.join(DOCS_ROOT, lang));
+const label = (lang) => (lang === 'en' ? 'root (en)' : `/${lang}`);
+const shortHash = (value) => crypto.createHash('sha1').update(value).digest('hex').slice(0, 8);
+
+function listMarkdown(lang) {
+  const root = localeRoot(lang);
+  const found = [];
+
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      const relative = path.relative(root, full).replace(/\\/g, '/');
+      const top = relative.split('/')[0];
+
+      if (IGNORED.includes(top)) continue;
+      if (lang === 'en' && TRANSLATIONS.includes(top)) continue;
+
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith('.md')) found.push(relative);
+    }
+  };
+
+  walk(root);
+  return found.sort();
 }
 
-function unquote(p) {
-  return p.replace(/^"|"$/g, '');
+/**
+ * Reduces a markdown file to its language-independent skeleton: the ordered
+ * sequence of block-level constructs. Prose text is translated and therefore
+ * ignored, but its shape (how many paragraphs, in which order) is not.
+ */
+function skeleton(text) {
+  const lines = text.split('\n');
+  const tokens = [];
+  const frontmatter = [];
+  let i = 0;
+
+  const push = (id, description, line) => tokens.push({ id, description, line });
+
+  if (lines[0] === '---') {
+    let end = 1;
+    while (end < lines.length && lines[end] !== '---') {
+      const key = lines[end].match(/^([A-Za-z0-9_-]+):/);
+      if (key) frontmatter.push(key[1]);
+      end++;
+    }
+    frontmatter.sort();
+    i = end + 1;
+  }
+
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    const lineNo = i + 1;
+
+    if (line === '') {
+      i++;
+      continue;
+    }
+
+    const fence = line.match(/^(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      const [, marker, info] = fence;
+      const lang = info.trim();
+      const body = [];
+      i++;
+      while (i < lines.length) {
+        const current = lines[i].trim();
+        if (current.startsWith(marker) && current.replace(/[`~]/g, '') === '') break;
+        body.push(lines[i]);
+        i++;
+      }
+      i++;
+      push(`code:${lang}:${shortHash(body.join('\n'))}`, `code block (${lang || 'no language'})`, lineNo);
+      continue;
+    }
+
+    const include = line.match(/^<!--\s*@include:\s*(\S+)\s*-->$/);
+    if (include) {
+      const fragment = path.basename(include[1]);
+      push(`include:${fragment}`, `fragment include (${fragment})`, lineNo);
+      i++;
+      continue;
+    }
+
+    if (line.startsWith(':::')) {
+      const type = line.slice(3).trim().split(/\s+/)[0];
+      push(type ? `container:${type}` : 'container:end', type ? `container ::: ${type}` : 'container close', lineNo);
+      i++;
+      continue;
+    }
+
+    const heading = line.match(/^(#{1,6})\s+(.*)$/);
+    if (heading) {
+      const level = heading[1].length;
+      push(`h${level}`, `heading h${level} "${heading[2].trim()}"`, lineNo);
+      i++;
+      continue;
+    }
+
+    const html = line.match(/^<(\/?)([A-Za-z][\w-]*)/);
+    if (html) {
+      const tag = `${html[1]}${html[2]}`;
+      push(`html:${tag}`, `html/vue tag <${tag}>`, lineNo);
+      i++;
+      continue;
+    }
+
+    if (line.startsWith('|')) {
+      const start = i;
+      const columns = [];
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        columns.push(lines[i].trim().split(/(?<!\\)\|/).length - 2);
+        i++;
+      }
+      const rows = i - start;
+      push(`table:${columns.join('-')}`, `table (${rows} rows, ${columns[0]} columns)`, start + 1);
+      continue;
+    }
+
+    if (/^([-*+]|\d+\.)\s/.test(line)) {
+      const start = i;
+      let items = 0;
+      while (i < lines.length && lines[i].trim() !== '') {
+        if (/^([-*+]|\d+\.)\s/.test(lines[i].trim())) items++;
+        i++;
+      }
+      push(`list:${items}`, `list (${items} items)`, start + 1);
+      continue;
+    }
+
+    const start = i;
+    while (i < lines.length && lines[i].trim() !== '' && !/^(#{1,6}\s|:::|```|~~~|\||<)/.test(lines[i].trim())) i++;
+    push('p', 'paragraph', start + 1);
+  }
+
+  return { frontmatter, tokens };
+}
+
+/** Longest common subsequence over token ids, so a single insertion does not cascade. */
+function diff(base, other) {
+  const n = base.length;
+  const m = other.length;
+  const table = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      table[i][j] = base[i].id === other[j].id
+        ? table[i + 1][j + 1] + 1
+        : Math.max(table[i + 1][j], table[i][j + 1]);
+    }
+  }
+
+  const operations = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (base[i].id === other[j].id) {
+      i++;
+      j++;
+    } else if (table[i + 1][j] >= table[i][j + 1]) {
+      operations.push({ type: 'missing', token: base[i++] });
+    } else {
+      operations.push({ type: 'extra', token: other[j++] });
+    }
+  }
+  while (i < n) operations.push({ type: 'missing', token: base[i++] });
+  while (j < m) operations.push({ type: 'extra', token: other[j++] });
+
+  return mergeChanges(operations);
+}
+
+/** A block present on both sides whose payload drifted shows up as missing+extra; report it as one change. */
+function mergeChanges(operations) {
+  const kindOf = (token) => {
+    const [kind, lang] = token.id.split(':');
+    return kind === 'code' ? `code:${lang}` : kind;
+  };
+
+  const merged = [];
+  for (let i = 0; i < operations.length; i++) {
+    const current = operations[i];
+    const next = operations[i + 1];
+    const pairs = next
+      && current.type !== next.type
+      && kindOf(current.token) === kindOf(next.token);
+
+    if (pairs) {
+      const base = current.type === 'missing' ? current : next;
+      const other = current.type === 'missing' ? next : current;
+      merged.push({ type: 'changed', token: base.token, counterpart: other.token });
+      i++;
+      continue;
+    }
+    merged.push(current);
+  }
+  return merged;
 }
 
 function checkSynchronization() {
   console.log('🔍 Executing translation integrity check...');
 
-  let gitRoot;
-  let statusOutput;
-  try {
-    gitRoot = normalizePath(execSync('git rev-parse --show-toplevel', { encoding: 'utf8' }).trim());
-    statusOutput = execSync('git status --porcelain -uall', { encoding: 'utf8' });
-  } catch (e) {
-    console.error('🚨 Error: This script must be run inside a Git repository.');
-    process.exit(1);
-  }
-
-  const docsRootNormalized = normalizePath(DOCS_ROOT);
-  const prefix = docsRootNormalized + '/';
-  const changes = {};
-  const lines = statusOutput.split('\n');
-
-  function record(relativeGitPath, kind) {
-    const absolutePath = normalizePath(path.resolve(gitRoot, relativeGitPath));
-
-    if (!absolutePath.endsWith('.md') || !absolutePath.startsWith(prefix)) return;
-
-    const relativeToDocs = absolutePath.substring(prefix.length);
-
-    if (relativeToDocs.startsWith('.fragments') || relativeToDocs.startsWith('scripts')) {
-      return;
-    }
-
-    const parts = relativeToDocs.split('/');
-    let lang = 'en';
-
-    if (parts[0] === 'pt') {
-      lang = 'pt';
-      parts.shift();
-    } else if (parts[0] === 'es') {
-      lang = 'es';
-      parts.shift();
-    }
-
-    const canonical = parts.join('/');
-
-    if (!changes[canonical]) {
-      changes[canonical] = { en: null, pt: null, es: null };
-    }
-    changes[canonical][lang] = kind;
-  }
-
-  lines.forEach(line => {
-    if (line.length < 4) return;
-
-    const index = line.charAt(0);
-    const worktree = line.charAt(1);
-    const pathField = line.substring(3).trim();
-
-    // Renames and copies are reported as "old -> new": the source disappears, the target appears.
-    if ('RC'.includes(index) || 'RC'.includes(worktree)) {
-      const arrow = pathField.indexOf(' -> ');
-      if (arrow !== -1) {
-        record(unquote(pathField.substring(0, arrow)), 'deleted');
-        record(unquote(pathField.substring(arrow + 4)), 'added');
-        return;
-      }
-    }
-
-    let kind = 'modified';
-    if (index === 'D' || worktree === 'D') {
-      kind = 'deleted';
-    } else if (index === 'A' || index === '?') {
-      kind = 'added';
-    }
-
-    record(unquote(pathField), kind);
-  });
-
-  const modifiedCanonicalPaths = Object.keys(changes);
-
-  if (modifiedCanonicalPaths.length === 0) {
-    console.log('✅ Fully synchronized! No markdown files modified.');
-    process.exit(0);
-  }
-
+  const inventory = Object.fromEntries(LANGS.map((lang) => [lang, new Set(listMarkdown(lang))]));
+  const canonical = [...new Set(LANGS.flatMap((lang) => [...inventory[lang]]))].sort();
   let hasError = false;
 
-  modifiedCanonicalPaths.forEach(canonicalPath => {
-    const paths = {
-      en: normalizePath(path.join(DOCS_ROOT, canonicalPath)),
-      pt: normalizePath(path.join(DOCS_ROOT, 'pt', canonicalPath)),
-      es: normalizePath(path.join(DOCS_ROOT, 'es', canonicalPath))
-    };
+  for (const file of canonical) {
+    const absent = LANGS.filter((lang) => !inventory[lang].has(file));
+    if (absent.length === 0) continue;
 
-    const exists = {
-      en: fs.existsSync(paths.en),
-      pt: fs.existsSync(paths.pt),
-      es: fs.existsSync(paths.es)
-    };
-
-    if (!exists.en || !exists.pt || !exists.es) {
-      if (exists.en || exists.pt || exists.es) {
-        hasError = true;
-        const kinds = changes[canonicalPath];
-        const isAddition = kinds.en === 'added' || kinds.pt === 'added' || kinds.es === 'added';
-
-        if (isAddition) {
-          console.error(`\n🚨 [Addition Mismatch] File "${canonicalPath}" was created in one directory but is missing in others:`);
-          console.error(`   - Root (en): ${exists.en ? '✨ Created' : '🚨 Missing translation'}`);
-          console.error(`   - Folder /pt: ${exists.pt ? '✨ Created' : '🚨 Missing translation'}`);
-          console.error(`   - Folder /es: ${exists.es ? '✨ Created' : '🚨 Missing translation'}`);
-        } else {
-          console.error(`\n🚨 [Deletion Mismatch] File "${canonicalPath}" was removed from one directory but still exists in others:`);
-          console.error(`   - Root (en): ${exists.en ? '🚨 Forgot to delete' : '🗑️ Deleted'}`);
-          console.error(`   - Folder /pt: ${exists.pt ? '🚨 Forgot to delete' : '🗑️ Deleted'}`);
-          console.error(`   - Folder /es: ${exists.es ? '🚨 Forgot to delete' : '🗑️ Deleted'}`);
-        }
-      }
-      return;
+    hasError = true;
+    console.error(`\n🚨 [Missing File] "${file}" does not exist in every locale:`);
+    for (const lang of LANGS) {
+      console.error(`   - ${label(lang)}: ${inventory[lang].has(file) ? '✅ Present' : '❌ Missing'}`);
     }
+  }
 
-    const stagedOrChanged = changes[canonicalPath];
-    if (!(stagedOrChanged.en && stagedOrChanged.pt && stagedOrChanged.es)) {
+  const shared = canonical.filter((file) => LANGS.every((lang) => inventory[lang].has(file)));
+
+  for (const file of shared) {
+    const skeletons = Object.fromEntries(
+      LANGS.map((lang) => [lang, skeleton(fs.readFileSync(path.join(localeRoot(lang), file), 'utf8'))])
+    );
+
+    const keyUnion = [...new Set(LANGS.flatMap((lang) => skeletons[lang].frontmatter))].sort();
+    const unbalanced = keyUnion.filter((key) => !LANGS.every((lang) => skeletons[lang].frontmatter.includes(key)));
+
+    if (unbalanced.length > 0) {
       hasError = true;
-      console.error(`\n🚨 [Edition Mismatch] File "${canonicalPath}" has content modifications, but changes were not replicated simultaneously:`);
-      console.error(`   - Root (en) edited: ${stagedOrChanged.en ? '✅ Yes' : '❌ NO (Pending)'}`);
-      console.error(`   - Folder /pt edited: ${stagedOrChanged.pt ? '✅ Yes' : '❌ NO (Pending)'}`);
-      console.error(`   - Folder /es edited: ${stagedOrChanged.es ? '✅ Yes' : '❌ NO (Pending)'}`);
+      console.error(`\n🚨 [Frontmatter Mismatch] "${file}" does not declare the same keys in every locale:`);
+      for (const key of unbalanced) {
+        const absent = LANGS.filter((lang) => !skeletons[lang].frontmatter.includes(key));
+        console.error(`   - \`${key}\` missing in: ${absent.map(label).join(', ')}`);
+      }
     }
-  });
+
+    for (const lang of TRANSLATIONS) {
+      const operations = diff(skeletons.en.tokens, skeletons[lang].tokens);
+      if (operations.length === 0) continue;
+
+      hasError = true;
+      console.error(`\n🚨 [Structure Mismatch] "${file}" differs between ${label('en')} and ${label(lang)}:`);
+
+      for (const { type, token, counterpart } of operations.slice(0, MAX_REPORTED)) {
+        if (type === 'changed') {
+          console.error(`   - ⚠️ differs in /${lang}: ${token.description}  →  ${file}:${token.line} (en) vs ${lang}/${file}:${counterpart.line}`);
+          continue;
+        }
+        const where = type === 'missing'
+          ? `${file}:${token.line} (en)`
+          : `${lang}/${file}:${token.line}`;
+        const verb = type === 'missing' ? `❌ missing in /${lang}` : `❌ extra in /${lang}`;
+        console.error(`   - ${verb}: ${token.description}  →  ${where}`);
+      }
+
+      if (operations.length > MAX_REPORTED) {
+        console.error(`   - ... and ${operations.length - MAX_REPORTED} more differences`);
+      }
+    }
+  }
 
   if (hasError) {
-    console.error('\n🛑 Validation failed. Synchronize modifications across languages before proceeding.');
+    console.error('\n🛑 Validation failed. Synchronize the structure across languages before proceeding.');
     process.exit(1);
-  } else {
-    console.log('✅ Alignment complete! All additions, deletions, and content modifications are identical across all 3 languages.');
-    process.exit(0);
   }
+
+  console.log(`✅ Alignment complete! ${shared.length} pages share the same structure across all 3 languages.`);
+  process.exit(0);
 }
 
 checkSynchronization();

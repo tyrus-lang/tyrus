@@ -88,5 +88,3 @@ Check out the documentation for the [full list of markdown extensions](https://v
   <template #title>Project Hub</template>
   <template #description>Developer Tools Hub.</template>
 </LinkCard>
-
-## One More in en
