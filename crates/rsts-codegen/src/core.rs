@@ -2103,7 +2103,9 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
                 validate_codegen_expr(value)?;
             }
         }
-        Expr::FieldAccess { object, .. } => validate_codegen_expr(object)?,
+        Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+            validate_codegen_expr(object)?
+        }
         Expr::IndexAccess { object, index } => {
             validate_codegen_expr(object)?;
             validate_codegen_expr(index)?;

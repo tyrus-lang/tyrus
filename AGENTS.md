@@ -70,6 +70,13 @@
 - Preserve alterações existentes do usuário e não modifique arquivos fora do escopo da tarefa.
 - Nunca edite ou modifique um `.gitignore` existente. A única exceção é o comando `rsts new`, que cria o `.gitignore` inicial de um projeto novo; nenhum outro fluxo (build, LSP, etc.) deve tocar no `.gitignore`.
 
+## Documentação e sincronização entre idiomas
+
+- A documentação em `docs/` existe em três locales que devem permanecer idênticos em conteúdo: a raiz `docs/` é o inglês (`en`), `docs/pt/` é o português brasileiro (`pt-BR`) e `docs/es/` é o espanhol (`es`). Toda edição, adição ou remoção feita em qualquer arquivo de um locale deve ser replicada na página equivalente dos outros dois no mesmo commit, preservando a estrutura (mesmos títulos, seções, blocos de código e ordem). Só o texto em prosa muda de idioma; identificadores, exemplos de código e saídas permanecem em inglês em todos os locales, conforme a regra de idioma do repositório. Nunca deixe um locale à frente dos outros.
+- Após qualquer mudança em `docs/`, rode `npm run docs:check` e garanta que a checagem de paridade estrutural passe para as três línguas.
+- `README.md`, `../rsts-roadmaps/ROADMAP.md` e os três locales de `docs/` descrevem a mesma linguagem e devem contar a mesma história. Quando uma mudança de comportamento (linguagem, CLI, runtime, biblioteca padrão ou ferramenta) alterar qualquer um desses documentos, atualize os demais na mesma passada para que listas de tipos, palavras‑chave, operadores, exemplos e status de recursos não divirjam entre si nem do compilador. Antes de afirmar que um recurso existe em qualquer um desses documentos, confirme no código; ao marcar um item do `ROADMAP.md` como concluído, verifique que o `README.md` e os três locales de `docs/` já o refletem.
+- Todo exemplo de código em `docs/` e `README.md` deve compilar com o `rsts` do workspace (`target/debug/rsts`), exceto blocos que ilustram deliberadamente um erro (marcados com `// [!code error]` ou por prosa que anuncia a falha) e fragmentos que claramente não são um programa completo (assinaturas de API, trechos com identificadores externos). Não use o `rsts` instalado no `PATH` para validar: ele pode estar defasado e produzir falsos positivos/negativos.
+
 ## Configuração do formatador (`rsts-fmt`)
 
 - Toda nova propriedade do `rsts-fmt` deve ser documentada em `RSTS-FMT.md` e incluída no boilerplate gerado por `rsts new` em `src/main.rs`.

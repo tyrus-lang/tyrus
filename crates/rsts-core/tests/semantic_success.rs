@@ -1605,3 +1605,26 @@ fn coerces_numeric_literals_to_optional_annotations() {
         "#,
     );
 }
+
+#[test]
+fn types_optional_field_access_as_an_optional_of_the_field_type() {
+    // `receiver?.field` reads the field off the present value and stays
+    // optional, so `string?` chained with `.length` is `usize?`, not `string?`.
+    assert_well_typed(
+        r#"
+            interface Address {
+                city: string;
+            }
+            interface Profile {
+                nickname?: string;
+                address?: Address;
+            }
+            const profile: Profile = {};
+            const nickname: string? = profile.nickname;
+            const size: usize? = nickname?.length;
+            const city: string? = profile.address?.city;
+            console.log(size ?? 0);
+            console.log(city ?? "unknown");
+        "#,
+    );
+}

@@ -317,7 +317,9 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
                 collect_expr_names(value, used);
             }
         }
-        Expr::FieldAccess { object, .. } => collect_expr_names(object, used),
+        Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+            collect_expr_names(object, used)
+        }
         Expr::IndexAccess { object, index } => {
             collect_expr_names(object, used);
             collect_expr_names(index, used);

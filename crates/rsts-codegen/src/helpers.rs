@@ -30,7 +30,9 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                     expression(value, names);
                 }
             }
-            Expr::FieldAccess { object, .. } => expression(object, names),
+            Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+                expression(object, names)
+            }
             Expr::IndexAccess { object, index } => {
                 expression(object, names);
                 expression(index, names);

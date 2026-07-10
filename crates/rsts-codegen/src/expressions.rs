@@ -999,6 +999,9 @@ impl<'ctx> Codegen<'ctx> {
                 method,
                 args,
             } => self.emit_optional_method_call(object, method, args),
+            Expr::OptionalFieldAccess { object, field } => {
+                self.emit_optional_field_access(object, field)
+            }
 
             Expr::PrefixIncr(inner) => self.emit_incr_decr(inner, false, false),
             Expr::PrefixDecr(inner) => self.emit_incr_decr(inner, true, false),
@@ -2862,44 +2865,19 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
                 let object_type = self.expr_type_hint(object)?;
-                if matches!(
-                    transparent_codegen_type(&object_type),
-                    Type::Map(_, _) | Type::Set(_)
-                ) && field == "size"
-                {
-                    return Some(Type::Usize);
-                }
-                if matches!(transparent_codegen_type(&object_type), Type::Array(_))
-                    && matches!(field.as_str(), "length" | "capacity")
-                {
-                    return Some(Type::Usize);
-                }
-                if matches!(transparent_codegen_type(&object_type), Type::Str) && field == "length"
-                {
-                    return Some(Type::Usize);
-                }
-                if matches!(transparent_codegen_type(&object_type), Type::Regex) {
-                    return Some(match field.as_str() {
-                        "source" | "flags" => Type::Str,
-                        "global" | "ignoreCase" | "multiline" | "dotAll" | "sticky" | "unicode"
-                        | "hasIndices" => Type::Bool,
-                        "lastIndex" => Type::I32,
-                        _ => return None,
-                    });
-                }
-                match transparent_codegen_type(&object_type) {
-                    Type::Named(name) => self
-                        .interfaces
-                        .get(name)?
-                        .iter()
-                        .find(|candidate| candidate.name == *field)
-                        .map(field_storage_type),
-                    Type::Object(fields) => fields
-                        .iter()
-                        .find(|candidate| candidate.name == *field)
-                        .map(field_storage_type),
-                    _ => None,
-                }
+                self.field_type_on(&object_type, field)
+            }
+            Expr::OptionalFieldAccess { object, field } => {
+                // `receiver?.field` yields `T?` where `T` is the field's type on
+                // the present receiver.
+                let Type::Optional(inner) = self.expr_type_hint(object)? else {
+                    return None;
+                };
+                let field_type = self.field_type_on(&inner, field)?;
+                Some(match field_type {
+                    already @ Type::Optional(_) => already,
+                    field_type => Type::Optional(Box::new(field_type)),
+                })
             }
             Expr::IndexAccess { object, .. } => {
                 let object_type = self.expr_type_hint(object)?;
@@ -3229,6 +3207,48 @@ impl<'ctx> Codegen<'ctx> {
     /// annotation (`Type::Infer`). Mirrors the type checker: integer literals
     /// widen to `i64` and `i128` as needed, object literals require one unique
     /// exact interface match, and everything else uses `expr_type_hint`.
+    /// The type of `field` read off a receiver of type `object_type`. Shared by
+    /// `obj.field` and `obj?.field`.
+    pub(super) fn field_type_on(&self, object_type: &Type, field: &str) -> Option<Type> {
+        if matches!(
+            transparent_codegen_type(object_type),
+            Type::Map(_, _) | Type::Set(_)
+        ) && field == "size"
+        {
+            return Some(Type::Usize);
+        }
+        if matches!(transparent_codegen_type(object_type), Type::Array(_))
+            && matches!(field, "length" | "capacity")
+        {
+            return Some(Type::Usize);
+        }
+        if matches!(transparent_codegen_type(object_type), Type::Str) && field == "length" {
+            return Some(Type::Usize);
+        }
+        if matches!(transparent_codegen_type(object_type), Type::Regex) {
+            return Some(match field {
+                "source" | "flags" => Type::Str,
+                "global" | "ignoreCase" | "multiline" | "dotAll" | "sticky" | "unicode"
+                | "hasIndices" => Type::Bool,
+                "lastIndex" => Type::I32,
+                _ => return None,
+            });
+        }
+        match transparent_codegen_type(object_type) {
+            Type::Named(name) => self
+                .interfaces
+                .get(name)?
+                .iter()
+                .find(|candidate| candidate.name == *field)
+                .map(field_storage_type),
+            Type::Object(fields) => fields
+                .iter()
+                .find(|candidate| candidate.name == *field)
+                .map(field_storage_type),
+            _ => None,
+        }
+    }
+
     pub(super) fn infer_decl_type(&self, value: &Expr) -> Option<Type> {
         if matches!(value, Expr::UIntLit(_)) {
             return None;

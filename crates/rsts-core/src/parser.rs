@@ -1976,16 +1976,16 @@ impl Parser {
                         };
                     }
                 }
-                // expr?.method(args)
+                // expr?.method(args)  or  expr?.field
                 Some(Token::OptChain) => {
                     self.advance();
-                    let method = match self.advance() {
+                    let member = match self.advance() {
                         Some(Token::Ident(s)) => s.clone(),
                         Some(token) if keyword_as_name(token).is_some() => {
                             keyword_as_name(token).unwrap().to_string()
                         }
                         other => {
-                            return Err(format!("Expected method name after ?., found {other:?}"))
+                            return Err(format!("Expected member name after ?., found {other:?}"))
                         }
                     };
                     if matches!(self.peek(), Some(Token::LParen)) {
@@ -1993,8 +1993,13 @@ impl Parser {
                         let args = self.parse_args()?;
                         expr = Expr::OptionalMethodCall {
                             object: Box::new(expr),
-                            method,
+                            method: member,
                             args,
+                        };
+                    } else {
+                        expr = Expr::OptionalFieldAccess {
+                            object: Box::new(expr),
+                            field: member,
                         };
                     }
                 }
@@ -2476,22 +2481,29 @@ impl Parser {
                 }
                 Some(Token::OptChain) => {
                     self.advance();
-                    let method = match self.advance() {
+                    let member = match self.advance() {
                         Some(Token::Ident(s)) => s.clone(),
                         Some(token) if keyword_as_name(token).is_some() => {
                             keyword_as_name(token).unwrap().to_string()
                         }
                         other => {
-                            return Err(format!("Expected method name after ?., found {other:?}"))
+                            return Err(format!("Expected member name after ?., found {other:?}"))
                         }
                     };
-                    self.expect(&Token::LParen)?;
-                    let args = self.parse_args()?;
-                    expr = Expr::OptionalMethodCall {
-                        object: Box::new(expr),
-                        method,
-                        args,
-                    };
+                    if matches!(self.peek(), Some(Token::LParen)) {
+                        self.advance();
+                        let args = self.parse_args()?;
+                        expr = Expr::OptionalMethodCall {
+                            object: Box::new(expr),
+                            method: member,
+                            args,
+                        };
+                    } else {
+                        expr = Expr::OptionalFieldAccess {
+                            object: Box::new(expr),
+                            field: member,
+                        };
+                    }
                 }
                 Some(Token::LBracket) => {
                     self.advance();

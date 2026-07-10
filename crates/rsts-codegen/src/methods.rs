@@ -276,6 +276,115 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// `receiver?.field` — reads `field` when the receiver is present, and
+    /// yields the absent optional otherwise. The present branch reuses the plain
+    /// field-access emission through a temporary bound to the unwrapped value,
+    /// exactly like `emit_optional_method_call` does for methods.
+    pub(super) fn emit_optional_field_access(
+        &mut self,
+        object: &Expr,
+        field: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let Some(Type::Optional(receiver_type)) = self.expr_type_hint(object) else {
+            return Err("error: optional chaining requires an optional receiver".to_string());
+        };
+        let Some(result_type) = self.field_type_on(&receiver_type, field) else {
+            return Err(format!(
+                "error: cannot infer the type of optional field `{field}`"
+            ));
+        };
+        if matches!(result_type, Type::Void) {
+            return Err("error: optional chaining of void fields is not supported".to_string());
+        }
+
+        let receiver = self.emit_expr(object)?.into_pointer_value();
+        let is_null = self
+            .builder
+            .build_is_null(receiver, "optional.field.is_null")
+            .unwrap();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: optional field access outside function")?;
+        let absent = self
+            .context
+            .append_basic_block(function, "optional.field.absent");
+        let present = self
+            .context
+            .append_basic_block(function, "optional.field.present");
+        let merge = self
+            .context
+            .append_basic_block(function, "optional.field.merge");
+        self.builder
+            .build_conditional_branch(is_null, absent, present)
+            .unwrap();
+
+        self.builder.position_at_end(absent);
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let null_result = pointer.const_null();
+        self.builder.build_unconditional_branch(merge).unwrap();
+        let absent_block = self.builder.get_insert_block().unwrap();
+
+        self.builder.position_at_end(present);
+        let receiver_value = self
+            .builder
+            .build_load(
+                self.llvm_type(&receiver_type),
+                receiver,
+                "optional.field.receiver",
+            )
+            .unwrap();
+        let receiver_slot = self
+            .builder
+            .build_alloca(
+                self.llvm_type(&receiver_type),
+                "optional.field.receiver.slot",
+            )
+            .unwrap();
+        self.builder
+            .build_store(receiver_slot, receiver_value)
+            .unwrap();
+        let temporary = format!("__rsts_optional_receiver_{}", self.arrow_fn_count);
+        self.arrow_fn_count += 1;
+        self.push_scope();
+        self.store_var(&temporary, receiver_slot, (*receiver_type).clone());
+        let result = self.emit_expr(&Expr::FieldAccess {
+            object: Box::new(Expr::Ident(temporary)),
+            field: field.to_string(),
+        })?;
+        self.pop_scope();
+
+        let size = self
+            .llvm_type(&result_type)
+            .size_of()
+            .ok_or_else(|| format!("error: optional type `{result_type}` has no native size"))?;
+        let malloc = self.declare_libc_fn(
+            "malloc",
+            &[self.context.i64_type().into()],
+            Some(pointer.into()),
+        );
+        let storage = self
+            .builder
+            .build_call(malloc, &[size.into()], "optional.field.storage")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.builder.build_store(storage, result).unwrap();
+        self.builder.build_unconditional_branch(merge).unwrap();
+        let present_block = self.builder.get_insert_block().unwrap();
+
+        self.builder.position_at_end(merge);
+        let phi = self
+            .builder
+            .build_phi(pointer, "optional.field.result")
+            .unwrap();
+        phi.add_incoming(&[(&null_result, absent_block), (&storage, present_block)]);
+        Ok(phi.as_basic_value())
+    }
+
     pub(super) fn emit_optional_method_call(
         &mut self,
         object: &Expr,

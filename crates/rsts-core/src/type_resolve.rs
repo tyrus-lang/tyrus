@@ -1063,7 +1063,9 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
                 normalize_expr(arg, defs, diags);
             }
         }
-        Expr::FieldAccess { object, .. } => normalize_expr(object, defs, diags),
+        Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+            normalize_expr(object, defs, diags)
+        }
         Expr::IndexAccess { object, index } => {
             normalize_expr(object, defs, diags);
             normalize_expr(index, defs, diags);

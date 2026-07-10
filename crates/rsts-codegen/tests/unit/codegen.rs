@@ -2847,6 +2847,26 @@ fn figlet_lowers_to_runtime_call_with_compile_time_font() {
 }
 
 #[test]
+fn lowers_optional_field_access_to_a_null_guarded_read() {
+    // `?.field` used to be dropped by the parser, so `name?.length` compiled to
+    // `name` and printed the string. It must branch on the receiver instead.
+    let source = r#"
+        const name: string? = "abc";
+        const size: usize? = name?.length;
+        console.log(size ?? 0);
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-opt-field-{}", std::process::id()));
+    compile(&program, "opt_field", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("optional.field.is_null"));
+    assert!(ir.contains("optional.field.absent"));
+    assert!(ir.contains("optional.field.present"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
 fn terminates_the_outer_merge_block_of_a_top_level_else_if() {
     // The inner `if` appends its blocks after the outer merge block, so closing
     // the last appended block instead of the builder's block left `%merge`

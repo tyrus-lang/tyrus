@@ -81,6 +81,14 @@ const name: string? = getName();
 const label: string = name ?? "anonymous";
 ```
 
+Leia membros de um valor opcional com `?.`. O acesso faz short-circuit quando o receiver está ausente, e o resultado continua opcional: `name?.length` é `usize?`, não `usize`.
+
+```rsts
+const size: usize? = name?.length;
+const shouted: string? = name?.toUpperCase();
+console.log(size ?? 0);
+```
+
 ::: danger Trate valores opcionais antes do uso
 Unwrap forçado com `value!` é rejeitado pelo compilador (`E0716`) porque pode transformar ausência em falha de runtime. Faça narrowing do valor com `if (value)` ou forneça um fallback com `??`.
 :::

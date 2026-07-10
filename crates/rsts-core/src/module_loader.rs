@@ -802,7 +802,9 @@ impl Renamer {
                     self.rename_expr(value);
                 }
             }
-            Expr::FieldAccess { object, .. } => self.rename_expr(object),
+            Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+                self.rename_expr(object)
+            }
             Expr::IndexAccess { object, index } => {
                 self.rename_expr(object);
                 self.rename_expr(index);

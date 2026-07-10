@@ -1195,6 +1195,11 @@ impl Printer {
                 self.push(".");
                 self.push(field);
             }
+            Expr::OptionalFieldAccess { object, field } => {
+                self.print_expr(object);
+                self.push("?.");
+                self.push(field);
+            }
             Expr::IndexAccess { object, index } => {
                 self.print_expr(object);
                 self.push("[");
@@ -1933,6 +1938,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         }
         Expr::Ident(s) => s.len(),
         Expr::FieldAccess { object, field } => expr_inline_len(object) + 1 + field.len(),
+        Expr::OptionalFieldAccess { object, field } => expr_inline_len(object) + 2 + field.len(),
         Expr::IndexAccess { object, index } => {
             expr_inline_len(object) + 1 + expr_inline_len(index) + 1
         }

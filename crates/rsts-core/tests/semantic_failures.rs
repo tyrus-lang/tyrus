@@ -762,3 +762,27 @@ fn rejects_assert_equal_type_mismatch() {
     let codes = error_codes("@test\nconst t = (): void => { assertEqual(1, \"x\"); };");
     assert!(codes.contains(&"E0308"), "got {codes:?}");
 }
+
+#[test]
+fn rejects_optional_chaining_on_a_non_optional_receiver() {
+    let codes = error_codes(
+        r#"
+            const name: string = "ada";
+            const size: usize? = name?.length;
+        "#,
+    );
+    assert!(codes.contains(&"E0277"), "unexpected codes: {codes:?}");
+}
+
+#[test]
+fn rejects_a_wrong_type_for_an_optional_field_access() {
+    // Before `?.field` was a real AST node the field was silently dropped, so
+    // `name?.length` type-checked as `string?`. It must be `usize?` now.
+    let codes = error_codes(
+        r#"
+            const name: string? = "ada";
+            const size: string? = name?.length;
+        "#,
+    );
+    assert!(codes.contains(&"E0308"), "unexpected codes: {codes:?}");
+}

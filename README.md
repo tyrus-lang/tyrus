@@ -947,7 +947,7 @@ const other: string? = "hello";         // has a value
 const value: string = name ?? "default";
 
 // Optional chaining
-const size: i32? = name?.length;
+const size: usize? = name?.length;
 
 if (name) {
     const present: string = name;

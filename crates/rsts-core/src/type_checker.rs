@@ -2355,134 +2355,34 @@ impl TypeChecker {
                     }
                 }
                 let object_ty = self.check_expr(object);
-                if matches!(
-                    transparent_value_type(&object_ty),
-                    Some(Type::Map(_, _) | Type::Set(_))
-                ) && field == "size"
-                {
-                    return ValueType::Known(Type::Usize);
+                self.check_field_on_value(object_ty, field)
+            }
+            Expr::OptionalFieldAccess { object, field } => {
+                let object_ty = self.check_expr(object);
+                if matches!(object_ty, ValueType::Error) {
+                    return ValueType::Error;
                 }
-                if let Some(Type::Map(_, _)) = transparent_value_type(&object_ty) {
+                let Some(Type::Optional(inner)) = concrete_value_type(&object_ty) else {
                     self.error(
-                        "E0609",
+                        "E0277",
                         format!(
-                            "no property `{field}` on a map; use `size`, or the `get`/`set`/`has`/`delete`/`keys`/`values`/`entries` methods"
+                            "optional chaining with `?.` requires an optional receiver, found `{}`",
+                            object_ty.display()
                         ),
-                        Some(field),
+                        expression_subject(object),
                     );
                     return ValueType::Error;
-                }
-                if let Some(Type::Set(_)) = transparent_value_type(&object_ty) {
-                    self.error(
-                        "E0609",
-                        format!(
-                            "no property `{field}` on a set; use `size`, or the `add`/`has`/`delete`/`values` methods"
-                        ),
-                        Some(field),
-                    );
-                    return ValueType::Error;
-                }
-                if matches!(transparent_value_type(&object_ty), Some(Type::Array(_)))
-                    && matches!(field.as_str(), "length" | "capacity")
-                {
-                    return ValueType::Known(Type::Usize);
-                }
-                if matches!(transparent_value_type(&object_ty), Some(Type::Str))
-                    && field == "length"
-                {
-                    return ValueType::Known(Type::Usize);
-                }
-                if matches!(transparent_value_type(&object_ty), Some(Type::Regex)) {
-                    let property_type = match field.as_str() {
-                        "source" | "flags" => Type::Str,
-                        "global" | "ignoreCase" | "multiline" | "dotAll" | "sticky" | "unicode"
-                        | "hasIndices" => Type::Bool,
-                        "lastIndex" => Type::I32,
-                        _ => {
-                            self.error(
-                                "E0609",
-                                format!("no property `{field}` on type `RegExp`"),
-                                Some(field),
-                            );
-                            return ValueType::Error;
-                        }
-                    };
-                    return ValueType::Known(property_type);
-                }
-                if let ValueType::Known(Type::Object(fields)) = &object_ty {
-                    if let Some(field_ty) = fields
-                        .iter()
-                        .find(|candidate| candidate.name == *field)
-                        .map(field_value_type)
-                    {
-                        return ValueType::Known(field_ty);
-                    }
-                    self.error(
-                        "E0609",
-                        format!("no field `{field}` on object type"),
-                        Some(field),
-                    );
-                    return ValueType::Error;
-                }
-                if let ValueType::Known(Type::Union(variants)) = &object_ty {
-                    if let Some(field_ty) = common_union_field_type(variants, field) {
-                        return ValueType::Known(field_ty);
-                    }
-                    self.error(
-                        "E0609",
-                        format!("no common field `{field}` on every variant of union"),
-                        Some(field),
-                    );
-                    return ValueType::Error;
-                }
-                let named = match &object_ty {
-                    ValueType::Known(Type::Named(name)) => Some(name.clone()),
-                    ValueType::Known(Type::Ref(inner)) | ValueType::Known(Type::MutRef(inner)) => {
-                        match inner.as_ref() {
-                            Type::Named(name) => Some(name.clone()),
-                            _ => None,
-                        }
-                    }
-                    _ => None,
                 };
-                if let Some(name) = named {
-                    if let Some(alias) = self.type_aliases.get(&name).cloned() {
-                        if let Type::Union(variants) = alias {
-                            if let Some(field_ty) = common_union_field_type(&variants, field) {
-                                return ValueType::Known(field_ty);
-                            }
-                            self.error(
-                                "E0609",
-                                format!(
-                                    "no common field `{field}` on every variant of union `{name}`"
-                                ),
-                                Some(field),
-                            );
-                            return ValueType::Error;
-                        }
+                // The field is read off the present value; the access as a whole
+                // stays optional, because the receiver may be absent.
+                match self.check_field_on_value(ValueType::Known(*inner), field) {
+                    ValueType::Known(Type::Optional(field_ty)) => {
+                        ValueType::Known(Type::Optional(field_ty))
                     }
-                    if let Some(field_ty) = self
-                        .interfaces
-                        .get(&name)
-                        .and_then(|fields| fields.iter().find(|candidate| candidate.name == *field))
-                        .map(field_value_type)
-                    {
-                        ValueType::Known(field_ty)
-                    } else {
-                        self.error(
-                            "E0609",
-                            format!("no field `{field}` on type `{name}`"),
-                            Some(field),
-                        );
-                        ValueType::Error
+                    ValueType::Known(field_ty) => {
+                        ValueType::Known(Type::Optional(Box::new(field_ty)))
                     }
-                } else {
-                    self.error(
-                        "E0609",
-                        format!("cannot access field `{field}` on `{}`", object_ty.display()),
-                        Some(field),
-                    );
-                    ValueType::Error
+                    other => other,
                 }
             }
             Expr::IndexAccess { object, index } => {
@@ -5060,6 +4960,137 @@ impl TypeChecker {
             };
         }
         is_assignable(expected, actual)
+    }
+
+    /// The type of `field` read off a receiver of type `object_ty`. Shared by
+    /// `obj.field` and `obj?.field`, so both agree on member resolution and on
+    /// the diagnostics they emit.
+    fn check_field_on_value(&mut self, object_ty: ValueType, field: &str) -> ValueType {
+        if matches!(
+            transparent_value_type(&object_ty),
+            Some(Type::Map(_, _) | Type::Set(_))
+        ) && field == "size"
+        {
+            return ValueType::Known(Type::Usize);
+        }
+        if let Some(Type::Map(_, _)) = transparent_value_type(&object_ty) {
+            self.error(
+                    "E0609",
+                    format!(
+                        "no property `{field}` on a map; use `size`, or the `get`/`set`/`has`/`delete`/`keys`/`values`/`entries` methods"
+                    ),
+                    Some(field),
+                );
+            return ValueType::Error;
+        }
+        if let Some(Type::Set(_)) = transparent_value_type(&object_ty) {
+            self.error(
+                    "E0609",
+                    format!(
+                        "no property `{field}` on a set; use `size`, or the `add`/`has`/`delete`/`values` methods"
+                    ),
+                    Some(field),
+                );
+            return ValueType::Error;
+        }
+        if matches!(transparent_value_type(&object_ty), Some(Type::Array(_)))
+            && matches!(field, "length" | "capacity")
+        {
+            return ValueType::Known(Type::Usize);
+        }
+        if matches!(transparent_value_type(&object_ty), Some(Type::Str)) && field == "length" {
+            return ValueType::Known(Type::Usize);
+        }
+        if matches!(transparent_value_type(&object_ty), Some(Type::Regex)) {
+            let property_type = match field {
+                "source" | "flags" => Type::Str,
+                "global" | "ignoreCase" | "multiline" | "dotAll" | "sticky" | "unicode"
+                | "hasIndices" => Type::Bool,
+                "lastIndex" => Type::I32,
+                _ => {
+                    self.error(
+                        "E0609",
+                        format!("no property `{field}` on type `RegExp`"),
+                        Some(field),
+                    );
+                    return ValueType::Error;
+                }
+            };
+            return ValueType::Known(property_type);
+        }
+        if let ValueType::Known(Type::Object(fields)) = &object_ty {
+            if let Some(field_ty) = fields
+                .iter()
+                .find(|candidate| candidate.name == *field)
+                .map(field_value_type)
+            {
+                return ValueType::Known(field_ty);
+            }
+            self.error(
+                "E0609",
+                format!("no field `{field}` on object type"),
+                Some(field),
+            );
+            return ValueType::Error;
+        }
+        if let ValueType::Known(Type::Union(variants)) = &object_ty {
+            if let Some(field_ty) = common_union_field_type(variants, field) {
+                return ValueType::Known(field_ty);
+            }
+            self.error(
+                "E0609",
+                format!("no common field `{field}` on every variant of union"),
+                Some(field),
+            );
+            return ValueType::Error;
+        }
+        let named = match &object_ty {
+            ValueType::Known(Type::Named(name)) => Some(name.clone()),
+            ValueType::Known(Type::Ref(inner)) | ValueType::Known(Type::MutRef(inner)) => {
+                match inner.as_ref() {
+                    Type::Named(name) => Some(name.clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some(name) = named {
+            if let Some(alias) = self.type_aliases.get(&name).cloned() {
+                if let Type::Union(variants) = alias {
+                    if let Some(field_ty) = common_union_field_type(&variants, field) {
+                        return ValueType::Known(field_ty);
+                    }
+                    self.error(
+                        "E0609",
+                        format!("no common field `{field}` on every variant of union `{name}`"),
+                        Some(field),
+                    );
+                    return ValueType::Error;
+                }
+            }
+            if let Some(field_ty) = self
+                .interfaces
+                .get(&name)
+                .and_then(|fields| fields.iter().find(|candidate| candidate.name == *field))
+                .map(field_value_type)
+            {
+                ValueType::Known(field_ty)
+            } else {
+                self.error(
+                    "E0609",
+                    format!("no field `{field}` on type `{name}`"),
+                    Some(field),
+                );
+                ValueType::Error
+            }
+        } else {
+            self.error(
+                "E0609",
+                format!("cannot access field `{field}` on `{}`", object_ty.display()),
+                Some(field),
+            );
+            ValueType::Error
+        }
     }
 
     fn object_fields_assignable(
@@ -8387,7 +8418,9 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         | Expr::PrefixDecr(inner)
         | Expr::PostfixIncr(inner)
         | Expr::PostfixDecr(inner) => walk_expr_mutations(inner, names),
-        Expr::FieldAccess { object, .. } => walk_expr_mutations(object, names),
+        Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+            walk_expr_mutations(object, names)
+        }
         Expr::IndexAccess { object, index } => {
             walk_expr_mutations(object, names);
             walk_expr_mutations(index, names);

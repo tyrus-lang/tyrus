@@ -1188,7 +1188,7 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::Percent));
                 start = self.last_start();
             }
-            Expr::FieldAccess { object, field } => {
+            Expr::FieldAccess { object, field } | Expr::OptionalFieldAccess { object, field } => {
                 start = self.expression(object).start;
                 self.seek(|token| matches!(token, Token::Ident(name) if name == field));
             }
@@ -1348,7 +1348,9 @@ impl<'a> NodeSpanCollector<'a> {
                     self.synthetic_expression(value, range);
                 }
             }
-            Expr::FieldAccess { object, .. } => self.synthetic_expression(object, range),
+            Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+                self.synthetic_expression(object, range)
+            }
             Expr::IndexAccess { object, index } => {
                 self.synthetic_expression(object, range);
                 self.synthetic_expression(index, range);
@@ -3748,7 +3750,9 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
                 collect_expr(value, prototypes);
             }
         }
-        Expr::FieldAccess { object, .. } => collect_expr(object, prototypes),
+        Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+            collect_expr(object, prototypes)
+        }
         Expr::IndexAccess { object, index } => {
             collect_expr(object, prototypes);
             collect_expr(index, prototypes);

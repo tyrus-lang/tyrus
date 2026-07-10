@@ -257,7 +257,9 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
                 || fields.iter().any(|(_, value)| contains_outer_topic(value))
         }
         Expr::ArrayLit(values) => values.iter().any(contains_outer_topic),
-        Expr::FieldAccess { object, .. } => contains_outer_topic(object),
+        Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+            contains_outer_topic(object)
+        }
         Expr::IndexAccess { object, index } => {
             contains_outer_topic(object) || contains_outer_topic(index)
         }
@@ -686,6 +688,12 @@ pub enum Expr {
         object: Box<Expr>,
         method: String,
         args: Vec<Expr>,
+    },
+
+    // Optional chaining: expr?.field
+    OptionalFieldAccess {
+        object: Box<Expr>,
+        field: String,
     },
 
     // obj.method(args)

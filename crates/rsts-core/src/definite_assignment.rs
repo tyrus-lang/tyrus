@@ -395,7 +395,9 @@ impl Analyzer {
                 self.reads(left, assigned, out);
                 self.reads(right, assigned, out);
             }
-            Expr::FieldAccess { object, .. } => self.reads(object, assigned, out),
+            Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+                self.reads(object, assigned, out)
+            }
             Expr::IndexAccess { object, index } => {
                 self.reads(object, assigned, out);
                 self.reads(index, assigned, out);
@@ -520,6 +522,7 @@ fn for_each_closure_body(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
             | Expr::PostfixIncr(inner)
             | Expr::PostfixDecr(inner)
             | Expr::FieldAccess { object: inner, .. }
+            | Expr::OptionalFieldAccess { object: inner, .. }
             | Expr::TypeAssert { value: inner, .. } => in_expr(inner, visit),
             Expr::BinOp { left, right, .. } => {
                 in_expr(left, visit);

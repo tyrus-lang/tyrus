@@ -341,7 +341,9 @@ impl BorrowChecker {
                     self.collect_reference_origins(value, origins);
                 }
             }
-            Expr::FieldAccess { object, .. } => self.collect_reference_origins(object, origins),
+            Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+                self.collect_reference_origins(object, origins)
+            }
             Expr::IndexAccess { object, index } => {
                 self.collect_reference_origins(object, origins);
                 self.collect_reference_origins(index, origins);
@@ -975,6 +977,9 @@ impl BorrowChecker {
                 }
                 self.check_expr_read(object);
             }
+            Expr::OptionalFieldAccess { object, .. } => {
+                self.check_expr_read(object);
+            }
             Expr::IndexAccess { object, index } => {
                 self.check_expr_read(object);
                 self.check_expr_read(index);
@@ -1474,7 +1479,9 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
                     expr_refs(value, names);
                 }
             }
-            Expr::FieldAccess { object, .. } => expr_refs(object, names),
+            Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+                expr_refs(object, names)
+            }
             Expr::IndexAccess { object, index } => {
                 expr_refs(object, names);
                 expr_refs(index, names);
