@@ -492,6 +492,8 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let mut figlet_sites_used: Vec<Range<usize>> = Vec::new();
     let mut async_return_sites_used: Vec<Range<usize>> = Vec::new();
     let mut await_sites_used: Vec<Range<usize>> = Vec::new();
+    let mut break_sites_used: Vec<Range<usize>> = Vec::new();
+    let mut continue_sites_used: Vec<Range<usize>> = Vec::new();
     for diagnostic in check_result.diagnostics {
         let mut range = diagnostic
             .subject
@@ -549,6 +551,24 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 &mut oob_sites_used,
             ) {
                 range = precise;
+            }
+        }
+        if diagnostic.code == "E0268" || diagnostic.code == "E0269" {
+            let (token, sites) = match diagnostic.subject.as_deref() {
+                Some("continue") => (Token::Continue, &mut continue_sites_used),
+                _ => (Token::Break, &mut break_sites_used),
+            };
+            if let Some(precise) = locate_token(token, &tokens, sites) {
+                range = precise;
+            }
+            if diagnostic.code == "E0269" {
+                help.push(
+                    "cases do not fall through, so `break` here is not needed; to exit the loop, move it out of the `switch`/`match`"
+                        .to_string(),
+                );
+            } else {
+                let keyword = diagnostic.subject.as_deref().unwrap_or("break");
+                help.push(format!("`{keyword}` can only be used inside a loop"));
             }
         }
         if diagnostic.code == "E0716" {

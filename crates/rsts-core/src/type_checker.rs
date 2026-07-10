@@ -175,6 +175,16 @@ struct Symbol {
     array_len: Option<usize>,
 }
 
+/// A construct that a `break`/`continue` could refer to. Loops are valid targets
+/// for both; `switch`/`match` are not, because their cases do not fall through,
+/// so a `break` inside one would silently target the enclosing loop instead.
+#[derive(Clone, Copy, PartialEq)]
+enum ControlContext {
+    Loop,
+    /// A `switch` or `match`, named for diagnostics (`"switch"` / `"match"`).
+    Branch(&'static str),
+}
+
 pub struct TypeChecker {
     scopes: Vec<HashMap<String, Symbol>>,
     validator_facts: Vec<HashMap<String, ValidatorFacts>>,
@@ -191,7 +201,9 @@ pub struct TypeChecker {
     enums: HashMap<String, ResolvedEnum>,
     fn_param_metadata: HashMap<String, Vec<Param>>,
     fn_body_metadata: HashMap<String, FunctionBodyMetadata>,
-    loop_depth: usize,
+    /// Enclosing loops and branch constructs, innermost last, so `break` and
+    /// `continue` can be validated against the construct they would target.
+    control_stack: Vec<ControlContext>,
     /// Stack of catch clause types for nested try/catch blocks.
     try_catch_type: Vec<Type>,
     /// Nesting of conditionally-executed blocks (`if`/`switch`/`match`/`try` and
@@ -236,7 +248,7 @@ impl TypeChecker {
             enums: HashMap::new(),
             fn_param_metadata: HashMap::new(),
             fn_body_metadata: HashMap::new(),
-            loop_depth: 0,
+            control_stack: Vec::new(),
             try_catch_type: Vec::new(),
             branch_depth: 0,
             fn_depth: 0,
@@ -1516,16 +1528,37 @@ impl TypeChecker {
                     ),
                 }
             }
-            Stmt::Break => {
-                if self.loop_depth == 0 {
-                    self.error("E0425", "break outside a loop".to_string(), Some("break"));
-                }
-            }
-            Stmt::Continue => {
-                if self.loop_depth == 0 {
+            Stmt::Break => match self.control_stack.last() {
+                Some(ControlContext::Loop) => {}
+                // A `break` under a `switch`/`match` targets the loop the branch
+                // sits in, never the branch itself. Only report the surprising
+                // redirection when such a loop actually exists; otherwise it is
+                // simply outside any loop.
+                Some(ControlContext::Branch(kind))
+                    if self
+                        .control_stack
+                        .iter()
+                        .any(|context| matches!(context, ControlContext::Loop)) =>
+                {
                     self.error(
-                        "E0425",
-                        "continue outside a loop".to_string(),
+                        "E0269",
+                        format!(
+                            "`break` inside a `{kind}` case would exit the enclosing loop, not the `{kind}`"
+                        ),
+                        Some("break"),
+                    )
+                }
+                _ => self.error("E0268", "`break` outside a loop".to_string(), Some("break")),
+            },
+            Stmt::Continue => {
+                if !self
+                    .control_stack
+                    .iter()
+                    .any(|context| matches!(context, ControlContext::Loop))
+                {
+                    self.error(
+                        "E0268",
+                        "`continue` outside a loop".to_string(),
                         Some("continue"),
                     );
                 }
@@ -1534,19 +1567,19 @@ impl TypeChecker {
                 self.invalidate_loop_mutations(body);
                 let condition = self.check_expr(cond);
                 self.require_bool(&condition, "while condition");
-                self.loop_depth += 1;
+                self.control_stack.push(ControlContext::Loop);
                 self.branch_depth += 1;
                 self.check_block(body);
                 self.branch_depth -= 1;
-                self.loop_depth -= 1;
+                self.control_stack.pop();
             }
             Stmt::DoWhile { body, cond } => {
                 self.invalidate_loop_mutations(body);
-                self.loop_depth += 1;
+                self.control_stack.push(ControlContext::Loop);
                 self.branch_depth += 1;
                 self.check_block(body);
                 self.branch_depth -= 1;
-                self.loop_depth -= 1;
+                self.control_stack.pop();
                 let condition = self.check_expr(cond);
                 self.require_bool(&condition, "do-while condition");
             }
@@ -1562,11 +1595,11 @@ impl TypeChecker {
                 let condition = self.check_expr(cond);
                 self.require_bool(&condition, "for condition");
                 self.check_stmt(update);
-                self.loop_depth += 1;
+                self.control_stack.push(ControlContext::Loop);
                 self.branch_depth += 1;
                 self.check_block(body);
                 self.branch_depth -= 1;
-                self.loop_depth -= 1;
+                self.control_stack.pop();
                 self.pop_scope();
             }
             Stmt::ForOf {
@@ -1614,11 +1647,11 @@ impl TypeChecker {
                         array_len: None,
                     },
                 );
-                self.loop_depth += 1;
+                self.control_stack.push(ControlContext::Loop);
                 self.branch_depth += 1;
                 self.check_block(body);
                 self.branch_depth -= 1;
-                self.loop_depth -= 1;
+                self.control_stack.pop();
                 self.pop_scope();
             }
             Stmt::ForIn { name, object, body } => {
@@ -1651,11 +1684,11 @@ impl TypeChecker {
                         array_len: None,
                     },
                 );
-                self.loop_depth += 1;
+                self.control_stack.push(ControlContext::Loop);
                 self.branch_depth += 1;
                 self.check_block(body);
                 self.branch_depth -= 1;
-                self.loop_depth -= 1;
+                self.control_stack.pop();
                 self.pop_scope();
             }
             Stmt::Expr(expr) => {
@@ -1668,6 +1701,7 @@ impl TypeChecker {
             } => {
                 let _expr_ty = self.check_expr(expr);
                 self.branch_depth += 1;
+                self.control_stack.push(ControlContext::Branch("switch"));
                 for case in cases {
                     let _ = self.check_expr(&case.value);
                     self.check_block(&case.body);
@@ -1675,6 +1709,7 @@ impl TypeChecker {
                 if let Some(default_body) = default {
                     self.check_block(default_body);
                 }
+                self.control_stack.pop();
                 self.branch_depth -= 1;
             }
             Stmt::Match {
@@ -1685,6 +1720,7 @@ impl TypeChecker {
                 let expr_ty = self.check_expr(expr);
                 self.check_match_exhaustiveness(&expr_ty, arms, default.is_some());
                 self.branch_depth += 1;
+                self.control_stack.push(ControlContext::Branch("match"));
                 for arm in arms {
                     self.push_scope();
                     self.check_match_pattern_support(&arm.pattern);
@@ -1701,6 +1737,7 @@ impl TypeChecker {
                 if let Some(default_body) = default {
                     self.check_block(default_body);
                 }
+                self.control_stack.pop();
                 self.branch_depth -= 1;
             }
             Stmt::Throw(expr) => {

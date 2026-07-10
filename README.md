@@ -2555,6 +2555,8 @@ switch (name) {
 }
 ```
 
+Cases do not fall through, so no `break` is needed to separate them. Writing `break` inside a case is rejected (`E0269`): it would target the enclosing loop rather than the `switch`, which is surprising. To leave a loop from within a `switch`, put the `break` outside the `switch`. The same rule applies to `match`. `continue`, on the other hand, is allowed inside a `switch`/`match` that runs inside a loop, since it unambiguously advances that loop. `break` or `continue` outside every loop is an error (`E0268`).
+
 ### Spread operator `...`
 
 Spreads an array into another array literal:

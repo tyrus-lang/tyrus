@@ -1697,3 +1697,50 @@ fn http_handler_mismatch_diagnostic_anchors_on_handler_name() {
     let start = source.rfind("badHandler").unwrap();
     assert_eq!(diagnostic.range, start..start + "badHandler".len());
 }
+
+#[test]
+fn break_outside_loop_points_at_the_break_keyword() {
+    let source = "function main(): void {\n  break;\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0268")
+        .expect("expected break-outside-loop diagnostic");
+    let start = source.find("break").unwrap();
+    assert_eq!(diagnostic.range, start..start + "break".len());
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "`break` can only be used inside a loop"));
+}
+
+#[test]
+fn continue_outside_loop_points_at_the_continue_keyword() {
+    let source = "function main(): void {\n  continue;\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0268")
+        .expect("expected continue-outside-loop diagnostic");
+    let start = source.find("continue").unwrap();
+    assert_eq!(diagnostic.range, start..start + "continue".len());
+}
+
+#[test]
+fn break_inside_switch_case_points_at_the_break_and_explains() {
+    let source = "function main(): void {\n  for (let i: i32 = 0; i < 3; i += 1) {\n    switch (i) {\n      case 1: { break; }\n      default: { console.log(i); }\n    }\n  }\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0269")
+        .expect("expected break-inside-switch diagnostic");
+    let start = source.find("break").unwrap();
+    assert_eq!(diagnostic.range, start..start + "break".len());
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("cases do not fall through")));
+}

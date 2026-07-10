@@ -106,6 +106,8 @@ for (let index: u32 = 0; index < 10; index += 1) {
 }
 ```
 
+`break` e `continue` agem sobre o loop mais interno que os envolve. `continue` também funciona de dentro de um `switch` ou `match` situado em um loop, pois pula para a próxima iteração. Já `break` é rejeitado dentro de um case de `switch`/`match` (`E0269`): os cases não têm fallthrough, então um `break` ali nunca é necessário, e deixá-lo sair silenciosamente do loop ao redor seria surpreendente. Usar qualquer um deles fora de todo loop é um erro (`E0268`).
+
 ## return
 
 ```rsts
