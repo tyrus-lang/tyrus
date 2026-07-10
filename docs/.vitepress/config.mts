@@ -1,8 +1,10 @@
 import { defineConfig } from 'vitepress'
-import type { ShikiTransformer } from 'shiki'
+import type { LanguageRegistration, ShikiTransformer } from 'shiki'
 import { createNav, nav } from './nav'
 import { createSidebar, sidebar } from './sidebars'
-import rstsGrammar from '../../editors/vscode/syntaxes/rsts.tmLanguage.json'
+import rstsGrammarJson from '../../editors/vscode/syntaxes/rsts.tmLanguage.json'
+
+const rstsGrammar = rstsGrammarJson as unknown as LanguageRegistration
 
 const logo = { src: '/rsts-logo.png', alt: 'rsts' }
 
@@ -11,12 +13,6 @@ const isDecorated = (token: { htmlStyle?: Record<string, string> }) =>
     ([property, value]) => property.endsWith('text-decoration') && value !== 'inherit' && value !== 'none'
   )
 
-/**
- * Shiki merges a whitespace-only token into the token that follows it. It skips tokens carrying an
- * underline, but only by inspecting `fontStyle`, which dual themes leave unset because decorations
- * live in per-theme CSS variables instead. The leading space of an underlined type name therefore
- * inherits the underline. Undo the merge: the `tokens` hook runs after `mergeWhitespaceTokens`.
- */
 const splitDecoratedIndent: ShikiTransformer = {
   name: 'rsts:split-decorated-indent',
   tokens(lines) {
@@ -86,7 +82,6 @@ const searchTranslations = {
   }
 }
 
-// https://vitepress.dev/reference/site-config
 export default defineConfig({
   title: 'rsts',
   description: 'TypeScript syntax. Rust semantics.',
@@ -139,16 +134,7 @@ export default defineConfig({
       light: 'light-plus',
       dark: 'monokai'
     },
-    languages: [
-      'typescript',
-      'javascript',
-      'bash',
-      'markdown',
-      {
-        ...rstsGrammar,
-        id: 'rsts'
-      }
-    ],
+    languages: ['typescript', 'javascript', 'bash', 'markdown', rstsGrammar],
     languageLabel: {
       rsts: 'rsts'
     },
@@ -156,7 +142,6 @@ export default defineConfig({
     defaultHighlightLang: 'typescript'
   },
   themeConfig: {
-    // https://vitepress.dev/reference/default-theme-config
     logo,
     nav,
     sidebar,

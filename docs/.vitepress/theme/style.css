@@ -105,6 +105,49 @@ html[lang="es"] .VPNavScreenTranslations .icon.lang::after {
   background-image: url('/es.svg');
 }
 
+/*
+ * The locale entries show a flag instead of the language name. The names stay in the DOM, collapsed
+ * to zero-size transparent text, so assistive technology still announces each locale.
+ */
+.VPNavBarTranslations .items .title,
+.VPNavBarTranslations .items .VPMenuLink .link,
+.VPNavScreenTranslations > .title,
+.VPNavScreenTranslations .list .link {
+  color: transparent;
+  font-size: 0;
+}
+
+.VPNavBarTranslations .items .title::before,
+.VPNavBarTranslations .items .VPMenuLink .link::before,
+.VPNavScreenTranslations .list .link::before {
+  display: inline-block;
+  width: 24px;
+  height: 24px;
+  vertical-align: middle;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+  content: "";
+}
+
+html[lang="en-US"] .VPNavBarTranslations .items .title::before,
+.VPNavBarTranslations .items .VPMenuLink .link[lang="en-US"]::before,
+.VPNavScreenTranslations .list .link[lang="en-US"]::before {
+  background-image: url('/us.svg');
+}
+
+html[lang="pt-BR"] .VPNavBarTranslations .items .title::before,
+.VPNavBarTranslations .items .VPMenuLink .link[lang="pt-BR"]::before,
+.VPNavScreenTranslations .list .link[lang="pt-BR"]::before {
+  background-image: url('/br.svg');
+}
+
+html[lang="es"] .VPNavBarTranslations .items .title::before,
+.VPNavBarTranslations .items .VPMenuLink .link[lang="es"]::before,
+.VPNavScreenTranslations .list .link[lang="es"]::before {
+  background-image: url('/es.svg');
+}
+
 .rsts-home-section {
   width: min(1120px, calc(100% - 48px));
   margin: 0 auto 56px;
