@@ -33,6 +33,19 @@ const result: i32 = double(21);
 
 Los valores de función pueden almacenarse y llamarse. Pueden capturar valores léxicos, sujetos a reglas de ownership y lifetime.
 
+Una función nombrada es en sí misma un valor de primera clase: puede pasarse como argumento, asignarse a otro binding y usarse como callback de array. Un `const nombre = (…) => …` en el nivel superior declara una función nombrada, así que lo mismo aplica a ella.
+
+```rsts
+const double = (value: i32): i32 => value * 2;
+const apply = (f: (i32) => i32, v: i32): i32 => f(v);
+
+console.log(apply(double, 21)); // passed as an argument
+
+const numbers: i32[] = [1, 2, 3];
+const doubled: i32[] = numbers.map(double); // used as a callback
+```
+
+
 ## Parámetros Mutables
 
 ```rsts

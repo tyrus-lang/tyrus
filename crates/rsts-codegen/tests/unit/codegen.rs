@@ -3060,3 +3060,25 @@ fn lowers_rest_parameters_to_a_single_array_argument() {
     assert!(ir.contains("define i32 @sum({ ptr, i64, i64 }"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn materializes_a_named_function_passed_as_an_argument() {
+    // Passing a named function as a value used to abort codegen (`not in codegen
+    // scope`). It now becomes a closure `{ thunk, null }` whose thunk adapts the
+    // environment-first closure ABI to the plain function signature.
+    let source = r#"
+        function apply(f: (i32) => i32, v: i32): i32 {
+            return f(v);
+        }
+        const double = (x: i32): i32 => x * 2;
+        console.log(apply(double, 21));
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-fnvalue-{}", std::process::id()));
+    compile(&program, "fn_value", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // A forwarding thunk is generated for the named function used as a value.
+    assert!(ir.contains("@__rsts_fnval_double"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}

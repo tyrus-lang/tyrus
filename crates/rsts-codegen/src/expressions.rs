@@ -640,9 +640,15 @@ impl<'ctx> Codegen<'ctx> {
             Expr::TemplateLit(parts) => self.emit_template_literal(parts),
 
             Expr::Ident(name) => {
-                let (ptr, ty) = self
-                    .load_var(name)
-                    .ok_or_else(|| format!("internal: `{name}` not in codegen scope"))?;
+                let Some((ptr, ty)) = self.load_var(name) else {
+                    // A named function used as a value (not a direct call) becomes
+                    // a first-class closure. Top-level `const f = (…) => …` parses
+                    // to a named function, so this is the common case.
+                    if let Some(result) = self.materialize_function_value(name) {
+                        return result;
+                    }
+                    return Err(format!("internal: `{name}` not in codegen scope"));
+                };
                 let resolved_ty = transparent_codegen_type(&ty);
                 if let Type::Optional(inner) = &ty {
                     if let Some(concrete) = self.load_concrete_type(name) {
@@ -1744,6 +1750,87 @@ impl<'ctx> Codegen<'ctx> {
         write_args.extend(values.iter().copied().map(BasicMetadataValueEnum::from));
         self.builder.build_call(snprintf, &write_args, "").unwrap();
         Ok(buffer.into())
+    }
+
+    /// A named function used as a value becomes a closure `{ function, null }`.
+    /// Returns `None` when `name` is not a known named function (so the caller
+    /// falls back to its own error). The closure's function pointer is a thunk
+    /// that adapts the environment-first closure ABI to the named function's
+    /// plain signature, discarding the (always null) environment.
+    pub(super) fn materialize_function_value(
+        &mut self,
+        name: &str,
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let (param_types, ret) = self.fn_signatures.get(name).cloned()?;
+        let fn_val = *self.fns.get(name)?;
+        Some((|| {
+            let thunk = self.build_fn_value_thunk(name, fn_val, &param_types, &ret)?;
+            let closure_type = self
+                .llvm_type(&Type::Function {
+                    params: param_types.clone(),
+                    ret: Box::new(ret.clone()),
+                })
+                .into_struct_type();
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let mut closure = closure_type.get_undef();
+            closure = self
+                .builder
+                .build_insert_value(
+                    closure,
+                    thunk.as_global_value().as_pointer_value(),
+                    0,
+                    "fnval.function",
+                )
+                .unwrap()
+                .into_struct_value();
+            closure = self
+                .builder
+                .build_insert_value(closure, pointer.const_null(), 1, "fnval.env")
+                .unwrap()
+                .into_struct_value();
+            Ok(closure.into())
+        })())
+    }
+
+    /// The closure-ABI thunk `__rsts_fnval_<name>(env, args…)` that forwards to
+    /// the named function `fn_val(args…)`. Generated once per function.
+    fn build_fn_value_thunk(
+        &mut self,
+        name: &str,
+        fn_val: FunctionValue<'ctx>,
+        param_types: &[Type],
+        ret: &Type,
+    ) -> Result<FunctionValue<'ctx>, String> {
+        let thunk_name = format!("__rsts_fnval_{name}");
+        if let Some(existing) = self.module.get_function(&thunk_name) {
+            return Ok(existing);
+        }
+        let thunk_type = self.llvm_closure_fn_type(param_types, ret);
+        let thunk = self.module.add_function(&thunk_name, thunk_type, None);
+        let outer_block = self.builder.get_insert_block();
+        let entry = self.context.append_basic_block(thunk, "entry");
+        self.builder.position_at_end(entry);
+        // Skip the environment parameter (index 0) and forward the rest.
+        let args: Vec<BasicMetadataValueEnum<'ctx>> = (0..param_types.len())
+            .map(|index| thunk.get_nth_param(index as u32 + 1).unwrap().into())
+            .collect();
+        let call = self
+            .builder
+            .build_call(fn_val, &args, "fnval.call")
+            .unwrap();
+        if matches!(ret, Type::Void) {
+            self.builder.build_return(None).unwrap();
+        } else {
+            let value = call
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| format!("internal: `{name}` thunk lost its return value"))?;
+            self.builder.build_return(Some(&value)).unwrap();
+        }
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        Ok(thunk)
     }
 
     pub(super) fn emit_arrow_fn(
@@ -2906,16 +2993,27 @@ impl<'ctx> Codegen<'ctx> {
                     _ => None,
                 }
             }
-            Expr::Ident(name) | Expr::Borrow { name, .. } => self.load_var(name).map(|(_, ty)| {
-                if matches!(
-                    transparent_codegen_type(&ty),
-                    Type::Union(_) | Type::Optional(_)
-                ) {
-                    self.load_concrete_type(name).unwrap_or(ty)
-                } else {
-                    ty
-                }
-            }),
+            Expr::Ident(name) | Expr::Borrow { name, .. } => self
+                .load_var(name)
+                .map(|(_, ty)| {
+                    if matches!(
+                        transparent_codegen_type(&ty),
+                        Type::Union(_) | Type::Optional(_)
+                    ) {
+                        self.load_concrete_type(name).unwrap_or(ty)
+                    } else {
+                        ty
+                    }
+                })
+                .or_else(|| {
+                    // A named function used as a value has its declared type.
+                    self.fn_signatures
+                        .get(name)
+                        .map(|(params, ret)| Type::Function {
+                            params: params.clone(),
+                            ret: Box::new(ret.clone()),
+                        })
+                }),
             Expr::IntLit(_) => Some(Type::I32),
             Expr::UIntLit(_) => Some(Type::U128),
             Expr::FloatLit(_) => Some(Type::F64),

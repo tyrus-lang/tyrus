@@ -33,6 +33,19 @@ const result: i32 = double(21);
 
 Function values can be stored and called. They may capture lexical values, subject to ownership and lifetime rules.
 
+A named function is itself a first-class value: it can be passed as an argument, aliased to another binding, and used as an array callback. A top-level `const name = (…) => …` declares a named function, so the same applies to it.
+
+```rsts
+const double = (value: i32): i32 => value * 2;
+const apply = (f: (i32) => i32, v: i32): i32 => f(v);
+
+console.log(apply(double, 21)); // passed as an argument
+
+const numbers: i32[] = [1, 2, 3];
+const doubled: i32[] = numbers.map(double); // used as a callback
+```
+
+
 ## Mutable Parameters
 
 ```rsts

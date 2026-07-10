@@ -1716,3 +1716,28 @@ fn accepts_rest_parameter_call_forms() {
         "#,
     );
 }
+
+#[test]
+fn uses_named_functions_as_first_class_values() {
+    // A named function (including a top-level `const f = (…) => …`, which parses
+    // to a named function) can be passed as an argument, aliased to another
+    // binding, and used as an array callback.
+    assert_well_typed(
+        r#"
+            const double = (x: i32): i32 => x * 2;
+            function isEven(x: i32): boolean {
+                return x % 2 === 0;
+            }
+            const apply = (f: (i32) => i32, v: i32): i32 => f(v);
+            const run = (): void => {
+                console.log(apply(double, 21));
+                const alias = double;
+                console.log(alias(10));
+                const numbers: i32[] = [1, 2, 3, 4];
+                const doubled: i32[] = numbers.map(double);
+                const evens: i32[] = numbers.filter(isEven);
+                console.log(doubled[0], evens[0]);
+            };
+        "#,
+    );
+}

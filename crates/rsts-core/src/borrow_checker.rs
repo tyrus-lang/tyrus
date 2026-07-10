@@ -681,6 +681,17 @@ impl BorrowChecker {
                         ));
                     }
                     Some(actual)
+                } else if matches!(ty, Type::Infer) {
+                    // Aliasing a function value (`const g = namedFn`) without an
+                    // annotation carries the source's function type, so the alias
+                    // stays callable.
+                    if let Expr::Ident(src) = value {
+                        self.lookup(src)
+                            .map(|var| var.ty.clone())
+                            .filter(|ty| matches!(ty, Type::Function { .. }))
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 };
