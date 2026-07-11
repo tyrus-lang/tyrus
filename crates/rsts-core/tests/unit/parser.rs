@@ -1009,3 +1009,18 @@ fn oversized_input_is_rejected() {
         .expect_err("oversized input should be rejected");
     assert!(error.message.contains("too large"), "got: {error}");
 }
+
+#[test]
+fn parses_typed_throws_clause() {
+    let program = parse("const load = (): void throws ValidationError | FileError => {};");
+    let Item::FnDecl { throws, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    assert_eq!(
+        throws,
+        &vec![
+            Type::Named("ValidationError".to_string()),
+            Type::Named("FileError".to_string())
+        ]
+    );
+}

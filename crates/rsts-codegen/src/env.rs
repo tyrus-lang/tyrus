@@ -126,6 +126,7 @@ impl<'ctx> Codegen<'ctx> {
 
         // Additional validator decorations run against the resolved value,
         // reusing the same runtime checks as fields and parameters.
+        self.env_validation_mode = true;
         for var in &startup.vars {
             if var.decorators.is_empty() {
                 continue;
@@ -133,6 +134,7 @@ impl<'ctx> Codegen<'ctx> {
             let value = self.emit_env_get(&var.name, &var.ty)?;
             self.emit_validator_checks(value, &var.ty, &var.decorators, &var.name)?;
         }
+        self.env_validation_mode = false;
         Ok(())
     }
 

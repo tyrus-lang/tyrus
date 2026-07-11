@@ -163,6 +163,60 @@ impl<'ctx> Codegen<'ctx> {
             ),
         ]);
         let mut interfaces = interfaces;
+        interfaces.insert(
+            "ValidationIssue".to_string(),
+            vec![
+                Field {
+                    name: "target".to_string(),
+                    ty: Type::Str,
+                    readonly: true,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                Field {
+                    name: "validator".to_string(),
+                    ty: Type::Str,
+                    readonly: true,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                Field {
+                    name: "message".to_string(),
+                    ty: Type::Str,
+                    readonly: true,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+            ],
+        );
+        interfaces.insert(
+            "ValidationError".to_string(),
+            vec![
+                Field {
+                    name: "name".to_string(),
+                    ty: Type::Str,
+                    readonly: true,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                Field {
+                    name: "message".to_string(),
+                    ty: Type::Str,
+                    readonly: true,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                Field {
+                    name: "issues".to_string(),
+                    ty: Type::Readonly(Box::new(Type::Array(Box::new(Type::Named(
+                        "ValidationIssue".to_string(),
+                    ))))),
+                    readonly: true,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+            ],
+        );
         for interface in rsts_core::cli::option_interfaces() {
             interfaces.insert(interface.name.to_string(), interface.fields);
         }
@@ -189,6 +243,7 @@ impl<'ctx> Codegen<'ctx> {
             optimized: optimize,
             env_startup: None,
             env_var_types: HashMap::new(),
+            env_validation_mode: false,
             topic_values: Vec::new(),
         }
     }
@@ -982,6 +1037,7 @@ impl<'ctx> Codegen<'ctx> {
                     params,
                     ret_type,
                     body,
+                    ..
                 } if !type_params.is_empty() => {
                     self.generic_fns.insert(
                         name.clone(),
@@ -1430,6 +1486,7 @@ impl<'ctx> Codegen<'ctx> {
                 params,
                 ret_type,
                 body,
+                ..
             } => {
                 if !type_params.is_empty() {
                     return Ok(());

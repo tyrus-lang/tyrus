@@ -80,6 +80,7 @@ pub struct Codegen<'ctx> {
     env_startup: Option<EnvStartup>,
     /// Declared type of each env variable, for `process.env.<NAME>` lowering.
     env_var_types: HashMap<String, Type>,
+    env_validation_mode: bool,
     /// Pipeline topic values. The innermost value is used by `%`.
     topic_values: Vec<(BasicValueEnum<'ctx>, Type)>,
 }

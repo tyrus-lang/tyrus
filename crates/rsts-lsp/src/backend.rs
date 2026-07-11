@@ -3,6 +3,25 @@
 use super::*;
 use rsts_core::doc_comments::DocComment;
 
+fn function_throws_from_source(source: &str, name: &str) -> Option<Vec<Type>> {
+    let tokens = rsts_core::lexer::lex(source).ok()?;
+    let program = rsts_core::parser::Parser::new(tokens)
+        .parse_program()
+        .ok()?;
+    let rsts_core::ast::Item::FnDecl { params, throws, .. } = program.items.iter().find(|item| matches!(item, rsts_core::ast::Item::FnDecl { name: item_name, .. } if item_name == name))? else {
+        return None;
+    };
+    let mut effects = throws.clone();
+    if params.iter().any(|param| !param.decorators.is_empty())
+        && !effects
+            .iter()
+            .any(|ty| ty == &Type::Named("ValidationError".to_string()))
+    {
+        effects.push(Type::Named("ValidationError".to_string()));
+    }
+    Some(effects)
+}
+
 /// A resolved interface, shared by hover and completion.
 pub(super) struct InterfaceInfo {
     pub name: String,
@@ -212,12 +231,13 @@ impl Backend {
                 ..AnalyzeContext::default()
             },
         );
-        let (import_types, import_interfaces, import_type_aliases, import_enums) =
+        let (import_types, import_interfaces, import_type_aliases, import_enums, import_throws) =
             self.add_import_diagnostics(uri, &mut analysis).await;
         if !import_types.is_empty()
             || !import_interfaces.is_empty()
             || !import_type_aliases.is_empty()
             || !import_enums.is_empty()
+            || !import_throws.is_empty()
         {
             let import_diagnostics = analysis
                 .diagnostics
@@ -232,6 +252,7 @@ impl Backend {
                     import_interfaces: Some(&import_interfaces),
                     import_type_aliases: Some(&import_type_aliases),
                     import_enums: Some(&import_enums),
+                    import_throws: Some(&import_throws),
                     env_schema: env_schema.as_ref(),
                 },
             );
@@ -293,17 +314,20 @@ impl Backend {
         HashMap<String, Vec<Field>>,
         HashMap<String, Type>,
         HashMap<String, rsts_core::ast::ResolvedEnum>,
+        HashMap<String, Vec<Type>>,
     ) {
         let mut import_types = HashMap::new();
         let mut import_interfaces = HashMap::new();
         let mut import_type_aliases = HashMap::new();
         let mut import_enums = HashMap::new();
+        let mut import_throws = HashMap::new();
         let Ok(document_path) = uri.to_file_path() else {
             return (
                 import_types,
                 import_interfaces,
                 import_type_aliases,
                 import_enums,
+                import_throws,
             );
         };
         for import in analysis
@@ -389,6 +413,11 @@ impl Backend {
                 } else if let Some(ty) = &target.semantic_type {
                     import_types.insert(import.name.clone(), ty.clone());
                 }
+                if let Some(effects) = function_throws_from_source(&target_source, imported) {
+                    if !effects.is_empty() {
+                        import_throws.insert(import.name.clone(), effects);
+                    }
+                }
             } else {
                 analysis.diagnostics.push(AnalysisDiagnostic {
                     code: "E0432".to_string(),
@@ -405,6 +434,7 @@ impl Backend {
             import_interfaces,
             import_type_aliases,
             import_enums,
+            import_throws,
         )
     }
 

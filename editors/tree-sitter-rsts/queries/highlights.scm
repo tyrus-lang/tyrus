@@ -56,6 +56,7 @@
   "return"
   "switch"
   "throw"
+  "throws"
   "try"
   "type"
   "typeof"

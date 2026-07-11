@@ -77,7 +77,60 @@ const buildFilter = (pageSize: i32): ProductFilter => {
 };
 ```
 
-Validation is applied automatically when typed objects are created or updated and when decorated functions are called. HTTP schemas reject invalid client input with a structured `400 Bad Request` response without stopping the server.
+Validation is applied automatically when typed objects are created or updated and when decorated functions are called. Route-schema behavior belongs to the HTTP roadmap and is not part of this language-level mechanism.
+
+## Recoverable Runtime Validation
+
+Dynamic validation failures throw `ValidationError`; they do not stop the application when handled. `ValidationError.issues` is always present and contains at least one read-only `ValidationIssue`, so the same handling works whether one rule or several rules fail. A decorated function implicitly declares this effect. An intermediate function must catch it or propagate it with `throws ValidationError`, while `main` must handle every reachable error and cannot declare `throws`.
+
+```rsts
+const acceptAge = (@min(18) age: i32): void => {
+    console.log("accepted age:", age);
+};
+
+const readAge = (): i32 => 16;
+
+const register = (age: i32): void throws ValidationError => {
+    acceptAge(age);
+};
+
+const main = (): void => {
+    try {
+        register(readAge());
+    } catch (error: ValidationError) {
+        match (error.issues.length === (1 as usize)) {
+            when (true) => {
+                const issue = error.issues[0];
+                console.log(issue.target);
+                console.log(issue.message);
+            }
+            _ => {
+                for (const issue of error.issues) {
+                    console.log(issue.target);
+                    console.log(issue.message);
+                }
+            }
+        }
+    }
+};
+```
+
+`ValidationIssue` is normally inferred when an item is read from `error.issues`; developers do not construct or throw it. Passing an issue to a read-only helper does not require writing `&`.
+
+```rsts
+const printIssue = (issue: ValidationIssue): void => {
+    console.log(issue.validator);
+    console.log(issue.message);
+};
+
+const printValidation = (error: ValidationError): void => {
+    for (const issue of error.issues) {
+        printIssue(issue);
+    }
+};
+```
+
+Typed `.env` validation is the exception: invalid startup configuration is fatal because the application cannot start with an invalid environment.
 
 `@in` and `@notIn` accept an inline homogeneous array or a module-level `const` array that can be fully resolved at compile time. The array may contain enum members. Runtime variables, `let` bindings, function calls and API values are rejected because decoration arguments are compile-time metadata. Typed `.env` schemas continue to use inline arrays because `.env` files have no rsts symbol or import scope.
 

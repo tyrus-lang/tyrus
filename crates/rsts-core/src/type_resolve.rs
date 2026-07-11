@@ -896,12 +896,16 @@ fn normalize_item(item: &mut Item, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             type_params,
             params,
             ret_type,
+            throws,
             body,
             ..
         } => {
             normalize_type_params(type_params, defs, diags);
             normalize_params(params, defs, diags);
             resolve_in_place(ret_type, defs, diags);
+            for ty in throws {
+                resolve_in_place(ty, defs, diags);
+            }
             normalize_block(body, defs, diags);
         }
         Item::Stmt(stmt) => normalize_stmt(stmt, defs, diags),
@@ -1027,11 +1031,15 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             type_params,
             params,
             ret_type,
+            throws,
             body,
         } => {
             normalize_type_params(type_params, defs, diags);
             normalize_params(params, defs, diags);
             resolve_in_place(ret_type, defs, diags);
+            for ty in throws {
+                resolve_in_place(ty, defs, diags);
+            }
             normalize_block(body, defs, diags);
         }
         Expr::ObjectLit(fields) => {

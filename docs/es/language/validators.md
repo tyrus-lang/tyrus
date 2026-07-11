@@ -77,7 +77,60 @@ const buildFilter = (pageSize: i32): ProductFilter => {
 };
 ```
 
-La validación se aplica automáticamente cuando se crean o actualizan objetos tipados y cuando se llaman funciones decoradas. Los schemas HTTP rechazan entradas inválidas del cliente con una respuesta `400 Bad Request` estructurada sin terminar el servidor.
+La validación se aplica automáticamente cuando se crean o actualizan objetos tipados y cuando se llaman funciones decoradas. El comportamiento de schemas de ruta pertenece al roadmap HTTP y no forma parte de este mecanismo a nivel de lenguaje.
+
+## Validación Recuperable en Runtime
+
+Las fallas de validación dinámica lanzan `ValidationError`; no terminan la aplicación cuando son tratadas. `ValidationError.issues` siempre está presente y contiene al menos un `ValidationIssue` de solo lectura, por lo que el mismo tratamiento funciona cuando falla una regla o varias reglas. Una función decorada declara este efecto implícitamente. Una función intermedia debe tratarlo o propagarlo con `throws ValidationError`, mientras que `main` debe tratar todos los errores alcanzables y no puede declarar `throws`.
+
+```rsts
+const acceptAge = (@min(18) age: i32): void => {
+    console.log("accepted age:", age);
+};
+
+const readAge = (): i32 => 16;
+
+const register = (age: i32): void throws ValidationError => {
+    acceptAge(age);
+};
+
+const main = (): void => {
+    try {
+        register(readAge());
+    } catch (error: ValidationError) {
+        match (error.issues.length === (1 as usize)) {
+            when (true) => {
+                const issue = error.issues[0];
+                console.log(issue.target);
+                console.log(issue.message);
+            }
+            _ => {
+                for (const issue of error.issues) {
+                    console.log(issue.target);
+                    console.log(issue.message);
+                }
+            }
+        }
+    }
+};
+```
+
+`ValidationIssue` normalmente se infiere cuando se lee un elemento de `error.issues`; el desarrollador no lo construye ni lo lanza. Pasar un issue a un helper de solo lectura no requiere escribir `&`.
+
+```rsts
+const printIssue = (issue: ValidationIssue): void => {
+    console.log(issue.validator);
+    console.log(issue.message);
+};
+
+const printValidation = (error: ValidationError): void => {
+    for (const issue of error.issues) {
+        printIssue(issue);
+    }
+};
+```
+
+La validación de `.env` tipado es la excepción: una configuración inicial inválida es fatal porque la aplicación no puede iniciar con un entorno inválido.
 
 `@in` y `@notIn` aceptan un array homogéneo inline o un array `const` de nivel de módulo que pueda resolverse completamente en tiempo de compilación. El array puede contener miembros de enum. Variables runtime, bindings `let`, llamadas de función y valores de API son rechazados porque los argumentos de decorations son metadatos de compilación. Los schemas `.env` tipados continúan usando arrays inline porque los archivos `.env` no tienen scope de símbolos ni imports de rsts.
 

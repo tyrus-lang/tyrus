@@ -224,7 +224,7 @@
         {
           "comment": "A reserved word used as an object-literal property key (e.g. `default:`) is a property, not a keyword.",
           "name": "variable.other.property.rsts",
-          "match": "\\b(?:const|let|if|else|return|while|for|of|in|break|continue|do|switch|throw|try|catch|finally|function|async|typeof|case|default|match|when|import|export|interface|enum|type|from|as|extends|null|i32|i64|i128|isize|u32|u64|u128|usize|f32|f64|f128|boolean|string|void|unknown|never|readonly|new|true|false)\\b(?=\\s*:)"
+          "match": "\\b(?:const|let|if|else|return|while|for|of|in|break|continue|do|switch|throw|throws|try|catch|finally|function|async|typeof|case|default|match|when|import|export|interface|enum|type|from|as|extends|null|i32|i64|i128|isize|u32|u64|u128|usize|f32|f64|f128|boolean|string|void|unknown|never|readonly|new|true|false)\\b(?=\\s*:)"
         }
       ]
     },
@@ -274,6 +274,7 @@
         { "name": "keyword.control.conditional.rsts", "match": "\\b(?:if|else)\\b" },
         { "name": "keyword.control.loop.rsts", "match": "\\b(?:while|for|of|do|in|return|break|continue)\\b" },
         { "name": "keyword.control.switch.rsts", "match": "\\b(?:switch|case|default)\\b" },
+        { "name": "keyword.control.exception.rsts", "match": "\\b(?:throw|throws|try|catch|finally)\\b" },
         { "name": "keyword.control.match.rsts", "match": "\\b(?:match|when)\\b" },
         { "name": "keyword.control.import.rsts", "match": "\\b(?:import|from|as)\\b" },
         { "name": "keyword.control.export.rsts", "match": "\\bexport\\b" },

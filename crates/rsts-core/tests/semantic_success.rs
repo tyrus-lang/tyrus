@@ -427,7 +427,7 @@ fn accepts_http_reply_branch_flow_handlers() {
             const app: HttpRouter = __rsts_http_createRouter();
             app.get("/users", {
                 response: { 200: UserResponse },
-                handler: (request, reply) => {
+                handler: (request, reply) throws string => {
                     const invalid: boolean = false;
                     if (invalid) {
                         throw "invalid";
@@ -447,7 +447,7 @@ fn accepts_http_reply_branch_flow_handlers() {
             });
             app.get("/throw", {
                 response: { 200: UserResponse },
-                handler: (request, reply) => {
+                handler: (request, reply) throws string => {
                     const invalid: boolean = false;
                     if (invalid) {
                         throw "invalid";

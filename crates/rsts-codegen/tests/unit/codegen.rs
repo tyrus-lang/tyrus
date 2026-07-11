@@ -1911,9 +1911,7 @@ fn emits_runtime_validator_check_for_extended_numeric_decorators() {
 }
 
 #[test]
-fn validator_failure_routes_through_runtime_panic() {
-    // A failed validator must branch to the dedicated runtime panic helper
-    // (which reports on stderr and aborts), not print to stdout via `puts`.
+fn validator_failure_throws_structured_validation_error() {
     let source = r#"
         const check = (@min(5) n: i32): void => {
             console.log(n);
@@ -1921,18 +1919,18 @@ fn validator_failure_routes_through_runtime_panic() {
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
     let program = Parser::new(tokens).parse_program().unwrap();
-    let output = std::env::temp_dir().join(format!("rsts-validator-panic-{}", std::process::id()));
-    compile(&program, "validator_panic", output.to_str().unwrap(), false).unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-validator-throw-{}", std::process::id()));
+    compile(&program, "validator_throw", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("validator.failure"),
         "expected a validator failure block"
     );
     assert!(
-        ir.contains("call void @rsts_panic_validation"),
-        "validator failure should call the runtime panic helper, got:\n{ir}"
+        ir.contains("validation.error.issues") && ir.contains("throw.longjmp"),
+        "validator failure should throw a structured ValidationError, got:\n{ir}"
     );
-    // The failure path is the panic helper, not the generic `exit` abort.
+    assert!(!ir.contains("call void @rsts_panic_validation"));
     let failure_section = ir.split("validator.failure").nth(1).unwrap_or("");
     let next_block = failure_section
         .split("\n\n")

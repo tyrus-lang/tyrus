@@ -298,6 +298,9 @@ pub enum Token {
     #[token("throw")]
     Throw,
 
+    #[token("throws")]
+    Throws,
+
     #[token("try")]
     Try,
 

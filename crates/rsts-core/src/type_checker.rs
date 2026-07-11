@@ -201,6 +201,8 @@ pub struct TypeChecker {
     enums: HashMap<String, ResolvedEnum>,
     fn_param_metadata: HashMap<String, Vec<Param>>,
     fn_body_metadata: HashMap<String, FunctionBodyMetadata>,
+    fn_throws: HashMap<String, Vec<Type>>,
+    current_throws: Vec<Vec<Type>>,
     /// Enclosing loops and branch constructs, innermost last, so `break` and
     /// `continue` can be validated against the construct they would target.
     control_stack: Vec<ControlContext>,
@@ -248,6 +250,8 @@ impl TypeChecker {
             enums: HashMap::new(),
             fn_param_metadata: HashMap::new(),
             fn_body_metadata: HashMap::new(),
+            fn_throws: HashMap::new(),
+            current_throws: Vec::new(),
             control_stack: Vec::new(),
             try_catch_type: Vec::new(),
             branch_depth: 0,
@@ -269,6 +273,7 @@ impl TypeChecker {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
         )
         .diagnostics
     }
@@ -284,6 +289,7 @@ impl TypeChecker {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
         )
         .diagnostics
     }
@@ -295,10 +301,66 @@ impl TypeChecker {
         import_interfaces: &HashMap<String, Vec<Field>>,
         import_type_aliases: &HashMap<String, Type>,
         import_enums: &HashMap<String, ResolvedEnum>,
+        import_throws: &HashMap<String, Vec<Type>>,
     ) -> CheckResult {
         let mut program = program.clone();
         crate::validators::resolve_membership_decorator_constants(&mut program, import_enums);
         let program = &program;
+        self.fn_throws.extend(import_throws.clone());
+        self.interfaces.insert(
+            "ValidationIssue".to_string(),
+            vec![
+                Field {
+                    name: "target".to_string(),
+                    ty: Type::Str,
+                    readonly: true,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                Field {
+                    name: "validator".to_string(),
+                    ty: Type::Str,
+                    readonly: true,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                Field {
+                    name: "message".to_string(),
+                    ty: Type::Str,
+                    readonly: true,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+            ],
+        );
+        self.interfaces.insert(
+            "ValidationError".to_string(),
+            vec![
+                Field {
+                    name: "name".to_string(),
+                    ty: Type::Lit(Box::new(Expr::StrLit("ValidationError".to_string()))),
+                    readonly: true,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                Field {
+                    name: "message".to_string(),
+                    ty: Type::Str,
+                    readonly: true,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+                Field {
+                    name: "issues".to_string(),
+                    ty: Type::Readonly(Box::new(Type::Array(Box::new(Type::Named(
+                        "ValidationIssue".to_string(),
+                    ))))),
+                    readonly: true,
+                    optional: false,
+                    decorators: Vec::new(),
+                },
+            ],
+        );
         self.interfaces.insert(
             "HttpRequest".to_string(),
             vec![
@@ -573,6 +635,7 @@ impl TypeChecker {
                     type_params,
                     params,
                     ret_type,
+                    throws,
                     body,
                 } => {
                     self.validate_param_decorators(params);
@@ -584,6 +647,15 @@ impl TypeChecker {
                             body: body.clone(),
                         },
                     );
+                    let mut effects = throws.clone();
+                    if params.iter().any(|param| !param.decorators.is_empty())
+                        && !effects
+                            .iter()
+                            .any(|ty| ty == &Type::Named("ValidationError".to_string()))
+                    {
+                        effects.push(Type::Named("ValidationError".to_string()));
+                    }
+                    self.fn_throws.insert(name.clone(), effects);
                     let parameter_types = params.iter().map(|param| param.ty.clone()).collect();
                     let symbol_return = if *is_async && matches!(ret_type, Type::Infer) {
                         promise_of(Type::Infer)
@@ -748,9 +820,26 @@ impl TypeChecker {
                 is_async,
                 params,
                 ret_type,
+                throws,
                 body,
                 ..
             } => {
+                if name == "main" && !throws.is_empty() {
+                    self.error(
+                        "throws-on-main",
+                        "`main` cannot declare `throws`; handle every reachable error before the application boundary".to_string(),
+                        Some("main"),
+                    );
+                }
+                let mut effects = throws.clone();
+                if params.iter().any(|param| !param.decorators.is_empty())
+                    && !effects
+                        .iter()
+                        .any(|ty| ty == &Type::Named("ValidationError".to_string()))
+                {
+                    effects.push(Type::Named("ValidationError".to_string()));
+                }
+                self.current_throws.push(effects);
                 if matches!(ret_type, Type::Infer) {
                     self.inferred_returns.push(Vec::new());
                     self.check_function(params, ret_type, body, *is_async);
@@ -774,6 +863,7 @@ impl TypeChecker {
                 } else {
                     self.check_function(params, ret_type, body, *is_async);
                 }
+                self.current_throws.pop();
             }
             Item::Stmt(Stmt::VarDecl {
                 name, ty, value, ..
@@ -1113,6 +1203,10 @@ impl TypeChecker {
                 }
                 let element_ty = match &actual {
                     ValueType::Known(Type::Array(element)) => Some(element.as_ref().clone()),
+                    ValueType::Known(Type::Readonly(inner)) => match inner.as_ref() {
+                        Type::Array(element) => Some(element.as_ref().clone()),
+                        _ => None,
+                    },
                     ValueType::Array(values) => infer_array_element_type(values),
                     _ => None,
                 };
@@ -1627,6 +1721,10 @@ impl TypeChecker {
                 let iterable_ty = self.check_expr(iterable);
                 let element_ty = match &iterable_ty {
                     ValueType::Known(Type::Array(element)) => Some(element.as_ref().clone()),
+                    ValueType::Known(Type::Readonly(inner)) => match inner.as_ref() {
+                        Type::Array(element) => Some(element.as_ref().clone()),
+                        _ => None,
+                    },
                     ValueType::Array(values) => infer_array_element_type(values),
                     // A `Set<T>` iterates its values; a `Map<K, V>` iterates its
                     // `[K, V]` entries (matching JavaScript).
@@ -1777,6 +1875,14 @@ impl TypeChecker {
                 let actual = self.check_expr(expr);
                 if let Some(expected) = self.try_catch_type.last().cloned() {
                     self.require_assignable(&expected, &actual, "throw", "E0308");
+                } else if let ValueType::Known(actual) = &actual {
+                    if !self.current_throws.last().is_some_and(|types| types.contains(actual)) {
+                        self.error(
+                            "unhandled-throw",
+                            format!("thrown error `{actual}` must be caught or declared with `throws {actual}`"),
+                            expression_subject(expr),
+                        );
+                    }
                 }
             }
             Stmt::TryCatch {
@@ -2089,10 +2195,19 @@ impl TypeChecker {
             type_params,
             params,
             ret_type,
+            throws,
             body,
         } = expr
         {
-            self.check_arrow(type_params, params, ret_type, body, expected, *is_async)
+            self.check_arrow(
+                type_params,
+                params,
+                ret_type,
+                throws,
+                body,
+                expected,
+                *is_async,
+            )
         } else {
             self.check_expr_inner(expr)
         };
@@ -2112,6 +2227,7 @@ impl TypeChecker {
         type_params: &[crate::ast::TypeParam],
         params: &[Param],
         declared_return: &Type,
+        throws: &[Type],
         body: &[Stmt],
         expected: Option<&Type>,
         is_async: bool,
@@ -2174,7 +2290,19 @@ impl TypeChecker {
 
         self.inferred_returns.push(Vec::new());
         let outer_topics = std::mem::take(&mut self.topic_stack);
+        let mut effects = throws.to_vec();
+        if resolved_params
+            .iter()
+            .any(|param| !param.decorators.is_empty())
+            && !effects
+                .iter()
+                .any(|ty| ty == &Type::Named("ValidationError".to_string()))
+        {
+            effects.push(Type::Named("ValidationError".to_string()));
+        }
+        self.current_throws.push(effects);
         self.check_function(&resolved_params, &return_type, body, is_async);
+        self.current_throws.pop();
         self.topic_stack = outer_topics;
         let inferred = self.inferred_returns.pop().unwrap_or_default();
         let return_type = if matches!(return_type, Type::Infer) {
@@ -2314,6 +2442,10 @@ impl TypeChecker {
                         self.require_assignable(&expected, &actual, name, "E0308");
                     }
                     object_fields[index].1 = actual;
+                }
+
+                if let ValueType::Known(base_type) = &base_ty {
+                    self.validate_object_literal_decorators(base_type, fields);
                 }
 
                 match base_ty {
@@ -3141,6 +3273,7 @@ impl TypeChecker {
     }
 
     fn check_call(&mut self, callee: &str, type_args: &[Type], args: &[Expr]) -> ValueType {
+        self.check_call_effects(callee, args);
         // Built-in conversion and assertion functions, unless shadowed.
         if type_args.is_empty() && !self.has_symbol(callee) {
             if let Some(result) = self.check_conversion_builtin(callee, args) {
@@ -3337,6 +3470,53 @@ impl TypeChecker {
             }
         }
         ValueType::Known(*ret)
+    }
+
+    fn check_call_effects(&mut self, callee: &str, args: &[Expr]) {
+        let effects = self.fn_throws.get(callee).cloned().unwrap_or_default();
+        for effect in effects {
+            if effect == Type::Named("ValidationError".to_string())
+                && self.decorated_call_is_compile_time_validated(callee, args)
+            {
+                continue;
+            }
+            self.check_unhandled_effect(&effect, &format!("call to `{callee}`"), Some(callee));
+        }
+    }
+
+    fn check_unhandled_effect(&mut self, effect: &Type, operation: &str, subject: Option<&str>) {
+        let caught = self.try_catch_type.last().is_some_and(|catch_type| {
+            catch_type == effect
+                || matches!(catch_type, Type::Union(types) if types.contains(effect))
+        });
+        let propagated = self
+            .current_throws
+            .last()
+            .is_some_and(|types| types.contains(effect));
+        if !caught && !propagated {
+            self.error(
+                "unhandled-throw",
+                format!("{operation} may throw `{effect}`; catch it or add `throws {effect}` to the enclosing function"),
+                subject,
+            );
+        }
+    }
+
+    fn decorated_call_is_compile_time_validated(&self, callee: &str, args: &[Expr]) -> bool {
+        let Some(params) = self.fn_param_metadata.get(callee) else {
+            return false;
+        };
+        let mut has_decorators = false;
+        for (param, arg) in params.iter().zip(args) {
+            if param.decorators.is_empty() {
+                continue;
+            }
+            has_decorators = true;
+            if !is_validator_literal(arg) {
+                return false;
+            }
+        }
+        has_decorators
     }
 
     /// Checks a method call on a dynamic map: `has(key)`, `delete(key)` and
@@ -6662,6 +6842,15 @@ impl TypeChecker {
             let Some((_, value)) = actual.iter().find(|(name, _)| name == &field.name) else {
                 continue;
             };
+            let enum_literal = matches!(transparent_type(&field.ty), Type::Named(enum_name) if self.enums.contains_key(enum_name))
+                && matches!(value, Expr::FieldAccess { object, .. } if matches!(object.as_ref(), Expr::Ident(name) if self.enums.contains_key(name)));
+            if !is_validator_literal(value) && !enum_literal {
+                self.check_unhandled_effect(
+                    &Type::Named("ValidationError".to_string()),
+                    &format!("validation of field `{}`", field.name),
+                    Some(&field.name),
+                );
+            }
             for decorator in &field.decorators {
                 if let Some(message) = validate_literal_value(decorator, value) {
                     let validator = validator_display(decorator);
@@ -8233,6 +8422,19 @@ fn is_fact_literal(expr: &Expr) -> bool {
             | Expr::Null
             | Expr::Neg(_)
     )
+}
+
+fn is_validator_literal(expr: &Expr) -> bool {
+    match expr {
+        Expr::IntLit(_)
+        | Expr::UIntLit(_)
+        | Expr::FloatLit(_)
+        | Expr::StrLit(_)
+        | Expr::BoolLit(_)
+        | Expr::RegexLit { .. } => true,
+        Expr::ArrayLit(values) => values.iter().all(is_validator_literal),
+        _ => false,
+    }
 }
 
 fn reverse_comparison_op(op: &BinOp) -> Option<BinOp> {

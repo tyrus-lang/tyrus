@@ -966,6 +966,47 @@ fn await_outside_async_quick_fix_adds_async_to_enclosing_function() {
 }
 
 #[test]
+fn unhandled_validation_error_offers_catch_and_propagation_quick_fixes() {
+    let source = "const accept = (@min(18) age: i32): void => {};\nconst run = (age: i32): void => {\n    accept(age);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "unhandled-throw")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let mut actions = Vec::new();
+    crate::server::push_unhandled_throw_code_actions(&mut actions, &uri, source, &lsp_diagnostic);
+    assert_eq!(actions.len(), 2);
+    let titles = actions
+        .iter()
+        .map(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => action.title.as_str(),
+            _ => "",
+        })
+        .collect::<Vec<_>>();
+    assert!(titles.contains(&"Wrap in try/catch for `ValidationError`"));
+    assert!(titles.contains(&"Add `throws ValidationError` to enclosing function"));
+}
+
+#[test]
+fn unhandled_validation_error_in_main_only_offers_catch_quick_fix() {
+    let source = "const accept = (@min(18) age: i32): void => {};\nconst main = (): void => {\n    accept(readAge());\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "unhandled-throw")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let mut actions = Vec::new();
+    crate::server::push_unhandled_throw_code_actions(&mut actions, &uri, source, &lsp_diagnostic);
+    assert_eq!(actions.len(), 1);
+}
+
+#[test]
 fn lint_rules_reuse_resolved_editor_analysis_for_native_imports() {
     let source = "import { styleText } from \"rsts:utils\";\n\n\
                   export const runStyleTextExamples = (): void => {\n\

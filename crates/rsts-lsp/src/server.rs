@@ -804,6 +804,10 @@ impl LanguageServer for Backend {
             if is_validator_diagnostic(&diagnostic) {
                 push_validator_code_actions(&mut actions, &uri, &source, &diagnostic);
             }
+            if diagnostic_code_is(&diagnostic, "unhandled-throw") {
+                push_unhandled_throw_code_actions(&mut actions, &uri, &source, &diagnostic);
+                continue;
+            }
             if diagnostic_code_is(&diagnostic, "no-unnecessary-await") {
                 push_remove_unnecessary_await_code_action(&mut actions, &uri, &source, &diagnostic);
                 continue;
@@ -1031,6 +1035,79 @@ fn diagnostic_code_is(diagnostic: &Diagnostic, expected: &str) -> bool {
         diagnostic.code.as_ref(),
         Some(NumberOrString::String(code)) if code == expected
     )
+}
+
+pub(super) fn push_unhandled_throw_code_actions(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let effect = diagnostic
+        .message
+        .split('`')
+        .nth(3)
+        .unwrap_or("ValidationError");
+    let call_offset = position_to_byte_offset(source, diagnostic.range.start);
+    let line_start = source[..call_offset]
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
+    let line_end = source[call_offset..]
+        .find('\n')
+        .map_or(source.len(), |index| call_offset + index + 1);
+    let line = &source[line_start..line_end];
+    let indent = line
+        .chars()
+        .take_while(|character| character.is_whitespace() && *character != '\n')
+        .collect::<String>();
+    let wrapped = format!("{indent}try {{\n{indent}    {}{indent}}} catch (error: {effect}) {{\n{indent}    // Handle {effect}.\n{indent}}}\n", line.trim_start());
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Wrap in try/catch for `{effect}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: byte_range_to_lsp(source, line_start..line_end),
+                    new_text: wrapped,
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+    let tokens = rsts_lint::lex(source);
+    let Some(arrow) = tokens.iter().rev().find(|token| {
+        token.range.end <= call_offset && matches!(token.token, rsts_core::lexer::Token::Arrow)
+    }) else {
+        return;
+    };
+    let function_prefix = &source[..arrow.range.start];
+    if function_prefix.rfind("const ").is_some_and(|start| {
+        function_prefix[start..]
+            .trim_start()
+            .starts_with("const main")
+    }) {
+        return;
+    }
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Add `throws {effect}` to enclosing function"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: byte_range_to_lsp(source, arrow.range.start..arrow.range.start),
+                    new_text: format!("throws {effect} "),
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        ..CodeAction::default()
+    }));
 }
 
 pub(super) fn push_remove_unnecessary_await_code_action(

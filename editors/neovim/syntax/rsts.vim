@@ -5,7 +5,7 @@ if exists("b:current_syntax")
   finish
 endif
 
-syntax keyword rstsKeyword as async await break case catch const continue default do else enum export extends finally for from function if import in interface let match new of readonly return switch throw try type typeof when while
+syntax keyword rstsKeyword as async await break case catch const continue default do else enum export extends finally for from function if import in interface let match new of readonly return switch throw throws try type typeof when while
 syntax keyword rstsType boolean f128 f32 f64 i128 i32 i64 isize never string u128 u32 u64 unknown usize void
 syntax keyword rstsBoolean false null true
 syntax keyword rstsReserved abstract and asserts class constructor debugger declare delete get implements infer instanceof intrinsic is keyof module namespace or out override package private protected public require satisfies set static super this unique var with yield

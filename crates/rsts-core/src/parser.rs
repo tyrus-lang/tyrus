@@ -137,6 +137,7 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::Do => "do",
         Token::Switch => "switch",
         Token::Throw => "throw",
+        Token::Throws => "throws",
         Token::Try => "try",
         Token::Catch => "catch",
         Token::Finally => "finally",
@@ -1078,7 +1079,7 @@ impl Parser {
             if matches!(self.peek(), Some(Token::Function)) {
                 self.advance(); // consume function
                 let name = self.expect_binding_ident(BindingKind::Function)?;
-                let (type_params, params, ret_type, body) = self.parse_fn_body_parts()?;
+                let (type_params, params, ret_type, throws, body) = self.parse_fn_body_parts()?;
                 self.skip_semicolon();
                 return Ok(Item::FnDecl {
                     name,
@@ -1086,6 +1087,7 @@ impl Parser {
                     type_params,
                     params,
                     ret_type,
+                    throws,
                     body,
                 });
             }
@@ -1114,7 +1116,7 @@ impl Parser {
                 && matches!(self.peek2(), Some(Token::LParen) | Some(Token::Lt))
             {
                 self.advance(); // consume =
-                let (type_params, params, ret_type, body) = self.parse_arrow_fn_parts()?;
+                let (type_params, params, ret_type, throws, body) = self.parse_arrow_fn_parts()?;
                 self.skip_semicolon();
                 return Ok(Item::FnDecl {
                     name,
@@ -1122,6 +1124,7 @@ impl Parser {
                     type_params,
                     params,
                     ret_type,
+                    throws,
                     body,
                 });
             }
@@ -1143,7 +1146,8 @@ impl Parser {
                     if matches!(self.peek(), Some(Token::Ident(_))) {
                         self.advance();
                     }
-                    let (type_params, params, ret_type, body) = self.parse_fn_body_parts()?;
+                    let (type_params, params, ret_type, throws, body) =
+                        self.parse_fn_body_parts()?;
                     self.skip_semicolon();
                     return Ok(Item::FnDecl {
                         name,
@@ -1151,11 +1155,12 @@ impl Parser {
                         type_params,
                         params,
                         ret_type,
+                        throws,
                         body,
                     });
                 }
                 // async arrow: async (params): RetType => { ... }
-                let (type_params, params, ret_type, body) = self.parse_arrow_fn_parts()?;
+                let (type_params, params, ret_type, throws, body) = self.parse_arrow_fn_parts()?;
                 self.skip_semicolon();
                 return Ok(Item::FnDecl {
                     name,
@@ -1163,6 +1168,7 @@ impl Parser {
                     type_params,
                     params,
                     ret_type,
+                    throws,
                     body,
                 });
             }
@@ -1369,7 +1375,8 @@ impl Parser {
                     && matches!(self.peek2(), Some(Token::LParen) | Some(Token::Lt))
                 {
                     self.advance(); // consume =
-                    let (type_params, params, ret_type, body) = self.parse_arrow_fn_parts()?;
+                    let (type_params, params, ret_type, throws, body) =
+                        self.parse_arrow_fn_parts()?;
                     self.skip_semicolon();
                     return Ok(Stmt::VarDecl {
                         mutable,
@@ -1380,6 +1387,7 @@ impl Parser {
                             type_params,
                             params,
                             ret_type,
+                            throws,
                             body,
                         }),
                     });
@@ -2174,21 +2182,24 @@ impl Parser {
                     if matches!(self.peek(), Some(Token::Ident(_))) {
                         self.advance();
                     }
-                    let (type_params, params, ret_type, body) = self.parse_fn_body_parts()?;
+                    let (type_params, params, ret_type, throws, body) =
+                        self.parse_fn_body_parts()?;
                     return Ok(Expr::ArrowFn {
                         is_async,
                         type_params,
                         params,
                         ret_type,
+                        throws,
                         body,
                     });
                 }
-                let (type_params, params, ret_type, body) = self.parse_arrow_fn_parts()?;
+                let (type_params, params, ret_type, throws, body) = self.parse_arrow_fn_parts()?;
                 Ok(Expr::ArrowFn {
                     is_async,
                     type_params,
                     params,
                     ret_type,
+                    throws,
                     body,
                 })
             }
@@ -2272,12 +2283,15 @@ impl Parser {
 
             Some(Token::LParen) => {
                 let mark = self.mark();
-                if let Ok((type_params, params, ret_type, body)) = self.parse_arrow_fn_parts() {
+                if let Ok((type_params, params, ret_type, throws, body)) =
+                    self.parse_arrow_fn_parts()
+                {
                     return Ok(Expr::ArrowFn {
                         is_async: false,
                         type_params,
                         params,
                         ret_type,
+                        throws,
                         body,
                     });
                 }
@@ -2322,6 +2336,7 @@ impl Parser {
                             rest: false,
                         }],
                         ret_type: Type::Infer,
+                        throws: Vec::new(),
                         body,
                     });
                 }
@@ -2616,7 +2631,7 @@ impl Parser {
 
     fn parse_arrow_fn_parts(
         &mut self,
-    ) -> Result<(Vec<TypeParam>, Vec<Param>, Type, Vec<Stmt>), String> {
+    ) -> Result<(Vec<TypeParam>, Vec<Param>, Type, Vec<Type>, Vec<Stmt>), String> {
         let type_params = self.parse_type_params()?;
         self.type_parameter_scopes
             .push(type_params.iter().map(|param| param.name.clone()).collect());
@@ -2636,6 +2651,8 @@ impl Parser {
             Type::Infer
         };
 
+        let throws = self.parse_throws_clause()?;
+
         self.expect(&Token::Arrow)?;
 
         // => expr  (single expression body)
@@ -2646,6 +2663,7 @@ impl Parser {
                 type_params,
                 params,
                 ret_type,
+                throws,
                 vec![Stmt::Return(Some(expr))],
             ));
         }
@@ -2653,12 +2671,24 @@ impl Parser {
         // => { body }
         let body = self.parse_block()?;
         self.type_parameter_scopes.pop();
-        Ok((type_params, params, ret_type, body))
+        Ok((type_params, params, ret_type, throws, body))
+    }
+
+    fn parse_throws_clause(&mut self) -> Result<Vec<Type>, String> {
+        if !matches!(self.peek(), Some(Token::Throws)) {
+            return Ok(Vec::new());
+        }
+        self.advance();
+        let ty = self.parse_type()?;
+        Ok(match ty {
+            Type::Union(types) => types,
+            ty => vec![ty],
+        })
     }
 
     fn parse_fn_body_parts(
         &mut self,
-    ) -> Result<(Vec<TypeParam>, Vec<Param>, Type, Vec<Stmt>), String> {
+    ) -> Result<(Vec<TypeParam>, Vec<Param>, Type, Vec<Type>, Vec<Stmt>), String> {
         let type_params = self.parse_type_params()?;
         self.type_parameter_scopes
             .push(type_params.iter().map(|p| p.name.clone()).collect());
@@ -2671,9 +2701,10 @@ impl Parser {
         } else {
             Type::Infer
         };
+        let throws = self.parse_throws_clause()?;
         let body = self.parse_block()?;
         self.type_parameter_scopes.pop();
-        Ok((type_params, params, ret_type, body))
+        Ok((type_params, params, ret_type, throws, body))
     }
 
     fn parse_type_params(&mut self) -> Result<Vec<TypeParam>, String> {

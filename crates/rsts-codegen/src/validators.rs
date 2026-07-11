@@ -1342,7 +1342,14 @@ impl<'ctx> Codegen<'ctx> {
         Ok(invalid)
     }
 
-    fn emit_validation_failure_if(&self, invalid: IntValue<'ctx>, message: &str) {
+    fn emit_validation_failure_if(
+        &self,
+        invalid: IntValue<'ctx>,
+        target: &str,
+        validator: &str,
+        detail: &str,
+        message: &str,
+    ) {
         let function = self
             .builder
             .get_insert_block()
@@ -1360,16 +1367,128 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_global_string_ptr(message, "validator.message")
             .unwrap();
-        // Route the failure through the runtime panic helper, which reports the
-        // message on stderr and aborts. Centralizing it here keeps every
-        // validator failure on a single path (the foundation for structured
-        // HTTP and `.env` reporting later).
         let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let panic_fn = self.declare_libc_fn("rsts_panic_validation", &[ptr_type.into()], None);
-        self.builder
-            .build_call(panic_fn, &[message.as_pointer_value().into()], "")
-            .unwrap();
-        self.builder.build_unreachable().unwrap();
+        if self.env_validation_mode {
+            let panic_fn = self.declare_libc_fn("rsts_panic_validation", &[ptr_type.into()], None);
+            self.builder
+                .build_call(panic_fn, &[message.as_pointer_value().into()], "")
+                .unwrap();
+            self.builder.build_unreachable().unwrap();
+        } else {
+            let target = self
+                .builder
+                .build_global_string_ptr(target, "validation.target")
+                .unwrap();
+            let validator = self
+                .builder
+                .build_global_string_ptr(validator, "validation.validator")
+                .unwrap();
+            let detail = self
+                .builder
+                .build_global_string_ptr(detail, "validation.detail")
+                .unwrap();
+            let issue_type = self
+                .llvm_type(&Type::Named("ValidationIssue".to_string()))
+                .into_struct_type();
+            let mut issue = issue_type.const_zero();
+            issue = self
+                .builder
+                .build_insert_value(
+                    issue,
+                    target.as_pointer_value(),
+                    0,
+                    "validation.issue.target",
+                )
+                .unwrap()
+                .into_struct_value();
+            issue = self
+                .builder
+                .build_insert_value(
+                    issue,
+                    validator.as_pointer_value(),
+                    1,
+                    "validation.issue.validator",
+                )
+                .unwrap()
+                .into_struct_value();
+            issue = self
+                .builder
+                .build_insert_value(
+                    issue,
+                    detail.as_pointer_value(),
+                    2,
+                    "validation.issue.message",
+                )
+                .unwrap()
+                .into_struct_value();
+            let malloc =
+                self.declare_libc_fn("malloc", &[self.usize_type().into()], Some(ptr_type.into()));
+            let issue_slot = self
+                .builder
+                .build_call(
+                    malloc,
+                    &[issue_type.size_of().unwrap().into()],
+                    "validation.issue",
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value();
+            self.builder.build_store(issue_slot, issue).unwrap();
+            let array_type = self
+                .llvm_type(&Type::Array(Box::new(Type::Named(
+                    "ValidationIssue".to_string(),
+                ))))
+                .into_struct_type();
+            let one = self.usize_type().const_int(1, false);
+            let mut issues = array_type.const_zero();
+            issues = self
+                .builder
+                .build_insert_value(issues, issue_slot, 0, "validation.issues.data")
+                .unwrap()
+                .into_struct_value();
+            issues = self
+                .builder
+                .build_insert_value(issues, one, 1, "validation.issues.length")
+                .unwrap()
+                .into_struct_value();
+            issues = self
+                .builder
+                .build_insert_value(issues, one, 2, "validation.issues.capacity")
+                .unwrap()
+                .into_struct_value();
+            let error_type = self
+                .llvm_type(&Type::Named("ValidationError".to_string()))
+                .into_struct_type();
+            let name = self
+                .builder
+                .build_global_string_ptr("ValidationError", "validation.name")
+                .unwrap();
+            let mut error = error_type.const_zero();
+            error = self
+                .builder
+                .build_insert_value(error, name.as_pointer_value(), 0, "validation.error.name")
+                .unwrap()
+                .into_struct_value();
+            error = self
+                .builder
+                .build_insert_value(
+                    error,
+                    message.as_pointer_value(),
+                    1,
+                    "validation.error.message",
+                )
+                .unwrap()
+                .into_struct_value();
+            error = self
+                .builder
+                .build_insert_value(error, issues, 2, "validation.error.issues")
+                .unwrap()
+                .into_struct_value();
+            self.emit_throw_value(error.into(), false, function)
+                .expect("validation throw emission failed");
+        }
         self.builder.position_at_end(valid);
     }
 
@@ -1383,7 +1502,7 @@ impl<'ctx> Codegen<'ctx> {
         let detail = validator_message(decorator).unwrap_or_else(|| "value is invalid".to_string());
         let message =
             format!("rsts validation error: `{validator}` failed for `{target}`: {detail}");
-        self.emit_validation_failure_if(invalid, &message);
+        self.emit_validation_failure_if(invalid, target, &validator, &detail, &message);
     }
 
     fn emit_string_length(&self, value: PointerValue<'ctx>) -> IntValue<'ctx> {

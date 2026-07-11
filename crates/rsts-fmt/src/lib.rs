@@ -156,6 +156,7 @@ fn collect_item_names(item: &Item, used: &mut BTreeSet<String>) {
             type_params,
             params,
             ret_type,
+            throws,
             body,
             ..
         } => {
@@ -168,6 +169,9 @@ fn collect_item_names(item: &Item, used: &mut BTreeSet<String>) {
                 collect_param_names(param, used);
             }
             collect_type_names(ret_type, used);
+            for ty in throws {
+                collect_type_names(ty, used);
+            }
             for statement in body {
                 collect_stmt_names(statement, used);
             }
@@ -410,6 +414,7 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
             type_params,
             params,
             ret_type,
+            throws,
             body,
         } => {
             for type_param in type_params {
@@ -421,6 +426,9 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
                 collect_param_names(param, used);
             }
             collect_type_names(ret_type, used);
+            for ty in throws {
+                collect_type_names(ty, used);
+            }
             collect_stmt_list_names(body, used);
         }
         Expr::If {

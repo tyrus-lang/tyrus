@@ -245,6 +245,7 @@ fn analyze_file_source(
                 import_interfaces: Some(&import_interfaces),
                 import_type_aliases: Some(&import_type_aliases),
                 import_enums: None,
+                import_throws: None,
                 env_schema,
             },
         );

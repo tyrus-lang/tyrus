@@ -716,6 +716,7 @@ pub enum Expr {
         type_params: Vec<TypeParam>,
         params: Vec<Param>,
         ret_type: Type,
+        throws: Vec<Type>,
         body: Vec<Stmt>,
     },
 
@@ -965,6 +966,7 @@ pub enum Item {
         type_params: Vec<TypeParam>,
         params: Vec<Param>,
         ret_type: Type,
+        throws: Vec<Type>,
         body: Vec<Stmt>,
     },
 

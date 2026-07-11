@@ -225,6 +225,23 @@ fn rejects_invalid_arguments_across_modules_with_source_location() {
 }
 
 #[test]
+fn requires_imported_throws_to_be_handled() {
+    let root = std::env::temp_dir().join(format!("rsts-module-throws-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("validation.rsts"),
+        "export const accept = (@min(18) age: i32): void => {};",
+    )
+    .unwrap();
+    fs::write(root.join("main.rsts"), "import { accept } from \"./validation\";\nconst readAge = (): i32 => 16;\nconst main = (): void => { accept(readAge()); };").unwrap();
+    let error = load_program(&root.join("main.rsts"), None)
+        .expect_err("imported ValidationError must be handled");
+    assert!(error.contains("unhandled-throw"), "got: {error}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn import_escaping_the_project_root_is_rejected() {
     let base = std::env::temp_dir().join(format!("rsts-traversal-{}", std::process::id()));
     let proj = base.join("proj");

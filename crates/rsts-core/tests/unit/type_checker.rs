@@ -26,6 +26,58 @@ fn accepts_well_typed_program() {
 }
 
 #[test]
+fn requires_decorated_call_to_be_caught_or_propagated() {
+    let source = r#"
+        const acceptAge = (@min(18) age: i32): void => {};
+        const run = (age: i32): void => { acceptAge(age); };
+    "#;
+    assert_error(source, "unhandled-throw");
+}
+
+#[test]
+fn accepts_validation_error_propagation_and_catch() {
+    let source = r#"
+        const acceptAge = (@min(18) age: i32): void => {};
+        const register = (age: i32): void throws ValidationError => { acceptAge(age); };
+        const main = (): void => {
+            try { register(21); } catch (error: ValidationError) { console.log(error.issues.length); }
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_throws_on_main() {
+    assert_error(
+        "const main = (): void throws ValidationError => {};",
+        "throws-on-main",
+    );
+}
+
+#[test]
+fn requires_dynamic_decorated_objects_to_handle_validation_error() {
+    let source = r#"
+        interface Input { @min(18) age: i32; }
+        const readAge = (): i32 => 16;
+        const main = (): void => { const input: Input = { age: readAge() }; console.log(input.age); };
+    "#;
+    assert_error(source, "unhandled-throw");
+}
+
+#[test]
+fn accepts_caught_dynamic_decorated_object_validation() {
+    let source = r#"
+        interface Input { @min(18) age: i32; }
+        const readAge = (): i32 => 16;
+        const main = (): void => {
+            try { const input: Input = { age: readAge() }; console.log(input.age); }
+            catch (error: ValidationError) { console.log(error.issues.length); }
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn rejects_variable_type_mismatch() {
     assert_error("const age: i32 = \"twenty\";", "E0308");
 }
@@ -316,17 +368,15 @@ fn validates_decorated_call_arguments_when_literal() {
         "#,
         "validator-decorations-failed",
     );
-    assert_eq!(
-        diagnostics(
-            r#"
+    assert_error(
+        r#"
             const divideWithMessage = (a: i32, @notEqual(0, "division by zero is not allowed") b: i32): i32 => {
                 return a / b;
             };
             const divisor: i32 = 0;
             console.log(divideWithMessage(12, divisor));
             "#,
-        ),
-        Vec::<CheckDiagnostic>::new()
+        "unhandled-throw",
     );
 }
 
@@ -793,9 +843,8 @@ fn validates_format_decorators_on_literal_call_arguments() {
 
 #[test]
 fn skips_static_validator_diagnostics_for_dynamic_values() {
-    assert_eq!(
-        diagnostics(
-            r#"
+    let diagnostics = diagnostics(
+        r#"
             interface ProductFilter {
                 @min(5)
                 limit: i32;
@@ -811,9 +860,13 @@ fn skips_static_validator_diagnostics_for_dynamic_values() {
                 tags: tags,
             };
             "#,
-        ),
-        Vec::<CheckDiagnostic>::new()
     );
+    assert!(diagnostics
+        .iter()
+        .all(|diagnostic| diagnostic.code != "validator-decorations-failed"));
+    assert!(diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "unhandled-throw"));
 }
 
 #[test]

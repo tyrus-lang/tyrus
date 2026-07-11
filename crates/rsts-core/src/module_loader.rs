@@ -21,6 +21,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 interface_fields: None,
                 type_alias_ty: None,
                 enum_info: None,
+                throws: Vec::new(),
             },
         ),
         (
@@ -34,6 +35,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 interface_fields: None,
                 type_alias_ty: None,
                 enum_info: None,
+                throws: Vec::new(),
             },
         ),
     ])
@@ -52,6 +54,7 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
                 interface_fields: None,
                 type_alias_ty: None,
                 enum_info: None,
+                throws: Vec::new(),
             },
         ),
         (
@@ -62,6 +65,7 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
                 interface_fields: None,
                 type_alias_ty: None,
                 enum_info: Some(http_status_enum()),
+                throws: Vec::new(),
             },
         ),
         (
@@ -72,6 +76,7 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
                 interface_fields: None,
                 type_alias_ty: None,
                 enum_info: None,
+                throws: Vec::new(),
             },
         ),
         (
@@ -82,6 +87,7 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
                 interface_fields: None,
                 type_alias_ty: None,
                 enum_info: None,
+                throws: Vec::new(),
             },
         ),
     ])
@@ -121,6 +127,7 @@ fn utils_builtins() -> HashMap<String, ExportInfo> {
                 interface_fields: None,
                 type_alias_ty: None,
                 enum_info: None,
+                throws: Vec::new(),
             },
         ),
         (
@@ -133,6 +140,7 @@ fn utils_builtins() -> HashMap<String, ExportInfo> {
                 interface_fields: None,
                 type_alias_ty: None,
                 enum_info: None,
+                throws: Vec::new(),
             },
         ),
     ])
@@ -150,6 +158,7 @@ fn cli_builtins() -> HashMap<String, ExportInfo> {
                     interface_fields: None,
                     type_alias_ty: None,
                     enum_info: None,
+                    throws: Vec::new(),
                 },
             )
         })
@@ -250,6 +259,7 @@ struct ExportInfo {
     interface_fields: Option<Vec<Field>>,
     type_alias_ty: Option<Type>,
     enum_info: Option<ResolvedEnum>,
+    throws: Vec<Type>,
 }
 
 impl ModuleLoader<'_> {
@@ -297,6 +307,7 @@ impl ModuleLoader<'_> {
         let mut import_interfaces = HashMap::new();
         let mut import_type_aliases = HashMap::new();
         let mut import_enums = HashMap::new();
+        let mut import_throws = HashMap::new();
         let mut occupied = HashSet::new();
 
         for import in &program.imports {
@@ -339,6 +350,9 @@ impl ModuleLoader<'_> {
                 if let Some(enum_info) = &target.enum_info {
                     import_enums.insert(specifier.local.clone(), enum_info.clone());
                 }
+                if !target.throws.is_empty() {
+                    import_throws.insert(specifier.local.clone(), target.throws.clone());
+                }
             }
         }
 
@@ -349,6 +363,7 @@ impl ModuleLoader<'_> {
                 import_interfaces: Some(&import_interfaces),
                 import_type_aliases: Some(&import_type_aliases),
                 import_enums: Some(&import_enums),
+                import_throws: Some(&import_throws),
                 env_schema: self.env_schema,
             },
         );
@@ -399,6 +414,7 @@ impl ModuleLoader<'_> {
                 interface_fields: item_interface_fields(item),
                 type_alias_ty: item_type_alias_ty(item),
                 enum_info: item_enum_info(item),
+                throws: item_throws(item),
             };
             declarations.insert(name, info);
         }
@@ -516,6 +532,21 @@ fn item_interface_fields(item: &Item) -> Option<Vec<Field>> {
     }
 }
 
+fn item_throws(item: &Item) -> Vec<Type> {
+    let Item::FnDecl { params, throws, .. } = item else {
+        return Vec::new();
+    };
+    let mut effects = throws.clone();
+    if params.iter().any(|param| !param.decorators.is_empty())
+        && !effects
+            .iter()
+            .any(|ty| ty == &Type::Named("ValidationError".to_string()))
+    {
+        effects.push(Type::Named("ValidationError".to_string()));
+    }
+    effects
+}
+
 fn item_type_alias_ty(item: &Item) -> Option<Type> {
     match item {
         Item::TypeAlias { ty, .. } => Some(ty.clone()),
@@ -601,6 +632,7 @@ impl Renamer {
                 type_params,
                 mut params,
                 mut ret_type,
+                mut throws,
                 mut body,
             } => {
                 let renamed = self.rename_global(&name);
@@ -608,6 +640,9 @@ impl Renamer {
                     self.rename_type(&mut param.ty);
                 }
                 self.rename_type(&mut ret_type);
+                for ty in &mut throws {
+                    self.rename_type(ty);
+                }
                 self.push_scope();
                 for param in &params {
                     for name in param.pattern.binding_names() {
@@ -622,6 +657,7 @@ impl Renamer {
                     type_params,
                     params,
                     ret_type,
+                    throws,
                     body,
                 }
             }

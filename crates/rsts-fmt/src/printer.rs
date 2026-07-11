@@ -245,6 +245,7 @@ impl Printer {
                 type_params,
                 params,
                 ret_type,
+                throws,
                 body,
             } => {
                 self.push("const ");
@@ -258,6 +259,7 @@ impl Printer {
                 self.print_params(params);
                 self.push(")");
                 self.print_type_annotation(ret_type);
+                self.print_throws_clause(throws);
                 self.push(" =>");
                 self.open_block();
                 if !body.is_empty() {
@@ -601,6 +603,19 @@ impl Printer {
     fn print_type_annotation(&mut self, ty: &Type) {
         if !matches!(ty, Type::Infer) {
             self.push(": ");
+            self.print_type(ty);
+        }
+    }
+
+    fn print_throws_clause(&mut self, throws: &[Type]) {
+        if throws.is_empty() {
+            return;
+        }
+        self.push(" throws ");
+        for (index, ty) in throws.iter().enumerate() {
+            if index > 0 {
+                self.push(" | ");
+            }
             self.print_type(ty);
         }
     }
@@ -1334,6 +1349,7 @@ impl Printer {
                 type_params,
                 params,
                 ret_type,
+                throws,
                 body,
             } => {
                 if *is_async {
@@ -1344,6 +1360,7 @@ impl Printer {
                 self.print_params(params);
                 self.push(")");
                 self.print_type_annotation(ret_type);
+                self.print_throws_clause(throws);
                 self.push(" =>");
                 self.open_block();
                 if !body.is_empty() {

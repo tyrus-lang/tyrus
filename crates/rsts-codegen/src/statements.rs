@@ -1880,8 +1880,8 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_throw_value(value, is_string, fn_val)
     }
 
-    fn emit_throw_value(
-        &mut self,
+    pub(super) fn emit_throw_value(
+        &self,
         value: BasicValueEnum<'ctx>,
         is_string: bool,
         fn_val: FunctionValue<'ctx>,

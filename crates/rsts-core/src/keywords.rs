@@ -70,6 +70,7 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
     "string",
     "switch",
     "throw",
+    "throws",
     "true",
     "try",
     "type",
