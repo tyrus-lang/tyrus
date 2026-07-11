@@ -71,6 +71,27 @@ const complete: CompleteUser = { id: 99, name: "TitenQ" };
 const summary: SummaryUser = { id: complete.id };
 ```
 
+Para guardar valores de várias formas numa mesma coleção, use uma tagged union com um campo discriminante literal e `match` em vez de uma interface base compartilhada — ela preserva os campos de cada variante e mantém a exaustividade:
+
+```rsts
+type User =
+    | { kind: "admin"; name: string; permissions: string }
+    | { kind: "guest"; name: string; expiresAt: i64 };
+
+const nameOf = (user: User): string => {
+    match (user) {
+        when ({ kind: "admin", name }) => { return name; }
+        when ({ kind: "guest", name }) => { return name; }
+    }
+    return "";
+};
+
+const users: User[] = [
+    { kind: "admin", name: "Ada", permissions: "root" },
+    { kind: "guest", name: "Bob", expiresAt: 999 },
+];
+```
+
 ## Type Aliases
 
 ```rsts

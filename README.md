@@ -1311,6 +1311,27 @@ const summary: SummaryUser = { id: complete.id };
 printId(summary);
 ```
 
+Two patterns replace structural subtyping. To adapt a value of a wider interface to a narrower one, build the target explicitly from its fields (like `summary` above). To hold values of several shapes in one collection, use a tagged union with a literal discriminant and `match` — it keeps every variant's fields and stays exhaustive, instead of relying on a shared base type:
+
+```typescript
+type User =
+    | { kind: "admin"; name: string; permissions: string }
+    | { kind: "guest"; name: string; expiresAt: i64 };
+
+const nameOf = (user: User): string => {
+    match (user) {
+        when ({ kind: "admin", name }) => { return name; }
+        when ({ kind: "guest", name }) => { return name; }
+    }
+    return "";
+};
+
+const users: User[] = [
+    { kind: "admin", name: "Ada", permissions: "root" },
+    { kind: "guest", name: "Bob", expiresAt: 999 },
+];
+```
+
 Fields can be marked `readonly` to prevent reassignment after initialization or with `?` to make them optional. Reading an optional field produces `T?`, so the value must be handled with the same null-safety rules as any other optional value. Object literals are checked for missing, extra, and incorrectly typed fields, and `{ ...object, key: value }` creates an immutable update with the same interface layout as the source object. Field-level validation metadata is covered separately in [Validator Decorations](#validator-decorations).
 
 A named object type can also be declared with a `type` alias. The two forms are equivalent — they produce the same native struct layout and nominal type — so use whichever reads better. The formatter preserves the form you write rather than rewriting one into the other:

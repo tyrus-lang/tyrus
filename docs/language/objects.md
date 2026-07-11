@@ -71,6 +71,27 @@ const complete: CompleteUser = { id: 99, name: "TitenQ" };
 const summary: SummaryUser = { id: complete.id };
 ```
 
+To hold values of several shapes in one collection, use a tagged union with a literal discriminant field and `match` instead of a shared base interface — it keeps every variant's fields and stays exhaustive:
+
+```rsts
+type User =
+    | { kind: "admin"; name: string; permissions: string }
+    | { kind: "guest"; name: string; expiresAt: i64 };
+
+const nameOf = (user: User): string => {
+    match (user) {
+        when ({ kind: "admin", name }) => { return name; }
+        when ({ kind: "guest", name }) => { return name; }
+    }
+    return "";
+};
+
+const users: User[] = [
+    { kind: "admin", name: "Ada", permissions: "root" },
+    { kind: "guest", name: "Bob", expiresAt: 999 },
+];
+```
+
 ## Type Aliases
 
 ```rsts
