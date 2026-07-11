@@ -198,6 +198,10 @@ pub struct TypeChecker {
     /// Generic type definitions (interfaces/aliases), for resolving generic
     /// applications and `keyof` in type positions.
     generic_defs: crate::type_resolve::GenericDefs,
+    /// Active generic type-parameter constraints (`<T extends Named>`), keyed by
+    /// parameter name, innermost scope last. Lets member access on a value typed
+    /// as `T` resolve against the constraint's shape inside a generic body.
+    type_param_constraints: Vec<HashMap<String, Type>>,
     enums: HashMap<String, ResolvedEnum>,
     fn_param_metadata: HashMap<String, Vec<Param>>,
     fn_body_metadata: HashMap<String, FunctionBodyMetadata>,
@@ -247,6 +251,7 @@ impl TypeChecker {
             interfaces: HashMap::new(),
             type_aliases: HashMap::new(),
             generic_defs: crate::type_resolve::GenericDefs::default(),
+            type_param_constraints: Vec::new(),
             enums: HashMap::new(),
             fn_param_metadata: HashMap::new(),
             fn_body_metadata: HashMap::new(),
@@ -818,12 +823,14 @@ impl TypeChecker {
             Item::FnDecl {
                 name,
                 is_async,
+                type_params,
                 params,
                 ret_type,
                 throws,
                 body,
                 ..
             } => {
+                self.push_type_param_constraints(type_params);
                 if name == "main" && !throws.is_empty() {
                     self.error(
                         "throws-on-main",
@@ -864,6 +871,7 @@ impl TypeChecker {
                     self.check_function(params, ret_type, body, *is_async);
                 }
                 self.current_throws.pop();
+                self.type_param_constraints.pop();
             }
             Item::Stmt(Stmt::VarDecl {
                 name, ty, value, ..
@@ -936,6 +944,31 @@ impl TypeChecker {
             },
             _ => ty.clone(),
         }
+    }
+
+    /// Registers a scope of generic type-parameter constraints for a function
+    /// body. Always pushes a scope (empty when there are no constraints) so the
+    /// matching `pop` in the caller is unconditional.
+    fn push_type_param_constraints(&mut self, type_params: &[crate::ast::TypeParam]) {
+        let scope = type_params
+            .iter()
+            .filter_map(|param| {
+                param
+                    .constraint
+                    .clone()
+                    .map(|constraint| (param.name.clone(), constraint))
+            })
+            .collect();
+        self.type_param_constraints.push(scope);
+    }
+
+    /// The constraint bound to a generic type parameter `name`, if one is in
+    /// scope (`<T extends Named>` → `Named`).
+    fn type_param_constraint(&self, name: &str) -> Option<Type> {
+        self.type_param_constraints
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).cloned())
     }
 
     fn check_function(&mut self, params: &[Param], ret_type: &Type, body: &[Stmt], is_async: bool) {
@@ -4516,7 +4549,13 @@ impl TypeChecker {
             return self.binary_mismatch(operator, left, right, left_expr, right_expr);
         }
         match (left, right) {
-            (ValueType::IntegerLiteral, ValueType::IntegerLiteral) => ValueType::Known(Type::I32),
+            // A negative integer literal (`-8`) combines like an integer literal;
+            // it just cannot inhabit an unsigned type, so it is paired only with
+            // signed known types below.
+            (
+                ValueType::IntegerLiteral | ValueType::NegativeIntegerLiteral,
+                ValueType::IntegerLiteral | ValueType::NegativeIntegerLiteral,
+            ) => ValueType::Known(Type::I32),
             (ValueType::UnsignedIntegerLiteral, ValueType::UnsignedIntegerLiteral) => {
                 ValueType::Known(Type::U128)
             }
@@ -4529,6 +4568,15 @@ impl TypeChecker {
             (ValueType::Known(ty), ValueType::IntegerLiteral)
             | (ValueType::IntegerLiteral, ValueType::Known(ty))
                 if is_integer_type(transparent_type(ty)) =>
+            {
+                ValueType::Known(transparent_type(ty).clone())
+            }
+            (ValueType::Known(ty), ValueType::NegativeIntegerLiteral)
+            | (ValueType::NegativeIntegerLiteral, ValueType::Known(ty))
+                if matches!(
+                    transparent_type(ty),
+                    Type::I32 | Type::I64 | Type::I128 | Type::Isize
+                ) =>
             {
                 ValueType::Known(transparent_type(ty).clone())
             }
@@ -5301,6 +5349,13 @@ impl TypeChecker {
     /// `obj.field` and `obj?.field`, so both agree on member resolution and on
     /// the diagnostics they emit.
     fn check_field_on_value(&mut self, object_ty: ValueType, field: &str) -> ValueType {
+        // A value typed as a generic parameter `T` exposes the members of its
+        // constraint (`<T extends Named>` → `x.name`).
+        if let ValueType::Known(Type::Generic(name)) = &object_ty {
+            if let Some(constraint) = self.type_param_constraint(name) {
+                return self.check_field_on_value(ValueType::Known(constraint), field);
+            }
+        }
         if matches!(
             transparent_value_type(&object_ty),
             Some(Type::Map(_, _) | Type::Set(_))

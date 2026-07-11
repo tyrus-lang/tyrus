@@ -2293,12 +2293,17 @@ The compiler analyzes referenced names, allocates a typed native environment, em
 Named functions support TypeScript-style type parameters, explicit type arguments, local inference from arguments, and `extends` constraints:
 
 ```typescript
+interface Named { name: string; }
+
 const identity = <T>(value: T): T => value;
 const first = <T extends string>(value: T): T => value;
+const greet = <T extends Named>(value: T): string => value.name; // constraint members are accessible
 
 const number: i32 = identity<i32>(42);
 const message: string = identity("rsts");
 const constrained: string = first("native");
+const person: Named = { name: "Ada" };
+const label: string = greet(person);
 ```
 
 Generics use native monomorphization. The compiler infers or validates each concrete type combination and emits one LLVM function specialization per unique combination; no runtime type metadata or dynamic dispatch is added. Generic substitution is recursive through arrays, references, optionals, and function types.

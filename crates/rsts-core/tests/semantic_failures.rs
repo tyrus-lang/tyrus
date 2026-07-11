@@ -823,3 +823,21 @@ fn rejects_a_rest_argument_of_the_wrong_element_type() {
     );
     assert!(codes.contains(&"E0308"), "unexpected codes: {codes:?}");
 }
+
+#[test]
+fn rejects_a_negative_literal_against_an_unsigned_type() {
+    // A negative integer literal cannot inhabit an unsigned type, even in a
+    // bitwise operation.
+    let codes =
+        error_codes("const run = (): void => { const a: u32 = 8; console.log(a & (-8)); };");
+    assert!(codes.contains(&"E0369"), "unexpected codes: {codes:?}");
+}
+
+#[test]
+fn rejects_a_field_absent_from_a_generic_constraint() {
+    // Members not on the constraint are still rejected inside the generic body.
+    let codes = error_codes(
+        "interface Named { name: string; } const bad = <T extends Named>(value: T): string => { return value.age; };",
+    );
+    assert!(codes.contains(&"E0609"), "unexpected codes: {codes:?}");
+}

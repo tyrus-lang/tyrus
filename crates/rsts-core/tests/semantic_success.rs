@@ -1821,3 +1821,51 @@ fn accepts_for_of_with_destructuring() {
         "#,
     );
 }
+
+#[test]
+fn accepts_negative_integer_literals_in_arithmetic_and_bitwise() {
+    // A negative integer literal combines like any signed integer literal, so it
+    // works directly as an operand of arithmetic, shift, and bitwise operators.
+    assert_well_typed(
+        r#"
+            const run = (): void => {
+                console.log((-8) >>> 1);
+                console.log((-16) >> 2);
+                console.log((-8) << 1);
+                console.log((-6) & 3);
+                console.log(-8 + 3);
+                const wide: i64 = 100;
+                console.log(wide + (-8));
+            };
+        "#,
+    );
+}
+
+#[test]
+fn resolves_member_access_through_a_generic_constraint() {
+    // A value typed as a generic parameter `T extends Constraint` exposes the
+    // constraint's members inside the generic body.
+    assert_well_typed(
+        r#"
+            interface Named {
+                name: string;
+            }
+            interface HasId {
+                id: i32;
+                label: string;
+            }
+            const greet = <T extends Named>(value: T): string => {
+                return value.name;
+            };
+            const idOf = <T extends HasId>(value: T): i32 => {
+                return value.id;
+            };
+            const run = (): void => {
+                const person: Named = { name: "Ada" };
+                console.log(greet(person));
+                const record: HasId = { id: 1, label: "x" };
+                console.log(idOf(record));
+            };
+        "#,
+    );
+}
