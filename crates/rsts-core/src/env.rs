@@ -13,7 +13,7 @@ use crate::parser::Parser;
 use crate::project::ProjectConfig;
 use crate::validators::{
     validate_decorator, validate_decorator_set, validate_literal_value, ValidatorDiagnostic,
-    ValidatorDiagnosticSeverity, ValidatorTargetKind,
+    ValidatorDiagnosticSeverity,
 };
 use std::fs;
 use std::ops::Range;
@@ -682,9 +682,7 @@ pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
             ));
         }
         for (decorator, range) in var.decorators.iter().zip(&var.decorator_ranges) {
-            for diagnostic in
-                validate_decorator(decorator, &var.declared_type, ValidatorTargetKind::Field)
-            {
+            for diagnostic in validate_decorator(decorator, &var.declared_type) {
                 diagnostics.push(from_validator_diagnostic(diagnostic, range.clone()));
             }
         }

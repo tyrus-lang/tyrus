@@ -907,6 +907,10 @@ impl<'ctx> Codegen<'ctx> {
         // matching the type checker, so the backend only sees concrete types.
         let mut program = program.clone();
         rsts_core::type_resolve::normalize_program(&mut program);
+        rsts_core::validators::resolve_membership_decorator_constants(
+            &mut program,
+            &std::collections::HashMap::new(),
+        );
         let program = &program;
         validate_async_codegen_support(program)?;
         // Generic definitions used to merge interface inheritance consistently

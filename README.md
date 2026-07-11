@@ -1806,21 +1806,22 @@ interface SearchRules {
 
 Array length validators (`@minItems`, `@maxItems`, `@lengthItems`, and `@notEmptyItems`) run both in compile-time literal validation and in runtime checks for dynamic values. Optional presence validators (`@notNull` and `@required`) also emit runtime checks when the stored value is optional. Runtime checks for `@in` and `@notIn` support primitive and string values. Runtime checks for `@unique` support arrays of primitive values, strings, tuples, object types, and named interfaces whose fields also support structural equality.
 
-`@optional()` is metadata for nullable `T?` values at external boundaries. It is the counterpart of `@required()` and never aborts by itself; it does not make the `null` literal a valid way to populate an object field.
-
-#### HTTP boundary marker
+`@in` and `@notIn` accept either an inline homogeneous array or a module-level `const` array that can be fully resolved at compile time. Enum members may be used in those arrays, which keeps the allowed values aligned with the enum without duplicating their underlying literals. Runtime variables, `let` bindings, function calls, and values loaded from an API are intentionally rejected because decoration arguments define compile-time validation metadata. Typed `.env` schemas have no rsts import or symbol scope, so they continue to use inline arrays.
 
 ```typescript
-const createUser = (@body() input: UserInput): void => {
-    console.log(input.name);
+enum Role: string {
+    Admin = "admin",
+    User = "user",
+}
+
+const allowedRoles: Role[] = [Role.Admin, Role.User];
+
+const authorize = (@in(allowedRoles) role: Role): void => {
+    console.log(role);
 };
 ```
 
-| Validator | Target | Default message |
-| --- | --- | --- |
-| `@body()` | parameter | `request body is invalid` |
-
-`@body()` is metadata for HTTP handler boundaries. Structured HTTP `400 Bad Request` validation responses are still being implemented.
+`@optional()` is metadata for nullable `T?` values at external boundaries. It is the counterpart of `@required()` and never aborts by itself; it does not make the `null` literal a valid way to populate an object field.
 
 The Language Server offers validator autocomplete after `@` and hover documentation with each validator signature, default message, and concrete message when the decorator arguments are known.
 

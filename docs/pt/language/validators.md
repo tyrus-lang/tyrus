@@ -63,7 +63,6 @@ Mensagens padrão são úteis durante o desenvolvimento. Mensagens customizadas 
 | String | `@minLength`, `@maxLength`, `@length`, `@notEmpty`, `@notBlank`, `@isTrimmed`, `@isLowercase`, `@isUppercase`, `@startsWith`, `@endsWith`, `@includes`, `@regex` |
 | Formato | `@email`, `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6`, `@e164`, `@cep`, `@cpf`, `@cnpj` |
 | Arrays e valores | `@minItems`, `@maxItems`, `@lengthItems`, `@notEmptyItems`, `@unique`, `@in`, `@notIn`, `@equal`, `@notEqual`, `@notNull`, `@optional`, `@required` |
-| Fronteira HTTP | `@body()` |
 
 ## Operação do Validator
 
@@ -79,6 +78,21 @@ const buildFilter = (pageSize: i32): ProductFilter => {
 ```
 
 Para interfaces nomeadas, codegen emite um validator nativo oculto como `rsts_validate_ProductFilter` e o chama a partir de literais de objeto tipados e updates de objeto. Parâmetros de função decorados também recebem validators nativos ocultos. Checagens de runtime que falham chamam `rsts_panic_validation`, imprimem em stderr e encerram o processo.
+
+`@in` e `@notIn` aceitam um array homogêneo inline ou um array `const` de nível de módulo que possa ser completamente resolvido em tempo de compilação. O array pode conter membros de enum. Variáveis runtime, bindings `let`, chamadas de função e valores de API são rejeitados porque os argumentos de decorations são metadados de compilação. Schemas `.env` tipados continuam usando arrays inline porque arquivos `.env` não possuem escopo de símbolos ou imports do rsts.
+
+```rsts
+enum Role: string {
+    Admin = "admin",
+    User = "user",
+}
+
+const allowedRoles: Role[] = [Role.Admin, Role.User];
+
+const authorize = (@in(allowedRoles) role: Role): void => {
+    console.log(role);
+};
+```
 
 ## Validators com RegExp
 

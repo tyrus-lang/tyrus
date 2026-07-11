@@ -2075,9 +2075,16 @@ fn emits_runtime_validator_check_for_array_decorators() {
 #[test]
 fn emits_runtime_validator_check_for_membership_decorators() {
     let source = r#"
+        enum Role: string {
+            Admin = "admin",
+            User = "user",
+        }
+
+        const allowedRoles: Role[] = [Role.Admin, Role.User];
+
         interface AccessInput {
-            @in(["admin", "user"])
-            role: string;
+            @in(allowedRoles)
+            role: Role;
 
             @notIn([0, -1])
             status: i32;
@@ -2087,7 +2094,7 @@ fn emits_runtime_validator_check_for_membership_decorators() {
         }
 
         const main = (): void => {
-            const role: string = "admin";
+            const role: Role = Role.Admin;
             const status: i32 = 1;
             const active: boolean = true;
             const input: AccessInput = {

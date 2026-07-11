@@ -4,7 +4,7 @@ use crate::ast::{
 };
 use crate::validators::{
     regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
-    validate_literal_value, validator_display, ValidatorDiagnosticSeverity, ValidatorTargetKind,
+    validate_literal_value, validator_display, ValidatorDiagnosticSeverity,
 };
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
@@ -296,6 +296,9 @@ impl TypeChecker {
         import_type_aliases: &HashMap<String, Type>,
         import_enums: &HashMap<String, ResolvedEnum>,
     ) -> CheckResult {
+        let mut program = program.clone();
+        crate::validators::resolve_membership_decorator_constants(&mut program, import_enums);
+        let program = &program;
         self.interfaces.insert(
             "HttpRequest".to_string(),
             vec![
@@ -6721,12 +6724,7 @@ impl TypeChecker {
 
     fn validate_field_decorators(&mut self, fields: &[Field]) {
         for field in fields {
-            self.validate_decorators_for_target(
-                &field.name,
-                &field.decorators,
-                &field.ty,
-                ValidatorTargetKind::Field,
-            );
+            self.validate_decorators_for_target(&field.name, &field.decorators, &field.ty);
         }
     }
 
@@ -6739,12 +6737,7 @@ impl TypeChecker {
                 .copied()
                 .unwrap_or("parameter")
                 .to_string();
-            self.validate_decorators_for_target(
-                &name,
-                &param.decorators,
-                &param.ty,
-                ValidatorTargetKind::Parameter,
-            );
+            self.validate_decorators_for_target(&name, &param.decorators, &param.ty);
         }
     }
 
@@ -6757,14 +6750,25 @@ impl TypeChecker {
         target: &str,
         decorators: &[ValidatorDecorator],
         ty: &Type,
-        kind: ValidatorTargetKind,
     ) {
         for (index, decorator) in decorators.iter().enumerate() {
             let occurrence = decorators[..=index]
                 .iter()
                 .filter(|other| other.name == decorator.name)
                 .count();
-            for mut diagnostic in validate_decorator(decorator, ty, kind) {
+            let validation_type = if matches!(decorator.name.as_str(), "in" | "notIn") {
+                match ty {
+                    Type::Named(name) => self
+                        .enums
+                        .get(name)
+                        .map(|resolved| &resolved.repr)
+                        .unwrap_or(ty),
+                    _ => ty,
+                }
+            } else {
+                ty
+            };
+            for mut diagnostic in validate_decorator(decorator, validation_type) {
                 diagnostic.subject =
                     Some(format!("{target}\u{1f}@{}#{occurrence}", decorator.name));
                 self.push_validator_diagnostic(diagnostic);

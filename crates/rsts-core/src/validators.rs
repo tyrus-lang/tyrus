@@ -1,9 +1,130 @@
-use crate::ast::{expr_display, Expr, Type, ValidatorDecorator};
+use std::collections::{HashMap, HashSet};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ValidatorTargetKind {
-    Field,
-    Parameter,
+use crate::ast::{
+    expr_display, resolve_enum, Expr, Field, Item, Param, Program, ResolvedEnum, Stmt, Type,
+    ValidatorDecorator,
+};
+
+pub fn resolve_membership_decorator_constants(
+    program: &mut Program,
+    imported_enums: &HashMap<String, ResolvedEnum>,
+) {
+    let mut enums = imported_enums.clone();
+    let mut constants = HashMap::new();
+    for item in &program.items {
+        match item {
+            Item::EnumDecl {
+                name,
+                repr,
+                members,
+            } => {
+                enums.insert(name.clone(), resolve_enum(repr, members).0);
+            }
+            Item::Stmt(Stmt::VarDecl {
+                mutable: false,
+                name,
+                value: Some(value),
+                ..
+            }) => {
+                constants.insert(name.clone(), value.clone());
+            }
+            _ => {}
+        }
+    }
+
+    for item in &mut program.items {
+        match item {
+            Item::InterfaceDecl { fields, .. } => {
+                resolve_membership_field_decorators(fields, &constants, &enums)
+            }
+            Item::FnDecl { params, .. } => {
+                resolve_membership_param_decorators(params, &constants, &enums)
+            }
+            Item::Stmt(Stmt::VarDecl {
+                value: Some(Expr::ArrowFn { params, .. }),
+                ..
+            }) => resolve_membership_param_decorators(params, &constants, &enums),
+            _ => {}
+        }
+    }
+}
+
+fn resolve_membership_field_decorators(
+    fields: &mut [Field],
+    constants: &HashMap<String, Expr>,
+    enums: &HashMap<String, ResolvedEnum>,
+) {
+    for field in fields {
+        resolve_membership_decorators(&mut field.decorators, constants, enums);
+    }
+}
+
+fn resolve_membership_param_decorators(
+    params: &mut [Param],
+    constants: &HashMap<String, Expr>,
+    enums: &HashMap<String, ResolvedEnum>,
+) {
+    for param in params {
+        resolve_membership_decorators(&mut param.decorators, constants, enums);
+    }
+}
+
+fn resolve_membership_decorators(
+    decorators: &mut [ValidatorDecorator],
+    constants: &HashMap<String, Expr>,
+    enums: &HashMap<String, ResolvedEnum>,
+) {
+    for decorator in decorators {
+        if !matches!(decorator.name.as_str(), "in" | "notIn") {
+            continue;
+        }
+        let Some(argument) = decorator.args.first() else {
+            continue;
+        };
+        let mut resolving = HashSet::new();
+        if let Some(resolved) =
+            resolve_membership_constant(argument, constants, enums, &mut resolving)
+        {
+            decorator.args[0] = resolved;
+        }
+    }
+}
+
+fn resolve_membership_constant(
+    expression: &Expr,
+    constants: &HashMap<String, Expr>,
+    enums: &HashMap<String, ResolvedEnum>,
+    resolving: &mut HashSet<String>,
+) -> Option<Expr> {
+    match expression {
+        Expr::ArrayLit(values) => values
+            .iter()
+            .map(|value| resolve_membership_constant(value, constants, enums, resolving))
+            .collect::<Option<Vec<_>>>()
+            .map(Expr::ArrayLit),
+        Expr::ConstAssert(value) => resolve_membership_constant(value, constants, enums, resolving),
+        Expr::Ident(name) => {
+            if !resolving.insert(name.clone()) {
+                return None;
+            }
+            let resolved = constants
+                .get(name)
+                .and_then(|value| resolve_membership_constant(value, constants, enums, resolving));
+            resolving.remove(name);
+            resolved
+        }
+        Expr::FieldAccess { object, field } => {
+            let Expr::Ident(enum_name) = object.as_ref() else {
+                return None;
+            };
+            enums
+                .get(enum_name)?
+                .members
+                .iter()
+                .find_map(|(name, value)| (name == field).then(|| value.clone()))
+        }
+        _ => primitive_value(expression),
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -37,7 +158,6 @@ enum ValidatorTarget {
     Array,
     Any,
     Optional,
-    Parameter,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,12 +188,6 @@ const PRIMITIVE: &[ArgKind] = &[ArgKind::Primitive];
 const ARRAY: &[ArgKind] = &[ArgKind::Array];
 
 const VALIDATORS: &[ValidatorSpec] = &[
-    ValidatorSpec {
-        name: "body",
-        target: ValidatorTarget::Parameter,
-        required_args: &[],
-        optional_args: &[],
-    },
     ValidatorSpec {
         name: "cep",
         target: ValidatorTarget::String,
@@ -512,7 +626,6 @@ pub fn validate_literal_value(decorator: &ValidatorDecorator, value: &Expr) -> O
 pub fn validate_decorator(
     decorator: &ValidatorDecorator,
     target_type: &Type,
-    target_kind: ValidatorTargetKind,
 ) -> Vec<ValidatorDiagnostic> {
     let Some(spec) = find_spec(&decorator.name) else {
         return vec![ValidatorDiagnostic {
@@ -527,7 +640,7 @@ pub fn validate_decorator(
     };
 
     let mut diagnostics = Vec::new();
-    if !target_matches(spec.target, target_type, target_kind) {
+    if !target_matches(spec.target, target_type) {
         diagnostics.push(ValidatorDiagnostic {
             code: "validator-decorations-invalid-target",
             severity: ValidatorDiagnosticSeverity::Error,
@@ -559,7 +672,109 @@ pub fn validate_decorator(
             ),
         });
     }
+    if let Some(message) = validate_membership_argument(decorator, target_type) {
+        diagnostics.push(ValidatorDiagnostic {
+            code: "validator-decorations-invalid-argument",
+            severity: ValidatorDiagnosticSeverity::Error,
+            message,
+            subject: Some(format!("@{}", decorator.name)),
+            help: Some(format!(
+                "use a compile-time constant array whose items are compatible with `{target_type}`"
+            )),
+        });
+    }
     diagnostics
+}
+
+fn validate_membership_argument(
+    decorator: &ValidatorDecorator,
+    target_type: &Type,
+) -> Option<String> {
+    if !matches!(decorator.name.as_str(), "in" | "notIn") {
+        return None;
+    }
+    let Expr::ArrayLit(values) = decorator.args.first()? else {
+        return None;
+    };
+    let first = values.first().and_then(membership_literal_kind);
+    for value in values {
+        let Some(kind) = membership_literal_kind(value) else {
+            return Some(format!(
+                "`@{}` values must be primitive literals or enum members resolved at compile time",
+                decorator.name
+            ));
+        };
+        if first.is_some_and(|first| first != kind) {
+            return Some(format!(
+                "`@{}` values must form a homogeneous array",
+                decorator.name
+            ));
+        }
+        if !membership_literal_matches_type(value, target_type) {
+            return Some(format!(
+                "`@{}` value `{}` is not compatible with `{target_type}`",
+                decorator.name,
+                expr_display(value)
+            ));
+        }
+    }
+    None
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MembershipLiteralKind {
+    String,
+    Integer,
+    Float,
+    Boolean,
+}
+
+fn membership_literal_kind(value: &Expr) -> Option<MembershipLiteralKind> {
+    match primitive_value(value)? {
+        Expr::StrLit(_) => Some(MembershipLiteralKind::String),
+        Expr::IntLit(_) | Expr::UIntLit(_) => Some(MembershipLiteralKind::Integer),
+        Expr::FloatLit(_) => Some(MembershipLiteralKind::Float),
+        Expr::BoolLit(_) => Some(MembershipLiteralKind::Boolean),
+        _ => None,
+    }
+}
+
+fn membership_literal_matches_type(value: &Expr, target_type: &Type) -> bool {
+    let target_type = unwrap_optional(target_type);
+    match target_type {
+        Type::Named(_) => false,
+        Type::Str => matches!(
+            membership_literal_kind(value),
+            Some(MembershipLiteralKind::String)
+        ),
+        Type::Bool => matches!(
+            membership_literal_kind(value),
+            Some(MembershipLiteralKind::Boolean)
+        ),
+        ty if is_membership_integer_type(ty) => matches!(
+            membership_literal_kind(value),
+            Some(MembershipLiteralKind::Integer)
+        ),
+        ty if is_numeric(ty) => matches!(
+            membership_literal_kind(value),
+            Some(MembershipLiteralKind::Integer | MembershipLiteralKind::Float)
+        ),
+        _ => false,
+    }
+}
+
+fn is_membership_integer_type(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::I32
+            | Type::I64
+            | Type::I128
+            | Type::Isize
+            | Type::U32
+            | Type::U64
+            | Type::U128
+            | Type::Usize
+    )
 }
 
 pub fn validate_decorator_set(decorators: &[ValidatorDecorator]) -> Vec<ValidatorDiagnostic> {
@@ -670,7 +885,6 @@ fn find_spec(name: &str) -> Option<&'static ValidatorSpec> {
 
 fn validator_description(name: &str) -> &'static str {
     match name {
-        "body" => "Marks a handler parameter as the HTTP request body.",
         "cep" => "Validates a Brazilian postal code string.",
         "cnpj" => "Validates a Brazilian CNPJ string, including alphanumeric CNPJ values with numeric check digits.",
         "cpf" => "Validates a Brazilian CPF string with check digits.",
@@ -724,7 +938,6 @@ fn validator_description(name: &str) -> &'static str {
 
 fn validator_default_message_text(name: &str) -> &'static str {
     match name {
-        "body" => "request body is invalid",
         "cep" => "value must be a valid Brazilian postal code",
         "cnpj" => "value must be a valid Brazilian CNPJ",
         "cpf" => "value must be a valid Brazilian CPF",
@@ -894,10 +1107,9 @@ fn validator_placeholders(name: &str) -> &'static [&'static str] {
     }
 }
 
-fn target_matches(target: ValidatorTarget, ty: &Type, kind: ValidatorTargetKind) -> bool {
+fn target_matches(target: ValidatorTarget, ty: &Type) -> bool {
     match target {
         ValidatorTarget::Any => true,
-        ValidatorTarget::Parameter => kind == ValidatorTargetKind::Parameter,
         ValidatorTarget::Optional => matches!(ty, Type::Optional(_)),
         ValidatorTarget::Numeric => is_numeric(unwrap_optional(ty)),
         ValidatorTarget::String => matches!(unwrap_optional(ty), Type::Str),
@@ -1547,7 +1759,6 @@ fn target_help(target: ValidatorTarget) -> &'static str {
         ValidatorTarget::Array => "use this validator on an array type",
         ValidatorTarget::Any => "use a supported validator for this target",
         ValidatorTarget::Optional => "use this validator on a nullable `T?` type",
-        ValidatorTarget::Parameter => "use this validator on a function or handler parameter",
     }
 }
 

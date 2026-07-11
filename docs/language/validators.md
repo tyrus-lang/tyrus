@@ -63,7 +63,6 @@ Default messages are useful during development. Custom messages are better for A
 | String | `@minLength`, `@maxLength`, `@length`, `@notEmpty`, `@notBlank`, `@isTrimmed`, `@isLowercase`, `@isUppercase`, `@startsWith`, `@endsWith`, `@includes`, `@regex` |
 | Format | `@email`, `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6`, `@e164`, `@cep`, `@cpf`, `@cnpj` |
 | Arrays and values | `@minItems`, `@maxItems`, `@lengthItems`, `@notEmptyItems`, `@unique`, `@in`, `@notIn`, `@equal`, `@notEqual`, `@notNull`, `@optional`, `@required` |
-| HTTP boundary | `@body()` |
 
 ## Validator Operation
 
@@ -79,6 +78,21 @@ const buildFilter = (pageSize: i32): ProductFilter => {
 ```
 
 For named interfaces, codegen emits a hidden native validator such as `rsts_validate_ProductFilter` and calls it from typed object literals and object updates. Decorated function parameters also get hidden native validators. Failed runtime checks call `rsts_panic_validation`, print to stderr and stop the process.
+
+`@in` and `@notIn` accept an inline homogeneous array or a module-level `const` array that can be fully resolved at compile time. The array may contain enum members. Runtime variables, `let` bindings, function calls and API values are rejected because decoration arguments are compile-time metadata. Typed `.env` schemas continue to use inline arrays because `.env` files have no rsts symbol or import scope.
+
+```rsts
+enum Role: string {
+    Admin = "admin",
+    User = "user",
+}
+
+const allowedRoles: Role[] = [Role.Admin, Role.User];
+
+const authorize = (@in(allowedRoles) role: Role): void => {
+    console.log(role);
+};
+```
 
 ## RegExp Validators
 

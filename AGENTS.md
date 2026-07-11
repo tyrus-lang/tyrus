@@ -36,6 +36,7 @@
 - `scripts/rsts`: testa, compila e instala o compilador e o Language Server.
 - `scripts/code`: valida, empacota e reinstala somente a extensão do VS Code.
 - `scripts/editors`: regenera os artefatos de todos os editores (xtask + tree-sitter) e reinstala a extensão do VS Code.
+- `../rsts-roadmaps/ROADMAP.md`: roadmap principal da linguagem e referência canônica para o status geral de implementação.
 - Enums nativos exportados por módulos `rsts:*` devem seguir o padrão de `HttpStatus`: registrar o export no módulo nativo, fornecer `ResolvedEnum`, integrar analyzer/checker/codegen/LSP, cobrir alias de import e documentar apenas a API pública no `README.md`.
 
 ## Toolchain

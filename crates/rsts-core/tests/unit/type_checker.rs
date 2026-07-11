@@ -255,9 +255,53 @@ fn validates_validator_decorators() {
         "interface UserInput { @regex(/(?=admin).*/) name: string; }",
         "validator-decorations-invalid-argument",
     );
+}
+
+#[test]
+fn resolves_membership_validator_constants_and_enum_members() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            enum Role: string {
+                Admin = "admin",
+                User = "user",
+            }
+
+            const allowedRoles: Role[] = [Role.Admin, Role.User];
+
+            interface AccessInput {
+                @in(allowedRoles)
+                role: Role;
+            }
+
+            const input: AccessInput = { role: Role.Admin };
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn rejects_runtime_and_heterogeneous_membership_validator_values() {
     assert_error(
-        "interface UserInput { @body name: string; }",
-        "validator-decorations-invalid-target",
+        r#"
+        let allowedRoles: string[] = ["admin", "user"];
+        const authorize = (@in(allowedRoles) role: string): void => {};
+        "#,
+        "validator-decorations-invalid-argument",
+    );
+    assert_error(
+        r#"
+        const authorize = (@in(["admin", true]) role: string): void => {};
+        "#,
+        "validator-decorations-invalid-argument",
+    );
+    assert_error(
+        r#"
+        interface Account { id: string; }
+        const authorize = (@in(["admin"]) account: Account): void => {};
+        "#,
+        "validator-decorations-invalid-argument",
     );
 }
 
