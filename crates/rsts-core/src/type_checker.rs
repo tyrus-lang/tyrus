@@ -946,6 +946,31 @@ impl TypeChecker {
         }
     }
 
+    /// A bare literal type (`"active"`, `42`, `true`) as a standalone annotation
+    /// on a binding or parameter pins the value to a single constant, which the
+    /// value already is, so it is rejected. Literal types stay valid inside a
+    /// union (`"a" | "b"`) and object fields (tagged unions), which are not bare.
+    fn reject_bare_literal_annotation(&mut self, ty: &Type, subject: Option<&str>) {
+        let resolved = match ty {
+            Type::Named(name) => self
+                .type_aliases
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| ty.clone()),
+            _ => ty.clone(),
+        };
+        if let Type::Lit(expr) = &resolved {
+            let display = crate::ast::lit_display(expr);
+            self.error_on_declaration(
+                "E0316",
+                format!(
+                    "a bare literal type `{display}` cannot be used as an annotation; use its primitive type (`string`, `i32`, `boolean`, …) or a union like `\"a\" | \"b\"`"
+                ),
+                subject,
+            );
+        }
+    }
+
     /// Registers a scope of generic type-parameter constraints for a function
     /// body. Always pushes a scope (empty when there are no constraints) so the
     /// matching `pop` in the caller is unconditional.
@@ -997,6 +1022,10 @@ impl TypeChecker {
             self.async_depth += 1;
         }
         for param in params {
+            self.reject_bare_literal_annotation(
+                &param.ty,
+                param.pattern.binding_names().first().copied(),
+            );
             let annotation_type = self.resolve_type_annotation(&param.ty);
             let param_type = if param.optional && param.default_value.is_none() && !param.rest {
                 Type::Optional(Box::new(annotation_type.clone()))
@@ -1122,6 +1151,7 @@ impl TypeChecker {
                 ty,
                 value,
             } => {
+                self.reject_bare_literal_annotation(ty, Some(name));
                 let Some(value) = value else {
                     // Deferred initialization (`let x: T;`): declare with the
                     // annotated type. The definite-assignment pass guarantees it
@@ -4798,6 +4828,25 @@ impl TypeChecker {
                 );
                 return;
             }
+            // rsts interfaces are nominal: distinct interface names are not
+            // interchangeable even with matching fields. When the value would
+            // satisfy the target structurally, say so and point to the fix.
+            if let (Type::Named(expected_name), ValueType::Known(Type::Named(actual_name))) =
+                (transparent_type(expected), actual)
+            {
+                if expected_name != actual_name
+                    && self.interface_structurally_satisfies(actual_name, expected_name)
+                {
+                    self.error_on_declaration(
+                        code,
+                        format!(
+                            "`{actual_name}` is not assignable to `{expected_name}`: rsts interfaces are nominal, so distinct interface names are separate types even with the same fields; build a `{expected_name}` value directly (its fields are available on `{actual_name}`), or use one shared interface type for both"
+                        ),
+                        Some(subject),
+                    );
+                    return;
+                }
+            }
             let message = format!(
                 "type mismatch for `{subject}`: expected `{expected}`, found `{}`",
                 actual.display()
@@ -4807,6 +4856,22 @@ impl TypeChecker {
             } else {
                 self.error(code, message, Some(subject));
             }
+        }
+    }
+
+    /// Whether the interface `actual_name` has every field that `expected_name`
+    /// requires, with assignable types — i.e. it would satisfy `expected_name`
+    /// under structural typing (which rsts deliberately does not use between
+    /// named interfaces).
+    fn interface_structurally_satisfies(&self, actual_name: &str, expected_name: &str) -> bool {
+        match (
+            self.interfaces.get(expected_name),
+            self.interfaces.get(actual_name),
+        ) {
+            (Some(expected_fields), Some(actual_fields)) => {
+                object_type_fields_assignable(expected_fields, actual_fields)
+            }
+            _ => false,
         }
     }
 

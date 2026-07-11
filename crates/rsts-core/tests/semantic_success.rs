@@ -1869,3 +1869,32 @@ fn resolves_member_access_through_a_generic_constraint() {
         "#,
     );
 }
+
+#[test]
+fn accepts_literal_types_inside_unions_and_fields() {
+    // Literal types remain valid where they carry meaning: union members,
+    // tagged-union discriminant fields, and `keyof` results.
+    assert_well_typed(
+        r#"
+            type Status = "active" | "inactive";
+            type Result =
+                | { tag: "ok"; data: i32 }
+                | { tag: "err"; code: i32 };
+            interface Fields {
+                a: i32;
+                b: i32;
+            }
+            type Key = keyof Fields;
+            const setMode = (mode: "on" | "off"): void => {
+                console.log(mode);
+            };
+            const run = (): void => {
+                const status: Status = "active";
+                const result: Result = { tag: "ok", data: 1 };
+                const key: Key = "a";
+                console.log(status, result.tag, key);
+                setMode("on");
+            };
+        "#,
+    );
+}

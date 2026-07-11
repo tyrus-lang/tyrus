@@ -841,3 +841,32 @@ fn rejects_a_field_absent_from_a_generic_constraint() {
     );
     assert!(codes.contains(&"E0609"), "unexpected codes: {codes:?}");
 }
+
+#[test]
+fn rejects_bare_literal_type_annotations() {
+    // A literal type is not allowed as a standalone binding or parameter
+    // annotation; it stays valid inside a union or object field.
+    for source in [
+        r#"const run = (): void => { let name: "TitenQ" = "TitenQ"; console.log(name); };"#,
+        "const run = (): void => { let age: true = true; console.log(age); };",
+        "const run = (): void => { const n: 42 = 42; console.log(n); };",
+        r#"const only = (p: "yes"): void => { console.log(p); };"#,
+        r#"type Only = "y"; const run = (): void => { let x: Only = "y"; console.log(x); };"#,
+    ] {
+        let codes = error_codes(source);
+        assert!(
+            codes.contains(&"E0316"),
+            "expected E0316 for `{source}`, got {codes:?}"
+        );
+    }
+}
+
+#[test]
+fn nominal_interface_mismatch_explains_and_stays_e0308() {
+    // Two distinct interfaces with the same fields are not interchangeable
+    // (nominal typing); the mismatch is still E0308.
+    let codes = error_codes(
+        "interface A { x: i32; } interface B { x: i32; } const run = (): void => { const a: A = { x: 1 }; const b: B = a; console.log(b.x); };",
+    );
+    assert!(codes.contains(&"E0308"), "unexpected codes: {codes:?}");
+}

@@ -718,16 +718,19 @@ const sci3: f64 = 1e5;         // 100000
 
 ### Literal types
 
-Any literal value can be used as a type annotation. A variable declared with a literal type accepts only the exact value of that literal:
+A literal value can appear as a type inside a union or an object-type field, where it pins that position to one of a fixed set of values. This is how closed sets and discriminated unions are built:
 
 ```typescript
-const status: "active" = "active";       // only the string "active"
-const port: 8080 = 8080;                 // only the integer 8080
-const enabled: true = true;              // only true
-const disabled: false = false;           // only false
+type Status = "active" | "inactive";
+type Result =
+    | { tag: "ok"; data: i32 }
+    | { tag: "err"; code: i32 };
+
+const status: Status = "active";
+const result: Result = { tag: "ok", data: 1 };
 ```
 
-Literal types are widened to their underlying primitive type for operations (e.g., `42` behaves as `i32` in arithmetic). They are most useful in discriminated unions and flow-based narrowing.
+A bare literal type is **not** allowed as a standalone binding or parameter annotation — `const status: "active" = "active";` is rejected with `E0316`, because it would pin the value to a single constant that it already is. Use the underlying primitive (`string`, `i32`, `boolean`) or a union. Literal types are widened to their underlying primitive for operations (e.g., `42` behaves as `i32` in arithmetic), and are most useful in discriminated unions and flow-based narrowing.
 
 ### Const assertions
 
@@ -744,7 +747,7 @@ const config: ConstConfig = {
     ports: [3000, 3001],
 } as const;
 
-const mode: "dev" = config.mode;
+const mode: string = config.mode;
 const firstPort: i32 = config.ports[0];
 ```
 
