@@ -1,4 +1,5 @@
 # rsts build and cache outputs
+.cargo/config.toml
 target/
 *.ll
 *.bc

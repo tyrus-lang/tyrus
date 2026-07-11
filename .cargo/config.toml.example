@@ -1,0 +1,6 @@
+# Local build configuration for contributors (not committed).
+# Copy this file to `.cargo/config.toml` and set the prefix to your LLVM 17
+# installation so `llvm-sys` can locate it. The value below is the default
+# Ubuntu/Debian path from `apt install llvm-17`; adjust it for your system.
+[env]
+LLVM_SYS_170_PREFIX = "/usr/lib/llvm-17"

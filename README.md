@@ -42,6 +42,8 @@ Rust solves those problems with ownership and borrowing, but has a steep learnin
 sudo apt install llvm-17 llvm-17-dev clang-17 libclang-17-dev
 ```
 
+The build links against LLVM 17 through `llvm-sys`. If LLVM 17 is not on the default path, set `LLVM_SYS_170_PREFIX` to your installation prefix (for example `/usr/lib/llvm-17`), either as an environment variable or in a local `.cargo/config.toml` (copy `.cargo/config.toml.example` as a starting point).
+
 ### Build from source
 
 ```bash
