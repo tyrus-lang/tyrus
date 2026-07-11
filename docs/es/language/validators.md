@@ -77,7 +77,7 @@ const buildFilter = (pageSize: i32): ProductFilter => {
 };
 ```
 
-Para interfaces nombradas, codegen emite un validator nativo oculto como `rsts_validate_ProductFilter` y lo llama desde literales de objeto tipados y updates de objeto. Parámetros de función decorados también reciben validators nativos ocultos. Comprobaciones de runtime que fallan llaman `rsts_panic_validation`, imprimen en stderr y terminan el proceso.
+Para interfaces nombradas, codegen emite un validator nativo oculto como `rsts_validate_ProductFilter` y lo llama desde object literals tipados y object updates. Los parámetros de función decorados también reciben validators nativos ocultos. Una invariante interna violada llama `rsts_panic_validation`, imprime en stderr y termina el proceso; esto preserva la seguridad de memoria, pero es intencionalmente irrecuperable, como un panic de Rust no capturado. Los schemas HTTP externos usan predicates no abortivos y devuelven un `400 Bad Request` estructurado, por lo que una entrada inválida del cliente no termina el servidor.
 
 `@in` y `@notIn` aceptan un array homogéneo inline o un array `const` de nivel de módulo que pueda resolverse completamente en tiempo de compilación. El array puede contener miembros de enum. Variables runtime, bindings `let`, llamadas de función y valores de API son rechazados porque los argumentos de decorations son metadatos de compilación. Los schemas `.env` tipados continúan usando arrays inline porque los archivos `.env` no tienen scope de símbolos ni imports de rsts.
 

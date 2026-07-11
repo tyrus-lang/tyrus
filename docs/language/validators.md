@@ -77,7 +77,7 @@ const buildFilter = (pageSize: i32): ProductFilter => {
 };
 ```
 
-For named interfaces, codegen emits a hidden native validator such as `rsts_validate_ProductFilter` and calls it from typed object literals and object updates. Decorated function parameters also get hidden native validators. Failed runtime checks call `rsts_panic_validation`, print to stderr and stop the process.
+For named interfaces, codegen emits a hidden native validator such as `rsts_validate_ProductFilter` and calls it from typed object literals and object updates. Decorated function parameters also get hidden native validators. A failed internal invariant calls `rsts_panic_validation`, prints to stderr and stops the process; this is memory-safe but intentionally non-recoverable, like an uncaught Rust panic. External HTTP schemas use non-aborting predicates instead and return a structured `400 Bad Request`, so invalid client input does not stop the server.
 
 `@in` and `@notIn` accept an inline homogeneous array or a module-level `const` array that can be fully resolved at compile time. The array may contain enum members. Runtime variables, `let` bindings, function calls and API values are rejected because decoration arguments are compile-time metadata. Typed `.env` schemas continue to use inline arrays because `.env` files have no rsts symbol or import scope.
 

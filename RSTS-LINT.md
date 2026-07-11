@@ -78,6 +78,7 @@ Example:
 - [`no-shadow`](#no-shadow)
 - [`no-string-concat-in-loop`](#no-string-concat-in-loop)
 - [`no-uninitialized-variable`](#no-uninitialized-variable)
+- [`no-unnecessary-await`](#no-unnecessary-await)
 - [`no-unnecessary-allocation`](#no-unnecessary-allocation)
 - [`no-unnecessary-clone`](#no-unnecessary-clone)
 - [`no-upward-imports`](#no-upward-imports)
@@ -499,6 +500,32 @@ let other: string;      // declared but never assigned
 let message: string;
 message = loadMessage();
 console.log(message);
+```
+
+---
+
+## `no-unnecessary-await`
+
+Warns when `await` does not change the observable result and can be removed. Returning a promise directly preserves fulfillment, rejection and cancellation without adding an unnecessary suspension point.
+
+| Default | Category | Autofix |
+|---------|----------|---------|
+| `warn` | style | yes |
+
+**Bad**:
+
+```rsts
+const load = async (): Promise<i32> => {
+    return await fetchValue();
+};
+```
+
+**Good**:
+
+```rsts
+const load = async (): Promise<i32> => {
+    return fetchValue();
+};
 ```
 
 ---
