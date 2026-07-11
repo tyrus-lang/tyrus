@@ -1260,6 +1260,12 @@ impl Parser {
                         } else {
                             self.parse_array_destructure_bindings(mutable)?
                         };
+                        // `for...in` yields string keys, which cannot be
+                        // destructured; only `for...of` binds destructurable
+                        // elements.
+                        if matches!(self.peek(), Some(Token::In)) {
+                            return Err("`for...in` does not support destructuring; its keys are strings — use `for...of` to destructure elements, or bind a single name".to_string());
+                        }
                         self.expect(&Token::Of)?;
                         let iterable = self.parse_expr()?;
                         self.expect(&Token::RParen)?;
