@@ -264,3 +264,74 @@ fn import_escaping_the_project_root_is_rejected() {
 
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn renames_return_type_of_a_nested_arrow_in_an_imported_module() {
+    // A nested arrow's return type used to be skipped by the module renamer, so
+    // an interface returned by an arrow inside an exported function kept its
+    // original name and later crashed codegen with "unknown interface".
+    let root = std::env::temp_dir().join(format!(
+        "rsts-module-nested-arrow-rename-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("model.rsts"),
+        r#"
+            export interface Account {
+                id: i32;
+            }
+            export const run = (): void => {
+                const make = (): Account => {
+                    return { id: 1 };
+                };
+                console.log(make().id);
+            };
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.rsts"),
+        r#"
+            import { run } from "./model";
+            const main = (): void => {
+                run();
+            };
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.rsts"), None).unwrap();
+    // The nested arrow lives in the body of the renamed `run` function; its
+    // return type must be the renamed interface, never the bare `Account`.
+    let mut nested_ret_types = Vec::new();
+    for item in &program.items {
+        if let Item::FnDecl { body, .. } = item {
+            collect_nested_arrow_return_types(body, &mut nested_ret_types);
+        }
+    }
+    assert!(
+        !nested_ret_types.is_empty(),
+        "expected to find a nested arrow with a return type"
+    );
+    assert!(
+        nested_ret_types
+            .iter()
+            .all(|ty| !matches!(ty, Type::Named(name) if name == "Account")),
+        "a nested arrow kept the unrenamed interface `Account`: {nested_ret_types:?}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn collect_nested_arrow_return_types(body: &[Stmt], out: &mut Vec<Type>) {
+    for statement in body {
+        if let Stmt::VarDecl {
+            value: Some(Expr::ArrowFn { ret_type, .. }),
+            ..
+        } = statement
+        {
+            out.push(ret_type.clone());
+        }
+    }
+}

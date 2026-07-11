@@ -907,7 +907,12 @@ impl Renamer {
                     self.rename_expr(initial);
                 }
             }
-            Expr::ArrowFn { params, body, .. } => {
+            Expr::ArrowFn {
+                params,
+                ret_type,
+                body,
+                ..
+            } => {
                 self.push_scope();
                 for param in params {
                     self.rename_type(&mut param.ty);
@@ -915,6 +920,7 @@ impl Renamer {
                         self.declare_local(name);
                     }
                 }
+                self.rename_type(ret_type);
                 self.rename_stmts(body);
                 self.pop_scope();
             }
