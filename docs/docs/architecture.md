@@ -9,7 +9,7 @@ rsts is implemented as a native compiler pipeline. Source code is lexed, parsed,
 
 ## Compiler Pipeline
 
-<!-- @include: ../.fragments/compiler-pipeline.md -->
+<!-- @include: ../.fragments/docs/architecture/compiler-pipeline.md -->
 
 The lexer turns source text into tokens. The parser builds the AST. The type checker resolves scopes, imports, inferred types, assignability, generics, object shapes, and diagnostics. The borrow checker enforces Rust-inspired ownership and borrowing. Codegen emits LLVM IR and calls the native runtime for console I/O, HTTP, filesystem, prompts, validation, and other standard APIs.
 

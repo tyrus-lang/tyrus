@@ -84,7 +84,7 @@ This is a details block.
 
 Check out the documentation for the [full list of markdown extensions](https://vitepress.dev/guide/markdown).
 
-<LinkCard url="[https://titenq.com.br](https://titenq.com.br)">
+<ExampleLinkCard url="[https://titenq.com.br](https://titenq.com.br)">
   <template #title>Project Hub</template>
   <template #description>Developer Tools Hub.</template>
-</LinkCard>
+</ExampleLinkCard>
