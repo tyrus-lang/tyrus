@@ -798,12 +798,32 @@ impl Parser {
     // ── Program ──────────────────────────────────────────────────────────────
 
     pub fn parse_program(&mut self) -> Result<Program, ParseError> {
-        self.parse_program_inner().map_err(|message| {
-            // Prefer a structured diagnostic stashed by a binding helper (for
-            // example `E0003` for a reserved keyword) over the plain message.
-            self.pending_error
-                .take()
-                .unwrap_or_else(|| ParseError::new(message))
+        // Run the recursive descent on a dedicated large stack so that deeply
+        // nested input trips the `MAX_RECURSION_DEPTH` guard with a clean error
+        // instead of exhausting the caller's (often 2 MiB) stack first. Each
+        // nesting level walks the full precedence chain (~15 frames), so on a
+        // small stack a pathological input overflows around depth 30 — before
+        // the depth-32 guard can fire. A 64 MiB stack keeps the logical guard
+        // authoritative, mirroring how rustc and tsc parse on an oversized
+        // stack. The scoped thread borrows `self` and is joined before returning.
+        const PARSER_STACK_SIZE: usize = 64 * 1024 * 1024;
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .name("rsts-parser".into())
+                .stack_size(PARSER_STACK_SIZE)
+                .spawn_scoped(scope, move || {
+                    self.parse_program_inner().map_err(|message| {
+                        // Prefer a structured diagnostic stashed by a binding
+                        // helper (for example `E0003` for a reserved keyword)
+                        // over the plain message.
+                        self.pending_error
+                            .take()
+                            .unwrap_or_else(|| ParseError::new(message))
+                    })
+                })
+                .expect("failed to spawn the rsts parser thread")
+                .join()
+                .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
         })
     }
 
