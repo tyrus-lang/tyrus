@@ -45,6 +45,17 @@ const numbers: i32[] = [1, 2, 3];
 const doubled: i32[] = numbers.map(double); // used as a callback
 ```
 
+A function can also return a function. The returned value keeps its function type, so a binding that receives it stays callable without an annotation.
+
+```rsts
+const makeAdder = (base: i32): (value: i32) => i32 => {
+    return (value: i32): i32 => base + value;
+};
+
+const add5 = makeAdder(5); // inferred as `(i32) => i32`
+console.log(add5(3)); // 8
+```
+
 
 ## Mutable Parameters
 

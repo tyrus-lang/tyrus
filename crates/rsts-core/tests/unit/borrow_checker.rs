@@ -531,3 +531,26 @@ fn tuple_with_non_copy_element_moves() {
         "expected a move error, got: {errors:?}"
     );
 }
+
+#[test]
+fn call_returning_a_function_stays_callable_without_an_annotation() {
+    // `const add5 = makeAdder(5)` used to be rejected as "not callable": the
+    // binding inferred no function type from the call, so invoking it failed.
+    let errors = errors_for(
+        "const makeAdder = (base: i32): (value: i32) => i32 => { return (value: i32): i32 => base + value; };\
+         const main = (): void => { const add5 = makeAdder(5); console.log(add5(3)); };",
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn call_returning_a_non_function_is_still_not_callable() {
+    let errors = errors_for(
+        "const getNumber = (): i32 => 7;\
+         const main = (): void => { const value = getNumber(); console.log(value(3)); };",
+    );
+    assert!(
+        errors.iter().any(|error| error.contains("is not callable")),
+        "expected a not-callable error, got: {errors:?}"
+    );
+}
