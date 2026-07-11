@@ -2569,6 +2569,49 @@ fn try_catch_finally_emits_after_block() {
 }
 
 #[test]
+fn finally_runs_for_early_return_and_rethrow_paths() {
+    let source = r#"
+        const finishEarly = (): i32 => {
+            try {
+                return 42;
+            } catch (error: string) {
+                return 0;
+            } finally {
+                console.log("return cleanup");
+            }
+        };
+
+        const rethrow = (): void => {
+            try {
+                throw "inner";
+            } catch (error: string) {
+                throw error;
+            } finally {
+                console.log("throw cleanup");
+            }
+        };
+    "#;
+    let tokens: Vec<Token> = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-try-finally-control-flow-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "try_finally_control_flow",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    assert!(ir.contains("return cleanup"));
+    assert!(ir.contains("throw cleanup"));
+    assert!(ir.contains("throw.longjmp"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
 fn user_main_with_arithmetic_and_for_of_emits_valid_ir() {
     // Regression: a user-defined `main` (the program entry point) containing an
     // overflow-checked `+` and a `for...of` loop must produce valid LLVM IR.

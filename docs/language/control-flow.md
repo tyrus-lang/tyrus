@@ -169,6 +169,8 @@ try {
 }
 ```
 
+The `finally` block runs before control leaves `try` or `catch`, including through `return`, `throw`, `break`, or `continue`.
+
 ::: warning Avoid unsafe finally flow
 Returning, throwing, breaking, or continuing from `finally` can override the original control flow and is reported by lint rules.
 :::

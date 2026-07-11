@@ -2376,7 +2376,7 @@ try {
 
 #### Limitations (v1)
 
-- Early `return` inside a `try` body does not execute the `finally` block.
+- `finally` executes before control leaves `try` or `catch` through `return`, `throw`, `break`, or `continue`. A control-flow statement inside `finally` can replace the pending exit and is reported by `no-unsafe-finally`.
 
 ### Control flow
 

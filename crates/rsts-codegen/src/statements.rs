@@ -244,6 +244,10 @@ impl<'ctx> Codegen<'ctx> {
                     Some(e) => {
                         if matches!(self.return_types.last(), Some(Type::Void)) {
                             self.emit_expr(e)?;
+                            self.emit_pending_finally(fn_val, false, None)?;
+                            if self.current_block_terminated() {
+                                return Ok(());
+                            }
                             self.builder.build_return(None).unwrap();
                             return Ok(());
                         }
@@ -252,9 +256,17 @@ impl<'ctx> Codegen<'ctx> {
                         } else {
                             self.emit_expr(e)?
                         };
+                        self.emit_pending_finally(fn_val, false, None)?;
+                        if self.current_block_terminated() {
+                            return Ok(());
+                        }
                         self.builder.build_return(Some(&val)).unwrap();
                     }
                     None => {
+                        self.emit_pending_finally(fn_val, false, None)?;
+                        if self.current_block_terminated() {
+                            return Ok(());
+                        }
                         let returns_optional = matches!(
                             self.return_types.last(),
                             Some(ty) if matches!(transparent_codegen_type(ty), Type::Optional(_))
@@ -281,6 +293,11 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             Stmt::Break => {
+                let loop_depth = self.loop_stack.len();
+                self.emit_pending_finally(fn_val, false, Some(loop_depth))?;
+                if self.current_block_terminated() {
+                    return Ok(());
+                }
                 let (_, break_bb) = self
                     .loop_stack
                     .last()
@@ -290,6 +307,11 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             Stmt::Continue => {
+                let loop_depth = self.loop_stack.len();
+                self.emit_pending_finally(fn_val, false, Some(loop_depth))?;
+                if self.current_block_terminated() {
+                    return Ok(());
+                }
                 let (continue_bb, _) = self
                     .loop_stack
                     .last()
@@ -1849,6 +1871,21 @@ impl<'ctx> Codegen<'ctx> {
         expr: &Expr,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
+        let value = self.emit_expr(expr)?;
+        let is_string = matches!(self.expr_type_hint(expr).as_ref(), Some(Type::Str) | None);
+        self.emit_pending_finally(fn_val, true, None)?;
+        if self.current_block_terminated() {
+            return Ok(());
+        }
+        self.emit_throw_value(value, is_string, fn_val)
+    }
+
+    fn emit_throw_value(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        is_string: bool,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_ty = self.context.i32_type();
         let ctx_ty = self.catch_ctx_type();
@@ -1874,7 +1911,6 @@ impl<'ctx> Codegen<'ctx> {
 
         // ── Caught: store value to ctx.err_ptr and longjmp ───────────────────
         self.builder.position_at_end(do_throw_bb);
-        let value = self.emit_expr(expr)?;
         // Load ctx.err_ptr (field 1) and store the thrown value there.
         let err_ptr_field = self
             .builder
@@ -1908,17 +1944,15 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_global_string_ptr("uncaught exception: %s\n", "throw.fmt")
             .unwrap();
-        let msg: BasicValueEnum<'ctx> =
-            if matches!(self.expr_type_hint(expr).as_ref(), Some(Type::Str) | None) {
-                // Re-emit the expression in the uncaught block.
-                self.emit_expr(expr)?
-            } else {
-                let s = self
-                    .builder
-                    .build_global_string_ptr("<error>", "throw.generic")
-                    .unwrap();
-                s.as_pointer_value().into()
-            };
+        let msg: BasicValueEnum<'ctx> = if is_string {
+            value
+        } else {
+            let s = self
+                .builder
+                .build_global_string_ptr("<error>", "throw.generic")
+                .unwrap();
+            s.as_pointer_value().into()
+        };
         self.builder
             .build_call(
                 dprintf,
@@ -1937,6 +1971,34 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_unreachable().unwrap();
 
         let _ = fn_val;
+        Ok(())
+    }
+
+    fn emit_pending_finally(
+        &mut self,
+        fn_val: FunctionValue<'ctx>,
+        for_throw: bool,
+        exiting_loop_depth: Option<usize>,
+    ) -> Result<(), String> {
+        let saved = self.finally_scopes.clone();
+        while let Some(scope) = self.finally_scopes.pop() {
+            if for_throw && !scope.catches_throw {
+                break;
+            }
+            if exiting_loop_depth.is_some_and(|depth| scope.loop_depth < depth) {
+                continue;
+            }
+            for stmt in &scope.body {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(stmt, fn_val)?;
+            }
+            if self.current_block_terminated() {
+                break;
+            }
+        }
+        self.finally_scopes = saved;
         Ok(())
     }
 
@@ -2028,6 +2090,13 @@ impl<'ctx> Codegen<'ctx> {
 
         // ── Try body ──────────────────────────────────────────────────────────
         self.builder.position_at_end(try_body_bb);
+        if let Some(body) = finally_body {
+            self.finally_scopes.push(FinallyScope {
+                body: body.to_vec(),
+                catches_throw: false,
+                loop_depth: self.loop_stack.len(),
+            });
+        }
         self.push_scope();
         for stmt in try_body {
             if self.current_block_terminated() {
@@ -2036,6 +2105,9 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_stmt(stmt, fn_val)?;
         }
         self.pop_scope();
+        if finally_body.is_some() {
+            self.finally_scopes.pop();
+        }
         if !self.current_block_terminated() {
             // Normal exit: restore rsts.catch.top to prev before continuing.
             self.builder.build_store(catch_top_ptr, prev).unwrap();
@@ -2047,6 +2119,13 @@ impl<'ctx> Codegen<'ctx> {
         // Restore rsts.catch.top first so that a throw inside catch targets
         // the outer frame rather than re-entering this one.
         self.builder.build_store(catch_top_ptr, prev).unwrap();
+        if let Some(body) = finally_body {
+            self.finally_scopes.push(FinallyScope {
+                body: body.to_vec(),
+                catches_throw: true,
+                loop_depth: self.loop_stack.len(),
+            });
+        }
         self.push_scope();
         let e_val = self
             .builder
@@ -2065,6 +2144,9 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_stmt(stmt, fn_val)?;
         }
         self.pop_scope();
+        if finally_body.is_some() {
+            self.finally_scopes.pop();
+        }
         if !self.current_block_terminated() {
             self.builder.build_unconditional_branch(after_bb).unwrap();
         }

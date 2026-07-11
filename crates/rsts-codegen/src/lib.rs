@@ -71,6 +71,7 @@ pub struct Codegen<'ctx> {
     arrow_fn_count: usize,
     /// Loop nest stack: (continue_bb, break_bb)
     loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
+    finally_scopes: Vec<FinallyScope>,
     /// Whether the binary is compiled with optimizations (release).
     /// When false (debug), runtime checks for overflow and narrowing casts are added.
     optimized: bool,
@@ -81,6 +82,13 @@ pub struct Codegen<'ctx> {
     env_var_types: HashMap<String, Type>,
     /// Pipeline topic values. The innermost value is used by `%`.
     topic_values: Vec<(BasicValueEnum<'ctx>, Type)>,
+}
+
+#[derive(Clone)]
+struct FinallyScope {
+    body: Vec<Stmt>,
+    catches_throw: bool,
+    loop_depth: usize,
 }
 
 struct EnvStartup {

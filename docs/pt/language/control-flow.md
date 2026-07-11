@@ -169,6 +169,8 @@ try {
 }
 ```
 
+O bloco `finally` executa antes de o controle sair de `try` ou `catch`, inclusive por `return`, `throw`, `break` ou `continue`.
+
 ::: warning Evite fluxo inseguro em finally
 Retornar, lançar, dar break ou continue em `finally` pode sobrescrever o fluxo original e é reportado por regras de lint.
 :::

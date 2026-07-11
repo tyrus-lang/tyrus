@@ -185,6 +185,7 @@ impl<'ctx> Codegen<'ctx> {
             enums: HashMap::new(),
             arrow_fn_count: 0,
             loop_stack: Vec::new(),
+            finally_scopes: Vec::new(),
             optimized: optimize,
             env_startup: None,
             env_var_types: HashMap::new(),
