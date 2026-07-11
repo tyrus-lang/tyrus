@@ -29,18 +29,15 @@ pub struct ProjectInfo {
 }
 
 #[derive(Deserialize, Serialize, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct BuildConfig {
-    pub entry: String,
     #[serde(default)]
     pub optimize: bool,
 }
 
 impl Default for BuildConfig {
     fn default() -> Self {
-        Self {
-            entry: "src/main.rsts".to_string(),
-            optimize: false,
-        }
+        Self { optimize: false }
     }
 }
 
@@ -261,8 +258,19 @@ mod tests {
             }"#,
         )
         .unwrap();
-        assert_eq!(config.build.entry, "src/main.rsts");
         assert!(!config.security.unwrap().env_sealed);
+    }
+
+    #[test]
+    fn rejects_the_removed_build_entry_property() {
+        let error = serde_json::from_str::<ProjectConfig>(
+            r#"{
+                "project": { "name": "app", "version": "0.1.0" },
+                "build": { "entry": "main.rsts" }
+            }"#,
+        )
+        .expect_err("build.entry must no longer be accepted");
+        assert!(error.to_string().contains("unknown field `entry`"));
     }
 
     #[test]
@@ -270,7 +278,6 @@ mod tests {
         let merged = merge_project_config_json(
             r#"{
                 "project": { "name": "app", "version": "1.2.3" },
-                "build": { "entry": "src/app.rsts" },
                 "security": { "envSealed": true }
             }"#,
             "fallback",
@@ -281,7 +288,6 @@ mod tests {
         assert_eq!(value["project"]["name"], "app");
         assert_eq!(value["project"]["version"], "1.2.3");
         assert_eq!(value["project"]["authors"], serde_json::json!([]));
-        assert_eq!(value["build"]["entry"], "src/app.rsts");
         assert_eq!(value["scripts"]["lint"], "rsts lint");
         assert_eq!(value["security"]["envFile"], ".env");
         assert_eq!(value["security"]["envSealed"], true);

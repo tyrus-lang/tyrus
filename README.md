@@ -288,7 +288,7 @@ The formatter parses the source into an AST and then prints every node back with
 
 **File:** `crates/rsts-core/src/project.rs`
 
-Reads the `rsts.json` manifest file from the project root. Provides the project name, entry point path, build flags, and dependencies to the CLI and the compiler pipeline.
+Reads the `rsts.json` manifest file from the project root. Provides the project name, build flags, and dependencies to the CLI and the compiler pipeline.
 
 ---
 
@@ -331,7 +331,7 @@ my-project/
 ├── .env.example       # mirror with values cleared (safe to commit)
 ├── .gitignore
 ├── src/
-│   └── main.rsts      # entry point (required)
+│   └── main.rsts      # required entry file with the main function
 └── target/
     ├── my-project.ll  # generated LLVM IR (intermediate)
     └── my-project     # compiled native binary
@@ -350,7 +350,6 @@ my-project/
     "description": "My first rsts project"
   },
   "build": {
-    "entry": "src/main.rsts",
     "optimize": false
   },
   "security": {
@@ -360,6 +359,8 @@ my-project/
   "dependencies": {}
 }
 ```
+
+Every executable project starts at `src/main.rsts`, which must declare `const main = (): void => { ... };`. The path and function signature are fixed and are not configurable in `rsts.json`.
 
 The optional `security.envFile` points at a `.env` file whose variables are statically typed and validated. See [Environment variables](#environment-variables).
 

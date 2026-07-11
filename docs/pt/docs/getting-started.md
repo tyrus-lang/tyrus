@@ -47,15 +47,17 @@ Os targets suportados são `script`, `cli` e `api`. O projeto gerado inclui `rst
 
 ## Primeiro Programa
 
-Crie um pequeno arquivo no ponto de entrada do projeto gerado:
+Edite o arquivo obrigatório `src/main.rsts`:
 
 ```rsts
 function add(left: i32, right: i32): i32 {
     return left + right;
 }
 
-console.log(add(20, 22));
-console.log("assert:", 42);
+const main = (): void => {
+    console.log(add(20, 22));
+    console.log("assert:", 42);
+};
 ```
 
 Execute com:

@@ -22,7 +22,7 @@ my-project/
     └── my-project
 ```
 
-`src/main.rsts` es el punto de entrada obligatorio, salvo que `build.entry` apunte a otro archivo. `target/<name>.ll` es el LLVM IR generado. `target/<name>` es el binario nativo compilado.
+`src/main.rsts` es el archivo de entrada obligatorio y debe declarar `const main = (): void => { ... };`. La ruta y la firma de la función son fijas. `target/<name>.ll` es el LLVM IR generado. `target/<name>` es el binario nativo compilado.
 
 ## rsts.json
 
@@ -35,7 +35,6 @@ my-project/
     "description": "My first rsts project"
   },
   "build": {
-    "entry": "src/main.rsts",
     "optimize": false
   },
   "security": {
@@ -46,7 +45,7 @@ my-project/
 }
 ```
 
-`project` describe metadata del paquete. `build.entry` elige el archivo fuente compilado por `rsts build` y `rsts run`. `security.envFile` habilita análisis tipado de entorno. `security.envSealed` cambia la carga de entorno en runtime por un artefacto sealed cifrado.
+`project` describe metadata del paquete. `build.optimize` selecciona el modo de optimización predeterminado. `security.envFile` habilita análisis tipado de entorno. `security.envSealed` cambia la carga de entorno en runtime por un artefacto sealed cifrado.
 
 ## Sitio de Documentación
 

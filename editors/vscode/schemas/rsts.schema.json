@@ -39,13 +39,8 @@
     "build": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Optional build configuration. When omitted, rsts uses `src/main.rsts` as the entry point and disables optimization by default.",
+      "description": "Optional build configuration. When omitted, optimization is disabled by default.",
       "properties": {
-        "entry": {
-          "type": "string",
-          "default": "src/main.rsts",
-          "description": "The entry point source file, relative to the project root. Defaults to `src/main.rsts`."
-        },
         "optimize": {
           "type": "boolean",
           "default": false,

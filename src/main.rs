@@ -359,9 +359,11 @@ fn write_target_sources(root: &Path, target: Target) {
                     "// Welcome to rsts!\n",
                     "// TypeScript syntax, Rust semantics.\n",
                     "\n",
-                    "const environment: string = process.env.RSTS_ENV;\n",
-                    "console.log(\"hello, rsts!\");\n",
-                    "console.log(environment);\n",
+                    "const main = (): void => {\n",
+                    "    const environment: string = process.env.RSTS_ENV;\n",
+                    "    console.log(\"hello, rsts!\");\n",
+                    "    console.log(environment);\n",
+                    "};\n",
                 ),
             )
             .unwrap();
@@ -442,9 +444,11 @@ fn write_target_sources(root: &Path, target: Target) {
                     "import { createRouter } from \"rsts:http\";\n",
                     "import { registerUserRoutes } from \"./routes/user\";\n",
                     "\n",
-                    "const app: HttpRouter = createRouter();\n",
-                    "registerUserRoutes(app);\n",
-                    "app.listen(3000);\n",
+                    "const main = (): void => {\n",
+                    "    const app: HttpRouter = createRouter();\n",
+                    "    registerUserRoutes(app);\n",
+                    "    app.listen(3000);\n",
+                    "};\n",
                 ),
             )
             .unwrap();
@@ -888,9 +892,9 @@ fn cmd_check(dir: &Path) {
         eprintln!("{e}");
         process::exit(1);
     });
-    let entry = dir.join(&config.build.entry);
+    let entry = dir.join("src/main.rsts");
     if !entry.exists() {
-        eprintln!("error: entry point `{}` not found", config.build.entry);
+        eprintln!("error: required entry file `src/main.rsts` not found");
         process::exit(1);
     }
     println!(
@@ -922,12 +926,35 @@ fn cmd_check(dir: &Path) {
 
     // `load_program` resolves, parses and semantically analyzes every module,
     // exiting non-zero with rendered diagnostics on the first error.
-    module_loader::load_program(&entry, env_schema.as_ref()).unwrap_or_else(|e| {
+    let program = module_loader::load_program(&entry, env_schema.as_ref()).unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(1);
     });
+    require_main_function(&program);
 
     println!("  Finished — no errors");
+}
+
+fn require_main_function(program: &rsts_core::ast::Program) {
+    use rsts_core::ast::{Item, Type};
+
+    let main = program.items.iter().find_map(|item| match item {
+        Item::FnDecl {
+            name,
+            params,
+            ret_type,
+            ..
+        } if name == "main" => Some((params, ret_type)),
+        _ => None,
+    });
+    let Some((params, ret_type)) = main else {
+        eprintln!("error: `src/main.rsts` must declare `const main = (): void => {{ ... }};`");
+        process::exit(1);
+    };
+    if !params.is_empty() || !matches!(ret_type, Type::Void) {
+        eprintln!("error: `main` must have the signature `(): void`");
+        process::exit(1);
+    }
 }
 
 /// Replaces the program entry point with a generated `main` that runs each
@@ -982,10 +1009,10 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) 
     });
 
     let project_name = &config.project.name;
-    let entry = dir.join(&config.build.entry);
+    let entry = dir.join("src/main.rsts");
 
     if !entry.exists() {
-        eprintln!("error: entry point `{}` not found", config.build.entry);
+        eprintln!("error: required entry file `src/main.rsts` not found");
         process::exit(1);
     }
 
@@ -1042,6 +1069,7 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) 
             eprintln!("{e}");
             process::exit(1);
         });
+    require_main_function(&program);
 
     // In test mode, replace the entry point with a harness that runs every
     // `@test` function, isolating failures with try/catch.
