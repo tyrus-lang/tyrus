@@ -9283,6 +9283,49 @@ fn stmt_always_returns(statement: &Stmt) -> bool {
             else_block: Some(else_block),
             ..
         }) => block_always_returns(then_block) && block_always_returns(else_block),
+        // A `while (true)` with no `break` targeting it never falls through: it
+        // loops forever or diverges via an inner `return`/`throw`, so it
+        // satisfies any return type (including `never`).
+        Stmt::While { cond, body } => {
+            matches!(cond, Expr::BoolLit(true)) && !block_has_loop_break(body)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a statement block contains a `break` that would exit the enclosing
+/// loop — one not nested inside another loop or a `switch`/`match`, which would
+/// capture the `break` themselves.
+fn block_has_loop_break(body: &[Stmt]) -> bool {
+    body.iter().any(stmt_has_loop_break)
+}
+
+fn stmt_has_loop_break(statement: &Stmt) -> bool {
+    match statement {
+        Stmt::Break => true,
+        Stmt::Expr(Expr::If {
+            then_block,
+            else_block,
+            ..
+        }) => {
+            block_has_loop_break(then_block)
+                || else_block
+                    .as_ref()
+                    .is_some_and(|block| block_has_loop_break(block))
+        }
+        Stmt::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            block_has_loop_break(try_body)
+                || block_has_loop_break(catch_body)
+                || finally_body
+                    .as_ref()
+                    .is_some_and(|block| block_has_loop_break(block))
+        }
+        // Nested loops and `switch`/`match` capture their own `break`.
         _ => false,
     }
 }

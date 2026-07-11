@@ -1898,3 +1898,48 @@ fn accepts_literal_types_inside_unions_and_fields() {
         "#,
     );
 }
+
+#[test]
+fn interface_extends_inherits_required_fields() {
+    // `interface Person extends Age` requires both the inherited and the own
+    // fields; an interface that extends another and adds nothing has just the
+    // inherited fields.
+    assert_well_typed(
+        r#"
+            interface Age {
+                age: u32;
+            }
+            interface Person extends Age {
+                name: string;
+            }
+            interface JustAge extends Age {}
+            const run = (): void => {
+                const person: Person = { age: 30, name: "Ada" };
+                console.log(person.name, person.age);
+                const only: JustAge = { age: 25 };
+                console.log(only.age);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn never_function_via_infinite_loop_is_accepted() {
+    // A `while (true)` with no `break` never falls through, so it satisfies a
+    // `never` return type and an inner-only return.
+    assert_well_typed(
+        r#"
+            const spin = (): never => {
+                while (true) {}
+            };
+            const loopReturn = (): i32 => {
+                while (true) {
+                    return 5;
+                }
+            };
+            const run = (): void => {
+                console.log("declared");
+            };
+        "#,
+    );
+}

@@ -870,3 +870,12 @@ fn nominal_interface_mismatch_explains_and_stays_e0308() {
     );
     assert!(codes.contains(&"E0308"), "unexpected codes: {codes:?}");
 }
+
+#[test]
+fn interface_extends_still_requires_inherited_fields() {
+    // Omitting an inherited field is rejected like any missing field.
+    let codes = error_codes(
+        "interface Age { age: u32; } interface Person extends Age { name: string; } const run = (): void => { const p: Person = { name: \"Ada\" }; console.log(p.name); };",
+    );
+    assert!(codes.contains(&"E2741"), "unexpected codes: {codes:?}");
+}

@@ -31,6 +31,28 @@ const renamed: User = {
 
 `readonly` impide reasignar el campo. Los campos opcionales se leen como `T?` y deben tratarse con narrowing o `??`. Los literales de objeto se comprueban para campos ausentes, extra y con tipo incorrecto. Object spread crea updates inmutables con el mismo layout de interface del objeto fuente.
 
+## Herencia de Interface
+
+Una interface puede `extend` una o más interfaces para heredar sus campos. La interface hija exige todos los campos heredados más los propios, así que un valor del tipo hijo debe proporcionarlos todos. La herencia solo hace merge de campos — no hace que la hija sea asignable a la padre (ver el layout nominal abajo).
+
+```rsts
+interface Age {
+    age: u32;
+}
+
+interface Person extends Age {
+    name: string;
+}
+
+// `Person` requires both the inherited `age` and its own `name`.
+const person: Person = { age: 30, name: "Ada" };
+
+// An interface that extends another and adds nothing has just the inherited
+// fields.
+interface JustAge extends Age {}
+const onlyAge: JustAge = { age: 25 };
+```
+
 ## Layout Nativo Nominal
 
 A diferencia de TypeScript, rsts no trata toda forma de objeto compatible como intercambiable. Las interfaces son tipos producto nativos nombrados, así que pasar un `CompleteUser` donde se espera `SummaryUser` exige un objeto de conversión explícito.
