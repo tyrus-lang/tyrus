@@ -93,6 +93,7 @@ impl<'ctx> Codegen<'ctx> {
         value: StructValue<'ctx>,
         fields: &[Field],
     ) -> Result<(), String> {
+        self.emit_validation_issues_begin();
         for (index, field) in fields.iter().enumerate() {
             if field.decorators.is_empty() {
                 continue;
@@ -104,6 +105,7 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| error.to_string())?;
             self.emit_validator_checks(field_value, &storage_type, &field.decorators, &field.name)?;
         }
+        self.emit_validation_issues_finish();
         Ok(())
     }
 
@@ -1387,108 +1389,136 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_global_string_ptr(detail, "validation.detail")
                 .unwrap();
-            let issue_type = self
-                .llvm_type(&Type::Named("ValidationIssue".to_string()))
-                .into_struct_type();
-            let mut issue = issue_type.const_zero();
-            issue = self
-                .builder
-                .build_insert_value(
-                    issue,
-                    target.as_pointer_value(),
-                    0,
-                    "validation.issue.target",
-                )
-                .unwrap()
-                .into_struct_value();
-            issue = self
-                .builder
-                .build_insert_value(
-                    issue,
-                    validator.as_pointer_value(),
-                    1,
-                    "validation.issue.validator",
-                )
-                .unwrap()
-                .into_struct_value();
-            issue = self
-                .builder
-                .build_insert_value(
-                    issue,
-                    detail.as_pointer_value(),
-                    2,
-                    "validation.issue.message",
-                )
-                .unwrap()
-                .into_struct_value();
-            let malloc =
-                self.declare_libc_fn("malloc", &[self.usize_type().into()], Some(ptr_type.into()));
-            let issue_slot = self
-                .builder
+            let add = self.declare_libc_fn(
+                "rsts_validation_issue_add",
+                &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+                None,
+            );
+            self.builder
                 .build_call(
-                    malloc,
-                    &[issue_type.size_of().unwrap().into()],
-                    "validation.issue",
+                    add,
+                    &[
+                        target.as_pointer_value().into(),
+                        validator.as_pointer_value().into(),
+                        detail.as_pointer_value().into(),
+                    ],
+                    "",
                 )
-                .unwrap()
-                .try_as_basic_value()
-                .basic()
-                .unwrap()
-                .into_pointer_value();
-            self.builder.build_store(issue_slot, issue).unwrap();
-            let array_type = self
-                .llvm_type(&Type::Array(Box::new(Type::Named(
-                    "ValidationIssue".to_string(),
-                ))))
-                .into_struct_type();
-            let one = self.usize_type().const_int(1, false);
-            let mut issues = array_type.const_zero();
-            issues = self
-                .builder
-                .build_insert_value(issues, issue_slot, 0, "validation.issues.data")
-                .unwrap()
-                .into_struct_value();
-            issues = self
-                .builder
-                .build_insert_value(issues, one, 1, "validation.issues.length")
-                .unwrap()
-                .into_struct_value();
-            issues = self
-                .builder
-                .build_insert_value(issues, one, 2, "validation.issues.capacity")
-                .unwrap()
-                .into_struct_value();
-            let error_type = self
-                .llvm_type(&Type::Named("ValidationError".to_string()))
-                .into_struct_type();
-            let name = self
-                .builder
-                .build_global_string_ptr("ValidationError", "validation.name")
                 .unwrap();
-            let mut error = error_type.const_zero();
-            error = self
-                .builder
-                .build_insert_value(error, name.as_pointer_value(), 0, "validation.error.name")
-                .unwrap()
-                .into_struct_value();
-            error = self
-                .builder
-                .build_insert_value(
-                    error,
-                    message.as_pointer_value(),
-                    1,
-                    "validation.error.message",
-                )
-                .unwrap()
-                .into_struct_value();
-            error = self
-                .builder
-                .build_insert_value(error, issues, 2, "validation.error.issues")
-                .unwrap()
-                .into_struct_value();
-            self.emit_throw_value(error.into(), false, function)
-                .expect("validation throw emission failed");
+            self.builder.build_unconditional_branch(valid).unwrap();
         }
+        self.builder.position_at_end(valid);
+    }
+
+    pub(super) fn emit_validation_issues_begin(&self) {
+        let begin = self.declare_libc_fn("rsts_validation_issues_begin", &[], None);
+        self.builder.build_call(begin, &[], "").unwrap();
+    }
+
+    pub(super) fn emit_validation_issues_finish(&self) {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: validation collection outside function");
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let usize_type = self.usize_type();
+        let count_fn =
+            self.declare_libc_fn("rsts_validation_issues_count", &[], Some(usize_type.into()));
+        let count = self
+            .builder
+            .build_call(count_fn, &[], "validation.issues.count")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let has_issues = self
+            .builder
+            .build_int_compare(
+                IntPredicate::NE,
+                count,
+                usize_type.const_zero(),
+                "validation.issues.present",
+            )
+            .unwrap();
+        let failure = self
+            .context
+            .append_basic_block(function, "validation.collection.failure");
+        let valid = self
+            .context
+            .append_basic_block(function, "validation.collection.ok");
+        self.builder
+            .build_conditional_branch(has_issues, failure, valid)
+            .unwrap();
+        self.builder.position_at_end(failure);
+        let take = self.declare_libc_fn("rsts_validation_issues_take", &[], Some(ptr_type.into()));
+        let data = self
+            .builder
+            .build_call(take, &[], "validation.issues.data")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let array_type = self
+            .llvm_type(&Type::Array(Box::new(Type::Named(
+                "ValidationIssue".to_string(),
+            ))))
+            .into_struct_type();
+        let mut issues = array_type.const_zero();
+        issues = self
+            .builder
+            .build_insert_value(issues, data, 0, "validation.issues.array.data")
+            .unwrap()
+            .into_struct_value();
+        issues = self
+            .builder
+            .build_insert_value(issues, count, 1, "validation.issues.array.length")
+            .unwrap()
+            .into_struct_value();
+        issues = self
+            .builder
+            .build_insert_value(issues, count, 2, "validation.issues.array.capacity")
+            .unwrap()
+            .into_struct_value();
+        let error_type = self
+            .llvm_type(&Type::Named("ValidationError".to_string()))
+            .into_struct_type();
+        let name = self
+            .builder
+            .build_global_string_ptr("ValidationError", "validation.name")
+            .unwrap();
+        let message = self
+            .builder
+            .build_global_string_ptr(
+                "one or more validation rules failed",
+                "validation.error.message",
+            )
+            .unwrap();
+        let mut error = error_type.const_zero();
+        error = self
+            .builder
+            .build_insert_value(error, name.as_pointer_value(), 0, "validation.error.name")
+            .unwrap()
+            .into_struct_value();
+        error = self
+            .builder
+            .build_insert_value(
+                error,
+                message.as_pointer_value(),
+                1,
+                "validation.error.message.value",
+            )
+            .unwrap()
+            .into_struct_value();
+        error = self
+            .builder
+            .build_insert_value(error, issues, 2, "validation.error.issues")
+            .unwrap()
+            .into_struct_value();
+        self.emit_throw_value(error.into(), false, function)
+            .expect("validation throw emission failed");
         self.builder.position_at_end(valid);
     }
 

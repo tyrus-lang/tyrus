@@ -83,20 +83,31 @@ Validation is applied automatically when typed objects are created or updated an
 
 Dynamic validation failures throw `ValidationError`; they do not stop the application when handled. `ValidationError.issues` is always present and contains at least one read-only `ValidationIssue`, so the same handling works whether one rule or several rules fail. A decorated function implicitly declares this effect. An intermediate function must catch it or propagate it with `throws ValidationError`, while `main` must handle every reachable error and cannot declare `throws`.
 
+One validation operation collects every failed rule before throwing: an object creation or update collects issues across all decorated fields, and a decorated function call collects issues across all decorated parameters. Issues preserve declaration and evaluation order. Separate operations throw separate `ValidationError` values and are never merged.
+
 ```rsts
-const acceptAge = (@min(18) age: i32): void => {
-    console.log("accepted age:", age);
-};
+interface SignupInput {
+    @minLength(3)
+    username: string;
 
-const readAge = (): i32 => 16;
+    @email()
+    email: string;
+}
 
-const register = (age: i32): void throws ValidationError => {
-    acceptAge(age);
+const readUsername = (): string => "a";
+const readEmail = (): string => "invalid";
+
+const buildSignup = (): SignupInput throws ValidationError => {
+    return {
+        username: readUsername(),
+        email: readEmail(),
+    };
 };
 
 const main = (): void => {
     try {
-        register(readAge());
+        const input: SignupInput = buildSignup();
+        console.log(input.username);
     } catch (error: ValidationError) {
         match (error.issues.length === (1 as usize)) {
             when (true) => {
@@ -116,6 +127,8 @@ const main = (): void => {
 ```
 
 `ValidationIssue` is normally inferred when an item is read from `error.issues`; developers do not construct or throw it. Passing an issue to a read-only helper does not require writing `&`.
+
+Reading and iterating `error.issues` inside the `catch` is the usual pattern. A direct move or return of `error.issues` is also safe: ownership follows the returned array instead of being released with the caught error.
 
 ```rsts
 const printIssue = (issue: ValidationIssue): void => {

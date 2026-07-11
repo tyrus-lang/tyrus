@@ -1930,6 +1930,8 @@ fn validator_failure_throws_structured_validation_error() {
         ir.contains("validation.error.issues") && ir.contains("throw.longjmp"),
         "validator failure should throw a structured ValidationError, got:\n{ir}"
     );
+    assert!(ir.contains("rsts_validation_issue_add"));
+    assert!(ir.contains("rsts_validation_issues_count"));
     assert!(!ir.contains("call void @rsts_panic_validation"));
     let failure_section = ir.split("validator.failure").nth(1).unwrap_or("");
     let next_block = failure_section
@@ -1939,6 +1941,107 @@ fn validator_failure_throws_structured_validation_error() {
     assert!(
         !next_block.contains("@puts"),
         "validator failure must not print via puts (stdout)"
+    );
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn caught_validation_error_releases_aggregated_issues() {
+    let source = r#"
+        const check = (@min(5) n: i32): void => { console.log(n); };
+        const read = (): i32 => 1;
+        const main = (): void => {
+            try { check(read()); }
+            catch (error: ValidationError) { console.log(error.issues.length); return; }
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-validator-cleanup-{}", std::process::id()));
+    compile(
+        &program,
+        "validator_cleanup",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("call void @rsts_validation_issues_free"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn validation_error_cleanup_covers_return_break_and_continue() {
+    let source = r#"
+        const check = (@min(5) n: i32): void => { console.log(n); };
+        const read = (): i32 => 1;
+        const returnFromCatch = (): void => {
+            try { check(read()); }
+            catch (error: ValidationError) { console.log(error.message); return; }
+        };
+        const breakFromCatch = (): void => {
+            while (true) {
+                try { check(read()); }
+                catch (error: ValidationError) { console.log(error.message); break; }
+            }
+        };
+        const continueFromCatch = (): void => {
+            let running: boolean = true;
+            while (running) {
+                running = false;
+                try { check(read()); }
+                catch (error: ValidationError) { console.log(error.message); continue; }
+            }
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-validator-cleanup-flow-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "validator_cleanup_flow",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.matches("call void @rsts_validation_issues_free").count() >= 3);
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn rethrow_transfers_validation_issue_ownership_to_outer_catch() {
+    let source = r#"
+        const check = (@min(5) n: i32): void => { console.log(n); };
+        const read = (): i32 => 1;
+        const main = (): void => {
+            try {
+                try { check(read()); }
+                catch (error: ValidationError) { throw error; }
+            } catch (error: ValidationError) {
+                console.log(error.issues.length);
+            }
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-validator-rethrow-{}", std::process::id()));
+    compile(
+        &program,
+        "validator_rethrow",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert_eq!(
+        ir.matches("call void @rsts_validation_issues_free").count(),
+        1
     );
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }

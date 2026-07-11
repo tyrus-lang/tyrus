@@ -78,6 +78,23 @@ fn accepts_caught_dynamic_decorated_object_validation() {
 }
 
 #[test]
+fn accepts_caught_dynamic_decorated_object_update_validation() {
+    let source = r#"
+        interface Input { @minLength(3) name: string; @email() email: string; }
+        const readName = (): string => "a";
+        const readEmail = (): string => "invalid";
+        const main = (): void => {
+            const valid: Input = { name: "Ada", email: "ada@example.com" };
+            try {
+                const updated: Input = { ...valid, name: readName(), email: readEmail() };
+                console.log(updated.name);
+            } catch (error: ValidationError) { console.log(error.issues.length); }
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn rejects_variable_type_mismatch() {
     assert_error("const age: i32 = \"twenty\";", "E0308");
 }

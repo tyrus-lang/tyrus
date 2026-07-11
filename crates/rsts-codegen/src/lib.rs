@@ -72,6 +72,7 @@ pub struct Codegen<'ctx> {
     /// Loop nest stack: (continue_bb, break_bb)
     loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
     finally_scopes: Vec<FinallyScope>,
+    validation_cleanup_scopes: Vec<ValidationCleanupScope<'ctx>>,
     /// Whether the binary is compiled with optimizations (release).
     /// When false (debug), runtime checks for overflow and narrowing casts are added.
     optimized: bool,
@@ -90,6 +91,13 @@ struct FinallyScope {
     body: Vec<Stmt>,
     catches_throw: bool,
     loop_depth: usize,
+}
+
+#[derive(Clone, Copy)]
+struct ValidationCleanupScope<'ctx> {
+    error_slot: PointerValue<'ctx>,
+    loop_depth: usize,
+    transferred: bool,
 }
 
 struct EnvStartup {

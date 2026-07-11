@@ -240,6 +240,7 @@ impl<'ctx> Codegen<'ctx> {
             arrow_fn_count: 0,
             loop_stack: Vec::new(),
             finally_scopes: Vec::new(),
+            validation_cleanup_scopes: Vec::new(),
             optimized: optimize,
             env_startup: None,
             env_var_types: HashMap::new(),
@@ -1314,6 +1315,13 @@ impl<'ctx> Codegen<'ctx> {
         let result = (|| -> Result<(), String> {
             let entry = self.context.append_basic_block(function, "entry");
             self.builder.position_at_end(entry);
+            let collects_parameter_issues = definition
+                .params
+                .iter()
+                .any(|parameter| !parameter.decorators.is_empty());
+            if collects_parameter_issues {
+                self.emit_validation_issues_begin();
+            }
             for (index, (parameter, concrete_type)) in
                 definition.params.iter().zip(&params).enumerate()
             {
@@ -1435,6 +1443,9 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
             }
+            if collects_parameter_issues {
+                self.emit_validation_issues_finish();
+            }
             for statement in &definition.body {
                 self.emit_stmt(statement, function)?;
             }
@@ -1521,6 +1532,11 @@ impl<'ctx> Codegen<'ctx> {
                 // Default values are resolved at the call site, so the function
                 // body always receives a concrete value or a null pointer (for
                 // optional params without a default).
+                let collects_parameter_issues =
+                    params.iter().any(|param| !param.decorators.is_empty());
+                if collects_parameter_issues {
+                    self.emit_validation_issues_begin();
+                }
                 let mut fixed_param_count = 0;
                 for param in params.iter() {
                     // A rest parameter is received as an ordinary array argument,
@@ -1657,6 +1673,9 @@ impl<'ctx> Codegen<'ctx> {
                             fixed_param_count += 1;
                         }
                     }
+                }
+                if collects_parameter_issues {
+                    self.emit_validation_issues_finish();
                 }
 
                 for stmt in body {

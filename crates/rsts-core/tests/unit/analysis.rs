@@ -14,6 +14,31 @@ fn invalid_token_diagnostic_uses_lexer_range() {
 }
 
 #[test]
+fn caught_object_update_validation_has_no_unhandled_effect() {
+    let source = r#"
+        interface Input { @minLength(3) name: string; @email() email: string; }
+        const readName = (): string => "a";
+        const readEmail = (): string => "invalid";
+        const main = (): void => {
+            const valid: Input = { name: "Ada", email: "ada@example.com" };
+            try {
+                const updated: Input = { ...valid, name: readName(), email: readEmail() };
+                console.log(updated.name);
+            } catch (error: ValidationError) { console.log(error.issues.length); }
+        };
+    "#;
+    let analysis = analyze(source);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "unhandled-throw"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn integer_overflow_diagnostic_uses_literal_range() {
     let source = "const tooLarge = 340_282_366_920_938_463_463_374_607_431_768_211_456;\n";
     let analysis = analyze(source);

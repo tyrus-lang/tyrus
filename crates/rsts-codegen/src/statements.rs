@@ -18,6 +18,14 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         match stmt {
             Stmt::VarDecl {
+                value: Some(value), ..
+            }
+            | Stmt::Assign { value, .. }
+            | Stmt::Return(Some(value)) => self.transfer_validation_issues_in_expr(value),
+            _ => {}
+        }
+        match stmt {
+            Stmt::VarDecl {
                 name, ty, value, ..
             } => {
                 let Some(value) = value else {
@@ -248,6 +256,7 @@ impl<'ctx> Codegen<'ctx> {
                             if self.current_block_terminated() {
                                 return Ok(());
                             }
+                            self.emit_pending_validation_cleanups(None);
                             self.builder.build_return(None).unwrap();
                             return Ok(());
                         }
@@ -260,6 +269,7 @@ impl<'ctx> Codegen<'ctx> {
                         if self.current_block_terminated() {
                             return Ok(());
                         }
+                        self.emit_pending_validation_cleanups(None);
                         self.builder.build_return(Some(&val)).unwrap();
                     }
                     None => {
@@ -267,6 +277,7 @@ impl<'ctx> Codegen<'ctx> {
                         if self.current_block_terminated() {
                             return Ok(());
                         }
+                        self.emit_pending_validation_cleanups(None);
                         let returns_optional = matches!(
                             self.return_types.last(),
                             Some(ty) if matches!(transparent_codegen_type(ty), Type::Optional(_))
@@ -298,6 +309,7 @@ impl<'ctx> Codegen<'ctx> {
                 if self.current_block_terminated() {
                     return Ok(());
                 }
+                self.emit_pending_validation_cleanups(Some(loop_depth));
                 let (_, break_bb) = self
                     .loop_stack
                     .last()
@@ -312,6 +324,7 @@ impl<'ctx> Codegen<'ctx> {
                 if self.current_block_terminated() {
                     return Ok(());
                 }
+                self.emit_pending_validation_cleanups(Some(loop_depth));
                 let (continue_bb, _) = self
                     .loop_stack
                     .last()
@@ -1877,6 +1890,7 @@ impl<'ctx> Codegen<'ctx> {
         if self.current_block_terminated() {
             return Ok(());
         }
+        self.emit_pending_validation_cleanups_for_throw(expr);
         self.emit_throw_value(value, is_string, fn_val)
     }
 
@@ -2000,6 +2014,92 @@ impl<'ctx> Codegen<'ctx> {
         }
         self.finally_scopes = saved;
         Ok(())
+    }
+
+    fn emit_validation_error_cleanup_slot(&self, error_slot: PointerValue<'ctx>) {
+        let error_type = self
+            .llvm_type(&Type::Named("ValidationError".to_string()))
+            .into_struct_type();
+        let error = self
+            .builder
+            .build_load(error_type, error_slot, "validation.cleanup.error")
+            .unwrap()
+            .into_struct_value();
+        let issues = self
+            .builder
+            .build_extract_value(error, 2, "validation.cleanup.issues")
+            .unwrap()
+            .into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(issues, 0, "validation.cleanup.data")
+            .unwrap()
+            .into_pointer_value();
+        let count = self
+            .builder
+            .build_extract_value(issues, 1, "validation.cleanup.count")
+            .unwrap()
+            .into_int_value();
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let free = self.declare_libc_fn(
+            "rsts_validation_issues_free",
+            &[ptr_type.into(), self.usize_type().into()],
+            None,
+        );
+        self.builder
+            .build_call(free, &[data.into(), count.into()], "")
+            .unwrap();
+    }
+
+    fn emit_pending_validation_cleanups(&self, exiting_loop_depth: Option<usize>) {
+        for scope in self.validation_cleanup_scopes.iter().rev() {
+            if scope.transferred {
+                continue;
+            }
+            if exiting_loop_depth.is_some_and(|depth| scope.loop_depth < depth) {
+                continue;
+            }
+            self.emit_validation_error_cleanup_slot(scope.error_slot);
+        }
+    }
+
+    fn emit_pending_validation_cleanups_for_throw(&self, expr: &Expr) {
+        let transferred = match expr {
+            Expr::Ident(name) => self.load_var(name).map(|(slot, _)| slot),
+            _ => None,
+        };
+        for scope in self.validation_cleanup_scopes.iter().rev() {
+            if scope.transferred {
+                continue;
+            }
+            if transferred.is_some_and(|slot| slot == scope.error_slot) {
+                continue;
+            }
+            self.emit_validation_error_cleanup_slot(scope.error_slot);
+        }
+    }
+
+    fn transfer_validation_issues_in_expr(&mut self, expr: &Expr) {
+        let Expr::FieldAccess { object, field } = expr else {
+            return;
+        };
+        if field != "issues" {
+            return;
+        }
+        let Expr::Ident(name) = object.as_ref() else {
+            return;
+        };
+        let Some((slot, _)) = self.load_var(name) else {
+            return;
+        };
+        if let Some(scope) = self
+            .validation_cleanup_scopes
+            .iter_mut()
+            .rev()
+            .find(|scope| scope.error_slot == slot)
+        {
+            scope.transferred = true;
+        }
     }
 
     /// Emit `try { … } catch (binding: T) { … } [finally { … }]`.
@@ -2137,17 +2237,31 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         self.builder.build_store(e_slot, e_val).unwrap();
         self.store_var(catch_binding, e_slot, catch_type.clone());
+        let owns_validation_issues =
+            matches!(catch_type, Type::Named(name) if name == "ValidationError");
+        if owns_validation_issues {
+            self.validation_cleanup_scopes.push(ValidationCleanupScope {
+                error_slot: e_slot,
+                loop_depth: self.loop_stack.len(),
+                transferred: false,
+            });
+        }
         for stmt in catch_body {
             if self.current_block_terminated() {
                 break;
             }
             self.emit_stmt(stmt, fn_val)?;
         }
+        let validation_cleanup =
+            owns_validation_issues.then(|| self.validation_cleanup_scopes.pop().unwrap());
         self.pop_scope();
         if finally_body.is_some() {
             self.finally_scopes.pop();
         }
         if !self.current_block_terminated() {
+            if validation_cleanup.is_some_and(|scope| !scope.transferred) {
+                self.emit_validation_error_cleanup_slot(e_slot);
+            }
             self.builder.build_unconditional_branch(after_bb).unwrap();
         }
 

@@ -83,20 +83,31 @@ A validação é aplicada automaticamente quando objetos tipados são criados ou
 
 Falhas de validação dinâmica lançam `ValidationError`; elas não encerram a aplicação quando são tratadas. `ValidationError.issues` está sempre presente e contém pelo menos um `ValidationIssue` somente de leitura, portanto o mesmo tratamento funciona quando uma regra ou várias regras falham. Uma função decorada declara esse efeito implicitamente. Uma função intermediária deve tratá-lo ou propagá-lo com `throws ValidationError`, enquanto `main` deve tratar todo erro alcançável e não pode declarar `throws`.
 
+Uma operação de validação coleta todas as regras que falharam antes de lançar: a criação ou atualização de um objeto coleta issues de todos os campos decorados, e uma chamada de função decorada coleta issues de todos os parâmetros decorados. As issues preservam a ordem de declaração e avaliação. Operações separadas lançam valores `ValidationError` separados e nunca são mescladas.
+
 ```rsts
-const acceptAge = (@min(18) age: i32): void => {
-    console.log("accepted age:", age);
-};
+interface SignupInput {
+    @minLength(3)
+    username: string;
 
-const readAge = (): i32 => 16;
+    @email()
+    email: string;
+}
 
-const register = (age: i32): void throws ValidationError => {
-    acceptAge(age);
+const readUsername = (): string => "a";
+const readEmail = (): string => "invalid";
+
+const buildSignup = (): SignupInput throws ValidationError => {
+    return {
+        username: readUsername(),
+        email: readEmail(),
+    };
 };
 
 const main = (): void => {
     try {
-        register(readAge());
+        const input: SignupInput = buildSignup();
+        console.log(input.username);
     } catch (error: ValidationError) {
         match (error.issues.length === (1 as usize)) {
             when (true) => {
@@ -116,6 +127,8 @@ const main = (): void => {
 ```
 
 `ValidationIssue` normalmente é inferido quando um item é lido de `error.issues`; o desenvolvedor não o constrói nem o lança. Passar um issue para um helper somente de leitura não exige escrever `&`.
+
+Ler e iterar `error.issues` dentro do `catch` é o padrão usual. Um move ou retorno direto de `error.issues` também é seguro: a propriedade acompanha o array retornado em vez de ser liberada com o erro capturado.
 
 ```rsts
 const printIssue = (issue: ValidationIssue): void => {

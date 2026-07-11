@@ -1589,36 +1589,43 @@ Before codegen emits runtime checks, rsts normalizes the decorator list. Exact d
 
 Dynamic Validator Decoration failures throw `ValidationError`. Its read-only `issues` array is always present and contains at least one `ValidationIssue`, so callers use the same handling for a single failure and for several failures detected by one validation operation. Decorated functions implicitly declare `ValidationError`; intermediate functions must catch it or propagate it with `throws ValidationError`. The `main` function cannot declare `throws`, so every reachable error must be handled before the application boundary. Typed `.env` startup validation remains fatal because the application cannot start safely with invalid configuration.
 
+One operation aggregates every failure before throwing: object creation and updates collect issues across decorated fields, while decorated calls collect issues across decorated parameters. Issues preserve declaration and evaluation order; separate operations produce separate errors.
+
+The caught error owns its issue storage. Iteration inside `catch` releases that storage automatically afterward, while a direct move or return of `error.issues` transfers ownership to the resulting array.
+
 ```typescript
-const acceptAge = (@min(18) age: i32): void => {
-    console.log("accepted age:", age);
-};
+interface SignupInput {
+    @minLength(3)
+    username: string;
 
-const readAge = (): i32 => 16;
+    @email()
+    email: string;
+}
 
-const register = (age: i32): void throws ValidationError => {
-    acceptAge(age);
+const readUsername = (): string => "a";
+const readEmail = (): string => "invalid";
+
+const buildSignup = (): SignupInput throws ValidationError => {
+    return {
+        username: readUsername(),
+        email: readEmail(),
+    };
 };
 
 const main = (): void => {
     try {
-        register(readAge());
+        const input: SignupInput = buildSignup();
+        console.log(input.username);
     } catch (error: ValidationError) {
-        match (error.issues.length === (1 as usize)) {
-            when (true) => {
-                console.log(error.issues[0].message);
-            }
-            _ => {
-                for (const issue of error.issues) {
-                    console.log(issue.message);
-                }
-            }
+        for (const issue of error.issues) {
+            console.log(issue.target);
+            console.log(issue.message);
         }
     }
 };
 ```
 
-The current runtime implementation covers numeric validators, direct string validators, `@regex`, common string format validators, array length validators, array uniqueness for primitive and string arrays, membership validators for primitive and string values, and optional presence validators. HTTP payload validation and `.env` validation are still being implemented.
+The current runtime implementation covers numeric validators, direct string validators, `@regex`, common string format validators, array length validators, array uniqueness for primitive and string arrays, membership validators for primitive and string values, optional presence validators, and typed `.env` startup validation. HTTP payload validation remains in the HTTP roadmap.
 
 #### Numeric validators
 
