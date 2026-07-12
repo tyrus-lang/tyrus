@@ -2,7 +2,7 @@
 
 use super::*;
 use std::ffi::{c_char, CStr, CString};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 pub const RSTS_PROMISE_PENDING: i32 = 0;
 pub const RSTS_PROMISE_FULFILLED: i32 = 1;
@@ -34,6 +34,7 @@ impl PromiseState {
 #[repr(C)]
 pub struct RstsPromise {
     data: Mutex<PromiseData>,
+    settled: Condvar,
 }
 
 struct PromiseData {
@@ -59,6 +60,7 @@ impl RstsPromise {
                 error: None,
                 waiters: Vec::new(),
             }),
+            settled: Condvar::new(),
         }
     }
 
@@ -71,6 +73,7 @@ impl RstsPromise {
                 error: None,
                 waiters: Vec::new(),
             }),
+            settled: Condvar::new(),
         }
     }
 
@@ -83,6 +86,7 @@ impl RstsPromise {
                 error: Some(cstring_lossy(message)),
                 waiters: Vec::new(),
             }),
+            settled: Condvar::new(),
         }
     }
 
@@ -95,6 +99,7 @@ impl RstsPromise {
                 error: Some(cstring_lossy(message)),
                 waiters: Vec::new(),
             }),
+            settled: Condvar::new(),
         }
     }
 }
@@ -142,6 +147,18 @@ fn wake_all(waiters: Vec<(unsafe extern "C" fn(*mut c_void), *mut c_void)>) {
     for (wake, context) in waiters {
         unsafe { wake(context) };
     }
+}
+
+pub(crate) unsafe fn wait_until_settled(promise: *mut RstsPromise) -> i32 {
+    let promise = promise_ref(promise);
+    let mut data = promise_data(promise);
+    while data.state == PromiseState::Pending {
+        data = promise
+            .settled
+            .wait(data)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+    data.state.code()
 }
 
 /// Create a pending Promise handle.
@@ -222,6 +239,7 @@ pub unsafe extern "C" fn rsts_promise_fulfill(
         data.error = None;
         std::mem::take(&mut data.waiters)
     };
+    promise.settled.notify_all();
     wake_all(waiters);
     1
 }
@@ -249,6 +267,7 @@ pub unsafe extern "C" fn rsts_promise_reject_pending(
         )));
         std::mem::take(&mut data.waiters)
     };
+    promise.settled.notify_all();
     wake_all(waiters);
     1
 }
@@ -276,6 +295,7 @@ pub unsafe extern "C" fn rsts_promise_cancel_pending(
         )));
         std::mem::take(&mut data.waiters)
     };
+    promise.settled.notify_all();
     wake_all(waiters);
     1
 }
