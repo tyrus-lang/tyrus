@@ -3325,6 +3325,57 @@ fn parse_builtins_use_the_runtime_entry_point_for_the_annotated_width() {
 }
 
 #[test]
+fn an_optional_cast_range_checks_instead_of_truncating() {
+    // `as T?` is a fallible cast: a value that does not fit `T` becomes absence.
+    // The optional payload used to be reinterpreted in place, so an `i64?` box
+    // read as an `i32?` box handed back the low 32 bits (`9999999999` came out
+    // as `1410065407`) and an `f64?` box read as `f32?` came out as garbage.
+    let source = r#"
+        const main = (): void => {
+            const narrowed = parseInt("9999999999") as i32?;
+            const unsigned = parseInt("-5") as u32?;
+            const single = parseFloat("3.5") as f32?;
+            const truncated = parseFloat("2.9") as i32?;
+            const wide: i64 = 9999999999;
+            const scalar = wide as i32?;
+            console.log(narrowed ?? -1);
+            console.log(unsigned ?? 0);
+            console.log(single ?? -1.0);
+            console.log(truncated ?? -1);
+            console.log(scalar ?? -1);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-optional-cast-{}", std::process::id()));
+    compile(&program, "optional_cast", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    // The payload is loaded out of the source box, range checked, converted and
+    // boxed again at the target width.
+    for symbol in [
+        "cast.present",
+        "cast.absent",
+        "cast.payload",
+        "cast.fits",
+        "cast.empty",
+        "fptosi",
+    ] {
+        assert!(ir.contains(symbol), "missing `{symbol}` in IR");
+    }
+    // A fallible cast yields absence; it must not reach the abort that a plain
+    // narrowing cast inserts.
+    assert!(
+        !ir.contains("cast.range.error"),
+        "an optional cast must not abort on an out-of-range value"
+    );
+    let _ = std::fs::remove_file(&ir_path);
+}
+
+#[test]
 fn validators_on_an_optional_target_guard_on_presence() {
     // A validator on an optional applies to the value it carries, so the payload
     // checks must sit behind a null guard. Optional fields used to emit no checks

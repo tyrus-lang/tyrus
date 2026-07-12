@@ -15,6 +15,34 @@ fn codegen_const_int(expr: &Expr) -> Option<i128> {
     }
 }
 
+fn is_numeric_type(ty: &Type) -> bool {
+    is_integer_type(ty) || is_float_type(ty)
+}
+
+/// The inclusive bounds of an integer type. An upper bound of `None` means the
+/// type reaches past `i128::MAX`, which only `u128` does, so no upper check is
+/// representable in the 128-bit comparison the cast uses.
+fn int_type_bounds(ty: &Type) -> Option<(i128, Option<i128>)> {
+    Some(match transparent_codegen_type(ty) {
+        Type::I32 => (i128::from(i32::MIN), Some(i128::from(i32::MAX))),
+        Type::I64 | Type::Isize => (i128::from(i64::MIN), Some(i128::from(i64::MAX))),
+        Type::I128 => (i128::MIN, Some(i128::MAX)),
+        Type::U32 => (0, Some(i128::from(u32::MAX))),
+        Type::U64 | Type::Usize => (0, Some(i128::from(u64::MAX))),
+        Type::U128 => (0, None),
+        _ => return None,
+    })
+}
+
+fn int_type_bits(ty: &Type) -> Option<u32> {
+    Some(match transparent_codegen_type(ty) {
+        Type::I32 | Type::U32 => 32,
+        Type::I64 | Type::Isize | Type::U64 | Type::Usize => 64,
+        Type::I128 | Type::U128 => 128,
+        _ => return None,
+    })
+}
+
 fn exact_codegen_interface_match(expected_fields: &[Field], actual_fields: &[Field]) -> bool {
     expected_fields.len() == actual_fields.len()
         && expected_fields.iter().all(|expected| {
@@ -1048,6 +1076,15 @@ impl<'ctx> Codegen<'ctx> {
             } => self.emit_arrow_fn(params, ret_type, body, true),
             Expr::TypeAssert { value, ty } => {
                 let source = self.expr_type_hint(value);
+                let resolved = self.resolve_type(ty);
+                if let Type::Optional(inner) = transparent_codegen_type(&resolved) {
+                    let inner = inner.as_ref().clone();
+                    if let Some(cast) =
+                        self.emit_fallible_numeric_cast(value, source.as_ref(), &inner)
+                    {
+                        return cast;
+                    }
+                }
                 let val = self.emit_expr(value)?;
                 self.coerce_value_with_source(value, val, source.as_ref(), ty)
             }
@@ -1398,26 +1435,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             (_, Type::Optional(inner)) if !matches!(expr, Expr::Null) => {
                 let value = self.emit_expr_as(expr, inner)?;
-                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-                let size = self
-                    .llvm_type(inner)
-                    .size_of()
-                    .ok_or_else(|| format!("error: optional type `{inner}` has no native size"))?;
-                let malloc = self.declare_libc_fn(
-                    "malloc",
-                    &[self.context.i64_type().into()],
-                    Some(pointer.into()),
-                );
-                let storage = self
-                    .builder
-                    .build_call(malloc, &[size.into()], "optional_storage")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
-                    .into_pointer_value();
-                self.builder.build_store(storage, value).unwrap();
-                Ok(storage.into())
+                Ok(self.emit_optional_box(value, inner)?.into())
             }
             _ => {
                 let value = self.emit_expr(expr)?;
@@ -1432,6 +1450,339 @@ impl<'ctx> Codegen<'ctx> {
         expected: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         self.coerce_value_with_source(&Expr::Null, value, None, expected)
+    }
+
+    /// Moves `value` into the heap storage an optional payload lives in. An
+    /// optional is a nullable pointer to a boxed payload, so a present value is
+    /// always behind one allocation.
+    pub(super) fn emit_optional_box(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        inner: &Type,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let size = self
+            .llvm_type(inner)
+            .size_of()
+            .ok_or_else(|| format!("error: optional type `{inner}` has no native size"))?;
+        let malloc = self.declare_libc_fn(
+            "malloc",
+            &[self.context.i64_type().into()],
+            Some(pointer.into()),
+        );
+        let storage = self
+            .builder
+            .build_call(malloc, &[size.into()], "optional_storage")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.builder.build_store(storage, value).unwrap();
+        Ok(storage)
+    }
+
+    /// A 128-bit constant, built word by word because `const_int` only carries 64
+    /// bits and the bounds of `i128`/`u128` do not fit in one word.
+    fn const_i128(&self, value: i128) -> IntValue<'ctx> {
+        let bits = value as u128;
+        let low = (bits & u128::from(u64::MAX)) as u64;
+        let high = (bits >> 64) as u64;
+        self.context
+            .i128_type()
+            .const_int_arbitrary_precision(&[low, high])
+    }
+
+    /// Lowers `value as T?` when both sides are numeric. A fallible cast never
+    /// wraps around or truncates: a number outside the range of `T` becomes
+    /// absence, and an absent source stays absent. Returns `None` when the cast
+    /// is not numeric or is an identity cast between optionals, leaving those to
+    /// plain coercion.
+    fn emit_fallible_numeric_cast(
+        &mut self,
+        expr: &Expr,
+        source: Option<&Type>,
+        target: &Type,
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let source = transparent_codegen_type(source?);
+        let (source_optional, payload) = match source {
+            Type::Optional(inner) => (true, transparent_codegen_type(inner).clone()),
+            other => (false, other.clone()),
+        };
+        if !is_numeric_type(&payload) || !is_numeric_type(target) {
+            return None;
+        }
+        if source_optional && &payload == transparent_codegen_type(target) {
+            return None;
+        }
+        Some(self.emit_fallible_numeric_cast_inner(expr, &payload, source_optional, target))
+    }
+
+    fn emit_fallible_numeric_cast_inner(
+        &mut self,
+        expr: &Expr,
+        payload: &Type,
+        source_optional: bool,
+        target: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if !source_optional {
+            let value = self.emit_expr_as(expr, payload)?;
+            return Ok(self
+                .emit_checked_payload_cast(value, payload, target)?
+                .into());
+        }
+
+        let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let optional = self.emit_expr(expr)?.into_pointer_value();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: fallible cast outside function");
+        let present_block = self.context.append_basic_block(function, "cast.present");
+        let absent_block = self.context.append_basic_block(function, "cast.absent");
+        let done_block = self.context.append_basic_block(function, "cast.done");
+
+        let is_absent = self
+            .builder
+            .build_is_null(optional, "cast.is_absent")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(is_absent, absent_block, present_block)
+            .unwrap();
+
+        self.builder.position_at_end(present_block);
+        let loaded = self
+            .builder
+            .build_load(self.llvm_type(payload), optional, "cast.payload")
+            .unwrap();
+        let converted = self.emit_checked_payload_cast(loaded, payload, target)?;
+        let present_end = self.builder.get_insert_block().unwrap();
+        self.builder.build_unconditional_branch(done_block).unwrap();
+
+        self.builder.position_at_end(absent_block);
+        self.builder.build_unconditional_branch(done_block).unwrap();
+
+        self.builder.position_at_end(done_block);
+        let result = self.builder.build_phi(pointer_type, "cast.result").unwrap();
+        result.add_incoming(&[
+            (&converted, present_end),
+            (&pointer_type.const_null(), absent_block),
+        ]);
+        Ok(result.as_basic_value())
+    }
+
+    /// Converts a present payload to `target` and boxes it, or produces a null
+    /// pointer when the value does not fit. The conversion itself is emitted
+    /// behind the range check, so an out-of-range value never reaches an
+    /// `fptosi`/`fptoui` that would make it poison.
+    fn emit_checked_payload_cast(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        source: &Type,
+        target: &Type,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let Some(fits) = self.numeric_cast_fits(value, source, target) else {
+            let converted = self.numeric_cast_convert(value, source, target)?;
+            return self.emit_optional_box(converted, target);
+        };
+
+        let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: fallible cast outside function");
+        let fits_block = self.context.append_basic_block(function, "cast.fits");
+        let empty_block = self.context.append_basic_block(function, "cast.empty");
+        let merge_block = self.context.append_basic_block(function, "cast.merge");
+        self.builder
+            .build_conditional_branch(fits, fits_block, empty_block)
+            .unwrap();
+
+        self.builder.position_at_end(fits_block);
+        let converted = self.numeric_cast_convert(value, source, target)?;
+        let boxed = self.emit_optional_box(converted, target)?;
+        let fits_end = self.builder.get_insert_block().unwrap();
+        self.builder
+            .build_unconditional_branch(merge_block)
+            .unwrap();
+
+        self.builder.position_at_end(empty_block);
+        self.builder
+            .build_unconditional_branch(merge_block)
+            .unwrap();
+
+        self.builder.position_at_end(merge_block);
+        let result = self.builder.build_phi(pointer_type, "cast.value").unwrap();
+        result.add_incoming(&[
+            (&boxed, fits_end),
+            (&pointer_type.const_null(), empty_block),
+        ]);
+        Ok(result.as_basic_value().into_pointer_value())
+    }
+
+    /// An `i1` telling whether `value` survives the conversion to `target`.
+    /// `None` means every value of the source type fits, so no check is needed:
+    /// widening an integer, and any conversion that produces a float.
+    fn numeric_cast_fits(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        source: &Type,
+        target: &Type,
+    ) -> Option<IntValue<'ctx>> {
+        if is_integer_type(source) && is_integer_type(target) {
+            let (source_min, source_max) = int_type_bounds(source)?;
+            let (target_min, target_max) = int_type_bounds(target)?;
+            let below = source_min < target_min;
+            let above = match (source_max, target_max) {
+                (_, None) => false,
+                (None, Some(_)) => true,
+                (Some(source_max), Some(target_max)) => source_max > target_max,
+            };
+            if !below && !above {
+                return None;
+            }
+            let value = value.into_int_value();
+            let unsigned = is_unsigned_int_type(source);
+            let widened = if unsigned {
+                self.builder
+                    .build_int_z_extend(value, self.context.i128_type(), "cast.widened")
+                    .unwrap()
+            } else {
+                self.builder
+                    .build_int_s_extend(value, self.context.i128_type(), "cast.widened")
+                    .unwrap()
+            };
+            // An unsigned source is never below a target minimum, which is at
+            // most zero, so `below` already implies a signed source.
+            let at_least = below.then(|| {
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::SGE,
+                        widened,
+                        self.const_i128(target_min),
+                        "cast.min",
+                    )
+                    .unwrap()
+            });
+            let at_most = target_max.filter(|_| above).map(|target_max| {
+                let predicate = if unsigned {
+                    IntPredicate::ULE
+                } else {
+                    IntPredicate::SLE
+                };
+                self.builder
+                    .build_int_compare(predicate, widened, self.const_i128(target_max), "cast.max")
+                    .unwrap()
+            });
+            return match (at_least, at_most) {
+                (Some(at_least), Some(at_most)) => Some(
+                    self.builder
+                        .build_and(at_least, at_most, "cast.fits")
+                        .unwrap(),
+                ),
+                (Some(only), None) | (None, Some(only)) => Some(only),
+                (None, None) => None,
+            };
+        }
+
+        if is_float_type(source) && is_integer_type(target) {
+            let bits = int_type_bits(target)?;
+            let value = value.into_float_value();
+            let float_type = value.get_type();
+            // The bounds are exclusive powers of two, exactly representable in
+            // binary floating point, so the check never rounds a value into or
+            // out of range. A `NaN` fails both ordered comparisons and becomes
+            // absence.
+            let (low, high) = if is_unsigned_int_type(target) {
+                (0.0, 2.0_f64.powi(bits as i32))
+            } else {
+                let magnitude = 2.0_f64.powi(bits as i32 - 1);
+                (-magnitude, magnitude)
+            };
+            let at_least = self
+                .builder
+                .build_float_compare(
+                    inkwell::FloatPredicate::OGE,
+                    value,
+                    float_type.const_float(low),
+                    "cast.min",
+                )
+                .unwrap();
+            let below_high = self
+                .builder
+                .build_float_compare(
+                    inkwell::FloatPredicate::OLT,
+                    value,
+                    float_type.const_float(high),
+                    "cast.max",
+                )
+                .unwrap();
+            return Some(
+                self.builder
+                    .build_and(at_least, below_high, "cast.fits")
+                    .unwrap(),
+            );
+        }
+
+        None
+    }
+
+    /// The conversion itself, without the overflow trap that a plain narrowing
+    /// cast inserts: the fallible cast has already branched on the range.
+    fn numeric_cast_convert(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        source: &Type,
+        target: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let unsigned = is_unsigned_int_type(source);
+        if is_integer_type(source) && is_integer_type(target) {
+            let value = value.into_int_value();
+            let target_type = self.llvm_type(target).into_int_type();
+            let source_bits = value.get_type().get_bit_width();
+            let target_bits = target_type.get_bit_width();
+            if source_bits > target_bits {
+                return Ok(self
+                    .builder
+                    .build_int_truncate(value, target_type, "cast.truncate")
+                    .unwrap()
+                    .into());
+            }
+            if source_bits < target_bits {
+                return Ok(if unsigned {
+                    self.builder
+                        .build_int_z_extend(value, target_type, "cast.zextend")
+                        .unwrap()
+                        .into()
+                } else {
+                    self.builder
+                        .build_int_s_extend(value, target_type, "cast.sextend")
+                        .unwrap()
+                        .into()
+                });
+            }
+            return Ok(value.into());
+        }
+
+        if is_float_type(source) && is_integer_type(target) {
+            let value = value.into_float_value();
+            let target_type = self.llvm_type(target).into_int_type();
+            return Ok(if is_unsigned_int_type(target) {
+                self.builder
+                    .build_float_to_unsigned_int(value, target_type, "cast.float_to_uint")
+                    .unwrap()
+                    .into()
+            } else {
+                self.builder
+                    .build_float_to_signed_int(value, target_type, "cast.float_to_int")
+                    .unwrap()
+                    .into()
+            });
+        }
+
+        self.coerce_value_with_source(&Expr::Null, value, Some(source), target)
     }
 
     pub(super) fn coerce_value_with_source(

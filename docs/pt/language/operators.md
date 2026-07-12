@@ -105,3 +105,13 @@ const overflowed: i32? = parseInt("9999999999");
 const count: u32? = parseInt("-5");
 const single: f32? = parseFloat("3.5");
 ```
+
+`as T?` é um cast falível e segue a mesma regra: um valor fora do intervalo de `T` vira ausência em vez de dar a volta. Um `as T` simples continua abortando diante de um valor fora do intervalo, então a forma opcional é como um programa se recupera disso. Um cast de float para inteiro trunca em direção ao zero, e `NaN` produz ausência.
+
+```rsts
+const wide: i64 = 9999999999;
+const narrowed = wide as i32?;                  // empty — does not fit an i32
+const fits = 7 as i32?;                         // 7
+const truncated = parseFloat("2.9") as i32?;    // 2
+const unbounded = parseFloat("1e30") as i32?;   // empty
+```
