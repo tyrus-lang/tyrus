@@ -2251,7 +2251,16 @@ const count: u32? = parseInt("-5");          // empty — u32 has no negatives
 const single: f32? = parseFloat("3.5");      // 3.5, parsed as f32
 ```
 
-`as T?` is a fallible cast and follows the same rule: a value outside the range of `T` becomes absence instead of wrapping around. A plain `as T` still aborts on an out-of-range value, so the optional form is how a program recovers from one. A cast from a float to an integer truncates toward zero, and `NaN` yields absence.
+A plain `as T` preserves the value or aborts; it never wraps around. What fits depends on the bounds of both types rather than on their widths, so a `u32` holds a value above `i32::MAX` while a negative number never fits a `u32`, not even one of the same width.
+
+```typescript
+const large: i64 = 3000000000;
+const port = large as u32;                      // 3000000000 — fits a u32
+const negative: i32 = -5;
+const invalid = negative as u32;                // aborts — a u32 has no negatives
+```
+
+`as T?` is a fallible cast and follows the same rule, except that a value outside the range of `T` becomes absence instead of aborting, which is how a program recovers from one. A cast from a float to an integer truncates toward zero, and `NaN` yields absence.
 
 ```typescript
 const wide: i64 = 9999999999;

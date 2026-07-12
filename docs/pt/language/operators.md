@@ -106,7 +106,9 @@ const count: u32? = parseInt("-5");
 const single: f32? = parseFloat("3.5");
 ```
 
-`as T?` é um cast falível e segue a mesma regra: um valor fora do intervalo de `T` vira ausência em vez de dar a volta. Um `as T` simples continua abortando diante de um valor fora do intervalo, então a forma opcional é como um programa se recupera disso. Um cast de float para inteiro trunca em direção ao zero, e `NaN` produz ausência.
+Um `as T` simples preserva o valor ou aborta; ele nunca dá a volta. O que cabe depende dos limites dos dois tipos, e não da largura deles, então um `u32` guarda um valor acima de `i32::MAX` enquanto um número negativo nunca cabe num `u32`, nem mesmo num da mesma largura.
+
+`as T?` é um cast falível e segue a mesma regra, exceto que um valor fora do intervalo de `T` vira ausência em vez de abortar, e é assim que um programa se recupera disso. Um cast de float para inteiro trunca em direção ao zero, e `NaN` produz ausência.
 
 ```rsts
 const wide: i64 = 9999999999;

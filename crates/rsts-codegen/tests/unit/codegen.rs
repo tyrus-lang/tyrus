@@ -3325,6 +3325,52 @@ fn parse_builtins_use_the_runtime_entry_point_for_the_annotated_width() {
 }
 
 #[test]
+fn a_plain_cast_checks_the_bounds_of_both_types() {
+    // Whether an integer cast preserves the value depends on the bounds of both
+    // types, not on their widths. The check used to fire only when the cast
+    // narrowed, and it compared against signed bounds of the target width, so a
+    // negative value cast to a `u32` of the same width was reinterpreted in
+    // silence and a valid `u32` above `i32::MAX` aborted for no reason.
+    let source = r#"
+        const main = (): void => {
+            const negative: i32 = -5;
+            console.log(negative as u32);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-sign-cast-{}", std::process::id()));
+    compile(&program, "sign_cast", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("cast.range.error"),
+        "a same-width cast that changes signedness must be checked"
+    );
+    let _ = std::fs::remove_file(&ir_path);
+
+    // A cast whose source range is contained in the target range always
+    // preserves the value, so it carries no check at all.
+    let source = r#"
+        const main = (): void => {
+            const small: i32 = 5;
+            console.log(small as i64);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-widen-cast-{}", std::process::id()));
+    compile(&program, "widen_cast", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        !ir.contains("cast.range.error"),
+        "a cast that always fits must not pay for a check"
+    );
+    let _ = std::fs::remove_file(&ir_path);
+}
+
+#[test]
 fn an_optional_cast_range_checks_instead_of_truncating() {
     // `as T?` is a fallible cast: a value that does not fit `T` becomes absence.
     // The optional payload used to be reinterpreted in place, so an `i64?` box

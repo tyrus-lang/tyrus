@@ -196,16 +196,35 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(ok_block);
     }
 
-    /// Emit a range check for narrowing integer casts in debug mode.
-    pub(super) fn emit_narrowing_range_check(
+    /// Aborts a debug build when an integer cast would not preserve the value.
+    /// Whether a value survives depends on the bounds of both types, not on
+    /// their widths: a negative number does not fit a `u32` of the same width,
+    /// and a `u64` above `i64::MAX` does not fit an `i64`. The predicate is the
+    /// one the fallible cast uses, so `as T` and `as T?` agree on what fits and
+    /// only differ in what they do about it.
+    pub(super) fn emit_integer_cast_range_check(
         &self,
         value: IntValue<'ctx>,
-        _source_bits: u32,
-        target_bits: u32,
+        source: Option<&Type>,
+        target: &Type,
     ) {
         if self.optimized {
             return;
         }
+        let source = match source {
+            Some(source) if is_integer_type(source) => transparent_codegen_type(source).clone(),
+            // With no type hint the width of the value is all there is to go on,
+            // so it is read as a signed integer of that width.
+            _ => match value.get_type().get_bit_width() {
+                32 => Type::I32,
+                64 => Type::I64,
+                128 => Type::I128,
+                _ => return,
+            },
+        };
+        let Some(fits) = self.numeric_cast_fits(value.into(), &source, target) else {
+            return;
+        };
         let function = self
             .builder
             .get_insert_block()
@@ -215,36 +234,12 @@ impl<'ctx> Codegen<'ctx> {
             .context
             .append_basic_block(function, "cast.range.error");
         let ok_block = self.context.append_basic_block(function, "cast.range.ok");
-
-        let i64_type = self.context.i64_type();
-        let extended = self
-            .builder
-            .build_int_s_extend(value, i64_type, "cast_extend")
-            .unwrap();
-        let signed_max = (1i128 << (target_bits - 1)) - 1;
-        let signed_min = -(1i128 << (target_bits - 1));
-        let min_val = i64_type.const_int(signed_min as u64, true);
-        let max_val = i64_type.const_int(signed_max as u64, true);
-
-        let below_min = self
-            .builder
-            .build_int_compare(IntPredicate::SLT, extended, min_val, "range_min")
-            .unwrap();
-        let above_max = self
-            .builder
-            .build_int_compare(IntPredicate::SGT, extended, max_val, "range_max")
-            .unwrap();
-        let out_of_range = self
-            .builder
-            .build_or(below_min, above_max, "out_of_range")
-            .unwrap();
         self.builder
-            .build_conditional_branch(out_of_range, error_block, ok_block)
+            .build_conditional_branch(fits, ok_block, error_block)
             .unwrap();
 
         self.builder.position_at_end(error_block);
-        let message =
-            format!("rsts runtime error: value out of range for {target_bits}-bit integer");
+        let message = format!("rsts runtime error: value out of range for `{target}`");
         self.emit_runtime_panic(&message);
         self.builder.position_at_end(ok_block);
     }
@@ -1800,6 +1795,9 @@ impl<'ctx> Codegen<'ctx> {
                 let target = self.llvm_type(ty).into_int_type();
                 let source_bits = value.get_type().get_bit_width();
                 let target_bits = target.get_bit_width();
+                // A cast that keeps the width can still lose the value when the
+                // signedness changes, so the check does not depend on narrowing.
+                self.emit_integer_cast_range_check(value, source, ty);
                 if source_bits < target_bits {
                     if source_unsigned {
                         Ok(self
@@ -1815,9 +1813,6 @@ impl<'ctx> Codegen<'ctx> {
                             .into())
                     }
                 } else if source_bits > target_bits {
-                    if source_bits <= 64 {
-                        self.emit_narrowing_range_check(value, source_bits, target_bits);
-                    }
                     Ok(self
                         .builder
                         .build_int_truncate(value, target, "int_truncate")
