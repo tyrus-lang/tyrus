@@ -1,5 +1,7 @@
 # rsts Language Support
 
+<p align="center"><img src="images/rsts-logo.png" alt="rsts logo" width="160"></p>
+
 Official Visual Studio Code extension for the **rsts** language.
 
 ## Features
@@ -7,6 +9,7 @@ Official Visual Studio Code extension for the **rsts** language.
 The extension currently provides:
 
 - language registration for `.rsts` files;
+- rsts branding for the installed extension and a language icon for `.rsts` files when the active file icon theme honors language-contributed icons;
 - syntax highlighting through the bundled TextMate grammar;
 - editor configuration for comments, brackets, auto-closing pairs, surrounding pairs, and indentation;
 - Language Server startup through the `rsts lsp` command;

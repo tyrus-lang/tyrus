@@ -19,6 +19,8 @@ code --install-extension rsts-language-support-*.vsix
 
 A extensão se seleciona automaticamente como formatter padrão para arquivos `.rsts` e habilita a formatação ao salvar. Esses defaults não adicionam entradas ao `settings.json`, e configurações explícitas do usuário ou workspace têm precedência. Abra Settings com `Ctrl+,` e pesquise `rsts`, ou pesquise `@ext:rsts.rsts-language-support` para mostrar apenas as configurações da extensão.
 
+O logotipo do rsts identifica a extensão na tela Extensions, e arquivos `.rsts` expõem o ícone da linguagem rsts no Explorer. Um tema de ícones de arquivo de terceiros pode substituir intencionalmente ícones fornecidos pelas linguagens pela própria arte.
+
 ::: tip Inteligência compartilhada
 VS Code, Neovim, Zed e IntelliJ/WebStorm devem receber os mesmos diagnósticos e code intelligence de `rsts lsp`.
 :::

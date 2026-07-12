@@ -19,6 +19,8 @@ code --install-extension rsts-language-support-*.vsix
 
 The extension automatically selects itself as the default formatter for `.rsts` files and enables format on save. These defaults do not add entries to `settings.json`, and explicit user or workspace settings take precedence. Open Settings with `Ctrl+,` and search for `rsts`, or search for `@ext:rsts.rsts-language-support` to show only the extension settings.
 
+The rsts logo identifies the extension in the Extensions view, and `.rsts` files expose the rsts language icon in the Explorer. A third-party file icon theme may intentionally replace language-contributed icons with its own artwork.
+
 ::: tip Shared intelligence
 VS Code, Neovim, Zed, and IntelliJ/WebStorm should receive the same diagnostics and code intelligence from `rsts lsp`.
 :::

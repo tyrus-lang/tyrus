@@ -4,6 +4,7 @@
   "description": "Syntax highlighting, diagnostics, navigation and IntelliSense for rsts.",
   "version": "0.2.0",
   "publisher": "rsts",
+  "icon": "images/rsts-logo.png",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -42,6 +43,10 @@
         "extensions": [
           ".rsts"
         ],
+        "icon": {
+          "light": "./images/rsts-file.png",
+          "dark": "./images/rsts-file.png"
+        },
         "configuration": "./language-configuration.json"
       },
       {
