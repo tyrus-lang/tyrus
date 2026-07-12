@@ -17,7 +17,8 @@ const TASK_POLLING: u8 = 2;
 const TASK_NOTIFIED: u8 = 3;
 const TASK_COMPLETE: u8 = 4;
 
-pub type RstsAsyncPoll = unsafe extern "C" fn(*mut c_void, *mut RstsPromise) -> i32;
+pub type RstsAsyncPoll =
+    unsafe extern "C" fn(*mut c_void, *mut RstsPromise, *mut RstsAsyncTask) -> i32;
 pub type RstsAsyncDropFrame = Option<unsafe extern "C" fn(*mut c_void)>;
 
 static EXECUTOR: OnceLock<Runtime> = OnceLock::new();
@@ -69,7 +70,7 @@ fn enqueue(task: *mut RstsAsyncTask) {
         let task_ptr = address as *mut RstsAsyncTask;
         let task = unsafe { task_ref(task_ptr) };
         task.state.store(TASK_POLLING, Ordering::Release);
-        let status = unsafe { (task.poll)(task.frame, task.result) };
+        let status = unsafe { (task.poll)(task.frame, task.result, task_ptr) };
         if status == RSTS_ASYNC_READY {
             task.state.store(TASK_COMPLETE, Ordering::Release);
         } else {
@@ -192,7 +193,7 @@ mod tests {
     use crate::{
         rsts_promise_fulfill, rsts_promise_on_settle, rsts_promise_pending, rsts_promise_state,
     };
-    use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Frame {
         polls: AtomicUsize,
@@ -201,10 +202,13 @@ mod tests {
     struct AwaitFrame {
         polls: AtomicUsize,
         dependency: *mut RstsPromise,
-        task: AtomicPtr<RstsAsyncTask>,
     }
 
-    unsafe extern "C" fn poll_once(frame: *mut c_void, result: *mut RstsPromise) -> i32 {
+    unsafe extern "C" fn poll_once(
+        frame: *mut c_void,
+        result: *mut RstsPromise,
+        _task: *mut RstsAsyncTask,
+    ) -> i32 {
         let frame = &*frame.cast::<Frame>();
         frame.polls.fetch_add(1, Ordering::SeqCst);
         rsts_promise_fulfill(result, std::ptr::null_mut(), None);
@@ -215,10 +219,13 @@ mod tests {
         drop(Box::from_raw(frame.cast::<Frame>()));
     }
 
-    unsafe extern "C" fn poll_awaited(frame: *mut c_void, result: *mut RstsPromise) -> i32 {
+    unsafe extern "C" fn poll_awaited(
+        frame: *mut c_void,
+        result: *mut RstsPromise,
+        task: *mut RstsAsyncTask,
+    ) -> i32 {
         let frame = &*frame.cast::<AwaitFrame>();
         if frame.polls.fetch_add(1, Ordering::SeqCst) == 0 {
-            let task = frame.task.load(Ordering::Acquire);
             rsts_async_task_retain(task);
             rsts_promise_on_settle(frame.dependency, Some(rsts_async_task_wake), task.cast());
             return RSTS_ASYNC_PENDING;
@@ -255,12 +262,10 @@ mod tests {
         let frame = Box::into_raw(Box::new(AwaitFrame {
             polls: AtomicUsize::new(0),
             dependency,
-            task: AtomicPtr::new(std::ptr::null_mut()),
         }));
         unsafe {
             let task =
                 rsts_async_task_new(poll_awaited, Some(drop_await_frame), frame.cast(), result);
-            (*frame).task.store(task, Ordering::Release);
             rsts_async_task_schedule(task);
 
             while (*frame).polls.load(Ordering::Acquire) == 0 {

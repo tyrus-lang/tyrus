@@ -13,9 +13,10 @@ rsts soporta parsing y type checking para `async`, `await` y `Promise<T>`.
 - `await value` exige que `value` sea `Promise<T>` y produce `T`.
 - `Promise` está reservado para el tipo nativo de resultado async; imports, aliases o declaraciones de usuario llamadas `Promise` se rechazan con `promise-native-shadow`.
 - El Language Server ofrece Quick Fixes para `return await` redundante y para agregar `async` a la función non-async que contiene `await` cuando la edición es determinística.
-- El Language Server muestra hover nativo para `Promise<T>` y completions planeadas para métodos estáticos y de instancia de Promise al estilo JavaScript.
-- El codegen ejecuta el primer recorte nativo: una `async function main(): Promise<void>` sin parámetros ni `await` puede ejecutarse hasta el final y admite tanto caída por el final como `return;` vacío explícito.
-- Otras funciones async, retornos async explícitos y el lowering de `await` todavía producen errores explícitos de codegen no soportado, sin ejecutarse silenciosamente de forma síncrona.
+- El Language Server muestra hover nativo para `Promise<T>` y completions planeadas para métodos estáticos y de instancia de Promise.
+- La generación de código admite funciones async nombradas sin parámetros que retornan `Promise<void>`.
+- Una `async function main(): Promise<void>` sin parámetros puede suspenderse una vez cuando su primera instrucción es una expresión `await` de nivel superior y reanudarse después de que termine la función esperada.
+- Las funciones async con parámetros, payloads de Promise distintos de void, puntos de suspensión múltiples o anidados, closures async y retornos async explícitos con valor todavía producen errores de generación de código no soportado.
 
 ## Ejemplo
 
@@ -23,4 +24,4 @@ rsts soporta parsing y type checking para `async`, `await` y `Promise<T>`.
 
 ## Status de Runtime
 
-Async y await continúan experimentales en v0.1.0. Solo el subconjunto de `async main` anterior es ejecutable. El código de producción no debe asumir que las funciones async generales o `await` funcionan hasta completar sus respectivas fases de implementación.
+Async y await continúan experimentales en v0.1.0. El subconjunto ejecutable está limitado actualmente a funciones `Promise<void>` sin parámetros y un punto de suspensión inicial de nivel superior en `async main`.

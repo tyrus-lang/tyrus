@@ -1,7 +1,12 @@
 ```rsts
+async function load(): Promise<void> {
+    console.log("named async function completed");
+    console.log("assert:", "named async function completed");
+}
+
 async function main(): Promise<void> {
-    console.log("async main is executable");
-    console.log("assert:", "async main is executable");
-    return;
+    await load();
+    console.log("await resumed main");
+    console.log("assert:", "await resumed main");
 }
 ```

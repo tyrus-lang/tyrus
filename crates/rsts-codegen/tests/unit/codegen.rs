@@ -12,7 +12,33 @@ fn compile_error(source: &str) -> String {
 }
 
 #[test]
-fn rejects_non_main_async_function_before_its_codegen_slice() {
+fn emits_parameterless_named_async_void_function() {
+    let source = r#"
+        async function load(): Promise<void> {
+            console.log("loaded");
+            return;
+        }
+
+        async function main(): Promise<void> {
+            await load();
+            console.log("done");
+            return;
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-function-{}", std::process::id()));
+    compile(&program, "async_function", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("__rsts_async_poll_load"));
+    assert!(ir.contains("define ptr @load()"));
+    assert!(ir.contains("rsts_promise_on_settle"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn rejects_async_function_with_non_void_payload_before_its_codegen_slice() {
     let error = compile_error(
         r#"
             async function load(): Promise<i32> {
@@ -20,7 +46,21 @@ fn rejects_non_main_async_function_before_its_codegen_slice() {
             }
         "#,
     );
-    assert!(error.contains("first async codegen slice supports only"));
+    assert!(error.contains("supports only parameterless functions returning `Promise<void>`"));
+}
+
+#[test]
+fn rejects_await_after_the_first_async_main_statement() {
+    let error = compile_error(
+        r#"
+            async function load(): Promise<void> {}
+            async function main(): Promise<void> {
+                console.log("before");
+                await load();
+            }
+        "#,
+    );
+    assert!(error.contains("requires `await` to be the first statement in `async main`"));
 }
 
 #[test]

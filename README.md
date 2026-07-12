@@ -2413,19 +2413,24 @@ Generic function values and trait-style bounds remain pending. Contextual callba
 
 ### Async and Promise
 
-rsts recognizes TypeScript-style `async` functions, `await` expressions, and the native `Promise<T>` type in the parser, formatter, type checker, linter, and LSP. An `async` function must declare or infer a `Promise<T>` return type, `return value` inside that function is checked against the payload `T`, and `await expr` is only valid inside an async function when `expr` has type `Promise<T>`. `Promise` is reserved for the native async result type: importing, aliasing, or redeclaring it in user code is rejected with `promise-native-shadow`.
+rsts recognizes `async` functions, `await` expressions, and the native `Promise<T>` type. An `async` function must declare or infer a `Promise<T>` return type, `return value` inside that function is checked against the payload `T`, and `await expr` is only valid inside an async function when `expr` has type `Promise<T>`. `Promise` is reserved for the native async result type: importing, aliasing, or redeclaring it in user code is rejected with `promise-native-shadow`.
 
-```typescript
-async function load(value: Promise<i32>): Promise<i32> {
-    return await value;
+```rsts
+async function load(): Promise<void> {
+    console.log("loaded");
+}
+
+async function main(): Promise<void> {
+    await load();
+    console.log("done");
 }
 ```
 
-`return await expr` is allowed by semantic analysis, but `rsts lint` reports `no-unnecessary-await` when it can be removed safely and offers a Quick Fix in the LSP. The LSP also offers a deterministic Quick Fix to add `async` to an enclosing non-async function when `await` is used inside that function, a native hover for `Promise<T>`, and planned completions for `Promise.resolve`, `Promise.reject`, `Promise.all`, `Promise.allSettled`, `Promise.any`, `Promise.race`, `Promise.withResolvers`, `then`, `catch`, and `finally`. The first executable codegen slice supports only a parameterless `async function main(): Promise<void>` without `await` or an explicit `return`; other async forms remain explicit unsupported-codegen errors.
+`return await expr` is allowed by semantic analysis, but `rsts lint` reports `no-unnecessary-await` when it can be removed safely and offers a Quick Fix in the LSP. The LSP also offers a deterministic Quick Fix to add `async` to an enclosing non-async function when `await` is used inside that function, a native hover for `Promise<T>`, and planned completions for `Promise.resolve`, `Promise.reject`, `Promise.all`, `Promise.allSettled`, `Promise.any`, `Promise.race`, `Promise.withResolvers`, `then`, `catch`, and `finally`. The executable subset supports parameterless named async functions returning `Promise<void>` and one initial top-level `await` expression statement in a parameterless `async main`. Functions with parameters, non-void Promise payloads, multiple or nested suspension points, async closures, and explicit async value returns remain explicit unsupported-codegen errors.
 
-The borrow checker treats `await` as a suspension point. Stored references and reference parameters that are still live across `await` are rejected with `async-borrow-across-await`; owned values and `Copy` values may cross the suspension point in this semantic-only phase.
+The borrow checker treats `await` as a suspension point. Stored references and reference parameters that are still live across `await` are rejected with `async-borrow-across-await`; owned values and `Copy` values may cross a supported suspension point.
 
-The native runtime exposes the internal `Promise<T>` ABI as a thread-safe, reference-counted opaque handle with stable pending, fulfilled, rejected, and cancelled states. Promises support cross-thread settlement and wake callbacks. Pollable compiler frames run on an internal multi-thread Tokio executor, suspend without busy-wait, and can be rescheduled when an awaited dependency settles. This ABI remains internal to generated code; general async-function frames, `await` lowering, user-facing Promise construction, shutdown policy, and Promise method codegen remain pending.
+Promise operations can settle across threads, and supported `await` expressions suspend without busy-wait until the awaited operation completes. User-facing Promise construction, error propagation, cancellation, shutdown policy, multiple suspension points, and Promise method execution remain pending.
 
 ### Modules
 
