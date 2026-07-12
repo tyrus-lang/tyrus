@@ -79,6 +79,33 @@ const buildFilter = (pageSize: i32): ProductFilter => {
 
 La validación se aplica automáticamente cuando se crean o actualizan objetos tipados y cuando se llaman funciones decoradas. El comportamiento de schemas de ruta pertenece al roadmap HTTP y no forma parte de este mecanismo a nivel de lenguaje.
 
+## Objetivos Opcionales
+
+Un validator colocado en un objetivo opcional se aplica al valor que el opcional lleva, así que solo se ejecuta cuando hay un valor presente. Un opcional ausente pasa todos los validators, excepto `@notNull` y `@required`, que comprueban la presencia misma y por eso se aplican al opcional y no al valor que lleva.
+
+```rsts
+interface Contact {
+    @email()
+    email?: string;
+}
+
+const acceptAge = (@min(18) age?: i32): void => {
+    console.log(age ?? -1);
+};
+
+const main = (): void => {
+    const empty: Contact = {};
+    console.log(empty.email ?? "no e-mail");
+    try {
+        acceptAge();
+    } catch (error: ValidationError) {
+        console.log(error.issues[0].validator);
+    }
+};
+```
+
+Ni el campo `email` omitido ni el argumento `age` omitido fallan la validación: no hay valor que comprobar. Suministrar un valor inválido hace que los mismos validators fallen exactamente como lo harían en un objetivo obligatorio.
+
 ## Validación Recuperable en Runtime
 
 Las fallas de validación dinámica lanzan `ValidationError`; no terminan la aplicación cuando son tratadas. `ValidationError.issues` siempre está presente y contiene al menos un `ValidationIssue` de solo lectura, por lo que el mismo tratamiento funciona cuando falla una regla o varias reglas. Una función decorada declara este efecto implícitamente. Una función intermedia debe tratarlo o propagarlo con `throws ValidationError`, mientras que `main` debe tratar todos los errores alcanzables y no puede declarar `throws`.

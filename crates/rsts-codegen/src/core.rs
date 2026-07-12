@@ -1337,11 +1337,13 @@ impl<'ctx> Codegen<'ctx> {
                         if super::validators::validators_imply_non_zero(&parameter.decorators) {
                             self.store_non_zero_var(name);
                         }
+                        let validator_type =
+                            super::validators::validator_parameter_type(parameter, concrete_type);
                         self.emit_parameter_validator_call(
                             &symbol,
                             name,
                             value,
-                            concrete_type,
+                            &validator_type,
                             &parameter.decorators,
                         )?;
                     }
@@ -1555,15 +1557,19 @@ impl<'ctx> Codegen<'ctx> {
                             let alloca = self.builder.build_alloca(llvm_ty, param_name).unwrap();
                             let arg_val = fn_val.get_nth_param(fixed_param_count as u32).unwrap();
                             self.builder.build_store(alloca, arg_val).unwrap();
-                            self.store_var(param_name, alloca, storage_type);
+                            self.store_var(param_name, alloca, storage_type.clone());
                             if super::validators::validators_imply_non_zero(&param.decorators) {
                                 self.store_non_zero_var(param_name);
                             }
+                            // The validator must see the storage type: an optional
+                            // parameter arrives as a nullable pointer, so validating
+                            // it as the bare payload type both mismatched the LLVM
+                            // signature and ran the checks on an absent value.
                             self.emit_parameter_validator_call(
                                 name,
                                 param_name,
                                 arg_val,
-                                &param.ty,
+                                &storage_type,
                                 &param.decorators,
                             )?;
                             fixed_param_count += 1;

@@ -218,6 +218,10 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
         let resolved = self.resolve_type(ty);
+        if let Type::Optional(inner) = transparent_codegen_type(&resolved).clone() {
+            return self
+                .emit_optional_validator_checks(value, &inner, &resolved, decorators, target);
+        }
         let decorators = normalize_decorator_set(decorators);
         for decorator in &decorators {
             self.emit_membership_validator_check(value, &resolved, decorator, target)?;
@@ -227,6 +231,61 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_array_validator_check(value, &resolved, decorator, target)?;
             self.emit_presence_validator_check(value, &resolved, decorator, target)?;
         }
+        Ok(())
+    }
+
+    /// An optional carries a value only when it is present. `@notNull`/`@required`
+    /// test the optional itself; every other validator applies to the payload and
+    /// must run only when there is one — the same rule compile-time validation
+    /// already applies to a literal. Without this an optional field emitted no
+    /// checks at all, and an absent optional parameter failed its own validator.
+    fn emit_optional_validator_checks(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        inner: &Type,
+        optional_ty: &Type,
+        decorators: &[ValidatorDecorator],
+        target: &str,
+    ) -> Result<(), String> {
+        let (presence, payload): (Vec<_>, Vec<_>) = normalize_decorator_set(decorators)
+            .into_iter()
+            .partition(|decorator| matches!(decorator.name.as_str(), "notNull" | "required"));
+        for decorator in &presence {
+            self.emit_presence_validator_check(value, optional_ty, decorator, target)?;
+        }
+        if payload.is_empty() || !value.is_pointer_value() {
+            return Ok(());
+        }
+        let pointer = value.into_pointer_value();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: optional validator emitted outside a function")?;
+        let present = self
+            .context
+            .append_basic_block(function, "validator.present");
+        let done = self
+            .context
+            .append_basic_block(function, "validator.absent");
+        let is_absent = self
+            .builder
+            .build_is_null(pointer, "validator.is_absent")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(is_absent, done, present)
+            .unwrap();
+
+        self.builder.position_at_end(present);
+        let payload_value = self
+            .builder
+            .build_load(self.llvm_type(inner), pointer, "validator.payload")
+            .map_err(|error| error.to_string())?;
+        self.emit_validator_checks(payload_value, inner, &payload, target)?;
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(done).unwrap();
+        }
+        self.builder.position_at_end(done);
         Ok(())
     }
 
@@ -240,6 +299,10 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
         let resolved = self.resolve_type(ty);
+        if let Type::Optional(inner) = transparent_codegen_type(&resolved).clone() {
+            return self
+                .emit_optional_validator_predicate_checks(value, &inner, &resolved, decorators);
+        }
         let decorators = normalize_decorator_set(decorators);
         for decorator in &decorators {
             if let Some(invalid) =
@@ -276,6 +339,62 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_return_false_if(invalid);
             }
         }
+        Ok(())
+    }
+
+    /// The predicate counterpart of [`Self::emit_optional_validator_checks`]: an
+    /// absent optional skips the payload validators instead of reporting them as
+    /// invalid.
+    fn emit_optional_validator_predicate_checks(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        inner: &Type,
+        optional_ty: &Type,
+        decorators: &[ValidatorDecorator],
+    ) -> Result<(), String> {
+        let (presence, payload): (Vec<_>, Vec<_>) = normalize_decorator_set(decorators)
+            .into_iter()
+            .partition(|decorator| matches!(decorator.name.as_str(), "notNull" | "required"));
+        for decorator in &presence {
+            if let Some(invalid) =
+                self.presence_validator_invalid_condition(value, optional_ty, decorator)
+            {
+                self.emit_return_false_if(invalid);
+            }
+        }
+        if payload.is_empty() || !value.is_pointer_value() {
+            return Ok(());
+        }
+        let pointer = value.into_pointer_value();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: optional validator emitted outside a function")?;
+        let present = self
+            .context
+            .append_basic_block(function, "validator.pred_present");
+        let done = self
+            .context
+            .append_basic_block(function, "validator.pred_absent");
+        let is_absent = self
+            .builder
+            .build_is_null(pointer, "validator.pred_is_absent")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(is_absent, done, present)
+            .unwrap();
+
+        self.builder.position_at_end(present);
+        let payload_value = self
+            .builder
+            .build_load(self.llvm_type(inner), pointer, "validator.pred_payload")
+            .map_err(|error| error.to_string())?;
+        self.emit_validator_predicate_checks(payload_value, inner, &payload)?;
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(done).unwrap();
+        }
+        self.builder.position_at_end(done);
         Ok(())
     }
 
@@ -2117,4 +2236,19 @@ pub(super) fn validators_imply_non_zero(decorators: &[ValidatorDecorator]) -> bo
     decorators.iter().any(|decorator| {
         decorator.name == "notEqual" && matches!(decorator.args.first(), Some(Expr::IntLit(0)))
     })
+}
+
+/// The type a validator must see for a parameter. An optional parameter with no
+/// default arrives as a nullable pointer, so its checks run through `T?`: the
+/// payload is validated only when present, and the validator function's LLVM
+/// signature matches the pointer that is actually passed.
+pub(super) fn validator_parameter_type(param: &Param, concrete: &Type) -> Type {
+    if param.optional
+        && param.default_value.is_none()
+        && !matches!(transparent_codegen_type(concrete), Type::Optional(_))
+    {
+        Type::Optional(Box::new(concrete.clone()))
+    } else {
+        concrete.clone()
+    }
 }

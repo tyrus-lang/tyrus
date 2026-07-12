@@ -3323,3 +3323,62 @@ fn parse_builtins_use_the_runtime_entry_point_for_the_annotated_width() {
     }
     let _ = std::fs::remove_file(&ir_path);
 }
+
+#[test]
+fn validators_on_an_optional_target_guard_on_presence() {
+    // A validator on an optional applies to the value it carries, so the payload
+    // checks must sit behind a null guard. Optional fields used to emit no checks
+    // at all, and a decorated optional numeric parameter produced invalid IR
+    // because the validator function was typed as the payload while the argument
+    // arrived as a nullable pointer.
+    let source = r#"
+        interface Profile {
+            @email()
+            mail?: string;
+
+            @min(18)
+            age?: i32;
+        }
+
+        const readMail = (): string => "a@b.com";
+        const readAge = (): i32 => 30;
+
+        const acceptAge = (@min(18) age?: i32): void => {
+            console.log(age ?? -1);
+        };
+
+        const main = (): void => {
+            try {
+                const profile: Profile = { mail: readMail(), age: readAge() };
+                console.log(profile.age ?? -1);
+                acceptAge(readAge());
+                acceptAge();
+            } catch (error: ValidationError) {
+                console.log(error.issues.length);
+            }
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output =
+        std::env::temp_dir().join(format!("rsts-optional-validator-{}", std::process::id()));
+    // `compile` verifies the module, so an optional parameter whose validator
+    // signature disagreed with the argument would fail here.
+    compile(
+        &program,
+        "optional_validator",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // The payload checks sit behind a presence branch, and the payload is loaded
+    // from the optional before being validated.
+    assert!(ir.contains("validator.present"), "missing presence guard");
+    assert!(ir.contains("validator.absent"), "missing absent branch");
+    assert!(ir.contains("validator.payload"), "missing payload load");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+}

@@ -2589,13 +2589,30 @@ fn find_validator_in_block(
     None
 }
 
+/// Anchors a failed field validation on the literal that actually failed.
+///
+/// The scan runs forward, in source order, so successive diagnostics consume the
+/// literals in the order the checker reported them. Scanning backwards anchored
+/// every diagnostic on the *last* matching field, which reported the error on an
+/// unrelated — and valid — object literal further down the file.
+///
+/// Requiring a literal after the colon also skips the interface declaration
+/// (`limit: i32;`), whose value is a type, and points the caret at the offending
+/// value (`3`) instead of the field name.
 fn locate_object_field(
     subject: Option<&str>,
     tokens: &[SpannedToken],
     used: &mut Vec<Range<usize>>,
 ) -> Option<Range<usize>> {
-    let name = subject?;
-    for (index, token) in tokens.iter().enumerate().rev() {
+    let raw = subject?;
+    let (name, key) = match raw.strip_prefix("object-field:") {
+        Some(rest) => match rest.split_once(':') {
+            Some((name, key)) => (name, Some(key)),
+            None => (rest, None),
+        },
+        None => (raw, None),
+    };
+    for (index, token) in tokens.iter().enumerate() {
         if !matches!(&token.token, Token::Ident(value) if value == name) {
             continue;
         }
@@ -2605,7 +2622,14 @@ fn locate_object_field(
         ) {
             continue;
         }
-        let range = token.range.clone();
+        let Some(range) = literal_value_range(tokens, index + 2) else {
+            continue;
+        };
+        // Only the literal the checker actually rejected; another object literal
+        // may set the same field to a valid value.
+        if key.is_some_and(|key| !token_matches_literal_key(tokens, index + 2, key)) {
+            continue;
+        }
         if used.iter().any(|used| *used == range) {
             continue;
         }
@@ -2615,15 +2639,67 @@ fn locate_object_field(
     None
 }
 
+/// Whether the literal token at `index` holds the value the diagnostic carries.
+fn token_matches_literal_key(tokens: &[SpannedToken], index: usize, key: &str) -> bool {
+    let Some((kind, value)) = key.split_once(':') else {
+        return false;
+    };
+    let Some(token) = tokens.get(index) else {
+        return false;
+    };
+    // A negative numeric literal is two tokens: `-` followed by the magnitude.
+    if let Some(magnitude) = value.strip_prefix('-') {
+        return matches!(token.token, Token::Minus)
+            && tokens
+                .get(index + 1)
+                .is_some_and(|next| literal_token_holds(&next.token, kind, magnitude));
+    }
+    literal_token_holds(&token.token, kind, value)
+}
+
+fn literal_token_holds(token: &Token, kind: &str, value: &str) -> bool {
+    match (kind, token) {
+        ("int", Token::IntLit(literal)) => literal.to_string() == value,
+        ("float", Token::FloatLit(literal)) => literal.to_string() == value,
+        ("str", Token::StringLit(literal)) => literal == value,
+        ("bool", Token::True) => value == "true",
+        ("bool", Token::False) => value == "false",
+        _ => false,
+    }
+}
+
+/// The span of the literal value at `index`, including a leading `-`. `None` for
+/// anything else, which is what distinguishes an object-literal field from an
+/// interface field declaration.
+fn literal_value_range(tokens: &[SpannedToken], index: usize) -> Option<Range<usize>> {
+    let token = tokens.get(index)?;
+    if matches!(token.token, Token::Minus) {
+        let value = tokens.get(index + 1)?;
+        return matches!(value.token, Token::IntLit(_) | Token::FloatLit(_))
+            .then(|| token.range.start..value.range.end);
+    }
+    matches!(
+        token.token,
+        Token::IntLit(_) | Token::FloatLit(_) | Token::StringLit(_) | Token::True | Token::False
+    )
+    .then(|| token.range.clone())
+}
+
 fn locate_call_argument(
     subject: Option<&str>,
     tokens: &[SpannedToken],
     used: &mut Vec<Range<usize>>,
 ) -> Option<Range<usize>> {
     let raw = subject?.strip_prefix("call-arg:")?;
-    let (callee, index) = raw.rsplit_once(':')?;
-    let target_index = index.parse::<usize>().ok()?;
-    for (token_index, token) in tokens.iter().enumerate().rev() {
+    let mut parts = raw.splitn(3, ':');
+    let callee = parts.next()?;
+    let target_index = parts.next()?.parse::<usize>().ok()?;
+    let key = parts.next();
+    // Forward, in source order: scanning backwards anchored the diagnostic on the
+    // *last* call to the function, so a failing `opt(5)` was reported on a later,
+    // perfectly valid `opt(20)`. `Ident` + `(` only matches a call, never the
+    // declaration, so the forward scan cannot land on the definition.
+    for (token_index, token) in tokens.iter().enumerate() {
         if !matches!(&token.token, Token::Ident(name) if name == callee) {
             continue;
         }
@@ -2637,6 +2713,19 @@ fn locate_call_argument(
         else {
             continue;
         };
+        // Only the call whose argument holds the rejected literal: other calls to
+        // the same function may pass a perfectly valid value.
+        if let Some(key) = key {
+            let Some(argument) = tokens
+                .iter()
+                .position(|token| token.range.start == range.start)
+            else {
+                continue;
+            };
+            if !token_matches_literal_key(tokens, argument, key) {
+                continue;
+            }
+        }
         if used.iter().any(|used| *used == range) {
             continue;
         }

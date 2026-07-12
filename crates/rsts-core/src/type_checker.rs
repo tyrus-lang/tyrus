@@ -4,7 +4,7 @@ use crate::ast::{
 };
 use crate::validators::{
     regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
-    validate_literal_value, validator_display, ValidatorDiagnosticSeverity,
+    validate_literal_value, validator_display, validator_literal_key, ValidatorDiagnosticSeverity,
 };
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
@@ -7010,7 +7010,13 @@ impl TypeChecker {
                         code: "validator-decorations-failed",
                         severity: CheckSeverity::Error,
                         message: format!("`{validator}` failed for `{}`: {message}", field.name),
-                        subject: Some(field.name.clone()),
+                        // The literal pins the diagnostic to the exact object
+                        // literal that failed, not to another one that happens to
+                        // set the same field with a valid value.
+                        subject: Some(match validator_literal_key(value) {
+                            Some(literal) => format!("object-field:{}:{literal}", field.name),
+                            None => field.name.clone(),
+                        }),
                         prefer_declaration: false,
                     });
                 }
@@ -7040,7 +7046,13 @@ impl TypeChecker {
                         code: "validator-decorations-failed",
                         severity: CheckSeverity::Error,
                         message: format!("`{validator}` failed for `{param_name}`: {message}"),
-                        subject: Some(format!("call-arg:{callee}:{index}")),
+                        // The literal pins the diagnostic to the call that failed;
+                        // without it a later, valid call to the same function was
+                        // reported instead.
+                        subject: Some(match validator_literal_key(arg) {
+                            Some(literal) => format!("call-arg:{callee}:{index}:{literal}"),
+                            None => format!("call-arg:{callee}:{index}"),
+                        }),
                         prefer_declaration: false,
                     });
                 }

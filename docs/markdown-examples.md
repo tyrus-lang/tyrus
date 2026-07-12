@@ -88,3 +88,16 @@ Check out the documentation for the [full list of markdown extensions](https://v
   <template #title>Project Hub</template>
   <template #description>Developer Tools Hub.</template>
 </ExampleLinkCard>
+
+<br>
+
+# Project Contributors
+
+<VPTeamMembers :members="[
+  {
+    avatar: 'https://avatars.githubusercontent.com/u/29709832?s=400&u=d14f6fdc0b30bc3104c260d1117eba44d32c3601&v=4',
+    name: 'TitenQ',
+    title: 'Core Developer',
+    links: [{ icon: 'github', link: 'https://github.com/titenq' }]
+  }
+]" />

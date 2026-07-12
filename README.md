@@ -1526,8 +1526,10 @@ Validator Decorations are native validation annotations for rsts. They can be at
 
 Validation runs in two places:
 
-- **Compile time:** when the compiler can see a literal value, such as a typed object literal or a literal argument passed to a decorated function parameter,   it validates the value during semantic analysis and emits   `error[validator-decorations-failed]`.
-- **Runtime:** when the value is dynamic, codegen emits checks for decorated parameters, object literals, and object updates. A failed runtime validation   prints a validation error and stops the process.
+- **Compile time:** when the compiler can see a literal value, such as a typed object literal or a literal argument passed to a decorated function parameter, it validates the value during semantic analysis and emits `error[validator-decorations-failed]` on the offending literal.
+- **Runtime:** when the value is dynamic, codegen emits checks for decorated parameters, object literals, and object updates. A failed check throws a `ValidationError`, so the enclosing function must either catch it or declare `throws ValidationError`.
+
+A validator on an optional target applies to the value it carries, so it runs only when the value is present. An absent optional passes every validator except `@required`/`@notNull`, which test presence itself.
 
 ```typescript
 interface UserInput {
@@ -1589,14 +1591,32 @@ Runtime validation example:
 interface ProductFilter {
     @min(5)
     pageSize: i32;
+
+    @maxLength(40)
+    label?: string;
 }
 
-const buildFilter = (pageSize: i32): ProductFilter => {
+const buildFilter = (pageSize: i32): ProductFilter throws ValidationError => {
     return { pageSize: pageSize };
 };
 
-const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
+const divide = (a: f64, @notEqual(0) b: f64): f64 throws ValidationError => a / b;
+
+const readPageSize = (): i32 => 3;
+
+const main = (): void => {
+    try {
+        const filter: ProductFilter = buildFilter(readPageSize());
+        console.log(filter.pageSize);
+    } catch (error: ValidationError) {
+        // Every failed validator is reported, not just the first one.
+        console.log(error.issues.length);
+        console.log(error.issues[0].target, error.issues[0].validator);
+    }
+};
 ```
+
+`label` is optional, so `@maxLength(40)` applies only when a label is present; omitting it is not a validation failure.
 
 Before codegen emits runtime checks, rsts normalizes the decorator list. Exact duplicates are emitted once, and repeated bounds keep only the strictest useful constraint, such as `@min(5)` over `@min(1)`. Semantic facts from validators are also reused when they are objective: for example, `@notEqual(0)` on a numeric parameter lets codegen avoid a redundant integer division-by-zero check for that same parameter.
 

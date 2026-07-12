@@ -88,3 +88,16 @@ Veja a documentação da [lista completa de extensões de markdown](https://vite
   <template #title>Central de Projetos</template>
   <template #description>Central de ferramentas do desenvolvedor.</template>
 </ExampleLinkCard>
+
+<br>
+
+# Contribuidores do Projeto
+
+<VPTeamMembers :members="[
+  {
+    avatar: 'https://avatars.githubusercontent.com/u/29709832?s=400&u=d14f6fdc0b30bc3104c260d1117eba44d32c3601&v=4',
+    name: 'TitenQ',
+    title: 'Core Developer',
+    links: [{ icon: 'github', link: 'https://github.com/titenq' }]
+  }
+]" />

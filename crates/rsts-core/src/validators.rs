@@ -513,6 +513,28 @@ pub fn validator_display(decorator: &ValidatorDecorator) -> String {
     format!("@{}({args})", decorator.name)
 }
 
+/// A canonical key for the literal a failed validation was reported on.
+///
+/// The AST carries no spans, so the analyzer re-finds the offending token in the
+/// source. Matching by name alone is ambiguous once the same field or function
+/// appears more than once, so the diagnostic carries the literal itself and the
+/// analyzer anchors on the token that actually holds this value.
+pub fn validator_literal_key(value: &Expr) -> Option<String> {
+    Some(match value {
+        Expr::IntLit(literal) => format!("int:{literal}"),
+        Expr::UIntLit(literal) => format!("int:{literal}"),
+        Expr::FloatLit(literal) => format!("float:{literal}"),
+        Expr::StrLit(literal) => format!("str:{literal}"),
+        Expr::BoolLit(literal) => format!("bool:{literal}"),
+        Expr::Neg(inner) => match inner.as_ref() {
+            Expr::IntLit(literal) => format!("int:-{literal}"),
+            Expr::FloatLit(literal) => format!("float:-{literal}"),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
 pub fn validate_literal_value(decorator: &ValidatorDecorator, value: &Expr) -> Option<String> {
     let spec = find_spec(&decorator.name)?;
     if validate_args(spec, &decorator.args).is_some() {

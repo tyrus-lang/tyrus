@@ -79,6 +79,33 @@ const buildFilter = (pageSize: i32): ProductFilter => {
 
 Validation is applied automatically when typed objects are created or updated and when decorated functions are called. Route-schema behavior belongs to the HTTP roadmap and is not part of this language-level mechanism.
 
+## Optional Targets
+
+A validator placed on an optional target applies to the value the optional carries, so it only runs when a value is present. An absent optional passes every validator except `@notNull` and `@required`, which test presence itself and therefore apply to the optional rather than to its payload.
+
+```rsts
+interface Contact {
+    @email()
+    email?: string;
+}
+
+const acceptAge = (@min(18) age?: i32): void => {
+    console.log(age ?? -1);
+};
+
+const main = (): void => {
+    const empty: Contact = {};
+    console.log(empty.email ?? "no e-mail");
+    try {
+        acceptAge();
+    } catch (error: ValidationError) {
+        console.log(error.issues[0].validator);
+    }
+};
+```
+
+Neither the omitted `email` field nor the omitted `age` argument fails validation: there is no value to check. Supplying an invalid value makes the same validators fail exactly as they would on a required target.
+
 ## Recoverable Runtime Validation
 
 Dynamic validation failures throw `ValidationError`; they do not stop the application when handled. `ValidationError.issues` is always present and contains at least one read-only `ValidationIssue`, so the same handling works whether one rule or several rules fail. A decorated function implicitly declares this effect. An intermediate function must catch it or propagate it with `throws ValidationError`, while `main` must handle every reachable error and cannot declare `throws`.

@@ -1104,9 +1104,62 @@ fn validator_failed_diagnostic_points_at_object_literal_field() {
         .iter()
         .find(|diagnostic| diagnostic.code == "validator-decorations-failed")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let expected = source.rfind("pageSize").unwrap();
-    assert_eq!(diagnostic.range, expected..expected + "pageSize".len());
+    // The caret sits on the value that failed, not on the field name.
+    let expected = source.find("pageSize: 3").unwrap() + "pageSize: ".len();
+    assert_eq!(diagnostic.range, expected..expected + "3".len());
     assert!(diagnostic.message.contains("@min(5)"));
+}
+
+#[test]
+fn validator_failed_diagnostic_skips_a_valid_object_literal() {
+    // Anchoring used to scan backwards, so this reported the failure of the first
+    // literal on the *last* one — which is valid.
+    let source = r#"
+        interface ProductFilter {
+            @min(5)
+            pageSize: i32;
+        }
+
+        const bad: ProductFilter = { pageSize: 3 };
+        const good: ProductFilter = { pageSize: 9 };
+    "#;
+    let analysis = analyze(source);
+    let failures = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .collect::<Vec<_>>();
+    assert_eq!(failures.len(), 1, "diagnostics: {failures:#?}");
+    let expected = source.find("pageSize: 3").unwrap() + "pageSize: ".len();
+    assert_eq!(failures[0].range, expected..expected + "3".len());
+}
+
+#[test]
+fn validator_failed_diagnostic_skips_a_valid_call_argument() {
+    // Same backwards scan, on the call-argument path: a failing `accept(3)` was
+    // reported on the later, valid `accept(9)`.
+    let source = r#"
+        const accept = (@min(5) size: i32): void => {
+            console.log(size);
+        };
+
+        const main = (): void => {
+            accept(3);
+            accept(9);
+            accept(1);
+        };
+    "#;
+    let analysis = analyze(source);
+    let failures = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .collect::<Vec<_>>();
+    assert_eq!(failures.len(), 2, "diagnostics: {failures:#?}");
+    let first = source.find("accept(3)").unwrap() + "accept(".len();
+    let second = source.find("accept(1)").unwrap() + "accept(".len();
+    assert_eq!(failures[0].range, first..first + "3".len());
+    assert_eq!(failures[1].range, second..second + "1".len());
 }
 
 #[test]
