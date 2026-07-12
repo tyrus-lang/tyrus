@@ -2,6 +2,7 @@
 
 use super::*;
 use rsts_core::ast::ExprKind;
+use rsts_core::ast::StmtKind;
 use rsts_core::doc_comments::DocComment;
 
 fn function_throws_from_source(source: &str, name: &str) -> Option<Vec<Type>> {
@@ -885,8 +886,8 @@ fn find_object_binding_fields_in_stmts(statements: &[Stmt], name: &str) -> Optio
 }
 
 fn find_object_binding_fields_in_stmt(statement: &Stmt, name: &str) -> Option<Vec<Field>> {
-    match statement {
-        Stmt::VarDecl {
+    match statement.kind() {
+        StmtKind::VarDecl {
             name: binding,
             ty,
             value:
@@ -896,12 +897,12 @@ fn find_object_binding_fields_in_stmt(statement: &Stmt, name: &str) -> Option<Ve
                 }),
             ..
         } if binding == name && matches!(ty, Type::Infer) => infer_object_literal_fields(fields),
-        Stmt::While { body, .. }
-        | Stmt::DoWhile { body, .. }
-        | Stmt::ForOf { body, .. }
-        | Stmt::ForIn { body, .. }
-        | Stmt::For { body, .. } => find_object_binding_fields_in_stmts(body, name),
-        Stmt::TryCatch {
+        StmtKind::While { body, .. }
+        | StmtKind::DoWhile { body, .. }
+        | StmtKind::ForOf { body, .. }
+        | StmtKind::ForIn { body, .. }
+        | StmtKind::For { body, .. } => find_object_binding_fields_in_stmts(body, name),
+        StmtKind::TryCatch {
             try_body,
             catch_body,
             finally_body,
@@ -913,7 +914,7 @@ fn find_object_binding_fields_in_stmt(statement: &Stmt, name: &str) -> Option<Ve
                     .as_deref()
                     .and_then(|body| find_object_binding_fields_in_stmts(body, name))
             }),
-        Stmt::Switch { cases, default, .. } => cases
+        StmtKind::Switch { cases, default, .. } => cases
             .iter()
             .find_map(|case| find_object_binding_fields_in_stmts(&case.body, name))
             .or_else(|| {
@@ -921,7 +922,7 @@ fn find_object_binding_fields_in_stmt(statement: &Stmt, name: &str) -> Option<Ve
                     .as_deref()
                     .and_then(|body| find_object_binding_fields_in_stmts(body, name))
             }),
-        Stmt::Match { arms, default, .. } => arms
+        StmtKind::Match { arms, default, .. } => arms
             .iter()
             .find_map(|arm| find_object_binding_fields_in_stmts(&arm.body, name))
             .or_else(|| {

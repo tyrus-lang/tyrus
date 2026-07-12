@@ -1,4 +1,5 @@
 use crate::ast::ExprKind;
+use crate::ast::StmtKind;
 use crate::ast::{
     contains_outer_topic, resolve_enum, Expr, Field, Item, Param, ParamPattern, Program, Stmt,
     TemplatePart, Type,
@@ -924,8 +925,8 @@ impl<'a> NodeSpanCollector<'a> {
 
     fn statement(&mut self, statement: &Stmt) -> Range<usize> {
         let start = self.current_start();
-        match statement {
-            Stmt::VarDecl { name, value, .. } => {
+        match statement.kind() {
+            StmtKind::VarDecl { name, value, .. } => {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
                 // Skip the type annotation before the value. A tuple annotation
                 // like `[i32, string]` contains brackets that would otherwise be
@@ -935,16 +936,16 @@ impl<'a> NodeSpanCollector<'a> {
                     self.expression(value);
                 }
             }
-            Stmt::Assign { name, value, .. } => {
+            StmtKind::Assign { name, value, .. } => {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
                 self.expression(value);
             }
-            Stmt::IndexAssign { name, index, value } => {
+            StmtKind::IndexAssign { name, index, value } => {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
                 self.expression(index);
                 self.expression(value);
             }
-            Stmt::Return(Some(expr)) => {
+            StmtKind::Return(Some(expr)) => {
                 let explicit_return = self.tokens[self.cursor..]
                     .iter()
                     .take_while(|token| !matches!(token.token, Token::Semicolon | Token::RBrace))
@@ -954,19 +955,19 @@ impl<'a> NodeSpanCollector<'a> {
                 }
                 self.expression(expr);
             }
-            Stmt::Return(None) => {
+            StmtKind::Return(None) => {
                 self.seek(|token| matches!(token, Token::Return));
             }
 
-            Stmt::Break => {
+            StmtKind::Break => {
                 self.seek(|token| matches!(token, Token::Break));
             }
 
-            Stmt::Continue => {
+            StmtKind::Continue => {
                 self.seek(|token| matches!(token, Token::Continue));
             }
 
-            Stmt::ArrayDestructure {
+            StmtKind::ArrayDestructure {
                 bindings, value, ..
             } => {
                 self.seek(|token| matches!(token, Token::LBracket));
@@ -976,7 +977,7 @@ impl<'a> NodeSpanCollector<'a> {
                 }
                 self.expression(value);
             }
-            Stmt::ObjectDestructure {
+            StmtKind::ObjectDestructure {
                 bindings, value, ..
             } => {
                 self.seek(|token| matches!(token, Token::LBrace));
@@ -986,14 +987,14 @@ impl<'a> NodeSpanCollector<'a> {
                 }
                 self.expression(value);
             }
-            Stmt::While { cond, body } => {
+            StmtKind::While { cond, body } => {
                 self.seek(|token| matches!(token, Token::While));
                 self.expression(cond);
                 for statement in body {
                     self.statement(statement);
                 }
             }
-            Stmt::DoWhile { body, cond } => {
+            StmtKind::DoWhile { body, cond } => {
                 self.seek(|token| matches!(token, Token::Do));
                 for statement in body {
                     self.statement(statement);
@@ -1001,7 +1002,7 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::While));
                 self.expression(cond);
             }
-            Stmt::For {
+            StmtKind::For {
                 init,
                 cond,
                 update,
@@ -1015,7 +1016,7 @@ impl<'a> NodeSpanCollector<'a> {
                     self.statement(statement);
                 }
             }
-            Stmt::ForOf {
+            StmtKind::ForOf {
                 name,
                 iterable,
                 body,
@@ -1029,7 +1030,7 @@ impl<'a> NodeSpanCollector<'a> {
                     self.statement(statement);
                 }
             }
-            Stmt::ForIn { name, object, body } => {
+            StmtKind::ForIn { name, object, body } => {
                 self.seek(|token| matches!(token, Token::For));
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
                 self.record(AstNodeKind::Parameter, self.last_start()..self.last_end());
@@ -1038,10 +1039,10 @@ impl<'a> NodeSpanCollector<'a> {
                     self.statement(statement);
                 }
             }
-            Stmt::Expr(expr) => {
+            StmtKind::Expr(expr) => {
                 self.expression(expr);
             }
-            Stmt::Switch {
+            StmtKind::Switch {
                 expr,
                 cases,
                 default,
@@ -1059,7 +1060,7 @@ impl<'a> NodeSpanCollector<'a> {
                     }
                 }
             }
-            Stmt::Match {
+            StmtKind::Match {
                 expr,
                 arms,
                 default,
@@ -1079,10 +1080,10 @@ impl<'a> NodeSpanCollector<'a> {
                     }
                 }
             }
-            Stmt::Throw(expr) => {
+            StmtKind::Throw(expr) => {
                 self.expression(expr);
             }
-            Stmt::TryCatch {
+            StmtKind::TryCatch {
                 try_body,
                 catch_body,
                 finally_body,
@@ -1481,25 +1482,25 @@ impl<'a> NodeSpanCollector<'a> {
     }
 
     fn synthetic_statement(&mut self, statement: &Stmt, range: &Range<usize>) {
-        match statement {
-            Stmt::VarDecl { value, .. } => {
+        match statement.kind() {
+            StmtKind::VarDecl { value, .. } => {
                 if let Some(value) = value {
                     self.synthetic_expression(value, range);
                 }
             }
-            Stmt::Assign { value, .. } | Stmt::Return(Some(value)) | Stmt::Expr(value) => {
-                self.synthetic_expression(value, range)
-            }
-            Stmt::IndexAssign { index, value, .. } => {
+            StmtKind::Assign { value, .. }
+            | StmtKind::Return(Some(value))
+            | StmtKind::Expr(value) => self.synthetic_expression(value, range),
+            StmtKind::IndexAssign { index, value, .. } => {
                 self.synthetic_expression(index, range);
                 self.synthetic_expression(value, range);
             }
-            Stmt::Return(None) => {}
-            Stmt::Break | Stmt::Continue => {}
-            Stmt::ArrayDestructure {
+            StmtKind::Return(None) => {}
+            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::ArrayDestructure {
                 bindings, value, ..
             }
-            | Stmt::ObjectDestructure {
+            | StmtKind::ObjectDestructure {
                 bindings, value, ..
             } => {
                 for binding in bindings {
@@ -1510,19 +1511,19 @@ impl<'a> NodeSpanCollector<'a> {
                 }
                 self.synthetic_expression(value, range);
             }
-            Stmt::While { cond, body } => {
+            StmtKind::While { cond, body } => {
                 self.synthetic_expression(cond, range);
                 for statement in body {
                     self.synthetic_statement(statement, range);
                 }
             }
-            Stmt::DoWhile { body, cond } => {
+            StmtKind::DoWhile { body, cond } => {
                 for statement in body {
                     self.synthetic_statement(statement, range);
                 }
                 self.synthetic_expression(cond, range);
             }
-            Stmt::For {
+            StmtKind::For {
                 init,
                 cond,
                 update: _,
@@ -1534,7 +1535,7 @@ impl<'a> NodeSpanCollector<'a> {
                     self.synthetic_statement(statement, range);
                 }
             }
-            Stmt::ForOf {
+            StmtKind::ForOf {
                 name,
                 iterable,
                 body,
@@ -1549,7 +1550,7 @@ impl<'a> NodeSpanCollector<'a> {
                     self.synthetic_statement(statement, range);
                 }
             }
-            Stmt::ForIn { name, object, body } => {
+            StmtKind::ForIn { name, object, body } => {
                 self.record(
                     AstNodeKind::Parameter,
                     range.start..range.start + name.len(),
@@ -1559,7 +1560,7 @@ impl<'a> NodeSpanCollector<'a> {
                     self.synthetic_statement(statement, range);
                 }
             }
-            Stmt::Switch {
+            StmtKind::Switch {
                 expr,
                 cases,
                 default,
@@ -1576,7 +1577,7 @@ impl<'a> NodeSpanCollector<'a> {
                     }
                 }
             }
-            Stmt::Match {
+            StmtKind::Match {
                 expr,
                 arms,
                 default,
@@ -1596,10 +1597,10 @@ impl<'a> NodeSpanCollector<'a> {
                     }
                 }
             }
-            Stmt::Throw(expr) => {
+            StmtKind::Throw(expr) => {
                 self.synthetic_expression(expr, range);
             }
-            Stmt::TryCatch {
+            StmtKind::TryCatch {
                 try_body,
                 catch_body,
                 finally_body,
@@ -3733,8 +3734,8 @@ fn collect_statement(
     statement: &Stmt,
     prototypes: &mut HashMap<String, VecDeque<SymbolPrototype>>,
 ) {
-    match statement {
-        Stmt::VarDecl {
+    match statement.kind() {
+        StmtKind::VarDecl {
             name, ty, value, ..
         } => {
             push_prototype(prototypes, name, ty.clone(), SymbolKind::Variable);
@@ -3742,19 +3743,19 @@ fn collect_statement(
                 collect_expr(value, prototypes);
             }
         }
-        Stmt::Assign { value, .. } | Stmt::Return(Some(value)) | Stmt::Expr(value) => {
+        StmtKind::Assign { value, .. } | StmtKind::Return(Some(value)) | StmtKind::Expr(value) => {
             collect_expr(value, prototypes)
         }
-        Stmt::IndexAssign { index, value, .. } => {
+        StmtKind::IndexAssign { index, value, .. } => {
             collect_expr(index, prototypes);
             collect_expr(value, prototypes);
         }
-        Stmt::Return(None) => {}
-        Stmt::Break | Stmt::Continue => {}
-        Stmt::ArrayDestructure {
+        StmtKind::Return(None) => {}
+        StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::ArrayDestructure {
             bindings, value, ..
         }
-        | Stmt::ObjectDestructure {
+        | StmtKind::ObjectDestructure {
             bindings, value, ..
         } => {
             for binding in bindings {
@@ -3767,15 +3768,15 @@ fn collect_statement(
             }
             collect_expr(value, prototypes);
         }
-        Stmt::While { cond, body } => {
+        StmtKind::While { cond, body } => {
             collect_expr(cond, prototypes);
             collect_statements(body, prototypes);
         }
-        Stmt::DoWhile { body, cond } => {
+        StmtKind::DoWhile { body, cond } => {
             collect_statements(body, prototypes);
             collect_expr(cond, prototypes);
         }
-        Stmt::For {
+        StmtKind::For {
             init,
             cond,
             update,
@@ -3786,7 +3787,7 @@ fn collect_statement(
             collect_statement(update, prototypes);
             collect_statements(body, prototypes);
         }
-        Stmt::ForOf {
+        StmtKind::ForOf {
             name,
             iterable,
             body,
@@ -3796,12 +3797,12 @@ fn collect_statement(
             collect_expr(iterable, prototypes);
             collect_statements(body, prototypes);
         }
-        Stmt::ForIn { name, object, body } => {
+        StmtKind::ForIn { name, object, body } => {
             push_prototype(prototypes, name, Type::Str, SymbolKind::Parameter);
             collect_expr(object, prototypes);
             collect_statements(body, prototypes);
         }
-        Stmt::Switch {
+        StmtKind::Switch {
             expr,
             cases,
             default,
@@ -3814,7 +3815,7 @@ fn collect_statement(
                 collect_statements(default_body, prototypes);
             }
         }
-        Stmt::Match {
+        StmtKind::Match {
             expr,
             arms,
             default,
@@ -3830,10 +3831,10 @@ fn collect_statement(
                 collect_statements(default_body, prototypes);
             }
         }
-        Stmt::Throw(expr) => {
+        StmtKind::Throw(expr) => {
             collect_expr(expr, prototypes);
         }
-        Stmt::TryCatch {
+        StmtKind::TryCatch {
             try_body,
             catch_body,
             finally_body,

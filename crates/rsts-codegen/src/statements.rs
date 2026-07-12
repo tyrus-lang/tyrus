@@ -2,6 +2,7 @@
 
 use super::*;
 use rsts_core::ast::ExprKind;
+use rsts_core::ast::StmtKind;
 
 #[derive(Debug, Clone)]
 struct DiscriminantNarrowing {
@@ -17,16 +18,16 @@ impl<'ctx> Codegen<'ctx> {
         stmt: &Stmt,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
-        match stmt {
-            Stmt::VarDecl {
+        match stmt.kind() {
+            StmtKind::VarDecl {
                 value: Some(value), ..
             }
-            | Stmt::Assign { value, .. }
-            | Stmt::Return(Some(value)) => self.transfer_validation_issues_in_expr(value),
+            | StmtKind::Assign { value, .. }
+            | StmtKind::Return(Some(value)) => self.transfer_validation_issues_in_expr(value),
             _ => {}
         }
-        match stmt {
-            Stmt::VarDecl {
+        match stmt.kind() {
+            StmtKind::VarDecl {
                 name, ty, value, ..
             } => {
                 let Some(value) = value else {
@@ -91,7 +92,7 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
 
-            Stmt::Assign { name, op, value } => {
+            StmtKind::Assign { name, op, value } => {
                 if matches!(
                     op,
                     AssignOp::AndAssign | AssignOp::OrAssign | AssignOp::NullCoalesceAssign
@@ -199,7 +200,7 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
 
-            Stmt::IndexAssign { name, index, value } => {
+            StmtKind::IndexAssign { name, index, value } => {
                 let (array_slot, array_type) = self
                     .load_var(name)
                     .ok_or_else(|| format!("internal: `{name}` not found in codegen"))?;
@@ -276,7 +277,7 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
 
-            Stmt::Return(expr) => {
+            StmtKind::Return(expr) => {
                 match expr {
                     Some(e) => {
                         if matches!(self.return_types.last(), Some(Type::Void)) {
@@ -332,7 +333,7 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
 
-            Stmt::Break => {
+            StmtKind::Break => {
                 let loop_depth = self.loop_stack.len();
                 self.emit_pending_finally(fn_val, false, Some(loop_depth))?;
                 if self.current_block_terminated() {
@@ -347,7 +348,7 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
 
-            Stmt::Continue => {
+            StmtKind::Continue => {
                 let loop_depth = self.loop_stack.len();
                 self.emit_pending_finally(fn_val, false, Some(loop_depth))?;
                 if self.current_block_terminated() {
@@ -364,26 +365,26 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
 
-            Stmt::While { cond, body } => self.emit_while(cond, body, fn_val),
-            Stmt::DoWhile { body, cond } => self.emit_do_while(cond, body, fn_val),
+            StmtKind::While { cond, body } => self.emit_while(cond, body, fn_val),
+            StmtKind::DoWhile { body, cond } => self.emit_do_while(cond, body, fn_val),
 
-            Stmt::For {
+            StmtKind::For {
                 init,
                 cond,
                 update,
                 body,
             } => self.emit_for(init, cond, update, body, fn_val),
 
-            Stmt::ForOf {
+            StmtKind::ForOf {
                 name,
                 iterable,
                 body,
                 ..
             } => self.emit_for_of(name, iterable, body, fn_val),
 
-            Stmt::ForIn { name, object, body } => self.emit_for_in(name, object, body, fn_val),
+            StmtKind::ForIn { name, object, body } => self.emit_for_in(name, object, body, fn_val),
 
-            Stmt::ArrayDestructure {
+            StmtKind::ArrayDestructure {
                 mutable: _,
                 bindings,
                 value,
@@ -451,7 +452,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 Ok(())
             }
-            Stmt::ObjectDestructure {
+            StmtKind::ObjectDestructure {
                 mutable: _,
                 bindings,
                 value,
@@ -509,11 +510,11 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 Ok(())
             }
-            Stmt::Expr(expr) => {
+            StmtKind::Expr(expr) => {
                 self.emit_expr_for_side_effects(expr, fn_val)?;
                 Ok(())
             }
-            Stmt::Switch {
+            StmtKind::Switch {
                 expr,
                 cases,
                 default,
@@ -600,12 +601,12 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.position_at_end(end_block);
                 Ok(())
             }
-            Stmt::Throw(expr) => {
+            StmtKind::Throw(expr) => {
                 self.emit_throw(expr, fn_val)?;
                 Ok(())
             }
 
-            Stmt::TryCatch {
+            StmtKind::TryCatch {
                 try_body,
                 catch_binding,
                 catch_type,
@@ -620,7 +621,7 @@ impl<'ctx> Codegen<'ctx> {
                 fn_val,
             ),
 
-            Stmt::Match {
+            StmtKind::Match {
                 expr,
                 arms,
                 default,

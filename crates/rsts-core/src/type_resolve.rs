@@ -3,6 +3,7 @@
 //! interface inheritance (`interface B extends A`) are lowered to concrete
 //! structural types. Conditional types and `infer` are handled in a later phase.
 
+use crate::ast::StmtKind;
 use crate::ast::{
     Expr, ExprKind, Field, Item, Param, Program, Stmt, TemplatePart, Type, TypeParam,
 };
@@ -922,17 +923,18 @@ fn normalize_item(item: &mut Item, defs: &GenericDefs, diags: &mut Vec<ResolveDi
 }
 
 fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDiag>) {
-    match stmt {
-        Stmt::VarDecl { ty, value, .. } => {
+    // Rewriting in place keeps the node's span: only the kind changes.
+    match &mut stmt.kind {
+        StmtKind::VarDecl { ty, value, .. } => {
             resolve_in_place(ty, defs, diags);
             if let Some(value) = value {
                 normalize_expr(value, defs, diags);
             }
         }
-        Stmt::ArrayDestructure {
+        StmtKind::ArrayDestructure {
             bindings, value, ..
         }
-        | Stmt::ObjectDestructure {
+        | StmtKind::ObjectDestructure {
             bindings, value, ..
         } => {
             for binding in bindings {
@@ -940,16 +942,16 @@ fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             }
             normalize_expr(value, defs, diags);
         }
-        Stmt::Assign { value, .. } => normalize_expr(value, defs, diags),
-        Stmt::IndexAssign { index, value, .. } => {
+        StmtKind::Assign { value, .. } => normalize_expr(value, defs, diags),
+        StmtKind::IndexAssign { index, value, .. } => {
             normalize_expr(index, defs, diags);
             normalize_expr(value, defs, diags);
         }
-        Stmt::Return(Some(expr)) | Stmt::Throw(expr) | Stmt::Expr(expr) => {
+        StmtKind::Return(Some(expr)) | StmtKind::Throw(expr) | StmtKind::Expr(expr) => {
             normalize_expr(expr, defs, diags)
         }
-        Stmt::Return(None) | Stmt::Break | Stmt::Continue => {}
-        Stmt::TryCatch {
+        StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::TryCatch {
             try_body,
             catch_type,
             catch_body,
@@ -963,11 +965,11 @@ fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDi
                 normalize_block(finally_body, defs, diags);
             }
         }
-        Stmt::While { cond, body } | Stmt::DoWhile { body, cond } => {
+        StmtKind::While { cond, body } | StmtKind::DoWhile { body, cond } => {
             normalize_expr(cond, defs, diags);
             normalize_block(body, defs, diags);
         }
-        Stmt::For {
+        StmtKind::For {
             init,
             cond,
             update,
@@ -978,15 +980,15 @@ fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             normalize_stmt(update, defs, diags);
             normalize_block(body, defs, diags);
         }
-        Stmt::ForOf { iterable, body, .. } => {
+        StmtKind::ForOf { iterable, body, .. } => {
             normalize_expr(iterable, defs, diags);
             normalize_block(body, defs, diags);
         }
-        Stmt::ForIn { object, body, .. } => {
+        StmtKind::ForIn { object, body, .. } => {
             normalize_expr(object, defs, diags);
             normalize_block(body, defs, diags);
         }
-        Stmt::Switch {
+        StmtKind::Switch {
             expr,
             cases,
             default,
@@ -1000,7 +1002,7 @@ fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDi
                 normalize_block(default, defs, diags);
             }
         }
-        Stmt::Match {
+        StmtKind::Match {
             expr,
             arms,
             default,

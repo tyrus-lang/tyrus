@@ -1,4 +1,5 @@
 use crate::ast::ExprKind;
+use crate::ast::StmtKind;
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
@@ -21,10 +22,14 @@ pub fn resolve_membership_decorator_constants(
             } => {
                 enums.insert(name.clone(), resolve_enum(repr, members).0);
             }
-            Item::Stmt(Stmt::VarDecl {
-                mutable: false,
-                name,
-                value: Some(value),
+            Item::Stmt(Stmt {
+                kind:
+                    StmtKind::VarDecl {
+                        mutable: false,
+                        name,
+                        value: Some(value),
+                        ..
+                    },
                 ..
             }) => {
                 constants.insert(name.clone(), value.clone());
@@ -41,12 +46,16 @@ pub fn resolve_membership_decorator_constants(
             Item::FnDecl { params, .. } => {
                 resolve_membership_param_decorators(params, &constants, &enums)
             }
-            Item::Stmt(Stmt::VarDecl {
-                value:
-                    Some(Expr {
-                        kind: ExprKind::ArrowFn { params, .. },
+            Item::Stmt(Stmt {
+                kind:
+                    StmtKind::VarDecl {
+                        value:
+                            Some(Expr {
+                                kind: ExprKind::ArrowFn { params, .. },
+                                ..
+                            }),
                         ..
-                    }),
+                    },
                 ..
             }) => resolve_membership_param_decorators(params, &constants, &enums),
             _ => {}

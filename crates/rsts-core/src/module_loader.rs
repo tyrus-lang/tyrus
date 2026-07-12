@@ -537,7 +537,10 @@ fn resolve_local_path(importer: &Path, source: &str) -> Result<PathBuf, String> 
 fn item_name(item: &Item) -> Option<&str> {
     match item {
         Item::FnDecl { name, .. }
-        | Item::Stmt(Stmt::VarDecl { name, .. })
+        | Item::Stmt(Stmt {
+            kind: StmtKind::VarDecl { name, .. },
+            ..
+        })
         | Item::TypeAlias { name, .. }
         | Item::InterfaceDecl { name, .. } => Some(name),
         _ => None,
@@ -552,7 +555,10 @@ fn item_type(item: &Item) -> Option<Type> {
             params: params.iter().map(|param| param.ty.clone()).collect(),
             ret: Box::new(ret_type.clone()),
         }),
-        Item::Stmt(Stmt::VarDecl { ty, .. }) => Some(ty.clone()),
+        Item::Stmt(Stmt {
+            kind: StmtKind::VarDecl { ty, .. },
+            ..
+        }) => Some(ty.clone()),
         Item::TypeAlias { ty, .. } => Some(ty.clone()),
         Item::InterfaceDecl { name, .. } => Some(Type::Named(name.clone())),
         _ => None,
@@ -695,21 +701,31 @@ impl Renamer {
                     body,
                 }
             }
-            Item::Stmt(Stmt::VarDecl {
-                mutable,
-                name,
-                mut ty,
-                mut value,
+            // Renaming a module's globals rewrites what the declaration says, not
+            // where it was written, so the original span carries over to the new
+            // node instead of being dropped.
+            Item::Stmt(Stmt {
+                kind:
+                    StmtKind::VarDecl {
+                        mutable,
+                        name,
+                        mut ty,
+                        mut value,
+                    },
+                span,
             }) => {
                 self.rename_type(&mut ty);
                 if let Some(value) = &mut value {
                     self.rename_expr(value);
                 }
-                Item::Stmt(Stmt::VarDecl {
-                    mutable,
-                    name: self.rename_global(&name),
-                    ty,
-                    value,
+                Item::Stmt(Stmt {
+                    kind: StmtKind::VarDecl {
+                        mutable,
+                        name: self.rename_global(&name),
+                        ty,
+                        value,
+                    },
+                    span,
                 })
             }
             Item::Stmt(mut stmt) => {
@@ -726,8 +742,9 @@ impl Renamer {
     }
 
     fn rename_stmt(&mut self, statement: &mut Stmt) {
-        match statement {
-            Stmt::VarDecl {
+        // Rewriting in place keeps the node's span: only the kind changes.
+        match &mut statement.kind {
+            StmtKind::VarDecl {
                 name, ty, value, ..
             } => {
                 self.rename_type(ty);
@@ -736,22 +753,22 @@ impl Renamer {
                 }
                 self.declare_local(name);
             }
-            Stmt::Assign { name, value, .. } => {
+            StmtKind::Assign { name, value, .. } => {
                 *name = self.rename_reference(name);
                 self.rename_expr(value);
             }
-            Stmt::IndexAssign { name, index, value } => {
+            StmtKind::IndexAssign { name, index, value } => {
                 *name = self.rename_reference(name);
                 self.rename_expr(index);
                 self.rename_expr(value);
             }
-            Stmt::Return(Some(expr)) | Stmt::Expr(expr) => self.rename_expr(expr),
-            Stmt::Return(None) => {}
-            Stmt::Break | Stmt::Continue => {}
-            Stmt::ArrayDestructure {
+            StmtKind::Return(Some(expr)) | StmtKind::Expr(expr) => self.rename_expr(expr),
+            StmtKind::Return(None) => {}
+            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::ArrayDestructure {
                 bindings, value, ..
             }
-            | Stmt::ObjectDestructure {
+            | StmtKind::ObjectDestructure {
                 bindings, value, ..
             } => {
                 self.rename_expr(value);
@@ -759,19 +776,19 @@ impl Renamer {
                     self.declare_local(&binding.name);
                 }
             }
-            Stmt::While { cond, body } => {
+            StmtKind::While { cond, body } => {
                 self.rename_expr(cond);
                 self.push_scope();
                 self.rename_stmts(body);
                 self.pop_scope();
             }
-            Stmt::DoWhile { body, cond } => {
+            StmtKind::DoWhile { body, cond } => {
                 self.push_scope();
                 self.rename_stmts(body);
                 self.pop_scope();
                 self.rename_expr(cond);
             }
-            Stmt::For {
+            StmtKind::For {
                 init,
                 cond,
                 update,
@@ -786,7 +803,7 @@ impl Renamer {
                 self.pop_scope();
                 self.pop_scope();
             }
-            Stmt::ForOf {
+            StmtKind::ForOf {
                 name,
                 iterable,
                 body,
@@ -798,14 +815,14 @@ impl Renamer {
                 self.rename_stmts(body);
                 self.pop_scope();
             }
-            Stmt::ForIn { name, object, body } => {
+            StmtKind::ForIn { name, object, body } => {
                 self.rename_expr(object);
                 self.push_scope();
                 self.declare_local(name);
                 self.rename_stmts(body);
                 self.pop_scope();
             }
-            Stmt::Switch {
+            StmtKind::Switch {
                 expr,
                 cases,
                 default,
@@ -820,7 +837,7 @@ impl Renamer {
                     self.rename_stmts(default_body);
                 }
             }
-            Stmt::Match {
+            StmtKind::Match {
                 expr,
                 arms,
                 default,
@@ -836,10 +853,10 @@ impl Renamer {
                     self.rename_stmts(default_body);
                 }
             }
-            Stmt::Throw(expr) => {
+            StmtKind::Throw(expr) => {
                 self.rename_expr(expr);
             }
-            Stmt::TryCatch {
+            StmtKind::TryCatch {
                 try_body,
                 catch_body,
                 finally_body,

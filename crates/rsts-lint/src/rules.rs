@@ -3,7 +3,7 @@
 
 use crate::{LintContext, LintFix, RuleDiagnostic, SpannedToken};
 use rsts_core::analysis::SymbolKind;
-use rsts_core::ast::{Expr, ExprKind, Item, Program, Stmt, Type};
+use rsts_core::ast::{Expr, ExprKind, Item, Program, Stmt, StmtKind, Type};
 use rsts_core::lexer::Token;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -402,41 +402,48 @@ fn collect_deferred(body: &[Stmt], names: &mut HashSet<String>) {
 }
 
 fn collect_deferred_stmt(statement: &Stmt, names: &mut HashSet<String>) {
-    if let Stmt::VarDecl {
-        name, value: None, ..
+    if let Stmt {
+        kind: StmtKind::VarDecl {
+            name, value: None, ..
+        },
+        ..
     } = statement
     {
         names.insert(name.clone());
     }
     // Recurse into nested blocks and closure bodies.
-    if let Stmt::Expr(Expr {
+    if let Stmt {
         kind:
-            ExprKind::If {
-                then_block,
-                else_block,
+            StmtKind::Expr(Expr {
+                kind:
+                    ExprKind::If {
+                        then_block,
+                        else_block,
+                        ..
+                    },
                 ..
-            },
+            }),
         ..
-    }) = statement
+    } = statement
     {
         collect_deferred(then_block, names);
         if let Some(else_block) = else_block {
             collect_deferred(else_block, names);
         }
     }
-    match statement {
-        Stmt::While { body, .. }
-        | Stmt::DoWhile { body, .. }
-        | Stmt::ForOf { body, .. }
-        | Stmt::ForIn { body, .. } => collect_deferred(body, names),
-        Stmt::For {
+    match statement.kind() {
+        StmtKind::While { body, .. }
+        | StmtKind::DoWhile { body, .. }
+        | StmtKind::ForOf { body, .. }
+        | StmtKind::ForIn { body, .. } => collect_deferred(body, names),
+        StmtKind::For {
             init, update, body, ..
         } => {
             collect_deferred_stmt(init, names);
             collect_deferred_stmt(update, names);
             collect_deferred(body, names);
         }
-        Stmt::Switch { cases, default, .. } => {
+        StmtKind::Switch { cases, default, .. } => {
             cases
                 .iter()
                 .for_each(|case| collect_deferred(&case.body, names));
@@ -444,14 +451,14 @@ fn collect_deferred_stmt(statement: &Stmt, names: &mut HashSet<String>) {
                 collect_deferred(default, names);
             }
         }
-        Stmt::Match { arms, default, .. } => {
+        StmtKind::Match { arms, default, .. } => {
             arms.iter()
                 .for_each(|arm| collect_deferred(&arm.body, names));
             if let Some(default) = default {
                 collect_deferred(default, names);
             }
         }
-        Stmt::TryCatch {
+        StmtKind::TryCatch {
             try_body,
             catch_body,
             finally_body,
@@ -494,12 +501,12 @@ fn no_null_literal(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 
 /// Apply `visit` to the top-level value expressions a statement holds.
 fn for_each_value_expr(statement: &Stmt, visit: &mut dyn FnMut(&Expr)) {
-    match statement {
-        Stmt::VarDecl { value: Some(v), .. }
-        | Stmt::Assign { value: v, .. }
-        | Stmt::Return(Some(v))
-        | Stmt::Throw(v)
-        | Stmt::Expr(v) => visit(v),
+    match statement.kind() {
+        StmtKind::VarDecl { value: Some(v), .. }
+        | StmtKind::Assign { value: v, .. }
+        | StmtKind::Return(Some(v))
+        | StmtKind::Throw(v)
+        | StmtKind::Expr(v) => visit(v),
         _ => {}
     }
 }
@@ -921,32 +928,32 @@ fn collect_mutated_names(program: &Program) -> HashSet<String> {
 }
 
 fn walk_stmt_assignments(statement: &Stmt, names: &mut HashSet<String>) {
-    match statement {
-        Stmt::Assign { name, value, .. } => {
+    match statement.kind() {
+        StmtKind::Assign { name, value, .. } => {
             names.insert(name.clone());
             walk_expr_assignments(value, names);
         }
-        Stmt::IndexAssign { name, index, value } => {
+        StmtKind::IndexAssign { name, index, value } => {
             names.insert(name.clone());
             walk_expr_assignments(index, names);
             walk_expr_assignments(value, names);
         }
-        Stmt::VarDecl { value, .. } => {
+        StmtKind::VarDecl { value, .. } => {
             if let Some(value) = value {
                 walk_expr_assignments(value, names);
             }
         }
-        Stmt::ArrayDestructure { value, .. } | Stmt::ObjectDestructure { value, .. } => {
+        StmtKind::ArrayDestructure { value, .. } | StmtKind::ObjectDestructure { value, .. } => {
             walk_expr_assignments(value, names)
         }
-        Stmt::Return(Some(value)) | Stmt::Throw(value) | Stmt::Expr(value) => {
+        StmtKind::Return(Some(value)) | StmtKind::Throw(value) | StmtKind::Expr(value) => {
             walk_expr_assignments(value, names)
         }
-        Stmt::While { cond, body } | Stmt::DoWhile { cond, body } => {
+        StmtKind::While { cond, body } | StmtKind::DoWhile { cond, body } => {
             walk_expr_assignments(cond, names);
             walk_block_assignments(body, names);
         }
-        Stmt::For {
+        StmtKind::For {
             init,
             cond,
             update,
@@ -957,15 +964,15 @@ fn walk_stmt_assignments(statement: &Stmt, names: &mut HashSet<String>) {
             walk_stmt_assignments(update, names);
             walk_block_assignments(body, names);
         }
-        Stmt::ForOf { iterable, body, .. } => {
+        StmtKind::ForOf { iterable, body, .. } => {
             walk_expr_assignments(iterable, names);
             walk_block_assignments(body, names);
         }
-        Stmt::ForIn { object, body, .. } => {
+        StmtKind::ForIn { object, body, .. } => {
             walk_expr_assignments(object, names);
             walk_block_assignments(body, names);
         }
-        Stmt::TryCatch {
+        StmtKind::TryCatch {
             try_body,
             catch_body,
             finally_body,
@@ -977,7 +984,7 @@ fn walk_stmt_assignments(statement: &Stmt, names: &mut HashSet<String>) {
                 walk_block_assignments(finally_body, names);
             }
         }
-        Stmt::Switch {
+        StmtKind::Switch {
             expr,
             cases,
             default,
@@ -990,7 +997,7 @@ fn walk_stmt_assignments(statement: &Stmt, names: &mut HashSet<String>) {
                 walk_block_assignments(default, names);
             }
         }
-        Stmt::Match {
+        StmtKind::Match {
             expr,
             arms,
             default,

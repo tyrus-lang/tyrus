@@ -575,8 +575,12 @@ impl BorrowChecker {
         // Module-level bindings are visible to every function in the module,
         // including functions declared before the binding's initializer.
         for item in &program.items {
-            if let Item::Stmt(Stmt::VarDecl {
-                mutable, name, ty, ..
+            if let Item::Stmt(Stmt {
+                kind:
+                    StmtKind::VarDecl {
+                        mutable, name, ty, ..
+                    },
+                ..
             }) = item
             {
                 self.declare(name, *mutable, ty.clone());
@@ -670,8 +674,8 @@ impl BorrowChecker {
     }
 
     fn check_stmt_inner(&mut self, stmt: &Stmt) {
-        match stmt {
-            Stmt::VarDecl {
+        match stmt.kind() {
+            StmtKind::VarDecl {
                 mutable,
                 name,
                 ty,
@@ -770,7 +774,7 @@ impl BorrowChecker {
                 );
             }
 
-            Stmt::Assign { name, op: _, value } => {
+            StmtKind::Assign { name, op: _, value } => {
                 // Check that name is declared and mutable
                 match self.lookup(name) {
                     None => self.error(format!("error: cannot assign to undeclared variable `{name}`")),
@@ -802,7 +806,7 @@ impl BorrowChecker {
                 }
             }
 
-            Stmt::IndexAssign { name, index, value } => {
+            StmtKind::IndexAssign { name, index, value } => {
                 match self.lookup(name) {
                     None => self.error(format!(
                         "error: cannot assign to undeclared variable `{name}`"
@@ -819,16 +823,16 @@ impl BorrowChecker {
                 self.check_expr_read(value);
             }
 
-            Stmt::Return(expr) => {
+            StmtKind::Return(expr) => {
                 if let Some(e) = expr {
                     self.check_expr_read(e);
                     self.validate_return_references(e);
                 }
             }
 
-            Stmt::Break | Stmt::Continue => {}
+            StmtKind::Break | StmtKind::Continue => {}
 
-            Stmt::While { cond, body } => {
+            StmtKind::While { cond, body } => {
                 self.check_expr_read(cond);
                 self.push_scope();
                 for stmt in body {
@@ -837,7 +841,7 @@ impl BorrowChecker {
                 self.pop_scope();
             }
 
-            Stmt::DoWhile { body, cond } => {
+            StmtKind::DoWhile { body, cond } => {
                 self.push_scope();
                 for stmt in body {
                     self.check_stmt(stmt);
@@ -846,7 +850,7 @@ impl BorrowChecker {
                 self.check_expr_read(cond);
             }
 
-            Stmt::For {
+            StmtKind::For {
                 init,
                 cond,
                 update,
@@ -863,7 +867,7 @@ impl BorrowChecker {
                 self.check_stmt(update);
                 self.pop_scope();
             }
-            Stmt::ForOf {
+            StmtKind::ForOf {
                 mutable,
                 name,
                 iterable,
@@ -878,7 +882,7 @@ impl BorrowChecker {
                 self.pop_scope();
             }
 
-            Stmt::ForIn { name, object, body } => {
+            StmtKind::ForIn { name, object, body } => {
                 self.check_expr_read(object);
                 self.push_scope();
                 self.declare(name, false, Type::Str);
@@ -888,7 +892,7 @@ impl BorrowChecker {
                 self.pop_scope();
             }
 
-            Stmt::ArrayDestructure {
+            StmtKind::ArrayDestructure {
                 mutable,
                 bindings,
                 value,
@@ -898,7 +902,7 @@ impl BorrowChecker {
                     self.declare(&binding.name, *mutable, binding.ty.clone());
                 }
             }
-            Stmt::ObjectDestructure {
+            StmtKind::ObjectDestructure {
                 mutable,
                 bindings,
                 value,
@@ -908,10 +912,10 @@ impl BorrowChecker {
                     self.declare(&binding.name, *mutable, binding.ty.clone());
                 }
             }
-            Stmt::Expr(expr) => {
+            StmtKind::Expr(expr) => {
                 self.check_expr_read(expr);
             }
-            Stmt::Switch {
+            StmtKind::Switch {
                 expr,
                 cases,
                 default,
@@ -942,7 +946,7 @@ impl BorrowChecker {
                 }
                 self.scopes = Self::merge_branch_scopes(&scopes_before_branches, &branch_scopes);
             }
-            Stmt::Match {
+            StmtKind::Match {
                 expr,
                 arms,
                 default,
@@ -976,10 +980,10 @@ impl BorrowChecker {
                 }
                 self.scopes = Self::merge_branch_scopes(&scopes_before_branches, &branch_scopes);
             }
-            Stmt::Throw(expr) => {
+            StmtKind::Throw(expr) => {
                 self.check_expr_read(expr);
             }
-            Stmt::TryCatch {
+            StmtKind::TryCatch {
                 try_body,
                 catch_binding,
                 catch_type,
@@ -1652,29 +1656,29 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
 
     fn stmt_refs(body: &[Stmt], names: &mut HashSet<String>) {
         for stmt in body {
-            match stmt {
-                Stmt::VarDecl { value, .. } => {
+            match stmt.kind() {
+                StmtKind::VarDecl { value, .. } => {
                     if let Some(value) = value {
                         expr_refs(value, names);
                     }
                 }
-                Stmt::Assign { value, .. } | Stmt::Return(Some(value)) | Stmt::Expr(value) => {
-                    expr_refs(value, names)
-                }
-                Stmt::IndexAssign { name, index, value } => {
+                StmtKind::Assign { value, .. }
+                | StmtKind::Return(Some(value))
+                | StmtKind::Expr(value) => expr_refs(value, names),
+                StmtKind::IndexAssign { name, index, value } => {
                     names.insert(name.clone());
                     expr_refs(index, names);
                     expr_refs(value, names);
                 }
-                Stmt::While { cond, body } => {
+                StmtKind::While { cond, body } => {
                     expr_refs(cond, names);
                     stmt_refs(body, names);
                 }
-                Stmt::DoWhile { body, cond } => {
+                StmtKind::DoWhile { body, cond } => {
                     stmt_refs(body, names);
                     expr_refs(cond, names);
                 }
-                Stmt::For {
+                StmtKind::For {
                     init,
                     cond,
                     update,
@@ -1685,19 +1689,19 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
                     stmt_refs(std::slice::from_ref(update), names);
                     stmt_refs(body, names);
                 }
-                Stmt::ForOf { iterable, body, .. } => {
+                StmtKind::ForOf { iterable, body, .. } => {
                     expr_refs(iterable, names);
                     stmt_refs(body, names);
                 }
-                Stmt::ForIn { object, body, .. } => {
+                StmtKind::ForIn { object, body, .. } => {
                     expr_refs(object, names);
                     stmt_refs(body, names);
                 }
-                Stmt::Return(None) | Stmt::Break | Stmt::Continue => {}
-                Stmt::ArrayDestructure {
+                StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+                StmtKind::ArrayDestructure {
                     bindings, value, ..
                 }
-                | Stmt::ObjectDestructure {
+                | StmtKind::ObjectDestructure {
                     bindings, value, ..
                 } => {
                     for b in bindings {
@@ -1705,7 +1709,7 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
                     }
                     expr_refs(value, names);
                 }
-                Stmt::Switch {
+                StmtKind::Switch {
                     expr,
                     cases,
                     default,
@@ -1719,7 +1723,7 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
                         stmt_refs(body, names);
                     }
                 }
-                Stmt::Match {
+                StmtKind::Match {
                     expr,
                     arms,
                     default,
@@ -1735,10 +1739,10 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
                         stmt_refs(body, names);
                     }
                 }
-                Stmt::Throw(expr) => {
+                StmtKind::Throw(expr) => {
                     expr_refs(expr, names);
                 }
-                Stmt::TryCatch {
+                StmtKind::TryCatch {
                     try_body,
                     catch_body,
                     finally_body,
@@ -1762,11 +1766,12 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
         }
     }
     for stmt in body {
-        match stmt {
-            Stmt::VarDecl { name, .. } => {
+        match stmt.kind() {
+            StmtKind::VarDecl { name, .. } => {
                 refs.remove(name);
             }
-            Stmt::ArrayDestructure { bindings, .. } | Stmt::ObjectDestructure { bindings, .. } => {
+            StmtKind::ArrayDestructure { bindings, .. }
+            | StmtKind::ObjectDestructure { bindings, .. } => {
                 for b in bindings {
                     refs.remove(&b.name);
                 }

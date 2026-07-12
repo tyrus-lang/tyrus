@@ -1,4 +1,5 @@
 use rsts_core::ast::ExprKind;
+use rsts_core::ast::StmtKind;
 pub mod comments;
 pub mod config;
 pub mod printer;
@@ -187,17 +188,17 @@ fn collect_param_names(param: &Param, used: &mut BTreeSet<String>) {
 }
 
 fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
-    match stmt {
-        Stmt::VarDecl { ty, value, .. } => {
+    match stmt.kind() {
+        StmtKind::VarDecl { ty, value, .. } => {
             collect_type_names(ty, used);
             if let Some(value) = value {
                 collect_expr_names(value, used);
             }
         }
-        Stmt::ArrayDestructure {
+        StmtKind::ArrayDestructure {
             bindings, value, ..
         }
-        | Stmt::ObjectDestructure {
+        | StmtKind::ObjectDestructure {
             bindings, value, ..
         } => {
             for binding in bindings {
@@ -205,22 +206,22 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
             }
             collect_expr_names(value, used);
         }
-        Stmt::Assign { value, .. } => collect_expr_names(value, used),
-        Stmt::IndexAssign { index, value, .. } => {
+        StmtKind::Assign { value, .. } => collect_expr_names(value, used),
+        StmtKind::IndexAssign { index, value, .. } => {
             collect_expr_names(index, used);
             collect_expr_names(value, used);
         }
-        Stmt::Return(Some(expr)) | Stmt::Expr(expr) => collect_expr_names(expr, used),
-        Stmt::Return(None) | Stmt::Break | Stmt::Continue => {}
-        Stmt::While { cond, body } => {
+        StmtKind::Return(Some(expr)) | StmtKind::Expr(expr) => collect_expr_names(expr, used),
+        StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::While { cond, body } => {
             collect_expr_names(cond, used);
             collect_stmt_list_names(body, used);
         }
-        Stmt::DoWhile { body, cond } => {
+        StmtKind::DoWhile { body, cond } => {
             collect_stmt_list_names(body, used);
             collect_expr_names(cond, used);
         }
-        Stmt::For {
+        StmtKind::For {
             init,
             cond,
             update,
@@ -231,15 +232,15 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
             collect_stmt_names(update, used);
             collect_stmt_list_names(body, used);
         }
-        Stmt::ForOf { iterable, body, .. } => {
+        StmtKind::ForOf { iterable, body, .. } => {
             collect_expr_names(iterable, used);
             collect_stmt_list_names(body, used);
         }
-        Stmt::ForIn { object, body, .. } => {
+        StmtKind::ForIn { object, body, .. } => {
             collect_expr_names(object, used);
             collect_stmt_list_names(body, used);
         }
-        Stmt::Switch {
+        StmtKind::Switch {
             expr,
             cases,
             default,
@@ -253,7 +254,7 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
                 collect_stmt_list_names(default, used);
             }
         }
-        Stmt::Match {
+        StmtKind::Match {
             expr,
             arms,
             default,
@@ -270,10 +271,10 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
                 collect_stmt_list_names(default, used);
             }
         }
-        Stmt::Throw(expr) => {
+        StmtKind::Throw(expr) => {
             collect_expr_names(expr, used);
         }
-        Stmt::TryCatch {
+        StmtKind::TryCatch {
             try_body,
             catch_binding,
             catch_body,

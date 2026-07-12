@@ -2,6 +2,7 @@
 
 use super::*;
 use rsts_core::ast::ExprKind;
+use rsts_core::ast::StmtKind;
 
 struct ArrayView<'ctx> {
     slot: PointerValue<'ctx>,
@@ -144,9 +145,10 @@ impl<'ctx> Codegen<'ctx> {
                     })
                     .collect::<HashMap<_, _>>();
                 body.iter().find_map(|statement| match statement {
-                    Stmt::Return(Some(expression)) => {
-                        self.contextual_expr_type_hint(expression, &bindings)
-                    }
+                    Stmt {
+                        kind: StmtKind::Return(Some(expression)),
+                        ..
+                    } => self.contextual_expr_type_hint(expression, &bindings),
                     _ => None,
                 })
             }

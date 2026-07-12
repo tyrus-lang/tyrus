@@ -962,7 +962,7 @@ fn require_main_function(program: &rsts_core::ast::Program) {
 /// exiting non-zero when any assertion fails. The harness is generated as source
 /// and parsed, so its AST matches a hand-written entry point exactly.
 fn inject_test_harness(program: &mut rsts_core::ast::Program) {
-    use rsts_core::ast::{Item, Stmt};
+    use rsts_core::ast::{Item, Stmt, StmtKind};
 
     let mut source = String::from("const main = (): void => {\n    let __rsts_failed: i32 = 0;\n");
     for test in &program.tests {
@@ -995,7 +995,7 @@ fn inject_test_harness(program: &mut rsts_core::ast::Program) {
     program.items.retain(|item| {
         !matches!(
             item,
-            Item::Stmt(Stmt::VarDecl { name, .. }) | Item::FnDecl { name, .. } if name == "main"
+            Item::Stmt(Stmt { kind: StmtKind::VarDecl { name, .. }, .. }) | Item::FnDecl { name, .. } if name == "main"
         )
     });
     program.items.push(harness);

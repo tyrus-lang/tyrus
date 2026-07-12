@@ -126,13 +126,16 @@ impl Printer {
                 Item::FnDecl { name, .. }
                 | Item::InterfaceDecl { name, .. }
                 | Item::TypeAlias { name, .. }
-                | Item::Stmt(Stmt::VarDecl { name, .. }) => e == name,
+                | Item::Stmt(Stmt {
+                    kind: StmtKind::VarDecl { name, .. },
+                    ..
+                }) => e == name,
                 _ => false,
             });
             // `@test` is not stored on the item, so re-emit it for test functions.
             let is_test = matches!(
                 item,
-                Item::FnDecl { name, .. } | Item::Stmt(Stmt::VarDecl { name, .. })
+                Item::FnDecl { name, .. } | Item::Stmt(Stmt { kind: StmtKind::VarDecl { name, .. }, .. })
                     if program.tests.contains(name)
             );
             if is_test {
@@ -687,8 +690,8 @@ impl Printer {
     // ── Statements ────────────────────────────────────────────────────────────
 
     fn print_stmt(&mut self, stmt: &Stmt, top_level: bool) {
-        match stmt {
-            Stmt::VarDecl {
+        match stmt.kind() {
+            StmtKind::VarDecl {
                 mutable,
                 name,
                 ty,
@@ -720,7 +723,7 @@ impl Printer {
                     self.push(";");
                 }
             }
-            Stmt::Assign { name, op, value } => {
+            StmtKind::Assign { name, op, value } => {
                 self.push(name);
                 let op_str = Self::assign_op_str(op);
                 self.push(op_str.trim_end());
@@ -739,7 +742,7 @@ impl Printer {
                     self.push(";");
                 }
             }
-            Stmt::IndexAssign { name, index, value } => {
+            StmtKind::IndexAssign { name, index, value } => {
                 self.push(name);
                 self.push("[");
                 self.print_expr(index);
@@ -749,7 +752,7 @@ impl Printer {
                     self.push(";");
                 }
             }
-            Stmt::Return(expr) => {
+            StmtKind::Return(expr) => {
                 self.push("return");
                 if let Some(e) = expr {
                     let extra = 1 + expr_inline_len(e) + 1;
@@ -765,9 +768,9 @@ impl Printer {
                 }
                 self.push(";");
             }
-            Stmt::Break => self.push("break;"),
-            Stmt::Continue => self.push("continue;"),
-            Stmt::While { cond, body } => {
+            StmtKind::Break => self.push("break;"),
+            StmtKind::Continue => self.push("continue;"),
+            StmtKind::While { cond, body } => {
                 self.push("while (");
                 self.print_expr(cond);
                 self.push(")");
@@ -776,7 +779,7 @@ impl Printer {
                 self.newline();
                 self.push("}");
             }
-            Stmt::DoWhile { body, cond } => {
+            StmtKind::DoWhile { body, cond } => {
                 self.push("do");
                 self.open_block();
                 self.print_body(body);
@@ -787,7 +790,7 @@ impl Printer {
                 self.print_expr(cond);
                 self.push(");");
             }
-            Stmt::For {
+            StmtKind::For {
                 init,
                 cond,
                 update,
@@ -805,7 +808,7 @@ impl Printer {
                 self.newline();
                 self.push("}");
             }
-            Stmt::ForOf {
+            StmtKind::ForOf {
                 mutable,
                 name,
                 iterable,
@@ -826,7 +829,7 @@ impl Printer {
                 self.newline();
                 self.push("}");
             }
-            Stmt::ForIn { name, object, body } => {
+            StmtKind::ForIn { name, object, body } => {
                 self.push("for (const ");
                 self.push(name);
                 self.push(" in ");
@@ -837,7 +840,7 @@ impl Printer {
                 self.newline();
                 self.push("}");
             }
-            Stmt::ArrayDestructure {
+            StmtKind::ArrayDestructure {
                 mutable,
                 bindings,
                 value,
@@ -860,7 +863,7 @@ impl Printer {
                     self.push(";");
                 }
             }
-            Stmt::ObjectDestructure {
+            StmtKind::ObjectDestructure {
                 mutable,
                 bindings,
                 value,
@@ -883,7 +886,7 @@ impl Printer {
                     self.push(";");
                 }
             }
-            Stmt::Switch {
+            StmtKind::Switch {
                 expr,
                 cases,
                 default,
@@ -909,7 +912,7 @@ impl Printer {
                 self.newline();
                 self.push("}");
             }
-            Stmt::Match {
+            StmtKind::Match {
                 expr,
                 arms,
                 default: _,
@@ -942,19 +945,19 @@ impl Printer {
                 self.newline();
                 self.push("}");
             }
-            Stmt::Expr(expr) => {
+            StmtKind::Expr(expr) => {
                 let is_if = matches!(expr.kind(), ExprKind::If { .. });
                 self.print_expr(expr);
                 if top_level && !is_if {
                     self.push(";");
                 }
             }
-            Stmt::Throw(expr) => {
+            StmtKind::Throw(expr) => {
                 self.push("throw ");
                 self.print_expr(expr);
                 self.push(";");
             }
-            Stmt::TryCatch {
+            StmtKind::TryCatch {
                 try_body,
                 catch_binding,
                 catch_type,
@@ -991,22 +994,22 @@ impl Printer {
     }
 
     fn is_block_stmt(&mut self, stmt: &Stmt) -> bool {
-        match stmt {
-            Stmt::While { .. }
-            | Stmt::DoWhile { .. }
-            | Stmt::For { .. }
-            | Stmt::ForOf { .. }
-            | Stmt::ForIn { .. }
-            | Stmt::Switch { .. }
-            | Stmt::Match { .. }
-            | Stmt::TryCatch { .. } => true,
-            Stmt::Expr(Expr {
+        match stmt.kind() {
+            StmtKind::While { .. }
+            | StmtKind::DoWhile { .. }
+            | StmtKind::For { .. }
+            | StmtKind::ForOf { .. }
+            | StmtKind::ForIn { .. }
+            | StmtKind::Switch { .. }
+            | StmtKind::Match { .. }
+            | StmtKind::TryCatch { .. } => true,
+            StmtKind::Expr(Expr {
                 kind: ExprKind::If { .. },
                 ..
             }) => true,
             // A declaration/assignment whose initializer is an object or array
             // literal that renders across multiple lines counts as a block.
-            Stmt::VarDecl {
+            StmtKind::VarDecl {
                 mutable,
                 name,
                 ty,
@@ -1024,7 +1027,7 @@ impl Printer {
                 };
                 self.value_renders_multiline(value, kw + name.len() + ann + 3)
             }
-            Stmt::Assign { name, op, value } => {
+            StmtKind::Assign { name, op, value } => {
                 self.value_renders_multiline(value, name.len() + Self::assign_op_str(op).len())
             }
             _ => false,
@@ -1413,12 +1416,16 @@ impl Printer {
                 self.push("}");
                 if let Some(else_body) = else_block {
                     if else_body.len() == 1 {
-                        if let Stmt::Expr(
-                            inner_if @ Expr {
-                                kind: ExprKind::If { .. },
-                                ..
-                            },
-                        ) = &else_body[0]
+                        if let Stmt {
+                            kind:
+                                StmtKind::Expr(
+                                    inner_if @ Expr {
+                                        kind: ExprKind::If { .. },
+                                        ..
+                                    },
+                                ),
+                            ..
+                        } = &else_body[0]
                         {
                             self.brace_keyword_sep();
                             self.push("else ");

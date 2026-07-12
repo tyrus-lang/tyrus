@@ -900,6 +900,7 @@ impl Parser {
     }
 
     fn parse_program_inner(&mut self) -> Result<Program, String> {
+        let __stmt_start = self.start_span();
         // Cap the total input so a pathologically large file cannot exhaust
         // memory/CPU building an enormous AST (a DoS control). This is a coarse
         // bound; it does not by itself prevent a deep left-nested chain from
@@ -943,7 +944,11 @@ impl Parser {
             let item = self.parse_item()?;
             if is_test {
                 match &item {
-                    Item::FnDecl { name, .. } | Item::Stmt(Stmt::VarDecl { name, .. }) => {
+                    Item::FnDecl { name, .. }
+                    | Item::Stmt(Stmt {
+                        kind: StmtKind::VarDecl { name, .. },
+                        ..
+                    }) => {
                         tests.push(name.clone());
                     }
                     _ => {
@@ -957,7 +962,10 @@ impl Parser {
                     | Item::FnDecl { name, .. }
                     | Item::TypeAlias { name, .. }
                     | Item::EnumDecl { name, .. }
-                    | Item::Stmt(Stmt::VarDecl { name, .. }) => name.clone(),
+                    | Item::Stmt(Stmt {
+                        kind: StmtKind::VarDecl { name, .. },
+                        ..
+                    }) => name.clone(),
                     _ => {
                         return Err(
                             "`export` must be followed by a top-level declaration".to_string()
@@ -1014,6 +1022,7 @@ impl Parser {
     }
 
     fn parse_item(&mut self) -> Result<Item, String> {
+        let __stmt_start = self.start_span();
         // type Name = A | B | C;
         if matches!(self.peek(), Some(Token::Type)) {
             self.advance();
@@ -1271,12 +1280,15 @@ impl Parser {
             let value = self.parse_var_decl_value(mutable)?;
             self.skip_semicolon();
 
-            return Ok(Item::Stmt(Stmt::VarDecl {
-                mutable,
-                name,
-                ty,
-                value,
-            }));
+            return Ok(Item::Stmt(
+                StmtKind::VarDecl {
+                    mutable,
+                    name,
+                    ty,
+                    value,
+                }
+                .spanned(self.finish_span(__stmt_start)),
+            ));
         }
 
         // Everything else is a statement
@@ -1302,18 +1314,19 @@ impl Parser {
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt, String> {
+        let __stmt_start = self.start_span();
         let __start = self.start_span();
         match self.peek() {
             Some(Token::Break) => {
                 self.advance();
                 self.skip_semicolon();
-                Ok(Stmt::Break)
+                Ok(StmtKind::Break.spanned(self.finish_span(__stmt_start)))
             }
 
             Some(Token::Continue) => {
                 self.advance();
                 self.skip_semicolon();
-                Ok(Stmt::Continue)
+                Ok(StmtKind::Continue.spanned(self.finish_span(__stmt_start)))
             }
 
             Some(Token::While) => {
@@ -1322,7 +1335,7 @@ impl Parser {
                 let cond = self.parse_expr()?;
                 self.expect(&Token::RParen)?;
                 let body = self.parse_block()?;
-                Ok(Stmt::While { cond, body })
+                Ok(StmtKind::While { cond, body }.spanned(self.finish_span(__stmt_start)))
             }
 
             Some(Token::Do) => {
@@ -1333,7 +1346,7 @@ impl Parser {
                 let cond = self.parse_expr()?;
                 self.expect(&Token::RParen)?;
                 self.skip_semicolon();
-                Ok(Stmt::DoWhile { body, cond })
+                Ok(StmtKind::DoWhile { body, cond }.spanned(self.finish_span(__stmt_start)))
             }
 
             Some(Token::For) => {
@@ -1365,27 +1378,28 @@ impl Parser {
                         let mut body = self.parse_block()?;
                         let item = format!("__rsts_forof_item_{}", self.pos);
                         let destructure = if is_object {
-                            Stmt::ObjectDestructure {
+                            StmtKind::ObjectDestructure {
                                 mutable,
                                 bindings,
                                 value: ExprKind::Ident(item.clone())
                                     .spanned(self.finish_span(__start)),
                             }
                         } else {
-                            Stmt::ArrayDestructure {
+                            StmtKind::ArrayDestructure {
                                 mutable,
                                 bindings,
                                 value: ExprKind::Ident(item.clone())
                                     .spanned(self.finish_span(__start)),
                             }
                         };
-                        body.insert(0, destructure);
-                        return Ok(Stmt::ForOf {
+                        body.insert(0, destructure.spanned(self.finish_span(__stmt_start)));
+                        return Ok(StmtKind::ForOf {
                             mutable: false,
                             name: item,
                             iterable,
                             body,
-                        });
+                        }
+                        .spanned(self.finish_span(__stmt_start)));
                     }
                     let name_span = self.token_ranges.get(self.pos).cloned();
                     if let Some(Token::Ident(name)) = self.peek().cloned() {
@@ -1396,12 +1410,13 @@ impl Parser {
                             let iterable = self.parse_expr()?;
                             self.expect(&Token::RParen)?;
                             let body = self.parse_block()?;
-                            return Ok(Stmt::ForOf {
+                            return Ok(StmtKind::ForOf {
                                 mutable,
                                 name,
                                 iterable,
                                 body,
-                            });
+                            }
+                            .spanned(self.finish_span(__stmt_start)));
                         }
                         if matches!(self.peek(), Some(Token::In)) {
                             self.advance();
@@ -1409,7 +1424,8 @@ impl Parser {
                             let object = self.parse_expr()?;
                             self.expect(&Token::RParen)?;
                             let body = self.parse_block()?;
-                            return Ok(Stmt::ForIn { name, object, body });
+                            return Ok(StmtKind::ForIn { name, object, body }
+                                .spanned(self.finish_span(__stmt_start)));
                         }
                     }
                     self.reset(mark);
@@ -1421,30 +1437,44 @@ impl Parser {
                 self.expect(&Token::RParen)?;
                 let body = self.parse_block()?;
 
-                if !matches!(init.as_ref(), Stmt::VarDecl { .. } | Stmt::Assign { .. }) {
+                if !matches!(
+                    init.as_ref().kind(),
+                    StmtKind::VarDecl { .. } | StmtKind::Assign { .. }
+                ) {
                     return Err(
                         "for initializer must be a variable declaration or assignment".to_string(),
                     );
                 }
                 let is_update = matches!(
                     update.as_ref(),
-                    Stmt::Assign { .. }
-                        | Stmt::Expr(Expr {
+                    Stmt {
+                        kind: StmtKind::Assign { .. },
+                        ..
+                    } | Stmt {
+                        kind: StmtKind::Expr(Expr {
                             kind: ExprKind::PrefixIncr(_),
                             ..
-                        })
-                        | Stmt::Expr(Expr {
+                        }),
+                        ..
+                    } | Stmt {
+                        kind: StmtKind::Expr(Expr {
                             kind: ExprKind::PrefixDecr(_),
                             ..
-                        })
-                        | Stmt::Expr(Expr {
+                        }),
+                        ..
+                    } | Stmt {
+                        kind: StmtKind::Expr(Expr {
                             kind: ExprKind::PostfixIncr(_),
                             ..
-                        })
-                        | Stmt::Expr(Expr {
+                        }),
+                        ..
+                    } | Stmt {
+                        kind: StmtKind::Expr(Expr {
                             kind: ExprKind::PostfixDecr(_),
                             ..
-                        })
+                        }),
+                        ..
+                    }
                 );
                 if !is_update {
                     return Err(
@@ -1452,12 +1482,13 @@ impl Parser {
                     );
                 }
 
-                Ok(Stmt::For {
+                Ok(StmtKind::For {
                     init,
                     cond,
                     update,
                     body,
-                })
+                }
+                .spanned(self.finish_span(__stmt_start)))
             }
 
             Some(Token::Switch) => {
@@ -1491,7 +1522,7 @@ impl Parser {
                     let (type_params, params, ret_type, throws, body) =
                         self.parse_arrow_fn_parts()?;
                     self.skip_semicolon();
-                    return Ok(Stmt::VarDecl {
+                    return Ok(StmtKind::VarDecl {
                         mutable,
                         name,
                         ty: Type::Infer,
@@ -1506,7 +1537,8 @@ impl Parser {
                             }
                             .spanned(self.finish_span(__start)),
                         ),
-                    });
+                    }
+                    .spanned(self.finish_span(__stmt_start)));
                 }
 
                 let ty = self.parse_var_decl_type()?;
@@ -1514,12 +1546,13 @@ impl Parser {
                 let value = self.parse_var_decl_value(mutable)?;
                 self.skip_semicolon();
 
-                Ok(Stmt::VarDecl {
+                Ok(StmtKind::VarDecl {
                     mutable,
                     name,
                     ty,
                     value,
-                })
+                }
+                .spanned(self.finish_span(__stmt_start)))
             }
 
             Some(Token::Return) => {
@@ -1529,11 +1562,11 @@ impl Parser {
                     Some(Token::Semicolon) | Some(Token::RBrace) | None
                 ) {
                     self.skip_semicolon();
-                    Ok(Stmt::Return(None))
+                    Ok(StmtKind::Return(None).spanned(self.finish_span(__stmt_start)))
                 } else {
                     let expr = self.parse_expr()?;
                     self.skip_semicolon();
-                    Ok(Stmt::Return(Some(expr)))
+                    Ok(StmtKind::Return(Some(expr)).spanned(self.finish_span(__stmt_start)))
                 }
             }
 
@@ -1541,7 +1574,7 @@ impl Parser {
                 self.advance();
                 let expr = self.parse_expr()?;
                 self.skip_semicolon();
-                Ok(Stmt::Throw(expr))
+                Ok(StmtKind::Throw(expr).spanned(self.finish_span(__stmt_start)))
             }
 
             Some(Token::Try) => {
@@ -1560,13 +1593,14 @@ impl Parser {
                 } else {
                     None
                 };
-                Ok(Stmt::TryCatch {
+                Ok(StmtKind::TryCatch {
                     try_body,
                     catch_binding,
                     catch_type,
                     catch_body,
                     finally_body,
-                })
+                }
+                .spanned(self.finish_span(__stmt_start)))
             }
 
             Some(Token::Ident(_)) => {
@@ -1586,7 +1620,8 @@ impl Parser {
                         self.advance();
                         let value = self.parse_expr()?;
                         self.skip_semicolon();
-                        return Ok(Stmt::IndexAssign { name, index, value });
+                        return Ok(StmtKind::IndexAssign { name, index, value }
+                            .spanned(self.finish_span(__stmt_start)));
                     }
                     self.reset(mark);
                 }
@@ -1662,7 +1697,8 @@ impl Parser {
                 if let Some(op) = assign_op {
                     let value = self.parse_expr()?;
                     self.skip_semicolon();
-                    return Ok(Stmt::Assign { name, op, value });
+                    return Ok(StmtKind::Assign { name, op, value }
+                        .spanned(self.finish_span(__stmt_start)));
                 }
 
                 // Not an assignment: reparse from the start as a full expression
@@ -1672,13 +1708,13 @@ impl Parser {
                 self.reset(stmt_start);
                 let expr = self.parse_expr()?;
                 self.skip_semicolon();
-                Ok(Stmt::Expr(expr))
+                Ok(StmtKind::Expr(expr).spanned(self.finish_span(__stmt_start)))
             }
 
             _ => {
                 let expr = self.parse_expr()?;
                 self.skip_semicolon();
-                Ok(Stmt::Expr(expr))
+                Ok(StmtKind::Expr(expr).spanned(self.finish_span(__stmt_start)))
             }
         }
     }
@@ -2479,6 +2515,9 @@ impl Parser {
             Some(Token::Ident(name)) => {
                 let name = name.clone();
                 let span = self.token_ranges.get(self.pos).cloned();
+                // A bare-identifier arrow parameter (`x => ...`) spans just the
+                // identifier, which is the token about to be consumed.
+                let param_span = self.current_span();
                 self.advance();
                 // A word reserved for a future feature is never a valid value or
                 // single-parameter arrow binding. Rejecting it here (E0003) also
@@ -2490,7 +2529,9 @@ impl Parser {
                     let body = if matches!(self.peek(), Some(Token::LBrace)) {
                         self.parse_block()?
                     } else {
-                        vec![Stmt::Return(Some(self.parse_expr()?))]
+                        let value = self.parse_expr()?;
+                        let span = value.span;
+                        vec![StmtKind::Return(Some(value)).spanned(span)]
                     };
                     return Ok(ExprKind::ArrowFn {
                         is_async: false,
@@ -2503,6 +2544,7 @@ impl Parser {
                             optional: false,
                             default_value: None,
                             rest: false,
+                            span: param_span,
                         }],
                         ret_type: Type::Infer,
                         throws: Vec::new(),
@@ -2552,7 +2594,9 @@ impl Parser {
                 let else_block = if matches!(self.peek(), Some(Token::Else)) {
                     self.advance();
                     if matches!(self.peek(), Some(Token::If)) {
-                        Some(vec![Stmt::Expr(self.parse_expr()?)])
+                        let value = self.parse_expr()?;
+                        let span = value.span;
+                        Some(vec![StmtKind::Expr(value).spanned(span)])
                     } else {
                         Some(self.parse_block()?)
                     }
@@ -2718,51 +2762,63 @@ impl Parser {
     // ── Destructuring ─────────────────────────────────────────────────────────
 
     fn parse_array_destructure(&mut self, mutable: bool) -> Result<Item, String> {
+        let __stmt_start = self.start_span();
         let bindings = self.parse_array_destructure_bindings(mutable)?;
         self.expect(&Token::Eq)?;
         let value = self.parse_expr()?;
         self.skip_semicolon();
-        Ok(Item::Stmt(Stmt::ArrayDestructure {
-            mutable,
-            bindings,
-            value,
-        }))
+        Ok(Item::Stmt(
+            StmtKind::ArrayDestructure {
+                mutable,
+                bindings,
+                value,
+            }
+            .spanned(self.finish_span(__stmt_start)),
+        ))
     }
 
     fn parse_object_destructure(&mut self, mutable: bool) -> Result<Item, String> {
+        let __stmt_start = self.start_span();
         let bindings = self.parse_object_destructure_bindings(mutable)?;
         self.expect(&Token::Eq)?;
         let value = self.parse_expr()?;
         self.skip_semicolon();
-        Ok(Item::Stmt(Stmt::ObjectDestructure {
-            mutable,
-            bindings,
-            value,
-        }))
+        Ok(Item::Stmt(
+            StmtKind::ObjectDestructure {
+                mutable,
+                bindings,
+                value,
+            }
+            .spanned(self.finish_span(__stmt_start)),
+        ))
     }
 
     fn parse_array_destructure_stmt(&mut self, mutable: bool) -> Result<Stmt, String> {
+        let __stmt_start = self.start_span();
         let bindings = self.parse_array_destructure_bindings(mutable)?;
         self.expect(&Token::Eq)?;
         let value = self.parse_expr()?;
         self.skip_semicolon();
-        Ok(Stmt::ArrayDestructure {
+        Ok(StmtKind::ArrayDestructure {
             mutable,
             bindings,
             value,
-        })
+        }
+        .spanned(self.finish_span(__stmt_start)))
     }
 
     fn parse_object_destructure_stmt(&mut self, mutable: bool) -> Result<Stmt, String> {
+        let __stmt_start = self.start_span();
         let bindings = self.parse_object_destructure_bindings(mutable)?;
         self.expect(&Token::Eq)?;
         let value = self.parse_expr()?;
         self.skip_semicolon();
-        Ok(Stmt::ObjectDestructure {
+        Ok(StmtKind::ObjectDestructure {
             mutable,
             bindings,
             value,
-        })
+        }
+        .spanned(self.finish_span(__stmt_start)))
     }
 
     fn parse_array_destructure_bindings(
@@ -2810,6 +2866,7 @@ impl Parser {
     fn parse_arrow_fn_parts(
         &mut self,
     ) -> Result<(Vec<TypeParam>, Vec<Param>, Type, Vec<Type>, Vec<Stmt>), String> {
+        let __stmt_start = self.start_span();
         let type_params = self.parse_type_params()?;
         self.type_parameter_scopes
             .push(type_params.iter().map(|param| param.name.clone()).collect());
@@ -2842,7 +2899,7 @@ impl Parser {
                 params,
                 ret_type,
                 throws,
-                vec![Stmt::Return(Some(expr))],
+                vec![StmtKind::Return(Some(expr)).spanned(self.finish_span(__stmt_start))],
             ));
         }
 
@@ -2914,6 +2971,7 @@ impl Parser {
         let mut params = vec![];
 
         while !matches!(self.peek(), Some(Token::RParen) | None) {
+            let param_start = self.start_span();
             let decorators = self.parse_decorators()?;
 
             // ...name (rest parameter)
@@ -3014,6 +3072,7 @@ impl Parser {
                 optional,
                 default_value,
                 rest,
+                span: self.finish_span(param_start),
             });
 
             if matches!(self.peek(), Some(Token::Comma)) {
@@ -3041,6 +3100,7 @@ impl Parser {
     }
 
     fn parse_switch_stmt(&mut self) -> Result<Stmt, String> {
+        let __stmt_start = self.start_span();
         self.advance();
         self.expect(&Token::LParen)?;
         let expr = self.parse_expr()?;
@@ -3078,14 +3138,16 @@ impl Parser {
         }
 
         self.expect(&Token::RBrace)?;
-        Ok(Stmt::Switch {
+        Ok(StmtKind::Switch {
             expr,
             cases,
             default,
-        })
+        }
+        .spanned(self.finish_span(__stmt_start)))
     }
 
     fn parse_match_stmt(&mut self) -> Result<Stmt, String> {
+        let __stmt_start = self.start_span();
         self.advance();
         self.expect(&Token::LParen)?;
         let expr = self.parse_expr()?;
@@ -3138,11 +3200,12 @@ impl Parser {
         }
 
         self.expect(&Token::RBrace)?;
-        Ok(Stmt::Match {
+        Ok(StmtKind::Match {
             expr,
             arms,
             default,
-        })
+        }
+        .spanned(self.finish_span(__stmt_start)))
     }
 
     fn parse_literal_expr(&mut self) -> Result<Expr, String> {

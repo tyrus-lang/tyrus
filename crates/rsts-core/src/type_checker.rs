@@ -1,4 +1,5 @@
 use crate::ast::ExprKind;
+use crate::ast::StmtKind;
 use crate::ast::{
     contains_outer_topic, desugar_pipeline, resolve_enum, BinOp, Expr, Field, Item, MatchPattern,
     Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
@@ -693,11 +694,15 @@ impl TypeChecker {
                         },
                     );
                 }
-                Item::Stmt(Stmt::VarDecl {
-                    mutable,
-                    name,
-                    ty,
-                    value,
+                Item::Stmt(Stmt {
+                    kind:
+                        StmtKind::VarDecl {
+                            mutable,
+                            name,
+                            ty,
+                            value,
+                        },
+                    ..
                 }) => {
                     if let Some(Expr {
                         kind: ExprKind::ArrowFn { params, body, .. },
@@ -775,7 +780,10 @@ impl TypeChecker {
                 | Item::TypeAlias { name, .. }
                 | Item::EnumDecl { name, .. }
                 | Item::FnDecl { name, .. } => Some(name),
-                Item::Stmt(Stmt::VarDecl { name, .. }) => Some(name),
+                Item::Stmt(Stmt {
+                    kind: StmtKind::VarDecl { name, .. },
+                    ..
+                }) => Some(name),
                 _ => None,
             };
             if name.is_some_and(|name| name == "Promise") {
@@ -880,8 +888,11 @@ impl TypeChecker {
                 self.current_throws.pop();
                 self.type_param_constraints.pop();
             }
-            Item::Stmt(Stmt::VarDecl {
-                name, ty, value, ..
+            Item::Stmt(Stmt {
+                kind: StmtKind::VarDecl {
+                    name, ty, value, ..
+                },
+                ..
             }) => {
                 if let Some(value) = value {
                     let expected_ty =
@@ -1151,8 +1162,8 @@ impl TypeChecker {
     }
 
     fn check_stmt(&mut self, statement: &Stmt) {
-        match statement {
-            Stmt::VarDecl {
+        match statement.kind() {
+            StmtKind::VarDecl {
                 mutable,
                 name,
                 ty,
@@ -1219,7 +1230,7 @@ impl TypeChecker {
                     },
                 );
             }
-            Stmt::ArrayDestructure {
+            StmtKind::ArrayDestructure {
                 mutable,
                 bindings,
                 value,
@@ -1332,7 +1343,7 @@ impl TypeChecker {
                     },
                 }
             }
-            Stmt::ObjectDestructure {
+            StmtKind::ObjectDestructure {
                 mutable,
                 bindings,
                 value,
@@ -1542,7 +1553,7 @@ impl TypeChecker {
                     }
                 }
             }
-            Stmt::Assign { name, op, value } => {
+            StmtKind::Assign { name, op, value } => {
                 let target = self.lookup(name).cloned();
                 let Some(target) = target else {
                     self.error(
@@ -1579,7 +1590,7 @@ impl TypeChecker {
                 };
                 self.set_array_len(name, new_len);
             }
-            Stmt::IndexAssign { name, index, value } => {
+            StmtKind::IndexAssign { name, index, value } => {
                 let target = self.lookup(name).cloned();
                 let Some(target) = target else {
                     self.error(
@@ -1651,7 +1662,7 @@ impl TypeChecker {
                     ),
                 }
             }
-            Stmt::Return(value) => {
+            StmtKind::Return(value) => {
                 let expected = self.expected_return.clone();
                 match (expected, value) {
                     (None, _) => self.error(
@@ -1702,7 +1713,7 @@ impl TypeChecker {
                     }
                 }
             }
-            Stmt::Break => match self.control_stack.last() {
+            StmtKind::Break => match self.control_stack.last() {
                 Some(ControlContext::Loop) => {}
                 // A `break` under a `switch`/`match` targets the loop the branch
                 // sits in, never the branch itself. Only report the surprising
@@ -1724,7 +1735,7 @@ impl TypeChecker {
                 }
                 _ => self.error("E0268", "`break` outside a loop".to_string(), Some("break")),
             },
-            Stmt::Continue => {
+            StmtKind::Continue => {
                 if !self
                     .control_stack
                     .iter()
@@ -1737,7 +1748,7 @@ impl TypeChecker {
                     );
                 }
             }
-            Stmt::While { cond, body } => {
+            StmtKind::While { cond, body } => {
                 self.invalidate_loop_mutations(body);
                 let condition = self.check_expr(cond);
                 if !is_optional_value(&condition) {
@@ -1749,7 +1760,7 @@ impl TypeChecker {
                 self.branch_depth -= 1;
                 self.control_stack.pop();
             }
-            Stmt::DoWhile { body, cond } => {
+            StmtKind::DoWhile { body, cond } => {
                 self.invalidate_loop_mutations(body);
                 self.control_stack.push(ControlContext::Loop);
                 self.branch_depth += 1;
@@ -1761,7 +1772,7 @@ impl TypeChecker {
                     self.require_bool(&condition, "do-while condition");
                 }
             }
-            Stmt::For {
+            StmtKind::For {
                 init,
                 cond,
                 update,
@@ -1782,7 +1793,7 @@ impl TypeChecker {
                 self.control_stack.pop();
                 self.pop_scope();
             }
-            Stmt::ForOf {
+            StmtKind::ForOf {
                 mutable,
                 name,
                 iterable,
@@ -1838,7 +1849,7 @@ impl TypeChecker {
                 self.control_stack.pop();
                 self.pop_scope();
             }
-            Stmt::ForIn { name, object, body } => {
+            StmtKind::ForIn { name, object, body } => {
                 let obj_ty = self.check_expr(object);
                 let has_fields = match &obj_ty {
                     ValueType::Known(Type::Named(n)) => self.interfaces.contains_key(n.as_str()),
@@ -1875,7 +1886,7 @@ impl TypeChecker {
                 self.control_stack.pop();
                 self.pop_scope();
             }
-            Stmt::Expr(expr) => {
+            StmtKind::Expr(expr) => {
                 // A logical expression statement (`cond && effect();`) runs the
                 // right side for its short-circuit side effect, so — unlike the
                 // expression form — the right operand need not be boolean.
@@ -1895,7 +1906,7 @@ impl TypeChecker {
                     self.check_expr(expr);
                 }
             }
-            Stmt::Switch {
+            StmtKind::Switch {
                 expr,
                 cases,
                 default,
@@ -1913,7 +1924,7 @@ impl TypeChecker {
                 self.control_stack.pop();
                 self.branch_depth -= 1;
             }
-            Stmt::Match {
+            StmtKind::Match {
                 expr,
                 arms,
                 default,
@@ -1941,7 +1952,7 @@ impl TypeChecker {
                 self.control_stack.pop();
                 self.branch_depth -= 1;
             }
-            Stmt::Throw(expr) => {
+            StmtKind::Throw(expr) => {
                 let actual = self.check_expr(expr);
                 if let Some(expected) = self.try_catch_type.last().cloned() {
                     self.require_assignable(&expected, &actual, "throw", "E0308");
@@ -1955,7 +1966,7 @@ impl TypeChecker {
                     }
                 }
             }
-            Stmt::TryCatch {
+            StmtKind::TryCatch {
                 try_body,
                 catch_binding,
                 catch_type,
@@ -6149,8 +6160,10 @@ impl TypeChecker {
             if paths.iter().all(|path| !path.open) {
                 break;
             }
-            match statement {
-                Stmt::Expr(expr) if http_reply_finalization_chain_count(expr, reply_name) > 0 => {
+            match statement.kind() {
+                StmtKind::Expr(expr)
+                    if http_reply_finalization_chain_count(expr, reply_name) > 0 =>
+                {
                     let send_count = http_reply_finalization_chain_count(expr, reply_name);
                     let mut reported = false;
                     for path in paths.iter_mut().filter(|path| path.open) {
@@ -6166,14 +6179,14 @@ impl TypeChecker {
                         path.sent = true;
                     }
                 }
-                Stmt::Expr(expr) if http_reply_status_without_send_expr(expr, reply_name) => {
+                StmtKind::Expr(expr) if http_reply_status_without_send_expr(expr, reply_name) => {
                     self.error(
                         "http-missing-send",
                         "`reply.status(...)` must be completed with `.send(...)`".to_string(),
                         Some("status"),
                     );
                 }
-                Stmt::Return(None) => {
+                StmtKind::Return(None) => {
                     let has_missing_response = paths.iter().any(|path| path.open && !path.sent);
                     if has_missing_response {
                         self.error(
@@ -6186,7 +6199,7 @@ impl TypeChecker {
                         path.open = false;
                     }
                 }
-                Stmt::Return(Some(expr)) => {
+                StmtKind::Return(Some(expr)) => {
                     let returns_reply_send =
                         http_reply_finalization_chain_count(expr, reply_name) > 0;
                     let has_missing_response = paths
@@ -6219,12 +6232,12 @@ impl TypeChecker {
                         path.open = false;
                     }
                 }
-                Stmt::Throw(_) => {
+                StmtKind::Throw(_) => {
                     for path in paths.iter_mut().filter(|path| path.open) {
                         path.open = false;
                     }
                 }
-                Stmt::Expr(Expr {
+                StmtKind::Expr(Expr {
                     kind:
                         ExprKind::If {
                             then_block,
@@ -7595,8 +7608,8 @@ fn http_reply_send_count_in_block(body: &[Stmt], reply_name: &str) -> usize {
 }
 
 fn http_reply_send_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
-    match statement {
-        Stmt::Expr(Expr {
+    match statement.kind() {
+        StmtKind::Expr(Expr {
             kind:
                 ExprKind::If {
                     then_block,
@@ -7611,10 +7624,10 @@ fn http_reply_send_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
                     .map(|body| http_reply_send_count_in_block(body, reply_name))
                     .unwrap_or(0)
         }
-        Stmt::Expr(expr) | Stmt::Return(Some(expr)) | Stmt::Throw(expr) => {
+        StmtKind::Expr(expr) | StmtKind::Return(Some(expr)) | StmtKind::Throw(expr) => {
             http_reply_send_chain_count(expr, reply_name)
         }
-        Stmt::TryCatch {
+        StmtKind::TryCatch {
             try_body,
             catch_body,
             finally_body,
@@ -7627,12 +7640,12 @@ fn http_reply_send_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
                     .map(|body| http_reply_send_count_in_block(body, reply_name))
                     .unwrap_or(0)
         }
-        Stmt::While { body, .. }
-        | Stmt::DoWhile { body, .. }
-        | Stmt::For { body, .. }
-        | Stmt::ForOf { body, .. }
-        | Stmt::ForIn { body, .. } => http_reply_send_count_in_block(body, reply_name),
-        Stmt::Switch { cases, default, .. } => {
+        StmtKind::While { body, .. }
+        | StmtKind::DoWhile { body, .. }
+        | StmtKind::For { body, .. }
+        | StmtKind::ForOf { body, .. }
+        | StmtKind::ForIn { body, .. } => http_reply_send_count_in_block(body, reply_name),
+        StmtKind::Switch { cases, default, .. } => {
             cases
                 .iter()
                 .map(|case| http_reply_send_count_in_block(&case.body, reply_name))
@@ -7642,7 +7655,7 @@ fn http_reply_send_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
                     .map(|body| http_reply_send_count_in_block(body, reply_name))
                     .unwrap_or(0)
         }
-        Stmt::Match { arms, default, .. } => {
+        StmtKind::Match { arms, default, .. } => {
             arms.iter()
                 .map(|arm| http_reply_send_count_in_block(&arm.body, reply_name))
                 .sum::<usize>()
@@ -7651,14 +7664,14 @@ fn http_reply_send_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
                     .map(|body| http_reply_send_count_in_block(body, reply_name))
                     .unwrap_or(0)
         }
-        Stmt::Return(None)
-        | Stmt::Break
-        | Stmt::Continue
-        | Stmt::VarDecl { .. }
-        | Stmt::ArrayDestructure { .. }
-        | Stmt::ObjectDestructure { .. }
-        | Stmt::Assign { .. }
-        | Stmt::IndexAssign { .. } => 0,
+        StmtKind::Return(None)
+        | StmtKind::Break
+        | StmtKind::Continue
+        | StmtKind::VarDecl { .. }
+        | StmtKind::ArrayDestructure { .. }
+        | StmtKind::ObjectDestructure { .. }
+        | StmtKind::Assign { .. }
+        | StmtKind::IndexAssign { .. } => 0,
     }
 }
 
@@ -7686,8 +7699,8 @@ fn http_reply_status_count_in_block(body: &[Stmt], reply_name: &str) -> usize {
 }
 
 fn http_reply_status_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
-    match statement {
-        Stmt::Expr(Expr {
+    match statement.kind() {
+        StmtKind::Expr(Expr {
             kind:
                 ExprKind::If {
                     then_block,
@@ -7702,10 +7715,10 @@ fn http_reply_status_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize 
                     .map(|body| http_reply_status_count_in_block(body, reply_name))
                     .unwrap_or(0)
         }
-        Stmt::Expr(expr) | Stmt::Return(Some(expr)) | Stmt::Throw(expr) => {
+        StmtKind::Expr(expr) | StmtKind::Return(Some(expr)) | StmtKind::Throw(expr) => {
             http_reply_status_count_in_expr(expr, reply_name)
         }
-        Stmt::TryCatch {
+        StmtKind::TryCatch {
             try_body,
             catch_body,
             finally_body,
@@ -7718,12 +7731,12 @@ fn http_reply_status_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize 
                     .map(|body| http_reply_status_count_in_block(body, reply_name))
                     .unwrap_or(0)
         }
-        Stmt::While { body, .. }
-        | Stmt::DoWhile { body, .. }
-        | Stmt::For { body, .. }
-        | Stmt::ForOf { body, .. }
-        | Stmt::ForIn { body, .. } => http_reply_status_count_in_block(body, reply_name),
-        Stmt::Switch { cases, default, .. } => {
+        StmtKind::While { body, .. }
+        | StmtKind::DoWhile { body, .. }
+        | StmtKind::For { body, .. }
+        | StmtKind::ForOf { body, .. }
+        | StmtKind::ForIn { body, .. } => http_reply_status_count_in_block(body, reply_name),
+        StmtKind::Switch { cases, default, .. } => {
             cases
                 .iter()
                 .map(|case| http_reply_status_count_in_block(&case.body, reply_name))
@@ -7733,7 +7746,7 @@ fn http_reply_status_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize 
                     .map(|body| http_reply_status_count_in_block(body, reply_name))
                     .unwrap_or(0)
         }
-        Stmt::Match { arms, default, .. } => {
+        StmtKind::Match { arms, default, .. } => {
             arms.iter()
                 .map(|arm| http_reply_status_count_in_block(&arm.body, reply_name))
                 .sum::<usize>()
@@ -7742,14 +7755,14 @@ fn http_reply_status_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize 
                     .map(|body| http_reply_status_count_in_block(body, reply_name))
                     .unwrap_or(0)
         }
-        Stmt::Return(None)
-        | Stmt::Break
-        | Stmt::Continue
-        | Stmt::VarDecl { .. }
-        | Stmt::ArrayDestructure { .. }
-        | Stmt::ObjectDestructure { .. }
-        | Stmt::Assign { .. }
-        | Stmt::IndexAssign { .. } => 0,
+        StmtKind::Return(None)
+        | StmtKind::Break
+        | StmtKind::Continue
+        | StmtKind::VarDecl { .. }
+        | StmtKind::ArrayDestructure { .. }
+        | StmtKind::ObjectDestructure { .. }
+        | StmtKind::Assign { .. }
+        | StmtKind::IndexAssign { .. } => 0,
     }
 }
 
@@ -7807,16 +7820,16 @@ fn http_reply_flow_contains_complex_control(body: &[Stmt]) -> bool {
 }
 
 fn http_reply_stmt_contains_complex_control(statement: &Stmt) -> bool {
-    match statement {
-        Stmt::TryCatch { .. }
-        | Stmt::While { .. }
-        | Stmt::DoWhile { .. }
-        | Stmt::For { .. }
-        | Stmt::ForOf { .. }
-        | Stmt::ForIn { .. }
-        | Stmt::Switch { .. }
-        | Stmt::Match { .. } => true,
-        Stmt::Expr(Expr {
+    match statement.kind() {
+        StmtKind::TryCatch { .. }
+        | StmtKind::While { .. }
+        | StmtKind::DoWhile { .. }
+        | StmtKind::For { .. }
+        | StmtKind::ForOf { .. }
+        | StmtKind::ForIn { .. }
+        | StmtKind::Switch { .. }
+        | StmtKind::Match { .. } => true,
+        StmtKind::Expr(Expr {
             kind:
                 ExprKind::If {
                     then_block,
@@ -7830,7 +7843,7 @@ fn http_reply_stmt_contains_complex_control(statement: &Stmt) -> bool {
                     .as_deref()
                     .is_some_and(http_reply_flow_contains_complex_control)
         }
-        Stmt::Expr(Expr {
+        StmtKind::Expr(Expr {
             kind: ExprKind::ArrowFn { body, .. },
             ..
         }) => http_reply_flow_contains_complex_control(body),
@@ -9044,52 +9057,97 @@ fn walk_stmt_mutations(statement: &Stmt, names: &mut HashSet<String>) {
     match statement {
         // A reassignment replaces the binding, so its previous length no longer
         // holds.
-        Stmt::Assign { name, value, .. } => {
+        Stmt {
+            kind: StmtKind::Assign { name, value, .. },
+            ..
+        } => {
             names.insert(name.clone());
             walk_expr_mutations(value, names);
         }
-        Stmt::IndexAssign { index, value, .. } => {
+        Stmt {
+            kind: StmtKind::IndexAssign { index, value, .. },
+            ..
+        } => {
             // `xs[i] = v` keeps the length; only its sub-expressions matter.
             walk_expr_mutations(index, names);
             walk_expr_mutations(value, names);
         }
-        Stmt::VarDecl { value, .. } => {
+        Stmt {
+            kind: StmtKind::VarDecl { value, .. },
+            ..
+        } => {
             if let Some(value) = value {
                 walk_expr_mutations(value, names);
             }
         }
-        Stmt::ArrayDestructure { value, .. }
-        | Stmt::ObjectDestructure { value, .. }
-        | Stmt::Return(Some(value))
-        | Stmt::Throw(value)
-        | Stmt::Expr(value) => walk_expr_mutations(value, names),
-        Stmt::While { cond, body } | Stmt::DoWhile { body, cond } => {
+        Stmt {
+            kind: StmtKind::ArrayDestructure { value, .. },
+            ..
+        }
+        | Stmt {
+            kind: StmtKind::ObjectDestructure { value, .. },
+            ..
+        }
+        | Stmt {
+            kind: StmtKind::Return(Some(value)),
+            ..
+        }
+        | Stmt {
+            kind: StmtKind::Throw(value),
+            ..
+        }
+        | Stmt {
+            kind: StmtKind::Expr(value),
+            ..
+        } => walk_expr_mutations(value, names),
+        Stmt {
+            kind: StmtKind::While { cond, body },
+            ..
+        }
+        | Stmt {
+            kind: StmtKind::DoWhile { body, cond },
+            ..
+        } => {
             walk_expr_mutations(cond, names);
             walk_block_mutations(body, names);
         }
-        Stmt::For {
-            init,
-            cond,
-            update,
-            body,
+        Stmt {
+            kind:
+                StmtKind::For {
+                    init,
+                    cond,
+                    update,
+                    body,
+                },
+            ..
         } => {
             walk_stmt_mutations(init, names);
             walk_expr_mutations(cond, names);
             walk_stmt_mutations(update, names);
             walk_block_mutations(body, names);
         }
-        Stmt::ForOf { iterable, body, .. } => {
+        Stmt {
+            kind: StmtKind::ForOf { iterable, body, .. },
+            ..
+        } => {
             walk_expr_mutations(iterable, names);
             walk_block_mutations(body, names);
         }
-        Stmt::ForIn { object, body, .. } => {
+        Stmt {
+            kind: StmtKind::ForIn { object, body, .. },
+            ..
+        } => {
             walk_expr_mutations(object, names);
             walk_block_mutations(body, names);
         }
-        Stmt::TryCatch {
-            try_body,
-            catch_body,
-            finally_body,
+        Stmt {
+            kind:
+                StmtKind::TryCatch {
+                    try_body,
+                    catch_body,
+                    finally_body,
+                    ..
+                },
             ..
         } => {
             walk_block_mutations(try_body, names);
@@ -9098,10 +9156,14 @@ fn walk_stmt_mutations(statement: &Stmt, names: &mut HashSet<String>) {
                 walk_block_mutations(finally_body, names);
             }
         }
-        Stmt::Switch {
-            expr,
-            cases,
-            default,
+        Stmt {
+            kind:
+                StmtKind::Switch {
+                    expr,
+                    cases,
+                    default,
+                },
+            ..
         } => {
             walk_expr_mutations(expr, names);
             for case in cases {
@@ -9111,10 +9173,14 @@ fn walk_stmt_mutations(statement: &Stmt, names: &mut HashSet<String>) {
                 walk_block_mutations(default, names);
             }
         }
-        Stmt::Match {
-            expr,
-            arms,
-            default,
+        Stmt {
+            kind:
+                StmtKind::Match {
+                    expr,
+                    arms,
+                    default,
+                },
+            ..
         } => {
             walk_expr_mutations(expr, names);
             for arm in arms {
@@ -9124,7 +9190,18 @@ fn walk_stmt_mutations(statement: &Stmt, names: &mut HashSet<String>) {
                 walk_block_mutations(default, names);
             }
         }
-        Stmt::Return(None) | Stmt::Break | Stmt::Continue => {}
+        Stmt {
+            kind: StmtKind::Return(None),
+            ..
+        }
+        | Stmt {
+            kind: StmtKind::Break,
+            ..
+        }
+        | Stmt {
+            kind: StmtKind::Continue,
+            ..
+        } => {}
     }
 }
 
@@ -9650,9 +9727,9 @@ fn block_always_returns(body: &[Stmt]) -> bool {
 }
 
 fn stmt_always_returns(statement: &Stmt) -> bool {
-    match statement {
-        Stmt::Return(_) | Stmt::Throw(_) => true,
-        Stmt::Expr(Expr {
+    match statement.kind() {
+        StmtKind::Return(_) | StmtKind::Throw(_) => true,
+        StmtKind::Expr(Expr {
             kind:
                 ExprKind::If {
                     then_block,
@@ -9664,7 +9741,7 @@ fn stmt_always_returns(statement: &Stmt) -> bool {
         // A `while (true)` with no `break` targeting it never falls through: it
         // loops forever or diverges via an inner `return`/`throw`, so it
         // satisfies any return type (including `never`).
-        Stmt::While { cond, body } => {
+        StmtKind::While { cond, body } => {
             matches!(cond.kind(), ExprKind::BoolLit(true)) && !block_has_loop_break(body)
         }
         _ => false,
@@ -9679,9 +9756,9 @@ fn block_has_loop_break(body: &[Stmt]) -> bool {
 }
 
 fn stmt_has_loop_break(statement: &Stmt) -> bool {
-    match statement {
-        Stmt::Break => true,
-        Stmt::Expr(Expr {
+    match statement.kind() {
+        StmtKind::Break => true,
+        StmtKind::Expr(Expr {
             kind:
                 ExprKind::If {
                     then_block,
@@ -9695,7 +9772,7 @@ fn stmt_has_loop_break(statement: &Stmt) -> bool {
                     .as_ref()
                     .is_some_and(|block| block_has_loop_break(block))
         }
-        Stmt::TryCatch {
+        StmtKind::TryCatch {
             try_body,
             catch_body,
             finally_body,

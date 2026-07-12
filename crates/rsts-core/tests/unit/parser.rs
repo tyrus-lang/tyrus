@@ -1,5 +1,6 @@
 use super::*;
 use crate::ast::ExprKind;
+use crate::ast::StmtKind;
 use logos::Logos;
 
 fn parse(source: &str) -> Program {
@@ -10,7 +11,11 @@ fn parse(source: &str) -> Program {
 #[test]
 fn omitted_annotation_parses_as_infer() {
     let program = parse("const count = 42;");
-    let Item::Stmt(Stmt::VarDecl { ty, value, .. }) = &program.items[0] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { ty, value, .. },
+        ..
+    }) = &program.items[0]
+    else {
         panic!("expected variable declaration");
     };
     assert!(matches!(ty, Type::Infer));
@@ -26,7 +31,11 @@ fn omitted_annotation_parses_as_infer() {
 #[test]
 fn explicit_annotation_is_preserved() {
     let program = parse("const count: i64 = 42;");
-    let Item::Stmt(Stmt::VarDecl { ty, .. }) = &program.items[0] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { ty, .. },
+        ..
+    }) = &program.items[0]
+    else {
         panic!("expected variable declaration");
     };
     assert!(matches!(ty, Type::I64));
@@ -35,7 +44,11 @@ fn explicit_annotation_is_preserved() {
 #[test]
 fn parses_regular_expression_literals() {
     let program = parse("const slugPattern: RegExp = /^[a-z0-9-]+$/i;");
-    let Item::Stmt(Stmt::VarDecl { ty, value, .. }) = &program.items[0] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { ty, value, .. },
+        ..
+    }) = &program.items[0]
+    else {
         panic!("expected variable declaration");
     };
     assert!(matches!(ty, Type::Regex));
@@ -49,7 +62,11 @@ fn parses_regular_expression_literals() {
 #[test]
 fn parses_regexp_constructor_expression() {
     let program = parse(r#"const slugPattern: RegExp = new RegExp("^[a-z0-9-]+$", "i");"#);
-    let Item::Stmt(Stmt::VarDecl { ty, value, .. }) = &program.items[0] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { ty, value, .. },
+        ..
+    }) = &program.items[0]
+    else {
         panic!("expected variable declaration");
     };
     assert!(matches!(ty, Type::Regex));
@@ -80,7 +97,11 @@ fn deferred_let_without_annotation_is_rejected() {
 #[test]
 fn boolean_is_the_primitive_keyword() {
     let program = parse("const flag: boolean = true;");
-    let Item::Stmt(Stmt::VarDecl { ty, .. }) = &program.items[0] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { ty, .. },
+        ..
+    }) = &program.items[0]
+    else {
         panic!("expected variable declaration");
     };
     assert!(matches!(ty, Type::Bool));
@@ -192,7 +213,7 @@ fn parses_while_loop() {
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
     };
-    assert!(matches!(body[1], Stmt::While { .. }));
+    assert!(matches!(body[1].kind(), StmtKind::While { .. }));
 }
 
 #[test]
@@ -203,7 +224,7 @@ fn parses_typescript_style_for_loop() {
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
     };
-    assert!(matches!(body[0], Stmt::For { .. }));
+    assert!(matches!(body[0].kind(), StmtKind::For { .. }));
 }
 
 #[test]
@@ -214,12 +235,12 @@ fn parses_for_of_loop() {
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
     };
-    let Stmt::ForOf {
+    let StmtKind::ForOf {
         mutable,
         name,
         iterable,
         ..
-    } = &body[1]
+    } = body[1].kind()
     else {
         panic!("expected for...of loop");
     };
@@ -235,8 +256,8 @@ fn parses_typeof_expression() {
         panic!("expected function declaration");
     };
     assert!(matches!(
-        &body[0],
-        Stmt::VarDecl {
+        body[0].kind(),
+        StmtKind::VarDecl {
             value: Some(Expr {
                 kind: ExprKind::Typeof(..),
                 ..
@@ -262,8 +283,8 @@ fn parses_typescript_style_tuple_types() {
         panic!("expected function declaration");
     };
     assert!(matches!(
-        &body[0],
-        Stmt::VarDecl {
+            body[0].kind(),
+        StmtKind::VarDecl {
             ty: Type::Tuple(elements),
             value: Some(Expr { kind: ExprKind::ArrayLit(values), .. }),
             ..
@@ -280,32 +301,32 @@ fn parses_full_numeric_types_and_numeric_constants() {
         panic!("expected function declaration");
     };
     assert!(matches!(
-        &body[0],
-        Stmt::VarDecl {
+            body[0].kind(),
+        StmtKind::VarDecl {
             ty: Type::I128,
             value: Some(Expr { kind: ExprKind::FieldAccess { field, .. }, .. }),
             ..
         } if field == "MAX"
     ));
     assert!(matches!(
-        &body[1],
-        Stmt::VarDecl {
+            body[1].kind(),
+        StmtKind::VarDecl {
             ty: Type::Usize,
             value: Some(Expr { kind: ExprKind::FieldAccess { field, .. }, .. }),
             ..
         } if field == "MIN"
     ));
     assert!(matches!(
-        &body[2],
-        Stmt::VarDecl {
+            body[2].kind(),
+        StmtKind::VarDecl {
             ty: Type::F128,
             value: Some(Expr { kind: ExprKind::FieldAccess { field, .. }, .. }),
             ..
         } if field == "MAX"
     ));
     assert!(matches!(
-        &body[3],
-        Stmt::VarDecl {
+            body[3].kind(),
+        StmtKind::VarDecl {
             ty: Type::Isize,
             value: Some(Expr { kind: ExprKind::FieldAccess { field, .. }, .. }),
             ..
@@ -331,7 +352,11 @@ fn parses_optional_object_fields_and_object_update() {
     assert!(!fields[0].optional);
     assert!(fields[1].optional);
 
-    let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[2] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    }) = &program.items[2]
+    else {
         panic!("expected updated object declaration");
     };
     let Some(Expr {
@@ -354,7 +379,7 @@ fn parses_arrow_function_as_a_typed_value() {
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
     };
-    let Stmt::VarDecl { ty, value, .. } = &body[0] else {
+    let StmtKind::VarDecl { ty, value, .. } = body[0].kind() else {
         panic!("expected variable declaration");
     };
     assert!(matches!(ty, Type::Function { .. }));
@@ -374,10 +399,10 @@ fn parses_template_literal_with_interpolation() {
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
     };
-    let Stmt::Expr(Expr {
+    let StmtKind::Expr(Expr {
         kind: ExprKind::MethodCall { args, .. },
         ..
-    }) = &body[0]
+    }) = body[0].kind()
     else {
         panic!("expected console method call");
     };
@@ -395,7 +420,11 @@ fn parses_multiline_template_literal_with_unicode_escapes() {
     let program = parse(
         "const name: string = \"Ada\";\nconst message: string = `Ol\\u00e1, ${name}\nwelcome`;",
     );
-    let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[1] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    }) = &program.items[1]
+    else {
         panic!("expected variable declaration");
     };
     let Some(Expr {
@@ -424,14 +453,22 @@ fn parses_array_types_literals_indexing_and_length() {
             mutable[0] = 3;
         "#,
     );
-    let Item::Stmt(Stmt::VarDecl { ty, value, .. }) = &program.items[0] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { ty, value, .. },
+        ..
+    }) = &program.items[0]
+    else {
         panic!("expected array declaration");
     };
     assert_eq!(ty, &Type::Array(Box::new(Type::Str)));
     assert!(
         matches!(value, Some(Expr { kind: ExprKind::ArrayLit(values), .. }) if values.len() == 2)
     );
-    let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[2] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    }) = &program.items[2]
+    else {
         panic!("expected indexed declaration");
     };
     assert!(matches!(
@@ -441,7 +478,11 @@ fn parses_array_types_literals_indexing_and_length() {
             ..
         })
     ));
-    let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[3] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    }) = &program.items[3]
+    else {
         panic!("expected length declaration");
     };
     assert!(
@@ -449,7 +490,10 @@ fn parses_array_types_literals_indexing_and_length() {
     );
     assert!(matches!(
         program.items[5],
-        Item::Stmt(Stmt::IndexAssign { .. })
+        Item::Stmt(Stmt {
+            kind: StmtKind::IndexAssign { .. },
+            ..
+        })
     ));
 }
 
@@ -469,12 +513,16 @@ fn parses_typescript_style_generic_functions_and_calls() {
     assert_eq!(type_params[0].name, "T");
     assert_eq!(params[0].ty, Type::Generic("T".to_string()));
     assert_eq!(ret_type, &Type::Generic("T".to_string()));
-    let Item::Stmt(Stmt::VarDecl {
-        value:
-            Some(Expr {
-                kind: ExprKind::FnCall { type_args, .. },
+    let Item::Stmt(Stmt {
+        kind:
+            StmtKind::VarDecl {
+                value:
+                    Some(Expr {
+                        kind: ExprKind::FnCall { type_args, .. },
+                        ..
+                    }),
                 ..
-            }),
+            },
         ..
     }) = &program.items[1]
     else {
@@ -491,14 +539,14 @@ fn parses_contextually_typed_arrow_functions() {
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
     };
-    let Stmt::VarDecl {
+    let StmtKind::VarDecl {
         value:
             Some(Expr {
                 kind: ExprKind::MethodCall { args, .. },
                 ..
             }),
         ..
-    } = &body[1]
+    } = body[1].kind()
     else {
         panic!("expected map call");
     };
@@ -537,14 +585,14 @@ fn preserves_async_function_markers() {
     let Item::FnDecl { body, .. } = &program.items[2] else {
         panic!("expected main function");
     };
-    let Stmt::VarDecl {
+    let StmtKind::VarDecl {
         value:
             Some(Expr {
                 kind: ExprKind::ArrowFn { is_async, .. },
                 ..
             }),
         ..
-    } = &body[0]
+    } = body[0].kind()
     else {
         panic!("expected async function expression");
     };
@@ -559,15 +607,19 @@ fn parses_await_expression() {
         panic!("expected function declaration");
     };
     assert!(matches!(
-        &body[0],
-        Stmt::Return(Some(Expr { kind: ExprKind::Await(inner), .. })) if matches!(inner.as_ref().kind(), ExprKind::Ident(name) if name == "value")
+            body[0].kind(),
+        StmtKind::Return(Some(Expr { kind: ExprKind::Await(inner), .. })) if matches!(inner.as_ref().kind(), ExprKind::Ident(name) if name == "value")
     ));
 }
 
 #[test]
 fn parses_modulo_and_right_associative_exponentiation() {
     let program = parse("const value: i32 = 10 % 4 * 2 ** 3 ** 2;");
-    let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[0] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    }) = &program.items[0]
+    else {
         panic!("expected variable declaration");
     };
     let Some(Expr {
@@ -608,15 +660,15 @@ fn parses_modulo_and_power_assignments() {
         panic!("expected function declaration");
     };
     assert!(matches!(
-        body[1],
-        Stmt::Assign {
+        body[1].kind(),
+        StmtKind::Assign {
             op: AssignOp::ModAssign,
             ..
         }
     ));
     assert!(matches!(
-        body[2],
-        Stmt::Assign {
+        body[2].kind(),
+        StmtKind::Assign {
             op: AssignOp::PowAssign,
             ..
         }
@@ -632,22 +684,22 @@ fn parses_logical_assignments() {
         panic!("expected function declaration");
     };
     assert!(matches!(
-        body[1],
-        Stmt::Assign {
+        body[1].kind(),
+        StmtKind::Assign {
             op: AssignOp::AndAssign,
             ..
         }
     ));
     assert!(matches!(
-        body[2],
-        Stmt::Assign {
+        body[2].kind(),
+        StmtKind::Assign {
             op: AssignOp::OrAssign,
             ..
         }
     ));
     assert!(matches!(
-        body[4],
-        Stmt::Assign {
+        body[4].kind(),
+        StmtKind::Assign {
             op: AssignOp::NullCoalesceAssign,
             ..
         }
@@ -677,7 +729,7 @@ fn parses_bitwise_operators() {
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
     };
-    let Stmt::VarDecl { value, .. } = &body[0] else {
+    let StmtKind::VarDecl { value, .. } = body[0].kind() else {
         panic!("expected variable declaration");
     };
     let Some(Expr {
@@ -700,7 +752,7 @@ fn parses_bitwise_not() {
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
     };
-    let Stmt::VarDecl { value, .. } = &body[0] else {
+    let StmtKind::VarDecl { value, .. } = body[0].kind() else {
         panic!("expected variable declaration");
     };
     assert!(matches!(
@@ -721,43 +773,43 @@ fn parses_bitwise_compound_assignments() {
         panic!("expected function declaration");
     };
     assert!(matches!(
-        &body[1],
-        Stmt::Assign {
+        body[1].kind(),
+        StmtKind::Assign {
             op: AssignOp::BitAndAssign,
             ..
         }
     ));
     assert!(matches!(
-        &body[2],
-        Stmt::Assign {
+        body[2].kind(),
+        StmtKind::Assign {
             op: AssignOp::BitOrAssign,
             ..
         }
     ));
     assert!(matches!(
-        &body[3],
-        Stmt::Assign {
+        body[3].kind(),
+        StmtKind::Assign {
             op: AssignOp::BitXorAssign,
             ..
         }
     ));
     assert!(matches!(
-        &body[4],
-        Stmt::Assign {
+        body[4].kind(),
+        StmtKind::Assign {
             op: AssignOp::ShlAssign,
             ..
         }
     ));
     assert!(matches!(
-        &body[5],
-        Stmt::Assign {
+        body[5].kind(),
+        StmtKind::Assign {
             op: AssignOp::ShrAssign,
             ..
         }
     ));
     assert!(matches!(
-        &body[6],
-        Stmt::Assign {
+        body[6].kind(),
+        StmtKind::Assign {
             op: AssignOp::UShrAssign,
             ..
         }
@@ -777,7 +829,11 @@ fn parses_interfaces_object_literals_and_field_access() {
         &program.items[0],
         Item::InterfaceDecl { name, fields, .. } if name == "User" && fields.len() == 2
     ));
-    let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[1] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    }) = &program.items[1]
+    else {
         panic!("expected object declaration");
     };
     assert!(
@@ -793,13 +849,21 @@ fn parses_const_assertions() {
             const config: { readonly mode: "dev"; readonly ports: readonly i32[] } = { mode: "dev", ports: [3000, 3001] } as const;
         "#,
     );
-    let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[0] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    }) = &program.items[0]
+    else {
         panic!("expected variable declaration");
     };
     assert!(
         matches!(value, Some(Expr { kind: ExprKind::ConstAssert(inner), .. }) if matches!(inner.as_ref().kind(), ExprKind::StrLit(value) if value == "ready"))
     );
-    let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[1] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    }) = &program.items[1]
+    else {
         panic!("expected variable declaration");
     };
     assert!(
@@ -810,8 +874,11 @@ fn parses_const_assertions() {
 #[test]
 fn pipe_operator_is_left_associative() {
     let program = parse("const r = x |> a |> b;");
-    let Item::Stmt(Stmt::VarDecl {
-        value: Some(value), ..
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
     }) = &program.items[0]
     else {
         panic!("expected variable declaration");
@@ -828,8 +895,11 @@ fn pipe_operator_is_left_associative() {
 fn pipe_operator_binds_looser_than_arithmetic() {
     // `a + b |> f` parses as `(a + b) |> f`.
     let program = parse("const r = a + b |> f;");
-    let Item::Stmt(Stmt::VarDecl {
-        value: Some(value), ..
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
     }) = &program.items[0]
     else {
         panic!("expected variable declaration");
@@ -844,8 +914,11 @@ fn pipe_operator_binds_looser_than_arithmetic() {
 #[test]
 fn pipe_operator_right_can_be_a_call() {
     let program = parse("const r = x |> style([1, 2]);");
-    let Item::Stmt(Stmt::VarDecl {
-        value: Some(value), ..
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
     }) = &program.items[0]
     else {
         panic!("expected variable declaration");
@@ -859,8 +932,11 @@ fn pipe_operator_right_can_be_a_call() {
 #[test]
 fn pipe_operator_right_can_use_topic_token() {
     let program = parse("const r = x |> clamp(0, %, 100);");
-    let Item::Stmt(Stmt::VarDecl {
-        value: Some(value), ..
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
     }) = &program.items[0]
     else {
         panic!("expected variable declaration");
@@ -917,8 +993,11 @@ fn object_literal_allows_keyword_property_names() {
     // Reserved words such as `default`, `type` and `for` are valid property
     // names in TypeScript and must parse as object-literal keys.
     let program = parse("const options = { default: 1, type: 2, for: 3 };");
-    let Item::Stmt(Stmt::VarDecl {
-        value: Some(value), ..
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
     }) = &program.items[0]
     else {
         panic!("expected variable declaration");
@@ -933,8 +1012,11 @@ fn object_literal_allows_keyword_property_names() {
 #[test]
 fn object_literal_allows_numeric_property_names() {
     let program = parse("const responses = { 200: OkResponse, 404: ErrorResponse };");
-    let Item::Stmt(Stmt::VarDecl {
-        value: Some(value), ..
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
     }) = &program.items[0]
     else {
         panic!("expected variable declaration");
@@ -1112,8 +1194,11 @@ fn every_parsed_expression_carries_the_span_it_was_written_at() {
         .unwrap()
         .parse_program()
         .unwrap();
-    let Item::Stmt(Stmt::VarDecl {
-        value: Some(value), ..
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
     }) = &program.items[0]
     else {
         panic!("expected a variable declaration");
@@ -1151,7 +1236,7 @@ fn a_span_distinguishes_two_uses_of_the_same_name() {
             continue;
         };
         for statement in body {
-            let Stmt::Expr(expr) = statement else {
+            let StmtKind::Expr(expr) = statement.kind() else {
                 continue;
             };
             let ExprKind::FnCall { args, .. } = expr.kind() else {
@@ -1167,4 +1252,50 @@ fn a_span_distinguishes_two_uses_of_the_same_name() {
     assert_eq!(&source[spans[1].to_range()], "value");
     // The first mention is on line 2, the second on line 3.
     assert!(spans[0].end < spans[1].start);
+}
+
+#[test]
+fn every_parsed_statement_carries_the_span_it_was_written_at() {
+    // A statement knows where it came from, so a diagnostic about it anchors on
+    // the statement itself rather than on a keyword re-found in the token stream.
+    let source = "const main = (): void => {\n    const total: i32 = 7;\n    return;\n};\n";
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected a function declaration");
+    };
+
+    assert_eq!(&source[body[0].span.to_range()], "const total: i32 = 7;");
+    assert_eq!(&source[body[1].span.to_range()], "return;");
+
+    // The initializer's span is its own, narrower than the statement's.
+    let StmtKind::VarDecl {
+        value: Some(value), ..
+    } = body[0].kind()
+    else {
+        panic!("expected a variable declaration");
+    };
+    assert_eq!(&source[value.span.to_range()], "7");
+    assert!(body[0].span.start < value.span.start);
+    assert!(value.span.end <= body[0].span.end);
+}
+
+#[test]
+fn a_parameter_span_covers_its_decorators() {
+    // A validator that fails on a parameter anchors on the parameter, and the
+    // decorator is part of what the reader must look at, so the span opens on the
+    // first decorator rather than on the name.
+    let source = "const accept = (@min(18) age: i32, name: string): void => {};\n";
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let Item::FnDecl { params, .. } = &program.items[0] else {
+        panic!("expected a function declaration");
+    };
+
+    assert_eq!(&source[params[0].span.to_range()], "@min(18) age: i32");
+    assert_eq!(&source[params[1].span.to_range()], "name: string");
 }

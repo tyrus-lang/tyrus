@@ -2,6 +2,7 @@
 
 use super::*;
 use rsts_core::ast::ExprKind;
+use rsts_core::ast::StmtKind;
 
 impl<'ctx> Codegen<'ctx> {
     pub fn new(context: &'ctx Context, module_name: &str, optimize: bool) -> Self {
@@ -1062,8 +1063,12 @@ impl<'ctx> Codegen<'ctx> {
                 } if !matches!(ret_type, Type::Infer) => {
                     self.forward_declare_fn(name, params, ret_type)
                 }
-                Item::Stmt(Stmt::VarDecl {
-                    name, ty, value, ..
+                Item::Stmt(Stmt {
+                    kind:
+                        StmtKind::VarDecl {
+                            name, ty, value, ..
+                        },
+                    ..
                 }) => {
                     let ty = self.resolve_binding_type(ty, value.as_ref())?;
                     let llvm_type = self.llvm_type(&ty);
@@ -1181,8 +1186,11 @@ impl<'ctx> Codegen<'ctx> {
             })
             .collect::<std::collections::HashMap<_, _>>();
         for stmt in body {
-            if let Stmt::VarDecl {
-                name, ty, value, ..
+            if let Stmt {
+                kind: StmtKind::VarDecl {
+                    name, ty, value, ..
+                },
+                ..
             } = stmt
             {
                 let ty = if matches!(ty, Type::Infer) {
@@ -1709,7 +1717,12 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
 
-            Item::Stmt(stmt @ Stmt::VarDecl { .. }) => self.ensure_main_and_emit_global_var(stmt),
+            Item::Stmt(
+                stmt @ Stmt {
+                    kind: StmtKind::VarDecl { .. },
+                    ..
+                },
+            ) => self.ensure_main_and_emit_global_var(stmt),
             Item::Stmt(stmt) => {
                 // Top-level statements are emitted inside a synthetic `main` if
                 // one doesn't already exist.
@@ -1770,8 +1783,11 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn ensure_main_and_emit_global_var(&mut self, stmt: &Stmt) -> Result<(), String> {
-        let Stmt::VarDecl {
-            name, ty, value, ..
+        let Stmt {
+            kind: StmtKind::VarDecl {
+                name, ty, value, ..
+            },
+            ..
         } = stmt
         else {
             unreachable!()
@@ -1834,25 +1850,57 @@ fn first_value_return(body: &[Stmt]) -> Option<&Expr> {
     }
 
     body.iter().find_map(|stmt| match stmt {
-        Stmt::Return(value) => value.as_ref(),
-        Stmt::Expr(expr) => in_expr(expr),
-        Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => first_value_return(body),
-        Stmt::For { body, .. } | Stmt::ForOf { body, .. } | Stmt::ForIn { body, .. } => {
-            first_value_return(body)
+        Stmt {
+            kind: StmtKind::Return(value),
+            ..
+        } => value.as_ref(),
+        Stmt {
+            kind: StmtKind::Expr(expr),
+            ..
+        } => in_expr(expr),
+        Stmt {
+            kind: StmtKind::While { body, .. },
+            ..
         }
-        Stmt::TryCatch {
-            try_body,
-            catch_body,
-            finally_body,
+        | Stmt {
+            kind: StmtKind::DoWhile { body, .. },
+            ..
+        } => first_value_return(body),
+        Stmt {
+            kind: StmtKind::For { body, .. },
+            ..
+        }
+        | Stmt {
+            kind: StmtKind::ForOf { body, .. },
+            ..
+        }
+        | Stmt {
+            kind: StmtKind::ForIn { body, .. },
+            ..
+        } => first_value_return(body),
+        Stmt {
+            kind:
+                StmtKind::TryCatch {
+                    try_body,
+                    catch_body,
+                    finally_body,
+                    ..
+                },
             ..
         } => first_value_return(try_body)
             .or_else(|| first_value_return(catch_body))
             .or_else(|| finally_body.as_deref().and_then(first_value_return)),
-        Stmt::Switch { cases, default, .. } => cases
+        Stmt {
+            kind: StmtKind::Switch { cases, default, .. },
+            ..
+        } => cases
             .iter()
             .find_map(|case| first_value_return(&case.body))
             .or_else(|| default.as_deref().and_then(first_value_return)),
-        Stmt::Match { arms, default, .. } => arms
+        Stmt {
+            kind: StmtKind::Match { arms, default, .. },
+            ..
+        } => arms
             .iter()
             .find_map(|arm| first_value_return(&arm.body))
             .or_else(|| default.as_deref().and_then(first_value_return)),
@@ -1952,30 +2000,30 @@ fn validate_codegen_stmts(stmts: &[Stmt]) -> Result<(), String> {
 }
 
 fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
-    match stmt {
-        Stmt::VarDecl { ty, value, .. } => {
+    match stmt.kind() {
+        StmtKind::VarDecl { ty, value, .. } => {
             validate_codegen_type(ty)?;
             if let Some(value) = value {
                 validate_codegen_expr(value)?;
             }
         }
-        Stmt::Assign { value, .. } | Stmt::Return(Some(value)) | Stmt::Throw(value) => {
+        StmtKind::Assign { value, .. } | StmtKind::Return(Some(value)) | StmtKind::Throw(value) => {
             validate_codegen_expr(value)?
         }
-        Stmt::IndexAssign { index, value, .. } => {
+        StmtKind::IndexAssign { index, value, .. } => {
             validate_codegen_expr(index)?;
             validate_codegen_expr(value)?;
         }
-        Stmt::Return(None) | Stmt::Break | Stmt::Continue => {}
-        Stmt::While { cond, body } => {
+        StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::While { cond, body } => {
             validate_codegen_expr(cond)?;
             validate_codegen_stmts(body)?;
         }
-        Stmt::DoWhile { body, cond } => {
+        StmtKind::DoWhile { body, cond } => {
             validate_codegen_stmts(body)?;
             validate_codegen_expr(cond)?;
         }
-        Stmt::For {
+        StmtKind::For {
             init,
             cond,
             update,
@@ -1986,18 +2034,18 @@ fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
             validate_codegen_stmt(update)?;
             validate_codegen_stmts(body)?;
         }
-        Stmt::ForOf { iterable, body, .. } => {
+        StmtKind::ForOf { iterable, body, .. } => {
             validate_codegen_expr(iterable)?;
             validate_codegen_stmts(body)?;
         }
-        Stmt::ForIn { object, body, .. } => {
+        StmtKind::ForIn { object, body, .. } => {
             validate_codegen_expr(object)?;
             validate_codegen_stmts(body)?;
         }
-        Stmt::ArrayDestructure {
+        StmtKind::ArrayDestructure {
             bindings, value, ..
         }
-        | Stmt::ObjectDestructure {
+        | StmtKind::ObjectDestructure {
             bindings, value, ..
         } => {
             for binding in bindings {
@@ -2005,8 +2053,8 @@ fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
             }
             validate_codegen_expr(value)?;
         }
-        Stmt::Expr(expr) => validate_codegen_expr(expr)?,
-        Stmt::Switch {
+        StmtKind::Expr(expr) => validate_codegen_expr(expr)?,
+        StmtKind::Switch {
             expr,
             cases,
             default,
@@ -2020,7 +2068,7 @@ fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
                 validate_codegen_stmts(default)?;
             }
         }
-        Stmt::Match {
+        StmtKind::Match {
             expr,
             arms,
             default,
@@ -2036,7 +2084,7 @@ fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
                 validate_codegen_stmts(default)?;
             }
         }
-        Stmt::TryCatch {
+        StmtKind::TryCatch {
             try_body,
             catch_type,
             catch_body,

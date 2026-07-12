@@ -10,7 +10,7 @@
 //! Diagnostics are emitted with severity `Warning` (shown yellow in the editor)
 //! and code `E0381`; the build promotes that code to a hard error.
 
-use crate::ast::{Expr, ExprKind, Item, Program, Stmt, Type};
+use crate::ast::{Expr, ExprKind, Item, Program, Stmt, StmtKind, Type};
 use crate::type_checker::{CheckDiagnostic, CheckSeverity};
 use std::collections::HashSet;
 
@@ -140,8 +140,8 @@ impl Analyzer {
         assigned: &mut HashSet<String>,
         out: &mut Vec<CheckDiagnostic>,
     ) -> bool {
-        match statement {
-            Stmt::VarDecl {
+        match statement.kind() {
+            StmtKind::VarDecl {
                 name, ty, value, ..
             } => {
                 match value {
@@ -166,7 +166,7 @@ impl Analyzer {
                 }
                 false
             }
-            Stmt::Assign { name, op, value } => {
+            StmtKind::Assign { name, op, value } => {
                 self.reads(value, assigned, out);
                 // A compound assignment (`x += …`) also reads the target.
                 if !matches!(op, crate::ast::AssignOp::Assign) {
@@ -176,23 +176,24 @@ impl Analyzer {
                 self.ever_assigned.insert(name.clone());
                 false
             }
-            Stmt::IndexAssign { name, index, value } => {
+            StmtKind::IndexAssign { name, index, value } => {
                 // `x[i] = v` reads the collection `x`, which must already exist.
                 self.read_name(name, assigned, out);
                 self.reads(index, assigned, out);
                 self.reads(value, assigned, out);
                 false
             }
-            Stmt::ArrayDestructure { value, .. } | Stmt::ObjectDestructure { value, .. } => {
+            StmtKind::ArrayDestructure { value, .. }
+            | StmtKind::ObjectDestructure { value, .. } => {
                 self.reads(value, assigned, out);
                 false
             }
-            Stmt::Return(Some(value)) | Stmt::Throw(value) => {
+            StmtKind::Return(Some(value)) | StmtKind::Throw(value) => {
                 self.reads(value, assigned, out);
                 true
             }
-            Stmt::Return(None) | Stmt::Break | Stmt::Continue => true,
-            Stmt::Expr(Expr {
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => true,
+            StmtKind::Expr(Expr {
                 kind:
                     ExprKind::If {
                         cond,
@@ -201,24 +202,24 @@ impl Analyzer {
                     },
                 ..
             }) => self.branch_if(cond, then_block, else_block.as_deref(), assigned, out),
-            Stmt::Expr(value) => {
+            StmtKind::Expr(value) => {
                 self.reads(value, assigned, out);
                 false
             }
-            Stmt::While { cond, body } => {
+            StmtKind::While { cond, body } => {
                 self.reads(cond, assigned, out);
                 // The body may run zero times, so its assignments do not persist.
                 let mut body_state = assigned.clone();
                 self.block(&refs(body), &mut body_state, out);
                 false
             }
-            Stmt::DoWhile { body, cond } => {
+            StmtKind::DoWhile { body, cond } => {
                 // The body runs at least once, so its assignments persist.
                 let diverged = self.block(&refs(body), assigned, out);
                 self.reads(cond, assigned, out);
                 diverged
             }
-            Stmt::For {
+            StmtKind::For {
                 init,
                 cond,
                 update,
@@ -232,7 +233,7 @@ impl Analyzer {
                 self.block(&refs(body), &mut body_state, out);
                 false
             }
-            Stmt::ForOf {
+            StmtKind::ForOf {
                 name,
                 iterable,
                 body,
@@ -244,14 +245,14 @@ impl Analyzer {
                 self.block(&refs(body), &mut body_state, out);
                 false
             }
-            Stmt::ForIn { name, object, body } => {
+            StmtKind::ForIn { name, object, body } => {
                 self.reads(object, assigned, out);
                 let mut body_state = assigned.clone();
                 body_state.insert(name.clone());
                 self.block(&refs(body), &mut body_state, out);
                 false
             }
-            Stmt::Switch {
+            StmtKind::Switch {
                 expr,
                 cases,
                 default,
@@ -277,7 +278,7 @@ impl Analyzer {
                 *assigned = merged;
                 diverged
             }
-            Stmt::Match {
+            StmtKind::Match {
                 expr,
                 arms,
                 default,
@@ -304,7 +305,7 @@ impl Analyzer {
                 *assigned = merged;
                 diverged
             }
-            Stmt::TryCatch {
+            StmtKind::TryCatch {
                 try_body,
                 catch_binding,
                 catch_body,
@@ -515,11 +516,11 @@ fn refs(body: &[Stmt]) -> Vec<&Stmt> {
 /// closure-assigned variables from flagging).
 fn collect_assigned_names(body: &[Stmt], names: &mut HashSet<String>) {
     for statement in body {
-        match statement {
-            Stmt::Assign { name, .. } | Stmt::IndexAssign { name, .. } => {
+        match statement.kind() {
+            StmtKind::Assign { name, .. } | StmtKind::IndexAssign { name, .. } => {
                 names.insert(name.clone());
             }
-            Stmt::VarDecl { name, .. } => {
+            StmtKind::VarDecl { name, .. } => {
                 names.insert(name.clone());
             }
             _ => {}
@@ -615,54 +616,54 @@ fn for_each_closure_body(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
 
 /// Apply `visit` to each top-level expression directly held by `statement`.
 fn for_each_expr(statement: &Stmt, visit: &mut dyn FnMut(&Expr)) {
-    match statement {
-        Stmt::VarDecl { value: Some(v), .. }
-        | Stmt::Assign { value: v, .. }
-        | Stmt::Return(Some(v))
-        | Stmt::Throw(v)
-        | Stmt::Expr(v)
-        | Stmt::ArrayDestructure { value: v, .. }
-        | Stmt::ObjectDestructure { value: v, .. } => visit(v),
-        Stmt::IndexAssign { index, value, .. } => {
+    match statement.kind() {
+        StmtKind::VarDecl { value: Some(v), .. }
+        | StmtKind::Assign { value: v, .. }
+        | StmtKind::Return(Some(v))
+        | StmtKind::Throw(v)
+        | StmtKind::Expr(v)
+        | StmtKind::ArrayDestructure { value: v, .. }
+        | StmtKind::ObjectDestructure { value: v, .. } => visit(v),
+        StmtKind::IndexAssign { index, value, .. } => {
             visit(index);
             visit(value);
         }
-        Stmt::While { cond, .. } | Stmt::DoWhile { cond, .. } => visit(cond),
-        Stmt::For { cond, .. } => visit(cond),
-        Stmt::ForOf { iterable, .. } => visit(iterable),
-        Stmt::ForIn { object, .. } => visit(object),
-        Stmt::Switch { expr, .. } | Stmt::Match { expr, .. } => visit(expr),
+        StmtKind::While { cond, .. } | StmtKind::DoWhile { cond, .. } => visit(cond),
+        StmtKind::For { cond, .. } => visit(cond),
+        StmtKind::ForOf { iterable, .. } => visit(iterable),
+        StmtKind::ForIn { object, .. } => visit(object),
+        StmtKind::Switch { expr, .. } | StmtKind::Match { expr, .. } => visit(expr),
         _ => {}
     }
 }
 
 /// Apply `visit` to each statement block directly held by `statement`.
 fn for_each_child_block(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
-    match statement {
-        Stmt::While { body, .. }
-        | Stmt::DoWhile { body, .. }
-        | Stmt::ForOf { body, .. }
-        | Stmt::ForIn { body, .. } => visit(body),
-        Stmt::For {
+    match statement.kind() {
+        StmtKind::While { body, .. }
+        | StmtKind::DoWhile { body, .. }
+        | StmtKind::ForOf { body, .. }
+        | StmtKind::ForIn { body, .. } => visit(body),
+        StmtKind::For {
             init, update, body, ..
         } => {
             for_each_child_block(init, visit);
             for_each_child_block(update, visit);
             visit(body);
         }
-        Stmt::Switch { cases, default, .. } => {
+        StmtKind::Switch { cases, default, .. } => {
             cases.iter().for_each(|case| visit(&case.body));
             if let Some(default) = default {
                 visit(default);
             }
         }
-        Stmt::Match { arms, default, .. } => {
+        StmtKind::Match { arms, default, .. } => {
             arms.iter().for_each(|arm| visit(&arm.body));
             if let Some(default) = default {
                 visit(default);
             }
         }
-        Stmt::TryCatch {
+        StmtKind::TryCatch {
             try_body,
             catch_body,
             finally_body,

@@ -1,5 +1,6 @@
 use super::*;
 use crate::ast::ExprKind;
+use crate::ast::StmtKind;
 
 #[test]
 fn resolves_local_and_native_named_imports() {
@@ -29,14 +30,22 @@ fn resolves_local_and_native_named_imports() {
         &program.items[0],
         Item::FnDecl { name, .. } if name.starts_with("__rsts_module_") && name.ends_with("_add")
     ));
-    let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[1] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    }) = &program.items[1]
+    else {
         panic!("expected imported function call");
     };
     assert!(matches!(
         value,
         Some(Expr { kind: ExprKind::FnCall { callee, .. }, .. }) if callee.starts_with("__rsts_module_") && callee.ends_with("_add")
     ));
-    let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[2] else {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    }) = &program.items[2]
+    else {
         panic!("expected native function call");
     };
     assert!(matches!(
@@ -72,10 +81,10 @@ fn resolves_native_http_router_import() {
     let program = load_program(&root.join("main.rsts"), None).unwrap();
     assert!(program.items.iter().any(|item| matches!(
         item,
-        Item::Stmt(Stmt::VarDecl {
+        Item::Stmt(Stmt { kind: StmtKind::VarDecl {
             value: Some(Expr { kind: ExprKind::FnCall { callee, .. }, .. }),
             ..
-        }) if callee == "__rsts_http_createRouter"
+        }, .. }) if callee == "__rsts_http_createRouter"
     )));
     fs::remove_dir_all(root).unwrap();
 }
@@ -102,14 +111,26 @@ fn resolves_native_http_status_import() {
         item,
         Item::EnumDecl { name, .. } if name == "HttpStatus"
     )));
-    let Item::Stmt(Stmt::VarDecl {
-        ty,
-        value: Some(value),
+    let Item::Stmt(Stmt {
+        kind:
+            StmtKind::VarDecl {
+                ty,
+                value: Some(value),
+                ..
+            },
         ..
     }) = program
         .items
         .iter()
-        .find(|item| matches!(item, Item::Stmt(Stmt::VarDecl { .. })))
+        .find(|item| {
+            matches!(
+                item,
+                Item::Stmt(Stmt {
+                    kind: StmtKind::VarDecl { .. },
+                    ..
+                })
+            )
+        })
         .expect("expected status binding")
     else {
         panic!("expected status binding");
@@ -327,12 +348,16 @@ fn renames_return_type_of_a_nested_arrow_in_an_imported_module() {
 
 fn collect_nested_arrow_return_types(body: &[Stmt], out: &mut Vec<Type>) {
     for statement in body {
-        if let Stmt::VarDecl {
-            value:
-                Some(Expr {
-                    kind: ExprKind::ArrowFn { ret_type, .. },
+        if let Stmt {
+            kind:
+                StmtKind::VarDecl {
+                    value:
+                        Some(Expr {
+                            kind: ExprKind::ArrowFn { ret_type, .. },
+                            ..
+                        }),
                     ..
-                }),
+                },
             ..
         } = statement
         {

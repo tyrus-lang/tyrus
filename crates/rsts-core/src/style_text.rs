@@ -261,7 +261,10 @@ mod tests {
         let tokens = lex(&src).unwrap();
         let program = Parser::new(tokens).parse_program().unwrap();
         match &program.items[0] {
-            crate::ast::Item::Stmt(crate::ast::Stmt::VarDecl { value: Some(v), .. }) => v.clone(),
+            crate::ast::Item::Stmt(crate::ast::Stmt {
+                kind: crate::ast::StmtKind::VarDecl { value: Some(v), .. },
+                ..
+            }) => v.clone(),
             _ => panic!("expected a variable declaration"),
         }
     }

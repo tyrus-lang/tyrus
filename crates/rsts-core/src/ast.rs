@@ -321,21 +321,21 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
 }
 
 fn stmt_contains_outer_topic(stmt: &Stmt) -> bool {
-    match stmt {
-        Stmt::VarDecl { value, .. } => value.as_ref().is_some_and(contains_outer_topic),
-        Stmt::ArrayDestructure { value, .. }
-        | Stmt::ObjectDestructure { value, .. }
-        | Stmt::Assign { value, .. }
-        | Stmt::Throw(value)
-        | Stmt::Expr(value) => contains_outer_topic(value),
-        Stmt::IndexAssign { index, value, .. } => {
+    match stmt.kind() {
+        StmtKind::VarDecl { value, .. } => value.as_ref().is_some_and(contains_outer_topic),
+        StmtKind::ArrayDestructure { value, .. }
+        | StmtKind::ObjectDestructure { value, .. }
+        | StmtKind::Assign { value, .. }
+        | StmtKind::Throw(value)
+        | StmtKind::Expr(value) => contains_outer_topic(value),
+        StmtKind::IndexAssign { index, value, .. } => {
             contains_outer_topic(index) || contains_outer_topic(value)
         }
-        Stmt::Return(value) => value.as_ref().is_some_and(contains_outer_topic),
-        Stmt::While { cond, body } | Stmt::DoWhile { body, cond } => {
+        StmtKind::Return(value) => value.as_ref().is_some_and(contains_outer_topic),
+        StmtKind::While { cond, body } | StmtKind::DoWhile { body, cond } => {
             contains_outer_topic(cond) || body.iter().any(stmt_contains_outer_topic)
         }
-        Stmt::For {
+        StmtKind::For {
             init,
             cond,
             update,
@@ -346,27 +346,27 @@ fn stmt_contains_outer_topic(stmt: &Stmt) -> bool {
                 || stmt_contains_outer_topic(update)
                 || body.iter().any(stmt_contains_outer_topic)
         }
-        Stmt::ForOf { iterable, body, .. } => {
+        StmtKind::ForOf { iterable, body, .. } => {
             contains_outer_topic(iterable) || body.iter().any(stmt_contains_outer_topic)
         }
-        Stmt::ForIn { object, body, .. } => {
+        StmtKind::ForIn { object, body, .. } => {
             contains_outer_topic(object) || body.iter().any(stmt_contains_outer_topic)
         }
-        Stmt::Switch { expr, cases, .. } => {
+        StmtKind::Switch { expr, cases, .. } => {
             contains_outer_topic(expr)
                 || cases.iter().any(|case| {
                     contains_outer_topic(&case.value)
                         || case.body.iter().any(stmt_contains_outer_topic)
                 })
         }
-        Stmt::Match { expr, arms, .. } => {
+        StmtKind::Match { expr, arms, .. } => {
             contains_outer_topic(expr)
                 || arms.iter().any(|arm| {
                     arm.guard.as_ref().is_some_and(contains_outer_topic)
                         || arm.body.iter().any(stmt_contains_outer_topic)
                 })
         }
-        Stmt::TryCatch {
+        StmtKind::TryCatch {
             try_body,
             catch_body,
             finally_body,
@@ -378,7 +378,7 @@ fn stmt_contains_outer_topic(stmt: &Stmt) -> bool {
                     .as_ref()
                     .is_some_and(|block| block.iter().any(stmt_contains_outer_topic))
         }
-        Stmt::Break | Stmt::Continue => false,
+        StmtKind::Break | StmtKind::Continue => false,
     }
 }
 
@@ -544,6 +544,9 @@ pub struct Param {
     pub default_value: Option<Box<Expr>>,
     /// Whether this is a rest parameter (`...name: Type[]`)
     pub rest: bool,
+    /// Where the parameter was written, decorators included. A validator that
+    /// fails on this parameter anchors here.
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -812,9 +815,45 @@ pub struct DestructureBinding {
     pub ty: Type,
 }
 
+/// A statement: what it is, and where it came from.
+///
+/// Same split as [`Expr`], for the same reason: a diagnostic about a statement
+/// anchors on this span rather than re-finding a keyword in the token stream.
+#[derive(Debug, Clone)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+
+impl Stmt {
+    pub fn new(kind: StmtKind, span: Span) -> Self {
+        Self { kind, span }
+    }
+
+    /// A statement the compiler synthesized rather than parsed.
+    pub fn synthetic(kind: StmtKind) -> Self {
+        Self {
+            kind,
+            span: Span::DUMMY,
+        }
+    }
+
+    /// What the statement is, without its position: the scrutinee to match on.
+    pub fn kind(&self) -> &StmtKind {
+        &self.kind
+    }
+}
+
+/// Equality is by shape, ignoring the span, for the same reason as [`Expr`].
+impl PartialEq for Stmt {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+    }
+}
+
 /// Statements — constructs that do not produce a value.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Stmt {
+pub enum StmtKind {
     /// const x: T = expr;
     /// let x: T = expr;
     /// let x: T;            (deferred initialization — `value` is `None`)
@@ -1255,5 +1294,12 @@ impl ExprKind {
     /// Attaches the position this expression was parsed from.
     pub fn spanned(self, span: Span) -> Expr {
         Expr::new(self, span)
+    }
+}
+
+impl StmtKind {
+    /// Attaches the position this statement was parsed from.
+    pub fn spanned(self, span: Span) -> Stmt {
+        Stmt::new(self, span)
     }
 }

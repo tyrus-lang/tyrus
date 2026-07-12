@@ -2,6 +2,7 @@
 
 use super::*;
 use rsts_core::ast::ExprKind;
+use rsts_core::ast::StmtKind;
 
 pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<String> {
     fn expression(expr: &Expr, names: &mut HashSet<String>) {
@@ -121,29 +122,29 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
     }
     fn statements(body: &[Stmt], names: &mut HashSet<String>) {
         for statement in body {
-            match statement {
-                Stmt::VarDecl { value, .. } => {
+            match statement.kind() {
+                StmtKind::VarDecl { value, .. } => {
                     if let Some(value) = value {
                         expression(value, names);
                     }
                 }
-                Stmt::Assign { value, .. } | Stmt::Return(Some(value)) | Stmt::Expr(value) => {
-                    expression(value, names)
-                }
-                Stmt::IndexAssign { name, index, value } => {
+                StmtKind::Assign { value, .. }
+                | StmtKind::Return(Some(value))
+                | StmtKind::Expr(value) => expression(value, names),
+                StmtKind::IndexAssign { name, index, value } => {
                     names.insert(name.clone());
                     expression(index, names);
                     expression(value, names);
                 }
-                Stmt::While { cond, body } => {
+                StmtKind::While { cond, body } => {
                     expression(cond, names);
                     statements(body, names);
                 }
-                Stmt::DoWhile { body, cond } => {
+                StmtKind::DoWhile { body, cond } => {
                     statements(body, names);
                     expression(cond, names);
                 }
-                Stmt::For {
+                StmtKind::For {
                     init,
                     cond,
                     update,
@@ -154,20 +155,20 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                     statements(std::slice::from_ref(update), names);
                     statements(body, names);
                 }
-                Stmt::ForOf { iterable, body, .. } => {
+                StmtKind::ForOf { iterable, body, .. } => {
                     expression(iterable, names);
                     statements(body, names);
                 }
-                Stmt::ForIn { object, body, .. } => {
+                StmtKind::ForIn { object, body, .. } => {
                     expression(object, names);
                     statements(body, names);
                 }
-                Stmt::Return(None) => {}
-                Stmt::Break | Stmt::Continue => {}
-                Stmt::ArrayDestructure {
+                StmtKind::Return(None) => {}
+                StmtKind::Break | StmtKind::Continue => {}
+                StmtKind::ArrayDestructure {
                     bindings, value, ..
                 }
-                | Stmt::ObjectDestructure {
+                | StmtKind::ObjectDestructure {
                     bindings, value, ..
                 } => {
                     for binding in bindings {
@@ -175,7 +176,7 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                     }
                     expression(value, names);
                 }
-                Stmt::Switch {
+                StmtKind::Switch {
                     expr,
                     cases,
                     default,
@@ -189,7 +190,7 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                         statements(body, names);
                     }
                 }
-                Stmt::Match {
+                StmtKind::Match {
                     expr,
                     arms,
                     default,
@@ -205,10 +206,10 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                         statements(body, names);
                     }
                 }
-                Stmt::Throw(expr) => {
+                StmtKind::Throw(expr) => {
                     expression(expr, names);
                 }
-                Stmt::TryCatch {
+                StmtKind::TryCatch {
                     try_body,
                     catch_body,
                     finally_body,
@@ -231,11 +232,12 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
         }
     }
     for statement in body {
-        match statement {
-            Stmt::VarDecl { name, .. } => {
+        match statement.kind() {
+            StmtKind::VarDecl { name, .. } => {
                 names.remove(name);
             }
-            Stmt::ArrayDestructure { bindings, .. } | Stmt::ObjectDestructure { bindings, .. } => {
+            StmtKind::ArrayDestructure { bindings, .. }
+            | StmtKind::ObjectDestructure { bindings, .. } => {
                 for binding in bindings {
                     names.remove(&binding.name);
                 }
