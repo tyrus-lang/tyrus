@@ -1,6 +1,7 @@
 //! Semantic signatures and contextual typing for functional array methods.
 
 use super::*;
+use crate::ast::ExprKind;
 
 impl TypeChecker {
     pub(super) fn check_functional_array_method(
@@ -89,7 +90,7 @@ impl TypeChecker {
             "sort" | "toSorted" => {
                 self.require_method_arity(method, args, 0, 1);
                 if method == "sort" {
-                    if let Expr::Ident(name) = object {
+                    if let ExprKind::Ident(name) = object.kind() {
                         if self.lookup(name).is_some_and(|symbol| !symbol.mutable) {
                             self.error(
                                 "E0384",
@@ -115,7 +116,10 @@ impl TypeChecker {
                 self.require_method_arity(method, args, 0, 1);
                 let depth = match args.first() {
                     None => 1,
-                    Some(Expr::IntLit(depth)) if *depth >= 0 => *depth as usize,
+                    Some(Expr {
+                        kind: ExprKind::IntLit(depth),
+                        ..
+                    }) if *depth >= 0 => *depth as usize,
                     Some(depth) => {
                         self.check_expr(depth);
                         self.error(
@@ -209,8 +213,8 @@ impl TypeChecker {
 }
 
 fn callback_parameter_subject(method: &str, callback: &Expr, index: usize) -> String {
-    let name = match callback {
-        Expr::ArrowFn { params, .. } => params
+    let name = match callback.kind() {
+        ExprKind::ArrowFn { params, .. } => params
             .get(index)
             .and_then(|param| param.pattern.binding_names().first().copied())
             .unwrap_or(method),

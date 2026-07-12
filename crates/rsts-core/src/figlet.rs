@@ -3,6 +3,7 @@
 //! validated at compile time; the rendering itself happens in the runtime.
 
 use crate::ast::Expr;
+use crate::ast::ExprKind;
 
 /// The marker type carried by the imported `figlet` symbol so uses are
 /// recognized by shape and are not confused with a user-defined `figlet`.
@@ -35,11 +36,14 @@ pub enum FigletForm<'a> {
 /// use. `is_figlet` decides whether an identifier resolves to the imported
 /// (non-shadowed) `figlet`.
 pub fn as_figlet<'a>(expr: &'a Expr, is_figlet: &impl Fn(&str) -> bool) -> Option<FigletForm<'a>> {
-    match expr {
-        Expr::FnCall { callee, args, .. } if is_figlet(callee) => Some(match args.as_slice() {
+    match expr.kind() {
+        ExprKind::FnCall { callee, args, .. } if is_figlet(callee) => Some(match args.as_slice() {
             [text] => FigletForm::Rendered { text, font: None },
             [text, font] => match font {
-                Expr::StrLit(name) => FigletForm::Rendered {
+                Expr {
+                    kind: ExprKind::StrLit(name),
+                    ..
+                } => FigletForm::Rendered {
                     text,
                     font: Some(name),
                 },
@@ -53,5 +57,5 @@ pub fn as_figlet<'a>(expr: &'a Expr, is_figlet: &impl Fn(&str) -> bool) -> Optio
 
 /// Whether `expr` is a bare `figlet` identifier (imported but never called).
 pub fn is_incomplete_figlet(expr: &Expr, is_figlet: &impl Fn(&str) -> bool) -> bool {
-    matches!(expr, Expr::Ident(name) if is_figlet(name))
+    matches!(expr.kind(), ExprKind::Ident(name) if is_figlet(name))
 }

@@ -1,6 +1,7 @@
 //! Document storage, semantic analysis, and workspace symbol indexing.
 
 use super::*;
+use rsts_core::ast::ExprKind;
 use rsts_core::doc_comments::DocComment;
 
 fn function_throws_from_source(source: &str, name: &str) -> Option<Vec<Type>> {
@@ -888,7 +889,11 @@ fn find_object_binding_fields_in_stmt(statement: &Stmt, name: &str) -> Option<Ve
         Stmt::VarDecl {
             name: binding,
             ty,
-            value: Some(Expr::ObjectLit(fields)),
+            value:
+                Some(Expr {
+                    kind: ExprKind::ObjectLit(fields),
+                    ..
+                }),
             ..
         } if binding == name && matches!(ty, Type::Infer) => infer_object_literal_fields(fields),
         Stmt::While { body, .. }
@@ -944,23 +949,26 @@ fn infer_object_literal_fields(fields: &[(String, Expr)]) -> Option<Vec<Field>> 
 }
 
 fn infer_literal_type(expr: &Expr) -> Option<Type> {
-    match expr {
-        Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
-        Expr::RegexLit { .. } => Some(Type::Regex),
-        Expr::BoolLit(_) => Some(Type::Bool),
-        Expr::IntLit(value) => {
+    match expr.kind() {
+        ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => Some(Type::Str),
+        ExprKind::RegexLit { .. } => Some(Type::Regex),
+        ExprKind::BoolLit(_) => Some(Type::Bool),
+        ExprKind::IntLit(value) => {
             if *value < i128::from(i32::MIN) || *value > i128::from(i32::MAX) {
                 Some(Type::I64)
             } else {
                 Some(Type::I32)
             }
         }
-        Expr::FloatLit(_) => Some(Type::F64),
-        Expr::ArrayLit(values) => {
+        ExprKind::FloatLit(_) => Some(Type::F64),
+        ExprKind::ArrayLit(values) => {
             let mut inferred = values
                 .iter()
                 .filter_map(|value| match value {
-                    Expr::Spread(_) => None,
+                    Expr {
+                        kind: ExprKind::Spread(_),
+                        ..
+                    } => None,
                     other => infer_literal_type(other),
                 })
                 .collect::<Vec<_>>();

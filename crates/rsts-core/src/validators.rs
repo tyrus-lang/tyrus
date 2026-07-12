@@ -1,3 +1,4 @@
+use crate::ast::ExprKind;
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
@@ -41,7 +42,11 @@ pub fn resolve_membership_decorator_constants(
                 resolve_membership_param_decorators(params, &constants, &enums)
             }
             Item::Stmt(Stmt::VarDecl {
-                value: Some(Expr::ArrowFn { params, .. }),
+                value:
+                    Some(Expr {
+                        kind: ExprKind::ArrowFn { params, .. },
+                        ..
+                    }),
                 ..
             }) => resolve_membership_param_decorators(params, &constants, &enums),
             _ => {}
@@ -96,14 +101,16 @@ fn resolve_membership_constant(
     enums: &HashMap<String, ResolvedEnum>,
     resolving: &mut HashSet<String>,
 ) -> Option<Expr> {
-    match expression {
-        Expr::ArrayLit(values) => values
+    match expression.kind() {
+        ExprKind::ArrayLit(values) => values
             .iter()
             .map(|value| resolve_membership_constant(value, constants, enums, resolving))
             .collect::<Option<Vec<_>>>()
-            .map(Expr::ArrayLit),
-        Expr::ConstAssert(value) => resolve_membership_constant(value, constants, enums, resolving),
-        Expr::Ident(name) => {
+            .map(|values| Expr::synthetic(ExprKind::ArrayLit(values))),
+        ExprKind::ConstAssert(value) => {
+            resolve_membership_constant(value, constants, enums, resolving)
+        }
+        ExprKind::Ident(name) => {
             if !resolving.insert(name.clone()) {
                 return None;
             }
@@ -113,8 +120,12 @@ fn resolve_membership_constant(
             resolving.remove(name);
             resolved
         }
-        Expr::FieldAccess { object, field } => {
-            let Expr::Ident(enum_name) = object.as_ref() else {
+        ExprKind::FieldAccess { object, field } => {
+            let Expr {
+                kind: ExprKind::Ident(enum_name),
+                ..
+            } = object.as_ref()
+            else {
                 return None;
             };
             enums
@@ -521,14 +532,38 @@ pub fn validator_display(decorator: &ValidatorDecorator) -> String {
 /// analyzer anchors on the token that actually holds this value.
 pub fn validator_literal_key(value: &Expr) -> Option<String> {
     Some(match value {
-        Expr::IntLit(literal) => format!("int:{literal}"),
-        Expr::UIntLit(literal) => format!("int:{literal}"),
-        Expr::FloatLit(literal) => format!("float:{literal}"),
-        Expr::StrLit(literal) => format!("str:{literal}"),
-        Expr::BoolLit(literal) => format!("bool:{literal}"),
-        Expr::Neg(inner) => match inner.as_ref() {
-            Expr::IntLit(literal) => format!("int:-{literal}"),
-            Expr::FloatLit(literal) => format!("float:-{literal}"),
+        Expr {
+            kind: ExprKind::IntLit(literal),
+            ..
+        } => format!("int:{literal}"),
+        Expr {
+            kind: ExprKind::UIntLit(literal),
+            ..
+        } => format!("int:{literal}"),
+        Expr {
+            kind: ExprKind::FloatLit(literal),
+            ..
+        } => format!("float:{literal}"),
+        Expr {
+            kind: ExprKind::StrLit(literal),
+            ..
+        } => format!("str:{literal}"),
+        Expr {
+            kind: ExprKind::BoolLit(literal),
+            ..
+        } => format!("bool:{literal}"),
+        Expr {
+            kind: ExprKind::Neg(inner),
+            ..
+        } => match inner.as_ref() {
+            Expr {
+                kind: ExprKind::IntLit(literal),
+                ..
+            } => format!("int:-{literal}"),
+            Expr {
+                kind: ExprKind::FloatLit(literal),
+                ..
+            } => format!("float:-{literal}"),
             _ => return None,
         },
         _ => return None,
@@ -614,7 +649,11 @@ pub fn validate_literal_value(decorator: &ValidatorDecorator, value: &Expr) -> O
         "cnpj" => string_value(value).map(rsts_validators::is_cnpj),
         "cep" => string_value(value).map(rsts_validators::is_cep),
         "regex" => string_value(value).map(|actual| {
-            let Some(Expr::RegexLit { pattern, flags }) = decorator.args.first() else {
+            let Some(Expr {
+                kind: ExprKind::RegexLit { pattern, flags },
+                ..
+            }) = decorator.args.first()
+            else {
                 return true;
             };
             let Ok(pattern) = regex_runtime_pattern(pattern, flags) else {
@@ -638,7 +677,7 @@ pub fn validate_literal_value(decorator: &ValidatorDecorator, value: &Expr) -> O
                 .enumerate()
                 .all(|(index, value)| !values[..index].iter().any(|previous| previous == value))
         }),
-        "notNull" | "required" => matches!(value, Expr::Null).then_some(false),
+        "notNull" | "required" => matches!(value.kind(), ExprKind::Null).then_some(false),
         _ => return None,
     }?;
 
@@ -715,7 +754,11 @@ fn validate_membership_argument(
     if !matches!(decorator.name.as_str(), "in" | "notIn") {
         return None;
     }
-    let Expr::ArrayLit(values) = decorator.args.first()? else {
+    let Expr {
+        kind: ExprKind::ArrayLit(values),
+        ..
+    } = decorator.args.first()?
+    else {
         return None;
     };
     let first = values.first().and_then(membership_literal_kind);
@@ -752,11 +795,11 @@ enum MembershipLiteralKind {
 }
 
 fn membership_literal_kind(value: &Expr) -> Option<MembershipLiteralKind> {
-    match primitive_value(value)? {
-        Expr::StrLit(_) => Some(MembershipLiteralKind::String),
-        Expr::IntLit(_) | Expr::UIntLit(_) => Some(MembershipLiteralKind::Integer),
-        Expr::FloatLit(_) => Some(MembershipLiteralKind::Float),
-        Expr::BoolLit(_) => Some(MembershipLiteralKind::Boolean),
+    match primitive_value(value)?.kind() {
+        ExprKind::StrLit(_) => Some(MembershipLiteralKind::String),
+        ExprKind::IntLit(_) | ExprKind::UIntLit(_) => Some(MembershipLiteralKind::Integer),
+        ExprKind::FloatLit(_) => Some(MembershipLiteralKind::Float),
+        ExprKind::BoolLit(_) => Some(MembershipLiteralKind::Boolean),
         _ => None,
     }
 }
@@ -1020,8 +1063,8 @@ fn custom_message<'a>(spec: &ValidatorSpec, args: &'a [Expr]) -> Option<&'a str>
     {
         return None;
     }
-    match args.last()? {
-        Expr::StrLit(message) => Some(message.as_str()),
+    match args.last()?.kind() {
+        ExprKind::StrLit(message) => Some(message.as_str()),
         _ => None,
     }
 }
@@ -1061,16 +1104,16 @@ fn validator_default_message(decorator: &ValidatorDecorator) -> String {
 }
 
 fn validator_arg_display(expr: &Expr) -> String {
-    match expr {
-        Expr::StrLit(value) => format!("\"{}\"", display_string_literal(value)),
-        Expr::RegexLit { pattern, flags } => {
+    match expr.kind() {
+        ExprKind::StrLit(value) => format!("\"{}\"", display_string_literal(value)),
+        ExprKind::RegexLit { pattern, flags } => {
             format!("/{}/{}", pattern.replace('/', "\\/"), flags)
         }
-        Expr::IntLit(value) => value.to_string(),
-        Expr::FloatLit(value) => value.to_string(),
-        Expr::BoolLit(value) => value.to_string(),
-        Expr::Null => "null".to_string(),
-        Expr::ArrayLit(values) => {
+        ExprKind::IntLit(value) => value.to_string(),
+        ExprKind::FloatLit(value) => value.to_string(),
+        ExprKind::BoolLit(value) => value.to_string(),
+        ExprKind::Null => "null".to_string(),
+        ExprKind::ArrayLit(values) => {
             let values = values
                 .iter()
                 .map(validator_arg_display)
@@ -1078,7 +1121,7 @@ fn validator_arg_display(expr: &Expr) -> String {
                 .join(", ");
             format!("[{values}]")
         }
-        Expr::Neg(inner) => format!("-{}", validator_arg_display(inner)),
+        ExprKind::Neg(inner) => format!("-{}", validator_arg_display(inner)),
         _ => expr_display(expr),
     }
 }
@@ -1156,7 +1199,13 @@ fn primary_args<'a>(spec: &ValidatorSpec, args: &'a [Expr]) -> &'a [Expr] {
         .last()
         .is_some_and(|kind| *kind == ArgKind::String)
         && end > spec.required_args.len()
-        && matches!(args.last(), Some(Expr::StrLit(_)))
+        && matches!(
+            args.last(),
+            Some(Expr {
+                kind: ExprKind::StrLit(_),
+                ..
+            })
+        )
     {
         end -= 1;
     }
@@ -1433,18 +1482,18 @@ fn primitive_arg<'a>(
 }
 
 fn numeric_literal(expr: &Expr) -> Option<f64> {
-    match expr {
-        Expr::IntLit(value) => Some(*value as f64),
-        Expr::UIntLit(value) => Some(*value as f64),
-        Expr::FloatLit(value) => Some(*value),
+    match expr.kind() {
+        ExprKind::IntLit(value) => Some(*value as f64),
+        ExprKind::UIntLit(value) => Some(*value as f64),
+        ExprKind::FloatLit(value) => Some(*value),
         _ => None,
     }
 }
 
 fn integer_literal(expr: &Expr) -> Option<i64> {
-    match expr {
-        Expr::IntLit(value) => i64::try_from(*value).ok(),
-        Expr::UIntLit(value) => i64::try_from(*value).ok(),
+    match expr.kind() {
+        ExprKind::IntLit(value) => i64::try_from(*value).ok(),
+        ExprKind::UIntLit(value) => i64::try_from(*value).ok(),
         _ => None,
     }
 }
@@ -1470,19 +1519,19 @@ fn literal_array_arg(args: &[Expr], index: usize) -> Option<Vec<Expr>> {
 }
 
 fn numeric_value(expr: &Expr) -> Option<f64> {
-    match expr {
-        Expr::IntLit(value) => Some(*value as f64),
-        Expr::UIntLit(value) => Some(*value as f64),
-        Expr::FloatLit(value) => Some(*value),
-        Expr::Neg(inner) => numeric_value(inner).map(|value| -value),
+    match expr.kind() {
+        ExprKind::IntLit(value) => Some(*value as f64),
+        ExprKind::UIntLit(value) => Some(*value as f64),
+        ExprKind::FloatLit(value) => Some(*value),
+        ExprKind::Neg(inner) => numeric_value(inner).map(|value| -value),
         _ => None,
     }
 }
 
 fn safe_integer_literal(expr: &Expr, numeric: f64) -> bool {
-    match expr {
-        Expr::IntLit(_) | Expr::UIntLit(_) => true,
-        Expr::FloatLit(_) | Expr::Neg(_) => {
+    match expr.kind() {
+        ExprKind::IntLit(_) | ExprKind::UIntLit(_) => true,
+        ExprKind::FloatLit(_) | ExprKind::Neg(_) => {
             const F64_EXACT_INTEGER_LIMIT: f64 = 9_007_199_254_740_992.0;
             numeric.is_finite()
                 && numeric.fract() == 0.0
@@ -1493,17 +1542,17 @@ fn safe_integer_literal(expr: &Expr, numeric: f64) -> bool {
 }
 
 fn integer_value(expr: &Expr) -> Option<i64> {
-    match expr {
-        Expr::IntLit(value) => i64::try_from(*value).ok(),
-        Expr::UIntLit(value) => i64::try_from(*value).ok(),
-        Expr::Neg(inner) => integer_value(inner).map(|value| -value),
+    match expr.kind() {
+        ExprKind::IntLit(value) => i64::try_from(*value).ok(),
+        ExprKind::UIntLit(value) => i64::try_from(*value).ok(),
+        ExprKind::Neg(inner) => integer_value(inner).map(|value| -value),
         _ => None,
     }
 }
 
 fn string_value(expr: &Expr) -> Option<&str> {
-    match expr {
-        Expr::StrLit(value) => Some(value.as_str()),
+    match expr.kind() {
+        ExprKind::StrLit(value) => Some(value.as_str()),
         _ => None,
     }
 }
@@ -1513,26 +1562,36 @@ fn string_len(expr: &Expr) -> Option<i64> {
 }
 
 fn array_len(expr: &Expr) -> Option<i64> {
-    let Expr::ArrayLit(values) = expr else {
+    let Expr {
+        kind: ExprKind::ArrayLit(values),
+        ..
+    } = expr
+    else {
         return None;
     };
     values
         .iter()
-        .all(|value| !matches!(value, Expr::Spread(_)))
+        .all(|value| !matches!(value.kind(), ExprKind::Spread(_)))
         .then_some(values.len() as i64)
 }
 
 fn primitive_value(expr: &Expr) -> Option<Expr> {
-    match expr {
-        Expr::StrLit(_)
-        | Expr::IntLit(_)
-        | Expr::UIntLit(_)
-        | Expr::FloatLit(_)
-        | Expr::BoolLit(_)
-        | Expr::Null => Some(expr.clone()),
-        Expr::Neg(inner) => match inner.as_ref() {
-            Expr::IntLit(value) => Some(Expr::IntLit(-value)),
-            Expr::FloatLit(value) => Some(Expr::FloatLit(-value)),
+    match expr.kind() {
+        ExprKind::StrLit(_)
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null => Some(expr.clone()),
+        ExprKind::Neg(inner) => match inner.as_ref() {
+            Expr {
+                kind: ExprKind::IntLit(value),
+                ..
+            } => Some(Expr::synthetic(ExprKind::IntLit(-value))),
+            Expr {
+                kind: ExprKind::FloatLit(value),
+                ..
+            } => Some(Expr::synthetic(ExprKind::FloatLit(-value))),
             _ => None,
         },
         _ => None,
@@ -1540,7 +1599,11 @@ fn primitive_value(expr: &Expr) -> Option<Expr> {
 }
 
 fn literal_array_value(expr: &Expr) -> Option<Vec<Expr>> {
-    let Expr::ArrayLit(values) = expr else {
+    let Expr {
+        kind: ExprKind::ArrayLit(values),
+        ..
+    } = expr
+    else {
         return None;
     };
     values.iter().map(primitive_value).collect()
@@ -1567,7 +1630,7 @@ mod tests {
     fn validator_message_includes_known_validator_arguments() {
         let decorator = ValidatorDecorator {
             name: "min".to_string(),
-            args: vec![Expr::IntLit(5)],
+            args: vec![Expr::synthetic(ExprKind::IntLit(5))],
             argument_ranges: Vec::new(),
         };
         assert_eq!(
@@ -1577,7 +1640,10 @@ mod tests {
 
         let decorator = ValidatorDecorator {
             name: "range".to_string(),
-            args: vec![Expr::IntLit(1), Expr::IntLit(10)],
+            args: vec![
+                Expr::synthetic(ExprKind::IntLit(1)),
+                Expr::synthetic(ExprKind::IntLit(10)),
+            ],
             argument_ranges: Vec::new(),
         };
         assert_eq!(
@@ -1591,8 +1657,10 @@ mod tests {
         let decorator = ValidatorDecorator {
             name: "minLength".to_string(),
             args: vec![
-                Expr::IntLit(3),
-                Expr::StrLit("name must have at least 3 characters".to_string()),
+                Expr::synthetic(ExprKind::IntLit(3)),
+                Expr::synthetic(ExprKind::StrLit(
+                    "name must have at least 3 characters".to_string(),
+                )),
             ],
             argument_ranges: Vec::new(),
         };
@@ -1610,18 +1678,30 @@ mod tests {
             argument_ranges: Vec::new(),
         };
         // Inside 100..=599 → no diagnostic message.
-        assert_eq!(validate_literal_value(&decorator, &Expr::IntLit(200)), None);
-        assert_eq!(validate_literal_value(&decorator, &Expr::IntLit(404)), None);
-        assert_eq!(validate_literal_value(&decorator, &Expr::IntLit(599)), None);
-        assert_eq!(validate_literal_value(&decorator, &Expr::IntLit(100)), None);
+        assert_eq!(
+            validate_literal_value(&decorator, &Expr::synthetic(ExprKind::IntLit(200))),
+            None
+        );
+        assert_eq!(
+            validate_literal_value(&decorator, &Expr::synthetic(ExprKind::IntLit(404))),
+            None
+        );
+        assert_eq!(
+            validate_literal_value(&decorator, &Expr::synthetic(ExprKind::IntLit(599))),
+            None
+        );
+        assert_eq!(
+            validate_literal_value(&decorator, &Expr::synthetic(ExprKind::IntLit(100))),
+            None
+        );
         // Outside the range → the default message.
         let expected = "value must be a valid HTTP status code between 100 and 599".to_string();
         assert_eq!(
-            validate_literal_value(&decorator, &Expr::IntLit(99)),
+            validate_literal_value(&decorator, &Expr::synthetic(ExprKind::IntLit(99))),
             Some(expected.clone())
         );
         assert_eq!(
-            validate_literal_value(&decorator, &Expr::IntLit(600)),
+            validate_literal_value(&decorator, &Expr::synthetic(ExprKind::IntLit(600))),
             Some(expected)
         );
     }
@@ -1630,7 +1710,7 @@ mod tests {
     fn validator_message_ignores_invalid_validator_arguments() {
         let decorator = ValidatorDecorator {
             name: "minLength".to_string(),
-            args: vec![Expr::StrLit("3".to_string())],
+            args: vec![Expr::synthetic(ExprKind::StrLit("3".to_string()))],
             argument_ranges: Vec::new(),
         };
         assert_eq!(validator_message(&decorator), None);
@@ -1699,7 +1779,11 @@ fn validate_regex_pattern(decorator: &ValidatorDecorator) -> Option<String> {
     if decorator.name != "regex" {
         return None;
     }
-    let Expr::RegexLit { pattern, flags } = decorator.args.first()? else {
+    let Expr {
+        kind: ExprKind::RegexLit { pattern, flags },
+        ..
+    } = decorator.args.first()?
+    else {
         return None;
     };
     regex_runtime_pattern(pattern, flags)
@@ -1715,20 +1799,36 @@ fn validate_regex_pattern(decorator: &ValidatorDecorator) -> Option<String> {
 
 fn arg_matches(kind: ArgKind, arg: &Expr) -> bool {
     match kind {
-        ArgKind::Number => matches!(arg, Expr::IntLit(_) | Expr::UIntLit(_) | Expr::FloatLit(_)),
-        ArgKind::Integer => matches!(arg, Expr::IntLit(_) | Expr::UIntLit(_)),
-        ArgKind::String => matches!(arg, Expr::StrLit(_)),
-        ArgKind::Regex => matches!(arg, Expr::RegexLit { .. }),
+        ArgKind::Number => matches!(
+            arg.kind(),
+            ExprKind::IntLit(_) | ExprKind::UIntLit(_) | ExprKind::FloatLit(_)
+        ),
+        ArgKind::Integer => matches!(arg.kind(), ExprKind::IntLit(_) | ExprKind::UIntLit(_)),
+        ArgKind::String => matches!(arg.kind(), ExprKind::StrLit(_)),
+        ArgKind::Regex => matches!(arg.kind(), ExprKind::RegexLit { .. }),
         ArgKind::Primitive => matches!(
             arg,
-            Expr::IntLit(_)
-                | Expr::FloatLit(_)
-                | Expr::StrLit(_)
-                | Expr::BoolLit(_)
-                | Expr::Null
-                | Expr::UIntLit(_)
+            Expr {
+                kind: ExprKind::IntLit(_),
+                ..
+            } | Expr {
+                kind: ExprKind::FloatLit(_),
+                ..
+            } | Expr {
+                kind: ExprKind::StrLit(_),
+                ..
+            } | Expr {
+                kind: ExprKind::BoolLit(_),
+                ..
+            } | Expr {
+                kind: ExprKind::Null,
+                ..
+            } | Expr {
+                kind: ExprKind::UIntLit(_),
+                ..
+            }
         ),
-        ArgKind::Array => matches!(arg, Expr::ArrayLit(_)),
+        ArgKind::Array => matches!(arg.kind(), ExprKind::ArrayLit(_)),
     }
 }
 

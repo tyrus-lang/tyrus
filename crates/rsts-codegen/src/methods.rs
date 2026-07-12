@@ -1,6 +1,7 @@
 //! General method dispatch and console output emission.
 
 use super::*;
+use rsts_core::ast::ExprKind;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum ConsoleOutput {
@@ -246,7 +247,7 @@ impl<'ctx> Codegen<'ctx> {
 
             "toString" => {
                 // Compile-time for direct regex literals.
-                if let Expr::RegexLit { pattern, flags } = object {
+                if let ExprKind::RegexLit { pattern, flags } = object.kind() {
                     let text = format!("/{}/{}", pattern, flags);
                     let global = self
                         .builder
@@ -349,10 +350,10 @@ impl<'ctx> Codegen<'ctx> {
         self.arrow_fn_count += 1;
         self.push_scope();
         self.store_var(&temporary, receiver_slot, (*receiver_type).clone());
-        let result = self.emit_expr(&Expr::FieldAccess {
-            object: Box::new(Expr::Ident(temporary)),
+        let result = self.emit_expr(&Expr::synthetic(ExprKind::FieldAccess {
+            object: Box::new(Expr::synthetic(ExprKind::Ident(temporary))),
             field: field.to_string(),
-        })?;
+        }))?;
         self.pop_scope();
 
         let size = self
@@ -398,11 +399,11 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: optional chaining requires an optional receiver".to_string());
         };
         let Type::Optional(result_type) = self
-            .expr_type_hint(&Expr::OptionalMethodCall {
+            .expr_type_hint(&Expr::synthetic(ExprKind::OptionalMethodCall {
                 object: Box::new(object.clone()),
                 method: method.to_string(),
                 args: args.to_vec(),
-            })
+            }))
             .ok_or_else(|| format!("error: cannot infer optional method `{method}` result"))?
         else {
             return Err(format!(
@@ -462,7 +463,8 @@ impl<'ctx> Codegen<'ctx> {
         self.arrow_fn_count += 1;
         self.push_scope();
         self.store_var(&temporary, receiver_slot, (*receiver_type).clone());
-        let result = self.emit_method_call(&Expr::Ident(temporary), method, args)?;
+        let result =
+            self.emit_method_call(&Expr::synthetic(ExprKind::Ident(temporary)), method, args)?;
         self.pop_scope();
 
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -500,7 +502,7 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
         // Resolve the object name for known namespaces
-        if let Expr::Ident(obj_name) = object {
+        if let ExprKind::Ident(obj_name) = object.kind() {
             match (obj_name.as_str(), method) {
                 ("console", "log") | ("console", "error") | ("console", "warn") => {
                     return self.emit_console_log(args, obj_name, method);
@@ -565,10 +567,10 @@ impl<'ctx> Codegen<'ctx> {
         // A function-typed field is callable directly (`obj.onClick(x)`): load
         // the field's function value and call it indirectly.
         if let Some((params, ret)) = self.method_field_signature(object, method) {
-            let closure = self.emit_expr(&Expr::FieldAccess {
+            let closure = self.emit_expr(&Expr::synthetic(ExprKind::FieldAccess {
                 object: Box::new(object.clone()),
                 field: method.to_string(),
-            })?;
+            }))?;
             let mut arg_values = Vec::with_capacity(args.len());
             for arg in args {
                 arg_values.push(self.emit_expr(arg)?);
@@ -610,29 +612,29 @@ impl<'ctx> Codegen<'ctx> {
             if index > 0 {
                 self.emit_literal_to(" ", "console.arg.space", output);
             }
-            match arg {
-                Expr::StrLit(s) => {
+            match arg.kind() {
+                ExprKind::StrLit(s) => {
                     self.emit_literal_to(s, "console.str", output);
                 }
-                other => {
+                _ => {
                     // Resolve enum/alias hints to their underlying representation
                     // so an enum-typed value prints by its repr (e.g. bool enums
                     // print `true`/`false`, not `1`/`0`).
                     let type_hint = self
-                        .expr_type_hint(other)
+                        .expr_type_hint(arg)
                         .map(|hint| self.resolve_type(&hint));
                     // Handle union types with runtime dispatch
                     if let Some(Type::Union(ref variants)) =
                         type_hint.as_ref().map(transparent_codegen_type).cloned()
                     {
-                        if let Expr::Ident(name) = other {
+                        if let ExprKind::Ident(name) = arg.kind() {
                             if let Some((ptr, _)) = self.load_var(name) {
                                 return self.emit_console_log_union(ptr, variants, output);
                             }
                         }
                         // Fall through — either concrete type is known or can't identify
                     }
-                    let val = self.emit_expr(other)?;
+                    let val = self.emit_expr(arg)?;
                     self.emit_print_value_inline_to(
                         val,
                         type_hint.as_ref().unwrap_or(&Type::Unknown),

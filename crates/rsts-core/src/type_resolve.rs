@@ -3,7 +3,9 @@
 //! interface inheritance (`interface B extends A`) are lowered to concrete
 //! structural types. Conditional types and `infer` are handled in a later phase.
 
-use crate::ast::{Expr, Field, Item, Param, Program, Stmt, TemplatePart, Type, TypeParam};
+use crate::ast::{
+    Expr, ExprKind, Field, Item, Param, Program, Stmt, TemplatePart, Type, TypeParam,
+};
 use std::collections::HashMap;
 
 /// The built-in utility type names, resolved by the mapped-type/conditional
@@ -610,7 +612,11 @@ impl GenericDefs {
         }
         let variants = fields
             .iter()
-            .map(|field| Type::Lit(Box::new(Expr::StrLit(field.name.clone()))))
+            .map(|field| {
+                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                    field.name.clone(),
+                ))))
+            })
             .collect();
         Type::Union(variants)
     }
@@ -692,7 +698,10 @@ fn literal_key_names(ty: &Type) -> Option<Vec<String>> {
     fn one(ty: &Type) -> Option<String> {
         match ty {
             Type::Lit(expr) => match expr.as_ref() {
-                Expr::StrLit(name) => Some(name.clone()),
+                Expr {
+                    kind: ExprKind::StrLit(name),
+                    ..
+                } => Some(name.clone()),
                 _ => None,
             },
             _ => None,
@@ -706,11 +715,11 @@ fn literal_key_names(ty: &Type) -> Option<Vec<String>> {
 
 /// The underlying primitive of a literal expression (`"x"` → `string`).
 fn literal_underlying(lit: &Expr) -> Option<Type> {
-    match lit {
-        Expr::StrLit(_) => Some(Type::Str),
-        Expr::BoolLit(_) => Some(Type::Bool),
-        Expr::IntLit(_) => Some(Type::I32),
-        Expr::FloatLit(_) => Some(Type::F64),
+    match lit.kind() {
+        ExprKind::StrLit(_) => Some(Type::Str),
+        ExprKind::BoolLit(_) => Some(Type::Bool),
+        ExprKind::IntLit(_) => Some(Type::I32),
+        ExprKind::FloatLit(_) => Some(Type::F64),
         _ => None,
     }
 }
@@ -1011,12 +1020,13 @@ fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDi
 }
 
 fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDiag>) {
-    match expr {
-        Expr::TypeAssert { value, ty } => {
+    // Rewriting in place keeps the node's span: only the kind changes.
+    match &mut expr.kind {
+        ExprKind::TypeAssert { value, ty } => {
             resolve_in_place(ty, defs, diags);
             normalize_expr(value, defs, diags);
         }
-        Expr::FnCall {
+        ExprKind::FnCall {
             type_args, args, ..
         } => {
             for ty in type_args {
@@ -1026,7 +1036,7 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
                 normalize_expr(arg, defs, diags);
             }
         }
-        Expr::ArrowFn {
+        ExprKind::ArrowFn {
             is_async: _,
             type_params,
             params,
@@ -1042,47 +1052,48 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             }
             normalize_block(body, defs, diags);
         }
-        Expr::ObjectLit(fields) => {
+        ExprKind::ObjectLit(fields) => {
             for (_, value) in fields {
                 normalize_expr(value, defs, diags);
             }
         }
-        Expr::ObjectUpdate { base, fields } => {
+        ExprKind::ObjectUpdate { base, fields } => {
             normalize_expr(base, defs, diags);
             for (_, value) in fields {
                 normalize_expr(value, defs, diags);
             }
         }
-        Expr::ArrayLit(values) => {
+        ExprKind::ArrayLit(values) => {
             for value in values {
                 normalize_expr(value, defs, diags);
             }
         }
-        Expr::TemplateLit(parts) => {
+        ExprKind::TemplateLit(parts) => {
             for part in parts {
                 if let TemplatePart::Expr(expr) = part {
                     normalize_expr(expr, defs, diags);
                 }
             }
         }
-        Expr::MethodCall { object, args, .. } | Expr::OptionalMethodCall { object, args, .. } => {
+        ExprKind::MethodCall { object, args, .. }
+        | ExprKind::OptionalMethodCall { object, args, .. } => {
             normalize_expr(object, defs, diags);
             for arg in args {
                 normalize_expr(arg, defs, diags);
             }
         }
-        Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+        ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             normalize_expr(object, defs, diags)
         }
-        Expr::IndexAccess { object, index } => {
+        ExprKind::IndexAccess { object, index } => {
             normalize_expr(object, defs, diags);
             normalize_expr(index, defs, diags);
         }
-        Expr::BinOp { left, right, .. } | Expr::Pipeline { left, right } => {
+        ExprKind::BinOp { left, right, .. } | ExprKind::Pipeline { left, right } => {
             normalize_expr(left, defs, diags);
             normalize_expr(right, defs, diags);
         }
-        Expr::Ternary {
+        ExprKind::Ternary {
             cond,
             then_expr,
             else_expr,
@@ -1091,7 +1102,7 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             normalize_expr(then_expr, defs, diags);
             normalize_expr(else_expr, defs, diags);
         }
-        Expr::If {
+        ExprKind::If {
             cond,
             then_block,
             else_block,
@@ -1102,17 +1113,17 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
                 normalize_block(else_block, defs, diags);
             }
         }
-        Expr::In { key, object } => {
+        ExprKind::In { key, object } => {
             normalize_expr(key, defs, diags);
             normalize_expr(object, defs, diags);
         }
-        Expr::NewRegex { pattern, flags } => {
+        ExprKind::NewRegex { pattern, flags } => {
             normalize_expr(pattern, defs, diags);
             if let Some(flags) = flags {
                 normalize_expr(flags, defs, diags);
             }
         }
-        Expr::NewSet { ty, initial } => {
+        ExprKind::NewSet { ty, initial } => {
             if let Some(ty) = ty {
                 resolve_in_place(ty, defs, diags);
             }
@@ -1120,7 +1131,7 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
                 normalize_expr(initial, defs, diags);
             }
         }
-        Expr::NewMap {
+        ExprKind::NewMap {
             key,
             value,
             initial,
@@ -1135,28 +1146,28 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
                 normalize_expr(initial, defs, diags);
             }
         }
-        Expr::Not(inner)
-        | Expr::Neg(inner)
-        | Expr::BitNot(inner)
-        | Expr::PrefixIncr(inner)
-        | Expr::PrefixDecr(inner)
-        | Expr::PostfixIncr(inner)
-        | Expr::PostfixDecr(inner)
-        | Expr::Unwrap(inner)
-        | Expr::Typeof(inner)
-        | Expr::Await(inner)
-        | Expr::Spread(inner)
-        | Expr::ConstAssert(inner) => normalize_expr(inner, defs, diags),
-        Expr::StrLit(_)
-        | Expr::RegexLit { .. }
-        | Expr::IntLit(_)
-        | Expr::UIntLit(_)
-        | Expr::FloatLit(_)
-        | Expr::BoolLit(_)
-        | Expr::Null
-        | Expr::Topic
-        | Expr::Ident(_)
-        | Expr::Borrow { .. } => {}
+        ExprKind::Not(inner)
+        | ExprKind::Neg(inner)
+        | ExprKind::BitNot(inner)
+        | ExprKind::PrefixIncr(inner)
+        | ExprKind::PrefixDecr(inner)
+        | ExprKind::PostfixIncr(inner)
+        | ExprKind::PostfixDecr(inner)
+        | ExprKind::Unwrap(inner)
+        | ExprKind::Typeof(inner)
+        | ExprKind::Await(inner)
+        | ExprKind::Spread(inner)
+        | ExprKind::ConstAssert(inner) => normalize_expr(inner, defs, diags),
+        ExprKind::StrLit(_)
+        | ExprKind::RegexLit { .. }
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null
+        | ExprKind::Topic
+        | ExprKind::Ident(_)
+        | ExprKind::Borrow { .. } => {}
     }
 }
 
@@ -1221,7 +1232,10 @@ mod tests {
             .iter()
             .map(|v| match v {
                 Type::Lit(expr) => match expr.as_ref() {
-                    Expr::StrLit(s) => s.clone(),
+                    Expr {
+                        kind: ExprKind::StrLit(s),
+                        ..
+                    } => s.clone(),
                     _ => panic!("expected string literal"),
                 },
                 _ => panic!("expected literal type"),
@@ -1286,7 +1300,7 @@ mod tests {
             args,
         };
         let user = || Type::Named("User".into());
-        let lit = |s: &str| Type::Lit(Box::new(Expr::StrLit(s.into())));
+        let lit = |s: &str| Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(s.into()))));
 
         // Partial<User> -> all fields optional.
         let Type::Object(fields) = resolve_ok(&defs, &apply("Partial", vec![user()])) else {
@@ -1353,7 +1367,7 @@ mod tests {
             name: name.into(),
             args,
         };
-        let lit = |s: &str| Type::Lit(Box::new(Expr::StrLit(s.into())));
+        let lit = |s: &str| Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(s.into()))));
         // Pick of an unknown key.
         let mut diags = Vec::new();
         defs.resolve(
@@ -1376,7 +1390,7 @@ mod tests {
             name: name.into(),
             args,
         };
-        let lit = |s: &str| Type::Lit(Box::new(Expr::StrLit(s.into())));
+        let lit = |s: &str| Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(s.into()))));
         let fn_alias = || Type::Named("Fn".into());
 
         // ReturnType<Fn> -> string; Parameters<Fn> -> [i32].
@@ -1414,12 +1428,12 @@ mod tests {
         let cond = Type::Conditional {
             check: Box::new(Type::Union(vec![lit("a"), lit("b")])),
             bound: Box::new(Type::Str),
-            then: Box::new(Type::Lit(Box::new(Expr::IntLit(1)))),
-            otherwise: Box::new(Type::Lit(Box::new(Expr::IntLit(0)))),
+            then: Box::new(Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(1))))),
+            otherwise: Box::new(Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(0))))),
         };
         assert_eq!(
             resolve_ok(&defs, &cond),
-            Type::Lit(Box::new(Expr::IntLit(1)))
+            Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(1))))
         );
     }
 }

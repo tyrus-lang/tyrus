@@ -10,7 +10,7 @@
 //! Diagnostics are emitted with severity `Warning` (shown yellow in the editor)
 //! and code `E0381`; the build promotes that code to a hard error.
 
-use crate::ast::{Expr, Item, Program, Stmt, Type};
+use crate::ast::{Expr, ExprKind, Item, Program, Stmt, Type};
 use crate::type_checker::{CheckDiagnostic, CheckSeverity};
 use std::collections::HashSet;
 
@@ -192,10 +192,14 @@ impl Analyzer {
                 true
             }
             Stmt::Return(None) | Stmt::Break | Stmt::Continue => true,
-            Stmt::Expr(Expr::If {
-                cond,
-                then_block,
-                else_block,
+            Stmt::Expr(Expr {
+                kind:
+                    ExprKind::If {
+                        cond,
+                        then_block,
+                        else_block,
+                    },
+                ..
             }) => self.branch_if(cond, then_block, else_block.as_deref(), assigned, out),
             Stmt::Expr(value) => {
                 self.reads(value, assigned, out);
@@ -389,38 +393,38 @@ impl Analyzer {
     /// Closure bodies and `if`-expression branches are treated as opaque (their
     /// reads run at an unknown time or path), keeping the analysis conservative.
     fn reads(&mut self, expr: &Expr, assigned: &HashSet<String>, out: &mut Vec<CheckDiagnostic>) {
-        match expr {
-            Expr::Ident(name) => self.read_name(name, assigned, out),
-            Expr::Borrow { name, .. } => self.read_name(name, assigned, out),
-            Expr::ArrowFn { .. } | Expr::If { .. } => {}
-            Expr::Not(inner)
-            | Expr::Neg(inner)
-            | Expr::BitNot(inner)
-            | Expr::Unwrap(inner)
-            | Expr::Typeof(inner)
-            | Expr::Await(inner)
-            | Expr::Spread(inner)
-            | Expr::ConstAssert(inner)
-            | Expr::PrefixIncr(inner)
-            | Expr::PrefixDecr(inner)
-            | Expr::PostfixIncr(inner)
-            | Expr::PostfixDecr(inner) => self.reads(inner, assigned, out),
-            Expr::BinOp { left, right, .. } => {
+        match expr.kind() {
+            ExprKind::Ident(name) => self.read_name(name, assigned, out),
+            ExprKind::Borrow { name, .. } => self.read_name(name, assigned, out),
+            ExprKind::ArrowFn { .. } | ExprKind::If { .. } => {}
+            ExprKind::Not(inner)
+            | ExprKind::Neg(inner)
+            | ExprKind::BitNot(inner)
+            | ExprKind::Unwrap(inner)
+            | ExprKind::Typeof(inner)
+            | ExprKind::Await(inner)
+            | ExprKind::Spread(inner)
+            | ExprKind::ConstAssert(inner)
+            | ExprKind::PrefixIncr(inner)
+            | ExprKind::PrefixDecr(inner)
+            | ExprKind::PostfixIncr(inner)
+            | ExprKind::PostfixDecr(inner) => self.reads(inner, assigned, out),
+            ExprKind::BinOp { left, right, .. } => {
                 self.reads(left, assigned, out);
                 self.reads(right, assigned, out);
             }
-            Expr::Pipeline { left, right } => {
+            ExprKind::Pipeline { left, right } => {
                 self.reads(left, assigned, out);
                 self.reads(right, assigned, out);
             }
-            Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+            ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
                 self.reads(object, assigned, out)
             }
-            Expr::IndexAccess { object, index } => {
+            ExprKind::IndexAccess { object, index } => {
                 self.reads(object, assigned, out);
                 self.reads(index, assigned, out);
             }
-            Expr::Ternary {
+            ExprKind::Ternary {
                 cond,
                 then_expr,
                 else_expr,
@@ -429,55 +433,57 @@ impl Analyzer {
                 self.reads(then_expr, assigned, out);
                 self.reads(else_expr, assigned, out);
             }
-            Expr::TypeAssert { value, .. } => self.reads(value, assigned, out),
-            Expr::ArrayLit(values) => values
+            ExprKind::TypeAssert { value, .. } => self.reads(value, assigned, out),
+            ExprKind::ArrayLit(values) => values
                 .iter()
                 .for_each(|value| self.reads(value, assigned, out)),
-            Expr::ObjectLit(fields) => fields
+            ExprKind::ObjectLit(fields) => fields
                 .iter()
                 .for_each(|(_, value)| self.reads(value, assigned, out)),
-            Expr::ObjectUpdate { base, fields } => {
+            ExprKind::ObjectUpdate { base, fields } => {
                 self.reads(base, assigned, out);
                 fields
                     .iter()
                     .for_each(|(_, value)| self.reads(value, assigned, out));
             }
-            Expr::FnCall { args, .. } => args.iter().for_each(|arg| self.reads(arg, assigned, out)),
-            Expr::MethodCall { object, args, .. }
-            | Expr::OptionalMethodCall { object, args, .. } => {
+            ExprKind::FnCall { args, .. } => {
+                args.iter().for_each(|arg| self.reads(arg, assigned, out))
+            }
+            ExprKind::MethodCall { object, args, .. }
+            | ExprKind::OptionalMethodCall { object, args, .. } => {
                 self.reads(object, assigned, out);
                 args.iter().for_each(|arg| self.reads(arg, assigned, out));
             }
-            Expr::NewRegex { pattern, flags } => {
+            ExprKind::NewRegex { pattern, flags } => {
                 self.reads(pattern, assigned, out);
                 if let Some(flags) = flags {
                     self.reads(flags, assigned, out);
                 }
             }
-            Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+            ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 if let Some(initial) = initial {
                     self.reads(initial, assigned, out);
                 }
             }
-            Expr::In { key, object } => {
+            ExprKind::In { key, object } => {
                 self.reads(key, assigned, out);
                 self.reads(object, assigned, out);
             }
-            Expr::TemplateLit(parts) => {
+            ExprKind::TemplateLit(parts) => {
                 for part in parts {
                     if let crate::ast::TemplatePart::Expr(expr) = part {
                         self.reads(expr, assigned, out);
                     }
                 }
             }
-            Expr::StrLit(_)
-            | Expr::RegexLit { .. }
-            | Expr::IntLit(_)
-            | Expr::UIntLit(_)
-            | Expr::FloatLit(_)
-            | Expr::BoolLit(_)
-            | Expr::Null
-            | Expr::Topic => {}
+            ExprKind::StrLit(_)
+            | ExprKind::RegexLit { .. }
+            | ExprKind::IntLit(_)
+            | ExprKind::UIntLit(_)
+            | ExprKind::FloatLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::Null
+            | ExprKind::Topic => {}
         }
     }
 }
@@ -526,31 +532,31 @@ fn collect_assigned_names(body: &[Stmt], names: &mut HashSet<String>) {
 /// from `statement` without crossing into a deeper closure first.
 fn for_each_closure_body(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
     fn in_expr(expr: &Expr, visit: &mut dyn FnMut(&[Stmt])) {
-        match expr {
-            Expr::ArrowFn { body, .. } => visit(body),
-            Expr::Not(inner)
-            | Expr::Neg(inner)
-            | Expr::BitNot(inner)
-            | Expr::Unwrap(inner)
-            | Expr::Typeof(inner)
-            | Expr::Spread(inner)
-            | Expr::ConstAssert(inner)
-            | Expr::PrefixIncr(inner)
-            | Expr::PrefixDecr(inner)
-            | Expr::PostfixIncr(inner)
-            | Expr::PostfixDecr(inner)
-            | Expr::FieldAccess { object: inner, .. }
-            | Expr::OptionalFieldAccess { object: inner, .. }
-            | Expr::TypeAssert { value: inner, .. } => in_expr(inner, visit),
-            Expr::BinOp { left, right, .. } => {
+        match expr.kind() {
+            ExprKind::ArrowFn { body, .. } => visit(body),
+            ExprKind::Not(inner)
+            | ExprKind::Neg(inner)
+            | ExprKind::BitNot(inner)
+            | ExprKind::Unwrap(inner)
+            | ExprKind::Typeof(inner)
+            | ExprKind::Spread(inner)
+            | ExprKind::ConstAssert(inner)
+            | ExprKind::PrefixIncr(inner)
+            | ExprKind::PrefixDecr(inner)
+            | ExprKind::PostfixIncr(inner)
+            | ExprKind::PostfixDecr(inner)
+            | ExprKind::FieldAccess { object: inner, .. }
+            | ExprKind::OptionalFieldAccess { object: inner, .. }
+            | ExprKind::TypeAssert { value: inner, .. } => in_expr(inner, visit),
+            ExprKind::BinOp { left, right, .. } => {
                 in_expr(left, visit);
                 in_expr(right, visit);
             }
-            Expr::IndexAccess { object, index } => {
+            ExprKind::IndexAccess { object, index } => {
                 in_expr(object, visit);
                 in_expr(index, visit);
             }
-            Expr::Ternary {
+            ExprKind::Ternary {
                 cond,
                 then_expr,
                 else_expr,
@@ -559,17 +565,17 @@ fn for_each_closure_body(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
                 in_expr(then_expr, visit);
                 in_expr(else_expr, visit);
             }
-            Expr::ArrayLit(values) => values.iter().for_each(|value| in_expr(value, visit)),
-            Expr::ObjectLit(fields) | Expr::ObjectUpdate { fields, .. } => {
+            ExprKind::ArrayLit(values) => values.iter().for_each(|value| in_expr(value, visit)),
+            ExprKind::ObjectLit(fields) | ExprKind::ObjectUpdate { fields, .. } => {
                 fields.iter().for_each(|(_, value)| in_expr(value, visit))
             }
-            Expr::FnCall { args, .. } => args.iter().for_each(|arg| in_expr(arg, visit)),
-            Expr::MethodCall { object, args, .. }
-            | Expr::OptionalMethodCall { object, args, .. } => {
+            ExprKind::FnCall { args, .. } => args.iter().for_each(|arg| in_expr(arg, visit)),
+            ExprKind::MethodCall { object, args, .. }
+            | ExprKind::OptionalMethodCall { object, args, .. } => {
                 in_expr(object, visit);
                 args.iter().for_each(|arg| in_expr(arg, visit));
             }
-            Expr::If {
+            ExprKind::If {
                 cond,
                 then_block,
                 else_block,
@@ -584,11 +590,11 @@ fn for_each_closure_body(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
                         .for_each(|stmt| for_each_closure_body(stmt, visit));
                 }
             }
-            Expr::In { key, object } => {
+            ExprKind::In { key, object } => {
                 in_expr(key, visit);
                 in_expr(object, visit);
             }
-            Expr::TemplateLit(parts) => {
+            ExprKind::TemplateLit(parts) => {
                 for part in parts {
                     if let crate::ast::TemplatePart::Expr(expr) = part {
                         in_expr(expr, visit);

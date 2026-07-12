@@ -1,6 +1,7 @@
 //! Runtime validation checks for Validator Decorations.
 
 use super::*;
+use rsts_core::ast::ExprKind;
 use rsts_core::validators::{normalize_decorator_set, validator_display, validator_message};
 
 impl<'ctx> Codegen<'ctx> {
@@ -860,7 +861,11 @@ impl<'ctx> Codegen<'ctx> {
         if !matches!(decorator.name.as_str(), "in" | "notIn") {
             return Ok(None);
         }
-        let Some(Expr::ArrayLit(values)) = decorator.args.first() else {
+        let Some(Expr {
+            kind: ExprKind::ArrayLit(values),
+            ..
+        }) = decorator.args.first()
+        else {
             return Ok(None);
         };
         let bool_type = self.context.bool_type();
@@ -897,7 +902,11 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<Option<IntValue<'ctx>>, String> {
         let ty = transparent_codegen_type(ty);
         if matches!(ty, Type::Str) && value.is_pointer_value() {
-            let Expr::StrLit(expected) = candidate else {
+            let Expr {
+                kind: ExprKind::StrLit(expected),
+                ..
+            } = candidate
+            else {
                 return Ok(None);
             };
             let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -935,7 +944,11 @@ impl<'ctx> Codegen<'ctx> {
             ));
         }
         if matches!(ty, Type::Bool) && value.is_int_value() {
-            let Expr::BoolLit(expected) = candidate else {
+            let Expr {
+                kind: ExprKind::BoolLit(expected),
+                ..
+            } = candidate
+            else {
                 return Ok(None);
             };
             return Ok(Some(
@@ -1699,7 +1712,11 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn string_arg_pointer(&self, args: &[Expr], index: usize) -> Option<PointerValue<'ctx>> {
-        let Expr::StrLit(value) = args.get(index)? else {
+        let Expr {
+            kind: ExprKind::StrLit(value),
+            ..
+        } = args.get(index)?
+        else {
             return None;
         };
         Some(
@@ -1711,7 +1728,11 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn regex_arg_pointer(&self, args: &[Expr], index: usize) -> Option<PointerValue<'ctx>> {
-        let Expr::RegexLit { pattern, flags } = args.get(index)? else {
+        let Expr {
+            kind: ExprKind::RegexLit { pattern, flags },
+            ..
+        } = args.get(index)?
+        else {
             return None;
         };
         let pattern = rsts_core::validators::regex_runtime_pattern(pattern, flags).ok()?;
@@ -1728,10 +1749,10 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn integer_expr(&self, expr: &Expr) -> Option<i64> {
-        match expr {
-            Expr::IntLit(value) => i64::try_from(*value).ok(),
-            Expr::UIntLit(value) => i64::try_from(*value).ok(),
-            Expr::Neg(inner) => self.integer_expr(inner).map(|value| -value),
+        match expr.kind() {
+            ExprKind::IntLit(value) => i64::try_from(*value).ok(),
+            ExprKind::UIntLit(value) => i64::try_from(*value).ok(),
+            ExprKind::Neg(inner) => self.integer_expr(inner).map(|value| -value),
             _ => None,
         }
     }
@@ -1741,18 +1762,22 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn bool_arg(&self, args: &[Expr], index: usize) -> Option<bool> {
-        let Expr::BoolLit(value) = args.get(index)? else {
+        let Expr {
+            kind: ExprKind::BoolLit(value),
+            ..
+        } = args.get(index)?
+        else {
             return None;
         };
         Some(*value)
     }
 
     fn float_expr(&self, expr: &Expr) -> Option<f64> {
-        match expr {
-            Expr::IntLit(value) => Some(*value as f64),
-            Expr::UIntLit(value) => Some(*value as f64),
-            Expr::FloatLit(value) => Some(*value),
-            Expr::Neg(inner) => self.float_expr(inner).map(|value| -value),
+        match expr.kind() {
+            ExprKind::IntLit(value) => Some(*value as f64),
+            ExprKind::UIntLit(value) => Some(*value as f64),
+            ExprKind::FloatLit(value) => Some(*value),
+            ExprKind::Neg(inner) => self.float_expr(inner).map(|value| -value),
             _ => None,
         }
     }
@@ -2234,7 +2259,14 @@ fn sanitize_validator_symbol(value: &str) -> String {
 
 pub(super) fn validators_imply_non_zero(decorators: &[ValidatorDecorator]) -> bool {
     decorators.iter().any(|decorator| {
-        decorator.name == "notEqual" && matches!(decorator.args.first(), Some(Expr::IntLit(0)))
+        decorator.name == "notEqual"
+            && matches!(
+                decorator.args.first(),
+                Some(Expr {
+                    kind: ExprKind::IntLit(0),
+                    ..
+                })
+            )
     })
 }
 

@@ -1,6 +1,7 @@
 //! Native HTTP router and server emission.
 
 use super::*;
+use rsts_core::ast::ExprKind;
 
 #[derive(Debug, Clone)]
 struct HttpSchemaHandler {
@@ -109,11 +110,23 @@ struct HttpRouteOptions<'a> {
 /// encoding the runtime expects: `-1` when absent, `0` for `"off"`, else the byte
 /// count. Any unexpected shape falls back to the server default (`-1`).
 fn http_route_body_limit(fields: &[(String, Expr)]) -> i64 {
-    let Some((_, Expr::ObjectLit(config))) = fields.iter().find(|(field, _)| field == "config")
+    let Some((
+        _,
+        Expr {
+            kind: ExprKind::ObjectLit(config),
+            ..
+        },
+    )) = fields.iter().find(|(field, _)| field == "config")
     else {
         return -1;
     };
-    let Some((_, Expr::StrLit(text))) = config.iter().find(|(field, _)| field == "bodyLimit")
+    let Some((
+        _,
+        Expr {
+            kind: ExprKind::StrLit(text),
+            ..
+        },
+    )) = config.iter().find(|(field, _)| field == "bodyLimit")
     else {
         return -1;
     };
@@ -161,7 +174,7 @@ impl<'ctx> Codegen<'ctx> {
         method: &str,
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
-        if !matches!(object, Expr::Ident(name) if name == "HttpError") {
+        if !matches!(object.kind(), ExprKind::Ident(name) if name == "HttpError") {
             return None;
         }
         Some(match method {
@@ -604,7 +617,11 @@ impl<'ctx> Codegen<'ctx> {
         method: &str,
         options: &'a Expr,
     ) -> Result<HttpRouteOptions<'a>, String> {
-        let Expr::ObjectLit(fields) = options else {
+        let Expr {
+            kind: ExprKind::ObjectLit(fields),
+            ..
+        } = options
+        else {
             return Err(format!(
                 "error: `{method}` route options must be an object literal"
             ));
@@ -614,9 +631,9 @@ impl<'ctx> Codegen<'ctx> {
                 "error: `{method}` route options must include a `handler` field"
             ));
         };
-        let handler = match handler {
-            Expr::Ident(handler_name) => HttpRouteHandler::Named(handler_name),
-            Expr::ArrowFn {
+        let handler = match handler.kind() {
+            ExprKind::Ident(handler_name) => HttpRouteHandler::Named(handler_name),
+            ExprKind::ArrowFn {
                 params,
                 ret_type,
                 body,
@@ -645,7 +662,11 @@ impl<'ctx> Codegen<'ctx> {
         for (field, value) in fields {
             match field.as_str() {
                 "body" | "params" | "query" | "headers" | "cookies" => {
-                    let Expr::Ident(schema) = value else {
+                    let Expr {
+                        kind: ExprKind::Ident(schema),
+                        ..
+                    } = value
+                    else {
                         return Err(format!(
                             "error: HTTP route `{field}` schema must be a named interface"
                         ));
@@ -656,13 +677,23 @@ impl<'ctx> Codegen<'ctx> {
                     });
                 }
                 "response" => match value {
-                    Expr::Ident(schema) => responses.push((200, schema.clone())),
-                    Expr::ObjectLit(entries) => {
+                    Expr {
+                        kind: ExprKind::Ident(schema),
+                        ..
+                    } => responses.push((200, schema.clone())),
+                    Expr {
+                        kind: ExprKind::ObjectLit(entries),
+                        ..
+                    } => {
                         for (status, schema) in entries {
                             let status = status.parse::<u16>().map_err(|_| {
                                 format!("error: HTTP response key `{status}` must be numeric")
                             })?;
-                            let Expr::Ident(schema) = schema else {
+                            let Expr {
+                                kind: ExprKind::Ident(schema),
+                                ..
+                            } = schema
+                            else {
                                 return Err(
                                     "error: HTTP response schema must be a named interface"
                                         .to_string(),
@@ -1598,7 +1629,11 @@ impl<'ctx> Codegen<'ctx> {
                 args.len()
             ));
         }
-        let Expr::Ident(handler_name) = &args[1] else {
+        let Expr {
+            kind: ExprKind::Ident(handler_name),
+            ..
+        } = &args[1]
+        else {
             return Err("error: `http.serve` handler must be a function identifier".to_string());
         };
         let current_function = self

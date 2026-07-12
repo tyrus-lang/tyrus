@@ -943,7 +943,7 @@ impl Printer {
                 self.push("}");
             }
             Stmt::Expr(expr) => {
-                let is_if = matches!(expr, Expr::If { .. });
+                let is_if = matches!(expr.kind(), ExprKind::If { .. });
                 self.print_expr(expr);
                 if top_level && !is_if {
                     self.push(";");
@@ -1000,7 +1000,10 @@ impl Printer {
             | Stmt::Switch { .. }
             | Stmt::Match { .. }
             | Stmt::TryCatch { .. } => true,
-            Stmt::Expr(Expr::If { .. }) => true,
+            Stmt::Expr(Expr {
+                kind: ExprKind::If { .. },
+                ..
+            }) => true,
             // A declaration/assignment whose initializer is an object or array
             // literal that renders across multiple lines counts as a block.
             Stmt::VarDecl {
@@ -1035,9 +1038,9 @@ impl Printer {
     fn value_renders_multiline(&mut self, value: &Expr, prefix_len: usize) -> bool {
         let saved = self.line_len;
         self.line_len += prefix_len;
-        let result = match value {
-            Expr::ObjectLit(fields) => self.should_expand_object(fields),
-            Expr::ArrayLit(elements) => self.should_expand_array(elements),
+        let result = match value.kind() {
+            ExprKind::ObjectLit(fields) => self.should_expand_object(fields),
+            ExprKind::ArrayLit(elements) => self.should_expand_array(elements),
             _ => false,
         };
         self.line_len = saved;
@@ -1050,7 +1053,16 @@ impl Printer {
     fn is_block_expr(expr: &Expr) -> bool {
         matches!(
             expr,
-            Expr::ObjectLit(_) | Expr::ObjectUpdate { .. } | Expr::ArrayLit(_)
+            Expr {
+                kind: ExprKind::ObjectLit(_),
+                ..
+            } | Expr {
+                kind: ExprKind::ObjectUpdate { .. },
+                ..
+            } | Expr {
+                kind: ExprKind::ArrayLit(_),
+                ..
+            }
         )
     }
 
@@ -1114,8 +1126,8 @@ impl Printer {
         self.newline();
         self.push("? ");
         self.print_expr(then_expr);
-        match else_expr {
-            Expr::Ternary {
+        match else_expr.kind() {
+            ExprKind::Ternary {
                 cond,
                 then_expr: t,
                 else_expr: e,
@@ -1125,9 +1137,9 @@ impl Printer {
                 self.print_expr(cond);
                 self.print_ternary_chain(t, e);
             }
-            other => {
+            _ => {
                 self.push(" : ");
-                self.print_expr(other);
+                self.print_expr(else_expr);
             }
         }
     }
@@ -1135,15 +1147,15 @@ impl Printer {
     // ── Expressions ───────────────────────────────────────────────────────────
 
     fn print_expr(&mut self, expr: &Expr) {
-        match expr {
-            Expr::StrLit(s) => self.print_str_lit(s),
-            Expr::RegexLit { pattern, flags } => {
+        match expr.kind() {
+            ExprKind::StrLit(s) => self.print_str_lit(s),
+            ExprKind::RegexLit { pattern, flags } => {
                 self.push("/");
                 self.push(&pattern.replace('/', "\\/"));
                 self.push("/");
                 self.push(flags);
             }
-            Expr::NewRegex { pattern, flags } => {
+            ExprKind::NewRegex { pattern, flags } => {
                 self.push("new RegExp(");
                 self.print_expr(pattern);
                 if let Some(flags) = flags {
@@ -1152,7 +1164,7 @@ impl Printer {
                 }
                 self.push(")");
             }
-            Expr::NewSet { ty, initial } => {
+            ExprKind::NewSet { ty, initial } => {
                 self.push("new Set");
                 if let Some(ty) = ty {
                     self.push("<");
@@ -1165,7 +1177,7 @@ impl Printer {
                 }
                 self.push(")");
             }
-            Expr::NewMap {
+            ExprKind::NewMap {
                 key,
                 value,
                 initial,
@@ -1184,88 +1196,88 @@ impl Printer {
                 }
                 self.push(")");
             }
-            Expr::TemplateLit(parts) => self.print_template_lit(parts),
-            Expr::IntLit(n) => self.push(&n.to_string()),
-            Expr::UIntLit(n) => self.push(&n.to_string()),
-            Expr::FloatLit(n) => {
+            ExprKind::TemplateLit(parts) => self.print_template_lit(parts),
+            ExprKind::IntLit(n) => self.push(&n.to_string()),
+            ExprKind::UIntLit(n) => self.push(&n.to_string()),
+            ExprKind::FloatLit(n) => {
                 let s = format(n);
                 self.push(&s);
             }
-            Expr::BoolLit(true) => self.push("true"),
-            Expr::BoolLit(false) => self.push("false"),
-            Expr::Null => self.push("null"),
-            Expr::Topic => self.push("%"),
-            Expr::ObjectLit(fields) => {
+            ExprKind::BoolLit(true) => self.push("true"),
+            ExprKind::BoolLit(false) => self.push("false"),
+            ExprKind::Null => self.push("null"),
+            ExprKind::Topic => self.push("%"),
+            ExprKind::ObjectLit(fields) => {
                 self.print_object_lit(fields);
             }
-            Expr::ObjectUpdate { base, fields } => {
+            ExprKind::ObjectUpdate { base, fields } => {
                 self.print_object_update(base, fields);
             }
-            Expr::ArrayLit(elements) => {
+            ExprKind::ArrayLit(elements) => {
                 self.print_array_lit(elements);
             }
-            Expr::Ident(name) => self.push(name),
-            Expr::FieldAccess { object, field } => {
+            ExprKind::Ident(name) => self.push(name),
+            ExprKind::FieldAccess { object, field } => {
                 self.print_expr(object);
                 self.push(".");
                 self.push(field);
             }
-            Expr::OptionalFieldAccess { object, field } => {
+            ExprKind::OptionalFieldAccess { object, field } => {
                 self.print_expr(object);
                 self.push("?.");
                 self.push(field);
             }
-            Expr::IndexAccess { object, index } => {
+            ExprKind::IndexAccess { object, index } => {
                 self.print_expr(object);
                 self.push("[");
                 self.print_expr(index);
                 self.push("]");
             }
-            Expr::BinOp { op, left, right } => {
+            ExprKind::BinOp { op, left, right } => {
                 self.print_binop(op, left, right);
             }
             // The pipeline operator is preserved verbatim (it is only desugared
             // by the semantic passes, never by the formatter).
-            Expr::Pipeline { left, right } => {
+            ExprKind::Pipeline { left, right } => {
                 self.print_pipeline(left, right);
             }
-            Expr::Not(inner) => {
+            ExprKind::Not(inner) => {
                 self.push("!");
                 self.print_expr(inner);
             }
-            Expr::Neg(inner) => {
+            ExprKind::Neg(inner) => {
                 self.push("-");
                 self.print_expr(inner);
             }
-            Expr::BitNot(inner) => {
+            ExprKind::BitNot(inner) => {
                 self.push("~");
                 self.print_expr(inner);
             }
-            Expr::Typeof(inner) => {
+            ExprKind::Typeof(inner) => {
                 self.push("typeof ");
                 self.print_expr(inner);
             }
-            Expr::Await(inner) => {
+            ExprKind::Await(inner) => {
                 self.push("await ");
                 self.print_expr(inner);
             }
-            Expr::PrefixIncr(inner) => {
+            ExprKind::PrefixIncr(inner) => {
                 self.push("++");
                 self.print_expr(inner);
             }
-            Expr::PrefixDecr(inner) => {
+            ExprKind::PrefixDecr(inner) => {
                 self.push("--");
                 self.print_expr(inner);
             }
-            Expr::PostfixIncr(inner) => {
+            ExprKind::PostfixIncr(inner) => {
                 self.print_expr(inner);
                 self.push("++");
             }
-            Expr::PostfixDecr(inner) => {
+            ExprKind::PostfixDecr(inner) => {
                 self.print_expr(inner);
                 self.push("--");
             }
-            Expr::Ternary {
+            ExprKind::Ternary {
                 cond,
                 then_expr,
                 else_expr,
@@ -1289,7 +1301,7 @@ impl Printer {
                     self.print_expr(else_expr);
                 }
             }
-            Expr::Borrow { mutable, name } => {
+            ExprKind::Borrow { mutable, name } => {
                 if *mutable {
                     self.push("&mut ");
                 } else {
@@ -1297,11 +1309,11 @@ impl Printer {
                 }
                 self.push(name);
             }
-            Expr::Unwrap(inner) => {
+            ExprKind::Unwrap(inner) => {
                 self.print_expr(inner);
                 self.push("!");
             }
-            Expr::OptionalMethodCall {
+            ExprKind::OptionalMethodCall {
                 object,
                 method,
                 args,
@@ -1312,7 +1324,7 @@ impl Printer {
                 self.push("(");
                 self.print_args_or_list(args);
             }
-            Expr::MethodCall {
+            ExprKind::MethodCall {
                 object,
                 method,
                 args,
@@ -1323,7 +1335,7 @@ impl Printer {
                 self.push("(");
                 self.print_args_or_list(args);
             }
-            Expr::FnCall {
+            ExprKind::FnCall {
                 callee,
                 type_args,
                 args,
@@ -1344,7 +1356,7 @@ impl Printer {
                 self.push("(");
                 self.print_args_or_list(args);
             }
-            Expr::ArrowFn {
+            ExprKind::ArrowFn {
                 is_async,
                 type_params,
                 params,
@@ -1369,25 +1381,25 @@ impl Printer {
                 }
                 self.push("}");
             }
-            Expr::Spread(inner) => {
+            ExprKind::Spread(inner) => {
                 self.push("...");
                 self.print_expr(inner);
             }
-            Expr::TypeAssert { value, ty } => {
+            ExprKind::TypeAssert { value, ty } => {
                 self.print_expr(value);
                 self.push(" as ");
                 self.print_type(ty);
             }
-            Expr::ConstAssert(inner) => {
+            ExprKind::ConstAssert(inner) => {
                 self.print_expr(inner);
                 self.push(" as const");
             }
-            Expr::In { key, object } => {
+            ExprKind::In { key, object } => {
                 self.print_expr(key);
                 self.push(" in ");
                 self.print_expr(object);
             }
-            Expr::If {
+            ExprKind::If {
                 cond,
                 then_block,
                 else_block,
@@ -1401,7 +1413,13 @@ impl Printer {
                 self.push("}");
                 if let Some(else_body) = else_block {
                     if else_body.len() == 1 {
-                        if let Stmt::Expr(inner_if @ Expr::If { .. }) = &else_body[0] {
+                        if let Stmt::Expr(
+                            inner_if @ Expr {
+                                kind: ExprKind::If { .. },
+                                ..
+                            },
+                        ) = &else_body[0]
+                        {
                             self.brace_keyword_sep();
                             self.push("else ");
                             self.print_expr(inner_if);
@@ -1768,26 +1786,67 @@ impl Printer {
     fn is_complex_expr(&self, expr: &Expr) -> bool {
         matches!(
             expr,
-            Expr::FnCall { .. }
-                | Expr::MethodCall { .. }
-                | Expr::ObjectLit(..)
-                | Expr::ArrayLit(..)
-                | Expr::TemplateLit(..)
-                | Expr::BinOp { .. }
-                | Expr::ArrowFn { .. }
-                | Expr::If { .. }
-                | Expr::OptionalMethodCall { .. }
-                | Expr::Unwrap(..)
-                | Expr::PrefixIncr(..)
-                | Expr::PrefixDecr(..)
-                | Expr::PostfixIncr(..)
-                | Expr::PostfixDecr(..)
-                | Expr::Not(..)
-                | Expr::Neg(..)
-                | Expr::Typeof(..)
-                | Expr::Await(..)
-                | Expr::Ternary { .. }
-                | Expr::Spread(..)
+            Expr {
+                kind: ExprKind::FnCall { .. },
+                ..
+            } | Expr {
+                kind: ExprKind::MethodCall { .. },
+                ..
+            } | Expr {
+                kind: ExprKind::ObjectLit(..),
+                ..
+            } | Expr {
+                kind: ExprKind::ArrayLit(..),
+                ..
+            } | Expr {
+                kind: ExprKind::TemplateLit(..),
+                ..
+            } | Expr {
+                kind: ExprKind::BinOp { .. },
+                ..
+            } | Expr {
+                kind: ExprKind::ArrowFn { .. },
+                ..
+            } | Expr {
+                kind: ExprKind::If { .. },
+                ..
+            } | Expr {
+                kind: ExprKind::OptionalMethodCall { .. },
+                ..
+            } | Expr {
+                kind: ExprKind::Unwrap(..),
+                ..
+            } | Expr {
+                kind: ExprKind::PrefixIncr(..),
+                ..
+            } | Expr {
+                kind: ExprKind::PrefixDecr(..),
+                ..
+            } | Expr {
+                kind: ExprKind::PostfixIncr(..),
+                ..
+            } | Expr {
+                kind: ExprKind::PostfixDecr(..),
+                ..
+            } | Expr {
+                kind: ExprKind::Not(..),
+                ..
+            } | Expr {
+                kind: ExprKind::Neg(..),
+                ..
+            } | Expr {
+                kind: ExprKind::Typeof(..),
+                ..
+            } | Expr {
+                kind: ExprKind::Await(..),
+                ..
+            } | Expr {
+                kind: ExprKind::Ternary { .. },
+                ..
+            } | Expr {
+                kind: ExprKind::Spread(..),
+                ..
+            }
         )
     }
 }
@@ -1840,8 +1899,8 @@ fn is_right_assoc(op: &BinOp) -> bool {
 }
 
 fn expr_precedence(expr: &Expr) -> Option<u8> {
-    match expr {
-        Expr::BinOp { op, .. } => Some(binop_precedence(op)),
+    match expr.kind() {
+        ExprKind::BinOp { op, .. } => Some(binop_precedence(op)),
         _ => None,
     }
 }
@@ -1867,7 +1926,7 @@ fn needs_parens_right(expr: &Expr, parent_prec: u8, right_assoc: bool) -> bool {
 }
 
 fn collect_pipeline_parts<'a>(expr: &'a Expr, parts: &mut Vec<&'a Expr>) {
-    if let Expr::Pipeline { left, right } = expr {
+    if let ExprKind::Pipeline { left, right } = expr.kind() {
         collect_pipeline_parts(left, parts);
         parts.push(right);
     } else {
@@ -1876,22 +1935,22 @@ fn collect_pipeline_parts<'a>(expr: &'a Expr, parts: &mut Vec<&'a Expr>) {
 }
 
 fn expr_inline_len(expr: &Expr) -> usize {
-    match expr {
-        Expr::StrLit(s) => s.len() + 2,
-        Expr::RegexLit { pattern, flags } => pattern.len() + flags.len() + 2,
-        Expr::NewRegex { pattern, flags } => {
+    match expr.kind() {
+        ExprKind::StrLit(s) => s.len() + 2,
+        ExprKind::RegexLit { pattern, flags } => pattern.len() + flags.len() + 2,
+        ExprKind::NewRegex { pattern, flags } => {
             let flags_len = flags
                 .as_ref()
                 .map(|flags| 2 + expr_inline_len(flags))
                 .unwrap_or_default();
             "new RegExp(".len() + expr_inline_len(pattern) + flags_len + 1
         }
-        Expr::NewSet { ty, initial } => {
+        ExprKind::NewSet { ty, initial } => {
             let type_len = ty.as_ref().map(|ty| 2 + type_inline_len(ty)).unwrap_or(0);
             let inner = initial.as_deref().map(expr_inline_len).unwrap_or(0);
             "new Set()".len() + type_len + inner
         }
-        Expr::NewMap {
+        ExprKind::NewMap {
             key,
             value,
             initial,
@@ -1903,7 +1962,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
             let inner = initial.as_deref().map(expr_inline_len).unwrap_or(0);
             "new Map()".len() + type_len + inner
         }
-        Expr::TemplateLit(parts) => {
+        ExprKind::TemplateLit(parts) => {
             let inner: usize = parts
                 .iter()
                 .map(|p| match p {
@@ -1913,7 +1972,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
                 .sum();
             inner + 2
         }
-        Expr::IntLit(n) => {
+        ExprKind::IntLit(n) => {
             let s = n.to_string();
             if *n < 0 {
                 s.len()
@@ -1921,13 +1980,13 @@ fn expr_inline_len(expr: &Expr) -> usize {
                 s.len()
             }
         }
-        Expr::UIntLit(n) => n.to_string().len(),
-        Expr::FloatLit(n) => format(n).len(),
-        Expr::BoolLit(true) => 4,
-        Expr::BoolLit(false) => 5,
-        Expr::Null => 4,
-        Expr::Topic => 1,
-        Expr::ObjectLit(fields) => {
+        ExprKind::UIntLit(n) => n.to_string().len(),
+        ExprKind::FloatLit(n) => format(n).len(),
+        ExprKind::BoolLit(true) => 4,
+        ExprKind::BoolLit(false) => 5,
+        ExprKind::Null => 4,
+        ExprKind::Topic => 1,
+        ExprKind::ObjectLit(fields) => {
             if fields.is_empty() {
                 return 2;
             }
@@ -1938,14 +1997,14 @@ fn expr_inline_len(expr: &Expr) -> usize {
             let commas = 2 * (fields.len().saturating_sub(1));
             2 + inner + commas + 2
         }
-        Expr::ObjectUpdate { base, fields } => {
+        ExprKind::ObjectUpdate { base, fields } => {
             let fields_len: usize = fields
                 .iter()
                 .map(|(key, value)| key.len() + 2 + expr_inline_len(value))
                 .sum();
             6 + expr_inline_len(base) + fields_len + 2 * fields.len() + 2
         }
-        Expr::ArrayLit(elements) => {
+        ExprKind::ArrayLit(elements) => {
             if elements.is_empty() {
                 return 2;
             }
@@ -1953,54 +2012,56 @@ fn expr_inline_len(expr: &Expr) -> usize {
             let commas = 2 * (elements.len().saturating_sub(1));
             2 + inner + commas + 2
         }
-        Expr::Ident(s) => s.len(),
-        Expr::FieldAccess { object, field } => expr_inline_len(object) + 1 + field.len(),
-        Expr::OptionalFieldAccess { object, field } => expr_inline_len(object) + 2 + field.len(),
-        Expr::IndexAccess { object, index } => {
+        ExprKind::Ident(s) => s.len(),
+        ExprKind::FieldAccess { object, field } => expr_inline_len(object) + 1 + field.len(),
+        ExprKind::OptionalFieldAccess { object, field } => {
+            expr_inline_len(object) + 2 + field.len()
+        }
+        ExprKind::IndexAccess { object, index } => {
             expr_inline_len(object) + 1 + expr_inline_len(index) + 1
         }
-        Expr::BinOp { left, right, op } => {
+        ExprKind::BinOp { left, right, op } => {
             let op_str = binop_str(op);
             expr_inline_len(left) + 1 + op_str.len() + 1 + expr_inline_len(right)
         }
-        Expr::Pipeline { left, right } => {
+        ExprKind::Pipeline { left, right } => {
             // ` |> ` is four characters.
             expr_inline_len(left) + 4 + expr_inline_len(right)
         }
-        Expr::Not(inner) => 1 + expr_inline_len(inner),
-        Expr::Neg(inner) => 1 + expr_inline_len(inner),
-        Expr::BitNot(inner) => 1 + expr_inline_len(inner),
-        Expr::Typeof(inner) => 7 + expr_inline_len(inner),
-        Expr::Await(inner) => 6 + expr_inline_len(inner),
-        Expr::PrefixIncr(inner) => 2 + expr_inline_len(inner),
-        Expr::PrefixDecr(inner) => 2 + expr_inline_len(inner),
-        Expr::PostfixIncr(inner) => expr_inline_len(inner) + 2,
-        Expr::PostfixDecr(inner) => expr_inline_len(inner) + 2,
-        Expr::Ternary {
+        ExprKind::Not(inner) => 1 + expr_inline_len(inner),
+        ExprKind::Neg(inner) => 1 + expr_inline_len(inner),
+        ExprKind::BitNot(inner) => 1 + expr_inline_len(inner),
+        ExprKind::Typeof(inner) => 7 + expr_inline_len(inner),
+        ExprKind::Await(inner) => 6 + expr_inline_len(inner),
+        ExprKind::PrefixIncr(inner) => 2 + expr_inline_len(inner),
+        ExprKind::PrefixDecr(inner) => 2 + expr_inline_len(inner),
+        ExprKind::PostfixIncr(inner) => expr_inline_len(inner) + 2,
+        ExprKind::PostfixDecr(inner) => expr_inline_len(inner) + 2,
+        ExprKind::Ternary {
             cond,
             then_expr,
             else_expr,
         } => {
             expr_inline_len(cond) + 3 + expr_inline_len(then_expr) + 3 + expr_inline_len(else_expr)
         }
-        Expr::Borrow { mutable, name } => {
+        ExprKind::Borrow { mutable, name } => {
             let prefix = if *mutable { 5 } else { 1 };
             prefix + name.len()
         }
-        Expr::Unwrap(inner) => expr_inline_len(inner) + 1,
-        Expr::OptionalMethodCall {
+        ExprKind::Unwrap(inner) => expr_inline_len(inner) + 1,
+        ExprKind::OptionalMethodCall {
             object,
             method,
             args,
             ..
         } => expr_inline_len(object) + 2 + method.len() + 1 + inline_expr_list_len(args) + 1,
-        Expr::MethodCall {
+        ExprKind::MethodCall {
             object,
             method,
             args,
             ..
         } => expr_inline_len(object) + 1 + method.len() + 1 + inline_expr_list_len(args) + 1,
-        Expr::FnCall {
+        ExprKind::FnCall {
             callee,
             type_args,
             args,
@@ -2015,11 +2076,11 @@ fn expr_inline_len(expr: &Expr) -> usize {
             };
             callee.len() + type_args_len + 1 + inline_expr_list_len(args) + 1
         }
-        Expr::Spread(inner) => 3 + expr_inline_len(inner),
-        Expr::TypeAssert { value, ty } => 4 + expr_inline_len(value) + type_inline_len(ty),
-        Expr::ConstAssert(inner) => expr_inline_len(inner) + 9,
-        Expr::In { key, object } => expr_inline_len(key) + 4 + expr_inline_len(object),
-        Expr::ArrowFn { .. } | Expr::If { .. } => 30,
+        ExprKind::Spread(inner) => 3 + expr_inline_len(inner),
+        ExprKind::TypeAssert { value, ty } => 4 + expr_inline_len(value) + type_inline_len(ty),
+        ExprKind::ConstAssert(inner) => expr_inline_len(inner) + 9,
+        ExprKind::In { key, object } => expr_inline_len(key) + 4 + expr_inline_len(object),
+        ExprKind::ArrowFn { .. } | ExprKind::If { .. } => 30,
     }
 }
 

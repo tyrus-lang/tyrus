@@ -2,6 +2,7 @@
 //! ANSI escape sequences, plus recognition of its three call syntaxes.
 
 use crate::ast::Expr;
+use crate::ast::ExprKind;
 use anstyle::{AnsiColor, Effects, Style};
 
 /// The type name used as a marker for the imported `styleText` symbol.
@@ -28,7 +29,10 @@ pub fn as_style_text<'a>(
     match expr {
         // Node form: styleText(format, text). After pipeline desugaring the two
         // arguments may be in either order, so the format is found by content.
-        Expr::FnCall { callee, args, .. } if is_style_text(callee) => {
+        Expr {
+            kind: ExprKind::FnCall { callee, args, .. },
+            ..
+        } if is_style_text(callee) => {
             if args.len() != 2 {
                 return Some(StyleTextForm::Arity);
             }
@@ -46,10 +50,14 @@ pub fn as_style_text<'a>(
         }
         // Chalk form: styleText.a.b.c(text) parses with the last style as the
         // method and the rest as a FieldAccess chain rooted at styleText.
-        Expr::MethodCall {
-            object,
-            method,
-            args,
+        Expr {
+            kind:
+                ExprKind::MethodCall {
+                    object,
+                    method,
+                    args,
+                },
+            ..
         } => {
             let mut styles = chain_styles(object, is_style_text)?;
             styles.push(method.clone());
@@ -68,9 +76,9 @@ pub fn as_style_text<'a>(
 /// Whether an expression is a bare `styleText` or an unfinished `styleText.a.b`
 /// chain (rooted at the special identifier but not called).
 pub fn is_incomplete_style_text(expr: &Expr, is_style_text: &impl Fn(&str) -> bool) -> bool {
-    match expr {
-        Expr::Ident(name) => is_style_text(name),
-        Expr::FieldAccess { .. } => chain_styles(expr, is_style_text).is_some(),
+    match expr.kind() {
+        ExprKind::Ident(name) => is_style_text(name),
+        ExprKind::FieldAccess { .. } => chain_styles(expr, is_style_text).is_some(),
         _ => false,
     }
 }
@@ -78,9 +86,9 @@ pub fn is_incomplete_style_text(expr: &Expr, is_style_text: &impl Fn(&str) -> bo
 /// Collects the style names of a `styleText.a.b` chain, or `None` when the
 /// chain is not rooted at `styleText`.
 fn chain_styles(expr: &Expr, is_style_text: &impl Fn(&str) -> bool) -> Option<Vec<String>> {
-    match expr {
-        Expr::Ident(name) if is_style_text(name) => Some(Vec::new()),
-        Expr::FieldAccess { object, field } => {
+    match expr.kind() {
+        ExprKind::Ident(name) if is_style_text(name) => Some(Vec::new()),
+        ExprKind::FieldAccess { object, field } => {
             let mut styles = chain_styles(object, is_style_text)?;
             styles.push(field.clone());
             Some(styles)
@@ -91,11 +99,14 @@ fn chain_styles(expr: &Expr, is_style_text: &impl Fn(&str) -> bool) -> Option<Ve
 
 /// Whether an argument looks like a format (a style name or a list of them).
 fn is_format(expr: &Expr) -> bool {
-    match expr {
-        Expr::ArrayLit(items) => {
-            !items.is_empty() && items.iter().all(|item| matches!(item, Expr::StrLit(_)))
+    match expr.kind() {
+        ExprKind::ArrayLit(items) => {
+            !items.is_empty()
+                && items
+                    .iter()
+                    .all(|item| matches!(item.kind(), ExprKind::StrLit(_)))
         }
-        Expr::StrLit(value) => is_known_style(value),
+        ExprKind::StrLit(value) => is_known_style(value),
         _ => false,
     }
 }
@@ -103,12 +114,15 @@ fn is_format(expr: &Expr) -> bool {
 /// Extracts the literal style names from a format argument, or `None` when it
 /// is not a string/array literal.
 fn extract_styles(format: &Expr) -> Option<Vec<String>> {
-    match format {
-        Expr::StrLit(value) => Some(vec![value.clone()]),
-        Expr::ArrayLit(items) => items
+    match format.kind() {
+        ExprKind::StrLit(value) => Some(vec![value.clone()]),
+        ExprKind::ArrayLit(items) => items
             .iter()
             .map(|item| match item {
-                Expr::StrLit(value) => Some(value.clone()),
+                Expr {
+                    kind: ExprKind::StrLit(value),
+                    ..
+                } => Some(value.clone()),
                 _ => None,
             })
             .collect(),

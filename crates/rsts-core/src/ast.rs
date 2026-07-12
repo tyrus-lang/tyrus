@@ -1,3 +1,4 @@
+use crate::span::Span;
 /// All types available in rsts v1.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Type {
@@ -202,13 +203,13 @@ impl std::fmt::Display for Type {
 
 /// Format an expression for display.
 pub fn expr_display(expr: &Expr) -> String {
-    match expr {
-        Expr::Typeof(inner) => format!("typeof {}", expr_display(inner)),
-        Expr::StrLit(s) => format!("\"{}\"", s),
-        Expr::RegexLit { pattern, flags } => {
+    match expr.kind() {
+        ExprKind::Typeof(inner) => format!("typeof {}", expr_display(inner)),
+        ExprKind::StrLit(s) => format!("\"{}\"", s),
+        ExprKind::RegexLit { pattern, flags } => {
             format!("/{}/{}", pattern.replace('/', "\\/"), flags)
         }
-        Expr::NewRegex { pattern, flags } => {
+        ExprKind::NewRegex { pattern, flags } => {
             if let Some(flags) = flags {
                 format!(
                     "new RegExp({}, {})",
@@ -219,15 +220,15 @@ pub fn expr_display(expr: &Expr) -> String {
                 format!("new RegExp({})", expr_display(pattern))
             }
         }
-        Expr::IntLit(n) => n.to_string(),
-        Expr::UIntLit(n) => n.to_string(),
-        Expr::FloatLit(n) => format!("{n}"),
-        Expr::BoolLit(true) => "true".to_string(),
-        Expr::BoolLit(false) => "false".to_string(),
-        Expr::Null => "null".to_string(),
-        Expr::Ident(name) => name.clone(),
-        Expr::Topic => "%".to_string(),
-        Expr::Pipeline { left, right } => {
+        ExprKind::IntLit(n) => n.to_string(),
+        ExprKind::UIntLit(n) => n.to_string(),
+        ExprKind::FloatLit(n) => format!("{n}"),
+        ExprKind::BoolLit(true) => "true".to_string(),
+        ExprKind::BoolLit(false) => "false".to_string(),
+        ExprKind::Null => "null".to_string(),
+        ExprKind::Ident(name) => name.clone(),
+        ExprKind::Topic => "%".to_string(),
+        ExprKind::Pipeline { left, right } => {
             format!("{} |> {}", expr_display(left), expr_display(right))
         }
         _ => "<expr>".to_string(),
@@ -238,50 +239,50 @@ pub fn expr_display(expr: &Expr) -> String {
 /// current pipeline body. Nested pipelines bind their own topic, so their body
 /// is intentionally not searched for an outer topic.
 pub fn contains_outer_topic(expr: &Expr) -> bool {
-    match expr {
-        Expr::Topic => true,
-        Expr::Pipeline { .. } => false,
-        Expr::NewRegex { pattern, flags } => {
+    match expr.kind() {
+        ExprKind::Topic => true,
+        ExprKind::Pipeline { .. } => false,
+        ExprKind::NewRegex { pattern, flags } => {
             contains_outer_topic(pattern) || flags.as_deref().is_some_and(contains_outer_topic)
         }
-        Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+        ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             initial.as_deref().is_some_and(contains_outer_topic)
         }
-        Expr::TemplateLit(parts) => parts.iter().any(|part| match part {
+        ExprKind::TemplateLit(parts) => parts.iter().any(|part| match part {
             TemplatePart::Text(_) => false,
             TemplatePart::Expr(expr) => contains_outer_topic(expr),
         }),
-        Expr::ObjectLit(fields) => fields.iter().any(|(_, value)| contains_outer_topic(value)),
-        Expr::ObjectUpdate { base, fields } => {
+        ExprKind::ObjectLit(fields) => fields.iter().any(|(_, value)| contains_outer_topic(value)),
+        ExprKind::ObjectUpdate { base, fields } => {
             contains_outer_topic(base)
                 || fields.iter().any(|(_, value)| contains_outer_topic(value))
         }
-        Expr::ArrayLit(values) => values.iter().any(contains_outer_topic),
-        Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+        ExprKind::ArrayLit(values) => values.iter().any(contains_outer_topic),
+        ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             contains_outer_topic(object)
         }
-        Expr::IndexAccess { object, index } => {
+        ExprKind::IndexAccess { object, index } => {
             contains_outer_topic(object) || contains_outer_topic(index)
         }
-        Expr::BinOp { left, right, .. }
-        | Expr::In {
+        ExprKind::BinOp { left, right, .. }
+        | ExprKind::In {
             key: left,
             object: right,
         } => contains_outer_topic(left) || contains_outer_topic(right),
-        Expr::Not(inner)
-        | Expr::Neg(inner)
-        | Expr::BitNot(inner)
-        | Expr::PrefixIncr(inner)
-        | Expr::PrefixDecr(inner)
-        | Expr::PostfixIncr(inner)
-        | Expr::PostfixDecr(inner)
-        | Expr::Unwrap(inner)
-        | Expr::Typeof(inner)
-        | Expr::Await(inner)
-        | Expr::Spread(inner)
-        | Expr::TypeAssert { value: inner, .. }
-        | Expr::ConstAssert(inner) => contains_outer_topic(inner),
-        Expr::Ternary {
+        ExprKind::Not(inner)
+        | ExprKind::Neg(inner)
+        | ExprKind::BitNot(inner)
+        | ExprKind::PrefixIncr(inner)
+        | ExprKind::PrefixDecr(inner)
+        | ExprKind::PostfixIncr(inner)
+        | ExprKind::PostfixDecr(inner)
+        | ExprKind::Unwrap(inner)
+        | ExprKind::Typeof(inner)
+        | ExprKind::Await(inner)
+        | ExprKind::Spread(inner)
+        | ExprKind::TypeAssert { value: inner, .. }
+        | ExprKind::ConstAssert(inner) => contains_outer_topic(inner),
+        ExprKind::Ternary {
             cond,
             then_expr,
             else_expr,
@@ -290,12 +291,13 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
                 || contains_outer_topic(then_expr)
                 || contains_outer_topic(else_expr)
         }
-        Expr::OptionalMethodCall { object, args, .. } | Expr::MethodCall { object, args, .. } => {
+        ExprKind::OptionalMethodCall { object, args, .. }
+        | ExprKind::MethodCall { object, args, .. } => {
             contains_outer_topic(object) || args.iter().any(contains_outer_topic)
         }
-        Expr::FnCall { args, .. } => args.iter().any(contains_outer_topic),
-        Expr::ArrowFn { .. } => false,
-        Expr::If {
+        ExprKind::FnCall { args, .. } => args.iter().any(contains_outer_topic),
+        ExprKind::ArrowFn { .. } => false,
+        ExprKind::If {
             cond,
             then_block,
             else_block,
@@ -306,15 +308,15 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
                     .as_ref()
                     .is_some_and(|block| block.iter().any(stmt_contains_outer_topic))
         }
-        Expr::StrLit(_)
-        | Expr::RegexLit { .. }
-        | Expr::IntLit(_)
-        | Expr::UIntLit(_)
-        | Expr::FloatLit(_)
-        | Expr::BoolLit(_)
-        | Expr::Null
-        | Expr::Ident(_)
-        | Expr::Borrow { .. } => false,
+        ExprKind::StrLit(_)
+        | ExprKind::RegexLit { .. }
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null
+        | ExprKind::Ident(_)
+        | ExprKind::Borrow { .. } => false,
     }
 }
 
@@ -392,58 +394,76 @@ pub fn desugar_pipeline(left: &Expr, right: &Expr) -> Option<Expr> {
     };
     match right {
         // x |> f  ->  f(x)
-        Expr::Ident(name) => Some(Expr::FnCall {
+        Expr {
+            kind: ExprKind::Ident(name),
+            ..
+        } => Some(Expr::synthetic(ExprKind::FnCall {
             callee: name.clone(),
             type_args: Vec::new(),
             args: vec![left.clone()],
-        }),
+        })),
         // x |> a.b  ->  a.b(x)
-        Expr::FieldAccess { object, field } => Some(Expr::MethodCall {
+        Expr {
+            kind: ExprKind::FieldAccess { object, field },
+            ..
+        } => Some(Expr::synthetic(ExprKind::MethodCall {
             object: object.clone(),
             method: field.clone(),
             args: vec![left.clone()],
-        }),
+        })),
         // x |> f(y)  ->  f(x, y)
-        Expr::FnCall {
-            callee,
-            type_args,
-            args,
-        } => Some(Expr::FnCall {
+        Expr {
+            kind:
+                ExprKind::FnCall {
+                    callee,
+                    type_args,
+                    args,
+                },
+            ..
+        } => Some(Expr::synthetic(ExprKind::FnCall {
             callee: callee.clone(),
             type_args: type_args.clone(),
             args: inject_first(args),
-        }),
+        })),
         // x |> a.b(y)  ->  a.b(x, y)
-        Expr::MethodCall {
-            object,
-            method,
-            args,
-        } => Some(Expr::MethodCall {
+        Expr {
+            kind:
+                ExprKind::MethodCall {
+                    object,
+                    method,
+                    args,
+                },
+            ..
+        } => Some(Expr::synthetic(ExprKind::MethodCall {
             object: object.clone(),
             method: method.clone(),
             args: inject_first(args),
-        }),
+        })),
         // x |> a?.b(y)  ->  a?.b(x, y)
-        Expr::OptionalMethodCall {
-            object,
-            method,
-            args,
-        } => Some(Expr::OptionalMethodCall {
+        Expr {
+            kind:
+                ExprKind::OptionalMethodCall {
+                    object,
+                    method,
+                    args,
+                },
+            ..
+        } => Some(Expr::synthetic(ExprKind::OptionalMethodCall {
             object: object.clone(),
             method: method.clone(),
             args: inject_first(args),
-        }),
+        })),
         _ => None,
     }
 }
 
 /// Format an expression as a type literal string.
 pub fn lit_display(expr: &Expr) -> String {
-    match expr {
-        Expr::StrLit(s) => format!("\"{s}\""),
-        Expr::IntLit(n) => n.to_string(),
-        Expr::UIntLit(n) => n.to_string(),
-        Expr::FloatLit(n) => {
+    match expr.kind() {
+        ExprKind::StrLit(s) => format!("\"{s}\""),
+        ExprKind::IntLit(n) => n.to_string(),
+        ExprKind::UIntLit(n) => n.to_string(),
+        ExprKind::FloatLit(n) => {
             let s = format!("{n}");
             if !s.contains('.') {
                 format!("{s}.0")
@@ -451,9 +471,9 @@ pub fn lit_display(expr: &Expr) -> String {
                 s
             }
         }
-        Expr::BoolLit(true) => "true".to_string(),
-        Expr::BoolLit(false) => "false".to_string(),
-        Expr::Null => "null".to_string(),
+        ExprKind::BoolLit(true) => "true".to_string(),
+        ExprKind::BoolLit(false) => "false".to_string(),
+        ExprKind::Null => "null".to_string(),
         _ => "<literal>".to_string(),
     }
 }
@@ -568,9 +588,53 @@ pub enum BinOp {
     UShr,         // >>>
 }
 
+/// An expression: what it is, and where it came from.
+///
+/// The span is the whole point. A diagnostic anchored on a node uses this span
+/// and nothing else — never a heuristic that re-finds a name in the token
+/// stream, which is what the compiler used to do and why an error could land on
+/// the last mention of a symbol instead of the one that was actually wrong.
+#[derive(Debug, Clone)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+}
+
+impl Expr {
+    pub fn new(kind: ExprKind, span: Span) -> Self {
+        Self { kind, span }
+    }
+
+    /// An expression the compiler synthesized rather than parsed. It has no place
+    /// in the source, so it carries no span.
+    pub fn synthetic(kind: ExprKind) -> Self {
+        Self {
+            kind,
+            span: Span::DUMMY,
+        }
+    }
+
+    /// What the expression is, without its position. This is the scrutinee to
+    /// match on: auto-deref makes it read the same whether the caller holds an
+    /// `Expr`, an `&Expr` or a `Box<Expr>`.
+    pub fn kind(&self) -> &ExprKind {
+        &self.kind
+    }
+}
+
+/// Equality is by shape, ignoring the span. The type checker, constant folding
+/// and the tests all compare expressions by what they are, not by where they
+/// were written; making position part of equality would break every one of them
+/// for no gain.
+impl PartialEq for Expr {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+    }
+}
+
 /// Expressions — every value-producing construct.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Expr {
+pub enum ExprKind {
     // Literals
     StrLit(String),
     RegexLit {
@@ -1031,15 +1095,15 @@ enum EnumLit {
 }
 
 fn classify_enum_value(expr: &Expr) -> EnumLit {
-    match expr {
-        Expr::IntLit(n) => EnumLit::Int(*n),
-        Expr::Neg(inner) => match classify_enum_value(inner) {
+    match expr.kind() {
+        ExprKind::IntLit(n) => EnumLit::Int(*n),
+        ExprKind::Neg(inner) => match classify_enum_value(inner) {
             EnumLit::Int(n) => EnumLit::Int(-n),
             other => other,
         },
-        Expr::StrLit(_) | Expr::TemplateLit(_) => EnumLit::Str,
-        Expr::BoolLit(_) => EnumLit::Bool,
-        Expr::FloatLit(_) => EnumLit::Float,
+        ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => EnumLit::Str,
+        ExprKind::BoolLit(_) => EnumLit::Bool,
+        ExprKind::FloatLit(_) => EnumLit::Float,
         _ => EnumLit::Other,
     }
 }
@@ -1082,7 +1146,12 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
         let resolved = members
             .iter()
             .enumerate()
-            .map(|(index, member)| (member.name.clone(), Expr::IntLit(index as i128)))
+            .map(|(index, member)| {
+                (
+                    member.name.clone(),
+                    Expr::synthetic(ExprKind::IntLit(index as i128)),
+                )
+            })
             .collect();
         return (
             ResolvedEnum {
@@ -1124,7 +1193,7 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
     let mut resolved_members = Vec::with_capacity(members.len());
     for member in members {
         let Some(value) = &member.value else {
-            resolved_members.push((member.name.clone(), Expr::IntLit(0)));
+            resolved_members.push((member.name.clone(), Expr::synthetic(ExprKind::IntLit(0))));
             continue;
         };
         let kind = classify_enum_value(value);
@@ -1181,3 +1250,10 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
     )
 }
 use std::ops::Range;
+
+impl ExprKind {
+    /// Attaches the position this expression was parsed from.
+    pub fn spanned(self, span: Span) -> Expr {
+        Expr::new(self, span)
+    }
+}

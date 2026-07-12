@@ -8,7 +8,7 @@
 //! variable; variables without `@type` are `string`.
 
 use crate::analysis::{AnalysisDiagnostic, AnalysisRelatedInformation, DiagnosticSeverity};
-use crate::ast::{Expr, Field, Type, ValidatorDecorator};
+use crate::ast::{Expr, ExprKind, Field, Type, ValidatorDecorator};
 use crate::parser::Parser;
 use crate::project::ProjectConfig;
 use crate::validators::{
@@ -764,35 +764,38 @@ pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
 /// declared type.
 pub fn parse_env_value(raw_value: &str, declared_type: &Type) -> Option<Expr> {
     match declared_type {
-        Type::Str => Some(Expr::StrLit(raw_value.to_string())),
+        Type::Str => Some(Expr::synthetic(ExprKind::StrLit(raw_value.to_string()))),
         Type::Bool => match raw_value {
-            "true" => Some(Expr::BoolLit(true)),
-            "false" => Some(Expr::BoolLit(false)),
+            "true" => Some(Expr::synthetic(ExprKind::BoolLit(true))),
+            "false" => Some(Expr::synthetic(ExprKind::BoolLit(false))),
             _ => None,
         },
         Type::I32 => raw_value
             .parse::<i32>()
             .ok()
-            .map(|value| Expr::IntLit(value as i128)),
+            .map(|value| Expr::synthetic(ExprKind::IntLit(value as i128))),
         Type::I64 => raw_value
             .parse::<i64>()
             .ok()
-            .map(|value| Expr::IntLit(value as i128)),
+            .map(|value| Expr::synthetic(ExprKind::IntLit(value as i128))),
         // Unsigned values fit in `IntLit(i128)`, which is the literal form the
         // validator helpers understand for numeric checks.
         Type::U32 => raw_value
             .parse::<u32>()
             .ok()
-            .map(|value| Expr::IntLit(value as i128)),
+            .map(|value| Expr::synthetic(ExprKind::IntLit(value as i128))),
         Type::U64 => raw_value
             .parse::<u64>()
             .ok()
-            .map(|value| Expr::IntLit(value as i128)),
+            .map(|value| Expr::synthetic(ExprKind::IntLit(value as i128))),
         Type::F32 => raw_value
             .parse::<f32>()
             .ok()
-            .map(|value| Expr::FloatLit(value as f64)),
-        Type::F64 => raw_value.parse::<f64>().ok().map(Expr::FloatLit),
+            .map(|value| Expr::synthetic(ExprKind::FloatLit(value as f64))),
+        Type::F64 => raw_value
+            .parse::<f64>()
+            .ok()
+            .map(|value| Expr::synthetic(ExprKind::FloatLit(value))),
         _ => None,
     }
 }

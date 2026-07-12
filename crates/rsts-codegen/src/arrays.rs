@@ -1,6 +1,7 @@
 //! Native array representation, indexing, bounds checks, and method calls.
 
 use super::*;
+use rsts_core::ast::ExprKind;
 
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_object_literal(
@@ -53,26 +54,30 @@ impl<'ctx> Codegen<'ctx> {
     /// initializer (used when no explicit `<T>` is given).
     pub(super) fn new_set_element_type(&self, initial: Option<&Expr>) -> Option<Type> {
         match initial {
-            Some(Expr::ArrayLit(values)) => self.infer_array_literal_type(values),
+            Some(Expr {
+                kind: ExprKind::ArrayLit(values),
+                ..
+            }) => self.infer_array_literal_type(values),
             _ => None,
         }
     }
 
     pub(super) fn infer_array_literal_type(&self, values: &[Expr]) -> Option<Type> {
         let first = values.first()?;
-        let inferred = match first {
-            Expr::IntLit(_) => Type::I32,
-            Expr::FloatLit(_) => Type::F64,
+        let inferred = match first.kind() {
+            ExprKind::IntLit(_) => Type::I32,
+            ExprKind::FloatLit(_) => Type::F64,
             _ => self.expr_type_hint(first)?,
         };
-        if matches!(first, Expr::UIntLit(_)) {
+        if matches!(first.kind(), ExprKind::UIntLit(_)) {
             return None;
         }
         values
             .iter()
             .all(|value| {
-                matches!(value, Expr::IntLit(_)) && matches!(inferred, Type::I32)
-                    || matches!(value, Expr::FloatLit(_)) && matches!(inferred, Type::F64)
+                matches!(value.kind(), ExprKind::IntLit(_)) && matches!(inferred, Type::I32)
+                    || matches!(value.kind(), ExprKind::FloatLit(_))
+                        && matches!(inferred, Type::F64)
                     || self.expr_type_hint(value).as_ref() == Some(&inferred)
             })
             .then_some(inferred)
@@ -103,7 +108,7 @@ impl<'ctx> Codegen<'ctx> {
         let mut segments = Vec::with_capacity(values.len());
         let mut fixed_count: u64 = 0;
         for value in values {
-            if let Expr::Spread(inner) = value {
+            if let ExprKind::Spread(inner) = value.kind() {
                 let source = self.emit_expr(inner)?.into_struct_value();
                 let data = self
                     .builder
@@ -338,7 +343,7 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i64_type = self.context.i64_type();
         let i32_type = self.context.i32_type();
-        let array_slot = if let Expr::Ident(name) = object {
+        let array_slot = if let ExprKind::Ident(name) = object.kind() {
             self.load_var(name)
                 .map(|(slot, _)| slot)
                 .ok_or_else(|| format!("internal: array `{name}` was not found"))?

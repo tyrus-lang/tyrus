@@ -1,6 +1,7 @@
 //! Statement, loop, assignment, and conditional emission.
 
 use super::*;
+use rsts_core::ast::ExprKind;
 
 #[derive(Debug, Clone)]
 struct DiscriminantNarrowing {
@@ -130,42 +131,66 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 let val = match op {
                     AssignOp::Assign => self.emit_expr_as(value, &target_ty)?,
-                    AssignOp::AddAssign => {
-                        self.emit_binop(&BinOp::Add, &Expr::Ident(name.clone()), value)?
-                    }
-                    AssignOp::SubAssign => {
-                        self.emit_binop(&BinOp::Sub, &Expr::Ident(name.clone()), value)?
-                    }
-                    AssignOp::MulAssign => {
-                        self.emit_binop(&BinOp::Mul, &Expr::Ident(name.clone()), value)?
-                    }
-                    AssignOp::DivAssign => {
-                        self.emit_binop(&BinOp::Div, &Expr::Ident(name.clone()), value)?
-                    }
-                    AssignOp::ModAssign => {
-                        self.emit_binop(&BinOp::Mod, &Expr::Ident(name.clone()), value)?
-                    }
-                    AssignOp::PowAssign => {
-                        self.emit_binop(&BinOp::Pow, &Expr::Ident(name.clone()), value)?
-                    }
-                    AssignOp::BitAndAssign => {
-                        self.emit_binop(&BinOp::BitAnd, &Expr::Ident(name.clone()), value)?
-                    }
-                    AssignOp::BitOrAssign => {
-                        self.emit_binop(&BinOp::BitOr, &Expr::Ident(name.clone()), value)?
-                    }
-                    AssignOp::BitXorAssign => {
-                        self.emit_binop(&BinOp::BitXor, &Expr::Ident(name.clone()), value)?
-                    }
-                    AssignOp::ShlAssign => {
-                        self.emit_binop(&BinOp::Shl, &Expr::Ident(name.clone()), value)?
-                    }
-                    AssignOp::ShrAssign => {
-                        self.emit_binop(&BinOp::Shr, &Expr::Ident(name.clone()), value)?
-                    }
-                    AssignOp::UShrAssign => {
-                        self.emit_binop(&BinOp::UShr, &Expr::Ident(name.clone()), value)?
-                    }
+                    AssignOp::AddAssign => self.emit_binop(
+                        &BinOp::Add,
+                        &Expr::synthetic(ExprKind::Ident(name.clone())),
+                        value,
+                    )?,
+                    AssignOp::SubAssign => self.emit_binop(
+                        &BinOp::Sub,
+                        &Expr::synthetic(ExprKind::Ident(name.clone())),
+                        value,
+                    )?,
+                    AssignOp::MulAssign => self.emit_binop(
+                        &BinOp::Mul,
+                        &Expr::synthetic(ExprKind::Ident(name.clone())),
+                        value,
+                    )?,
+                    AssignOp::DivAssign => self.emit_binop(
+                        &BinOp::Div,
+                        &Expr::synthetic(ExprKind::Ident(name.clone())),
+                        value,
+                    )?,
+                    AssignOp::ModAssign => self.emit_binop(
+                        &BinOp::Mod,
+                        &Expr::synthetic(ExprKind::Ident(name.clone())),
+                        value,
+                    )?,
+                    AssignOp::PowAssign => self.emit_binop(
+                        &BinOp::Pow,
+                        &Expr::synthetic(ExprKind::Ident(name.clone())),
+                        value,
+                    )?,
+                    AssignOp::BitAndAssign => self.emit_binop(
+                        &BinOp::BitAnd,
+                        &Expr::synthetic(ExprKind::Ident(name.clone())),
+                        value,
+                    )?,
+                    AssignOp::BitOrAssign => self.emit_binop(
+                        &BinOp::BitOr,
+                        &Expr::synthetic(ExprKind::Ident(name.clone())),
+                        value,
+                    )?,
+                    AssignOp::BitXorAssign => self.emit_binop(
+                        &BinOp::BitXor,
+                        &Expr::synthetic(ExprKind::Ident(name.clone())),
+                        value,
+                    )?,
+                    AssignOp::ShlAssign => self.emit_binop(
+                        &BinOp::Shl,
+                        &Expr::synthetic(ExprKind::Ident(name.clone())),
+                        value,
+                    )?,
+                    AssignOp::ShrAssign => self.emit_binop(
+                        &BinOp::Shr,
+                        &Expr::synthetic(ExprKind::Ident(name.clone())),
+                        value,
+                    )?,
+                    AssignOp::UShrAssign => self.emit_binop(
+                        &BinOp::UShr,
+                        &Expr::synthetic(ExprKind::Ident(name.clone())),
+                        value,
+                    )?,
                     AssignOp::AndAssign | AssignOp::OrAssign | AssignOp::NullCoalesceAssign => {
                         unreachable!()
                     }
@@ -190,7 +215,11 @@ impl<'ctx> Codegen<'ctx> {
                 // Tuple element assignment: fixed positions, literal index, so
                 // store directly into the struct field via GEP.
                 if let Type::Tuple(elements) = transparent_codegen_type(&array_type).clone() {
-                    let Expr::IntLit(literal) = index else {
+                    let Expr {
+                        kind: ExprKind::IntLit(literal),
+                        ..
+                    } = index
+                    else {
                         return Err("error: tuple index must be an integer literal".to_string());
                     };
                     let position = usize::try_from(*literal)
@@ -1214,8 +1243,8 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn detect_optional_presence_narrowing(cond: &Expr) -> Option<String> {
-        match cond {
-            Expr::Ident(name) => Some(name.clone()),
+        match cond.kind() {
+            ExprKind::Ident(name) => Some(name.clone()),
             _ => None,
         }
     }
@@ -1231,19 +1260,40 @@ impl<'ctx> Codegen<'ctx> {
     /// Detect `typeof var === "typename"` / `typeof var !== "typename"` and
     /// return `(var_name, type_name, type_is_in_then_branch)`.
     fn detect_typeof_narrowing(cond: &Expr) -> Option<(String, String, bool)> {
-        let Expr::BinOp {
-            op, left, right, ..
+        let Expr {
+            kind: ExprKind::BinOp {
+                op, left, right, ..
+            },
+            ..
         } = cond
         else {
             return None;
         };
         let (typeof_expr, type_name) = match (left.as_ref(), right.as_ref()) {
-            (Expr::Typeof(inner), Expr::StrLit(name)) => (inner, name.clone()),
-            (Expr::StrLit(name), Expr::Typeof(inner)) => (inner, name.clone()),
+            (
+                Expr {
+                    kind: ExprKind::Typeof(inner),
+                    ..
+                },
+                Expr {
+                    kind: ExprKind::StrLit(name),
+                    ..
+                },
+            ) => (inner, name.clone()),
+            (
+                Expr {
+                    kind: ExprKind::StrLit(name),
+                    ..
+                },
+                Expr {
+                    kind: ExprKind::Typeof(inner),
+                    ..
+                },
+            ) => (inner, name.clone()),
             _ => return None,
         };
-        let var_name = match typeof_expr.as_ref() {
-            Expr::Ident(name) => name.clone(),
+        let var_name = match typeof_expr.as_ref().kind() {
+            ExprKind::Ident(name) => name.clone(),
             _ => return None,
         };
         match op {
@@ -1257,27 +1307,34 @@ impl<'ctx> Codegen<'ctx> {
     /// variable, discriminant field, literal, and whether matching belongs to
     /// the then branch.
     fn detect_discriminant_narrowing(cond: &Expr) -> Option<DiscriminantNarrowing> {
-        let Expr::BinOp {
-            op, left, right, ..
+        let Expr {
+            kind: ExprKind::BinOp {
+                op, left, right, ..
+            },
+            ..
         } = cond
         else {
             return None;
         };
         let (object, field, literal) = match (left.as_ref(), right.as_ref()) {
-            (Expr::FieldAccess { object, field }, literal)
-                if Self::is_narrowing_literal(literal) =>
-            {
-                (object, field, literal)
-            }
-            (literal, Expr::FieldAccess { object, field })
-                if Self::is_narrowing_literal(literal) =>
-            {
-                (object, field, literal)
-            }
+            (
+                Expr {
+                    kind: ExprKind::FieldAccess { object, field },
+                    ..
+                },
+                literal,
+            ) if Self::is_narrowing_literal(literal) => (object, field, literal),
+            (
+                literal,
+                Expr {
+                    kind: ExprKind::FieldAccess { object, field },
+                    ..
+                },
+            ) if Self::is_narrowing_literal(literal) => (object, field, literal),
             _ => return None,
         };
-        let name = match object.as_ref() {
-            Expr::Ident(name) => name.clone(),
+        let name = match object.as_ref().kind() {
+            ExprKind::Ident(name) => name.clone(),
             _ => return None,
         };
         match op {
@@ -1300,12 +1357,25 @@ impl<'ctx> Codegen<'ctx> {
     fn is_narrowing_literal(expr: &Expr) -> bool {
         matches!(
             expr,
-            Expr::StrLit(_)
-                | Expr::IntLit(_)
-                | Expr::UIntLit(_)
-                | Expr::FloatLit(_)
-                | Expr::BoolLit(_)
-                | Expr::Null
+            Expr {
+                kind: ExprKind::StrLit(_),
+                ..
+            } | Expr {
+                kind: ExprKind::IntLit(_),
+                ..
+            } | Expr {
+                kind: ExprKind::UIntLit(_),
+                ..
+            } | Expr {
+                kind: ExprKind::FloatLit(_),
+                ..
+            } | Expr {
+                kind: ExprKind::BoolLit(_),
+                ..
+            } | Expr {
+                kind: ExprKind::Null,
+                ..
+            }
         )
     }
 
@@ -1458,18 +1528,72 @@ impl<'ctx> Codegen<'ctx> {
 
     fn literal_expr_matches(expected: &Expr, actual: &Expr) -> bool {
         match (expected, actual) {
-            (Expr::StrLit(expected), Expr::StrLit(actual)) => expected == actual,
-            (Expr::IntLit(expected), Expr::IntLit(actual)) => expected == actual,
-            (Expr::UIntLit(expected), Expr::UIntLit(actual)) => expected == actual,
-            (Expr::FloatLit(expected), Expr::FloatLit(actual)) => expected == actual,
-            (Expr::BoolLit(expected), Expr::BoolLit(actual)) => expected == actual,
-            (Expr::Null, Expr::Null) => true,
+            (
+                Expr {
+                    kind: ExprKind::StrLit(expected),
+                    ..
+                },
+                Expr {
+                    kind: ExprKind::StrLit(actual),
+                    ..
+                },
+            ) => expected == actual,
+            (
+                Expr {
+                    kind: ExprKind::IntLit(expected),
+                    ..
+                },
+                Expr {
+                    kind: ExprKind::IntLit(actual),
+                    ..
+                },
+            ) => expected == actual,
+            (
+                Expr {
+                    kind: ExprKind::UIntLit(expected),
+                    ..
+                },
+                Expr {
+                    kind: ExprKind::UIntLit(actual),
+                    ..
+                },
+            ) => expected == actual,
+            (
+                Expr {
+                    kind: ExprKind::FloatLit(expected),
+                    ..
+                },
+                Expr {
+                    kind: ExprKind::FloatLit(actual),
+                    ..
+                },
+            ) => expected == actual,
+            (
+                Expr {
+                    kind: ExprKind::BoolLit(expected),
+                    ..
+                },
+                Expr {
+                    kind: ExprKind::BoolLit(actual),
+                    ..
+                },
+            ) => expected == actual,
+            (
+                Expr {
+                    kind: ExprKind::Null,
+                    ..
+                },
+                Expr {
+                    kind: ExprKind::Null,
+                    ..
+                },
+            ) => true,
             _ => false,
         }
     }
 
     pub(super) fn union_variant_for_expr(&self, expr: &Expr, variants: &[Type]) -> Type {
-        if let Expr::ObjectLit(fields) = expr {
+        if let ExprKind::ObjectLit(fields) = expr.kind() {
             if let Some(discriminated) = variants.iter().find(|variant| {
                 fields.iter().any(|(field, value)| {
                     Self::is_narrowing_literal(value)
@@ -2064,8 +2188,8 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn emit_pending_validation_cleanups_for_throw(&self, expr: &Expr) {
-        let transferred = match expr {
-            Expr::Ident(name) => self.load_var(name).map(|(slot, _)| slot),
+        let transferred = match expr.kind() {
+            ExprKind::Ident(name) => self.load_var(name).map(|(slot, _)| slot),
             _ => None,
         };
         for scope in self.validation_cleanup_scopes.iter().rev() {
@@ -2080,13 +2204,21 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn transfer_validation_issues_in_expr(&mut self, expr: &Expr) {
-        let Expr::FieldAccess { object, field } = expr else {
+        let Expr {
+            kind: ExprKind::FieldAccess { object, field },
+            ..
+        } = expr
+        else {
             return;
         };
         if field != "issues" {
             return;
         }
-        let Expr::Ident(name) = object.as_ref() else {
+        let Expr {
+            kind: ExprKind::Ident(name),
+            ..
+        } = object.as_ref()
+        else {
             return;
         };
         let Some((slot, _)) = self.load_var(name) else {
@@ -2290,10 +2422,10 @@ fn can_codegen_assign_to_variant(expr: &Expr, source: &Type, variant: &Type) -> 
     if source == variant {
         return true;
     }
-    match expr {
-        Expr::IntLit(_) => is_integer_type(variant) || is_float_type(variant),
-        Expr::UIntLit(_) => matches!(variant, Type::U128),
-        Expr::FloatLit(_) => is_float_type(variant) || is_integer_type(variant),
+    match expr.kind() {
+        ExprKind::IntLit(_) => is_integer_type(variant) || is_float_type(variant),
+        ExprKind::UIntLit(_) => matches!(variant, Type::U128),
+        ExprKind::FloatLit(_) => is_float_type(variant) || is_integer_type(variant),
         _ => {
             (is_integer_type(source) && (is_integer_type(variant) || is_float_type(variant)))
                 || (is_float_type(source) && (is_float_type(variant) || is_integer_type(variant)))

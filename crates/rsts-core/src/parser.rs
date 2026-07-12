@@ -253,6 +253,12 @@ impl Parser {
         start.join(self.previous_span())
     }
 
+    /// Builds an expression node whose span runs from `start`, the node's first
+    /// token, to the last token the parser consumed for it.
+    fn spanned(&self, kind: ExprKind, start: Span) -> Expr {
+        Expr::new(kind, self.finish_span(start))
+    }
+
     /// Increments the recursion depth, returning an error when it exceeds
     /// `MAX_RECURSION_DEPTH`. Callers pair this with a matching `self.depth -= 1`
     /// on the success path; error paths abort the whole parse, so the counter is
@@ -795,6 +801,7 @@ impl Parser {
     }
 
     fn parse_base_type(&mut self) -> Result<Type, String> {
+        let __start = self.start_span();
         match self.advance() {
             Some(Token::TyI32) => Ok(Type::I32),
             Some(Token::TyI64) => Ok(Type::I64),
@@ -812,11 +819,21 @@ impl Parser {
             Some(Token::TyVoid) => Ok(Type::Void),
             Some(Token::TyUnknown) => Ok(Type::Unknown),
             Some(Token::TyNever) => Ok(Type::Never),
-            Some(Token::StringLit(s)) => Ok(Type::Lit(Box::new(Expr::StrLit(s.clone())))),
-            Some(Token::IntLit(n)) => Ok(Type::Lit(Box::new(Expr::IntLit(*n)))),
-            Some(Token::FloatLit(n)) => Ok(Type::Lit(Box::new(Expr::FloatLit(*n)))),
-            Some(Token::True) => Ok(Type::Lit(Box::new(Expr::BoolLit(true)))),
-            Some(Token::False) => Ok(Type::Lit(Box::new(Expr::BoolLit(false)))),
+            Some(Token::StringLit(s)) => Ok(Type::Lit(Box::new(
+                ExprKind::StrLit(s.clone()).spanned(self.finish_span(__start)),
+            ))),
+            Some(Token::IntLit(n)) => Ok(Type::Lit(Box::new(
+                ExprKind::IntLit(*n).spanned(self.finish_span(__start)),
+            ))),
+            Some(Token::FloatLit(n)) => Ok(Type::Lit(Box::new(
+                ExprKind::FloatLit(*n).spanned(self.finish_span(__start)),
+            ))),
+            Some(Token::True) => Ok(Type::Lit(Box::new(
+                ExprKind::BoolLit(true).spanned(self.finish_span(__start)),
+            ))),
+            Some(Token::False) => Ok(Type::Lit(Box::new(
+                ExprKind::BoolLit(false).spanned(self.finish_span(__start)),
+            ))),
             Some(Token::Null) => Err(
                 "`null` is not a type; use `T?` to make a type nullable (e.g. `string?`)"
                     .to_string(),
@@ -1285,6 +1302,7 @@ impl Parser {
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt, String> {
+        let __start = self.start_span();
         match self.peek() {
             Some(Token::Break) => {
                 self.advance();
@@ -1350,13 +1368,15 @@ impl Parser {
                             Stmt::ObjectDestructure {
                                 mutable,
                                 bindings,
-                                value: Expr::Ident(item.clone()),
+                                value: ExprKind::Ident(item.clone())
+                                    .spanned(self.finish_span(__start)),
                             }
                         } else {
                             Stmt::ArrayDestructure {
                                 mutable,
                                 bindings,
-                                value: Expr::Ident(item.clone()),
+                                value: ExprKind::Ident(item.clone())
+                                    .spanned(self.finish_span(__start)),
                             }
                         };
                         body.insert(0, destructure);
@@ -1409,10 +1429,22 @@ impl Parser {
                 let is_update = matches!(
                     update.as_ref(),
                     Stmt::Assign { .. }
-                        | Stmt::Expr(Expr::PrefixIncr(_))
-                        | Stmt::Expr(Expr::PrefixDecr(_))
-                        | Stmt::Expr(Expr::PostfixIncr(_))
-                        | Stmt::Expr(Expr::PostfixDecr(_))
+                        | Stmt::Expr(Expr {
+                            kind: ExprKind::PrefixIncr(_),
+                            ..
+                        })
+                        | Stmt::Expr(Expr {
+                            kind: ExprKind::PrefixDecr(_),
+                            ..
+                        })
+                        | Stmt::Expr(Expr {
+                            kind: ExprKind::PostfixIncr(_),
+                            ..
+                        })
+                        | Stmt::Expr(Expr {
+                            kind: ExprKind::PostfixDecr(_),
+                            ..
+                        })
                 );
                 if !is_update {
                     return Err(
@@ -1463,14 +1495,17 @@ impl Parser {
                         mutable,
                         name,
                         ty: Type::Infer,
-                        value: Some(Expr::ArrowFn {
-                            is_async: false,
-                            type_params,
-                            params,
-                            ret_type,
-                            throws,
-                            body,
-                        }),
+                        value: Some(
+                            ExprKind::ArrowFn {
+                                is_async: false,
+                                type_params,
+                                params,
+                                ret_type,
+                                throws,
+                                body,
+                            }
+                            .spanned(self.finish_span(__start)),
+                        ),
                     });
                 }
 
@@ -1658,6 +1693,7 @@ impl Parser {
     }
 
     fn parse_pipe(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         let mut left = self.parse_null_coalesce()?;
 
         // `left |> right`, left-associative. The right side is a call
@@ -1666,128 +1702,144 @@ impl Parser {
         while matches!(self.peek(), Some(Token::PipeOperator)) {
             self.advance();
             let right = self.parse_postfix()?;
-            left = Expr::Pipeline {
+            left = ExprKind::Pipeline {
                 left: Box::new(left),
                 right: Box::new(right),
-            };
+            }
+            .spanned(self.finish_span(__start));
         }
 
         Ok(left)
     }
 
     fn parse_null_coalesce(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         let mut left = self.parse_or()?;
 
         while matches!(self.peek(), Some(Token::NullCoalesce)) {
             self.advance();
             let right = self.parse_or()?;
-            left = Expr::BinOp {
+            left = ExprKind::BinOp {
                 op: BinOp::NullCoalesce,
                 left: Box::new(left),
                 right: Box::new(right),
-            };
+            }
+            .spanned(self.finish_span(__start));
         }
 
         Ok(left)
     }
 
     fn parse_ternary(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         let expr = self.parse_pipe()?;
         if matches!(self.peek(), Some(Token::Question)) {
             self.advance();
             let then_expr = self.parse_expr()?;
             self.expect(&Token::Colon)?;
             let else_expr = self.parse_ternary()?;
-            return Ok(Expr::Ternary {
+            return Ok(ExprKind::Ternary {
                 cond: Box::new(expr),
                 then_expr: Box::new(then_expr),
                 else_expr: Box::new(else_expr),
-            });
+            }
+            .spanned(self.finish_span(__start)));
         }
         Ok(expr)
     }
 
     fn parse_or(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         let mut left = self.parse_and()?;
 
         while matches!(self.peek(), Some(Token::Or)) {
             self.advance();
             let right = self.parse_and()?;
-            left = Expr::BinOp {
+            left = ExprKind::BinOp {
                 op: BinOp::Or,
                 left: Box::new(left),
                 right: Box::new(right),
-            };
+            }
+            .spanned(self.finish_span(__start));
         }
 
         Ok(left)
     }
 
     fn parse_and(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         let mut left = self.parse_bitwise_or()?;
 
         while matches!(self.peek(), Some(Token::And)) {
             self.advance();
             let right = self.parse_bitwise_or()?;
-            left = Expr::BinOp {
+            left = ExprKind::BinOp {
                 op: BinOp::And,
                 left: Box::new(left),
                 right: Box::new(right),
-            };
+            }
+            .spanned(self.finish_span(__start));
         }
 
         Ok(left)
     }
 
     fn parse_bitwise_or(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         let mut left = self.parse_bitwise_xor()?;
 
         while matches!(self.peek(), Some(Token::Pipe)) {
             self.advance();
             let right = self.parse_bitwise_xor()?;
-            left = Expr::BinOp {
+            left = ExprKind::BinOp {
                 op: BinOp::BitOr,
                 left: Box::new(left),
                 right: Box::new(right),
-            };
+            }
+            .spanned(self.finish_span(__start));
         }
 
         Ok(left)
     }
 
     fn parse_bitwise_xor(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         let mut left = self.parse_bitwise_and()?;
 
         while matches!(self.peek(), Some(Token::Caret)) {
             self.advance();
             let right = self.parse_bitwise_and()?;
-            left = Expr::BinOp {
+            left = ExprKind::BinOp {
                 op: BinOp::BitXor,
                 left: Box::new(left),
                 right: Box::new(right),
-            };
+            }
+            .spanned(self.finish_span(__start));
         }
 
         Ok(left)
     }
 
     fn parse_bitwise_and(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         let mut left = self.parse_shift()?;
 
         while matches!(self.peek(), Some(Token::Ampersand)) {
             self.advance();
             let right = self.parse_shift()?;
-            left = Expr::BinOp {
+            left = ExprKind::BinOp {
                 op: BinOp::BitAnd,
                 left: Box::new(left),
                 right: Box::new(right),
-            };
+            }
+            .spanned(self.finish_span(__start));
         }
 
         Ok(left)
     }
 
     fn parse_shift(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         let mut left = self.parse_equality()?;
 
         loop {
@@ -1799,17 +1851,19 @@ impl Parser {
             };
             self.advance();
             let right = self.parse_equality()?;
-            left = Expr::BinOp {
+            left = ExprKind::BinOp {
                 op,
                 left: Box::new(left),
                 right: Box::new(right),
-            };
+            }
+            .spanned(self.finish_span(__start));
         }
 
         Ok(left)
     }
 
     fn parse_equality(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         let mut left = self.parse_comparison()?;
 
         loop {
@@ -1820,27 +1874,30 @@ impl Parser {
             };
             self.advance();
             let right = self.parse_comparison()?;
-            left = Expr::BinOp {
+            left = ExprKind::BinOp {
                 op,
                 left: Box::new(left),
                 right: Box::new(right),
-            };
+            }
+            .spanned(self.finish_span(__start));
         }
 
         Ok(left)
     }
 
     fn parse_comparison(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         let mut left = self.parse_addition()?;
 
         loop {
             if matches!(self.peek(), Some(Token::In)) {
                 self.advance();
                 let right = self.parse_addition()?;
-                left = Expr::In {
+                left = ExprKind::In {
                     key: Box::new(left),
                     object: Box::new(right),
-                };
+                }
+                .spanned(self.finish_span(__start));
                 continue;
             }
             let op = match self.peek() {
@@ -1852,17 +1909,19 @@ impl Parser {
             };
             self.advance();
             let right = self.parse_addition()?;
-            left = Expr::BinOp {
+            left = ExprKind::BinOp {
                 op,
                 left: Box::new(left),
                 right: Box::new(right),
-            };
+            }
+            .spanned(self.finish_span(__start));
         }
 
         Ok(left)
     }
 
     fn parse_addition(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         let mut left = self.parse_multiplication()?;
 
         loop {
@@ -1873,17 +1932,19 @@ impl Parser {
             };
             self.advance();
             let right = self.parse_multiplication()?;
-            left = Expr::BinOp {
+            left = ExprKind::BinOp {
                 op,
                 left: Box::new(left),
                 right: Box::new(right),
-            };
+            }
+            .spanned(self.finish_span(__start));
         }
 
         Ok(left)
     }
 
     fn parse_multiplication(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         let mut left = self.parse_power()?;
 
         loop {
@@ -1895,11 +1956,12 @@ impl Parser {
             };
             self.advance();
             let right = self.parse_power()?;
-            left = Expr::BinOp {
+            left = ExprKind::BinOp {
                 op,
                 left: Box::new(left),
                 right: Box::new(right),
-            };
+            }
+            .spanned(self.finish_span(__start));
         }
 
         Ok(left)
@@ -1908,36 +1970,39 @@ impl Parser {
     /// Exponentiation has higher precedence than multiplication and is
     /// right-associative: `2 ** 3 ** 2` means `2 ** (3 ** 2)`.
     fn parse_power(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         let left = self.parse_unary()?;
         if matches!(self.peek(), Some(Token::Power)) {
             self.advance();
             let right = self.parse_power()?;
-            return Ok(Expr::BinOp {
+            return Ok(ExprKind::BinOp {
                 op: BinOp::Pow,
                 left: Box::new(left),
                 right: Box::new(right),
-            });
+            }
+            .spanned(self.finish_span(__start)));
         }
         Ok(left)
     }
 
     fn parse_unary(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         if matches!(self.peek(), Some(Token::PlusPlus)) {
             self.advance();
             let expr = self.parse_unary()?;
-            return Ok(Expr::PrefixIncr(Box::new(expr)));
+            return Ok(ExprKind::PrefixIncr(Box::new(expr)).spanned(self.finish_span(__start)));
         }
 
         if matches!(self.peek(), Some(Token::MinusMinus)) {
             self.advance();
             let expr = self.parse_unary()?;
-            return Ok(Expr::PrefixDecr(Box::new(expr)));
+            return Ok(ExprKind::PrefixDecr(Box::new(expr)).spanned(self.finish_span(__start)));
         }
 
         if matches!(self.peek(), Some(Token::Bang)) {
             self.advance();
             let expr = self.parse_unary()?;
-            return Ok(Expr::Not(Box::new(expr)));
+            return Ok(ExprKind::Not(Box::new(expr)).spanned(self.finish_span(__start)));
         }
 
         if matches!(self.peek(), Some(Token::Minus)) {
@@ -1945,14 +2010,14 @@ impl Parser {
                 if is_i128_min_magnitude(value) {
                     self.advance();
                     self.advance();
-                    return Ok(Expr::IntLit(i128::MIN));
+                    return Ok(ExprKind::IntLit(i128::MIN).spanned(self.finish_span(__start)));
                 }
                 self.advance();
                 return Err("integer literal does not fit in i128".to_string());
             }
             self.advance();
             let expr = self.parse_unary()?;
-            return Ok(Expr::Neg(Box::new(expr)));
+            return Ok(ExprKind::Neg(Box::new(expr)).spanned(self.finish_span(__start)));
         }
 
         if matches!(self.peek(), Some(Token::Plus)) {
@@ -1963,7 +2028,7 @@ impl Parser {
         if matches!(self.peek(), Some(Token::Tilde)) {
             self.advance();
             let expr = self.parse_unary()?;
-            return Ok(Expr::BitNot(Box::new(expr)));
+            return Ok(ExprKind::BitNot(Box::new(expr)).spanned(self.finish_span(__start)));
         }
 
         if matches!(self.peek(), Some(Token::Await)) {
@@ -1973,7 +2038,7 @@ impl Parser {
                 return Err(self.stash_await_missing_expression_error(span));
             }
             let expr = self.parse_unary()?;
-            return Ok(Expr::Await(Box::new(expr)));
+            return Ok(ExprKind::Await(Box::new(expr)).spanned(self.finish_span(__start)));
         }
 
         if matches!(self.peek(), Some(Token::New)) {
@@ -1993,13 +2058,14 @@ impl Parser {
                 Some(Token::Ident(s)) => s.clone(),
                 other => return Err(format!("Expected identifier after &, found {other:?}")),
             };
-            return Ok(Expr::Borrow { mutable, name });
+            return Ok(ExprKind::Borrow { mutable, name }.spanned(self.finish_span(__start)));
         }
 
         self.parse_postfix()
     }
 
     fn parse_new_expression(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         self.expect(&Token::New)?;
         let constructor = match self.advance() {
             Some(Token::Ident(name)) => name.clone(),
@@ -2020,10 +2086,11 @@ impl Parser {
                     ));
                 }
                 let mut args = args.into_iter();
-                Ok(Expr::NewRegex {
+                Ok(ExprKind::NewRegex {
                     pattern: Box::new(args.next().unwrap()),
                     flags: args.next().map(Box::new),
-                })
+                }
+                .spanned(self.finish_span(__start)))
             }
             "Set" => {
                 let type_args = if matches!(self.peek(), Some(Token::Lt)) {
@@ -2035,10 +2102,11 @@ impl Parser {
                     return Err("new Set expects at most one type argument".to_string());
                 }
                 let initial = self.parse_new_collection_arg("Set")?;
-                Ok(Expr::NewSet {
+                Ok(ExprKind::NewSet {
                     ty: type_args.into_iter().next(),
                     initial,
-                })
+                }
+                .spanned(self.finish_span(__start)))
             }
             "Map" => {
                 let type_args = if matches!(self.peek(), Some(Token::Lt)) {
@@ -2051,11 +2119,12 @@ impl Parser {
                 }
                 let initial = self.parse_new_collection_arg("Map")?;
                 let mut type_args = type_args.into_iter();
-                Ok(Expr::NewMap {
+                Ok(ExprKind::NewMap {
                     key: type_args.next(),
                     value: type_args.next(),
                     initial,
-                })
+                }
+                .spanned(self.finish_span(__start)))
             }
             other => Err(format!("unsupported constructor `new {other}`")),
         }
@@ -2076,6 +2145,7 @@ impl Parser {
     }
 
     fn parse_postfix(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         let mut expr = self.parse_primary()?;
 
         loop {
@@ -2093,16 +2163,18 @@ impl Parser {
                     if matches!(self.peek(), Some(Token::LParen)) {
                         self.advance();
                         let args = self.parse_args()?;
-                        expr = Expr::MethodCall {
+                        expr = ExprKind::MethodCall {
                             object: Box::new(expr),
                             method,
                             args,
-                        };
+                        }
+                        .spanned(self.finish_span(__start));
                     } else {
-                        expr = Expr::FieldAccess {
+                        expr = ExprKind::FieldAccess {
                             object: Box::new(expr),
                             field: method,
-                        };
+                        }
+                        .spanned(self.finish_span(__start));
                     }
                 }
                 // expr?.method(args)  or  expr?.field
@@ -2120,44 +2192,49 @@ impl Parser {
                     if matches!(self.peek(), Some(Token::LParen)) {
                         self.advance();
                         let args = self.parse_args()?;
-                        expr = Expr::OptionalMethodCall {
+                        expr = ExprKind::OptionalMethodCall {
                             object: Box::new(expr),
                             method: member,
                             args,
-                        };
+                        }
+                        .spanned(self.finish_span(__start));
                     } else {
-                        expr = Expr::OptionalFieldAccess {
+                        expr = ExprKind::OptionalFieldAccess {
                             object: Box::new(expr),
                             field: member,
-                        };
+                        }
+                        .spanned(self.finish_span(__start));
                     }
                 }
                 Some(Token::LBracket) => {
                     self.advance();
                     let index = self.parse_expr()?;
                     self.expect(&Token::RBracket)?;
-                    expr = Expr::IndexAccess {
+                    expr = ExprKind::IndexAccess {
                         object: Box::new(expr),
                         index: Box::new(index),
-                    };
+                    }
+                    .spanned(self.finish_span(__start));
                 }
                 // expr!  (unwrap nullable)
                 Some(Token::Bang) => {
                     self.advance();
-                    expr = Expr::Unwrap(Box::new(expr));
+                    expr = ExprKind::Unwrap(Box::new(expr)).spanned(self.finish_span(__start));
                 }
                 // value as Type  (type assertion)
                 Some(Token::As) => {
                     self.advance();
                     if matches!(self.peek(), Some(Token::Const)) {
                         self.advance();
-                        expr = Expr::ConstAssert(Box::new(expr));
+                        expr = ExprKind::ConstAssert(Box::new(expr))
+                            .spanned(self.finish_span(__start));
                     } else {
                         let ty = self.parse_type()?;
-                        expr = Expr::TypeAssert {
+                        expr = ExprKind::TypeAssert {
                             value: Box::new(expr),
                             ty,
-                        };
+                        }
+                        .spanned(self.finish_span(__start));
                     }
                 }
                 _ => break,
@@ -2166,30 +2243,32 @@ impl Parser {
 
         if matches!(self.peek(), Some(Token::PlusPlus)) {
             self.advance();
-            expr = Expr::PostfixIncr(Box::new(expr));
+            expr = ExprKind::PostfixIncr(Box::new(expr)).spanned(self.finish_span(__start));
         } else if matches!(self.peek(), Some(Token::MinusMinus)) {
             self.advance();
-            expr = Expr::PostfixDecr(Box::new(expr));
+            expr = ExprKind::PostfixDecr(Box::new(expr)).spanned(self.finish_span(__start));
         }
 
         Ok(expr)
     }
 
     fn parse_primary(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         match self.peek().cloned() {
             Some(Token::StringLit(_)) => {
                 if let Some(Token::StringLit(s)) = self.advance().cloned() {
-                    Ok(Expr::StrLit(s))
+                    Ok(ExprKind::StrLit(s).spanned(self.finish_span(__start)))
                 } else {
                     unreachable!()
                 }
             }
             Some(Token::RegexLit(_)) => {
                 if let Some(Token::RegexLit(literal)) = self.advance().cloned() {
-                    Ok(Expr::RegexLit {
+                    Ok(ExprKind::RegexLit {
                         pattern: literal.pattern,
                         flags: literal.flags,
-                    })
+                    }
+                    .spanned(self.finish_span(__start)))
                 } else {
                     unreachable!()
                 }
@@ -2203,7 +2282,7 @@ impl Parser {
             }
             Some(Token::IntLit(_)) => {
                 if let Some(Token::IntLit(n)) = self.advance().cloned() {
-                    Ok(Expr::IntLit(n))
+                    Ok(ExprKind::IntLit(n).spanned(self.finish_span(__start)))
                 } else {
                     unreachable!()
                 }
@@ -2215,14 +2294,14 @@ impl Parser {
                 match raw.parse::<u128>() {
                     Ok(value) => {
                         self.advance();
-                        Ok(Expr::UIntLit(value))
+                        Ok(ExprKind::UIntLit(value).spanned(self.finish_span(__start)))
                     }
                     Err(_) => Err("integer literal does not fit in u128".to_string()),
                 }
             }
             Some(Token::FloatLit(_)) => {
                 if let Some(Token::FloatLit(f)) = self.advance().cloned() {
-                    Ok(Expr::FloatLit(f))
+                    Ok(ExprKind::FloatLit(f).spanned(self.finish_span(__start)))
                 } else {
                     unreachable!()
                 }
@@ -2230,25 +2309,25 @@ impl Parser {
             Some(Token::FloatOverflowLit) => Err("float literal does not fit in f64".to_string()),
             Some(Token::True) => {
                 self.advance();
-                Ok(Expr::BoolLit(true))
+                Ok(ExprKind::BoolLit(true).spanned(self.finish_span(__start)))
             }
             Some(Token::False) => {
                 self.advance();
-                Ok(Expr::BoolLit(false))
+                Ok(ExprKind::BoolLit(false).spanned(self.finish_span(__start)))
             }
             Some(Token::Null) => {
                 self.advance();
-                Ok(Expr::Null)
+                Ok(ExprKind::Null.spanned(self.finish_span(__start)))
             }
             Some(Token::Percent) => {
                 self.advance();
-                Ok(Expr::Topic)
+                Ok(ExprKind::Topic.spanned(self.finish_span(__start)))
             }
 
             Some(Token::Typeof) => {
                 self.advance();
                 let expr = self.parse_unary()?;
-                Ok(Expr::Typeof(Box::new(expr)))
+                Ok(ExprKind::Typeof(Box::new(expr)).spanned(self.finish_span(__start)))
             }
 
             // [async] function [name](params): RetType { body }  — function expression
@@ -2265,24 +2344,26 @@ impl Parser {
                     }
                     let (type_params, params, ret_type, throws, body) =
                         self.parse_fn_body_parts()?;
-                    return Ok(Expr::ArrowFn {
+                    return Ok(ExprKind::ArrowFn {
                         is_async,
                         type_params,
                         params,
                         ret_type,
                         throws,
                         body,
-                    });
+                    }
+                    .spanned(self.finish_span(__start)));
                 }
                 let (type_params, params, ret_type, throws, body) = self.parse_arrow_fn_parts()?;
-                Ok(Expr::ArrowFn {
+                Ok(ExprKind::ArrowFn {
                     is_async,
                     type_params,
                     params,
                     ret_type,
                     throws,
                     body,
-                })
+                }
+                .spanned(self.finish_span(__start)))
             }
 
             Some(Token::LBrace) => {
@@ -2313,10 +2394,11 @@ impl Parser {
                         }
                     }
                     self.expect(&Token::RBrace)?;
-                    return Ok(Expr::ObjectUpdate {
+                    return Ok(ExprKind::ObjectUpdate {
                         base: Box::new(base),
                         fields,
-                    });
+                    }
+                    .spanned(self.finish_span(__start)));
                 }
                 let mut fields = Vec::new();
                 while !matches!(self.peek(), Some(Token::RBrace) | None) {
@@ -2338,7 +2420,7 @@ impl Parser {
                     }
                 }
                 self.expect(&Token::RBrace)?;
-                Ok(Expr::ObjectLit(fields))
+                Ok(ExprKind::ObjectLit(fields).spanned(self.finish_span(__start)))
             }
 
             Some(Token::LBracket) => {
@@ -2346,9 +2428,14 @@ impl Parser {
                 let mut values = Vec::new();
                 while !matches!(self.peek(), Some(Token::RBracket) | None) {
                     if matches!(self.peek(), Some(Token::Ellipsis)) {
+                        // The spread covers `...expr`, so its span opens on the
+                        // `...` rather than on the array literal.
+                        let spread_start = self.start_span();
                         self.advance();
                         let spread_expr = self.parse_expr()?;
-                        values.push(Expr::Spread(Box::new(spread_expr)));
+                        values.push(
+                            self.spanned(ExprKind::Spread(Box::new(spread_expr)), spread_start),
+                        );
                     } else {
                         values.push(self.parse_expr()?);
                     }
@@ -2359,7 +2446,7 @@ impl Parser {
                     }
                 }
                 self.expect(&Token::RBracket)?;
-                Ok(Expr::ArrayLit(values))
+                Ok(ExprKind::ArrayLit(values).spanned(self.finish_span(__start)))
             }
 
             Some(Token::LParen) => {
@@ -2367,14 +2454,15 @@ impl Parser {
                 if let Ok((type_params, params, ret_type, throws, body)) =
                     self.parse_arrow_fn_parts()
                 {
-                    return Ok(Expr::ArrowFn {
+                    return Ok(ExprKind::ArrowFn {
                         is_async: false,
                         type_params,
                         params,
                         ret_type,
                         throws,
                         body,
-                    });
+                    }
+                    .spanned(self.finish_span(__start)));
                 }
 
                 // Not an arrow function: backtrack and parse a parenthesized
@@ -2404,7 +2492,7 @@ impl Parser {
                     } else {
                         vec![Stmt::Return(Some(self.parse_expr()?))]
                     };
-                    return Ok(Expr::ArrowFn {
+                    return Ok(ExprKind::ArrowFn {
                         is_async: false,
                         type_params: Vec::new(),
                         params: vec![Param {
@@ -2419,7 +2507,8 @@ impl Parser {
                         ret_type: Type::Infer,
                         throws: Vec::new(),
                         body,
-                    });
+                    }
+                    .spanned(self.finish_span(__start)));
                 }
                 self.parse_expr_from_ident(name)
             }
@@ -2471,11 +2560,12 @@ impl Parser {
                     None
                 };
 
-                Ok(Expr::If {
+                Ok(ExprKind::If {
                     cond: Box::new(cond),
                     then_block,
                     else_block,
-                })
+                }
+                .spanned(self.finish_span(__start)))
             }
 
             other => Err(format!("Unexpected token in expression: {other:?}")),
@@ -2483,6 +2573,7 @@ impl Parser {
     }
 
     fn parse_template_literal(&self, source: &str) -> Result<Expr, String> {
+        let __start = self.start_span();
         let mut parts = Vec::new();
         let mut text_start = 0;
         let bytes = source.as_bytes();
@@ -2543,11 +2634,14 @@ impl Parser {
                 &source[text_start..],
             )));
         }
-        Ok(Expr::TemplateLit(parts))
+        Ok(ExprKind::TemplateLit(parts).spanned(self.finish_span(__start)))
     }
 
     /// Continues parsing after we already consumed an Ident token.
     fn parse_expr_from_ident(&mut self, name: String) -> Result<Expr, String> {
+        // The caller already consumed the identifier, so the node's span opens on
+        // that token rather than on the one the parser is looking at now.
+        let __start = self.previous_span();
         let mark = self.mark();
         let type_args = if matches!(self.peek(), Some(Token::Lt)) {
             let parsed = (|| -> Result<Vec<Type>, String> {
@@ -2581,14 +2675,15 @@ impl Parser {
         if matches!(self.peek(), Some(Token::LParen)) {
             self.advance();
             let args = self.parse_args()?;
-            return Ok(Expr::FnCall {
+            return Ok(ExprKind::FnCall {
                 callee: name,
                 type_args,
                 args,
-            });
+            }
+            .spanned(self.finish_span(__start)));
         }
 
-        Ok(Expr::Ident(name))
+        Ok(ExprKind::Ident(name).spanned(self.finish_span(__start)))
     }
 
     fn parse_args(&mut self) -> Result<Vec<Expr>, String> {
@@ -2602,9 +2697,11 @@ impl Parser {
         while !matches!(self.peek(), Some(Token::RParen) | None) {
             let argument_start = self.token_start(self.pos);
             if matches!(self.peek(), Some(Token::Ellipsis)) {
+                // The spread covers `...expr`, so its span opens on the `...`.
+                let spread_start = self.start_span();
                 self.advance();
                 let spread_expr = self.parse_expr()?;
-                args.push(Expr::Spread(Box::new(spread_expr)));
+                args.push(self.spanned(ExprKind::Spread(Box::new(spread_expr)), spread_start));
             } else {
                 args.push(self.parse_expr()?);
             }
@@ -3049,22 +3146,28 @@ impl Parser {
     }
 
     fn parse_literal_expr(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
         match self.advance() {
-            Some(Token::StringLit(s)) => Ok(Expr::StrLit(s.clone())),
-            Some(Token::RegexLit(literal)) => Ok(Expr::RegexLit {
+            Some(Token::StringLit(s)) => {
+                Ok(ExprKind::StrLit(s.clone()).spanned(self.finish_span(__start)))
+            }
+            Some(Token::RegexLit(literal)) => Ok(ExprKind::RegexLit {
                 pattern: literal.pattern.clone(),
                 flags: literal.flags.clone(),
-            }),
-            Some(Token::IntLit(n)) => Ok(Expr::IntLit(*n)),
+            }
+            .spanned(self.finish_span(__start))),
+            Some(Token::IntLit(n)) => Ok(ExprKind::IntLit(*n).spanned(self.finish_span(__start))),
             Some(Token::IntOverflowLit(raw)) => raw
                 .parse::<u128>()
-                .map(Expr::UIntLit)
+                .map(|value| ExprKind::UIntLit(value).spanned(self.finish_span(__start)))
                 .map_err(|_| "integer literal does not fit in u128".to_string()),
-            Some(Token::FloatLit(f)) => Ok(Expr::FloatLit(*f)),
+            Some(Token::FloatLit(f)) => {
+                Ok(ExprKind::FloatLit(*f).spanned(self.finish_span(__start)))
+            }
             Some(Token::FloatOverflowLit) => Err("float literal does not fit in f64".to_string()),
-            Some(Token::True) => Ok(Expr::BoolLit(true)),
-            Some(Token::False) => Ok(Expr::BoolLit(false)),
-            Some(Token::Null) => Ok(Expr::Null),
+            Some(Token::True) => Ok(ExprKind::BoolLit(true).spanned(self.finish_span(__start))),
+            Some(Token::False) => Ok(ExprKind::BoolLit(false).spanned(self.finish_span(__start))),
+            Some(Token::Null) => Ok(ExprKind::Null.spanned(self.finish_span(__start))),
             other => Err(format!("Expected literal, found {other:?}")),
         }
     }
@@ -3189,12 +3292,12 @@ impl Parser {
             // Literal expressions
             _ => {
                 let expr = self.parse_expr()?;
-                match &expr {
-                    Expr::IntLit(_)
-                    | Expr::FloatLit(_)
-                    | Expr::StrLit(_)
-                    | Expr::BoolLit(_)
-                    | Expr::Null => Ok(MatchPattern::Lit(expr)),
+                match &expr.kind() {
+                    ExprKind::IntLit(_)
+                    | ExprKind::FloatLit(_)
+                    | ExprKind::StrLit(_)
+                    | ExprKind::BoolLit(_)
+                    | ExprKind::Null => Ok(MatchPattern::Lit(expr)),
                     _ => Err(
                         "Expected pattern (wildcard _, binding, destructure, or literal)"
                             .to_string(),

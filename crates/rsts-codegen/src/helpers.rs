@@ -1,63 +1,64 @@
 //! Capture analysis and generic type transformation helpers.
 
 use super::*;
+use rsts_core::ast::ExprKind;
 
 pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<String> {
     fn expression(expr: &Expr, names: &mut HashSet<String>) {
-        match expr {
-            Expr::Ident(name) | Expr::Borrow { name, .. } => {
+        match expr.kind() {
+            ExprKind::Ident(name) | ExprKind::Borrow { name, .. } => {
                 names.insert(name.clone());
             }
-            Expr::FnCall { callee, args, .. } => {
+            ExprKind::FnCall { callee, args, .. } => {
                 names.insert(callee.clone());
                 for arg in args {
                     expression(arg, names);
                 }
             }
-            Expr::ObjectLit(fields) => {
+            ExprKind::ObjectLit(fields) => {
                 for (_, value) in fields {
                     expression(value, names);
                 }
             }
-            Expr::ObjectUpdate { base, fields } => {
+            ExprKind::ObjectUpdate { base, fields } => {
                 expression(base, names);
                 for (_, value) in fields {
                     expression(value, names);
                 }
             }
-            Expr::ArrayLit(values) => {
+            ExprKind::ArrayLit(values) => {
                 for value in values {
                     expression(value, names);
                 }
             }
-            Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+            ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
                 expression(object, names)
             }
-            Expr::IndexAccess { object, index } => {
+            ExprKind::IndexAccess { object, index } => {
                 expression(object, names);
                 expression(index, names);
             }
-            Expr::BinOp { left, right, .. } => {
+            ExprKind::BinOp { left, right, .. } => {
                 expression(left, names);
                 expression(right, names);
             }
-            Expr::Pipeline { left, right } => {
+            ExprKind::Pipeline { left, right } => {
                 expression(left, names);
                 expression(right, names);
             }
-            Expr::Not(value)
-            | Expr::Neg(value)
-            | Expr::BitNot(value)
-            | Expr::Typeof(value)
-            | Expr::Await(value)
-            | Expr::Unwrap(value) => expression(value, names),
-            Expr::TypeAssert { value, .. } => expression(value, names),
-            Expr::ConstAssert(inner) => expression(inner, names),
-            Expr::PrefixIncr(value)
-            | Expr::PrefixDecr(value)
-            | Expr::PostfixIncr(value)
-            | Expr::PostfixDecr(value) => expression(value, names),
-            Expr::Ternary {
+            ExprKind::Not(value)
+            | ExprKind::Neg(value)
+            | ExprKind::BitNot(value)
+            | ExprKind::Typeof(value)
+            | ExprKind::Await(value)
+            | ExprKind::Unwrap(value) => expression(value, names),
+            ExprKind::TypeAssert { value, .. } => expression(value, names),
+            ExprKind::ConstAssert(inner) => expression(inner, names),
+            ExprKind::PrefixIncr(value)
+            | ExprKind::PrefixDecr(value)
+            | ExprKind::PostfixIncr(value)
+            | ExprKind::PostfixDecr(value) => expression(value, names),
+            ExprKind::Ternary {
                 cond,
                 then_expr,
                 else_expr,
@@ -66,33 +67,33 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                 expression(then_expr, names);
                 expression(else_expr, names);
             }
-            Expr::TemplateLit(parts) => {
+            ExprKind::TemplateLit(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(value) = part {
                         expression(value, names);
                     }
                 }
             }
-            Expr::MethodCall { object, args, .. }
-            | Expr::OptionalMethodCall { object, args, .. } => {
+            ExprKind::MethodCall { object, args, .. }
+            | ExprKind::OptionalMethodCall { object, args, .. } => {
                 expression(object, names);
                 for arg in args {
                     expression(arg, names);
                 }
             }
-            Expr::NewRegex { pattern, flags } => {
+            ExprKind::NewRegex { pattern, flags } => {
                 expression(pattern, names);
                 if let Some(flags) = flags {
                     expression(flags, names);
                 }
             }
-            Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+            ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 if let Some(initial) = initial {
                     expression(initial, names);
                 }
             }
-            Expr::ArrowFn { .. } => {}
-            Expr::If {
+            ExprKind::ArrowFn { .. } => {}
+            ExprKind::If {
                 cond,
                 then_block,
                 else_block,
@@ -103,19 +104,19 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                     statements(block, names);
                 }
             }
-            Expr::In { key, object } => {
+            ExprKind::In { key, object } => {
                 expression(key, names);
                 expression(object, names);
             }
-            Expr::StrLit(_)
-            | Expr::RegexLit { .. }
-            | Expr::IntLit(_)
-            | Expr::UIntLit(_)
-            | Expr::FloatLit(_)
-            | Expr::BoolLit(_)
-            | Expr::Null
-            | Expr::Topic => {}
-            Expr::Spread(inner) => expression(inner, names),
+            ExprKind::StrLit(_)
+            | ExprKind::RegexLit { .. }
+            | ExprKind::IntLit(_)
+            | ExprKind::UIntLit(_)
+            | ExprKind::FloatLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::Null
+            | ExprKind::Topic => {}
+            ExprKind::Spread(inner) => expression(inner, names),
         }
     }
     fn statements(body: &[Stmt], names: &mut HashSet<String>) {
@@ -407,13 +408,13 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::Unknown => "unknown".to_string(),
         Type::Never => "never".to_string(),
         Type::Lit(expr) => {
-            let ut = match expr.as_ref() {
-                Expr::StrLit(_) => Type::Str,
-                Expr::RegexLit { .. } => Type::Regex,
-                Expr::IntLit(_) => Type::I32,
-                Expr::UIntLit(_) => Type::U128,
-                Expr::FloatLit(_) => Type::F64,
-                Expr::BoolLit(_) => Type::Bool,
+            let ut = match expr.as_ref().kind() {
+                ExprKind::StrLit(_) => Type::Str,
+                ExprKind::RegexLit { .. } => Type::Regex,
+                ExprKind::IntLit(_) => Type::I32,
+                ExprKind::UIntLit(_) => Type::U128,
+                ExprKind::FloatLit(_) => Type::F64,
+                ExprKind::BoolLit(_) => Type::Bool,
                 _ => Type::Never,
             };
             format!("lit_{}", mangle_type(&ut))

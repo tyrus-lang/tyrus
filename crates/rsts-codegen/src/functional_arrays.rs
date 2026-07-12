@@ -1,6 +1,7 @@
 //! Functional array methods and synchronous typed callback invocation.
 
 use super::*;
+use rsts_core::ast::ExprKind;
 
 struct ArrayView<'ctx> {
     slot: PointerValue<'ctx>,
@@ -54,7 +55,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         let element_type = element.as_ref().clone();
         let llvm_array_type = self.llvm_type(&array_type);
-        let slot = if let Expr::Ident(name) = object {
+        let slot = if let ExprKind::Ident(name) = object.kind() {
             self.load_var(name)
                 .map(|(slot, _)| slot)
                 .ok_or_else(|| format!("internal: array `{name}` was not found"))?
@@ -94,9 +95,9 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn callback_arity(&self, callback: &Expr) -> Result<usize, String> {
-        match callback {
-            Expr::ArrowFn { params, .. } => Ok(params.len()),
-            Expr::Ident(name) => self
+        match callback.kind() {
+            ExprKind::ArrowFn { params, .. } => Ok(params.len()),
+            ExprKind::Ident(name) => self
                 .expr_type_hint(callback)
                 .and_then(|ty| match ty {
                     Type::Function { params, .. } => Some(params.len()),
@@ -112,12 +113,12 @@ impl<'ctx> Codegen<'ctx> {
         callback: &Expr,
         available_params: &[Type],
     ) -> Option<Type> {
-        match callback {
-            Expr::Ident(_) => match self.expr_type_hint(callback)? {
+        match callback.kind() {
+            ExprKind::Ident(_) => match self.expr_type_hint(callback)? {
                 Type::Function { ret, .. } => Some(*ret),
                 _ => None,
             },
-            Expr::ArrowFn {
+            ExprKind::ArrowFn {
                 params,
                 ret_type,
                 body,
@@ -158,21 +159,21 @@ impl<'ctx> Codegen<'ctx> {
         expression: &Expr,
         bindings: &HashMap<String, Type>,
     ) -> Option<Type> {
-        match expression {
-            Expr::Ident(name) => bindings
+        match expression.kind() {
+            ExprKind::Ident(name) => bindings
                 .get(name)
                 .cloned()
                 .or_else(|| self.expr_type_hint(expression)),
-            Expr::IntLit(_) => Some(Type::I32),
-            Expr::UIntLit(_) => Some(Type::U128),
-            Expr::FloatLit(_) => Some(Type::F64),
-            Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
-            Expr::BoolLit(_) | Expr::Not(_) => Some(Type::Bool),
-            Expr::ArrayLit(values) => values.first().and_then(|value| {
+            ExprKind::IntLit(_) => Some(Type::I32),
+            ExprKind::UIntLit(_) => Some(Type::U128),
+            ExprKind::FloatLit(_) => Some(Type::F64),
+            ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => Some(Type::Str),
+            ExprKind::BoolLit(_) | ExprKind::Not(_) => Some(Type::Bool),
+            ExprKind::ArrayLit(values) => values.first().and_then(|value| {
                 self.contextual_expr_type_hint(value, bindings)
                     .map(|element| Type::Array(Box::new(element)))
             }),
-            Expr::BinOp { op, left, right } => {
+            ExprKind::BinOp { op, left, right } => {
                 if matches!(
                     op,
                     BinOp::Eq
@@ -215,8 +216,8 @@ impl<'ctx> Codegen<'ctx> {
         // Arrow functions passed directly as synchronous callbacks are non-escaping:
         // their environment is stack-allocated (no malloc) and captures are borrowed
         // by pointer rather than moved.  Stored function values are emitted as-is.
-        let closure = match callback {
-            Expr::ArrowFn {
+        let closure = match callback.kind() {
+            ExprKind::ArrowFn {
                 params: fn_params,
                 ret_type,
                 body,
@@ -1143,7 +1144,10 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let depth = match args.first() {
             None => 1,
-            Some(Expr::IntLit(depth)) if *depth >= 0 => *depth as usize,
+            Some(Expr {
+                kind: ExprKind::IntLit(depth),
+                ..
+            }) if *depth >= 0 => *depth as usize,
             Some(_) => {
                 return Err(
                     "error: `flat` depth must be a non-negative integer literal in native rsts"

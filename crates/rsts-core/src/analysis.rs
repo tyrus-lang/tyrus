@@ -1,3 +1,4 @@
+use crate::ast::ExprKind;
 use crate::ast::{
     contains_outer_topic, resolve_enum, Expr, Field, Item, Param, ParamPattern, Program, Stmt,
     TemplatePart, Type,
@@ -1107,18 +1108,18 @@ impl<'a> NodeSpanCollector<'a> {
 
     fn expression(&mut self, expr: &Expr) -> Range<usize> {
         let mut start = self.current_start();
-        match expr {
-            Expr::StrLit(value) => {
+        match expr.kind() {
+            ExprKind::StrLit(value) => {
                 self.seek(|token| matches!(token, Token::StringLit(text) if text == value));
                 start = self.last_start();
             }
-            Expr::RegexLit { pattern, flags } => {
+            ExprKind::RegexLit { pattern, flags } => {
                 self.seek(|token| {
                     matches!(token, Token::RegexLit(literal) if literal.pattern == *pattern && literal.flags == *flags)
                 });
                 start = self.last_start();
             }
-            Expr::NewRegex { pattern, flags } => {
+            ExprKind::NewRegex { pattern, flags } => {
                 self.seek(|token| matches!(token, Token::New));
                 start = self.last_start();
                 self.expression(pattern);
@@ -1126,14 +1127,14 @@ impl<'a> NodeSpanCollector<'a> {
                     self.expression(flags);
                 }
             }
-            Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+            ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 self.seek(|token| matches!(token, Token::New));
                 start = self.last_start();
                 if let Some(initial) = initial {
                     self.expression(initial);
                 }
             }
-            Expr::TemplateLit(parts) => {
+            ExprKind::TemplateLit(parts) => {
                 self.seek(|token| matches!(token, Token::TemplateLit(_)));
                 start = self.last_start();
                 let template_range = start..self.last_end();
@@ -1143,34 +1144,34 @@ impl<'a> NodeSpanCollector<'a> {
                     }
                 }
             }
-            Expr::IntLit(value) => {
+            ExprKind::IntLit(value) => {
                 self.seek(|token| {
                     matches!(token, Token::IntLit(number) if number == value)
                         || matches!(token, Token::IntOverflowLit(raw) if *value == i128::MIN && raw.parse::<u128>().is_ok_and(|magnitude| magnitude == i128::MAX as u128 + 1))
                 });
                 start = self.last_start();
             }
-            Expr::UIntLit(value) => {
+            ExprKind::UIntLit(value) => {
                 self.seek(|token| {
                     matches!(token, Token::IntOverflowLit(raw) if raw.parse::<u128>().is_ok_and(|number| number == *value))
                 });
                 start = self.last_start();
             }
-            Expr::FloatLit(value) => {
+            ExprKind::FloatLit(value) => {
                 self.seek(|token| matches!(token, Token::FloatLit(number) if number == value));
                 start = self.last_start();
             }
-            Expr::BoolLit(value) => {
+            ExprKind::BoolLit(value) => {
                 self.seek(|token| {
                     matches!((token, value), (Token::True, true) | (Token::False, false))
                 });
                 start = self.last_start();
             }
-            Expr::Null => {
+            ExprKind::Null => {
                 self.seek(|token| matches!(token, Token::Null));
                 start = self.last_start();
             }
-            Expr::ObjectLit(fields) => {
+            ExprKind::ObjectLit(fields) => {
                 self.seek(|token| matches!(token, Token::LBrace));
                 start = self.last_start();
                 for (name, value) in fields {
@@ -1187,7 +1188,7 @@ impl<'a> NodeSpanCollector<'a> {
                 }
                 self.seek(|token| matches!(token, Token::RBrace));
             }
-            Expr::ObjectUpdate { base, fields } => {
+            ExprKind::ObjectUpdate { base, fields } => {
                 self.seek(|token| matches!(token, Token::LBrace));
                 start = self.last_start();
                 self.expression(base);
@@ -1197,7 +1198,7 @@ impl<'a> NodeSpanCollector<'a> {
                 }
                 self.seek(|token| matches!(token, Token::RBrace));
             }
-            Expr::ArrayLit(values) => {
+            ExprKind::ArrayLit(values) => {
                 self.seek(|token| matches!(token, Token::LBracket));
                 start = self.last_start();
                 for value in values {
@@ -1205,31 +1206,32 @@ impl<'a> NodeSpanCollector<'a> {
                 }
                 self.seek(|token| matches!(token, Token::RBracket));
             }
-            Expr::Ident(name) => {
+            ExprKind::Ident(name) => {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
                 start = self.last_start();
             }
-            Expr::Topic => {
+            ExprKind::Topic => {
                 self.seek(|token| matches!(token, Token::Percent));
                 start = self.last_start();
             }
-            Expr::FieldAccess { object, field } | Expr::OptionalFieldAccess { object, field } => {
+            ExprKind::FieldAccess { object, field }
+            | ExprKind::OptionalFieldAccess { object, field } => {
                 start = self.expression(object).start;
                 self.seek(|token| matches!(token, Token::Ident(name) if name == field));
             }
-            Expr::IndexAccess { object, index } => {
+            ExprKind::IndexAccess { object, index } => {
                 start = self.expression(object).start;
                 self.expression(index);
                 self.seek(|token| matches!(token, Token::RBracket));
             }
-            Expr::Borrow { name, .. } => {
+            ExprKind::Borrow { name, .. } => {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
             }
-            Expr::BinOp { left, right, .. } => {
+            ExprKind::BinOp { left, right, .. } => {
                 start = self.expression(left).start;
                 self.expression(right);
             }
-            Expr::Pipeline { left, right } => {
+            ExprKind::Pipeline { left, right } => {
                 let piped = self.expression(left);
                 start = piped.start;
                 let previous_pipe_rhs = self.pipe_rhs;
@@ -1244,28 +1246,28 @@ impl<'a> NodeSpanCollector<'a> {
                 self.pipe_rhs = previous_pipe_rhs;
                 self.pending_piped = previous_piped;
             }
-            Expr::Not(inner)
-            | Expr::Neg(inner)
-            | Expr::BitNot(inner)
-            | Expr::Typeof(inner)
-            | Expr::Await(inner)
-            | Expr::Unwrap(inner)
-            | Expr::Spread(inner) => {
+            ExprKind::Not(inner)
+            | ExprKind::Neg(inner)
+            | ExprKind::BitNot(inner)
+            | ExprKind::Typeof(inner)
+            | ExprKind::Await(inner)
+            | ExprKind::Unwrap(inner)
+            | ExprKind::Spread(inner) => {
                 self.expression(inner);
             }
-            Expr::TypeAssert { value, .. } => {
+            ExprKind::TypeAssert { value, .. } => {
                 self.expression(value);
             }
-            Expr::ConstAssert(inner) => {
+            ExprKind::ConstAssert(inner) => {
                 self.expression(inner);
             }
-            Expr::PrefixIncr(inner)
-            | Expr::PrefixDecr(inner)
-            | Expr::PostfixIncr(inner)
-            | Expr::PostfixDecr(inner) => {
+            ExprKind::PrefixIncr(inner)
+            | ExprKind::PrefixDecr(inner)
+            | ExprKind::PostfixIncr(inner)
+            | ExprKind::PostfixDecr(inner) => {
                 self.expression(inner);
             }
-            Expr::Ternary {
+            ExprKind::Ternary {
                 cond,
                 then_expr,
                 else_expr,
@@ -1274,7 +1276,7 @@ impl<'a> NodeSpanCollector<'a> {
                 self.expression(then_expr);
                 self.expression(else_expr);
             }
-            Expr::FnCall { callee, args, .. } => {
+            ExprKind::FnCall { callee, args, .. } => {
                 let arg_offset = usize::from(std::mem::take(&mut self.pipe_rhs));
                 let piped_value = self.pending_piped.take();
                 self.seek(|token| matches!(token, Token::Ident(name) if name == callee));
@@ -1295,12 +1297,12 @@ impl<'a> NodeSpanCollector<'a> {
                     range: start..self.last_end(),
                 });
             }
-            Expr::MethodCall {
+            ExprKind::MethodCall {
                 object,
                 method,
                 args,
             }
-            | Expr::OptionalMethodCall {
+            | ExprKind::OptionalMethodCall {
                 object,
                 method,
                 args,
@@ -1311,7 +1313,7 @@ impl<'a> NodeSpanCollector<'a> {
                     self.expression(arg);
                 }
             }
-            Expr::ArrowFn { params, body, .. } => {
+            ExprKind::ArrowFn { params, body, .. } => {
                 for param in params {
                     self.param(param);
                 }
@@ -1319,7 +1321,7 @@ impl<'a> NodeSpanCollector<'a> {
                     self.statement(statement);
                 }
             }
-            Expr::If {
+            ExprKind::If {
                 cond,
                 then_block,
                 else_block,
@@ -1335,7 +1337,7 @@ impl<'a> NodeSpanCollector<'a> {
                     }
                 }
             }
-            Expr::In { key, object } => {
+            ExprKind::In { key, object } => {
                 self.expression(key);
                 self.seek(|token| matches!(token, Token::In));
                 self.expression(object);
@@ -1356,52 +1358,52 @@ impl<'a> NodeSpanCollector<'a> {
     }
 
     fn synthetic_expression(&mut self, expr: &Expr, range: &Range<usize>) {
-        match expr {
-            Expr::ObjectLit(fields) => {
+        match expr.kind() {
+            ExprKind::ObjectLit(fields) => {
                 for (_, value) in fields {
                     self.synthetic_expression(value, range);
                 }
             }
-            Expr::ObjectUpdate { base, fields } => {
+            ExprKind::ObjectUpdate { base, fields } => {
                 self.synthetic_expression(base, range);
                 for (_, value) in fields {
                     self.synthetic_expression(value, range);
                 }
             }
-            Expr::ArrayLit(values) => {
+            ExprKind::ArrayLit(values) => {
                 for value in values {
                     self.synthetic_expression(value, range);
                 }
             }
-            Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+            ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
                 self.synthetic_expression(object, range)
             }
-            Expr::IndexAccess { object, index } => {
+            ExprKind::IndexAccess { object, index } => {
                 self.synthetic_expression(object, range);
                 self.synthetic_expression(index, range);
             }
-            Expr::BinOp { left, right, .. } => {
+            ExprKind::BinOp { left, right, .. } => {
                 self.synthetic_expression(left, range);
                 self.synthetic_expression(right, range);
             }
-            Expr::Pipeline { left, right } => {
+            ExprKind::Pipeline { left, right } => {
                 self.synthetic_expression(left, range);
                 self.synthetic_expression(right, range);
             }
-            Expr::Not(inner)
-            | Expr::Neg(inner)
-            | Expr::BitNot(inner)
-            | Expr::Typeof(inner)
-            | Expr::Await(inner)
-            | Expr::Unwrap(inner)
-            | Expr::Spread(inner) => self.synthetic_expression(inner, range),
-            Expr::TypeAssert { value, .. } => self.synthetic_expression(value, range),
-            Expr::ConstAssert(inner) => self.synthetic_expression(inner, range),
-            Expr::PrefixIncr(inner)
-            | Expr::PrefixDecr(inner)
-            | Expr::PostfixIncr(inner)
-            | Expr::PostfixDecr(inner) => self.synthetic_expression(inner, range),
-            Expr::Ternary {
+            ExprKind::Not(inner)
+            | ExprKind::Neg(inner)
+            | ExprKind::BitNot(inner)
+            | ExprKind::Typeof(inner)
+            | ExprKind::Await(inner)
+            | ExprKind::Unwrap(inner)
+            | ExprKind::Spread(inner) => self.synthetic_expression(inner, range),
+            ExprKind::TypeAssert { value, .. } => self.synthetic_expression(value, range),
+            ExprKind::ConstAssert(inner) => self.synthetic_expression(inner, range),
+            ExprKind::PrefixIncr(inner)
+            | ExprKind::PrefixDecr(inner)
+            | ExprKind::PostfixIncr(inner)
+            | ExprKind::PostfixDecr(inner) => self.synthetic_expression(inner, range),
+            ExprKind::Ternary {
                 cond,
                 then_expr,
                 else_expr,
@@ -1410,37 +1412,37 @@ impl<'a> NodeSpanCollector<'a> {
                 self.synthetic_expression(then_expr, range);
                 self.synthetic_expression(else_expr, range);
             }
-            Expr::TemplateLit(parts) => {
+            ExprKind::TemplateLit(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(expr) = part {
                         self.synthetic_expression(expr, range);
                     }
                 }
             }
-            Expr::MethodCall { object, args, .. }
-            | Expr::OptionalMethodCall { object, args, .. } => {
+            ExprKind::MethodCall { object, args, .. }
+            | ExprKind::OptionalMethodCall { object, args, .. } => {
                 self.synthetic_expression(object, range);
                 for arg in args {
                     self.synthetic_expression(arg, range);
                 }
             }
-            Expr::FnCall { args, .. } => {
+            ExprKind::FnCall { args, .. } => {
                 for arg in args {
                     self.synthetic_expression(arg, range);
                 }
             }
-            Expr::NewRegex { pattern, flags } => {
+            ExprKind::NewRegex { pattern, flags } => {
                 self.synthetic_expression(pattern, range);
                 if let Some(flags) = flags {
                     self.synthetic_expression(flags, range);
                 }
             }
-            Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+            ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 if let Some(initial) = initial {
                     self.synthetic_expression(initial, range);
                 }
             }
-            Expr::If {
+            ExprKind::If {
                 cond,
                 then_block,
                 else_block,
@@ -1455,25 +1457,25 @@ impl<'a> NodeSpanCollector<'a> {
                     }
                 }
             }
-            Expr::ArrowFn { body, .. } => {
+            ExprKind::ArrowFn { body, .. } => {
                 for statement in body {
                     self.synthetic_statement(statement, range);
                 }
             }
-            Expr::In { key, object } => {
+            ExprKind::In { key, object } => {
                 self.synthetic_expression(key, range);
                 self.synthetic_expression(object, range);
             }
-            Expr::StrLit(_)
-            | Expr::RegexLit { .. }
-            | Expr::IntLit(_)
-            | Expr::UIntLit(_)
-            | Expr::FloatLit(_)
-            | Expr::BoolLit(_)
-            | Expr::Null
-            | Expr::Ident(_)
-            | Expr::Topic
-            | Expr::Borrow { .. } => {}
+            ExprKind::StrLit(_)
+            | ExprKind::RegexLit { .. }
+            | ExprKind::IntLit(_)
+            | ExprKind::UIntLit(_)
+            | ExprKind::FloatLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::Null
+            | ExprKind::Ident(_)
+            | ExprKind::Topic
+            | ExprKind::Borrow { .. } => {}
         }
         self.record(AstNodeKind::Expression, range.clone());
     }
@@ -3847,56 +3849,56 @@ fn collect_statement(
 }
 
 fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPrototype>>) {
-    match expr {
-        Expr::ObjectLit(fields) => {
+    match expr.kind() {
+        ExprKind::ObjectLit(fields) => {
             for (_, value) in fields {
                 collect_expr(value, prototypes);
             }
         }
-        Expr::ObjectUpdate { base, fields } => {
+        ExprKind::ObjectUpdate { base, fields } => {
             collect_expr(base, prototypes);
             for (_, value) in fields {
                 collect_expr(value, prototypes);
             }
         }
-        Expr::ArrayLit(values) => {
+        ExprKind::ArrayLit(values) => {
             for value in values {
                 collect_expr(value, prototypes);
             }
         }
-        Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+        ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             collect_expr(object, prototypes)
         }
-        Expr::IndexAccess { object, index } => {
+        ExprKind::IndexAccess { object, index } => {
             collect_expr(object, prototypes);
             collect_expr(index, prototypes);
         }
-        Expr::ArrowFn { params, body, .. } => {
+        ExprKind::ArrowFn { params, body, .. } => {
             collect_params(params, prototypes);
             collect_statements(body, prototypes);
         }
-        Expr::BinOp { left, right, .. } => {
+        ExprKind::BinOp { left, right, .. } => {
             collect_expr(left, prototypes);
             collect_expr(right, prototypes);
         }
-        Expr::Pipeline { left, right } => {
+        ExprKind::Pipeline { left, right } => {
             collect_expr(left, prototypes);
             collect_expr(right, prototypes);
         }
-        Expr::Not(inner)
-        | Expr::Neg(inner)
-        | Expr::BitNot(inner)
-        | Expr::Typeof(inner)
-        | Expr::Await(inner)
-        | Expr::Unwrap(inner)
-        | Expr::Spread(inner) => collect_expr(inner, prototypes),
-        Expr::TypeAssert { value, .. } => collect_expr(value, prototypes),
-        Expr::ConstAssert(inner) => collect_expr(inner, prototypes),
-        Expr::PrefixIncr(inner)
-        | Expr::PrefixDecr(inner)
-        | Expr::PostfixIncr(inner)
-        | Expr::PostfixDecr(inner) => collect_expr(inner, prototypes),
-        Expr::Ternary {
+        ExprKind::Not(inner)
+        | ExprKind::Neg(inner)
+        | ExprKind::BitNot(inner)
+        | ExprKind::Typeof(inner)
+        | ExprKind::Await(inner)
+        | ExprKind::Unwrap(inner)
+        | ExprKind::Spread(inner) => collect_expr(inner, prototypes),
+        ExprKind::TypeAssert { value, .. } => collect_expr(value, prototypes),
+        ExprKind::ConstAssert(inner) => collect_expr(inner, prototypes),
+        ExprKind::PrefixIncr(inner)
+        | ExprKind::PrefixDecr(inner)
+        | ExprKind::PostfixIncr(inner)
+        | ExprKind::PostfixDecr(inner) => collect_expr(inner, prototypes),
+        ExprKind::Ternary {
             cond,
             then_expr,
             else_expr,
@@ -3905,36 +3907,37 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
             collect_expr(then_expr, prototypes);
             collect_expr(else_expr, prototypes);
         }
-        Expr::TemplateLit(parts) => {
+        ExprKind::TemplateLit(parts) => {
             for part in parts {
                 if let TemplatePart::Expr(expr) = part {
                     collect_expr(expr, prototypes);
                 }
             }
         }
-        Expr::MethodCall { object, args, .. } | Expr::OptionalMethodCall { object, args, .. } => {
+        ExprKind::MethodCall { object, args, .. }
+        | ExprKind::OptionalMethodCall { object, args, .. } => {
             collect_expr(object, prototypes);
             for arg in args {
                 collect_expr(arg, prototypes);
             }
         }
-        Expr::FnCall { args, .. } => {
+        ExprKind::FnCall { args, .. } => {
             for arg in args {
                 collect_expr(arg, prototypes);
             }
         }
-        Expr::NewRegex { pattern, flags } => {
+        ExprKind::NewRegex { pattern, flags } => {
             collect_expr(pattern, prototypes);
             if let Some(flags) = flags {
                 collect_expr(flags, prototypes);
             }
         }
-        Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+        ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
                 collect_expr(initial, prototypes);
             }
         }
-        Expr::If {
+        ExprKind::If {
             cond,
             then_block,
             else_block,
@@ -3945,20 +3948,20 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
                 collect_statements(block, prototypes);
             }
         }
-        Expr::In { key, object } => {
+        ExprKind::In { key, object } => {
             collect_expr(key, prototypes);
             collect_expr(object, prototypes);
         }
-        Expr::StrLit(_)
-        | Expr::RegexLit { .. }
-        | Expr::IntLit(_)
-        | Expr::UIntLit(_)
-        | Expr::FloatLit(_)
-        | Expr::BoolLit(_)
-        | Expr::Null
-        | Expr::Ident(_)
-        | Expr::Topic
-        | Expr::Borrow { .. } => {}
+        ExprKind::StrLit(_)
+        | ExprKind::RegexLit { .. }
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null
+        | ExprKind::Ident(_)
+        | ExprKind::Topic
+        | ExprKind::Borrow { .. } => {}
     }
 }
 

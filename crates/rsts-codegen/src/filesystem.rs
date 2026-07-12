@@ -1,6 +1,7 @@
 //! Native filesystem operation emission.
 
 use super::*;
+use rsts_core::ast::ExprKind;
 
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_read_file_sync(
@@ -13,9 +14,9 @@ impl<'ctx> Codegen<'ctx> {
                 args.len()
             ));
         }
-        match &args[1] {
-            Expr::StrLit(encoding) if encoding == "utf8" || encoding == "utf-8" => {}
-            Expr::StrLit(encoding) => {
+        match &args[1].kind() {
+            ExprKind::StrLit(encoding) if encoding == "utf8" || encoding == "utf-8" => {}
+            ExprKind::StrLit(encoding) => {
                 return Err(format!(
                     "error: unsupported encoding `{encoding}`; use `utf8` or `utf-8`"
                 ));
@@ -145,9 +146,9 @@ impl<'ctx> Codegen<'ctx> {
             ));
         }
         if let Some(encoding) = args.get(2) {
-            match encoding {
-                Expr::StrLit(encoding) if encoding == "utf8" || encoding == "utf-8" => {}
-                Expr::StrLit(encoding) => {
+            match encoding.kind() {
+                ExprKind::StrLit(encoding) if encoding == "utf8" || encoding == "utf-8" => {}
+                ExprKind::StrLit(encoding) => {
                     return Err(format!(
                         "error: unsupported encoding `{encoding}`; use `utf8` or `utf-8`"
                     ));

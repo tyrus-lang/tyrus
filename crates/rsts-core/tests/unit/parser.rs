@@ -1,4 +1,5 @@
 use super::*;
+use crate::ast::ExprKind;
 use logos::Logos;
 
 fn parse(source: &str) -> Program {
@@ -13,7 +14,13 @@ fn omitted_annotation_parses_as_infer() {
         panic!("expected variable declaration");
     };
     assert!(matches!(ty, Type::Infer));
-    assert!(matches!(value, Some(Expr::IntLit(42))));
+    assert!(matches!(
+        value,
+        Some(Expr {
+            kind: ExprKind::IntLit(42),
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -34,7 +41,7 @@ fn parses_regular_expression_literals() {
     assert!(matches!(ty, Type::Regex));
     assert!(matches!(
         value,
-        Some(Expr::RegexLit { pattern, flags })
+        Some(Expr { kind: ExprKind::RegexLit { pattern, flags }, .. })
             if pattern == "^[a-z0-9-]+$" && flags == "i"
     ));
 }
@@ -46,13 +53,17 @@ fn parses_regexp_constructor_expression() {
         panic!("expected variable declaration");
     };
     assert!(matches!(ty, Type::Regex));
-    let Some(Expr::NewRegex { pattern, flags }) = value else {
+    let Some(Expr {
+        kind: ExprKind::NewRegex { pattern, flags },
+        ..
+    }) = value
+    else {
         panic!("expected RegExp constructor expression");
     };
-    assert!(matches!(pattern.as_ref(), Expr::StrLit(value) if value == "^[a-z0-9-]+$"));
+    assert!(matches!(pattern.as_ref().kind(), ExprKind::StrLit(value) if value == "^[a-z0-9-]+$"));
     assert!(matches!(
         flags.as_deref(),
-        Some(Expr::StrLit(value)) if value == "i"
+        Some(Expr { kind: ExprKind::StrLit(value), .. }) if value == "i"
     ));
 }
 
@@ -214,7 +225,7 @@ fn parses_for_of_loop() {
     };
     assert!(!mutable);
     assert_eq!(name, "value");
-    assert!(matches!(iterable, Expr::Ident(name) if name == "values"));
+    assert!(matches!(iterable.kind(), ExprKind::Ident(name) if name == "values"));
 }
 
 #[test]
@@ -226,7 +237,10 @@ fn parses_typeof_expression() {
     assert!(matches!(
         &body[0],
         Stmt::VarDecl {
-            value: Some(Expr::Typeof(..)),
+            value: Some(Expr {
+                kind: ExprKind::Typeof(..),
+                ..
+            }),
             ..
         }
     ));
@@ -251,7 +265,7 @@ fn parses_typescript_style_tuple_types() {
         &body[0],
         Stmt::VarDecl {
             ty: Type::Tuple(elements),
-            value: Some(Expr::ArrayLit(values)),
+            value: Some(Expr { kind: ExprKind::ArrayLit(values), .. }),
             ..
         } if matches!(elements.as_slice(), [Type::F64, Type::F64]) && values.len() == 2
     ));
@@ -269,7 +283,7 @@ fn parses_full_numeric_types_and_numeric_constants() {
         &body[0],
         Stmt::VarDecl {
             ty: Type::I128,
-            value: Some(Expr::FieldAccess { field, .. }),
+            value: Some(Expr { kind: ExprKind::FieldAccess { field, .. }, .. }),
             ..
         } if field == "MAX"
     ));
@@ -277,7 +291,7 @@ fn parses_full_numeric_types_and_numeric_constants() {
         &body[1],
         Stmt::VarDecl {
             ty: Type::Usize,
-            value: Some(Expr::FieldAccess { field, .. }),
+            value: Some(Expr { kind: ExprKind::FieldAccess { field, .. }, .. }),
             ..
         } if field == "MIN"
     ));
@@ -285,7 +299,7 @@ fn parses_full_numeric_types_and_numeric_constants() {
         &body[2],
         Stmt::VarDecl {
             ty: Type::F128,
-            value: Some(Expr::FieldAccess { field, .. }),
+            value: Some(Expr { kind: ExprKind::FieldAccess { field, .. }, .. }),
             ..
         } if field == "MAX"
     ));
@@ -293,7 +307,7 @@ fn parses_full_numeric_types_and_numeric_constants() {
         &body[3],
         Stmt::VarDecl {
             ty: Type::Isize,
-            value: Some(Expr::FieldAccess { field, .. }),
+            value: Some(Expr { kind: ExprKind::FieldAccess { field, .. }, .. }),
             ..
         } if field == "MAX"
     ));
@@ -320,10 +334,14 @@ fn parses_optional_object_fields_and_object_update() {
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[2] else {
         panic!("expected updated object declaration");
     };
-    let Some(Expr::ObjectUpdate { base, fields }) = value else {
+    let Some(Expr {
+        kind: ExprKind::ObjectUpdate { base, fields },
+        ..
+    }) = value
+    else {
         panic!("expected object update");
     };
-    assert!(matches!(base.as_ref(), Expr::Ident(name) if name == "user"));
+    assert!(matches!(base.as_ref().kind(), ExprKind::Ident(name) if name == "user"));
     assert_eq!(fields.len(), 1);
     assert_eq!(fields[0].0, "name");
 }
@@ -340,7 +358,13 @@ fn parses_arrow_function_as_a_typed_value() {
         panic!("expected variable declaration");
     };
     assert!(matches!(ty, Type::Function { .. }));
-    assert!(matches!(value, Some(Expr::ArrowFn { .. })));
+    assert!(matches!(
+        value,
+        Some(Expr {
+            kind: ExprKind::ArrowFn { .. },
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -350,14 +374,20 @@ fn parses_template_literal_with_interpolation() {
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
     };
-    let Stmt::Expr(Expr::MethodCall { args, .. }) = &body[0] else {
+    let Stmt::Expr(Expr {
+        kind: ExprKind::MethodCall { args, .. },
+        ..
+    }) = &body[0]
+    else {
         panic!("expected console method call");
     };
-    let Expr::TemplateLit(parts) = &args[0] else {
+    let ExprKind::TemplateLit(parts) = &args[0].kind() else {
         panic!("expected template literal");
     };
     assert!(matches!(&parts[0], TemplatePart::Text(text) if text == "Hello, "));
-    assert!(matches!(&parts[1], TemplatePart::Expr(Expr::Ident(name)) if name == "name"));
+    assert!(
+        matches!(&parts[1], TemplatePart::Expr(Expr { kind: ExprKind::Ident(name), .. }) if name == "name")
+    );
 }
 
 #[test]
@@ -368,11 +398,17 @@ fn parses_multiline_template_literal_with_unicode_escapes() {
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[1] else {
         panic!("expected variable declaration");
     };
-    let Some(Expr::TemplateLit(parts)) = value else {
+    let Some(Expr {
+        kind: ExprKind::TemplateLit(parts),
+        ..
+    }) = value
+    else {
         panic!("expected template literal");
     };
     assert!(matches!(&parts[0], TemplatePart::Text(text) if text == "Olá, "));
-    assert!(matches!(&parts[1], TemplatePart::Expr(Expr::Ident(name)) if name == "name"));
+    assert!(
+        matches!(&parts[1], TemplatePart::Expr(Expr { kind: ExprKind::Ident(name), .. }) if name == "name")
+    );
     assert!(matches!(&parts[2], TemplatePart::Text(text) if text == "\nwelcome"));
 }
 
@@ -392,15 +428,25 @@ fn parses_array_types_literals_indexing_and_length() {
         panic!("expected array declaration");
     };
     assert_eq!(ty, &Type::Array(Box::new(Type::Str)));
-    assert!(matches!(value, Some(Expr::ArrayLit(values)) if values.len() == 2));
+    assert!(
+        matches!(value, Some(Expr { kind: ExprKind::ArrayLit(values), .. }) if values.len() == 2)
+    );
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[2] else {
         panic!("expected indexed declaration");
     };
-    assert!(matches!(value, Some(Expr::IndexAccess { .. })));
+    assert!(matches!(
+        value,
+        Some(Expr {
+            kind: ExprKind::IndexAccess { .. },
+            ..
+        })
+    ));
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[3] else {
         panic!("expected length declaration");
     };
-    assert!(matches!(value, Some(Expr::FieldAccess { field, .. }) if field == "length"));
+    assert!(
+        matches!(value, Some(Expr { kind: ExprKind::FieldAccess { field, .. }, .. }) if field == "length")
+    );
     assert!(matches!(
         program.items[5],
         Item::Stmt(Stmt::IndexAssign { .. })
@@ -424,7 +470,11 @@ fn parses_typescript_style_generic_functions_and_calls() {
     assert_eq!(params[0].ty, Type::Generic("T".to_string()));
     assert_eq!(ret_type, &Type::Generic("T".to_string()));
     let Item::Stmt(Stmt::VarDecl {
-        value: Some(Expr::FnCall { type_args, .. }),
+        value:
+            Some(Expr {
+                kind: ExprKind::FnCall { type_args, .. },
+                ..
+            }),
         ..
     }) = &program.items[1]
     else {
@@ -442,15 +492,19 @@ fn parses_contextually_typed_arrow_functions() {
         panic!("expected function declaration");
     };
     let Stmt::VarDecl {
-        value: Some(Expr::MethodCall { args, .. }),
+        value:
+            Some(Expr {
+                kind: ExprKind::MethodCall { args, .. },
+                ..
+            }),
         ..
     } = &body[1]
     else {
         panic!("expected map call");
     };
-    let Expr::ArrowFn {
+    let ExprKind::ArrowFn {
         params, ret_type, ..
-    } = &args[0]
+    } = args[0].kind()
     else {
         panic!("expected arrow callback");
     };
@@ -484,7 +538,11 @@ fn preserves_async_function_markers() {
         panic!("expected main function");
     };
     let Stmt::VarDecl {
-        value: Some(Expr::ArrowFn { is_async, .. }),
+        value:
+            Some(Expr {
+                kind: ExprKind::ArrowFn { is_async, .. },
+                ..
+            }),
         ..
     } = &body[0]
     else {
@@ -502,7 +560,7 @@ fn parses_await_expression() {
     };
     assert!(matches!(
         &body[0],
-        Stmt::Return(Some(Expr::Await(inner))) if matches!(inner.as_ref(), Expr::Ident(name) if name == "value")
+        Stmt::Return(Some(Expr { kind: ExprKind::Await(inner), .. })) if matches!(inner.as_ref().kind(), ExprKind::Ident(name) if name == "value")
     ));
 }
 
@@ -512,26 +570,33 @@ fn parses_modulo_and_right_associative_exponentiation() {
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[0] else {
         panic!("expected variable declaration");
     };
-    let Some(Expr::BinOp {
-        op: BinOp::Mul,
-        left,
-        right,
+    let Some(Expr {
+        kind:
+            ExprKind::BinOp {
+                op: BinOp::Mul,
+                left,
+                right,
+            },
+        ..
     }) = value
     else {
         panic!("expected multiplication at the root");
     };
-    assert!(matches!(left.as_ref(), Expr::BinOp { op: BinOp::Mod, .. }));
-    let Expr::BinOp {
+    assert!(matches!(
+        left.as_ref().kind(),
+        ExprKind::BinOp { op: BinOp::Mod, .. }
+    ));
+    let ExprKind::BinOp {
         op: BinOp::Pow,
         right: nested_power,
         ..
-    } = right.as_ref()
+    } = right.kind()
     else {
         panic!("expected exponentiation");
     };
     assert!(matches!(
-        nested_power.as_ref(),
-        Expr::BinOp { op: BinOp::Pow, .. }
+        nested_power.kind(),
+        ExprKind::BinOp { op: BinOp::Pow, .. }
     ));
 }
 
@@ -615,10 +680,14 @@ fn parses_bitwise_operators() {
     let Stmt::VarDecl { value, .. } = &body[0] else {
         panic!("expected variable declaration");
     };
-    let Some(Expr::BinOp {
-        op: _op,
-        left: _left,
-        right: _right,
+    let Some(Expr {
+        kind:
+            ExprKind::BinOp {
+                op: _op,
+                left: _left,
+                right: _right,
+            },
+        ..
     }) = value
     else {
         panic!("expected binary operation");
@@ -634,7 +703,13 @@ fn parses_bitwise_not() {
     let Stmt::VarDecl { value, .. } = &body[0] else {
         panic!("expected variable declaration");
     };
-    assert!(matches!(value, Some(Expr::BitNot(_))));
+    assert!(matches!(
+        value,
+        Some(Expr {
+            kind: ExprKind::BitNot(_),
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -705,7 +780,9 @@ fn parses_interfaces_object_literals_and_field_access() {
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[1] else {
         panic!("expected object declaration");
     };
-    assert!(matches!(value, Some(Expr::ObjectLit(fields)) if fields.len() == 2));
+    assert!(
+        matches!(value, Some(Expr { kind: ExprKind::ObjectLit(fields), .. }) if fields.len() == 2)
+    );
 }
 
 #[test]
@@ -720,13 +797,13 @@ fn parses_const_assertions() {
         panic!("expected variable declaration");
     };
     assert!(
-        matches!(value, Some(Expr::ConstAssert(inner)) if matches!(inner.as_ref(), Expr::StrLit(value) if value == "ready"))
+        matches!(value, Some(Expr { kind: ExprKind::ConstAssert(inner), .. }) if matches!(inner.as_ref().kind(), ExprKind::StrLit(value) if value == "ready"))
     );
     let Item::Stmt(Stmt::VarDecl { value, .. }) = &program.items[1] else {
         panic!("expected variable declaration");
     };
     assert!(
-        matches!(value, Some(Expr::ConstAssert(inner)) if matches!(inner.as_ref(), Expr::ObjectLit(fields) if fields.len() == 2))
+        matches!(value, Some(Expr { kind: ExprKind::ConstAssert(inner), .. }) if matches!(inner.as_ref().kind(), ExprKind::ObjectLit(fields) if fields.len() == 2))
     );
 }
 
@@ -740,11 +817,11 @@ fn pipe_operator_is_left_associative() {
         panic!("expected variable declaration");
     };
     // (x |> a) |> b
-    let Expr::Pipeline { left, right } = value else {
+    let ExprKind::Pipeline { left, right } = value.kind() else {
         panic!("expected pipeline, got {value:?}");
     };
-    assert!(matches!(right.as_ref(), Expr::Ident(name) if name == "b"));
-    assert!(matches!(left.as_ref(), Expr::Pipeline { .. }));
+    assert!(matches!(right.as_ref().kind(), ExprKind::Ident(name) if name == "b"));
+    assert!(matches!(left.as_ref().kind(), ExprKind::Pipeline { .. }));
 }
 
 #[test]
@@ -757,11 +834,11 @@ fn pipe_operator_binds_looser_than_arithmetic() {
     else {
         panic!("expected variable declaration");
     };
-    let Expr::Pipeline { left, right } = value else {
+    let ExprKind::Pipeline { left, right } = value.kind() else {
         panic!("expected pipeline");
     };
-    assert!(matches!(left.as_ref(), Expr::BinOp { .. }));
-    assert!(matches!(right.as_ref(), Expr::Ident(name) if name == "f"));
+    assert!(matches!(left.as_ref().kind(), ExprKind::BinOp { .. }));
+    assert!(matches!(right.as_ref().kind(), ExprKind::Ident(name) if name == "f"));
 }
 
 #[test]
@@ -773,10 +850,10 @@ fn pipe_operator_right_can_be_a_call() {
     else {
         panic!("expected variable declaration");
     };
-    let Expr::Pipeline { right, .. } = value else {
+    let ExprKind::Pipeline { right, .. } = value.kind() else {
         panic!("expected pipeline");
     };
-    assert!(matches!(right.as_ref(), Expr::FnCall { callee, .. } if callee == "style"));
+    assert!(matches!(right.as_ref().kind(), ExprKind::FnCall { callee, .. } if callee == "style"));
 }
 
 #[test]
@@ -788,51 +865,51 @@ fn pipe_operator_right_can_use_topic_token() {
     else {
         panic!("expected variable declaration");
     };
-    let Expr::Pipeline { right, .. } = value else {
+    let ExprKind::Pipeline { right, .. } = value.kind() else {
         panic!("expected pipeline");
     };
-    let Expr::FnCall { args, .. } = right.as_ref() else {
+    let ExprKind::FnCall { args, .. } = right.as_ref().kind() else {
         panic!("expected topic inside call");
     };
-    assert!(matches!(&args[1], Expr::Topic));
+    assert!(matches!(&args[1].kind(), ExprKind::Topic));
 }
 
 #[test]
 fn desugar_pipeline_injects_first_argument() {
     use crate::ast::desugar_pipeline;
-    let x = Expr::Ident("x".to_string());
+    let x = Expr::synthetic(ExprKind::Ident("x".to_string()));
     // x |> f  ->  f(x)
-    let call = desugar_pipeline(&x, &Expr::Ident("f".to_string())).unwrap();
-    let Expr::FnCall { callee, args, .. } = &call else {
+    let call = desugar_pipeline(&x, &Expr::synthetic(ExprKind::Ident("f".to_string()))).unwrap();
+    let ExprKind::FnCall { callee, args, .. } = &call.kind() else {
         panic!("expected FnCall");
     };
     assert_eq!(callee, "f");
     assert_eq!(args.len(), 1);
-    assert!(matches!(&args[0], Expr::Ident(name) if name == "x"));
+    assert!(matches!(&args[0].kind(), ExprKind::Ident(name) if name == "x"));
     // x |> a.b  ->  a.b(x)
-    let member = Expr::FieldAccess {
-        object: Box::new(Expr::Ident("a".to_string())),
+    let member = Expr::synthetic(ExprKind::FieldAccess {
+        object: Box::new(Expr::synthetic(ExprKind::Ident("a".to_string()))),
         field: "b".to_string(),
-    };
+    });
     let method = desugar_pipeline(&x, &member).unwrap();
     assert!(
-        matches!(&method, Expr::MethodCall { method, args, .. } if method == "b" && args.len() == 1)
+        matches!(&method.kind(), ExprKind::MethodCall { method, args, .. } if method == "b" && args.len() == 1)
     );
     // x |> f(y)  ->  f(x, y): x is injected at index 0
-    let existing = Expr::FnCall {
+    let existing = Expr::synthetic(ExprKind::FnCall {
         callee: "f".to_string(),
         type_args: Vec::new(),
-        args: vec![Expr::Ident("y".to_string())],
-    };
+        args: vec![Expr::synthetic(ExprKind::Ident("y".to_string()))],
+    });
     let injected = desugar_pipeline(&x, &existing).unwrap();
-    let Expr::FnCall { args, .. } = &injected else {
+    let ExprKind::FnCall { args, .. } = &injected.kind() else {
         panic!("expected FnCall");
     };
     assert_eq!(args.len(), 2);
-    assert!(matches!(&args[0], Expr::Ident(name) if name == "x"));
-    assert!(matches!(&args[1], Expr::Ident(name) if name == "y"));
+    assert!(matches!(&args[0].kind(), ExprKind::Ident(name) if name == "x"));
+    assert!(matches!(&args[1].kind(), ExprKind::Ident(name) if name == "y"));
     // Non-callable right side is not desugarable.
-    assert!(desugar_pipeline(&x, &Expr::IntLit(5)).is_none());
+    assert!(desugar_pipeline(&x, &Expr::synthetic(ExprKind::IntLit(5))).is_none());
 }
 
 #[test]
@@ -846,7 +923,7 @@ fn object_literal_allows_keyword_property_names() {
     else {
         panic!("expected variable declaration");
     };
-    let Expr::ObjectLit(fields) = value else {
+    let ExprKind::ObjectLit(fields) = value.kind() else {
         panic!("expected object literal");
     };
     let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
@@ -862,7 +939,7 @@ fn object_literal_allows_numeric_property_names() {
     else {
         panic!("expected variable declaration");
     };
-    let Expr::ObjectLit(fields) = value else {
+    let ExprKind::ObjectLit(fields) = value.kind() else {
         panic!("expected object literal");
     };
     let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
@@ -1023,4 +1100,71 @@ fn parses_typed_throws_clause() {
             Type::Named("FileError".to_string())
         ]
     );
+}
+
+#[test]
+fn every_parsed_expression_carries_the_span_it_was_written_at() {
+    // The point of the whole node/kind split: a node knows where it came from.
+    // A span must cover exactly the text the node was parsed from, so a
+    // diagnostic can be anchored on it without re-finding anything.
+    let source = "const total: i32 = 1 + 22 * 333;\n";
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let Item::Stmt(Stmt::VarDecl {
+        value: Some(value), ..
+    }) = &program.items[0]
+    else {
+        panic!("expected a variable declaration");
+    };
+
+    // The initializer spans the whole expression.
+    assert_eq!(&source[value.span.to_range()], "1 + 22 * 333");
+    let ExprKind::BinOp { left, right, .. } = value.kind() else {
+        panic!("expected an addition");
+    };
+    assert_eq!(&source[left.span.to_range()], "1");
+    // The multiplication binds tighter, so it spans only its own operands.
+    assert_eq!(&source[right.span.to_range()], "22 * 333");
+    let ExprKind::BinOp { left, right, .. } = right.kind() else {
+        panic!("expected a multiplication");
+    };
+    assert_eq!(&source[left.span.to_range()], "22");
+    assert_eq!(&source[right.span.to_range()], "333");
+}
+
+#[test]
+fn a_span_distinguishes_two_uses_of_the_same_name() {
+    // This is the bug the migration exists to kill. The old ranges were found by
+    // searching the token stream for a name, so two mentions of `value` were
+    // indistinguishable and a diagnostic landed on the last one. Spans tell them
+    // apart by construction.
+    let source = "const main = (): void => {\n    log(value);\n    log(value);\n};\n";
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let mut spans = Vec::new();
+    for item in &program.items {
+        let Item::FnDecl { body, .. } = item else {
+            continue;
+        };
+        for statement in body {
+            let Stmt::Expr(expr) = statement else {
+                continue;
+            };
+            let ExprKind::FnCall { args, .. } = expr.kind() else {
+                continue;
+            };
+            spans.push(args[0].span);
+        }
+    }
+
+    assert_eq!(spans.len(), 2, "expected both mentions of `value`");
+    assert_ne!(spans[0], spans[1], "each mention must carry its own span");
+    assert_eq!(&source[spans[0].to_range()], "value");
+    assert_eq!(&source[spans[1].to_range()], "value");
+    // The first mention is on line 2, the second on line 3.
+    assert!(spans[0].end < spans[1].start);
 }

@@ -98,18 +98,51 @@ pub fn http_status_enum() -> ResolvedEnum {
         repr: Type::I32,
         nominal: false,
         members: vec![
-            ("Ok".to_string(), Expr::IntLit(200)),
-            ("Created".to_string(), Expr::IntLit(201)),
-            ("Accepted".to_string(), Expr::IntLit(202)),
-            ("NoContent".to_string(), Expr::IntLit(204)),
-            ("BadRequest".to_string(), Expr::IntLit(400)),
-            ("Unauthorized".to_string(), Expr::IntLit(401)),
-            ("Forbidden".to_string(), Expr::IntLit(403)),
-            ("NotFound".to_string(), Expr::IntLit(404)),
-            ("Conflict".to_string(), Expr::IntLit(409)),
-            ("UnprocessableEntity".to_string(), Expr::IntLit(422)),
-            ("TooManyRequests".to_string(), Expr::IntLit(429)),
-            ("InternalServerError".to_string(), Expr::IntLit(500)),
+            ("Ok".to_string(), Expr::synthetic(ExprKind::IntLit(200))),
+            (
+                "Created".to_string(),
+                Expr::synthetic(ExprKind::IntLit(201)),
+            ),
+            (
+                "Accepted".to_string(),
+                Expr::synthetic(ExprKind::IntLit(202)),
+            ),
+            (
+                "NoContent".to_string(),
+                Expr::synthetic(ExprKind::IntLit(204)),
+            ),
+            (
+                "BadRequest".to_string(),
+                Expr::synthetic(ExprKind::IntLit(400)),
+            ),
+            (
+                "Unauthorized".to_string(),
+                Expr::synthetic(ExprKind::IntLit(401)),
+            ),
+            (
+                "Forbidden".to_string(),
+                Expr::synthetic(ExprKind::IntLit(403)),
+            ),
+            (
+                "NotFound".to_string(),
+                Expr::synthetic(ExprKind::IntLit(404)),
+            ),
+            (
+                "Conflict".to_string(),
+                Expr::synthetic(ExprKind::IntLit(409)),
+            ),
+            (
+                "UnprocessableEntity".to_string(),
+                Expr::synthetic(ExprKind::IntLit(422)),
+            ),
+            (
+                "TooManyRequests".to_string(),
+                Expr::synthetic(ExprKind::IntLit(429)),
+            ),
+            (
+                "InternalServerError".to_string(),
+                Expr::synthetic(ExprKind::IntLit(500)),
+            ),
         ],
     }
 }
@@ -822,59 +855,60 @@ impl Renamer {
     }
 
     fn rename_expr(&mut self, expr: &mut Expr) {
-        match expr {
-            Expr::ObjectLit(fields) => {
+        // Rewriting in place keeps the node's span: only the kind changes.
+        match &mut expr.kind {
+            ExprKind::ObjectLit(fields) => {
                 for (_, value) in fields {
                     self.rename_expr(value);
                 }
             }
-            Expr::ObjectUpdate { base, fields } => {
+            ExprKind::ObjectUpdate { base, fields } => {
                 self.rename_expr(base);
                 for (_, value) in fields {
                     self.rename_expr(value);
                 }
             }
-            Expr::ArrayLit(values) => {
+            ExprKind::ArrayLit(values) => {
                 for value in values {
                     self.rename_expr(value);
                 }
             }
-            Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+            ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
                 self.rename_expr(object)
             }
-            Expr::IndexAccess { object, index } => {
+            ExprKind::IndexAccess { object, index } => {
                 self.rename_expr(object);
                 self.rename_expr(index);
             }
-            Expr::Ident(name) => *name = self.rename_reference(name),
-            Expr::Borrow { name, .. } => *name = self.rename_reference(name),
-            Expr::FnCall { callee, args, .. } => {
+            ExprKind::Ident(name) => *name = self.rename_reference(name),
+            ExprKind::Borrow { name, .. } => *name = self.rename_reference(name),
+            ExprKind::FnCall { callee, args, .. } => {
                 *callee = self.rename_reference(callee);
                 for arg in args {
                     self.rename_expr(arg);
                 }
             }
-            Expr::BinOp { left, right, .. } => {
+            ExprKind::BinOp { left, right, .. } => {
                 self.rename_expr(left);
                 self.rename_expr(right);
             }
-            Expr::Pipeline { left, right } => {
+            ExprKind::Pipeline { left, right } => {
                 self.rename_expr(left);
                 self.rename_expr(right);
             }
-            Expr::Not(inner)
-            | Expr::Neg(inner)
-            | Expr::BitNot(inner)
-            | Expr::Typeof(inner)
-            | Expr::Unwrap(inner)
-            | Expr::Spread(inner) => self.rename_expr(inner),
-            Expr::TypeAssert { value, .. } => self.rename_expr(value),
-            Expr::ConstAssert(inner) => self.rename_expr(inner),
-            Expr::PrefixIncr(inner)
-            | Expr::PrefixDecr(inner)
-            | Expr::PostfixIncr(inner)
-            | Expr::PostfixDecr(inner) => self.rename_expr(inner),
-            Expr::Ternary {
+            ExprKind::Not(inner)
+            | ExprKind::Neg(inner)
+            | ExprKind::BitNot(inner)
+            | ExprKind::Typeof(inner)
+            | ExprKind::Unwrap(inner)
+            | ExprKind::Spread(inner) => self.rename_expr(inner),
+            ExprKind::TypeAssert { value, .. } => self.rename_expr(value),
+            ExprKind::ConstAssert(inner) => self.rename_expr(inner),
+            ExprKind::PrefixIncr(inner)
+            | ExprKind::PrefixDecr(inner)
+            | ExprKind::PostfixIncr(inner)
+            | ExprKind::PostfixDecr(inner) => self.rename_expr(inner),
+            ExprKind::Ternary {
                 cond,
                 then_expr,
                 else_expr,
@@ -883,32 +917,32 @@ impl Renamer {
                 self.rename_expr(then_expr);
                 self.rename_expr(else_expr);
             }
-            Expr::TemplateLit(parts) => {
+            ExprKind::TemplateLit(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(expr) = part {
                         self.rename_expr(expr);
                     }
                 }
             }
-            Expr::MethodCall { object, args, .. }
-            | Expr::OptionalMethodCall { object, args, .. } => {
+            ExprKind::MethodCall { object, args, .. }
+            | ExprKind::OptionalMethodCall { object, args, .. } => {
                 self.rename_expr(object);
                 for arg in args {
                     self.rename_expr(arg);
                 }
             }
-            Expr::NewRegex { pattern, flags } => {
+            ExprKind::NewRegex { pattern, flags } => {
                 self.rename_expr(pattern);
                 if let Some(flags) = flags {
                     self.rename_expr(flags);
                 }
             }
-            Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+            ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 if let Some(initial) = initial {
                     self.rename_expr(initial);
                 }
             }
-            Expr::ArrowFn {
+            ExprKind::ArrowFn {
                 params,
                 ret_type,
                 body,
@@ -925,7 +959,7 @@ impl Renamer {
                 self.rename_stmts(body);
                 self.pop_scope();
             }
-            Expr::If {
+            ExprKind::If {
                 cond,
                 then_block,
                 else_block,
@@ -940,21 +974,21 @@ impl Renamer {
                     self.pop_scope();
                 }
             }
-            Expr::In { key, object } => {
+            ExprKind::In { key, object } => {
                 self.rename_expr(key);
                 self.rename_expr(object);
             }
-            Expr::Await(inner) => {
+            ExprKind::Await(inner) => {
                 self.rename_expr(inner);
             }
-            Expr::StrLit(_)
-            | Expr::RegexLit { .. }
-            | Expr::IntLit(_)
-            | Expr::UIntLit(_)
-            | Expr::FloatLit(_)
-            | Expr::BoolLit(_)
-            | Expr::Null
-            | Expr::Topic => {}
+            ExprKind::StrLit(_)
+            | ExprKind::RegexLit { .. }
+            | ExprKind::IntLit(_)
+            | ExprKind::UIntLit(_)
+            | ExprKind::FloatLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::Null
+            | ExprKind::Topic => {}
         }
     }
 

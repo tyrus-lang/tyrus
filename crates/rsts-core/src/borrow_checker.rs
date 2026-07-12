@@ -209,12 +209,35 @@ impl BorrowChecker {
     /// Returns `(variable, non_null_when_true)` for `x !== null`,
     /// `null !== x`, `x === null`, and `null === x`.
     fn null_narrowing(expr: &Expr) -> Option<(&str, bool)> {
-        let Expr::BinOp { op, left, right } = expr else {
+        let Expr {
+            kind: ExprKind::BinOp { op, left, right },
+            ..
+        } = expr
+        else {
             return None;
         };
 
         let name = match (left.as_ref(), right.as_ref()) {
-            (Expr::Ident(name), Expr::Null) | (Expr::Null, Expr::Ident(name)) => name.as_str(),
+            (
+                Expr {
+                    kind: ExprKind::Ident(name),
+                    ..
+                },
+                Expr {
+                    kind: ExprKind::Null,
+                    ..
+                },
+            )
+            | (
+                Expr {
+                    kind: ExprKind::Null,
+                    ..
+                },
+                Expr {
+                    kind: ExprKind::Ident(name),
+                    ..
+                },
+            ) => name.as_str(),
             _ => return None,
         };
 
@@ -238,16 +261,38 @@ impl BorrowChecker {
     /// Returns `(variable, type_name, narrow_to_type_when_true)` for
     /// `typeof x === "typename"` / `typeof x !== "typename"`.
     fn typeof_narrowing(expr: &Expr) -> Option<(String, String, bool)> {
-        let Expr::BinOp { op, left, right } = expr else {
+        let Expr {
+            kind: ExprKind::BinOp { op, left, right },
+            ..
+        } = expr
+        else {
             return None;
         };
         let (typeof_expr, type_name) = match (left.as_ref(), right.as_ref()) {
-            (Expr::Typeof(inner), Expr::StrLit(name)) => (inner, name.clone()),
-            (Expr::StrLit(name), Expr::Typeof(inner)) => (inner, name.clone()),
+            (
+                Expr {
+                    kind: ExprKind::Typeof(inner),
+                    ..
+                },
+                Expr {
+                    kind: ExprKind::StrLit(name),
+                    ..
+                },
+            ) => (inner, name.clone()),
+            (
+                Expr {
+                    kind: ExprKind::StrLit(name),
+                    ..
+                },
+                Expr {
+                    kind: ExprKind::Typeof(inner),
+                    ..
+                },
+            ) => (inner, name.clone()),
             _ => return None,
         };
-        let var_name = match typeof_expr.as_ref() {
-            Expr::Ident(name) => name.clone(),
+        let var_name = match typeof_expr.as_ref().kind() {
+            ExprKind::Ident(name) => name.clone(),
             _ => return None,
         };
         match op {
@@ -295,8 +340,8 @@ impl BorrowChecker {
     }
 
     fn collect_reference_origins(&self, expr: &Expr, origins: &mut Vec<ReferenceOrigin>) {
-        match expr {
-            Expr::Borrow { name, .. } => {
+        match expr.kind() {
+            ExprKind::Borrow { name, .. } => {
                 if let Some(source) = self.lookup(name) {
                     origins.push(ReferenceOrigin {
                         source: name.clone(),
@@ -306,7 +351,7 @@ impl BorrowChecker {
                     });
                 }
             }
-            Expr::Ident(name) => {
+            ExprKind::Ident(name) => {
                 if let Some(var) = self.lookup(name) {
                     if is_reference_type(&var.ty) {
                         let source_name = var
@@ -325,46 +370,46 @@ impl BorrowChecker {
                     }
                 }
             }
-            Expr::ObjectLit(fields) => {
+            ExprKind::ObjectLit(fields) => {
                 for (_, value) in fields {
                     self.collect_reference_origins(value, origins);
                 }
             }
-            Expr::ArrayLit(values) => {
+            ExprKind::ArrayLit(values) => {
                 for value in values {
                     self.collect_reference_origins(value, origins);
                 }
             }
-            Expr::ObjectUpdate { base, fields } => {
+            ExprKind::ObjectUpdate { base, fields } => {
                 self.collect_reference_origins(base, origins);
                 for (_, value) in fields {
                     self.collect_reference_origins(value, origins);
                 }
             }
-            Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+            ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
                 self.collect_reference_origins(object, origins)
             }
-            Expr::IndexAccess { object, index } => {
+            ExprKind::IndexAccess { object, index } => {
                 self.collect_reference_origins(object, origins);
                 self.collect_reference_origins(index, origins);
             }
-            Expr::Unwrap(inner)
-            | Expr::Not(inner)
-            | Expr::Neg(inner)
-            | Expr::BitNot(inner)
-            | Expr::Typeof(inner)
-            | Expr::Spread(inner)
-            | Expr::TypeAssert { value: inner, .. }
-            | Expr::ConstAssert(inner)
-            | Expr::PrefixIncr(inner)
-            | Expr::PrefixDecr(inner)
-            | Expr::PostfixIncr(inner)
-            | Expr::PostfixDecr(inner) => self.collect_reference_origins(inner, origins),
-            Expr::BinOp { left, right, .. } => {
+            ExprKind::Unwrap(inner)
+            | ExprKind::Not(inner)
+            | ExprKind::Neg(inner)
+            | ExprKind::BitNot(inner)
+            | ExprKind::Typeof(inner)
+            | ExprKind::Spread(inner)
+            | ExprKind::TypeAssert { value: inner, .. }
+            | ExprKind::ConstAssert(inner)
+            | ExprKind::PrefixIncr(inner)
+            | ExprKind::PrefixDecr(inner)
+            | ExprKind::PostfixIncr(inner)
+            | ExprKind::PostfixDecr(inner) => self.collect_reference_origins(inner, origins),
+            ExprKind::BinOp { left, right, .. } => {
                 self.collect_reference_origins(left, origins);
                 self.collect_reference_origins(right, origins);
             }
-            Expr::Pipeline { left, right } => {
+            ExprKind::Pipeline { left, right } => {
                 if contains_outer_topic(right) {
                     self.collect_reference_origins(left, origins);
                     self.collect_reference_origins(right, origins);
@@ -378,37 +423,37 @@ impl BorrowChecker {
                     }
                 }
             }
-            Expr::TemplateLit(parts) => {
+            ExprKind::TemplateLit(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(expr) = part {
                         self.collect_reference_origins(expr, origins);
                     }
                 }
             }
-            Expr::FnCall { args, .. } => {
+            ExprKind::FnCall { args, .. } => {
                 for arg in args {
                     self.collect_reference_origins(arg, origins);
                 }
             }
-            Expr::NewRegex { pattern, flags } => {
+            ExprKind::NewRegex { pattern, flags } => {
                 self.collect_reference_origins(pattern, origins);
                 if let Some(flags) = flags {
                     self.collect_reference_origins(flags, origins);
                 }
             }
-            Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+            ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 if let Some(initial) = initial {
                     self.collect_reference_origins(initial, origins);
                 }
             }
-            Expr::MethodCall { object, args, .. }
-            | Expr::OptionalMethodCall { object, args, .. } => {
+            ExprKind::MethodCall { object, args, .. }
+            | ExprKind::OptionalMethodCall { object, args, .. } => {
                 self.collect_reference_origins(object, origins);
                 for arg in args {
                     self.collect_reference_origins(arg, origins);
                 }
             }
-            Expr::Ternary {
+            ExprKind::Ternary {
                 cond,
                 then_expr,
                 else_expr,
@@ -417,32 +462,32 @@ impl BorrowChecker {
                 self.collect_reference_origins(then_expr, origins);
                 self.collect_reference_origins(else_expr, origins);
             }
-            Expr::In { key, object } => {
+            ExprKind::In { key, object } => {
                 self.collect_reference_origins(key, origins);
                 self.collect_reference_origins(object, origins);
             }
-            Expr::Await(inner) => {
+            ExprKind::Await(inner) => {
                 self.collect_reference_origins(inner, origins);
             }
-            Expr::If { .. } | Expr::ArrowFn { .. } => {}
-            Expr::IntLit(_)
-            | Expr::UIntLit(_)
-            | Expr::FloatLit(_)
-            | Expr::StrLit(_)
-            | Expr::RegexLit { .. }
-            | Expr::BoolLit(_)
-            | Expr::Null
-            | Expr::Topic => {}
+            ExprKind::If { .. } | ExprKind::ArrowFn { .. } => {}
+            ExprKind::IntLit(_)
+            | ExprKind::UIntLit(_)
+            | ExprKind::FloatLit(_)
+            | ExprKind::StrLit(_)
+            | ExprKind::RegexLit { .. }
+            | ExprKind::BoolLit(_)
+            | ExprKind::Null
+            | ExprKind::Topic => {}
         }
     }
 
     fn active_borrow_for_expr(&self, expr: &Expr) -> Option<ActiveBorrow> {
-        match expr {
-            Expr::Borrow { mutable, name } => Some(ActiveBorrow {
+        match expr.kind() {
+            ExprKind::Borrow { mutable, name } => Some(ActiveBorrow {
                 source: name.clone(),
                 mutable: *mutable,
             }),
-            Expr::Ident(name) => self.lookup(name).and_then(|var| {
+            ExprKind::Ident(name) => self.lookup(name).and_then(|var| {
                 if is_reference_type(&var.ty) {
                     Some(ActiveBorrow {
                         source: var
@@ -641,9 +686,9 @@ impl BorrowChecker {
                 self.check_expr_read(value);
                 self.validate_reference_assignment(self.current_scope_level(), value);
                 let active_borrow = self.active_borrow_for_expr(value);
-                let inferred_type = if let Expr::ArrowFn {
+                let inferred_type = if let ExprKind::ArrowFn {
                     params, ret_type, ..
-                } = value
+                } = value.kind()
                 {
                     let contextual = match ty {
                         Type::Function {
@@ -686,14 +731,20 @@ impl BorrowChecker {
                         // Aliasing a function value (`const g = namedFn`) without an
                         // annotation carries the source's function type, so the alias
                         // stays callable.
-                        Expr::Ident(src) => self
+                        Expr {
+                            kind: ExprKind::Ident(src),
+                            ..
+                        } => self
                             .lookup(src)
                             .map(|var| var.ty.clone())
                             .filter(|ty| matches!(ty, Type::Function { .. })),
                         // A call that returns a function (`const add5 = makeAdder(5)`)
                         // carries the callee's return type, so the result stays callable
                         // without an explicit annotation.
-                        Expr::FnCall { callee, .. } => self
+                        Expr {
+                            kind: ExprKind::FnCall { callee, .. },
+                            ..
+                        } => self
                             .lookup(callee)
                             .and_then(|var| match &var.ty {
                                 Type::Function { ret, .. } => Some(ret.as_ref().clone()),
@@ -706,7 +757,7 @@ impl BorrowChecker {
                     None
                 };
                 // If the value is a move (non-Copy Ident), invalidate the source
-                if let Expr::Ident(src) = value {
+                if let ExprKind::Ident(src) = value.kind() {
                     self.maybe_move(src, ty);
                 }
                 let declare_ty = inferred_type.as_ref().unwrap_or(ty);
@@ -737,7 +788,7 @@ impl BorrowChecker {
                     .map(|var| var.scope_level)
                     .unwrap_or_else(|| self.current_scope_level());
                 self.validate_reference_assignment(target_scope_level, value);
-                if let Expr::Ident(src) = value {
+                if let ExprKind::Ident(src) = value.kind() {
                     let target_ty = self
                         .lookup(name)
                         .map(|var| var.ty.clone())
@@ -960,27 +1011,27 @@ impl BorrowChecker {
     }
 
     fn check_expr_read(&mut self, expr: &Expr) {
-        match expr {
-            Expr::ObjectLit(fields) => {
+        match expr.kind() {
+            ExprKind::ObjectLit(fields) => {
                 for (_, value) in fields {
                     self.check_expr_read(value);
                 }
             }
-            Expr::ObjectUpdate { base, fields } => {
+            ExprKind::ObjectUpdate { base, fields } => {
                 self.check_expr_read(base);
                 for (_, value) in fields {
                     self.check_expr_read(value);
                 }
             }
-            Expr::ArrayLit(values) => {
+            ExprKind::ArrayLit(values) => {
                 for value in values {
                     self.check_expr_read(value);
                 }
             }
-            Expr::FieldAccess { object, field } => {
+            ExprKind::FieldAccess { object, field } => {
                 if matches!(
                     object.as_ref(),
-                    Expr::Ident(name)
+                    Expr { kind: ExprKind::Ident(name), .. }
                         if matches!(
                             name.as_str(),
                             "i32" | "i64" | "i128" | "isize" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64" | "f128"
@@ -992,20 +1043,20 @@ impl BorrowChecker {
                 // variable in the user's lexical scope (unless shadowed).
                 if matches!(
                     object.as_ref(),
-                    Expr::Ident(name) if name == "process" && self.lookup(name).is_none()
+                    Expr { kind: ExprKind::Ident(name), .. } if name == "process" && self.lookup(name).is_none()
                 ) {
                     return;
                 }
                 self.check_expr_read(object);
             }
-            Expr::OptionalFieldAccess { object, .. } => {
+            ExprKind::OptionalFieldAccess { object, .. } => {
                 self.check_expr_read(object);
             }
-            Expr::IndexAccess { object, index } => {
+            ExprKind::IndexAccess { object, index } => {
                 self.check_expr_read(object);
                 self.check_expr_read(index);
             }
-            Expr::Ident(name) => match self.lookup(name) {
+            ExprKind::Ident(name) => match self.lookup(name) {
                 None if !self.external_names.contains(name) => {
                     self.error(format!("error: use of undeclared variable `{name}`"))
                 }
@@ -1016,7 +1067,7 @@ impl BorrowChecker {
                 _ => {}
             },
 
-            Expr::Borrow { mutable, name } => {
+            ExprKind::Borrow { mutable, name } => {
                 // Extract all needed data first to avoid simultaneous borrows of self
                 let state = self
                     .lookup(name)
@@ -1062,16 +1113,16 @@ impl BorrowChecker {
                 }
             }
 
-            Expr::Unwrap(inner) => {
+            ExprKind::Unwrap(inner) => {
                 self.check_expr_read(inner);
             }
 
-            Expr::BinOp { left, right, .. } => {
+            ExprKind::BinOp { left, right, .. } => {
                 self.check_expr_read(left);
                 self.check_expr_read(right);
             }
 
-            Expr::Pipeline { left, right } => {
+            ExprKind::Pipeline { left, right } => {
                 if contains_outer_topic(right) {
                     self.check_expr_read(left);
                     self.check_expr_read(right);
@@ -1086,17 +1137,17 @@ impl BorrowChecker {
                 }
             }
 
-            Expr::Not(inner)
-            | Expr::Neg(inner)
-            | Expr::BitNot(inner)
-            | Expr::Typeof(inner)
-            | Expr::Spread(inner) => self.check_expr_read(inner),
+            ExprKind::Not(inner)
+            | ExprKind::Neg(inner)
+            | ExprKind::BitNot(inner)
+            | ExprKind::Typeof(inner)
+            | ExprKind::Spread(inner) => self.check_expr_read(inner),
 
-            Expr::PrefixIncr(inner)
-            | Expr::PrefixDecr(inner)
-            | Expr::PostfixIncr(inner)
-            | Expr::PostfixDecr(inner) => {
-                if let Expr::Ident(name) = inner.as_ref() {
+            ExprKind::PrefixIncr(inner)
+            | ExprKind::PrefixDecr(inner)
+            | ExprKind::PostfixIncr(inner)
+            | ExprKind::PostfixDecr(inner) => {
+                if let ExprKind::Ident(name) = inner.as_ref().kind() {
                     match self.lookup(name) {
                         None => self.error(format!("error: use of undeclared variable `{name}`")),
                         Some(v) if !v.mutable => {
@@ -1112,7 +1163,7 @@ impl BorrowChecker {
                 }
             }
 
-            Expr::Ternary {
+            ExprKind::Ternary {
                 cond,
                 then_expr,
                 else_expr,
@@ -1122,7 +1173,7 @@ impl BorrowChecker {
                 self.check_expr_read(else_expr);
             }
 
-            Expr::TemplateLit(parts) => {
+            ExprKind::TemplateLit(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(expr) = part {
                         self.check_expr_read(expr);
@@ -1130,7 +1181,7 @@ impl BorrowChecker {
                 }
             }
 
-            Expr::FnCall { callee, args, .. } => {
+            ExprKind::FnCall { callee, args, .. } => {
                 if let Some(var) = self.lookup(callee) {
                     if !var.owns {
                         self.error(format!("error: use of moved value `{callee}`"));
@@ -1143,25 +1194,25 @@ impl BorrowChecker {
                 }
             }
 
-            Expr::NewRegex { pattern, flags } => {
+            ExprKind::NewRegex { pattern, flags } => {
                 self.check_expr_read(pattern);
                 if let Some(flags) = flags {
                     self.check_expr_read(flags);
                 }
             }
-            Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+            ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 if let Some(initial) = initial {
                     self.check_expr_read(initial);
                 }
             }
 
-            Expr::MethodCall {
+            ExprKind::MethodCall {
                 object,
                 method,
                 args,
                 ..
             }
-            | Expr::OptionalMethodCall {
+            | ExprKind::OptionalMethodCall {
                 object,
                 method,
                 args,
@@ -1169,12 +1220,12 @@ impl BorrowChecker {
             } => {
                 // Built-in namespaces are resolved by codegen and are not
                 // variables in the user's lexical scope.
-                let builtin_namespace = matches!(object.as_ref(), Expr::Ident(name) if name == "console")
+                let builtin_namespace = matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "console")
                     || (matches!(method.as_str(), "isArray" | "of" | "from")
-                        && matches!(object.as_ref(), Expr::Ident(name) if name == "Array")
+                        && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "Array")
                         && self.lookup("Array").is_none())
                     || (method == "exit"
-                        && matches!(object.as_ref(), Expr::Ident(name) if name == "process")
+                        && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "process")
                         && self.lookup("process").is_none());
                 if !builtin_namespace {
                     self.check_expr_read(object);
@@ -1183,7 +1234,11 @@ impl BorrowChecker {
                     if let Some(path) = args.first() {
                         self.check_expr_read(path);
                     }
-                    if let Some(Expr::ObjectLit(fields)) = args.get(1) {
+                    if let Some(Expr {
+                        kind: ExprKind::ObjectLit(fields),
+                        ..
+                    }) = args.get(1)
+                    {
                         if let Some((_, handler)) =
                             fields.iter().find(|(field, _)| field == "handler")
                         {
@@ -1215,7 +1270,7 @@ impl BorrowChecker {
                 }
             }
 
-            Expr::If {
+            ExprKind::If {
                 cond,
                 then_block,
                 else_block,
@@ -1254,7 +1309,7 @@ impl BorrowChecker {
                 self.refresh_persistent_borrows();
             }
 
-            Expr::ArrowFn {
+            ExprKind::ArrowFn {
                 is_async,
                 params,
                 body,
@@ -1353,31 +1408,31 @@ impl BorrowChecker {
                     }
                 }
             }
-            Expr::TypeAssert { value, .. } => {
+            ExprKind::TypeAssert { value, .. } => {
                 self.check_expr_read(value);
             }
-            Expr::ConstAssert(inner) => {
+            ExprKind::ConstAssert(inner) => {
                 self.check_expr_read(inner);
             }
-            Expr::Await(inner) => {
+            ExprKind::Await(inner) => {
                 self.check_expr_read(inner);
                 self.validate_no_borrow_across_await();
             }
 
-            Expr::In { key, object } => {
+            ExprKind::In { key, object } => {
                 self.check_expr_read(key);
                 self.check_expr_read(object);
             }
 
             // Literals and null are always fine
-            Expr::StrLit(_)
-            | Expr::RegexLit { .. }
-            | Expr::IntLit(_)
-            | Expr::UIntLit(_)
-            | Expr::FloatLit(_)
-            | Expr::BoolLit(_)
-            | Expr::Null
-            | Expr::Topic => {}
+            ExprKind::StrLit(_)
+            | ExprKind::RegexLit { .. }
+            | ExprKind::IntLit(_)
+            | ExprKind::UIntLit(_)
+            | ExprKind::FloatLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::Null
+            | ExprKind::Topic => {}
         }
     }
 
@@ -1412,7 +1467,11 @@ impl BorrowChecker {
         ) {
             return false;
         }
-        let Expr::Ident(name) = object else {
+        let Expr {
+            kind: ExprKind::Ident(name),
+            ..
+        } = object
+        else {
             return false;
         };
         matches!(
@@ -1474,60 +1533,62 @@ fn is_sync_array_method(method: &str) -> bool {
 /// on the codegen crate.
 fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
     fn expr_refs(expr: &Expr, names: &mut HashSet<String>) {
-        match expr {
-            Expr::Ident(name) | Expr::Borrow { name, .. } => {
+        match expr.kind() {
+            ExprKind::Ident(name) | ExprKind::Borrow { name, .. } => {
                 names.insert(name.clone());
             }
-            Expr::FnCall { callee, args, .. } => {
+            ExprKind::FnCall { callee, args, .. } => {
                 names.insert(callee.clone());
                 for arg in args {
                     expr_refs(arg, names);
                 }
             }
-            Expr::ObjectLit(fields) => {
+            ExprKind::ObjectLit(fields) => {
                 for (_, value) in fields {
                     expr_refs(value, names);
                 }
             }
-            Expr::ObjectUpdate { base, fields } => {
+            ExprKind::ObjectUpdate { base, fields } => {
                 expr_refs(base, names);
                 for (_, value) in fields {
                     expr_refs(value, names);
                 }
             }
-            Expr::ArrayLit(values) => {
+            ExprKind::ArrayLit(values) => {
                 for value in values {
                     expr_refs(value, names);
                 }
             }
-            Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+            ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
                 expr_refs(object, names)
             }
-            Expr::IndexAccess { object, index } => {
+            ExprKind::IndexAccess { object, index } => {
                 expr_refs(object, names);
                 expr_refs(index, names);
             }
-            Expr::BinOp { left, right, .. } => {
+            ExprKind::BinOp { left, right, .. } => {
                 expr_refs(left, names);
                 expr_refs(right, names);
             }
-            Expr::Pipeline { left, right } => {
+            ExprKind::Pipeline { left, right } => {
                 expr_refs(left, names);
                 expr_refs(right, names);
             }
-            Expr::Not(v)
-            | Expr::Neg(v)
-            | Expr::BitNot(v)
-            | Expr::Typeof(v)
-            | Expr::Await(v)
-            | Expr::Unwrap(v)
-            | Expr::Spread(v) => expr_refs(v, names),
-            Expr::TypeAssert { value, .. } | Expr::ConstAssert(value) => expr_refs(value, names),
-            Expr::PrefixIncr(v)
-            | Expr::PrefixDecr(v)
-            | Expr::PostfixIncr(v)
-            | Expr::PostfixDecr(v) => expr_refs(v, names),
-            Expr::Ternary {
+            ExprKind::Not(v)
+            | ExprKind::Neg(v)
+            | ExprKind::BitNot(v)
+            | ExprKind::Typeof(v)
+            | ExprKind::Await(v)
+            | ExprKind::Unwrap(v)
+            | ExprKind::Spread(v) => expr_refs(v, names),
+            ExprKind::TypeAssert { value, .. } | ExprKind::ConstAssert(value) => {
+                expr_refs(value, names)
+            }
+            ExprKind::PrefixIncr(v)
+            | ExprKind::PrefixDecr(v)
+            | ExprKind::PostfixIncr(v)
+            | ExprKind::PostfixDecr(v) => expr_refs(v, names),
+            ExprKind::Ternary {
                 cond,
                 then_expr,
                 else_expr,
@@ -1536,34 +1597,34 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
                 expr_refs(then_expr, names);
                 expr_refs(else_expr, names);
             }
-            Expr::TemplateLit(parts) => {
+            ExprKind::TemplateLit(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(e) = part {
                         expr_refs(e, names);
                     }
                 }
             }
-            Expr::MethodCall { object, args, .. }
-            | Expr::OptionalMethodCall { object, args, .. } => {
+            ExprKind::MethodCall { object, args, .. }
+            | ExprKind::OptionalMethodCall { object, args, .. } => {
                 expr_refs(object, names);
                 for arg in args {
                     expr_refs(arg, names);
                 }
             }
-            Expr::NewRegex { pattern, flags } => {
+            ExprKind::NewRegex { pattern, flags } => {
                 expr_refs(pattern, names);
                 if let Some(flags) = flags {
                     expr_refs(flags, names);
                 }
             }
-            Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+            ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 if let Some(initial) = initial {
                     expr_refs(initial, names);
                 }
             }
             // Nested closures form their own capture boundary — they are opaque here.
-            Expr::ArrowFn { .. } => {}
-            Expr::If {
+            ExprKind::ArrowFn { .. } => {}
+            ExprKind::If {
                 cond,
                 then_block,
                 else_block,
@@ -1574,18 +1635,18 @@ fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
                     stmt_refs(block, names);
                 }
             }
-            Expr::In { key, object } => {
+            ExprKind::In { key, object } => {
                 expr_refs(key, names);
                 expr_refs(object, names);
             }
-            Expr::StrLit(_)
-            | Expr::RegexLit { .. }
-            | Expr::IntLit(_)
-            | Expr::UIntLit(_)
-            | Expr::FloatLit(_)
-            | Expr::BoolLit(_)
-            | Expr::Null
-            | Expr::Topic => {}
+            ExprKind::StrLit(_)
+            | ExprKind::RegexLit { .. }
+            | ExprKind::IntLit(_)
+            | ExprKind::UIntLit(_)
+            | ExprKind::FloatLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::Null
+            | ExprKind::Topic => {}
         }
     }
 

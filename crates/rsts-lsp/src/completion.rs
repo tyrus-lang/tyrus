@@ -1,7 +1,7 @@
 //! Completion items, snippets, and member completion helpers.
 
 use super::*;
-use rsts_core::ast::{Expr, ValidatorDecorator};
+use rsts_core::ast::{Expr, ExprKind, ValidatorDecorator};
 use rsts_core::doc_comments::{
     declaration_doc_anchor, doc_comment_before_decl, extract_doc_comments,
 };
@@ -470,7 +470,7 @@ fn member_completion_items_for_type(ty: &Type) -> Option<Vec<CompletionItem>> {
         Type::Apply { name, args } if name == "Promise" && args.len() == 1 => {
             Some(promise_completion_items(&args[0]))
         }
-        Type::Lit(expr) if matches!(expr.as_ref(), rsts_core::ast::Expr::StrLit(_)) => {
+        Type::Lit(expr) if matches!(expr.kind(), rsts_core::ast::ExprKind::StrLit(_)) => {
             Some(string_completion_items())
         }
         _ => None,
@@ -1095,17 +1095,20 @@ fn parse_validator_hover_arg(
     tokens: &[(Token, std::ops::Range<usize>)],
     index: &mut usize,
 ) -> Option<Expr> {
-    let token = tokens.get(*index).map(|(token, _)| token)?;
+    // The token carries its own range, so the node built from it gets a real
+    // span instead of a synthesized one.
+    let (token, range) = tokens.get(*index)?;
+    let span: rsts_core::span::Span = range.clone().into();
     let expr = match token {
-        Token::IntLit(value) => Expr::IntLit(*value),
-        Token::FloatLit(value) => Expr::FloatLit(*value),
-        Token::StringLit(value) => Expr::StrLit(value.clone()),
-        Token::True => Expr::BoolLit(true),
-        Token::False => Expr::BoolLit(false),
-        Token::Null => Expr::Null,
+        Token::IntLit(value) => ExprKind::IntLit(*value),
+        Token::FloatLit(value) => ExprKind::FloatLit(*value),
+        Token::StringLit(value) => ExprKind::StrLit(value.clone()),
+        Token::True => ExprKind::BoolLit(true),
+        Token::False => ExprKind::BoolLit(false),
+        Token::Null => ExprKind::Null,
         Token::Minus => {
             *index += 1;
-            Expr::Neg(Box::new(parse_validator_hover_arg(tokens, index)?))
+            ExprKind::Neg(Box::new(parse_validator_hover_arg(tokens, index)?))
         }
         Token::LBracket => {
             *index += 1;
@@ -1121,12 +1124,12 @@ fn parse_validator_hover_arg(
                     _ => return None,
                 }
             }
-            Expr::ArrayLit(values)
+            ExprKind::ArrayLit(values)
         }
         _ => return None,
     };
     *index += 1;
-    Some(expr)
+    Some(Expr::new(expr, span))
 }
 
 fn declared_type_completion_items(source: &str) -> Vec<CompletionItem> {

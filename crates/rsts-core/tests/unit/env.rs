@@ -1,4 +1,5 @@
 use super::*;
+use crate::ast::ExprKind;
 
 fn parse_ok(source: &str) -> Vec<EnvVarDecl> {
     let (vars, diagnostics) = parse_env_source(source);
@@ -269,13 +270,19 @@ fn parses_boolean_and_float_values() {
     assert!(check_env_schema(&vars).is_empty());
     assert!(matches!(
         parse_env_value("true", &Type::Bool),
-        Some(Expr::BoolLit(true))
+        Some(Expr {
+            kind: ExprKind::BoolLit(true),
+            ..
+        })
     ));
     assert!(parse_env_value("yes", &Type::Bool).is_none());
     assert!(parse_env_value("4294967296", &Type::U32).is_none());
     assert!(matches!(
         parse_env_value("4294967295", &Type::U32),
-        Some(Expr::IntLit(4294967295))
+        Some(Expr {
+            kind: ExprKind::IntLit(4294967295),
+            ..
+        })
     ));
 }
 

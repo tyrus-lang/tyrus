@@ -1,14 +1,18 @@
 //! Expression, closure, template literal, and operator emission.
 
 use super::*;
+use rsts_core::ast::ExprKind;
 
 /// Extract a compile-time integer value from a literal or negated literal,
 /// used to widen out-of-`i32`-range initializers during inference.
 fn codegen_const_int(expr: &Expr) -> Option<i128> {
-    match expr {
-        Expr::IntLit(value) => Some(*value),
-        Expr::Neg(inner) => match inner.as_ref() {
-            Expr::IntLit(value) => Some(-value),
+    match expr.kind() {
+        ExprKind::IntLit(value) => Some(*value),
+        ExprKind::Neg(inner) => match inner.as_ref() {
+            Expr {
+                kind: ExprKind::IntLit(value),
+                ..
+            } => Some(-value),
             _ => None,
         },
         _ => None,
@@ -123,7 +127,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn expr_is_known_non_zero(&self, expr: &Expr) -> bool {
-        matches!(expr, Expr::Ident(name) if self.load_non_zero_var(name))
+        matches!(expr.kind(), ExprKind::Ident(name) if self.load_non_zero_var(name))
     }
 
     /// Emit an overflow check after a signed integer operation in debug mode.
@@ -350,7 +354,7 @@ impl<'ctx> Codegen<'ctx> {
         method: &str,
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
-        if !matches!(object, Expr::Ident(name) if name == "Array")
+        if !matches!(object.kind(), ExprKind::Ident(name) if name == "Array")
             || self.load_var("Array").is_some()
         {
             return None;
@@ -421,18 +425,36 @@ impl<'ctx> Codegen<'ctx> {
             // Without an expected type an integer literal takes the narrowest
             // type that holds it. Always emitting `i32` truncated any literal
             // outside its range (`console.log(9999999999)` printed 1410065407).
-            Expr::IntLit(n) => self.emit_expr_as(expr, &int_literal_type(*n)),
-            Expr::UIntLit(n) => Ok(self.const_u128_value(*n).into()),
-            Expr::FloatLit(f) => Ok(self.context.f64_type().const_float(*f).into()),
-            Expr::BoolLit(b) => Ok(self.context.bool_type().const_int(*b as u64, false).into()),
-            Expr::Null => {
+            Expr {
+                kind: ExprKind::IntLit(n),
+                ..
+            } => self.emit_expr_as(expr, &int_literal_type(*n)),
+            Expr {
+                kind: ExprKind::UIntLit(n),
+                ..
+            } => Ok(self.const_u128_value(*n).into()),
+            Expr {
+                kind: ExprKind::FloatLit(f),
+                ..
+            } => Ok(self.context.f64_type().const_float(*f).into()),
+            Expr {
+                kind: ExprKind::BoolLit(b),
+                ..
+            } => Ok(self.context.bool_type().const_int(*b as u64, false).into()),
+            Expr {
+                kind: ExprKind::Null,
+                ..
+            } => {
                 // Null as a null i8 pointer
                 let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
                 Ok(ptr_ty.const_null().into())
             }
-            Expr::Typeof(inner) => {
+            Expr {
+                kind: ExprKind::Typeof(inner),
+                ..
+            } => {
                 // Check if the argument is a union variable with a concrete (narrowed) type
-                if let Expr::Ident(name) = inner.as_ref() {
+                if let ExprKind::Ident(name) = inner.as_ref().kind() {
                     if let Some((ptr, declared_ty)) = self.load_var(name) {
                         if let Type::Union(ref variants) =
                             transparent_codegen_type(&declared_ty).clone()
@@ -467,24 +489,34 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(global.as_pointer_value().into())
             }
-            Expr::ObjectLit(_) => {
-                Err("error: object literal requires an expected interface type".to_string())
-            }
-            Expr::ObjectUpdate { base, fields } => self.emit_object_update(base, fields),
-            Expr::ArrayLit(values) => {
+            Expr {
+                kind: ExprKind::ObjectLit(_),
+                ..
+            } => Err("error: object literal requires an expected interface type".to_string()),
+            Expr {
+                kind: ExprKind::ObjectUpdate { base, fields },
+                ..
+            } => self.emit_object_update(base, fields),
+            Expr {
+                kind: ExprKind::ArrayLit(values),
+                ..
+            } => {
                 let element = self.infer_array_literal_type(values).ok_or_else(|| {
                     "error: empty array requires an explicit element type".to_string()
                 })?;
                 self.emit_array_literal(values, &element)
             }
-            Expr::FieldAccess { object, field } => {
+            Expr {
+                kind: ExprKind::FieldAccess { object, field },
+                ..
+            } => {
                 if self.is_process_env(object) {
                     let ty = self.env_declared_type(field).ok_or_else(|| {
                         format!("internal: env variable `{field}` missing from the env schema")
                     })?;
                     return self.emit_env_get(field, &ty);
                 }
-                if let Expr::Ident(type_name) = object.as_ref() {
+                if let ExprKind::Ident(type_name) = object.as_ref().kind() {
                     if let Some(value) = self.emit_numeric_constant(type_name, field) {
                         return Ok(value);
                     }
@@ -577,7 +609,10 @@ impl<'ctx> Codegen<'ctx> {
                     _ => Err("error: field access requires an object value".to_string()),
                 }
             }
-            Expr::IndexAccess { object, index } => {
+            Expr {
+                kind: ExprKind::IndexAccess { object, index },
+                ..
+            } => {
                 let object_type = self
                     .expr_type_hint(object)
                     .ok_or_else(|| "error: cannot infer indexed value type".to_string())?;
@@ -587,7 +622,11 @@ impl<'ctx> Codegen<'ctx> {
                     return self.emit_map_get(object, index, &key_ty);
                 }
                 if let Type::Tuple(elements) = transparent_codegen_type(&object_type) {
-                    let Expr::IntLit(index) = index.as_ref() else {
+                    let Expr {
+                        kind: ExprKind::IntLit(index),
+                        ..
+                    } = index.as_ref()
+                    else {
                         return Err("error: tuple index must be an integer literal".to_string());
                     };
                     let index = usize::try_from(*index)
@@ -604,12 +643,18 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_array_index(object, index)
             }
 
-            Expr::StrLit(s) => {
+            Expr {
+                kind: ExprKind::StrLit(s),
+                ..
+            } => {
                 let global = self.builder.build_global_string_ptr(s, "str").unwrap();
                 Ok(global.as_pointer_value().into())
             }
 
-            Expr::RegexLit { pattern, flags } => {
+            Expr {
+                kind: ExprKind::RegexLit { pattern, flags },
+                ..
+            } => {
                 let pattern = rsts_core::validators::regex_runtime_pattern(pattern, flags)?;
                 let global = self
                     .builder
@@ -618,7 +663,10 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(global.as_pointer_value().into())
             }
 
-            Expr::NewRegex { pattern, flags } => {
+            Expr {
+                kind: ExprKind::NewRegex { pattern, flags },
+                ..
+            } => {
                 let pattern = self.emit_expr(pattern)?.into_pointer_value();
                 let flags = if let Some(flags) = flags {
                     self.emit_expr(flags)?.into_pointer_value()
@@ -645,17 +693,24 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(result.into())
             }
 
-            Expr::NewSet { ty, initial } => {
+            Expr {
+                kind: ExprKind::NewSet { ty, initial },
+                ..
+            } => {
                 let element = ty
                     .clone()
                     .or_else(|| self.new_set_element_type(initial.as_deref()))
                     .ok_or_else(|| "error: cannot infer Set element type".to_string())?;
                 self.emit_new_set(&element, initial.as_deref())
             }
-            Expr::NewMap {
-                key,
-                value,
-                initial,
+            Expr {
+                kind:
+                    ExprKind::NewMap {
+                        key,
+                        value,
+                        initial,
+                    },
+                ..
             } => {
                 let (Some(key), Some(value)) = (key, value) else {
                     return Err("error: `new Map` requires key and value types".to_string());
@@ -663,9 +718,15 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_new_map(key, value, initial.as_deref())
             }
 
-            Expr::TemplateLit(parts) => self.emit_template_literal(parts),
+            Expr {
+                kind: ExprKind::TemplateLit(parts),
+                ..
+            } => self.emit_template_literal(parts),
 
-            Expr::Ident(name) => {
+            Expr {
+                kind: ExprKind::Ident(name),
+                ..
+            } => {
                 let Some((ptr, ty)) = self.load_var(name) else {
                     // A named function used as a value (not a direct call) becomes
                     // a first-class closure. Top-level `const f = (…) => …` parses
@@ -707,8 +768,14 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(val)
             }
 
-            Expr::BinOp { op, left, right } => self.emit_binop(op, left, right),
-            Expr::Pipeline { left, right } => {
+            Expr {
+                kind: ExprKind::BinOp { op, left, right },
+                ..
+            } => self.emit_binop(op, left, right),
+            Expr {
+                kind: ExprKind::Pipeline { left, right },
+                ..
+            } => {
                 if rsts_core::ast::contains_outer_topic(right) {
                     let value = self.emit_expr(left)?;
                     let ty = self.expr_type_hint(left).unwrap_or(Type::Unknown);
@@ -724,13 +791,19 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_expr(&call)
                 }
             }
-            Expr::Topic => self
+            Expr {
+                kind: ExprKind::Topic,
+                ..
+            } => self
                 .topic_values
                 .last()
                 .map(|(value, _)| *value)
                 .ok_or_else(|| "error: `%` can only be used on the right side of `|>`".to_string()),
 
-            Expr::Not(inner) => {
+            Expr {
+                kind: ExprKind::Not(inner),
+                ..
+            } => {
                 // `!opt` tests absence, so the operand lowers through the shared
                 // truthiness helper (optional → present check) before negation.
                 let bool_val = self.emit_condition_value(inner)?;
@@ -738,7 +811,10 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(result.into())
             }
 
-            Expr::Neg(inner) => {
+            Expr {
+                kind: ExprKind::Neg(inner),
+                ..
+            } => {
                 let val = self.emit_expr(inner)?;
                 if val.is_int_value() {
                     let int_val = val.into_int_value();
@@ -763,7 +839,10 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
 
-            Expr::BitNot(inner) => {
+            Expr {
+                kind: ExprKind::BitNot(inner),
+                ..
+            } => {
                 let val = self.emit_expr(inner)?;
                 if val.is_int_value() {
                     let int_val = val.into_int_value();
@@ -779,7 +858,10 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
 
-            Expr::Borrow { name, .. } => {
+            Expr {
+                kind: ExprKind::Borrow { name, .. },
+                ..
+            } => {
                 // A borrow compiles to a pointer load — same as an Ident load
                 // The distinction matters only to the borrow checker.
                 let (ptr, ty) = self
@@ -800,9 +882,15 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(val)
             }
 
-            Expr::Await(_) => Err("await codegen is not implemented yet".to_string()),
+            Expr {
+                kind: ExprKind::Await(_),
+                ..
+            } => Err("await codegen is not implemented yet".to_string()),
 
-            Expr::Unwrap(inner) => {
+            Expr {
+                kind: ExprKind::Unwrap(inner),
+                ..
+            } => {
                 let Type::Optional(value_type) = self
                     .expr_type_hint(inner)
                     .ok_or("error: cannot infer optional value type")?
@@ -834,10 +922,14 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|error| error.to_string())
             }
 
-            Expr::FnCall {
-                callee,
-                type_args,
-                args,
+            Expr {
+                kind:
+                    ExprKind::FnCall {
+                        callee,
+                        type_args,
+                        args,
+                    },
+                ..
             } => {
                 match callee.as_str() {
                     "__rsts_fs_readFileSync" => return self.emit_read_file_sync(args),
@@ -923,19 +1015,19 @@ impl<'ctx> Codegen<'ctx> {
                                 } else {
                                     // No metadata for this param — unexpected
                                     self.emit_expr_as(
-                                        &Expr::Null,
+                                        &Expr::synthetic(ExprKind::Null),
                                         &Type::Optional(Box::new(param_type.clone())),
                                     )?
                                 }
                             } else {
                                 self.emit_expr_as(
-                                    &Expr::Null,
+                                    &Expr::synthetic(ExprKind::Null),
                                     &Type::Optional(Box::new(param_type.clone())),
                                 )?
                             }
                         } else {
                             self.emit_expr_as(
-                                &Expr::Null,
+                                &Expr::synthetic(ExprKind::Null),
                                 &Type::Optional(Box::new(param_type.clone())),
                             )?
                         };
@@ -949,7 +1041,7 @@ impl<'ctx> Codegen<'ctx> {
                         let rest_type = &expected[fixed_count];
                         let rest_elements: Vec<Expr> =
                             args.iter().skip(fixed_count).cloned().collect();
-                        let rest_array = Expr::ArrayLit(rest_elements);
+                        let rest_array = Expr::synthetic(ExprKind::ArrayLit(rest_elements));
                         let value = self.emit_expr_as(&rest_array, rest_type)?;
                         compiled_args.push(value.into());
                     }
@@ -1024,10 +1116,14 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap_or_else(|| self.context.i32_type().const_int(0, false).into()))
             }
 
-            Expr::MethodCall {
-                object,
-                method,
-                args,
+            Expr {
+                kind:
+                    ExprKind::MethodCall {
+                        object,
+                        method,
+                        args,
+                    },
+                ..
             } => {
                 if let Some(result) = self.emit_array_static_method(object, method, args) {
                     return result;
@@ -1037,39 +1133,71 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.emit_method_call(object, method, args)
             }
-            Expr::OptionalMethodCall {
-                object,
-                method,
-                args,
+            Expr {
+                kind:
+                    ExprKind::OptionalMethodCall {
+                        object,
+                        method,
+                        args,
+                    },
+                ..
             } => self.emit_optional_method_call(object, method, args),
-            Expr::OptionalFieldAccess { object, field } => {
-                self.emit_optional_field_access(object, field)
-            }
+            Expr {
+                kind: ExprKind::OptionalFieldAccess { object, field },
+                ..
+            } => self.emit_optional_field_access(object, field),
 
-            Expr::PrefixIncr(inner) => self.emit_incr_decr(inner, false, false),
-            Expr::PrefixDecr(inner) => self.emit_incr_decr(inner, true, false),
-            Expr::PostfixIncr(inner) => self.emit_incr_decr(inner, false, true),
-            Expr::PostfixDecr(inner) => self.emit_incr_decr(inner, true, true),
+            Expr {
+                kind: ExprKind::PrefixIncr(inner),
+                ..
+            } => self.emit_incr_decr(inner, false, false),
+            Expr {
+                kind: ExprKind::PrefixDecr(inner),
+                ..
+            } => self.emit_incr_decr(inner, true, false),
+            Expr {
+                kind: ExprKind::PostfixIncr(inner),
+                ..
+            } => self.emit_incr_decr(inner, false, true),
+            Expr {
+                kind: ExprKind::PostfixDecr(inner),
+                ..
+            } => self.emit_incr_decr(inner, true, true),
 
-            Expr::Ternary {
-                cond,
-                then_expr,
-                else_expr,
+            Expr {
+                kind:
+                    ExprKind::Ternary {
+                        cond,
+                        then_expr,
+                        else_expr,
+                    },
+                ..
             } => self.emit_ternary(cond, then_expr, else_expr),
 
-            Expr::If {
-                cond,
-                then_block,
-                else_block,
+            Expr {
+                kind:
+                    ExprKind::If {
+                        cond,
+                        then_block,
+                        else_block,
+                    },
+                ..
             } => self.emit_if_expr(cond, then_block, else_block.as_deref()),
 
-            Expr::ArrowFn {
-                params,
-                ret_type,
-                body,
+            Expr {
+                kind:
+                    ExprKind::ArrowFn {
+                        params,
+                        ret_type,
+                        body,
+                        ..
+                    },
                 ..
             } => self.emit_arrow_fn(params, ret_type, body, true),
-            Expr::TypeAssert { value, ty } => {
+            Expr {
+                kind: ExprKind::TypeAssert { value, ty },
+                ..
+            } => {
                 let source = self.expr_type_hint(value);
                 let resolved = self.resolve_type(ty);
                 if let Type::Optional(inner) = transparent_codegen_type(&resolved) {
@@ -1083,10 +1211,19 @@ impl<'ctx> Codegen<'ctx> {
                 let val = self.emit_expr(value)?;
                 self.coerce_value_with_source(value, val, source.as_ref(), ty)
             }
-            Expr::ConstAssert(inner) => self.emit_expr(inner),
-            Expr::Spread(inner) => self.emit_expr(inner),
+            Expr {
+                kind: ExprKind::ConstAssert(inner),
+                ..
+            } => self.emit_expr(inner),
+            Expr {
+                kind: ExprKind::Spread(inner),
+                ..
+            } => self.emit_expr(inner),
 
-            Expr::In { key, object } => {
+            Expr {
+                kind: ExprKind::In { key, object },
+                ..
+            } => {
                 // Resolve field names from the object's compile-time type.
                 let obj_ty = self.expr_type_hint(object).map(|t| self.resolve_type(&t));
                 let field_names: Vec<String> = match &obj_ty {
@@ -1269,7 +1406,7 @@ impl<'ctx> Codegen<'ctx> {
             {
                 return self.emit_expr(expr);
             }
-            if let Expr::Ident(name) = expr {
+            if let ExprKind::Ident(name) = expr.kind() {
                 if let Some((ptr, ty)) = self.load_var(name) {
                     if matches!(transparent_codegen_type(&ty), Type::Union(_)) {
                         let llvm_ty = self.llvm_type(&ty);
@@ -1285,13 +1422,23 @@ impl<'ctx> Codegen<'ctx> {
                 .map(|(value, _)| value);
         }
         match (expr, expected) {
-            (Expr::ConstAssert(inner), expected) => self.emit_expr_as(inner, expected),
+            (
+                Expr {
+                    kind: ExprKind::ConstAssert(inner),
+                    ..
+                },
+                expected,
+            ) => self.emit_expr_as(inner, expected),
             // `parseInt`/`parseFloat`/`Number` parse at the annotated width, so
             // `const port: i32? = parseInt(s)` calls the `i32` entry point and
             // yields absence when the text does not fit, instead of truncating.
-            (Expr::FnCall { callee, args, .. }, Type::Optional(target))
-                if args.len() == 1 && parse_runtime_fn(callee, target).is_some() =>
-            {
+            (
+                Expr {
+                    kind: ExprKind::FnCall { callee, args, .. },
+                    ..
+                },
+                Type::Optional(target),
+            ) if args.len() == 1 && parse_runtime_fn(callee, target).is_some() => {
                 let function = parse_runtime_fn(callee, target).unwrap();
                 let ptr = self.context.ptr_type(inkwell::AddressSpace::default());
                 let text = self
@@ -1308,10 +1455,14 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap())
             }
             (
-                Expr::ArrowFn {
-                    params,
-                    ret_type,
-                    body,
+                Expr {
+                    kind:
+                        ExprKind::ArrowFn {
+                            params,
+                            ret_type,
+                            body,
+                            ..
+                        },
                     ..
                 },
                 Type::Function {
@@ -1327,30 +1478,68 @@ impl<'ctx> Codegen<'ctx> {
                 true,
             ),
             (
-                Expr::MethodCall {
-                    object,
-                    method,
-                    args,
+                Expr {
+                    kind:
+                        ExprKind::MethodCall {
+                            object,
+                            method,
+                            args,
+                        },
+                    ..
                 },
                 expected,
             ) if is_functional_array_method(method) => {
                 self.emit_functional_array_method(object, method, args, Some(expected))
             }
-            (Expr::ObjectLit(values), Type::Named(name)) => self.emit_object_literal(name, values),
-            (Expr::ObjectLit(values), Type::Object(fields)) => {
-                self.emit_object_literal_with_fields(expected, fields, values)
-            }
-            (Expr::ObjectLit(values), Type::Map(_, value_ty)) => {
-                self.emit_map_literal(values, value_ty)
-            }
-            (Expr::ObjectUpdate { .. }, Type::Named(_)) => self.emit_expr(expr),
-            (Expr::ArrayLit(values), Type::Array(element)) => {
-                self.emit_array_literal(values, element)
-            }
-            (Expr::ArrayLit(values), Type::Tuple(elements)) => {
-                self.emit_tuple_literal(values, elements)
-            }
-            (Expr::ArrayLit(values), Type::Readonly(inner)) => match inner.as_ref() {
+            (
+                Expr {
+                    kind: ExprKind::ObjectLit(values),
+                    ..
+                },
+                Type::Named(name),
+            ) => self.emit_object_literal(name, values),
+            (
+                Expr {
+                    kind: ExprKind::ObjectLit(values),
+                    ..
+                },
+                Type::Object(fields),
+            ) => self.emit_object_literal_with_fields(expected, fields, values),
+            (
+                Expr {
+                    kind: ExprKind::ObjectLit(values),
+                    ..
+                },
+                Type::Map(_, value_ty),
+            ) => self.emit_map_literal(values, value_ty),
+            (
+                Expr {
+                    kind: ExprKind::ObjectUpdate { .. },
+                    ..
+                },
+                Type::Named(_),
+            ) => self.emit_expr(expr),
+            (
+                Expr {
+                    kind: ExprKind::ArrayLit(values),
+                    ..
+                },
+                Type::Array(element),
+            ) => self.emit_array_literal(values, element),
+            (
+                Expr {
+                    kind: ExprKind::ArrayLit(values),
+                    ..
+                },
+                Type::Tuple(elements),
+            ) => self.emit_tuple_literal(values, elements),
+            (
+                Expr {
+                    kind: ExprKind::ArrayLit(values),
+                    ..
+                },
+                Type::Readonly(inner),
+            ) => match inner.as_ref() {
                 Type::Array(element) => self.emit_array_literal(values, element),
                 Type::Tuple(elements) => self.emit_tuple_literal(values, elements),
                 _ => self.emit_expr_as(expr, inner),
@@ -1358,9 +1547,13 @@ impl<'ctx> Codegen<'ctx> {
             // Propagate the expected numeric type into a negated literal so a
             // value like `-9000000000` is emitted at the target width (i64) and
             // not truncated to the default i32.
-            (Expr::Neg(inner), expected)
-                if is_integer_type(expected) || is_float_type(expected) =>
-            {
+            (
+                Expr {
+                    kind: ExprKind::Neg(inner),
+                    ..
+                },
+                expected,
+            ) if is_integer_type(expected) || is_float_type(expected) => {
                 let value = self.emit_expr_as(inner, expected)?;
                 if value.is_int_value() {
                     Ok(self
@@ -1376,47 +1569,113 @@ impl<'ctx> Codegen<'ctx> {
                         .into())
                 }
             }
-            (Expr::IntLit(value), Type::I32) => Ok(self
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::I32,
+            ) => Ok(self
                 .context
                 .i32_type()
                 .const_int(*value as u64, true)
                 .into()),
-            (Expr::IntLit(value), Type::I64) => Ok(self
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::I64,
+            ) => Ok(self
                 .context
                 .i64_type()
                 .const_int(*value as u64, true)
                 .into()),
-            (Expr::IntLit(value), Type::I128) => Ok(self.const_i128_value(*value).into()),
-            (Expr::IntLit(value), Type::Isize) => {
-                Ok(self.usize_type().const_int(*value as u64, true).into())
-            }
-            (Expr::IntLit(value), Type::U32) => Ok(self
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::I128,
+            ) => Ok(self.const_i128_value(*value).into()),
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::Isize,
+            ) => Ok(self.usize_type().const_int(*value as u64, true).into()),
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::U32,
+            ) => Ok(self
                 .context
                 .i32_type()
                 .const_int(*value as u64, false)
                 .into()),
-            (Expr::IntLit(value), Type::U64) => Ok(self
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::U64,
+            ) => Ok(self
                 .context
                 .i64_type()
                 .const_int(*value as u64, false)
                 .into()),
-            (Expr::IntLit(value), Type::U128) => Ok(self.const_i128_value(*value).into()),
-            (Expr::IntLit(value), Type::Usize) => {
-                Ok(self.usize_type().const_int(*value as u64, false).into())
-            }
-            (Expr::UIntLit(value), Type::U128) => Ok(self.const_u128_value(*value).into()),
-            (Expr::UIntLit(value), Type::Usize) => {
-                Ok(self.usize_type().const_int(*value as u64, false).into())
-            }
-            (Expr::FloatLit(value), Type::F32) => {
-                Ok(self.context.f32_type().const_float(*value).into())
-            }
-            (Expr::FloatLit(value), Type::F64) => {
-                Ok(self.context.f64_type().const_float(*value).into())
-            }
-            (Expr::FloatLit(value), Type::F128) => {
-                Ok(self.context.f128_type().const_float(*value).into())
-            }
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::U128,
+            ) => Ok(self.const_i128_value(*value).into()),
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::Usize,
+            ) => Ok(self.usize_type().const_int(*value as u64, false).into()),
+            (
+                Expr {
+                    kind: ExprKind::UIntLit(value),
+                    ..
+                },
+                Type::U128,
+            ) => Ok(self.const_u128_value(*value).into()),
+            (
+                Expr {
+                    kind: ExprKind::UIntLit(value),
+                    ..
+                },
+                Type::Usize,
+            ) => Ok(self.usize_type().const_int(*value as u64, false).into()),
+            (
+                Expr {
+                    kind: ExprKind::FloatLit(value),
+                    ..
+                },
+                Type::F32,
+            ) => Ok(self.context.f32_type().const_float(*value).into()),
+            (
+                Expr {
+                    kind: ExprKind::FloatLit(value),
+                    ..
+                },
+                Type::F64,
+            ) => Ok(self.context.f64_type().const_float(*value).into()),
+            (
+                Expr {
+                    kind: ExprKind::FloatLit(value),
+                    ..
+                },
+                Type::F128,
+            ) => Ok(self.context.f128_type().const_float(*value).into()),
             (_, Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner)) => {
                 self.emit_expr_as(expr, inner)
             }
@@ -1428,7 +1687,7 @@ impl<'ctx> Codegen<'ctx> {
             {
                 self.emit_expr(expr)
             }
-            (_, Type::Optional(inner)) if !matches!(expr, Expr::Null) => {
+            (_, Type::Optional(inner)) if !matches!(expr.kind(), ExprKind::Null) => {
                 let value = self.emit_expr_as(expr, inner)?;
                 Ok(self.emit_optional_box(value, inner)?.into())
             }
@@ -1444,7 +1703,7 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         expected: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        self.coerce_value_with_source(&Expr::Null, value, None, expected)
+        self.coerce_value_with_source(&Expr::synthetic(ExprKind::Null), value, None, expected)
     }
 
     /// Moves `value` into the heap storage an optional payload lives in. An
@@ -1777,7 +2036,12 @@ impl<'ctx> Codegen<'ctx> {
             });
         }
 
-        self.coerce_value_with_source(&Expr::Null, value, Some(source), target)
+        self.coerce_value_with_source(
+            &Expr::synthetic(ExprKind::Null),
+            value,
+            Some(source),
+            target,
+        )
     }
 
     pub(super) fn coerce_value_with_source(
@@ -1965,18 +2229,18 @@ impl<'ctx> Codegen<'ctx> {
         let (condition, default_message): (Expr, &str) = match callee {
             "assert" => (args[0].clone(), "assertion failed"),
             "assertEqual" => (
-                Expr::BinOp {
+                Expr::synthetic(ExprKind::BinOp {
                     op: rsts_core::ast::BinOp::Eq,
                     left: Box::new(args[0].clone()),
                     right: Box::new(args[1].clone()),
-                },
+                }),
                 "assertEqual failed: values are not equal",
             ),
             _ => return Ok(None),
         };
         let message = match (callee, args.get(1)) {
             ("assert", Some(message)) => message.clone(),
-            _ => Expr::StrLit(default_message.to_string()),
+            _ => Expr::synthetic(ExprKind::StrLit(default_message.to_string())),
         };
         let function = self
             .builder
@@ -2637,15 +2901,15 @@ impl<'ctx> Codegen<'ctx> {
         expr: &Expr,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
-        match expr {
-            Expr::If {
+        match expr.kind() {
+            ExprKind::If {
                 cond,
                 then_block,
                 else_block,
             } => self.emit_if_stmt(cond, then_block, else_block.as_deref(), fn_val),
             // A logical expression statement (`cond && effect();`) short-circuits
             // for effect, so the right side is emitted without producing a value.
-            Expr::BinOp {
+            ExprKind::BinOp {
                 op: op @ (BinOp::And | BinOp::Or),
                 left,
                 right,
@@ -2933,9 +3197,9 @@ impl<'ctx> Codegen<'ctx> {
                             true,
                         );
                     }
-                    let ptr = if matches!(right, Expr::Null) {
+                    let ptr = if matches!(right.kind(), ExprKind::Null) {
                         lv.into_pointer_value()
-                    } else if matches!(left, Expr::Null) {
+                    } else if matches!(left.kind(), ExprKind::Null) {
                         rv.into_pointer_value()
                     } else {
                         return Err(
@@ -2986,9 +3250,9 @@ impl<'ctx> Codegen<'ctx> {
                             false,
                         );
                     }
-                    let ptr = if matches!(right, Expr::Null) {
+                    let ptr = if matches!(right.kind(), ExprKind::Null) {
                         lv.into_pointer_value()
-                    } else if matches!(left, Expr::Null) {
+                    } else if matches!(left.kind(), ExprKind::Null) {
                         rv.into_pointer_value()
                     } else {
                         return Err("error: pointer inequality is only supported against `null`"
@@ -3307,17 +3571,25 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn http_status_arg(&self, arg: &Expr) -> Option<u16> {
-        let Expr::FieldAccess { object, field } = arg else {
+        let Expr {
+            kind: ExprKind::FieldAccess { object, field },
+            ..
+        } = arg
+        else {
             return None;
         };
-        let Expr::Ident(enum_name) = object.as_ref() else {
+        let Expr {
+            kind: ExprKind::Ident(enum_name),
+            ..
+        } = object.as_ref()
+        else {
             return None;
         };
         self.enums.get(enum_name).and_then(|enum_info| {
             enum_info.members.iter().find_map(|(member, value)| {
                 if member == field {
-                    match value {
-                        Expr::IntLit(value) => u16::try_from(*value).ok(),
+                    match value.kind() {
+                        ExprKind::IntLit(value) => u16::try_from(*value).ok(),
                         _ => None,
                     }
                 } else {
@@ -3344,13 +3616,17 @@ impl<'ctx> Codegen<'ctx> {
         ) {
             return Some(Type::Str);
         }
-        if let Expr::MethodCall {
-            object,
-            method,
-            args,
+        if let Expr {
+            kind:
+                ExprKind::MethodCall {
+                    object,
+                    method,
+                    args,
+                },
+            ..
         } = expr
         {
-            if matches!(object.as_ref(), Expr::Ident(name) if name == "Array")
+            if matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "Array")
                 && self.load_var("Array").is_none()
             {
                 match method.as_str() {
@@ -3375,17 +3651,17 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
-        match expr {
-            Expr::ObjectLit(_) => None,
-            Expr::ObjectUpdate { base, .. } => self.expr_type_hint(base),
-            Expr::ArrayLit(values) => self
+        match expr.kind() {
+            ExprKind::ObjectLit(_) => None,
+            ExprKind::ObjectUpdate { base, .. } => self.expr_type_hint(base),
+            ExprKind::ArrayLit(values) => self
                 .infer_array_literal_type(values)
                 .map(|element| Type::Array(Box::new(element))),
-            Expr::FieldAccess { object, field } => {
+            ExprKind::FieldAccess { object, field } => {
                 if self.is_process_env(object) {
                     return self.env_declared_type(field);
                 }
-                if let Expr::Ident(type_name) = object.as_ref() {
+                if let ExprKind::Ident(type_name) = object.as_ref().kind() {
                     if let Some(ty) = numeric_constant_type(type_name, field) {
                         return Some(ty);
                     }
@@ -3399,7 +3675,7 @@ impl<'ctx> Codegen<'ctx> {
                 let object_type = self.expr_type_hint(object)?;
                 self.field_type_on(&object_type, field)
             }
-            Expr::OptionalFieldAccess { object, field } => {
+            ExprKind::OptionalFieldAccess { object, field } => {
                 // `receiver?.field` yields `T?` where `T` is the field's type on
                 // the present receiver.
                 let Type::Optional(inner) = self.expr_type_hint(object)? else {
@@ -3411,16 +3687,24 @@ impl<'ctx> Codegen<'ctx> {
                     field_type => Type::Optional(Box::new(field_type)),
                 })
             }
-            Expr::IndexAccess { object, .. } => {
+            ExprKind::IndexAccess { object, .. } => {
                 let object_type = self.expr_type_hint(object)?;
                 match transparent_codegen_type(&object_type) {
                     Type::Array(element) => Some((**element).clone()),
                     Type::Map(_, value) => Some(Type::Optional(value.clone())),
                     Type::Tuple(elements) => {
-                        let Expr::IndexAccess { index, .. } = expr else {
+                        let Expr {
+                            kind: ExprKind::IndexAccess { index, .. },
+                            ..
+                        } = expr
+                        else {
                             return None;
                         };
-                        let Expr::IntLit(index) = index.as_ref() else {
+                        let Expr {
+                            kind: ExprKind::IntLit(index),
+                            ..
+                        } = index.as_ref()
+                        else {
                             return None;
                         };
                         elements.get(*index as usize).cloned()
@@ -3428,7 +3712,7 @@ impl<'ctx> Codegen<'ctx> {
                     _ => None,
                 }
             }
-            Expr::Ident(name) | Expr::Borrow { name, .. } => self
+            ExprKind::Ident(name) | ExprKind::Borrow { name, .. } => self
                 .load_var(name)
                 .map(|(_, ty)| {
                     if matches!(
@@ -3449,24 +3733,24 @@ impl<'ctx> Codegen<'ctx> {
                             ret: Box::new(ret.clone()),
                         })
                 }),
-            Expr::IntLit(value) => Some(int_literal_type(*value)),
-            Expr::UIntLit(_) => Some(Type::U128),
-            Expr::FloatLit(_) => Some(Type::F64),
-            Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
-            Expr::RegexLit { .. } => Some(Type::Regex),
-            Expr::NewRegex { .. } => Some(Type::Regex),
-            Expr::NewSet { ty, initial } => {
+            ExprKind::IntLit(value) => Some(int_literal_type(*value)),
+            ExprKind::UIntLit(_) => Some(Type::U128),
+            ExprKind::FloatLit(_) => Some(Type::F64),
+            ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => Some(Type::Str),
+            ExprKind::RegexLit { .. } => Some(Type::Regex),
+            ExprKind::NewRegex { .. } => Some(Type::Regex),
+            ExprKind::NewSet { ty, initial } => {
                 let element = ty
                     .clone()
                     .or_else(|| self.new_set_element_type(initial.as_deref()))?;
                 Some(Type::Set(Box::new(element)))
             }
-            Expr::NewMap { key, value, .. } => {
+            ExprKind::NewMap { key, value, .. } => {
                 Some(Type::Map(Box::new(key.clone()?), Box::new(value.clone()?)))
             }
-            Expr::BoolLit(_) | Expr::Not(_) => Some(Type::Bool),
-            Expr::Typeof(_) => Some(Type::Str),
-            Expr::FnCall { callee, .. } => crate::cli::cli_prompt_return_type(callee)
+            ExprKind::BoolLit(_) | ExprKind::Not(_) => Some(Type::Bool),
+            ExprKind::Typeof(_) => Some(Type::Str),
+            ExprKind::FnCall { callee, .. } => crate::cli::cli_prompt_return_type(callee)
                 .or_else(|| self.fn_signatures.get(callee).map(|(_, ret)| ret.clone()))
                 .or_else(|| {
                     self.load_var(callee).and_then(|(_, ty)| match ty {
@@ -3486,7 +3770,7 @@ impl<'ctx> Codegen<'ctx> {
                         _ => None,
                     }
                 }),
-            Expr::BinOp { op, left, right } => {
+            ExprKind::BinOp { op, left, right } => {
                 // Comparisons and `in`/`instanceof`-style operators yield a
                 // boolean; `??` yields the non-optional inner type.
                 match op {
@@ -3507,7 +3791,7 @@ impl<'ctx> Codegen<'ctx> {
                         .or_else(|| self.expr_type_hint(right)),
                 }
             }
-            Expr::Pipeline { left, right } => {
+            ExprKind::Pipeline { left, right } => {
                 if rsts_core::ast::contains_outer_topic(right) {
                     self.expr_type_hint(right)
                 } else {
@@ -3515,17 +3799,17 @@ impl<'ctx> Codegen<'ctx> {
                     self.expr_type_hint(&call)
                 }
             }
-            Expr::Topic => self.topic_values.last().map(|(_, ty)| ty.clone()),
-            Expr::Unwrap(inner) => self.expr_type_hint(inner).map(|ty| match ty {
+            ExprKind::Topic => self.topic_values.last().map(|(_, ty)| ty.clone()),
+            ExprKind::Unwrap(inner) => self.expr_type_hint(inner).map(|ty| match ty {
                 Type::Optional(inner) => *inner,
                 other => other,
             }),
-            Expr::MethodCall {
+            ExprKind::MethodCall {
                 object,
                 method,
                 args,
             }
-            | Expr::OptionalMethodCall {
+            | ExprKind::OptionalMethodCall {
                 object,
                 method,
                 args,
@@ -3566,7 +3850,9 @@ impl<'ctx> Codegen<'ctx> {
                             return Some(Type::Apply {
                                 name: "__HttpReplyStatus".to_string(),
                                 args: vec![
-                                    Type::Lit(Box::new(Expr::IntLit(status as i128))),
+                                    Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(
+                                        status as i128,
+                                    )))),
                                     schema,
                                 ],
                             });
@@ -3731,18 +4017,18 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 })
             }
-            Expr::Null | Expr::ArrowFn { .. } | Expr::If { .. } => None,
-            Expr::Neg(inner) | Expr::BitNot(inner) => self.expr_type_hint(inner),
-            Expr::PrefixIncr(inner)
-            | Expr::PostfixIncr(inner)
-            | Expr::PrefixDecr(inner)
-            | Expr::PostfixDecr(inner) => self.expr_type_hint(inner),
-            Expr::Ternary { then_expr, .. } => self.expr_type_hint(then_expr),
-            Expr::TypeAssert { ty, .. } => Some(ty.clone()),
-            Expr::ConstAssert(inner) => self.expr_type_hint(inner),
-            Expr::Spread(inner) => self.expr_type_hint(inner),
-            Expr::Await(inner) => self.expr_type_hint(inner),
-            Expr::In { .. } => Some(Type::Bool),
+            ExprKind::Null | ExprKind::ArrowFn { .. } | ExprKind::If { .. } => None,
+            ExprKind::Neg(inner) | ExprKind::BitNot(inner) => self.expr_type_hint(inner),
+            ExprKind::PrefixIncr(inner)
+            | ExprKind::PostfixIncr(inner)
+            | ExprKind::PrefixDecr(inner)
+            | ExprKind::PostfixDecr(inner) => self.expr_type_hint(inner),
+            ExprKind::Ternary { then_expr, .. } => self.expr_type_hint(then_expr),
+            ExprKind::TypeAssert { ty, .. } => Some(ty.clone()),
+            ExprKind::ConstAssert(inner) => self.expr_type_hint(inner),
+            ExprKind::Spread(inner) => self.expr_type_hint(inner),
+            ExprKind::Await(inner) => self.expr_type_hint(inner),
+            ExprKind::In { .. } => Some(Type::Bool),
         }
     }
 
@@ -3793,7 +4079,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn infer_decl_type(&self, value: &Expr) -> Option<Type> {
-        if matches!(value, Expr::UIntLit(_)) {
+        if matches!(value.kind(), ExprKind::UIntLit(_)) {
             return None;
         }
         if let Some(literal) = codegen_const_int(value) {
@@ -3804,8 +4090,8 @@ impl<'ctx> Codegen<'ctx> {
                 return Some(Type::I64);
             }
         }
-        match value {
-            Expr::ObjectLit(fields) => {
+        match value.kind() {
+            ExprKind::ObjectLit(fields) => {
                 let mut inferred = Vec::with_capacity(fields.len());
                 for (name, field_value) in fields {
                     inferred.push(Field {
@@ -3850,8 +4136,11 @@ impl<'ctx> Codegen<'ctx> {
             "internal: inferred binding without an initializer reached code generation".to_string()
         })?;
         // A bare arrow function infers a function type from its signature.
-        if let Expr::ArrowFn {
-            params, ret_type, ..
+        if let Expr {
+            kind: ExprKind::ArrowFn {
+                params, ret_type, ..
+            },
+            ..
         } = value
         {
             return Ok(self.resolve_type(&Type::Function {
@@ -4155,7 +4444,7 @@ impl<'ctx> Codegen<'ctx> {
         let i32_type = self.context.i32_type();
 
         // Compile-time extraction when accessing direct regex literal.
-        if let Expr::RegexLit { pattern, flags } = object {
+        if let ExprKind::RegexLit { pattern, flags } = object.kind() {
             return match field {
                 "source" => Ok(self
                     .builder
@@ -4317,8 +4606,8 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn load_var_for_mutation(&self, expr: &Expr) -> Result<(PointerValue<'ctx>, Type), String> {
-        match expr {
-            Expr::Ident(name) => self
+        match expr.kind() {
+            ExprKind::Ident(name) => self
                 .load_var(name)
                 .ok_or_else(|| format!("internal: `{name}` not in codegen scope")),
             _ => Err("internal: increment/decrement target must be a variable".to_string()),

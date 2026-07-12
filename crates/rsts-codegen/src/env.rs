@@ -2,6 +2,7 @@
 //! `process.env.<NAME>` getters backed by the rsts runtime.
 
 use super::*;
+use rsts_core::ast::ExprKind;
 
 /// Type codes shared with `rsts-runtime` (`rsts_env_require`).
 fn env_type_code(ty: &Type) -> u32 {
@@ -24,9 +25,9 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn is_process_env(&self, expr: &Expr) -> bool {
         matches!(
             expr,
-            Expr::FieldAccess { object, field }
+            Expr { kind: ExprKind::FieldAccess { object, field }, .. }
                 if field == "env"
-                    && matches!(object.as_ref(), Expr::Ident(name) if name == "process")
+                    && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "process")
         ) && self.load_var("process").is_none()
     }
 

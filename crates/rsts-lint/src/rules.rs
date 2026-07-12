@@ -3,7 +3,7 @@
 
 use crate::{LintContext, LintFix, RuleDiagnostic, SpannedToken};
 use rsts_core::analysis::SymbolKind;
-use rsts_core::ast::{Expr, Item, Program, Stmt, Type};
+use rsts_core::ast::{Expr, ExprKind, Item, Program, Stmt, Type};
 use rsts_core::lexer::Token;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -409,9 +409,13 @@ fn collect_deferred_stmt(statement: &Stmt, names: &mut HashSet<String>) {
         names.insert(name.clone());
     }
     // Recurse into nested blocks and closure bodies.
-    if let Stmt::Expr(Expr::If {
-        then_block,
-        else_block,
+    if let Stmt::Expr(Expr {
+        kind:
+            ExprKind::If {
+                then_block,
+                else_block,
+                ..
+            },
         ..
     }) = statement
     {
@@ -463,7 +467,7 @@ fn collect_deferred_stmt(statement: &Stmt, names: &mut HashSet<String>) {
     }
     // Closures declared as values introduce their own deferred bindings.
     for_each_value_expr(statement, &mut |expr| {
-        if let Expr::ArrowFn { body, .. } = expr {
+        if let ExprKind::ArrowFn { body, .. } = expr.kind() {
             collect_deferred(body, names);
         }
     });
@@ -1010,33 +1014,33 @@ fn walk_block_assignments(body: &[Stmt], names: &mut HashSet<String>) {
 }
 
 fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
-    match expr {
-        Expr::PrefixIncr(inner)
-        | Expr::PrefixDecr(inner)
-        | Expr::PostfixIncr(inner)
-        | Expr::PostfixDecr(inner) => {
-            if let Expr::Ident(name) = inner.as_ref() {
+    match expr.kind() {
+        ExprKind::PrefixIncr(inner)
+        | ExprKind::PrefixDecr(inner)
+        | ExprKind::PostfixIncr(inner)
+        | ExprKind::PostfixDecr(inner) => {
+            if let ExprKind::Ident(name) = inner.as_ref().kind() {
                 names.insert(name.clone());
             }
             walk_expr_assignments(inner, names);
         }
-        Expr::BinOp { left, right, .. } => {
+        ExprKind::BinOp { left, right, .. } => {
             walk_expr_assignments(left, names);
             walk_expr_assignments(right, names);
         }
-        Expr::Not(inner)
-        | Expr::Neg(inner)
-        | Expr::BitNot(inner)
-        | Expr::Unwrap(inner)
-        | Expr::Typeof(inner)
-        | Expr::Spread(inner)
-        | Expr::ConstAssert(inner) => walk_expr_assignments(inner, names),
-        Expr::FieldAccess { object, .. } => walk_expr_assignments(object, names),
-        Expr::IndexAccess { object, index } => {
+        ExprKind::Not(inner)
+        | ExprKind::Neg(inner)
+        | ExprKind::BitNot(inner)
+        | ExprKind::Unwrap(inner)
+        | ExprKind::Typeof(inner)
+        | ExprKind::Spread(inner)
+        | ExprKind::ConstAssert(inner) => walk_expr_assignments(inner, names),
+        ExprKind::FieldAccess { object, .. } => walk_expr_assignments(object, names),
+        ExprKind::IndexAccess { object, index } => {
             walk_expr_assignments(object, names);
             walk_expr_assignments(index, names);
         }
-        Expr::Ternary {
+        ExprKind::Ternary {
             cond,
             then_expr,
             else_expr,
@@ -1045,34 +1049,34 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
             walk_expr_assignments(then_expr, names);
             walk_expr_assignments(else_expr, names);
         }
-        Expr::TypeAssert { value, .. } => walk_expr_assignments(value, names),
-        Expr::ArrayLit(values) => values
+        ExprKind::TypeAssert { value, .. } => walk_expr_assignments(value, names),
+        ExprKind::ArrayLit(values) => values
             .iter()
             .for_each(|value| walk_expr_assignments(value, names)),
-        Expr::ObjectLit(fields) => fields
+        ExprKind::ObjectLit(fields) => fields
             .iter()
             .for_each(|(_, value)| walk_expr_assignments(value, names)),
-        Expr::ObjectUpdate { base, fields } => {
+        ExprKind::ObjectUpdate { base, fields } => {
             walk_expr_assignments(base, names);
             fields
                 .iter()
                 .for_each(|(_, value)| walk_expr_assignments(value, names));
         }
-        Expr::FnCall { args, .. } => args
+        ExprKind::FnCall { args, .. } => args
             .iter()
             .for_each(|arg| walk_expr_assignments(arg, names)),
-        Expr::MethodCall {
+        ExprKind::MethodCall {
             object,
             method,
             args,
         }
-        | Expr::OptionalMethodCall {
+        | ExprKind::OptionalMethodCall {
             object,
             method,
             args,
         } => {
             // `xs.push(…)` mutates `xs` in place.
-            if let Expr::Ident(name) = object.as_ref() {
+            if let ExprKind::Ident(name) = object.as_ref().kind() {
                 if MUTATING_METHODS.contains(&method.as_str()) {
                     names.insert(name.clone());
                 }
@@ -1082,16 +1086,16 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
                 .for_each(|arg| walk_expr_assignments(arg, names));
         }
         // `&mut xs` hands out a mutable borrow, so `xs` must stay mutable.
-        Expr::Borrow {
+        ExprKind::Borrow {
             mutable: true,
             name,
         } => {
             names.insert(name.clone());
         }
-        Expr::ArrowFn { body, .. } => walk_block_assignments(body, names),
+        ExprKind::ArrowFn { body, .. } => walk_block_assignments(body, names),
         // `if` is an expression in rsts: assignments in its branches (a common
         // way to mutate a `let`) must be collected or `prefer-const` misfires.
-        Expr::If {
+        ExprKind::If {
             cond,
             then_block,
             else_block,
@@ -1102,11 +1106,11 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
                 walk_block_assignments(else_block, names);
             }
         }
-        Expr::In { key, object } => {
+        ExprKind::In { key, object } => {
             walk_expr_assignments(key, names);
             walk_expr_assignments(object, names);
         }
-        Expr::TemplateLit(parts) => {
+        ExprKind::TemplateLit(parts) => {
             for part in parts {
                 if let rsts_core::ast::TemplatePart::Expr(expr) = part {
                     walk_expr_assignments(expr, names);

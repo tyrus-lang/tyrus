@@ -4,6 +4,7 @@
 //! raw bytes) the runtime picks from a `kind` flag.
 
 use super::*;
+use rsts_core::ast::ExprKind;
 
 impl<'ctx> Codegen<'ctx> {
     fn collection_ptr_type(&self) -> inkwell::types::PointerType<'ctx> {
@@ -108,7 +109,11 @@ impl<'ctx> Codegen<'ctx> {
         initial: Option<&Expr>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let handle = self.emit_map_new(key_ty, value_ty)?;
-        if let Some(Expr::ArrayLit(entries)) = initial {
+        if let Some(Expr {
+            kind: ExprKind::ArrayLit(entries),
+            ..
+        }) = initial
+        {
             let entry_ty = Type::Tuple(vec![key_ty.clone(), value_ty.clone()]);
             for entry in entries {
                 let pair = self.emit_expr_as(entry, &entry_ty)?.into_struct_value();
@@ -437,7 +442,11 @@ impl<'ctx> Codegen<'ctx> {
         let handle = self
             .build_call_ptr(new_fn, &[element_size.into(), kind.into()], "set_new")
             .into_pointer_value();
-        if let Some(Expr::ArrayLit(values)) = initial {
+        if let Some(Expr {
+            kind: ExprKind::ArrayLit(values),
+            ..
+        }) = initial
+        {
             for value in values {
                 let element = self.emit_expr_as(value, element_ty)?;
                 self.emit_set_add_value(handle, element, element_ty);

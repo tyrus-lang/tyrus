@@ -1,3 +1,4 @@
+use rsts_core::ast::ExprKind;
 pub mod comments;
 pub mod config;
 pub mod printer;
@@ -296,57 +297,57 @@ fn collect_stmt_list_names(statements: &[Stmt], used: &mut BTreeSet<String>) {
 }
 
 fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
-    match expr {
-        Expr::Ident(name) => {
+    match expr.kind() {
+        ExprKind::Ident(name) => {
             used.insert(name.clone());
         }
-        Expr::Borrow { name, .. } => {
+        ExprKind::Borrow { name, .. } => {
             used.insert(name.clone());
         }
-        Expr::ObjectLit(fields) => {
+        ExprKind::ObjectLit(fields) => {
             for (_, value) in fields {
                 collect_expr_names(value, used);
             }
         }
-        Expr::ObjectUpdate { base, fields } => {
+        ExprKind::ObjectUpdate { base, fields } => {
             collect_expr_names(base, used);
             for (_, value) in fields {
                 collect_expr_names(value, used);
             }
         }
-        Expr::ArrayLit(values) => {
+        ExprKind::ArrayLit(values) => {
             for value in values {
                 collect_expr_names(value, used);
             }
         }
-        Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+        ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             collect_expr_names(object, used)
         }
-        Expr::IndexAccess { object, index } => {
+        ExprKind::IndexAccess { object, index } => {
             collect_expr_names(object, used);
             collect_expr_names(index, used);
         }
-        Expr::BinOp { left, right, .. } => {
+        ExprKind::BinOp { left, right, .. } => {
             collect_expr_names(left, used);
             collect_expr_names(right, used);
         }
-        Expr::Pipeline { left, right } => {
+        ExprKind::Pipeline { left, right } => {
             collect_expr_names(left, used);
             collect_expr_names(right, used);
         }
-        Expr::Not(inner)
-        | Expr::Neg(inner)
-        | Expr::BitNot(inner)
-        | Expr::PrefixIncr(inner)
-        | Expr::PrefixDecr(inner)
-        | Expr::PostfixIncr(inner)
-        | Expr::PostfixDecr(inner)
-        | Expr::Unwrap(inner)
-        | Expr::Typeof(inner)
-        | Expr::Await(inner)
-        | Expr::Spread(inner)
-        | Expr::ConstAssert(inner) => collect_expr_names(inner, used),
-        Expr::Ternary {
+        ExprKind::Not(inner)
+        | ExprKind::Neg(inner)
+        | ExprKind::BitNot(inner)
+        | ExprKind::PrefixIncr(inner)
+        | ExprKind::PrefixDecr(inner)
+        | ExprKind::PostfixIncr(inner)
+        | ExprKind::PostfixDecr(inner)
+        | ExprKind::Unwrap(inner)
+        | ExprKind::Typeof(inner)
+        | ExprKind::Await(inner)
+        | ExprKind::Spread(inner)
+        | ExprKind::ConstAssert(inner) => collect_expr_names(inner, used),
+        ExprKind::Ternary {
             cond,
             then_expr,
             else_expr,
@@ -355,23 +356,24 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
             collect_expr_names(then_expr, used);
             collect_expr_names(else_expr, used);
         }
-        Expr::TypeAssert { value, ty } => {
+        ExprKind::TypeAssert { value, ty } => {
             collect_expr_names(value, used);
             collect_type_names(ty, used);
         }
-        Expr::OptionalMethodCall { object, args, .. } | Expr::MethodCall { object, args, .. } => {
+        ExprKind::OptionalMethodCall { object, args, .. }
+        | ExprKind::MethodCall { object, args, .. } => {
             collect_expr_names(object, used);
             for arg in args {
                 collect_expr_names(arg, used);
             }
         }
-        Expr::NewRegex { pattern, flags } => {
+        ExprKind::NewRegex { pattern, flags } => {
             collect_expr_names(pattern, used);
             if let Some(flags) = flags {
                 collect_expr_names(flags, used);
             }
         }
-        Expr::NewSet { ty, initial } => {
+        ExprKind::NewSet { ty, initial } => {
             if let Some(ty) = ty {
                 collect_type_names(ty, used);
             }
@@ -379,7 +381,7 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
                 collect_expr_names(initial, used);
             }
         }
-        Expr::NewMap {
+        ExprKind::NewMap {
             key,
             value,
             initial,
@@ -394,7 +396,7 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
                 collect_expr_names(initial, used);
             }
         }
-        Expr::FnCall {
+        ExprKind::FnCall {
             callee,
             type_args,
             args,
@@ -407,7 +409,7 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
                 collect_expr_names(arg, used);
             }
         }
-        Expr::ArrowFn {
+        ExprKind::ArrowFn {
             is_async: _,
             type_params,
             params,
@@ -429,7 +431,7 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
             }
             collect_stmt_list_names(body, used);
         }
-        Expr::If {
+        ExprKind::If {
             cond,
             then_block,
             else_block,
@@ -440,25 +442,25 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
                 collect_stmt_list_names(else_block, used);
             }
         }
-        Expr::TemplateLit(parts) => {
+        ExprKind::TemplateLit(parts) => {
             for part in parts {
                 if let TemplatePart::Expr(expr) = part {
                     collect_expr_names(expr, used);
                 }
             }
         }
-        Expr::In { key, object } => {
+        ExprKind::In { key, object } => {
             collect_expr_names(key, used);
             collect_expr_names(object, used);
         }
-        Expr::StrLit(_)
-        | Expr::RegexLit { .. }
-        | Expr::IntLit(_)
-        | Expr::UIntLit(_)
-        | Expr::FloatLit(_)
-        | Expr::BoolLit(_)
-        | Expr::Null
-        | Expr::Topic => {}
+        ExprKind::StrLit(_)
+        | ExprKind::RegexLit { .. }
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null
+        | ExprKind::Topic => {}
     }
 }
 

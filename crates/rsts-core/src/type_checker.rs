@@ -1,3 +1,4 @@
+use crate::ast::ExprKind;
 use crate::ast::{
     contains_outer_topic, desugar_pipeline, resolve_enum, BinOp, Expr, Field, Item, MatchPattern,
     Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
@@ -343,7 +344,9 @@ impl TypeChecker {
             vec![
                 Field {
                     name: "name".to_string(),
-                    ty: Type::Lit(Box::new(Expr::StrLit("ValidationError".to_string()))),
+                    ty: Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                        "ValidationError".to_string(),
+                    )))),
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
@@ -696,7 +699,11 @@ impl TypeChecker {
                     ty,
                     value,
                 }) => {
-                    if let Some(Expr::ArrowFn { params, body, .. }) = value {
+                    if let Some(Expr {
+                        kind: ExprKind::ArrowFn { params, body, .. },
+                        ..
+                    }) = value
+                    {
                         self.fn_body_metadata.insert(
                             name.clone(),
                             FunctionBodyMetadata {
@@ -888,7 +895,7 @@ impl TypeChecker {
                         .unwrap_or_else(|| self.resolve_declared_type(name, ty, value, &actual));
                     self.require_assignable_on_declaration(&resolved_ty, &actual, name, "E0308");
                     if matches!(ty, Type::Infer) {
-                        if let Expr::ObjectLit(fields) = value {
+                        if let ExprKind::ObjectLit(fields) = value.kind() {
                             self.validate_object_literal_decorators(&resolved_ty, fields);
                         }
                     }
@@ -1188,7 +1195,7 @@ impl TypeChecker {
                     .unwrap_or_else(|| self.resolve_declared_type(name, ty, value, &actual));
                 self.require_assignable_on_declaration(&resolved_ty, &actual, name, "E0308");
                 if matches!(ty, Type::Infer) {
-                    if let Expr::ObjectLit(fields) = value {
+                    if let ExprKind::ObjectLit(fields) = value.kind() {
                         self.validate_object_literal_decorators(&resolved_ty, fields);
                     }
                 }
@@ -1872,11 +1879,11 @@ impl TypeChecker {
                 // A logical expression statement (`cond && effect();`) runs the
                 // right side for its short-circuit side effect, so — unlike the
                 // expression form — the right operand need not be boolean.
-                if let Expr::BinOp {
+                if let Expr { kind: ExprKind::BinOp {
                     op: op @ (BinOp::And | BinOp::Or),
                     left,
                     right,
-                } = expr
+                }, .. } = expr
                 {
                     let left_ty = self.check_expr(left);
                     if !is_optional_value(&left_ty) {
@@ -2211,8 +2218,13 @@ impl TypeChecker {
         }
         // An object literal checked against a dynamic map types each value
         // against the map's value type; the keys become dynamic string keys.
-        if let (Type::Map(_, value_ty), Expr::ObjectLit(fields)) =
-            (transparent_type(&resolved), expr)
+        if let (
+            Type::Map(_, value_ty),
+            Expr {
+                kind: ExprKind::ObjectLit(fields),
+                ..
+            },
+        ) = (transparent_type(&resolved), expr)
         {
             let value_ty = value_ty.as_ref().clone();
             for (_, value) in fields {
@@ -2229,7 +2241,11 @@ impl TypeChecker {
     /// parses as `i32` and yields absence when the text does not fit that width.
     /// Without an annotation they keep their default `i64?` and `f64?`.
     fn check_parse_builtin_at_width(&mut self, expr: &Expr, expected: &Type) -> Option<ValueType> {
-        let Expr::FnCall { callee, args, .. } = expr else {
+        let Expr {
+            kind: ExprKind::FnCall { callee, args, .. },
+            ..
+        } = expr
+        else {
             return None;
         };
         let Type::Optional(target) = transparent_type(expected) else {
@@ -2261,10 +2277,19 @@ impl TypeChecker {
         // positionally: each element is checked against the matching tuple slot
         // (recursing into nested tuples and propagating mismatches), so hover
         // and inference report `[i32, string]` instead of `integer literal[]`.
-        if let (Expr::ArrayLit(values), Some(expected_ty)) = (expr, expected) {
+        if let (
+            Expr {
+                kind: ExprKind::ArrayLit(values),
+                ..
+            },
+            Some(expected_ty),
+        ) = (expr, expected)
+        {
             if let Type::Tuple(positions) = transparent_type(expected_ty) {
                 if positions.len() == values.len()
-                    && !values.iter().any(|value| matches!(value, Expr::Spread(_)))
+                    && !values
+                        .iter()
+                        .any(|value| matches!(value.kind(), ExprKind::Spread(_)))
                 {
                     let positions = positions.clone();
                     let element_types = values
@@ -2285,14 +2310,14 @@ impl TypeChecker {
                 }
             }
         }
-        let ty = if let Expr::ArrowFn {
+        let ty = if let ExprKind::ArrowFn {
             is_async,
             type_params,
             params,
             ret_type,
             throws,
             body,
-        } = expr
+        } = expr.kind()
         {
             self.check_arrow(
                 type_params,
@@ -2306,7 +2331,14 @@ impl TypeChecker {
         } else {
             self.check_expr_inner(expr)
         };
-        if let (Expr::ObjectLit(fields), Some(expected_ty)) = (expr, expected) {
+        if let (
+            Expr {
+                kind: ExprKind::ObjectLit(fields),
+                ..
+            },
+            Some(expected_ty),
+        ) = (expr, expected)
+        {
             self.validate_object_literal_decorators(expected_ty, fields);
         }
         let ordinal = self.expressions.len() as u32;
@@ -2445,9 +2477,9 @@ impl TypeChecker {
         if let Some(rendered) = self.check_figlet(expr) {
             return rendered;
         }
-        match expr {
-            Expr::StrLit(_) | Expr::TemplateLit(_) => {
-                if let Expr::TemplateLit(parts) = expr {
+        match expr.kind() {
+            ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => {
+                if let ExprKind::TemplateLit(parts) = expr.kind() {
                     for part in parts {
                         if let TemplatePart::Expr(expr) = part {
                             let ty = self.check_expr(expr);
@@ -2466,28 +2498,28 @@ impl TypeChecker {
                 }
                 ValueType::Known(Type::Str)
             }
-            Expr::RegexLit { flags, .. } => {
+            ExprKind::RegexLit { flags, .. } => {
                 if let Err(message) = regex_runtime_pattern_with_context("", flags, "RegExp") {
                     self.error("E0309", message, None);
                 }
                 ValueType::Known(Type::Regex)
             }
-            Expr::NewRegex { pattern, flags } => {
+            ExprKind::NewRegex { pattern, flags } => {
                 self.check_new_regex(pattern, flags.as_deref());
                 ValueType::Known(Type::Regex)
             }
-            Expr::NewSet { ty, initial } => self.check_new_set(ty.as_ref(), initial.as_deref()),
-            Expr::NewMap {
+            ExprKind::NewSet { ty, initial } => self.check_new_set(ty.as_ref(), initial.as_deref()),
+            ExprKind::NewMap {
                 key,
                 value,
                 initial,
             } => self.check_new_map(key.as_ref(), value.as_ref(), initial.as_deref()),
-            Expr::IntLit(value) if *value < 0 => ValueType::NegativeIntegerLiteral,
-            Expr::IntLit(_) => ValueType::IntegerLiteral,
-            Expr::UIntLit(_) => ValueType::UnsignedIntegerLiteral,
-            Expr::FloatLit(_) => ValueType::FloatLiteral,
-            Expr::BoolLit(_) => ValueType::Known(Type::Bool),
-            Expr::Null => {
+            ExprKind::IntLit(value) if *value < 0 => ValueType::NegativeIntegerLiteral,
+            ExprKind::IntLit(_) => ValueType::IntegerLiteral,
+            ExprKind::UIntLit(_) => ValueType::UnsignedIntegerLiteral,
+            ExprKind::FloatLit(_) => ValueType::FloatLiteral,
+            ExprKind::BoolLit(_) => ValueType::Known(Type::Bool),
+            ExprKind::Null => {
                 self.error(
                     "unsupported-null-literal",
                     "`null` is not a value in rsts; use `T?` for nullable types and omit optional values instead".to_string(),
@@ -2495,13 +2527,13 @@ impl TypeChecker {
                 );
                 ValueType::Error
             }
-            Expr::ObjectLit(fields) => ValueType::Object(
+            ExprKind::ObjectLit(fields) => ValueType::Object(
                 fields
                     .iter()
                     .map(|(name, value)| (name.clone(), self.check_object_field_expr(value)))
                     .collect(),
             ),
-            Expr::ObjectUpdate { base, fields } => {
+            ExprKind::ObjectUpdate { base, fields } => {
                 let base_ty = self.check_expr(base);
                 let Some(mut object_fields) = self.resolve_value_object_fields(&base_ty) else {
                     self.error(
@@ -2548,11 +2580,11 @@ impl TypeChecker {
                     _ => ValueType::Object(object_fields),
                 }
             }
-            Expr::ArrayLit(values) => {
+            ExprKind::ArrayLit(values) => {
                 let mut element_types = vec![];
                 for value in values {
-                    match value {
-                        Expr::Spread(inner) => {
+                    match value.kind() {
+                        ExprKind::Spread(inner) => {
                             let inner_ty = self.check_expr(inner);
                             let spread_elem = match &inner_ty {
                                 ValueType::Array(elems) if !elems.is_empty() => elems[0].clone(),
@@ -2586,11 +2618,11 @@ impl TypeChecker {
                 }
                 ValueType::Array(element_types)
             }
-            Expr::Ident(name) => self.read_symbol(name),
-            Expr::FieldAccess { object, field } => {
+            ExprKind::Ident(name) => self.read_symbol(name),
+            ExprKind::FieldAccess { object, field } => {
                 // `process` is the compiler-provided environment namespace
                 // unless a user declaration shadows it.
-                if matches!(object.as_ref(), Expr::Ident(name) if name == "process")
+                if matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "process")
                     && !self.has_symbol("process")
                 {
                     if field != "env" {
@@ -2634,7 +2666,7 @@ impl TypeChecker {
                     }
                     return ValueType::Error;
                 }
-                if let Expr::Ident(type_name) = object.as_ref() {
+                if let ExprKind::Ident(type_name) = object.as_ref().kind() {
                     if let Some(ty) = numeric_constant_type(type_name, field) {
                         return ValueType::Known(ty);
                     }
@@ -2654,7 +2686,7 @@ impl TypeChecker {
                 let object_ty = self.check_expr(object);
                 self.check_field_on_value(object_ty, field)
             }
-            Expr::OptionalFieldAccess { object, field } => {
+            ExprKind::OptionalFieldAccess { object, field } => {
                 let object_ty = self.check_expr(object);
                 if matches!(object_ty, ValueType::Error) {
                     return ValueType::Error;
@@ -2682,11 +2714,11 @@ impl TypeChecker {
                     other => other,
                 }
             }
-            Expr::IndexAccess { object, index } => {
+            ExprKind::IndexAccess { object, index } => {
                 // `process.env["X"]` is not supported; guide to member access.
                 if self.is_process_env(object) {
-                    let suggestion = match index.as_ref() {
-                        Expr::StrLit(name) => format!("process.env.{name}"),
+                    let suggestion = match index.as_ref().kind() {
+                        ExprKind::StrLit(name) => format!("process.env.{name}"),
                         _ => "process.env.<NAME>".to_string(),
                     };
                     self.error(
@@ -2774,7 +2806,7 @@ impl TypeChecker {
                     }
                 }
             }
-            Expr::Borrow { mutable, name } => match self.read_symbol(name) {
+            ExprKind::Borrow { mutable, name } => match self.read_symbol(name) {
                 ValueType::Known(ty) if *mutable => {
                     // A mutable borrow can grow or shrink the array elsewhere.
                     self.invalidate_array_len(name);
@@ -2783,7 +2815,7 @@ impl TypeChecker {
                 ValueType::Known(ty) => ValueType::Known(Type::Ref(Box::new(ty))),
                 other => other,
             },
-            Expr::Unwrap(inner) => {
+            ExprKind::Unwrap(inner) => {
                 let subject = expression_subject(inner).map(str::to_string);
                 match self.check_expr(inner) {
                     ValueType::Known(Type::Optional(optional_inner)) => {
@@ -2805,7 +2837,7 @@ impl TypeChecker {
                     }
                 }
             }
-            Expr::Not(inner) => {
+            ExprKind::Not(inner) => {
                 let actual = self.check_expr(inner);
                 // `!opt` tests absence, so an optional operand is accepted.
                 if !is_optional_value(&actual) {
@@ -2813,7 +2845,7 @@ impl TypeChecker {
                 }
                 ValueType::Known(Type::Bool)
             }
-            Expr::Neg(inner) => {
+            ExprKind::Neg(inner) => {
                 let actual = self.check_expr(inner);
                 if !is_numeric(&actual) {
                     self.error(
@@ -2833,7 +2865,7 @@ impl TypeChecker {
                 }
                 actual
             }
-            Expr::BitNot(inner) => {
+            ExprKind::BitNot(inner) => {
                 let actual = self.check_expr(inner);
                 if !is_integer_value(&actual) {
                     self.error(
@@ -2847,15 +2879,15 @@ impl TypeChecker {
                 }
                 actual
             }
-            Expr::Typeof(inner) => {
+            ExprKind::Typeof(inner) => {
                 self.check_expr(inner);
                 ValueType::Known(Type::Str)
             }
-            Expr::BinOp { op, left, right } => self.check_binary(op, left, right),
+            ExprKind::BinOp { op, left, right } => self.check_binary(op, left, right),
             // `left |> right` has two modes. If the RHS contains `%`, evaluate
             // it with `%` bound to the LHS type. Otherwise keep the existing
             // first-argument injection fallback.
-            Expr::Pipeline { left, right } => {
+            ExprKind::Pipeline { left, right } => {
                 if contains_outer_topic(right) {
                     let topic = self.check_expr(left);
                     self.topic_stack.push(topic);
@@ -2878,7 +2910,7 @@ impl TypeChecker {
                     }
                 }
             }
-            Expr::Topic => {
+            ExprKind::Topic => {
                 if let Some(topic) = self.topic_stack.last() {
                     topic.clone()
                 } else {
@@ -2890,12 +2922,12 @@ impl TypeChecker {
                     ValueType::Error
                 }
             }
-            Expr::FnCall {
+            ExprKind::FnCall {
                 callee,
                 type_args,
                 args,
             } => self.check_call(callee, type_args, args),
-            Expr::MethodCall {
+            ExprKind::MethodCall {
                 object,
                 method,
                 args,
@@ -2904,7 +2936,7 @@ impl TypeChecker {
                 self.update_len_after_method(object, method, args);
                 result
             }
-            Expr::OptionalMethodCall {
+            ExprKind::OptionalMethodCall {
                 object,
                 method,
                 args,
@@ -2913,18 +2945,18 @@ impl TypeChecker {
                 self.update_len_after_method(object, method, args);
                 result
             }
-            Expr::ArrowFn { .. } => unreachable!("arrow functions are checked contextually"),
-            Expr::PrefixIncr(inner) | Expr::PrefixDecr(inner) => {
+            ExprKind::ArrowFn { .. } => unreachable!("arrow functions are checked contextually"),
+            ExprKind::PrefixIncr(inner) | ExprKind::PrefixDecr(inner) => {
                 let actual = self.check_expr(inner);
                 self.require_mutable_numeric_target(inner, &actual);
                 actual
             }
-            Expr::PostfixIncr(inner) | Expr::PostfixDecr(inner) => {
+            ExprKind::PostfixIncr(inner) | ExprKind::PostfixDecr(inner) => {
                 let actual = self.check_expr(inner);
                 self.require_mutable_numeric_target(inner, &actual);
                 actual
             }
-            Expr::Ternary {
+            ExprKind::Ternary {
                 cond,
                 then_expr,
                 else_expr,
@@ -2983,7 +3015,7 @@ impl TypeChecker {
                     ValueType::Error
                 }
             }
-            Expr::If {
+            ExprKind::If {
                 cond,
                 then_block,
                 else_block,
@@ -3013,11 +3045,11 @@ impl TypeChecker {
                 }
                 ValueType::Known(Type::Void)
             }
-            Expr::TypeAssert { value, ty } => {
+            ExprKind::TypeAssert { value, ty } => {
                 self.check_expr(value);
                 ValueType::Known(ty.clone())
             }
-            Expr::ConstAssert(value) => {
+            ExprKind::ConstAssert(value) => {
                 if !is_const_assertion_value(value) {
                     self.error(
                         "E1355",
@@ -3029,8 +3061,8 @@ impl TypeChecker {
                 self.check_expr(value);
                 ValueType::Known(const_assertion_type(value))
             }
-            Expr::Spread(inner) => self.check_expr(inner),
-            Expr::Await(inner) => {
+            ExprKind::Spread(inner) => self.check_expr(inner),
+            ExprKind::Await(inner) => {
                 if self.async_depth == 0 {
                     self.error(
                         "async-await-outside-async",
@@ -3063,7 +3095,7 @@ impl TypeChecker {
                     }
                 }
             }
-            Expr::In { key, object } => {
+            ExprKind::In { key, object } => {
                 let key_ty = self.check_expr(key);
                 self.check_expr(object);
                 if !matches!(key_ty, ValueType::Known(Type::Str) | ValueType::Unknown) {
@@ -3186,8 +3218,8 @@ impl TypeChecker {
                     expression_subject(flags),
                 );
             }
-            match flags {
-                Expr::StrLit(value) => Some(value.as_str()),
+            match flags.kind() {
+                ExprKind::StrLit(value) => Some(value.as_str()),
                 _ => None,
             }
         } else {
@@ -3197,8 +3229,8 @@ impl TypeChecker {
         let Some(flags) = flag_literal else {
             return;
         };
-        let pattern_literal = match pattern {
-            Expr::StrLit(value) => Some(value.as_str()),
+        let pattern_literal = match pattern.kind() {
+            ExprKind::StrLit(value) => Some(value.as_str()),
             _ => None,
         };
         let Some(pattern_literal) = pattern_literal else {
@@ -3350,12 +3382,12 @@ impl TypeChecker {
     }
 
     fn check_object_field_expr(&mut self, expr: &Expr) -> ValueType {
-        match expr {
-            Expr::StrLit(_)
-            | Expr::IntLit(_)
-            | Expr::FloatLit(_)
-            | Expr::BoolLit(_)
-            | Expr::Null => {
+        match expr.kind() {
+            ExprKind::StrLit(_)
+            | ExprKind::IntLit(_)
+            | ExprKind::FloatLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::Null => {
                 let ty = ValueType::Known(Type::Lit(Box::new(expr.clone())));
                 self.expressions.push(InferredExpression {
                     ordinal: self.expressions.len() as u32,
@@ -3535,7 +3567,7 @@ impl TypeChecker {
             });
             for (index, arg) in args.iter().enumerate().skip(fixed_count) {
                 let label = format!("argument {} of `{callee}`", index + 1);
-                if let Expr::Spread(inner) = arg {
+                if let ExprKind::Spread(inner) = arg.kind() {
                     let actual = self.check_expr(inner);
                     if let Some(expected) = &rest_array_type {
                         if !self.is_assignable(expected, &actual) {
@@ -3725,13 +3757,13 @@ impl TypeChecker {
         optional: bool,
     ) -> ValueType {
         if !optional
-            && matches!(object, Expr::Ident(name) if name == "Array")
+            && matches!(object.kind(), ExprKind::Ident(name) if name == "Array")
             && !self.has_symbol("Array")
         {
             return self.check_array_static_method(method, args);
         }
         if !optional
-            && matches!(object, Expr::Ident(name) if name == "HttpError")
+            && matches!(object.kind(), ExprKind::Ident(name) if name == "HttpError")
             && !self.has_symbol("HttpError")
         {
             return self
@@ -3743,7 +3775,9 @@ impl TypeChecker {
                 .unwrap_or(ValueType::Error);
         }
         // `process.exit(code)` terminates the process with an explicit code.
-        if matches!(object, Expr::Ident(name) if name == "process") && !self.has_symbol("process") {
+        if matches!(object.kind(), ExprKind::Ident(name) if name == "process")
+            && !self.has_symbol("process")
+        {
             let ordinal = self.expressions.len() as u32;
             self.expressions.push(InferredExpression {
                 ordinal,
@@ -3776,7 +3810,7 @@ impl TypeChecker {
             }
             return ValueType::Known(Type::Never);
         }
-        if matches!(object, Expr::Ident(name) if name == "console") {
+        if matches!(object.kind(), ExprKind::Ident(name) if name == "console") {
             // The analyzer records an expression node for the receiver of every
             // method call (here `console`). It is not type-checked, so emit a
             // matching expression slot to keep the node/expression zip aligned;
@@ -3922,7 +3956,7 @@ impl TypeChecker {
                         expression_subject(object),
                     );
                 }
-                if let Expr::Ident(name) = object {
+                if let ExprKind::Ident(name) = object.kind() {
                     if self.lookup(name).is_some_and(|symbol| !symbol.mutable) {
                         self.error(
                             "E0384",
@@ -4957,7 +4991,7 @@ impl TypeChecker {
     /// array's length is fixed and stable: a binding initialized from an array
     /// literal and never mutated, or an array literal indexed in place.
     fn known_array_len(&self, object: &Expr, object_ty: &ValueType) -> Option<usize> {
-        if let Expr::Ident(name) = object {
+        if let ExprKind::Ident(name) = object.kind() {
             if let Some(len) = self.lookup(name).and_then(|symbol| symbol.array_len) {
                 return Some(len);
             }
@@ -4997,7 +5031,11 @@ impl TypeChecker {
     /// in volatile positions, or for methods with an unknown effect, the length
     /// becomes unknown.
     fn update_len_after_method(&mut self, object: &Expr, method: &str, args: &[Expr]) {
-        let Expr::Ident(name) = object else {
+        let Expr {
+            kind: ExprKind::Ident(name),
+            ..
+        } = object
+        else {
             return;
         };
         if !ARRAY_MUTATING_METHODS.contains(&method) {
@@ -5032,18 +5070,22 @@ impl TypeChecker {
         if !array_declared {
             return None;
         }
-        match value {
-            Expr::ArrayLit(items) if !items.iter().any(|item| matches!(item, Expr::Spread(_))) => {
+        match value.kind() {
+            ExprKind::ArrayLit(items)
+                if !items
+                    .iter()
+                    .any(|item| matches!(item.kind(), ExprKind::Spread(_))) =>
+            {
                 Some(items.len())
             }
-            Expr::Unwrap(inner) => self.known_array_len(inner, &ValueType::Unknown),
-            Expr::MethodCall {
+            ExprKind::Unwrap(inner) => self.known_array_len(inner, &ValueType::Unknown),
+            ExprKind::MethodCall {
                 object,
                 method,
                 args,
             } => regex_match_result_len(object, method, args).or_else(|| {
                 if LENGTH_PRESERVING_RESULT_METHODS.contains(&method.as_str()) {
-                    if let Expr::Ident(receiver) = object.as_ref() {
+                    if let ExprKind::Ident(receiver) = object.as_ref().kind() {
                         self.lookup(receiver).and_then(|symbol| symbol.array_len)
                     } else {
                         None
@@ -5069,10 +5111,13 @@ impl TypeChecker {
 
     /// Report a constant index that falls outside a known-length array.
     fn check_constant_index_bounds(&mut self, index: &Expr, len: usize, subject: Option<&str>) {
-        let value = match index {
-            Expr::IntLit(value) => *value,
-            Expr::Neg(inner) => match inner.as_ref() {
-                Expr::IntLit(value) => -value,
+        let value = match index.kind() {
+            ExprKind::IntLit(value) => *value,
+            ExprKind::Neg(inner) => match inner.as_ref() {
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                } => -value,
                 _ => return,
             },
             _ => return,
@@ -5278,9 +5323,9 @@ impl TypeChecker {
     fn is_process_env(&self, expr: &Expr) -> bool {
         matches!(
             expr,
-            Expr::FieldAccess { object, field }
+            Expr { kind: ExprKind::FieldAccess { object, field }, .. }
                 if field == "env"
-                    && matches!(object.as_ref(), Expr::Ident(name) if name == "process")
+                    && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "process")
         ) && !self.has_symbol("process")
     }
 
@@ -5641,14 +5686,21 @@ impl TypeChecker {
         let path_params = args
             .first()
             .and_then(|path| match path {
-                Expr::StrLit(path) => Some(http_path_params(path)),
+                Expr {
+                    kind: ExprKind::StrLit(path),
+                    ..
+                } => Some(http_path_params(path)),
                 _ => None,
             })
             .unwrap_or_default();
         let Some(options) = args.get(1) else {
             return;
         };
-        let Expr::ObjectLit(fields) = options else {
+        let Expr {
+            kind: ExprKind::ObjectLit(fields),
+            ..
+        } = options
+        else {
             self.check_expr(options);
             self.error(
                 "E0308",
@@ -5719,7 +5771,11 @@ impl TypeChecker {
     /// the contract only: the fields are validated for shape and type but do not
     /// yet affect the runtime.
     fn check_http_route_config(&mut self, value: &Expr) {
-        let Expr::ObjectLit(fields) = value else {
+        let Expr {
+            kind: ExprKind::ObjectLit(fields),
+            ..
+        } = value
+        else {
             self.check_expr(value);
             self.error(
                 "E0308",
@@ -5749,7 +5805,11 @@ impl TypeChecker {
     }
 
     fn check_http_route_rate_limit(&mut self, value: &Expr) {
-        let Expr::ObjectLit(fields) = value else {
+        let Expr {
+            kind: ExprKind::ObjectLit(fields),
+            ..
+        } = value
+        else {
             self.check_expr(value);
             self.error(
                 "E0308",
@@ -5818,7 +5878,11 @@ impl TypeChecker {
     /// `bodyLimit` is a string literal like `"5mb"`, `"512kib"`, or `"off"`. The
     /// format is validated at compile time and lowered to a byte count by codegen.
     fn check_http_config_body_limit(&mut self, value: &Expr) {
-        let Expr::StrLit(text) = value else {
+        let Expr {
+            kind: ExprKind::StrLit(text),
+            ..
+        } = value
+        else {
             self.check_expr(value);
             self.error(
                 "E0308",
@@ -5839,7 +5903,11 @@ impl TypeChecker {
 
     /// `timeWindow` is a string literal like `"1m"`, `"30s"`, or `"10 seconds"`.
     fn check_http_config_time_window(&mut self, value: &Expr) {
-        let Expr::StrLit(text) = value else {
+        let Expr {
+            kind: ExprKind::StrLit(text),
+            ..
+        } = value
+        else {
             self.check_expr(value);
             self.error(
                 "E0308",
@@ -5929,11 +5997,11 @@ impl TypeChecker {
             params: vec![request_ty.clone()],
             ret: Box::new(response_ty),
         };
-        let actual = match handler {
-            Expr::ArrowFn { params, .. } if params.len() == 1 => {
+        let actual = match handler.kind() {
+            ExprKind::ArrowFn { params, .. } if params.len() == 1 => {
                 self.check_expr_as(handler, &direct_expected)
             }
-            Expr::ArrowFn { params, .. } if params.len() == 2 => {
+            ExprKind::ArrowFn { params, .. } if params.len() == 2 => {
                 self.check_expr_as(handler, &reply_expected)
             }
             _ => self.check_expr_as(handler, &reply_expected),
@@ -5942,8 +6010,8 @@ impl TypeChecker {
         // resolves to its `handler: name` reference; an inline handler falls back
         // to the `handler` key. Using the method name (`get`) fails to resolve and
         // the message text (`return \`void\``) would misfire the generic fallback.
-        let handler_subject: &str = match handler {
-            Expr::Ident(name) => name,
+        let handler_subject: &str = match handler.kind() {
+            ExprKind::Ident(name) => name,
             _ => "handler",
         };
         if self.is_direct_http_route_handler(handler, &actual, &direct_expected) {
@@ -5955,7 +6023,7 @@ impl TypeChecker {
             return;
         }
         let inline_reply_handler =
-            matches!(handler, Expr::ArrowFn { params, .. } if params.len() == 2);
+            matches!(handler.kind(), ExprKind::ArrowFn { params, .. } if params.len() == 2);
         if inline_reply_handler || self.is_http_reply_handler_assignable(&reply_expected, &actual) {
             self.check_http_reply_flow(handler);
             return;
@@ -6003,10 +6071,10 @@ impl TypeChecker {
         actual: &ValueType,
         direct_expected: &Type,
     ) -> bool {
-        matches!(handler, Expr::ArrowFn { params, .. } if params.len() == 1)
+        matches!(handler.kind(), ExprKind::ArrowFn { params, .. } if params.len() == 1)
             || matches!(
                 handler,
-                Expr::Ident(name)
+                Expr { kind: ExprKind::Ident(name), .. }
                     if self
                         .fn_body_metadata
                         .get(name)
@@ -6017,9 +6085,9 @@ impl TypeChecker {
     }
 
     fn check_http_reply_flow(&mut self, handler: &Expr) {
-        let metadata = match handler {
-            Expr::ArrowFn { params, body, .. } => Some((params.clone(), body.clone())),
-            Expr::Ident(name) => self
+        let metadata = match handler.kind() {
+            ExprKind::ArrowFn { params, body, .. } => Some((params.clone(), body.clone())),
+            ExprKind::Ident(name) => self
                 .fn_body_metadata
                 .get(name)
                 .map(|metadata| (metadata.params.clone(), metadata.body.clone())),
@@ -6156,9 +6224,13 @@ impl TypeChecker {
                         path.open = false;
                     }
                 }
-                Stmt::Expr(Expr::If {
-                    then_block,
-                    else_block,
+                Stmt::Expr(Expr {
+                    kind:
+                        ExprKind::If {
+                            then_block,
+                            else_block,
+                            ..
+                        },
                     ..
                 }) => {
                     let open_paths = paths
@@ -6303,7 +6375,10 @@ impl TypeChecker {
                 Some(optional_value_type(
                     ValueType::Known(Type::Apply {
                         name: "__HttpReplyStatus".to_string(),
-                        args: vec![Type::Lit(Box::new(Expr::IntLit(status as i128))), schema],
+                        args: vec![
+                            Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(status as i128)))),
+                            schema,
+                        ],
                     }),
                     optional_receiver,
                 ))
@@ -6436,7 +6511,7 @@ impl TypeChecker {
                         expression_subject(error_code),
                     );
                 }
-                if let Expr::StrLit(value) = error_code {
+                if let ExprKind::StrLit(value) = error_code.kind() {
                     if !valid_http_error_code(value) {
                         let suggestion = suggest_http_error_code(value);
                         let subject = format!("http-error-code:{value}:{suggestion}");
@@ -6508,9 +6583,13 @@ impl TypeChecker {
     }
 
     fn http_status_code_arg_for(&mut self, arg: &Expr, expected_message: &str) -> Option<u16> {
-        match arg {
-            Expr::FieldAccess { object, field } => {
-                let Expr::Ident(enum_name) = object.as_ref() else {
+        match arg.kind() {
+            ExprKind::FieldAccess { object, field } => {
+                let Expr {
+                    kind: ExprKind::Ident(enum_name),
+                    ..
+                } = object.as_ref()
+                else {
                     self.error(
                         "http-no-raw-status-code",
                         expected_message.to_string(),
@@ -6526,8 +6605,13 @@ impl TypeChecker {
                     );
                     return None;
                 };
-                let Some((_, Expr::IntLit(value))) =
-                    enum_info.members.iter().find(|(member, _)| member == field)
+                let Some((
+                    _,
+                    Expr {
+                        kind: ExprKind::IntLit(value),
+                        ..
+                    },
+                )) = enum_info.members.iter().find(|(member, _)| member == field)
                 else {
                     self.error(
                         "E0609",
@@ -6538,7 +6622,7 @@ impl TypeChecker {
                 };
                 u16::try_from(*value).ok()
             }
-            Expr::IntLit(_) | Expr::UIntLit(_) => {
+            ExprKind::IntLit(_) | ExprKind::UIntLit(_) => {
                 self.error(
                     "http-no-raw-status-code",
                     format!("{expected_message}, not a raw numeric status code"),
@@ -6558,7 +6642,11 @@ impl TypeChecker {
     }
 
     fn check_http_schema_reference(&mut self, field: &str, value: &Expr) -> Option<Type> {
-        let Expr::Ident(name) = value else {
+        let Expr {
+            kind: ExprKind::Ident(name),
+            ..
+        } = value
+        else {
             self.check_expr(value);
             self.error(
                 "E0308",
@@ -6579,12 +6667,12 @@ impl TypeChecker {
     }
 
     fn check_http_response_schema_reference(&mut self, value: &Expr) -> Vec<(u16, Type)> {
-        match value {
-            Expr::Ident(_) => self
+        match value.kind() {
+            ExprKind::Ident(_) => self
                 .check_http_schema_reference("response", value)
                 .map(|ty| vec![(200, ty)])
                 .unwrap_or_default(),
-            Expr::ObjectLit(responses) => {
+            ExprKind::ObjectLit(responses) => {
                 if responses.is_empty() {
                     self.error(
                         "E2741",
@@ -6860,7 +6948,10 @@ impl TypeChecker {
                                                 && match (v, lit) {
                                                     (
                                                         ValueType::Known(Type::Str),
-                                                        Expr::StrLit(_),
+                                                        Expr {
+                                                            kind: ExprKind::StrLit(_),
+                                                            ..
+                                                        },
                                                     ) => {
                                                         true // check happens at runtime
                                                     }
@@ -6961,7 +7052,7 @@ impl TypeChecker {
             MatchPattern::Object(fields) => {
                 for field in fields {
                     if let Some(literal) = &field.literal {
-                        if let Expr::ArrayLit(_) = literal {
+                        if let ExprKind::ArrayLit(_) = literal.kind() {
                             self.error(
                                 "E0658",
                                 "match array patterns are not supported yet".to_string(),
@@ -6995,7 +7086,7 @@ impl TypeChecker {
                 continue;
             };
             let enum_literal = matches!(transparent_type(&field.ty), Type::Named(enum_name) if self.enums.contains_key(enum_name))
-                && matches!(value, Expr::FieldAccess { object, .. } if matches!(object.as_ref(), Expr::Ident(name) if self.enums.contains_key(name)));
+                && matches!(value.kind(), ExprKind::FieldAccess { object, .. } if matches!(object.as_ref().kind(), ExprKind::Ident(name) if self.enums.contains_key(name)));
             if !is_validator_literal(value) && !enum_literal {
                 self.check_unhandled_effect(
                     &Type::Named("ValidationError".to_string()),
@@ -7272,18 +7363,21 @@ fn object_type_fields_assignable(
 }
 
 fn is_const_assertion_value(expr: &Expr) -> bool {
-    match expr {
-        Expr::StrLit(_)
-        | Expr::IntLit(_)
-        | Expr::UIntLit(_)
-        | Expr::FloatLit(_)
-        | Expr::BoolLit(_)
-        | Expr::Null => true,
-        Expr::ArrayLit(values) => values.iter().all(|value| match value {
-            Expr::Spread(inner) => is_const_assertion_value(inner),
+    match expr.kind() {
+        ExprKind::StrLit(_)
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null => true,
+        ExprKind::ArrayLit(values) => values.iter().all(|value| match value {
+            Expr {
+                kind: ExprKind::Spread(inner),
+                ..
+            } => is_const_assertion_value(inner),
             other => is_const_assertion_value(other),
         }),
-        Expr::ObjectLit(fields) => fields
+        ExprKind::ObjectLit(fields) => fields
             .iter()
             .all(|(_, value)| is_const_assertion_value(value)),
         _ => false,
@@ -7291,25 +7385,28 @@ fn is_const_assertion_value(expr: &Expr) -> bool {
 }
 
 fn const_assertion_type(expr: &Expr) -> Type {
-    match expr {
-        Expr::StrLit(_)
-        | Expr::IntLit(_)
-        | Expr::UIntLit(_)
-        | Expr::FloatLit(_)
-        | Expr::BoolLit(_)
-        | Expr::Null => Type::Lit(Box::new(expr.clone())),
-        Expr::ArrayLit(values) => {
+    match expr.kind() {
+        ExprKind::StrLit(_)
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null => Type::Lit(Box::new(expr.clone())),
+        ExprKind::ArrayLit(values) => {
             let element = values
                 .iter()
                 .map(|value| match value {
-                    Expr::Spread(inner) => const_assertion_type(inner),
+                    Expr {
+                        kind: ExprKind::Spread(inner),
+                        ..
+                    } => const_assertion_type(inner),
                     other => const_assertion_type(other),
                 })
                 .reduce(common_const_array_element_type)
                 .unwrap_or(Type::Never);
             Type::Readonly(Box::new(Type::Array(Box::new(element))))
         }
-        Expr::ObjectLit(fields) => Type::Object(
+        ExprKind::ObjectLit(fields) => Type::Object(
             fields
                 .iter()
                 .map(|(name, value)| crate::ast::Field {
@@ -7326,15 +7423,15 @@ fn const_assertion_type(expr: &Expr) -> Type {
 }
 
 fn literal_value_type(expr: &Expr) -> ValueType {
-    match expr {
-        Expr::StrLit(_) => ValueType::Known(Type::Str),
-        Expr::RegexLit { .. } => ValueType::Known(Type::Regex),
-        Expr::IntLit(value) if *value < 0 => ValueType::NegativeIntegerLiteral,
-        Expr::IntLit(_) => ValueType::IntegerLiteral,
-        Expr::UIntLit(_) => ValueType::UnsignedIntegerLiteral,
-        Expr::FloatLit(_) => ValueType::FloatLiteral,
-        Expr::BoolLit(_) => ValueType::Known(Type::Bool),
-        Expr::Null => ValueType::Null,
+    match expr.kind() {
+        ExprKind::StrLit(_) => ValueType::Known(Type::Str),
+        ExprKind::RegexLit { .. } => ValueType::Known(Type::Regex),
+        ExprKind::IntLit(value) if *value < 0 => ValueType::NegativeIntegerLiteral,
+        ExprKind::IntLit(_) => ValueType::IntegerLiteral,
+        ExprKind::UIntLit(_) => ValueType::UnsignedIntegerLiteral,
+        ExprKind::FloatLit(_) => ValueType::FloatLiteral,
+        ExprKind::BoolLit(_) => ValueType::Known(Type::Bool),
+        ExprKind::Null => ValueType::Null,
         _ => ValueType::Unknown,
     }
 }
@@ -7478,8 +7575,8 @@ fn http_named_param(param: &Param) -> Option<String> {
 }
 
 fn http_reply_finalization_chain_count(expr: &Expr, reply_name: &str) -> usize {
-    match expr {
-        Expr::MethodCall { object, method, .. } if method == "send" || method == "error" => {
+    match expr.kind() {
+        ExprKind::MethodCall { object, method, .. } if method == "send" || method == "error" => {
             let inner_count = http_reply_finalization_chain_count(object, reply_name);
             if inner_count > 0 || http_reply_chain_rooted_expr(object, reply_name) {
                 inner_count + 1
@@ -7499,9 +7596,13 @@ fn http_reply_send_count_in_block(body: &[Stmt], reply_name: &str) -> usize {
 
 fn http_reply_send_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
     match statement {
-        Stmt::Expr(Expr::If {
-            then_block,
-            else_block,
+        Stmt::Expr(Expr {
+            kind:
+                ExprKind::If {
+                    then_block,
+                    else_block,
+                    ..
+                },
             ..
         }) => {
             http_reply_send_count_in_block(then_block, reply_name)
@@ -7562,8 +7663,8 @@ fn http_reply_send_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
 }
 
 fn http_reply_send_chain_count(expr: &Expr, reply_name: &str) -> usize {
-    match expr {
-        Expr::MethodCall { object, method, .. } if method == "send" => {
+    match expr.kind() {
+        ExprKind::MethodCall { object, method, .. } if method == "send" => {
             let inner_count = http_reply_send_chain_count(object, reply_name);
             if inner_count > 0 || http_reply_chain_rooted_expr(object, reply_name) {
                 inner_count + 1
@@ -7571,7 +7672,7 @@ fn http_reply_send_chain_count(expr: &Expr, reply_name: &str) -> usize {
                 inner_count
             }
         }
-        Expr::MethodCall { object, .. } | Expr::OptionalMethodCall { object, .. } => {
+        ExprKind::MethodCall { object, .. } | ExprKind::OptionalMethodCall { object, .. } => {
             http_reply_send_chain_count(object, reply_name)
         }
         _ => 0,
@@ -7586,9 +7687,13 @@ fn http_reply_status_count_in_block(body: &[Stmt], reply_name: &str) -> usize {
 
 fn http_reply_status_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
     match statement {
-        Stmt::Expr(Expr::If {
-            then_block,
-            else_block,
+        Stmt::Expr(Expr {
+            kind:
+                ExprKind::If {
+                    then_block,
+                    else_block,
+                    ..
+                },
             ..
         }) => {
             http_reply_status_count_in_block(then_block, reply_name)
@@ -7649,8 +7754,8 @@ fn http_reply_status_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize 
 }
 
 fn http_reply_status_count_in_expr(expr: &Expr, reply_name: &str) -> usize {
-    match expr {
-        Expr::MethodCall { object, method, .. } if method == "status" => {
+    match expr.kind() {
+        ExprKind::MethodCall { object, method, .. } if method == "status" => {
             let inner_count = http_reply_status_count_in_expr(object, reply_name);
             if http_reply_chain_rooted_expr(object, reply_name) {
                 inner_count + 1
@@ -7658,7 +7763,7 @@ fn http_reply_status_count_in_expr(expr: &Expr, reply_name: &str) -> usize {
                 inner_count
             }
         }
-        Expr::MethodCall { object, .. } | Expr::OptionalMethodCall { object, .. } => {
+        ExprKind::MethodCall { object, .. } | ExprKind::OptionalMethodCall { object, .. } => {
             http_reply_status_count_in_expr(object, reply_name)
         }
         _ => 0,
@@ -7670,8 +7775,8 @@ fn http_reply_status_without_send_expr(expr: &Expr, reply_name: &str) -> bool {
 }
 
 fn http_reply_status_expr(expr: &Expr, reply_name: &str) -> bool {
-    match expr {
-        Expr::MethodCall { object, method, .. } if method == "status" => {
+    match expr.kind() {
+        ExprKind::MethodCall { object, method, .. } if method == "status" => {
             http_reply_chain_rooted_expr(object, reply_name)
         }
         _ => false,
@@ -7679,9 +7784,9 @@ fn http_reply_status_expr(expr: &Expr, reply_name: &str) -> bool {
 }
 
 fn http_reply_chain_rooted_expr(expr: &Expr, reply_name: &str) -> bool {
-    match expr {
-        Expr::Ident(name) if name == reply_name => true,
-        Expr::MethodCall { object, .. } | Expr::OptionalMethodCall { object, .. } => {
+    match expr.kind() {
+        ExprKind::Ident(name) if name == reply_name => true,
+        ExprKind::MethodCall { object, .. } | ExprKind::OptionalMethodCall { object, .. } => {
             http_reply_chain_rooted_expr(object, reply_name)
         }
         _ => false,
@@ -7711,9 +7816,13 @@ fn http_reply_stmt_contains_complex_control(statement: &Stmt) -> bool {
         | Stmt::ForIn { .. }
         | Stmt::Switch { .. }
         | Stmt::Match { .. } => true,
-        Stmt::Expr(Expr::If {
-            then_block,
-            else_block,
+        Stmt::Expr(Expr {
+            kind:
+                ExprKind::If {
+                    then_block,
+                    else_block,
+                    ..
+                },
             ..
         }) => {
             http_reply_flow_contains_complex_control(then_block)
@@ -7721,7 +7830,10 @@ fn http_reply_stmt_contains_complex_control(statement: &Stmt) -> bool {
                     .as_deref()
                     .is_some_and(http_reply_flow_contains_complex_control)
         }
-        Stmt::Expr(Expr::ArrowFn { body, .. }) => http_reply_flow_contains_complex_control(body),
+        Stmt::Expr(Expr {
+            kind: ExprKind::ArrowFn { body, .. },
+            ..
+        }) => http_reply_flow_contains_complex_control(body),
         _ => false,
     }
 }
@@ -7735,7 +7847,10 @@ fn http_reply_status_payload(ty: &Type) -> Option<(u16, Type)> {
     }
     let status = match args.first()? {
         Type::Lit(expr) => match expr.as_ref() {
-            Expr::IntLit(value) => u16::try_from(*value).ok()?,
+            Expr {
+                kind: ExprKind::IntLit(value),
+                ..
+            } => u16::try_from(*value).ok()?,
             _ => return None,
         },
         _ => return None,
@@ -7791,10 +7906,13 @@ fn infer_binding_type(value: &Expr, actual: &ValueType) -> Option<Type> {
 
 /// Extract a compile-time integer value from a literal or negated literal.
 fn const_int_value(expr: &Expr) -> Option<i128> {
-    match expr {
-        Expr::IntLit(value) => Some(*value),
-        Expr::Neg(inner) => match inner.as_ref() {
-            Expr::IntLit(value) => Some(-value),
+    match expr.kind() {
+        ExprKind::IntLit(value) => Some(*value),
+        ExprKind::Neg(inner) => match inner.as_ref() {
+            Expr {
+                kind: ExprKind::IntLit(value),
+                ..
+            } => Some(-value),
             _ => None,
         },
         _ => None,
@@ -7834,25 +7952,79 @@ fn value_type_to_type(value: &ValueType) -> Option<Type> {
 
 fn literal_expr_matches(expected: &Expr, actual: &Expr) -> bool {
     match (expected, actual) {
-        (Expr::StrLit(expected), Expr::StrLit(actual)) => expected == actual,
-        (Expr::IntLit(expected), Expr::IntLit(actual)) => expected == actual,
-        (Expr::UIntLit(expected), Expr::UIntLit(actual)) => expected == actual,
-        (Expr::FloatLit(expected), Expr::FloatLit(actual)) => expected == actual,
-        (Expr::BoolLit(expected), Expr::BoolLit(actual)) => expected == actual,
-        (Expr::Null, Expr::Null) => true,
+        (
+            Expr {
+                kind: ExprKind::StrLit(expected),
+                ..
+            },
+            Expr {
+                kind: ExprKind::StrLit(actual),
+                ..
+            },
+        ) => expected == actual,
+        (
+            Expr {
+                kind: ExprKind::IntLit(expected),
+                ..
+            },
+            Expr {
+                kind: ExprKind::IntLit(actual),
+                ..
+            },
+        ) => expected == actual,
+        (
+            Expr {
+                kind: ExprKind::UIntLit(expected),
+                ..
+            },
+            Expr {
+                kind: ExprKind::UIntLit(actual),
+                ..
+            },
+        ) => expected == actual,
+        (
+            Expr {
+                kind: ExprKind::FloatLit(expected),
+                ..
+            },
+            Expr {
+                kind: ExprKind::FloatLit(actual),
+                ..
+            },
+        ) => expected == actual,
+        (
+            Expr {
+                kind: ExprKind::BoolLit(expected),
+                ..
+            },
+            Expr {
+                kind: ExprKind::BoolLit(actual),
+                ..
+            },
+        ) => expected == actual,
+        (
+            Expr {
+                kind: ExprKind::Null,
+                ..
+            },
+            Expr {
+                kind: ExprKind::Null,
+                ..
+            },
+        ) => true,
         _ => false,
     }
 }
 
 fn literal_underlying_type(lit_expr: &Expr) -> Option<Type> {
-    match lit_expr {
-        Expr::StrLit(_) => Some(Type::Str),
-        Expr::RegexLit { .. } => Some(Type::Regex),
-        Expr::IntLit(_) => Some(Type::I32),
-        Expr::UIntLit(_) => Some(Type::U128),
-        Expr::FloatLit(_) => Some(Type::F64),
-        Expr::BoolLit(_) => Some(Type::Bool),
-        Expr::Null => Some(Type::Never),
+    match lit_expr.kind() {
+        ExprKind::StrLit(_) => Some(Type::Str),
+        ExprKind::RegexLit { .. } => Some(Type::Regex),
+        ExprKind::IntLit(_) => Some(Type::I32),
+        ExprKind::UIntLit(_) => Some(Type::U128),
+        ExprKind::FloatLit(_) => Some(Type::F64),
+        ExprKind::BoolLit(_) => Some(Type::Bool),
+        ExprKind::Null => Some(Type::Never),
         _ => None,
     }
 }
@@ -7860,12 +8032,30 @@ fn literal_underlying_type(lit_expr: &Expr) -> Option<Type> {
 fn is_lit_assignable_to(ty: &Type, expected: &Type) -> bool {
     match ty {
         Type::Lit(expr) => match expr.as_ref() {
-            Expr::StrLit(_) => matches!(transparent_type(expected), Type::Str),
-            Expr::RegexLit { .. } => matches!(transparent_type(expected), Type::Regex),
-            Expr::IntLit(_) => is_integer_type(transparent_type(expected)),
-            Expr::UIntLit(_) => matches!(transparent_type(expected), Type::U128 | Type::Usize),
-            Expr::FloatLit(_) => is_float_type(transparent_type(expected)),
-            Expr::BoolLit(_) => matches!(transparent_type(expected), Type::Bool),
+            Expr {
+                kind: ExprKind::StrLit(_),
+                ..
+            } => matches!(transparent_type(expected), Type::Str),
+            Expr {
+                kind: ExprKind::RegexLit { .. },
+                ..
+            } => matches!(transparent_type(expected), Type::Regex),
+            Expr {
+                kind: ExprKind::IntLit(_),
+                ..
+            } => is_integer_type(transparent_type(expected)),
+            Expr {
+                kind: ExprKind::UIntLit(_),
+                ..
+            } => matches!(transparent_type(expected), Type::U128 | Type::Usize),
+            Expr {
+                kind: ExprKind::FloatLit(_),
+                ..
+            } => is_float_type(transparent_type(expected)),
+            Expr {
+                kind: ExprKind::BoolLit(_),
+                ..
+            } => matches!(transparent_type(expected), Type::Bool),
             _ => false,
         },
         _ => false,
@@ -8357,9 +8547,9 @@ fn is_template_value(ty: &ValueType) -> bool {
 }
 
 fn expression_subject(expr: &Expr) -> Option<&str> {
-    match expr {
-        Expr::Ident(name) | Expr::Borrow { name, .. } => Some(name),
-        Expr::FnCall { callee, .. } => Some(callee),
+    match expr.kind() {
+        ExprKind::Ident(name) | ExprKind::Borrow { name, .. } => Some(name),
+        ExprKind::FnCall { callee, .. } => Some(callee),
         _ => None,
     }
 }
@@ -8372,7 +8562,7 @@ enum FactKind {
 
 impl ValidatorFacts {
     fn evaluate_value_condition(&self, op: &BinOp, literal: &Expr) -> Option<FactCondition> {
-        if matches!(literal, Expr::Null) && self.non_null {
+        if matches!(literal.kind(), ExprKind::Null) && self.non_null {
             return match op {
                 BinOp::Eq => Some(FactCondition::AlwaysFalse),
                 BinOp::Neq => Some(FactCondition::AlwaysTrue),
@@ -8436,7 +8626,11 @@ fn facts_from_decorators(decorators: &[ValidatorDecorator]) -> ValidatorFacts {
                 }
             }
             "in" => {
-                if let Some(Expr::ArrayLit(values)) = decorator.args.first() {
+                if let Some(Expr {
+                    kind: ExprKind::ArrayLit(values),
+                    ..
+                }) = decorator.args.first()
+                {
                     let values = values
                         .iter()
                         .filter_map(|value| primitive_fact_literal(Some(value)))
@@ -8447,7 +8641,11 @@ fn facts_from_decorators(decorators: &[ValidatorDecorator]) -> ValidatorFacts {
                 }
             }
             "notIn" => {
-                if let Some(Expr::ArrayLit(values)) = decorator.args.first() {
+                if let Some(Expr {
+                    kind: ExprKind::ArrayLit(values),
+                    ..
+                }) = decorator.args.first()
+                {
                     facts.disallowed_literals.extend(
                         values
                             .iter()
@@ -8491,11 +8689,15 @@ fn facts_from_decorators(decorators: &[ValidatorDecorator]) -> ValidatorFacts {
             }
             "positive" => {
                 facts.numeric_min = Some(facts.numeric_min.map_or(0.0, |current| current.max(0.0)));
-                facts.disallowed_literals.push(Expr::IntLit(0));
+                facts
+                    .disallowed_literals
+                    .push(Expr::synthetic(ExprKind::IntLit(0)));
             }
             "negative" => {
                 facts.numeric_max = Some(facts.numeric_max.map_or(0.0, |current| current.min(0.0)));
-                facts.disallowed_literals.push(Expr::IntLit(0));
+                facts
+                    .disallowed_literals
+                    .push(Expr::synthetic(ExprKind::IntLit(0)));
             }
             "nonNegative" => {
                 facts.numeric_min = Some(facts.numeric_min.map_or(0.0, |current| current.max(0.0)));
@@ -8565,10 +8767,13 @@ fn fact_condition_parts(
 }
 
 fn fact_target(expr: &Expr) -> Option<(String, FactKind)> {
-    match expr {
-        Expr::Ident(name) => Some((name.clone(), FactKind::Value)),
-        Expr::FieldAccess { object, field } if field == "length" => match object.as_ref() {
-            Expr::Ident(name) => Some((name.clone(), FactKind::Length)),
+    match expr.kind() {
+        ExprKind::Ident(name) => Some((name.clone(), FactKind::Value)),
+        ExprKind::FieldAccess { object, field } if field == "length" => match object.as_ref() {
+            Expr {
+                kind: ExprKind::Ident(name),
+                ..
+            } => Some((name.clone(), FactKind::Length)),
             _ => None,
         },
         _ => None,
@@ -8578,25 +8783,40 @@ fn fact_target(expr: &Expr) -> Option<(String, FactKind)> {
 fn is_fact_literal(expr: &Expr) -> bool {
     matches!(
         expr,
-        Expr::StrLit(_)
-            | Expr::IntLit(_)
-            | Expr::UIntLit(_)
-            | Expr::FloatLit(_)
-            | Expr::BoolLit(_)
-            | Expr::Null
-            | Expr::Neg(_)
+        Expr {
+            kind: ExprKind::StrLit(_),
+            ..
+        } | Expr {
+            kind: ExprKind::IntLit(_),
+            ..
+        } | Expr {
+            kind: ExprKind::UIntLit(_),
+            ..
+        } | Expr {
+            kind: ExprKind::FloatLit(_),
+            ..
+        } | Expr {
+            kind: ExprKind::BoolLit(_),
+            ..
+        } | Expr {
+            kind: ExprKind::Null,
+            ..
+        } | Expr {
+            kind: ExprKind::Neg(_),
+            ..
+        }
     )
 }
 
 fn is_validator_literal(expr: &Expr) -> bool {
-    match expr {
-        Expr::IntLit(_)
-        | Expr::UIntLit(_)
-        | Expr::FloatLit(_)
-        | Expr::StrLit(_)
-        | Expr::BoolLit(_)
-        | Expr::RegexLit { .. } => true,
-        Expr::ArrayLit(values) => values.iter().all(is_validator_literal),
+    match expr.kind() {
+        ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::StrLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::RegexLit { .. } => true,
+        ExprKind::ArrayLit(values) => values.iter().all(is_validator_literal),
         _ => false,
     }
 }
@@ -8682,16 +8902,22 @@ fn evaluate_numeric_order_bounds(
 }
 
 fn primitive_fact_literal(expr: Option<&Expr>) -> Option<Expr> {
-    match expr? {
-        Expr::StrLit(_)
-        | Expr::IntLit(_)
-        | Expr::UIntLit(_)
-        | Expr::FloatLit(_)
-        | Expr::BoolLit(_)
-        | Expr::Null => Some(expr?.clone()),
-        Expr::Neg(inner) => match inner.as_ref() {
-            Expr::IntLit(value) => Some(Expr::IntLit(-value)),
-            Expr::FloatLit(value) => Some(Expr::FloatLit(-value)),
+    match expr?.kind() {
+        ExprKind::StrLit(_)
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null => Some(expr?.clone()),
+        ExprKind::Neg(inner) => match inner.as_ref() {
+            Expr {
+                kind: ExprKind::IntLit(value),
+                ..
+            } => Some(Expr::synthetic(ExprKind::IntLit(-value))),
+            Expr {
+                kind: ExprKind::FloatLit(value),
+                ..
+            } => Some(Expr::synthetic(ExprKind::FloatLit(-value))),
             _ => None,
         },
         _ => None,
@@ -8707,20 +8933,20 @@ fn integer_arg_value(args: &[Expr], index: usize) -> Option<i64> {
 }
 
 fn numeric_literal_value(expr: &Expr) -> Option<f64> {
-    match expr {
-        Expr::IntLit(value) => Some(*value as f64),
-        Expr::UIntLit(value) => Some(*value as f64),
-        Expr::FloatLit(value) => Some(*value),
-        Expr::Neg(inner) => numeric_literal_value(inner).map(|value| -value),
+    match expr.kind() {
+        ExprKind::IntLit(value) => Some(*value as f64),
+        ExprKind::UIntLit(value) => Some(*value as f64),
+        ExprKind::FloatLit(value) => Some(*value),
+        ExprKind::Neg(inner) => numeric_literal_value(inner).map(|value| -value),
         _ => None,
     }
 }
 
 fn integer_literal_value(expr: &Expr) -> Option<i64> {
-    match expr {
-        Expr::IntLit(value) => i64::try_from(*value).ok(),
-        Expr::UIntLit(value) => i64::try_from(*value).ok(),
-        Expr::Neg(inner) => integer_literal_value(inner).map(|value| -value),
+    match expr.kind() {
+        ExprKind::IntLit(value) => i64::try_from(*value).ok(),
+        ExprKind::UIntLit(value) => i64::try_from(*value).ok(),
+        ExprKind::Neg(inner) => integer_literal_value(inner).map(|value| -value),
         _ => None,
     }
 }
@@ -8729,10 +8955,12 @@ fn integer_literal_value(expr: &Expr) -> Option<i64> {
 /// is an array and the literal has no spread element (which would make the
 /// length non-constant).
 fn array_literal_len(declared_ty: &Type, value: &Expr) -> Option<usize> {
-    match value {
-        Expr::ArrayLit(items)
+    match value.kind() {
+        ExprKind::ArrayLit(items)
             if matches!(transparent_type(declared_ty), Type::Array(_))
-                && !items.iter().any(|item| matches!(item, Expr::Spread(_))) =>
+                && !items
+                    .iter()
+                    .any(|item| matches!(item.kind(), ExprKind::Spread(_))) =>
         {
             Some(items.len())
         }
@@ -8749,7 +8977,11 @@ fn regex_match_result_len(object: &Expr, method: &str, args: &[Expr]) -> Option<
 }
 
 fn regex_literal_capture_len(expr: &Expr) -> Option<usize> {
-    let Expr::RegexLit { pattern, flags } = expr else {
+    let Expr {
+        kind: ExprKind::RegexLit { pattern, flags },
+        ..
+    } = expr
+    else {
         return None;
     };
     let pattern = crate::validators::regex_runtime_pattern(pattern, flags).ok()?;
@@ -8783,7 +9015,10 @@ const LENGTH_PRESERVING_RESULT_METHODS: &[&str] = &["toReversed", "toSorted", "w
 fn array_method_len_delta(method: &str, args: &[Expr]) -> Option<i64> {
     match method {
         "push" | "unshift" => {
-            if args.iter().any(|arg| matches!(arg, Expr::Spread(_))) {
+            if args
+                .iter()
+                .any(|arg| matches!(arg.kind(), ExprKind::Spread(_)))
+            {
                 None
             } else {
                 Some(args.len() as i64)
@@ -8894,18 +9129,18 @@ fn walk_stmt_mutations(statement: &Stmt, names: &mut HashSet<String>) {
 }
 
 fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
-    match expr {
-        Expr::MethodCall {
+    match expr.kind() {
+        ExprKind::MethodCall {
             object,
             method,
             args,
         }
-        | Expr::OptionalMethodCall {
+        | ExprKind::OptionalMethodCall {
             object,
             method,
             args,
         } => {
-            if let Expr::Ident(name) = object.as_ref() {
+            if let ExprKind::Ident(name) = object.as_ref().kind() {
                 if ARRAY_MUTATING_METHODS.contains(&method.as_str()) {
                     names.insert(name.clone());
                 }
@@ -8914,40 +9149,40 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
             args.iter().for_each(|arg| walk_expr_mutations(arg, names));
         }
         // `&mut xs` lets a callee mutate `xs`, including changing its length.
-        Expr::Borrow {
+        ExprKind::Borrow {
             mutable: true,
             name,
         } => {
             names.insert(name.clone());
         }
-        Expr::BinOp { left, right, .. } => {
+        ExprKind::BinOp { left, right, .. } => {
             walk_expr_mutations(left, names);
             walk_expr_mutations(right, names);
         }
-        Expr::Pipeline { left, right } => {
+        ExprKind::Pipeline { left, right } => {
             walk_expr_mutations(left, names);
             walk_expr_mutations(right, names);
         }
-        Expr::Not(inner)
-        | Expr::Neg(inner)
-        | Expr::BitNot(inner)
-        | Expr::Unwrap(inner)
-        | Expr::Typeof(inner)
-        | Expr::Await(inner)
-        | Expr::Spread(inner)
-        | Expr::ConstAssert(inner)
-        | Expr::PrefixIncr(inner)
-        | Expr::PrefixDecr(inner)
-        | Expr::PostfixIncr(inner)
-        | Expr::PostfixDecr(inner) => walk_expr_mutations(inner, names),
-        Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+        ExprKind::Not(inner)
+        | ExprKind::Neg(inner)
+        | ExprKind::BitNot(inner)
+        | ExprKind::Unwrap(inner)
+        | ExprKind::Typeof(inner)
+        | ExprKind::Await(inner)
+        | ExprKind::Spread(inner)
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::PrefixIncr(inner)
+        | ExprKind::PrefixDecr(inner)
+        | ExprKind::PostfixIncr(inner)
+        | ExprKind::PostfixDecr(inner) => walk_expr_mutations(inner, names),
+        ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             walk_expr_mutations(object, names)
         }
-        Expr::IndexAccess { object, index } => {
+        ExprKind::IndexAccess { object, index } => {
             walk_expr_mutations(object, names);
             walk_expr_mutations(index, names);
         }
-        Expr::Ternary {
+        ExprKind::Ternary {
             cond,
             then_expr,
             else_expr,
@@ -8956,33 +9191,35 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
             walk_expr_mutations(then_expr, names);
             walk_expr_mutations(else_expr, names);
         }
-        Expr::TypeAssert { value, .. } => walk_expr_mutations(value, names),
-        Expr::ArrayLit(values) => values
+        ExprKind::TypeAssert { value, .. } => walk_expr_mutations(value, names),
+        ExprKind::ArrayLit(values) => values
             .iter()
             .for_each(|value| walk_expr_mutations(value, names)),
-        Expr::ObjectLit(fields) => fields
+        ExprKind::ObjectLit(fields) => fields
             .iter()
             .for_each(|(_, value)| walk_expr_mutations(value, names)),
-        Expr::ObjectUpdate { base, fields } => {
+        ExprKind::ObjectUpdate { base, fields } => {
             walk_expr_mutations(base, names);
             fields
                 .iter()
                 .for_each(|(_, value)| walk_expr_mutations(value, names));
         }
-        Expr::FnCall { args, .. } => args.iter().for_each(|arg| walk_expr_mutations(arg, names)),
-        Expr::NewRegex { pattern, flags } => {
+        ExprKind::FnCall { args, .. } => {
+            args.iter().for_each(|arg| walk_expr_mutations(arg, names))
+        }
+        ExprKind::NewRegex { pattern, flags } => {
             walk_expr_mutations(pattern, names);
             if let Some(flags) = flags {
                 walk_expr_mutations(flags, names);
             }
         }
-        Expr::NewSet { initial, .. } | Expr::NewMap { initial, .. } => {
+        ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
                 walk_expr_mutations(initial, names);
             }
         }
-        Expr::ArrowFn { body, .. } => walk_block_mutations(body, names),
-        Expr::If {
+        ExprKind::ArrowFn { body, .. } => walk_block_mutations(body, names),
+        ExprKind::If {
             cond,
             then_block,
             else_block,
@@ -8993,27 +9230,27 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
                 walk_block_mutations(else_block, names);
             }
         }
-        Expr::In { key, object } => {
+        ExprKind::In { key, object } => {
             walk_expr_mutations(key, names);
             walk_expr_mutations(object, names);
         }
-        Expr::TemplateLit(parts) => {
+        ExprKind::TemplateLit(parts) => {
             for part in parts {
                 if let TemplatePart::Expr(expr) = part {
                     walk_expr_mutations(expr, names);
                 }
             }
         }
-        Expr::StrLit(_)
-        | Expr::RegexLit { .. }
-        | Expr::IntLit(_)
-        | Expr::UIntLit(_)
-        | Expr::FloatLit(_)
-        | Expr::BoolLit(_)
-        | Expr::Null
-        | Expr::Topic
-        | Expr::Ident(_)
-        | Expr::Borrow { .. } => {}
+        ExprKind::StrLit(_)
+        | ExprKind::RegexLit { .. }
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null
+        | ExprKind::Topic
+        | ExprKind::Ident(_)
+        | ExprKind::Borrow { .. } => {}
     }
 }
 
@@ -9041,7 +9278,11 @@ fn is_same_value_type(a: &ValueType, b: &ValueType) -> bool {
 }
 
 fn tuple_index_type(elements: &[Type], index_expr: &Expr, checker: &mut TypeChecker) -> ValueType {
-    let Expr::IntLit(index) = index_expr else {
+    let Expr {
+        kind: ExprKind::IntLit(index),
+        ..
+    } = index_expr
+    else {
         checker.error(
             "E2493",
             "tuple index must be an integer literal".to_string(),
@@ -9075,17 +9316,39 @@ fn tuple_index_type(elements: &[Type], index_expr: &Expr, checker: &mut TypeChec
 }
 
 fn null_narrowing(condition: &Expr) -> Option<(String, bool)> {
-    if let Expr::Ident(name) = condition {
+    if let ExprKind::Ident(name) = condition.kind() {
         return Some((name.clone(), true));
     }
-    let Expr::BinOp {
-        op, left, right, ..
+    let Expr {
+        kind: ExprKind::BinOp {
+            op, left, right, ..
+        },
+        ..
     } = condition
     else {
         return None;
     };
     let name = match (left.as_ref(), right.as_ref()) {
-        (Expr::Ident(name), Expr::Null) | (Expr::Null, Expr::Ident(name)) => name.clone(),
+        (
+            Expr {
+                kind: ExprKind::Ident(name),
+                ..
+            },
+            Expr {
+                kind: ExprKind::Null,
+                ..
+            },
+        )
+        | (
+            Expr {
+                kind: ExprKind::Null,
+                ..
+            },
+            Expr {
+                kind: ExprKind::Ident(name),
+                ..
+            },
+        ) => name.clone(),
         _ => return None,
     };
     match op {
@@ -9098,20 +9361,41 @@ fn null_narrowing(condition: &Expr) -> Option<(String, bool)> {
 /// Detects `typeof x === "typename"` / `typeof x !== "typename"` patterns
 /// and returns `(variable_name, type_name, narrow_to_type_when_true)`.
 fn typeof_narrowing(condition: &Expr) -> Option<(String, String, bool)> {
-    let Expr::BinOp {
-        op, left, right, ..
+    let Expr {
+        kind: ExprKind::BinOp {
+            op, left, right, ..
+        },
+        ..
     } = condition
     else {
         return None;
     };
     // typeof expr === "string"
     let (typeof_expr, type_name) = match (left.as_ref(), right.as_ref()) {
-        (Expr::Typeof(inner), Expr::StrLit(name)) => (inner, name),
-        (Expr::StrLit(name), Expr::Typeof(inner)) => (inner, name),
+        (
+            Expr {
+                kind: ExprKind::Typeof(inner),
+                ..
+            },
+            Expr {
+                kind: ExprKind::StrLit(name),
+                ..
+            },
+        ) => (inner, name),
+        (
+            Expr {
+                kind: ExprKind::StrLit(name),
+                ..
+            },
+            Expr {
+                kind: ExprKind::Typeof(inner),
+                ..
+            },
+        ) => (inner, name),
         _ => return None,
     };
-    let var_name = match typeof_expr.as_ref() {
-        Expr::Ident(name) => name.clone(),
+    let var_name = match typeof_expr.as_ref().kind() {
+        ExprKind::Ident(name) => name.clone(),
         _ => return None,
     };
     match op {
@@ -9122,23 +9406,34 @@ fn typeof_narrowing(condition: &Expr) -> Option<(String, String, bool)> {
 }
 
 fn discriminant_narrowing(condition: &Expr) -> Option<DiscriminantNarrowing> {
-    let Expr::BinOp {
-        op, left, right, ..
+    let Expr {
+        kind: ExprKind::BinOp {
+            op, left, right, ..
+        },
+        ..
     } = condition
     else {
         return None;
     };
     let (object, field, literal) = match (left.as_ref(), right.as_ref()) {
-        (Expr::FieldAccess { object, field }, literal) if is_narrowing_literal(literal) => {
-            (object, field, literal)
-        }
-        (literal, Expr::FieldAccess { object, field }) if is_narrowing_literal(literal) => {
-            (object, field, literal)
-        }
+        (
+            Expr {
+                kind: ExprKind::FieldAccess { object, field },
+                ..
+            },
+            literal,
+        ) if is_narrowing_literal(literal) => (object, field, literal),
+        (
+            literal,
+            Expr {
+                kind: ExprKind::FieldAccess { object, field },
+                ..
+            },
+        ) if is_narrowing_literal(literal) => (object, field, literal),
         _ => return None,
     };
-    let name = match object.as_ref() {
-        Expr::Ident(name) => name.clone(),
+    let name = match object.as_ref().kind() {
+        ExprKind::Ident(name) => name.clone(),
         _ => return None,
     };
     match op {
@@ -9161,7 +9456,22 @@ fn discriminant_narrowing(condition: &Expr) -> Option<DiscriminantNarrowing> {
 fn is_narrowing_literal(expr: &Expr) -> bool {
     matches!(
         expr,
-        Expr::StrLit(_) | Expr::IntLit(_) | Expr::FloatLit(_) | Expr::BoolLit(_) | Expr::Null
+        Expr {
+            kind: ExprKind::StrLit(_),
+            ..
+        } | Expr {
+            kind: ExprKind::IntLit(_),
+            ..
+        } | Expr {
+            kind: ExprKind::FloatLit(_),
+            ..
+        } | Expr {
+            kind: ExprKind::BoolLit(_),
+            ..
+        } | Expr {
+            kind: ExprKind::Null,
+            ..
+        }
     )
 }
 
@@ -9227,16 +9537,18 @@ fn match_pattern_variant_indices(pattern: &MatchPattern, variants: &[Type]) -> V
 fn match_variant_literal(variant: &Type, literal: &Expr) -> bool {
     match transparent_type(variant) {
         Type::Lit(expected) => literal_expr_matches(expected, literal),
-        Type::Str => matches!(literal, Expr::StrLit(_)),
-        Type::Regex => matches!(literal, Expr::RegexLit { .. }),
-        Type::Bool => matches!(literal, Expr::BoolLit(_)),
+        Type::Str => matches!(literal.kind(), ExprKind::StrLit(_)),
+        Type::Regex => matches!(literal.kind(), ExprKind::RegexLit { .. }),
+        Type::Bool => matches!(literal.kind(), ExprKind::BoolLit(_)),
         Type::I32 | Type::I64 | Type::I128 | Type::Isize | Type::U32 | Type::U64 => {
-            matches!(literal, Expr::IntLit(_))
+            matches!(literal.kind(), ExprKind::IntLit(_))
         }
-        Type::U128 | Type::Usize => matches!(literal, Expr::IntLit(_) | Expr::UIntLit(_)),
-        Type::F32 | Type::F64 | Type::F128 => matches!(literal, Expr::FloatLit(_)),
-        Type::Never => matches!(literal, Expr::Null),
-        Type::Optional(_) => matches!(literal, Expr::Null),
+        Type::U128 | Type::Usize => {
+            matches!(literal.kind(), ExprKind::IntLit(_) | ExprKind::UIntLit(_))
+        }
+        Type::F32 | Type::F64 | Type::F128 => matches!(literal.kind(), ExprKind::FloatLit(_)),
+        Type::Never => matches!(literal.kind(), ExprKind::Null),
+        Type::Optional(_) => matches!(literal.kind(), ExprKind::Null),
         _ => false,
     }
 }
@@ -9267,12 +9579,30 @@ fn match_pattern_subject(pattern: &MatchPattern) -> Option<String> {
         MatchPattern::Object(fields) => fields
             .iter()
             .find_map(|field| field.binding.clone().or_else(|| Some(field.key.clone()))),
-        MatchPattern::Lit(Expr::StrLit(value)) => Some(value.clone()),
-        MatchPattern::Lit(Expr::IntLit(value)) => Some(value.to_string()),
-        MatchPattern::Lit(Expr::UIntLit(value)) => Some(value.to_string()),
-        MatchPattern::Lit(Expr::FloatLit(value)) => Some(value.to_string()),
-        MatchPattern::Lit(Expr::BoolLit(value)) => Some(value.to_string()),
-        MatchPattern::Lit(Expr::Null) => Some("null".to_string()),
+        MatchPattern::Lit(Expr {
+            kind: ExprKind::StrLit(value),
+            ..
+        }) => Some(value.clone()),
+        MatchPattern::Lit(Expr {
+            kind: ExprKind::IntLit(value),
+            ..
+        }) => Some(value.to_string()),
+        MatchPattern::Lit(Expr {
+            kind: ExprKind::UIntLit(value),
+            ..
+        }) => Some(value.to_string()),
+        MatchPattern::Lit(Expr {
+            kind: ExprKind::FloatLit(value),
+            ..
+        }) => Some(value.to_string()),
+        MatchPattern::Lit(Expr {
+            kind: ExprKind::BoolLit(value),
+            ..
+        }) => Some(value.to_string()),
+        MatchPattern::Lit(Expr {
+            kind: ExprKind::Null,
+            ..
+        }) => Some("null".to_string()),
         MatchPattern::Wildcard => Some("_".to_string()),
         MatchPattern::Array(_) | MatchPattern::Or(_) => None,
         MatchPattern::Lit(_) => None,
@@ -9322,16 +9652,20 @@ fn block_always_returns(body: &[Stmt]) -> bool {
 fn stmt_always_returns(statement: &Stmt) -> bool {
     match statement {
         Stmt::Return(_) | Stmt::Throw(_) => true,
-        Stmt::Expr(Expr::If {
-            then_block,
-            else_block: Some(else_block),
+        Stmt::Expr(Expr {
+            kind:
+                ExprKind::If {
+                    then_block,
+                    else_block: Some(else_block),
+                    ..
+                },
             ..
         }) => block_always_returns(then_block) && block_always_returns(else_block),
         // A `while (true)` with no `break` targeting it never falls through: it
         // loops forever or diverges via an inner `return`/`throw`, so it
         // satisfies any return type (including `never`).
         Stmt::While { cond, body } => {
-            matches!(cond, Expr::BoolLit(true)) && !block_has_loop_break(body)
+            matches!(cond.kind(), ExprKind::BoolLit(true)) && !block_has_loop_break(body)
         }
         _ => false,
     }
@@ -9347,9 +9681,13 @@ fn block_has_loop_break(body: &[Stmt]) -> bool {
 fn stmt_has_loop_break(statement: &Stmt) -> bool {
     match statement {
         Stmt::Break => true,
-        Stmt::Expr(Expr::If {
-            then_block,
-            else_block,
+        Stmt::Expr(Expr {
+            kind:
+                ExprKind::If {
+                    then_block,
+                    else_block,
+                    ..
+                },
             ..
         }) => {
             block_has_loop_break(then_block)

@@ -1,6 +1,7 @@
 //! Shared code-generation lifecycle, scopes, LLVM types, and functions.
 
 use super::*;
+use rsts_core::ast::ExprKind;
 
 impl<'ctx> Codegen<'ctx> {
     pub fn new(context: &'ctx Context, module_name: &str, optimize: bool) -> Self {
@@ -362,14 +363,14 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn lit_underlying_type(&self, expr: &Box<Expr>) -> Type {
-        match expr.as_ref() {
-            Expr::StrLit(_) => Type::Str,
-            Expr::RegexLit { .. } => Type::Regex,
-            Expr::IntLit(_) => Type::I32,
-            Expr::UIntLit(_) => Type::U128,
-            Expr::FloatLit(_) => Type::F64,
-            Expr::BoolLit(_) => Type::Bool,
-            Expr::Null => Type::Never,
+        match expr.as_ref().kind() {
+            ExprKind::StrLit(_) => Type::Str,
+            ExprKind::RegexLit { .. } => Type::Regex,
+            ExprKind::IntLit(_) => Type::I32,
+            ExprKind::UIntLit(_) => Type::U128,
+            ExprKind::FloatLit(_) => Type::F64,
+            ExprKind::BoolLit(_) => Type::Bool,
+            ExprKind::Null => Type::Never,
             _ => Type::Never,
         }
     }
@@ -377,8 +378,8 @@ impl<'ctx> Codegen<'ctx> {
     fn type_query_underlying_type(&self, expr: &Box<Expr>) -> Type {
         // typeof expr at the type level (type T = typeof someVar) resolves
         // to the static type of the expression. Fallback to Str for runtime typeof.
-        match expr.as_ref() {
-            Expr::Ident(name) => self.load_var(name).map(|(_, ty)| ty).unwrap_or(Type::Str),
+        match expr.as_ref().kind() {
+            ExprKind::Ident(name) => self.load_var(name).map(|(_, ty)| ty).unwrap_or(Type::Str),
             _ => Type::Str,
         }
     }
@@ -1474,10 +1475,10 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn codegen_expr_type(&self, expression: &Expr) -> Option<Type> {
-        match expression {
-            Expr::IntLit(_) => Some(Type::I32),
-            Expr::UIntLit(_) => Some(Type::U128),
-            Expr::FloatLit(_) => Some(Type::F64),
+        match expression.kind() {
+            ExprKind::IntLit(_) => Some(Type::I32),
+            ExprKind::UIntLit(_) => Some(Type::U128),
+            ExprKind::FloatLit(_) => Some(Type::F64),
             _ => self
                 .expr_type_hint(expression)
                 .map(|ty| self.resolve_type(&ty)),
@@ -1821,8 +1822,8 @@ impl<'ctx> Codegen<'ctx> {
 /// nested blocks. A function whose returns are all bare (or absent) is `void`.
 fn first_value_return(body: &[Stmt]) -> Option<&Expr> {
     fn in_expr(expr: &Expr) -> Option<&Expr> {
-        match expr {
-            Expr::If {
+        match expr.kind() {
+            ExprKind::If {
                 then_block,
                 else_block,
                 ..
@@ -2054,9 +2055,9 @@ fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
 }
 
 fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
-    match expr {
-        Expr::Await(_) => return Err("error: await codegen is not implemented yet".to_string()),
-        Expr::ArrowFn {
+    match expr.kind() {
+        ExprKind::Await(_) => return Err("error: await codegen is not implemented yet".to_string()),
+        ExprKind::ArrowFn {
             is_async,
             params,
             ret_type,
@@ -2075,56 +2076,56 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
             validate_codegen_type(ret_type)?;
             validate_codegen_stmts(body)?;
         }
-        Expr::ObjectLit(fields) => {
+        ExprKind::ObjectLit(fields) => {
             for (_, value) in fields {
                 validate_codegen_expr(value)?;
             }
         }
-        Expr::ArrayLit(values) => {
+        ExprKind::ArrayLit(values) => {
             for value in values {
                 validate_codegen_expr(value)?;
             }
         }
-        Expr::ObjectUpdate { base, fields } => {
+        ExprKind::ObjectUpdate { base, fields } => {
             validate_codegen_expr(base)?;
             for (_, value) in fields {
                 validate_codegen_expr(value)?;
             }
         }
-        Expr::FieldAccess { object, .. } | Expr::OptionalFieldAccess { object, .. } => {
+        ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             validate_codegen_expr(object)?
         }
-        Expr::IndexAccess { object, index } => {
+        ExprKind::IndexAccess { object, index } => {
             validate_codegen_expr(object)?;
             validate_codegen_expr(index)?;
         }
-        Expr::Unwrap(inner)
-        | Expr::Not(inner)
-        | Expr::Neg(inner)
-        | Expr::BitNot(inner)
-        | Expr::Typeof(inner)
-        | Expr::Spread(inner)
-        | Expr::ConstAssert(inner)
-        | Expr::PrefixIncr(inner)
-        | Expr::PrefixDecr(inner)
-        | Expr::PostfixIncr(inner)
-        | Expr::PostfixDecr(inner) => validate_codegen_expr(inner)?,
-        Expr::TypeAssert { value, ty } => {
+        ExprKind::Unwrap(inner)
+        | ExprKind::Not(inner)
+        | ExprKind::Neg(inner)
+        | ExprKind::BitNot(inner)
+        | ExprKind::Typeof(inner)
+        | ExprKind::Spread(inner)
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::PrefixIncr(inner)
+        | ExprKind::PrefixDecr(inner)
+        | ExprKind::PostfixIncr(inner)
+        | ExprKind::PostfixDecr(inner) => validate_codegen_expr(inner)?,
+        ExprKind::TypeAssert { value, ty } => {
             validate_codegen_expr(value)?;
             validate_codegen_type(ty)?;
         }
-        Expr::BinOp { left, right, .. } | Expr::Pipeline { left, right } => {
+        ExprKind::BinOp { left, right, .. } | ExprKind::Pipeline { left, right } => {
             validate_codegen_expr(left)?;
             validate_codegen_expr(right)?;
         }
-        Expr::TemplateLit(parts) => {
+        ExprKind::TemplateLit(parts) => {
             for part in parts {
                 if let TemplatePart::Expr(expr) = part {
                     validate_codegen_expr(expr)?;
                 }
             }
         }
-        Expr::FnCall {
+        ExprKind::FnCall {
             args, type_args, ..
         } => {
             for ty in type_args {
@@ -2134,13 +2135,13 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
                 validate_codegen_expr(arg)?;
             }
         }
-        Expr::NewRegex { pattern, flags } => {
+        ExprKind::NewRegex { pattern, flags } => {
             validate_codegen_expr(pattern)?;
             if let Some(flags) = flags {
                 validate_codegen_expr(flags)?;
             }
         }
-        Expr::NewSet { ty, initial } => {
+        ExprKind::NewSet { ty, initial } => {
             if let Some(ty) = ty {
                 validate_codegen_type(ty)?;
             }
@@ -2148,7 +2149,7 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
                 validate_codegen_expr(initial)?;
             }
         }
-        Expr::NewMap {
+        ExprKind::NewMap {
             key,
             value,
             initial,
@@ -2163,13 +2164,14 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
                 validate_codegen_expr(initial)?;
             }
         }
-        Expr::MethodCall { object, args, .. } | Expr::OptionalMethodCall { object, args, .. } => {
+        ExprKind::MethodCall { object, args, .. }
+        | ExprKind::OptionalMethodCall { object, args, .. } => {
             validate_codegen_expr(object)?;
             for arg in args {
                 validate_codegen_expr(arg)?;
             }
         }
-        Expr::Ternary {
+        ExprKind::Ternary {
             cond,
             then_expr,
             else_expr,
@@ -2178,7 +2180,7 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
             validate_codegen_expr(then_expr)?;
             validate_codegen_expr(else_expr)?;
         }
-        Expr::If {
+        ExprKind::If {
             cond,
             then_block,
             else_block,
@@ -2189,20 +2191,20 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
                 validate_codegen_stmts(else_block)?;
             }
         }
-        Expr::In { key, object } => {
+        ExprKind::In { key, object } => {
             validate_codegen_expr(key)?;
             validate_codegen_expr(object)?;
         }
-        Expr::Ident(_)
-        | Expr::IntLit(_)
-        | Expr::UIntLit(_)
-        | Expr::FloatLit(_)
-        | Expr::StrLit(_)
-        | Expr::RegexLit { .. }
-        | Expr::BoolLit(_)
-        | Expr::Null
-        | Expr::Borrow { .. }
-        | Expr::Topic => {}
+        ExprKind::Ident(_)
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::StrLit(_)
+        | ExprKind::RegexLit { .. }
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null
+        | ExprKind::Borrow { .. }
+        | ExprKind::Topic => {}
     }
     Ok(())
 }
