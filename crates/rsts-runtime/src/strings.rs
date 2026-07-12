@@ -138,6 +138,57 @@ pub unsafe extern "C" fn rsts_parse_i64(text: *const c_char) -> *mut i64 {
     }
 }
 
+/// `parseInt(text)` at a width chosen by the annotation, mirroring Rust's
+/// `str::parse::<T>()`. Text whose value does not fit the target width simply
+/// does not parse as that type, so the result is absence (null) rather than a
+/// truncated value.
+macro_rules! parse_int_at_width {
+    ($name:ident, $ty:ty) => {
+        #[no_mangle]
+        pub unsafe extern "C" fn $name(text: *const c_char) -> *mut $ty {
+            let Ok(text) = self::text(text) else {
+                return std::ptr::null_mut();
+            };
+            match leading_number(&text, false).and_then(|prefix| prefix.parse::<$ty>().ok()) {
+                Some(value) => box_value(value),
+                None => std::ptr::null_mut(),
+            }
+        }
+    };
+}
+
+parse_int_at_width!(rsts_parse_i32, i32);
+parse_int_at_width!(rsts_parse_i128, i128);
+parse_int_at_width!(rsts_parse_isize, isize);
+parse_int_at_width!(rsts_parse_u32, u32);
+parse_int_at_width!(rsts_parse_u64, u64);
+parse_int_at_width!(rsts_parse_u128, u128);
+parse_int_at_width!(rsts_parse_usize, usize);
+
+/// `parseFloat(text)` at `f32` width — the leading floating-point number.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_parse_f32_leading(text: *const c_char) -> *mut f32 {
+    let Ok(text) = self::text(text) else {
+        return std::ptr::null_mut();
+    };
+    match leading_number(&text, true).and_then(|prefix| prefix.parse::<f32>().ok()) {
+        Some(value) => box_value(value),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// `Number(text)` at `f32` width — the whole trimmed string as a float.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_parse_f32_whole(text: *const c_char) -> *mut f32 {
+    let Ok(text) = self::text(text) else {
+        return std::ptr::null_mut();
+    };
+    match text.trim().parse::<f32>() {
+        Ok(value) => box_value(value),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 /// `parseFloat(text)` — the leading floating-point number, or null when absent.
 #[no_mangle]
 pub unsafe extern "C" fn rsts_parse_f64_leading(text: *const c_char) -> *mut f64 {

@@ -96,3 +96,12 @@ const strict: f64? = Number("2.5abc");
 ```
 
 Parsing retorna valores opcionais em vez de `NaN`, preservando null safety.
+
+A anotação escolhe a largura do parse, espelhando o `str::parse::<T>()` do Rust. `parseInt` estreita para qualquer tipo inteiro e `parseFloat`/`Number` para `f32` ou `f64`; sem anotação, permanecem `i64?` e `f64?`. Um texto cujo valor não cabe no tipo alvo simplesmente não parseia como aquele tipo, então o resultado é ausência em vez de um valor truncado.
+
+```rsts
+const port: i32? = parseInt("8080");
+const overflowed: i32? = parseInt("9999999999");
+const count: u32? = parseInt("-5");
+const single: f32? = parseFloat("3.5");
+```

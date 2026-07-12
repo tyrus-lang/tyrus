@@ -879,3 +879,22 @@ fn interface_extends_still_requires_inherited_fields() {
     );
     assert!(codes.contains(&"E2741"), "unexpected codes: {codes:?}");
 }
+
+#[test]
+fn parse_builtins_reject_a_non_numeric_annotation() {
+    // The annotation only picks the *width*; a non-numeric target still fails.
+    assert_eq!(
+        error_codes(r#"const wrong: string? = parseInt("42");"#),
+        vec!["E0308"]
+    );
+    // `parseFloat` narrows to a float, never to an integer.
+    assert_eq!(
+        error_codes(r#"const wrong: i32? = parseFloat("3.5");"#),
+        vec!["E0308"]
+    );
+    // The argument must still be a string.
+    assert_eq!(
+        error_codes(r#"const wrong: i32? = parseInt(42);"#),
+        vec!["E0308"]
+    );
+}

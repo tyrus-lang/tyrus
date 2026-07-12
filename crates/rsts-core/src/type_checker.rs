@@ -2224,7 +2224,39 @@ impl TypeChecker {
         self.check_expr_with_expected(expr, Some(expected))
     }
 
+    /// `parseInt`/`parseFloat`/`Number` parse at the width the annotation asks
+    /// for, mirroring Rust's `str::parse::<T>()`: `const port: i32? = parseInt(s)`
+    /// parses as `i32` and yields absence when the text does not fit that width.
+    /// Without an annotation they keep their default `i64?` and `f64?`.
+    fn check_parse_builtin_at_width(&mut self, expr: &Expr, expected: &Type) -> Option<ValueType> {
+        let Expr::FnCall { callee, args, .. } = expr else {
+            return None;
+        };
+        let Type::Optional(target) = transparent_type(expected) else {
+            return None;
+        };
+        let target = transparent_type(target);
+        let supported = match callee.as_str() {
+            "parseInt" => is_integer_type(target),
+            // `f128` has no native parse, so it falls back to the default path.
+            "parseFloat" | "Number" => matches!(target, Type::F32 | Type::F64),
+            _ => false,
+        };
+        // A wrong arity is reported by the default path, which owns that error.
+        if !supported || args.len() != 1 {
+            return None;
+        }
+        let actual = self.check_expr(&args[0]);
+        self.require_assignable(&Type::Str, &actual, callee, "E0308");
+        Some(ValueType::Known(expected.clone()))
+    }
+
     fn check_expr_with_expected(&mut self, expr: &Expr, expected: Option<&Type>) -> ValueType {
+        if let Some(expected_ty) = expected {
+            if let Some(parsed) = self.check_parse_builtin_at_width(expr, expected_ty) {
+                return parsed;
+            }
+        }
         // A fixed-length array literal checked against a tuple type is typed
         // positionally: each element is checked against the matching tuple slot
         // (recursing into nested tuples and propagating mismatches), so hover

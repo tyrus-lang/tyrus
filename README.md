@@ -2208,9 +2208,9 @@ Primitives convert to strings explicitly, and strings parse to numbers. `x.toStr
 | Function | What it does | Result |
 |----------|--------------|--------|
 | `x.toString()` / `String(x)` | Render a primitive to a string. | `string` |
-| `parseInt(s)` | Leading base-10 integer of `s`. | `i64?` |
-| `parseFloat(s)` | Leading floating-point number of `s`. | `f64?` |
-| `Number(s)` | The whole trimmed string as a float. | `f64?` |
+| `parseInt(s)` | Leading base-10 integer of `s`. | `i64?` by default |
+| `parseFloat(s)` | Leading floating-point number of `s`. | `f64?` by default |
+| `Number(s)` | The whole trimmed string as a float. | `f64?` by default |
 
 ```typescript
 const label: string = (42).toString();     // "42"
@@ -2219,6 +2219,16 @@ const port: i64? = parseInt("8080/tcp");    // 8080 (leading integer)
 const ratio: f64? = parseFloat("3.5e2!");   // 350.0
 const strict: f64? = Number("2.5abc");      // null — whole string must parse
 console.log(port ?? -1);
+```
+
+The annotation picks the parse width, mirroring Rust's `str::parse::<T>()`. `parseInt` narrows to any integer type and `parseFloat`/`Number` to `f32` or `f64`; with no annotation they stay `i64?` and `f64?`. Text whose value does not fit the target simply does not parse as that type, so the result is absence rather than a truncated value — the same reason `"-5".parse::<u32>()` fails in Rust.
+
+```typescript
+const port: i32? = parseInt("8080");         // 8080, parsed as i32
+const overflowed: i32? = parseInt("9999999999"); // null — does not fit an i32
+const wide: i64? = parseInt("9999999999");   // 9999999999
+const count: u32? = parseInt("-5");          // null — u32 has no negatives
+const single: f32? = parseFloat("3.5");      // 3.5, parsed as f32
 ```
 
 ### Process exit and uncaught errors

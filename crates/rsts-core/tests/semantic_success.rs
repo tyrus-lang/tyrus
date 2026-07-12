@@ -1943,3 +1943,28 @@ fn never_function_via_infinite_loop_is_accepted() {
         "#,
     );
 }
+
+#[test]
+fn parse_builtins_adopt_the_annotated_numeric_width() {
+    // The annotation picks the parse width, mirroring `str::parse::<T>()`.
+    assert_well_typed(
+        r#"
+            const port: i32? = parseInt("8080");
+            const count: u32? = parseInt("7");
+            const size: usize? = parseInt("9");
+            const wide: i64? = parseInt("9999999999");
+            const huge: i128? = parseInt("170141183460469231731687303715884105727");
+            const ratio: f32? = parseFloat("3.5");
+            const whole: f32? = Number("2.5");
+            const fallback = parseInt("42");
+            console.log(port ?? -1);
+            console.log(count ?? 0);
+            console.log(size ?? 0);
+            console.log(wide ?? -1);
+            console.log(huge ?? -1);
+            console.log(ratio ?? 0.0);
+            console.log(whole ?? 0.0);
+            console.log(fallback ?? -1);
+        "#,
+    );
+}

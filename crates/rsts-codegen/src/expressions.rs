@@ -395,7 +395,10 @@ impl<'ctx> Codegen<'ctx> {
             return rendered;
         }
         match expr {
-            Expr::IntLit(n) => Ok(self.context.i32_type().const_int(*n as u64, true).into()),
+            // Without an expected type an integer literal takes the narrowest
+            // type that holds it. Always emitting `i32` truncated any literal
+            // outside its range (`console.log(9999999999)` printed 1410065407).
+            Expr::IntLit(n) => self.emit_expr_as(expr, &int_literal_type(*n)),
             Expr::UIntLit(n) => Ok(self.const_u128_value(*n).into()),
             Expr::FloatLit(f) => Ok(self.context.f64_type().const_float(*f).into()),
             Expr::BoolLit(b) => Ok(self.context.bool_type().const_int(*b as u64, false).into()),
@@ -1251,6 +1254,27 @@ impl<'ctx> Codegen<'ctx> {
         }
         match (expr, expected) {
             (Expr::ConstAssert(inner), expected) => self.emit_expr_as(inner, expected),
+            // `parseInt`/`parseFloat`/`Number` parse at the annotated width, so
+            // `const port: i32? = parseInt(s)` calls the `i32` entry point and
+            // yields absence when the text does not fit, instead of truncating.
+            (Expr::FnCall { callee, args, .. }, Type::Optional(target))
+                if args.len() == 1 && parse_runtime_fn(callee, target).is_some() =>
+            {
+                let function = parse_runtime_fn(callee, target).unwrap();
+                let ptr = self.context.ptr_type(inkwell::AddressSpace::default());
+                let text = self
+                    .emit_expr_as(&args[0], &Type::Str)?
+                    .into_pointer_value();
+                let parse_fn = self.declare_libc_fn(function, &[ptr.into()], Some(ptr.into()));
+                // The runtime returns a boxed value of the target width, or null.
+                Ok(self
+                    .builder
+                    .build_call(parse_fn, &[text.into()], callee)
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap())
+            }
             (
                 Expr::ArrowFn {
                     params,
@@ -3079,7 +3103,7 @@ impl<'ctx> Codegen<'ctx> {
                             ret: Box::new(ret.clone()),
                         })
                 }),
-            Expr::IntLit(_) => Some(Type::I32),
+            Expr::IntLit(value) => Some(int_literal_type(*value)),
             Expr::UIntLit(_) => Some(Type::U128),
             Expr::FloatLit(_) => Some(Type::F64),
             Expr::StrLit(_) | Expr::TemplateLit(_) => Some(Type::Str),
@@ -3972,5 +3996,40 @@ fn http_reply_schema_for_status(reply: &Type, status: u16) -> Option<Type> {
             .map(field_storage_type),
         Type::Named(schema) => Some(Type::Named(schema.clone())),
         other => Some(other.clone()),
+    }
+}
+
+/// The runtime entry point that parses `callee`'s text at the width `target`
+/// asks for, mirroring Rust's `str::parse::<T>()`. Returns `None` when the
+/// target is not a width the parser supports (`f128` has no native parse), so
+/// the caller falls back to the default `i64?` / `f64?` entry points.
+fn parse_runtime_fn(callee: &str, target: &Type) -> Option<&'static str> {
+    Some(match (callee, transparent_codegen_type(target)) {
+        ("parseInt", Type::I32) => "rsts_parse_i32",
+        ("parseInt", Type::I64) => "rsts_parse_i64",
+        ("parseInt", Type::I128) => "rsts_parse_i128",
+        ("parseInt", Type::Isize) => "rsts_parse_isize",
+        ("parseInt", Type::U32) => "rsts_parse_u32",
+        ("parseInt", Type::U64) => "rsts_parse_u64",
+        ("parseInt", Type::U128) => "rsts_parse_u128",
+        ("parseInt", Type::Usize) => "rsts_parse_usize",
+        ("parseFloat", Type::F32) => "rsts_parse_f32_leading",
+        ("parseFloat", Type::F64) => "rsts_parse_f64_leading",
+        ("Number", Type::F32) => "rsts_parse_f32_whole",
+        ("Number", Type::F64) => "rsts_parse_f64_whole",
+        _ => return None,
+    })
+}
+
+/// The narrowest type that holds an integer literal used without an expected
+/// type, matching the checker's binding inference. A literal outside `i32`
+/// widens instead of silently truncating.
+fn int_literal_type(value: i128) -> Type {
+    if value >= i128::from(i32::MIN) && value <= i128::from(i32::MAX) {
+        Type::I32
+    } else if value >= i128::from(i64::MIN) && value <= i128::from(i64::MAX) {
+        Type::I64
+    } else {
+        Type::I128
     }
 }

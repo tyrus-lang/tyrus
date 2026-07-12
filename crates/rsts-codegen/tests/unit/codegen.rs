@@ -3277,3 +3277,49 @@ fn lowers_for_of_with_destructuring() {
     assert!(ir.contains("forof"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn parse_builtins_use_the_runtime_entry_point_for_the_annotated_width() {
+    // The annotation picks the parse width (Rust's `str::parse::<T>()` model),
+    // so each binding must call the entry point for its own type rather than
+    // parsing as `i64`/`f64` and truncating.
+    let source = r#"
+        const main = (): void => {
+            const port: i32? = parseInt("8080");
+            const count: u32? = parseInt("7");
+            const size: usize? = parseInt("9");
+            const wide: i64? = parseInt("9999999999");
+            const ratio: f32? = parseFloat("3.5");
+            const whole: f32? = Number("2.5");
+            const fallback = parseInt("42");
+            console.log(port ?? -1);
+            console.log(count ?? 0);
+            console.log(size ?? 0);
+            console.log(wide ?? -1);
+            console.log(ratio ?? 0.0);
+            console.log(whole ?? 0.0);
+            console.log(fallback ?? -1);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-parse-width-{}", std::process::id()));
+    compile(&program, "parse_width", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    for symbol in [
+        "rsts_parse_i32",
+        "rsts_parse_u32",
+        "rsts_parse_usize",
+        // The unannotated binding keeps the `i64?` default.
+        "rsts_parse_i64",
+        "rsts_parse_f32_leading",
+        "rsts_parse_f32_whole",
+    ] {
+        assert!(ir.contains(symbol), "missing `{symbol}` in IR");
+    }
+    let _ = std::fs::remove_file(&ir_path);
+}

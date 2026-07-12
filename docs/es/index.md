@@ -29,7 +29,7 @@ features:
 <h2>Escribe código familiar. Entrega services nativos.</h2>
 <p>rsts conserva la forma de sintaxis que los desarrolladores TypeScript ya conocen y agrega ejecución nativa, semántica de memoria determinística, diagnósticos precisos y tooling enfocado en backend.</p>
 <div class="rsts-home-metrics">
-<span><strong>Sin GC</strong><small>ownership y borrowing</small></span>
+<span><strong>Sin Garbage Collector</strong><small>ownership y borrowing</small></span>
 <span><strong>Sin Node.js</strong><small>módulos nativos de runtime</small></span>
 <span><strong>LSP first</strong><small>inteligencia compartida de editor</small></span>
 </div>
