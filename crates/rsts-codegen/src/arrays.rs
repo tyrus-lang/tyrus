@@ -34,7 +34,10 @@ impl<'ctx> Codegen<'ctx> {
                 .iter()
                 .find(|(candidate, _)| candidate == &field.name)
             {
-                self.emit_expr_as(expression, &storage_type)?
+                self.validation_target_path.push(field.name.clone());
+                let emitted = self.emit_expr_as(expression, &storage_type);
+                self.validation_target_path.pop();
+                emitted?
             } else {
                 self.emit_zero(&storage_type)?
             };
@@ -107,7 +110,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         let mut segments = Vec::with_capacity(values.len());
         let mut fixed_count: u64 = 0;
-        for value in values {
+        for (index, value) in values.iter().enumerate() {
             if let ExprKind::Spread(inner) = value.kind() {
                 let source = self.emit_expr(inner)?.into_struct_value();
                 let data = self
@@ -122,7 +125,10 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
                 segments.push(Segment::Spread { data, length });
             } else {
-                segments.push(Segment::Value(self.emit_expr_as(value, element)?));
+                self.validation_target_path.push(format!("[{index}]"));
+                let emitted = self.emit_expr_as(value, element);
+                self.validation_target_path.pop();
+                segments.push(Segment::Value(emitted?));
                 fixed_count += 1;
             }
         }

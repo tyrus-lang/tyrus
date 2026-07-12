@@ -35,6 +35,19 @@ fn aggregates_parameter_and_object_validation_issues() {
     email: string;
 }
 
+interface Address {
+    @minLength(5)
+    zipCode: string;
+}
+
+interface Profile {
+    address: Address;
+}
+
+interface Team {
+    members: Profile[];
+}
+
 const readUsername = (): string => "a";
 const readEmail = (): string => "invalid";
 
@@ -89,6 +102,30 @@ const main = (): void => {
 
     const escaped: readonly ValidationIssue[] = collectIssues();
     console.log("escaped:", escaped.length);
+
+    try {
+        const profile: Profile = {
+            address: {
+                zipCode: readUsername(),
+            },
+        };
+        console.log(profile.address.zipCode);
+    } catch (error: ValidationError) {
+        console.log("nested:", error.issues[0].target);
+    }
+
+    try {
+        const team: Team = {
+            members: [{
+                address: {
+                    zipCode: readUsername(),
+                },
+            }],
+        };
+        console.log(team.members.length);
+    } catch (error: ValidationError) {
+        console.log("array:", error.issues[0].target);
+    }
 };
 "#,
     )
@@ -112,7 +149,7 @@ const main = (): void => {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "parameters: 3\nobject: 3\nusername\nusername\nemail\nupdate: 3\nescaped: 3\n"
+        "parameters: 3\nobject: 3\nusername\nusername\nemail\nupdate: 3\nescaped: 3\nnested: address.zipCode\narray: members[0].address.zipCode\n"
     );
     assert!(output.stderr.is_empty());
 

@@ -1301,7 +1301,10 @@ impl<'ctx> Codegen<'ctx> {
                 .position(|candidate| candidate.name == *field_name)
                 .ok_or_else(|| format!("error: interface `{name}` has no field `{field_name}`"))?;
             let storage_type = field_storage_type(&fields[index]);
-            let value = self.emit_expr_as(expression, &storage_type)?;
+            self.validation_target_path.push(field_name.clone());
+            let emitted = self.emit_expr_as(expression, &storage_type);
+            self.validation_target_path.pop();
+            let value = emitted?;
             result = self
                 .builder
                 .build_insert_value(result, value, index as u32, field_name)

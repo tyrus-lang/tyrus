@@ -110,6 +110,8 @@ Ni el campo `email` omitido ni el argumento `age` omitido fallan la validación:
 
 Las fallas de validación dinámica lanzan `ValidationError`; no terminan la aplicación cuando son tratadas. `ValidationError.issues` siempre está presente y contiene al menos un `ValidationIssue` de solo lectura, por lo que el mismo tratamiento funciona cuando falla una regla o varias reglas. Una función decorada declara este efecto implícitamente. Una función intermedia debe tratarlo o propagarlo con `throws ValidationError`, mientras que `main` debe tratar todos los errores alcanzables y no puede declarar `throws`.
 
+El destino de cada issue es una ruta lógica determinista. Los campos anidados usan notación de punto, como `profile.address.zipCode`, y los elementos de array incluyen su índice basado en cero, como `members[0].address.zipCode`.
+
 Una operación de validación recopila todas las reglas que fallaron antes de lanzar: la creación o actualización de un objeto recopila issues de todos los campos decorados, y una llamada de función decorada recopila issues de todos los parámetros decorados. Las issues preservan el orden de declaración y evaluación. Operaciones separadas lanzan valores `ValidationError` separados y nunca se combinan.
 
 ```rsts

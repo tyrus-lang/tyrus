@@ -273,6 +273,7 @@ impl<'ctx> Codegen<'ctx> {
             env_startup: None,
             env_var_types: HashMap::new(),
             env_validation_mode: false,
+            validation_target_path: Vec::new(),
             topic_values: Vec::new(),
         }
     }

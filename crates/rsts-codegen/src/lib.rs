@@ -82,6 +82,8 @@ pub struct Codegen<'ctx> {
     /// Declared type of each env variable, for `process.env.<NAME>` lowering.
     env_var_types: HashMap<String, Type>,
     env_validation_mode: bool,
+    /// Logical field/index path while nested values are emitted.
+    validation_target_path: Vec<String>,
     /// Pipeline topic values. The innermost value is used by `%`.
     topic_values: Vec<(BasicValueEnum<'ctx>, Type)>,
 }

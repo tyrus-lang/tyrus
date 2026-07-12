@@ -38,11 +38,7 @@ impl<'ctx> Codegen<'ctx> {
         if fields.iter().all(|field| field.decorators.is_empty()) {
             return Ok(());
         }
-        let function = self.ensure_named_object_validator_function(name, &fields)?;
-        self.builder
-            .build_call(function, &[value.into()], "validator.object")
-            .map_err(|error| error.to_string())?;
-        Ok(())
+        self.emit_object_value_validator_checks(value.into_struct_value(), &fields)
     }
 
     pub(super) fn ensure_named_object_validation_predicate_function(
@@ -158,43 +154,6 @@ impl<'ctx> Codegen<'ctx> {
                 .get_first_param()
                 .ok_or_else(|| format!("internal: validator `{symbol}` has no parameter value"))?;
             self.emit_validator_checks(value, ty, decorators, target)?;
-            if !self.current_block_terminated() {
-                self.builder.build_return(None).unwrap();
-            }
-            Ok(())
-        })();
-
-        if let Some(block) = previous_block {
-            self.builder.position_at_end(block);
-        }
-        result?;
-        Ok(function)
-    }
-
-    fn ensure_named_object_validator_function(
-        &mut self,
-        name: &str,
-        fields: &[Field],
-    ) -> Result<FunctionValue<'ctx>, String> {
-        let symbol = format!("rsts_validate_{name}");
-        if let Some(function) = self.module.get_function(&symbol) {
-            return Ok(function);
-        }
-
-        let object_type = Type::Named(name.to_string());
-        let llvm_type = self.llvm_type(&object_type);
-        let function_type = self.context.void_type().fn_type(&[llvm_type.into()], false);
-        let function = self.module.add_function(&symbol, function_type, None);
-        let previous_block = self.builder.get_insert_block();
-        let entry = self.context.append_basic_block(function, "entry");
-        self.builder.position_at_end(entry);
-
-        let result = (|| -> Result<(), String> {
-            let value = function
-                .get_first_param()
-                .ok_or_else(|| format!("internal: validator `{symbol}` has no object parameter"))?
-                .into_struct_value();
-            self.emit_object_value_validator_checks(value, fields)?;
             if !self.current_block_terminated() {
                 self.builder.build_return(None).unwrap();
             }
@@ -1509,9 +1468,10 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             self.builder.build_unreachable().unwrap();
         } else {
+            let target = self.validation_target(target);
             let target = self
                 .builder
-                .build_global_string_ptr(target, "validation.target")
+                .build_global_string_ptr(&target, "validation.target")
                 .unwrap();
             let validator = self
                 .builder
@@ -1540,6 +1500,27 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_unconditional_branch(valid).unwrap();
         }
         self.builder.position_at_end(valid);
+    }
+
+    fn validation_target(&self, target: &str) -> String {
+        let mut path = String::new();
+        for segment in &self.validation_target_path {
+            if segment.starts_with('[') {
+                path.push_str(segment);
+            } else {
+                if !path.is_empty() {
+                    path.push('.');
+                }
+                path.push_str(segment);
+            }
+        }
+        if !target.is_empty() {
+            if !path.is_empty() {
+                path.push('.');
+            }
+            path.push_str(target);
+        }
+        path
     }
 
     pub(super) fn emit_validation_issues_begin(&self) {

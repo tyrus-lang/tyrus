@@ -1719,8 +1719,8 @@ fn emits_runtime_validator_check_for_decorated_object_fields() {
     compile(&program, "validator_field", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("validator.failure"));
-    assert!(ir.contains("define void @rsts_validate_ProductFilter"));
-    assert!(ir.contains("call void @rsts_validate_ProductFilter"));
+    assert!(ir.contains("call void @rsts_validation_issue_add"));
+    assert!(ir.contains("c\"pageSize\\00\""));
     assert!(ir.contains(
         "rsts validation error: `@min(5)` failed for `pageSize`: value must be greater than or equal to 5"
     ));
@@ -1756,8 +1756,12 @@ fn emits_named_validator_call_for_decorated_object_updates() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("define void @rsts_validate_ProductFilter"));
-    assert!(ir.matches("call void @rsts_validate_ProductFilter").count() >= 2);
+    assert!(
+        ir.matches("call void @rsts_validation_issues_begin")
+            .count()
+            >= 2
+    );
+    assert!(ir.matches("call void @rsts_validation_issue_add").count() >= 2);
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
