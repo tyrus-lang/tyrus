@@ -64,6 +64,14 @@ Mensagens padrão são úteis durante o desenvolvimento. Mensagens customizadas 
 | Formato | `@email`, `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6`, `@e164`, `@cep`, `@cpf`, `@cnpj` |
 | Arrays e valores | `@minItems`, `@maxItems`, `@lengthItems`, `@notEmptyItems`, `@unique`, `@in`, `@notIn`, `@equal`, `@notEqual`, `@notNull`, `@optional`, `@required` |
 
+## Alvos dos Validators
+
+Um validator numérico é checado na aritmética do tipo que ele decora: um campo `i64` é comparado como inteiro e um campo `f64` como float. Um número inteiro acima de 2^53 mantém, portanto, seu valor exato, e o veredito de tempo de compilação sempre concorda com o check emitido para o mesmo valor.
+
+`@port`, `@powerOfTwo` e `@statusCode` miram apenas tipos inteiros, porque suas regras não têm leitura sobre um valor fracionário. Uma porta não é `8080.5`.
+
+`@unique` compara elementos por valor, então aceita arrays de números, strings, booleanos, enums, tuplas, tipos de objeto e interfaces nomeadas cujos campos também sejam comparados por valor. Um array de arrays é rejeitado em tempo de compilação: arrays são comparados por endereço, então `[[1, 2], [1, 2]]` seria reportado como único.
+
 ## Operação do Validator
 
 ```rsts

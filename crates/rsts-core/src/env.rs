@@ -736,7 +736,7 @@ pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
             continue;
         };
         for (decorator, range) in var.decorators.iter().zip(&var.decorator_ranges) {
-            if let Some(message) = validate_literal_value(decorator, &value) {
+            if let Some(message) = validate_literal_value(decorator, &value, &var.declared_type) {
                 diagnostics.push(AnalysisDiagnostic {
                     code: "env-value-invalid".to_string(),
                     range: var.value_range.clone(),

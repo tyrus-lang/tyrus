@@ -1346,10 +1346,15 @@ impl<'ctx> Codegen<'ctx> {
                         "validator.int.rem",
                     )
                     .unwrap();
+                // `UNE`, not `ONE`: `frem` of an infinity is NaN, and an
+                // ordered comparison against NaN is false, so `ONE` quietly
+                // called `Infinity` a whole number. Unordered-or-not-equal
+                // rejects both NaN and the infinities, which is what the
+                // compile-time check (`is_finite() && fract() == 0.0`) says.
                 let not_integer = self
                     .builder
                     .build_float_compare(
-                        inkwell::FloatPredicate::ONE,
+                        inkwell::FloatPredicate::UNE,
                         rem,
                         value.get_type().const_float(0.0),
                         "validator.integer",
@@ -1405,31 +1410,10 @@ impl<'ctx> Codegen<'ctx> {
                     )
                 }
             }
-            "statusCode" => {
-                let below = self
-                    .builder
-                    .build_float_compare(
-                        inkwell::FloatPredicate::OLT,
-                        value,
-                        value.get_type().const_float(100.0),
-                        "validator.status_code.min",
-                    )
-                    .unwrap();
-                let above = self
-                    .builder
-                    .build_float_compare(
-                        inkwell::FloatPredicate::OGT,
-                        value,
-                        value.get_type().const_float(599.0),
-                        "validator.status_code.max",
-                    )
-                    .unwrap();
-                Some(
-                    self.builder
-                        .build_or(below, above, "validator.status_code")
-                        .unwrap(),
-                )
-            }
+            // `@port`, `@powerOfTwo` and `@statusCode` are integer-only targets,
+            // so they never reach a float value. They used to be allowed here
+            // and had no arm at all, which meant no check was emitted and
+            // `99999.0` passed `@port()` in silence.
             _ => None,
         };
         Ok(invalid)
@@ -1630,7 +1614,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(error, issues, 2, "validation.error.issues")
             .unwrap()
             .into_struct_value();
-        self.emit_throw_value(error.into(), false, function)
+        self.emit_throw_value(error.into(), ThrownValue::Validation, function)
             .expect("validation throw emission failed");
         self.builder.position_at_end(valid);
     }

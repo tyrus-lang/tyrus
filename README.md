@@ -1712,11 +1712,11 @@ interface NumericRules {
 | `@nonNegative(string?)` | numeric | `value must be non-negative` |
 | `@nonPositive(string?)` | numeric | `value must be non-positive` |
 | `@multipleOf(number, string?)` | numeric | `value must be a multiple of <number>` |
-| `@powerOfTwo(string?)` | numeric | `value must be a power of two` |
+| `@powerOfTwo(string?)` | integer | `value must be a power of two` |
 | `@integer(string?)` | numeric | `value must be an integer` |
 | `@safeInteger(string?)` | numeric | `value must be a safe integer` |
-| `@port(string?)` | numeric | `value must be a registered port between 1024 and 49151` |
-| `@statusCode(string?)` | numeric | `value must be a valid HTTP status code between 100 and 599` |
+| `@port(string?)` | integer | `value must be a registered port between 1024 and 49151` |
+| `@statusCode(string?)` | integer | `value must be a valid HTTP status code between 100 and 599` |
 
 #### String validators
 
@@ -1896,7 +1896,11 @@ interface SearchRules {
 | `@optional()` | optional | `value is optional` |
 | `@required(string?)` | any | `value is required` |
 
-Array length validators (`@minItems`, `@maxItems`, `@lengthItems`, and `@notEmptyItems`) run both in compile-time literal validation and in runtime checks for dynamic values. Optional presence validators (`@notNull` and `@required`) also emit runtime checks when the stored value is optional. Runtime checks for `@in` and `@notIn` support primitive and string values. Runtime checks for `@unique` support arrays of primitive values, strings, tuples, object types, and named interfaces whose fields also support structural equality.
+Array length validators (`@minItems`, `@maxItems`, `@lengthItems`, and `@notEmptyItems`) run both in compile-time literal validation and in runtime checks for dynamic values. Optional presence validators (`@notNull` and `@required`) also emit runtime checks when the stored value is optional. Runtime checks for `@in` and `@notIn` support primitive and string values.
+
+A numeric validator is checked in the arithmetic of the type it decorates: an `i64` field is compared as an integer and an `f64` field as a float. A whole number past 2^53 therefore keeps its exact value, and the compile-time verdict always agrees with the check emitted for the same value. `@port`, `@powerOfTwo`, and `@statusCode` target integer types only, because their rules have no reading on a fractional value.
+
+`@unique` compares elements by value, so it accepts arrays of numbers, strings, booleans, enums, tuples, object types, and named interfaces whose fields are themselves compared by value. An array of arrays is rejected at compile time: arrays are compared by address, so `[[1, 2], [1, 2]]` would be reported as unique.
 
 `@in` and `@notIn` accept either an inline homogeneous array or a module-level `const` array that can be fully resolved at compile time. Enum members may be used in those arrays, which keeps the allowed values aligned with the enum without duplicating their underlying literals. Runtime variables, `let` bindings, function calls, and values loaded from an API are intentionally rejected because decoration arguments define compile-time validation metadata. Typed `.env` schemas have no rsts import or symbol scope, so they continue to use inline arrays.
 

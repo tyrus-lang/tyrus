@@ -35,6 +35,7 @@ mod http;
 mod maps;
 mod methods;
 mod statements;
+use statements::ThrownValue;
 mod strings;
 mod validators;
 

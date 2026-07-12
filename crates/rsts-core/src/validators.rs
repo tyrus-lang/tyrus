@@ -179,6 +179,11 @@ pub struct ValidatorInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ValidatorTarget {
     Numeric,
+    /// A validator whose rule is only meaningful on whole numbers: a port is
+    /// not `8080.5` and a status code is not `200.5`. Keeping these out of the
+    /// float types is what lets the compile-time check and the emitted check
+    /// reason about the same integer.
+    Integer,
     String,
     Array,
     Any,
@@ -425,7 +430,7 @@ const VALIDATORS: &[ValidatorSpec] = &[
     },
     ValidatorSpec {
         name: "port",
-        target: ValidatorTarget::Numeric,
+        target: ValidatorTarget::Integer,
         required_args: &[],
         optional_args: STRING,
     },
@@ -437,7 +442,7 @@ const VALIDATORS: &[ValidatorSpec] = &[
     },
     ValidatorSpec {
         name: "powerOfTwo",
-        target: ValidatorTarget::Numeric,
+        target: ValidatorTarget::Integer,
         required_args: &[],
         optional_args: STRING,
     },
@@ -473,7 +478,7 @@ const VALIDATORS: &[ValidatorSpec] = &[
     },
     ValidatorSpec {
         name: "statusCode",
-        target: ValidatorTarget::Numeric,
+        target: ValidatorTarget::Integer,
         required_args: &[],
         optional_args: STRING,
     },
@@ -544,10 +549,27 @@ pub fn validator_display(decorator: &ValidatorDecorator) -> String {
 /// source. Matching by name alone is ambiguous once the same field or function
 /// appears more than once, so the diagnostic carries the literal itself and the
 
-pub fn validate_literal_value(decorator: &ValidatorDecorator, value: &Expr) -> Option<String> {
+/// `target` is the declared type of the field, parameter or environment
+/// variable the decorator sits on. It is what tells this check which
+/// arithmetic the program will actually run, so that a literal accepted here
+/// can never fail the check emitted for it.
+pub fn validate_literal_value(
+    decorator: &ValidatorDecorator,
+    value: &Expr,
+    target: &Type,
+) -> Option<String> {
     let spec = find_spec(&decorator.name)?;
     if validate_args(spec, &decorator.args).is_some() {
         return None;
+    }
+    if let Some(domain) = numeric_domain(target) {
+        if let Some(valid) =
+            validate_numeric_literal(&decorator.name, &decorator.args, value, domain)
+        {
+            return (!valid).then(|| {
+                validator_message(decorator).unwrap_or_else(|| "value is invalid".to_string())
+            });
+        }
     }
     let valid = match decorator.name.as_str() {
         "equal" => primitive_arg_expr(&decorator.args, 0)
@@ -562,30 +584,6 @@ pub fn validate_literal_value(decorator: &ValidatorDecorator, value: &Expr) -> O
         "notIn" => literal_array_arg(&decorator.args, 0)
             .zip(primitive_value(value))
             .map(|(values, actual)| values.iter().all(|expected| expected != &actual)),
-        "min" => numeric_value(value)
-            .zip(numeric_arg_value(&decorator.args, 0))
-            .map(|(actual, min)| actual >= min),
-        "max" => numeric_value(value)
-            .zip(numeric_arg_value(&decorator.args, 0))
-            .map(|(actual, max)| actual <= max),
-        "range" => numeric_value(value)
-            .zip(numeric_arg_value(&decorator.args, 0))
-            .zip(numeric_arg_value(&decorator.args, 1))
-            .map(|((actual, min), max)| actual >= min && actual <= max),
-        "positive" => numeric_value(value).map(|actual| actual > 0.0),
-        "negative" => numeric_value(value).map(|actual| actual < 0.0),
-        "nonNegative" => numeric_value(value).map(|actual| actual >= 0.0),
-        "nonPositive" => numeric_value(value).map(|actual| actual <= 0.0),
-        "integer" => numeric_value(value).map(|_| integer_value(value).is_some()),
-        "safeInteger" => numeric_value(value).map(|actual| safe_integer_literal(value, actual)),
-        "multipleOf" => numeric_value(value)
-            .zip(numeric_arg_value(&decorator.args, 0))
-            .map(|(actual, n)| n != 0.0 && (actual % n).abs() <= f64::EPSILON),
-        "powerOfTwo" => {
-            integer_value(value).map(|actual| actual > 0 && (actual & (actual - 1)) == 0)
-        }
-        "port" => integer_value(value).map(|actual| (1024..=49_151).contains(&actual)),
-        "statusCode" => integer_value(value).map(|actual| (100..=599).contains(&actual)),
         "minLength" => string_len(value)
             .zip(integer_arg_value(&decorator.args, 0))
             .map(|(actual, min)| actual >= min),
@@ -1156,6 +1154,7 @@ fn target_matches(target: ValidatorTarget, ty: &Type) -> bool {
         ValidatorTarget::Any => true,
         ValidatorTarget::Optional => matches!(ty, Type::Optional(_)),
         ValidatorTarget::Numeric => is_numeric(unwrap_optional(ty)),
+        ValidatorTarget::Integer => is_integer(unwrap_optional(ty)),
         ValidatorTarget::String => matches!(unwrap_optional(ty), Type::Str),
         ValidatorTarget::Array => matches!(unwrap_optional(ty), Type::Array(_)),
     }
@@ -1532,19 +1531,6 @@ fn numeric_value(expr: &Expr) -> Option<f64> {
     }
 }
 
-fn safe_integer_literal(expr: &Expr, numeric: f64) -> bool {
-    match expr.kind() {
-        ExprKind::IntLit(_) | ExprKind::UIntLit(_) => true,
-        ExprKind::FloatLit(_) | ExprKind::Neg(_) => {
-            const F64_EXACT_INTEGER_LIMIT: f64 = 9_007_199_254_740_992.0;
-            numeric.is_finite()
-                && numeric.fract() == 0.0
-                && numeric.abs() <= F64_EXACT_INTEGER_LIMIT
-        }
-        _ => false,
-    }
-}
-
 fn integer_value(expr: &Expr) -> Option<i64> {
     match expr.kind() {
         ExprKind::IntLit(value) => i64::try_from(*value).ok(),
@@ -1679,6 +1665,16 @@ mod tests {
         );
     }
 
+    /// Checks an integer literal against a decorator sitting on an `i32`,
+    /// which is the target that decides the arithmetic used.
+    fn validate_literal_value_i32(decorator: &ValidatorDecorator, value: i128) -> Option<String> {
+        validate_literal_value(
+            decorator,
+            &Expr::synthetic(ExprKind::IntLit(value)),
+            &Type::I32,
+        )
+    }
+
     #[test]
     fn status_code_accepts_valid_http_codes_and_rejects_others() {
         let decorator = ValidatorDecorator {
@@ -1688,32 +1684,17 @@ mod tests {
             span: Span::DUMMY,
         };
         // Inside 100..=599 → no diagnostic message.
-        assert_eq!(
-            validate_literal_value(&decorator, &Expr::synthetic(ExprKind::IntLit(200))),
-            None
-        );
-        assert_eq!(
-            validate_literal_value(&decorator, &Expr::synthetic(ExprKind::IntLit(404))),
-            None
-        );
-        assert_eq!(
-            validate_literal_value(&decorator, &Expr::synthetic(ExprKind::IntLit(599))),
-            None
-        );
-        assert_eq!(
-            validate_literal_value(&decorator, &Expr::synthetic(ExprKind::IntLit(100))),
-            None
-        );
+        assert_eq!(validate_literal_value_i32(&decorator, 200), None);
+        assert_eq!(validate_literal_value_i32(&decorator, 404), None);
+        assert_eq!(validate_literal_value_i32(&decorator, 599), None);
+        assert_eq!(validate_literal_value_i32(&decorator, 100), None);
         // Outside the range → the default message.
         let expected = "value must be a valid HTTP status code between 100 and 599".to_string();
         assert_eq!(
-            validate_literal_value(&decorator, &Expr::synthetic(ExprKind::IntLit(99))),
+            validate_literal_value_i32(&decorator, 99),
             Some(expected.clone())
         );
-        assert_eq!(
-            validate_literal_value(&decorator, &Expr::synthetic(ExprKind::IntLit(600))),
-            Some(expected)
-        );
+        assert_eq!(validate_literal_value_i32(&decorator, 600), Some(expected));
     }
 
     #[test]
@@ -1750,6 +1731,132 @@ fn is_numeric(ty: &Type) -> bool {
             | Type::F64
             | Type::F128
     )
+}
+
+fn is_integer(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::I32
+            | Type::I64
+            | Type::I128
+            | Type::Isize
+            | Type::U32
+            | Type::U64
+            | Type::U128
+            | Type::Usize
+    )
+}
+
+/// The arithmetic the emitted check will use for this target. The compile-time
+/// check must use the same one: reducing every value to `f64`, as this module
+/// once did, silently rounds any `i64`/`u64` past 2^53, so the compiler ends up
+/// answering about a number the program never mentions. That broke the
+/// invariant the whole feature rests on — a literal proven valid at compile
+/// time must never fail at runtime — and let `@min(9007199254740993)` accept
+/// `9007199254740992`, which is smaller than the minimum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NumericDomain {
+    Int,
+    Float,
+}
+
+fn numeric_domain(target: &Type) -> Option<NumericDomain> {
+    match unwrap_optional(target) {
+        ty if is_integer(ty) => Some(NumericDomain::Int),
+        Type::F32 | Type::F64 | Type::F128 => Some(NumericDomain::Float),
+        _ => None,
+    }
+}
+
+/// The literal as the target's integer type will hold it. A float literal is
+/// not an integer value, so it has no reading in this domain.
+fn int_literal(expr: &Expr) -> Option<i128> {
+    match expr.kind() {
+        ExprKind::IntLit(value) => Some(*value),
+        ExprKind::UIntLit(value) => i128::try_from(*value).ok(),
+        ExprKind::Neg(inner) => int_literal(inner).map(|value| -value),
+        _ => None,
+    }
+}
+
+/// The literal as the target's float type will hold it. An integer literal
+/// written for a float field is stored as a float, so it reads here too.
+fn float_literal(expr: &Expr) -> Option<f64> {
+    match expr.kind() {
+        ExprKind::IntLit(value) => Some(*value as f64),
+        ExprKind::UIntLit(value) => Some(*value as f64),
+        ExprKind::FloatLit(value) => Some(*value),
+        ExprKind::Neg(inner) => float_literal(inner).map(|value| -value),
+        _ => None,
+    }
+}
+
+/// Every numeric validator, decided in the target's own arithmetic. `None`
+/// means the literal says nothing about this rule — a non-literal value, or a
+/// value that does not belong to the domain — and the caller stays silent.
+fn validate_numeric_literal(
+    name: &str,
+    args: &[Expr],
+    value: &Expr,
+    domain: NumericDomain,
+) -> Option<bool> {
+    match domain {
+        NumericDomain::Int => {
+            let actual = int_literal(value)?;
+            let arg = |index: usize| args.get(index).and_then(int_literal);
+            match name {
+                "min" => Some(actual >= arg(0)?),
+                "max" => Some(actual <= arg(0)?),
+                "range" => Some(actual >= arg(0)? && actual <= arg(1)?),
+                "positive" => Some(actual > 0),
+                "negative" => Some(actual < 0),
+                "nonNegative" => Some(actual >= 0),
+                "nonPositive" => Some(actual <= 0),
+                "multipleOf" => {
+                    let divisor = arg(0)?;
+                    Some(divisor != 0 && actual % divisor == 0)
+                }
+                // An integer of the target's own type is always whole, and
+                // always exactly representable in it.
+                "integer" | "safeInteger" => Some(true),
+                "powerOfTwo" => Some(actual > 0 && (actual & (actual - 1)) == 0),
+                "port" => Some((1024..=49_151).contains(&actual)),
+                "statusCode" => Some((100..=599).contains(&actual)),
+                _ => None,
+            }
+        }
+        NumericDomain::Float => {
+            let actual = float_literal(value)?;
+            let arg = |index: usize| args.get(index).and_then(float_literal);
+            match name {
+                "min" => Some(actual >= arg(0)?),
+                "max" => Some(actual <= arg(0)?),
+                "range" => Some(actual >= arg(0)? && actual <= arg(1)?),
+                "positive" => Some(actual > 0.0),
+                "negative" => Some(actual < 0.0),
+                "nonNegative" => Some(actual >= 0.0),
+                "nonPositive" => Some(actual <= 0.0),
+                // Exactly what the emitted check computes: `frem` against zero,
+                // with no tolerance. The old `<= f64::EPSILON` slack accepted
+                // literals the runtime then rejected.
+                "multipleOf" => {
+                    let divisor = arg(0)?;
+                    Some(divisor != 0.0 && actual % divisor == 0.0)
+                }
+                "integer" => Some(actual.is_finite() && actual.fract() == 0.0),
+                "safeInteger" => Some(safe_integer_float(actual)),
+                // `@port`, `@powerOfTwo` and `@statusCode` target integers, so
+                // a float target is already a target error and never reaches
+                // this point.
+                _ => None,
+            }
+        }
+    }
+}
+
+fn safe_integer_float(value: f64) -> bool {
+    const F64_EXACT_INTEGER_LIMIT: f64 = 9_007_199_254_740_992.0;
+    value.is_finite() && value.fract() == 0.0 && value.abs() <= F64_EXACT_INTEGER_LIMIT
 }
 
 fn validate_args(spec: &ValidatorSpec, args: &[Expr]) -> Option<String> {
@@ -1888,6 +1995,7 @@ pub fn regex_runtime_pattern_with_context(
 fn target_help(target: ValidatorTarget) -> &'static str {
     match target {
         ValidatorTarget::Numeric => "use this validator on a numeric type",
+        ValidatorTarget::Integer => "use this validator on an integer type",
         ValidatorTarget::String => "use this validator on `string`",
         ValidatorTarget::Array => "use this validator on an array type",
         ValidatorTarget::Any => "use a supported validator for this target",

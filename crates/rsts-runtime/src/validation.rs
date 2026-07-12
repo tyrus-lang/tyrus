@@ -2,7 +2,7 @@
 
 use super::panic::abort_with;
 use std::cell::RefCell;
-use std::ffi::c_char;
+use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 
 thread_local! {
@@ -40,6 +40,55 @@ pub unsafe extern "C" fn rsts_validation_error_has_issues(
     error: *const RstsValidationError,
 ) -> bool {
     !error.is_null() && (*error).issue_count > 0
+}
+
+/// Render an uncaught `ValidationError` for the abort message.
+///
+/// An uncaught throw used to print `uncaught exception: <error>` for anything
+/// that was not a string, which told the developer that validation failed but
+/// not which field, which rule, or why. The returned string is leaked on
+/// purpose: the caller is on its way to `exit`.
+///
+/// The error is passed field by field rather than as a struct, because
+/// generated code holds a `ValidationError` by value and its layout is the
+/// compiler's, not this crate's.
+///
+/// # Safety
+///
+/// `message` must be null or a valid C string, and `issues` must be null or
+/// point to `issue_count` initialized issues.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_validation_error_describe(
+    message: *const c_char,
+    issues: *const RstsValidationIssue,
+    issue_count: usize,
+) -> *const c_char {
+    let fallback = || CString::new("ValidationError").unwrap().into_raw() as *const c_char;
+    let read = |text: *const c_char| -> Option<String> {
+        (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned())
+    };
+    let issues = if issues.is_null() {
+        &[][..]
+    } else {
+        std::slice::from_raw_parts(issues, issue_count)
+    };
+    let Some(first) = issues.first() else {
+        return read(message)
+            .and_then(|message| CString::new(format!("ValidationError: {message}")).ok())
+            .map_or_else(fallback, |text| text.into_raw() as *const c_char);
+    };
+    let validator = read(first.validator).unwrap_or_else(|| "validator".to_string());
+    let target = read(first.target).unwrap_or_else(|| "value".to_string());
+    let message = read(first.message).unwrap_or_else(|| "value is invalid".to_string());
+    let mut text = format!("ValidationError: `{validator}` failed for `{target}`: {message}");
+    // The issues beyond the first are counted rather than printed, so the abort
+    // line stays one line; a `catch` can still read every one of them.
+    if issues.len() > 1 {
+        let rest = issues.len() - 1;
+        let plural = if rest == 1 { "issue" } else { "issues" };
+        text.push_str(&format!(" (and {rest} more {plural})"));
+    }
+    CString::new(text).map_or_else(|_| fallback(), |text| text.into_raw() as *const c_char)
 }
 
 #[no_mangle]
@@ -124,6 +173,47 @@ mod tests {
 
         assert!(unsafe { rsts_validation_error_has_issues(&error) });
         assert!(!unsafe { rsts_validation_error_has_issues(ptr::null()) });
+    }
+
+    #[test]
+    fn an_uncaught_validation_error_names_the_field_and_the_rule() {
+        // The abort line used to read `uncaught exception: <error>`, which said
+        // that validation failed but not which field, which rule, or why.
+        let target = CString::new("age").unwrap();
+        let validator = CString::new("@min(18)").unwrap();
+        let message = CString::new("value must be at least 18").unwrap();
+        let issue = RstsValidationIssue {
+            target: target.as_ptr(),
+            validator: validator.as_ptr(),
+            message: message.as_ptr(),
+        };
+
+        let described = unsafe { rsts_validation_error_describe(ptr::null(), &issue, 1) };
+        let described = unsafe { CStr::from_ptr(described) };
+        assert_eq!(
+            described.to_str().unwrap(),
+            "ValidationError: `@min(18)` failed for `age`: value must be at least 18"
+        );
+    }
+
+    #[test]
+    fn an_uncaught_validation_error_counts_the_issues_it_does_not_print() {
+        let target = CString::new("username").unwrap();
+        let validator = CString::new("@minLength(3)").unwrap();
+        let message = CString::new("value must be at least 3 characters").unwrap();
+        let issue = RstsValidationIssue {
+            target: target.as_ptr(),
+            validator: validator.as_ptr(),
+            message: message.as_ptr(),
+        };
+        let issues = [issue, issue, issue];
+
+        let described = unsafe { rsts_validation_error_describe(ptr::null(), issues.as_ptr(), 3) };
+        let described = unsafe { CStr::from_ptr(described) };
+        assert_eq!(
+            described.to_str().unwrap(),
+            "ValidationError: `@minLength(3)` failed for `username`: value must be at least 3 characters (and 2 more issues)"
+        );
     }
 
     #[test]

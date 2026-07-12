@@ -4,6 +4,16 @@ use super::*;
 use rsts_core::ast::ExprKind;
 use rsts_core::ast::StmtKind;
 
+/// What an uncaught throw is able to say about the value leaving the program.
+/// A string prints itself and a `ValidationError` can describe the rule it
+/// broke; anything else has no message to offer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ThrownValue {
+    Str,
+    Validation,
+    Other,
+}
+
 #[derive(Debug, Clone)]
 struct DiscriminantNarrowing {
     name: String,
@@ -2010,19 +2020,23 @@ impl<'ctx> Codegen<'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
         let value = self.emit_expr(expr)?;
-        let is_string = matches!(self.expr_type_hint(expr).as_ref(), Some(Type::Str) | None);
+        let thrown = match self.expr_type_hint(expr).as_ref() {
+            Some(Type::Str) | None => ThrownValue::Str,
+            Some(Type::Named(name)) if name == "ValidationError" => ThrownValue::Validation,
+            Some(_) => ThrownValue::Other,
+        };
         self.emit_pending_finally(fn_val, true, None)?;
         if self.current_block_terminated() {
             return Ok(());
         }
         self.emit_pending_validation_cleanups_for_throw(expr);
-        self.emit_throw_value(value, is_string, fn_val)
+        self.emit_throw_value(value, thrown, fn_val)
     }
 
     pub(super) fn emit_throw_value(
         &self,
         value: BasicValueEnum<'ctx>,
-        is_string: bool,
+        thrown: ThrownValue,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -2083,14 +2097,58 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_global_string_ptr("uncaught exception: %s\n", "throw.fmt")
             .unwrap();
-        let msg: BasicValueEnum<'ctx> = if is_string {
-            value
-        } else {
-            let s = self
-                .builder
-                .build_global_string_ptr("<error>", "throw.generic")
-                .unwrap();
-            s.as_pointer_value().into()
+        let msg: BasicValueEnum<'ctx> = match thrown {
+            ThrownValue::Str => value,
+            // A `ValidationError` knows the field, the rule and the reason, so
+            // the abort line says them instead of `<error>`.
+            ThrownValue::Validation => {
+                // A `ValidationError` is held by value as
+                // `{ name, message, { data, len, cap } }`. Its fields go to the
+                // runtime one by one, so the layout stays the compiler's.
+                let error = value.into_struct_value();
+                let message = self
+                    .builder
+                    .build_extract_value(error, 1, "throw.validation.message")
+                    .unwrap();
+                let issues = self
+                    .builder
+                    .build_extract_value(error, 2, "throw.validation.issues")
+                    .unwrap()
+                    .into_struct_value();
+                let data = self
+                    .builder
+                    .build_extract_value(issues, 0, "throw.validation.issues.data")
+                    .unwrap();
+                let count = self
+                    .builder
+                    .build_extract_value(issues, 1, "throw.validation.issues.len")
+                    .unwrap();
+                let describe = self.declare_libc_fn(
+                    "rsts_validation_error_describe",
+                    &[ptr_ty.into(), ptr_ty.into(), self.context.i64_type().into()],
+                    Some(ptr_ty.into()),
+                );
+                self.builder
+                    .build_call(
+                        describe,
+                        &[message.into(), data.into(), count.into()],
+                        "throw.validation.describe",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| {
+                        "internal: rsts_validation_error_describe did not return a value"
+                            .to_string()
+                    })?
+            }
+            ThrownValue::Other => {
+                let s = self
+                    .builder
+                    .build_global_string_ptr("<error>", "throw.generic")
+                    .unwrap();
+                s.as_pointer_value().into()
+            }
         };
         self.builder
             .build_call(

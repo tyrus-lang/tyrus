@@ -7187,7 +7187,7 @@ impl TypeChecker {
                 );
             }
             for decorator in &field.decorators {
-                if let Some(message) = validate_literal_value(decorator, value) {
+                if let Some(message) = validate_literal_value(decorator, value, &field.ty) {
                     let validator = validator_display(decorator);
                     // The value's own span is the anchor. It used to be found by
                     // embedding the literal in the subject and re-scanning the
@@ -7219,7 +7219,7 @@ impl TypeChecker {
                 .unwrap_or("parameter")
                 .to_string();
             for decorator in &param.decorators {
-                if let Some(message) = validate_literal_value(decorator, arg) {
+                if let Some(message) = validate_literal_value(decorator, arg, &param.ty) {
                     let validator = validator_display(decorator);
                     // The argument's own span, for the same reason.
                     self.error_at(
@@ -7298,12 +7298,70 @@ impl TypeChecker {
                     Some(format!("{target}\u{1f}@{}#{occurrence}", decorator.name));
                 self.push_validator_diagnostic(diagnostic);
             }
+            self.check_unique_element_is_comparable(decorator, ty);
         }
         for mut diagnostic in validate_decorator_set(decorators) {
             if let Some(subject) = diagnostic.subject.take() {
                 diagnostic.subject = Some(format!("{target}\u{1f}{subject}"));
             }
             self.push_validator_diagnostic(diagnostic);
+        }
+    }
+
+    /// `@unique` compares elements by value, and the emitted comparison falls
+    /// back to a raw byte compare for any element it cannot take apart. An
+    /// array element is a `{ data, len, cap }` triple, so that byte compare
+    /// reads the *pointers*: two rows holding the same numbers live at
+    /// different addresses and were quietly called distinct, and
+    /// `[[1, 2], [1, 2]]` passed `@unique`. Refuse the decorator instead of
+    /// answering wrongly in silence.
+    fn check_unique_element_is_comparable(&mut self, decorator: &ValidatorDecorator, ty: &Type) {
+        if decorator.name != "unique" {
+            return;
+        }
+        let unwrapped = match ty {
+            Type::Optional(inner) => inner.as_ref(),
+            other => other,
+        };
+        let Type::Array(element) = transparent_type(unwrapped) else {
+            return;
+        };
+        if self.supports_value_equality(element) {
+            return;
+        }
+        self.error_at(
+            "validator-decorations-invalid-target",
+            format!(
+                "`@unique` cannot compare elements of type `{element}`, because they are not compared by value"
+            ),
+            decorator.span,
+        );
+    }
+
+    /// Whether two values of this type can be compared by value, which is what
+    /// `@unique` needs. Arrays cannot: they are compared by address.
+    fn supports_value_equality(&self, ty: &Type) -> bool {
+        let unwrapped = match ty {
+            Type::Optional(inner) => inner.as_ref(),
+            other => other,
+        };
+        match transparent_type(unwrapped) {
+            Type::Array(_) => false,
+            Type::Tuple(elements) => elements
+                .iter()
+                .all(|element| self.supports_value_equality(element)),
+            Type::Object(fields) => fields
+                .iter()
+                .all(|field| self.supports_value_equality(&field.ty)),
+            Type::Named(name) => match self.interfaces.get(name.as_str()) {
+                Some(fields) => fields
+                    .iter()
+                    .all(|field| self.supports_value_equality(&field.ty)),
+                // An enum compares by its representation, and any other named
+                // type has no fields to walk.
+                None => true,
+            },
+            _ => true,
         }
     }
 

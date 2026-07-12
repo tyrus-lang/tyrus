@@ -439,6 +439,81 @@ fn validates_port_validator() {
 }
 
 #[test]
+fn a_numeric_validator_is_checked_in_the_arithmetic_of_its_target() {
+    // The compile-time check used to reduce every value to `f64`, whose 53-bit
+    // mantissa cannot hold these. It answered about the rounded number, accepted
+    // the literal, and the program then aborted on the check emitted for it.
+    // `9007199254740992` is smaller than the minimum, so it must be rejected.
+    assert_error(
+        "interface B { @min(9007199254740993) value: i64; } const b: B = { value: 9007199254740992 };",
+        "validator-decorations-failed",
+    );
+    // `9007199254740993` is odd, so it is not a multiple of two.
+    assert_error(
+        "interface E { @multipleOf(2) value: i64; } const e: E = { value: 9007199254740993 };",
+        "validator-decorations-failed",
+    );
+    // Still exact one below the limit, where `f64` and `i64` agree.
+    assert_eq!(
+        diagnostics(
+            "interface B { @min(9007199254740993) value: i64; } const b: B = { value: 9007199254740993 };"
+        ),
+        Vec::<CheckDiagnostic>::new(),
+    );
+}
+
+#[test]
+fn an_integral_float_literal_satisfies_the_integer_validator() {
+    // `3.0` is a whole number, and the emitted check agrees: `frem(x, 1.0) == 0`.
+    // The compile-time check used to read the literal as an integer, find a
+    // `FloatLit`, and reject a value the runtime accepts.
+    assert_eq!(
+        diagnostics("interface M { @integer() value: f64; } const m: M = { value: 3.0 };"),
+        Vec::<CheckDiagnostic>::new(),
+    );
+    assert_error(
+        "interface M { @integer() value: f64; } const m: M = { value: 3.5 };",
+        "validator-decorations-failed",
+    );
+}
+
+#[test]
+fn a_whole_number_validator_rejects_a_float_target() {
+    // A port is not `8080.5` and a status code is not `200.5`. These used to be
+    // allowed on a float, where codegen had no arm for them and emitted no check
+    // at all, so `99999.0` passed `@port()` in silence.
+    for source in [
+        "interface C { @port() value: f64; }",
+        "interface C { @powerOfTwo() value: f64; }",
+        "interface C { @statusCode() value: f64; }",
+    ] {
+        assert_error(source, "validator-decorations-invalid-target");
+    }
+    // The same validators on an integer target stay valid.
+    assert_eq!(
+        diagnostics("interface C { @port() value: i32; }"),
+        Vec::<CheckDiagnostic>::new(),
+    );
+}
+
+#[test]
+fn unique_rejects_an_element_that_is_not_compared_by_value() {
+    // `@unique` fell back to a byte compare for an element it could not take
+    // apart. An array element is a `{ data, len, cap }` triple, so that compare
+    // read the pointers and `[[1, 2], [1, 2]]` passed as unique.
+    assert_error(
+        "interface G { @unique() rows: i32[][]; }",
+        "validator-decorations-invalid-target",
+    );
+    // An interface whose fields are all comparable by value is still fine, and
+    // so are the scalar element types.
+    assert_eq!(
+        diagnostics("interface G { @unique() names: string[]; }"),
+        Vec::<CheckDiagnostic>::new(),
+    );
+}
+
+#[test]
 fn flags_repeated_bound_validators_as_redundant() {
     // Two `@min` on the same field: the looser one is redundant.
     assert_error(
