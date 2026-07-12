@@ -705,12 +705,14 @@ pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
             continue;
         }
         let Some(value) = parse_env_value(&var.raw_value, &var.declared_type) else {
-            let message = var.type_message.clone().unwrap_or_else(|| {
-                format!(
-                    "value `{}` is not a valid `{}`",
-                    var.raw_value, var.declared_type
-                )
-            });
+            // The value never enters the message. A `.env` holds secrets, and a
+            // failing build prints its diagnostics straight into a CI log, so
+            // echoing the value to explain why it is invalid would publish it.
+            // Naming the variable and the rule it broke is enough to fix it.
+            let message = var
+                .type_message
+                .clone()
+                .unwrap_or_else(|| format!("value is not a valid `{}`", var.declared_type));
             diagnostics.push(AnalysisDiagnostic {
                 code: "env-value-invalid".to_string(),
                 range: var.value_range.clone(),
@@ -759,6 +761,81 @@ pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
         }
     }
     diagnostics
+}
+
+/// What a `.env` value is replaced by before a diagnostic is ever printed.
+/// It carries no information about the value, not even its length: a mask of
+/// the same width would still publish how many characters the secret has.
+const REDACTED_VALUE: &str = "<redacted>";
+
+/// The `.env` source with every value replaced by [`REDACTED_VALUE`], plus the
+/// map from each original value span to the placeholder that took its place.
+///
+/// A code frame prints the source line it points at, so rendering a `.env`
+/// diagnostic against the real file publishes the secret on the line below the
+/// message, however careful the message itself is. Redacting the source is what
+/// makes that impossible for every `.env` diagnostic, including the ones nobody
+/// has written yet.
+fn redact_env_source(
+    source: &str,
+    vars: &[EnvVarDecl],
+) -> (String, Vec<(Range<usize>, Range<usize>)>) {
+    let mut redacted = String::with_capacity(source.len());
+    let mut spans: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+    let mut cursor = 0;
+    for var in vars {
+        let value = var.value_range.clone();
+        // A variable with no value has nothing to hide, and replacing its empty
+        // span would invent a value that is not in the file.
+        if value.is_empty() || value.start < cursor || value.end > source.len() {
+            continue;
+        }
+        redacted.push_str(&source[cursor..value.start]);
+        let start = redacted.len();
+        redacted.push_str(REDACTED_VALUE);
+        spans.push((value.clone(), start..redacted.len()));
+        cursor = value.end;
+    }
+    redacted.push_str(&source[cursor..]);
+    (redacted, spans)
+}
+
+/// Moves a range from the real `.env` onto the redacted one. A range that
+/// pointed at a value now points at the placeholder that replaced it; every
+/// other range shifts by however much the redaction before it grew or shrank.
+fn remap_redacted_range(
+    range: &Range<usize>,
+    spans: &[(Range<usize>, Range<usize>)],
+) -> Range<usize> {
+    if let Some((_, replacement)) = spans
+        .iter()
+        .find(|(original, _)| range.start >= original.start && range.start < original.end)
+    {
+        return replacement.clone();
+    }
+    let delta: isize = spans
+        .iter()
+        .filter(|(original, _)| original.end <= range.start)
+        .map(|(original, replacement)| replacement.len() as isize - original.len() as isize)
+        .sum();
+    let shift = |offset: usize| (offset as isize + delta).max(0) as usize;
+    shift(range.start)..shift(range.end)
+}
+
+/// Renders a `.env` diagnostic without ever printing a value from the file.
+pub fn render_env_diagnostic(
+    path: &Path,
+    source: &str,
+    vars: &[EnvVarDecl],
+    diagnostic: &AnalysisDiagnostic,
+) -> String {
+    let (redacted, spans) = redact_env_source(source, vars);
+    let mut diagnostic = diagnostic.clone();
+    diagnostic.range = remap_redacted_range(&diagnostic.range, &spans);
+    for related in &mut diagnostic.related {
+        related.range = remap_redacted_range(&related.range, &spans);
+    }
+    crate::analysis::render_diagnostic(path, &redacted, &diagnostic)
 }
 
 /// Parses a raw `.env` value into the literal expression used by

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use rsts_codegen as codegen;
-use rsts_core::{analysis, env as rsts_env, module_loader, project};
+use rsts_core::{env as rsts_env, module_loader, project};
 use rsts_fmt;
 use rsts_lint;
 
@@ -912,7 +912,12 @@ fn cmd_check(dir: &Path) {
                 let rendered = diagnostics
                     .iter()
                     .map(|diagnostic| {
-                        analysis::render_diagnostic(&schema.file_path, &schema.source, diagnostic)
+                        rsts_env::render_env_diagnostic(
+                            &schema.file_path,
+                            &schema.source,
+                            &schema.vars,
+                            diagnostic,
+                        )
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
@@ -1041,7 +1046,12 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) 
                 let rendered = diagnostics
                     .iter()
                     .map(|diagnostic| {
-                        analysis::render_diagnostic(&schema.file_path, &schema.source, diagnostic)
+                        rsts_env::render_env_diagnostic(
+                            &schema.file_path,
+                            &schema.source,
+                            &schema.vars,
+                            diagnostic,
+                        )
                     })
                     .collect::<Vec<_>>()
                     .join("\n");

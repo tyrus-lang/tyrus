@@ -50,6 +50,8 @@ Member access and destructuring are typed from the `.env` declaration. Indexed a
 
 Common diagnostics include `env-missing-type`, `env-missing-value`, `env-unknown-type`, `env-undefined-reference`, `env-cyclic-reference`, `env-export-raw-decorator`, `env-index-access`, `env-syntax`, `env-duplicate-variable`, `env-value-invalid`, `env-undeclared-variable`, `env-not-configured`, `env-invalid-process-use`, and `env-file-missing`.
 
+A `.env` diagnostic never prints the value it rejects. It names the variable and the rule that failed, and its code frame shows the value as `<redacted>` — not a mask of the same width, which would still publish how many characters the secret has. A failing build writes its diagnostics straight into a CI log, and the code frame prints the line it points at, so a careful message alone would not be enough.
+
 ## Runtime Resolution
 
 Runtime values resolve in this order: the real process environment wins, and the `.env` file is the fallback. Startup validates presence, `@type`, and compatible Validator Decorations before user code runs. Failures print to stderr and exit non-zero.

@@ -50,6 +50,8 @@ Member access y destructuring se tipan desde la declaración del `.env`. El acce
 
 Diagnósticos comunes incluyen `env-missing-type`, `env-missing-value`, `env-unknown-type`, `env-undefined-reference`, `env-cyclic-reference`, `env-export-raw-decorator`, `env-index-access`, `env-syntax`, `env-duplicate-variable`, `env-value-invalid`, `env-undeclared-variable`, `env-not-configured`, `env-invalid-process-use` y `env-file-missing`.
 
+Un diagnóstico de `.env` nunca imprime el valor que rechaza. Nombra la variable y la regla que falló, y su code frame muestra el valor como `<redacted>` — y no una máscara del mismo ancho, que aún publicaría cuántos caracteres tiene el secreto. Un build que falla escribe sus diagnósticos directamente en un log de CI, y el code frame imprime la línea a la que apunta, así que un mensaje cuidadoso por sí solo no bastaría.
+
 ## Resolución en Runtime
 
 Los valores en runtime se resuelven en este orden: el entorno real del proceso gana, y el archivo `.env` es fallback. La inicialización valida presencia, `@type` y Validator Decorations compatibles antes de ejecutar código de usuario. Los fallos imprimen en stderr y terminan con status distinto de cero.

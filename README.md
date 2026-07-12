@@ -478,6 +478,8 @@ $ PORT=9999 my-app   # overrides the .env value
 
 The literal values present in the `.env` file are additionally checked at compile time (`env-value-invalid`), so a bad default is caught during the build.
 
+A `.env` diagnostic never prints the value it rejects. It names the variable and the rule that failed, and its code frame shows the value as `<redacted>` — not a mask of the same width, which would still publish how many characters the secret has. A failing build writes its diagnostics straight into a CI log, and the code frame prints the line it points at, so a careful message alone would not be enough.
+
 ### Sealed environment files
 
 Set `security.envSealed` to `true` to produce a deployable encrypted env artifact:

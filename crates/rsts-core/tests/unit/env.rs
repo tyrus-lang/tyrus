@@ -15,6 +15,59 @@ fn parse_errors(source: &str) -> Vec<AnalysisDiagnostic> {
     diagnostics
 }
 
+/// A `.env` holds secrets and a failing build prints its diagnostics straight
+/// into a CI log. Neither the message nor the code frame may carry the value:
+/// the frame prints the line it points at, so it leaked the secret one line
+/// below a message that was careful not to.
+#[test]
+fn a_env_diagnostic_never_prints_the_value_it_rejects() {
+    const SECRET: &str = "sk-live-super-secret-abc123";
+    let source = format!("@type(i32)\n@port()\nAPI_TOKEN={SECRET}\n");
+    let vars = parse_ok(&source);
+    let diagnostics = check_env_schema(&vars);
+    assert!(!diagnostics.is_empty(), "the value is not a valid `i32`");
+
+    for diagnostic in &diagnostics {
+        assert!(
+            !diagnostic.message.contains(SECRET),
+            "the message published the secret: {}",
+            diagnostic.message
+        );
+        let rendered =
+            render_env_diagnostic(std::path::Path::new(".env"), &source, &vars, diagnostic);
+        assert!(
+            !rendered.contains(SECRET),
+            "the rendered diagnostic published the secret:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("API_TOKEN=<redacted>"),
+            "the frame must still show the variable it is about:\n{rendered}"
+        );
+    }
+}
+
+#[test]
+fn redacting_a_value_keeps_the_other_ranges_pointing_at_the_right_place() {
+    // The placeholder is a different length than the value it replaces, so every
+    // range after it shifts. A diagnostic about the second variable must still
+    // land on the second variable.
+    let source = "@type(i32)\nFIRST=a-very-long-invalid-value\n\n@type(i32)\nSECOND=also-invalid\n";
+    let vars = parse_ok(source);
+    let diagnostics = check_env_schema(&vars);
+    let second = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.message.contains("SECOND"))
+        .expect("`SECOND` does not hold an `i32` either");
+
+    let rendered = render_env_diagnostic(std::path::Path::new(".env"), source, &vars, second);
+    assert!(
+        rendered.contains("SECOND=<redacted>"),
+        "the caret drifted off the variable it is about:\n{rendered}"
+    );
+    assert!(!rendered.contains("also-invalid"));
+    assert!(!rendered.contains("a-very-long-invalid-value"));
+}
+
 #[test]
 fn splits_key_and_value_at_the_first_equals_sign() {
     let vars = parse_ok("SECRET=key=with=multiple=equals\n");
