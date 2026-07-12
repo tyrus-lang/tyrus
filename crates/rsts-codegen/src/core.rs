@@ -681,6 +681,10 @@ impl<'ctx> Codegen<'ctx> {
             Type::F64 => self.context.f64_type().into(),
             Type::F128 => self.context.f128_type().into(),
             Type::Bool => self.context.bool_type().into(),
+            Type::Apply { name, args } if name == "Promise" && args.len() == 1 => self
+                .context
+                .ptr_type(inkwell::AddressSpace::default())
+                .into(),
             Type::Array(_) => self
                 .context
                 .struct_type(
@@ -1086,11 +1090,16 @@ impl<'ctx> Codegen<'ctx> {
                 // annotated function already resolves.
                 Item::FnDecl {
                     name,
+                    is_async,
                     params,
                     ret_type,
                     ..
                 } if !matches!(ret_type, Type::Infer) => {
-                    self.forward_declare_fn(name, params, ret_type)
+                    if *is_async && name == "main" {
+                        self.forward_declare_async_main(name, params, ret_type)
+                    } else {
+                        self.forward_declare_fn(name, params, ret_type)
+                    }
                 }
                 Item::Stmt(Stmt {
                     kind:
@@ -1274,6 +1283,16 @@ impl<'ctx> Codegen<'ctx> {
         self.fns.insert(name.to_string(), fn_val);
         self.fn_signatures
             .insert(name.to_string(), (codegen_types, codegen_ret_type));
+        self.fn_param_metadata
+            .insert(name.to_string(), params.to_vec());
+    }
+
+    fn forward_declare_async_main(&mut self, name: &str, params: &[Param], ret_type: &Type) {
+        let fn_type = self.context.i32_type().fn_type(&[], false);
+        let fn_val = self.module.add_function(name, fn_type, None);
+        self.fns.insert(name.to_string(), fn_val);
+        self.fn_signatures
+            .insert(name.to_string(), (Vec::new(), ret_type.clone()));
         self.fn_param_metadata
             .insert(name.to_string(), params.to_vec());
     }
@@ -1532,7 +1551,7 @@ impl<'ctx> Codegen<'ctx> {
             Item::EnumDecl { .. } => Ok(()),
             Item::FnDecl {
                 name,
-                is_async: _,
+                is_async,
                 type_params,
                 params,
                 ret_type,
@@ -1541,6 +1560,9 @@ impl<'ctx> Codegen<'ctx> {
             } => {
                 if !type_params.is_empty() {
                     return Ok(());
+                }
+                if *is_async {
+                    return self.emit_async_main(name, params, ret_type, body);
                 }
                 let ret_type = &self.resolved_fn_ret_type(name, params, ret_type, body)?;
                 let fn_val = *self
@@ -1758,6 +1780,128 @@ impl<'ctx> Codegen<'ctx> {
                 self.ensure_main_and_emit(stmt)
             }
         }
+    }
+
+    fn emit_async_main(
+        &mut self,
+        name: &str,
+        params: &[Param],
+        ret_type: &Type,
+        body: &[Stmt],
+    ) -> Result<(), String> {
+        if name != "main" || !params.is_empty() || !is_promise_void(ret_type) {
+            return Err("error: the first async codegen slice supports only `async function main(): Promise<void>` without parameters".to_string());
+        }
+
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let poll_type = self
+            .context
+            .i32_type()
+            .fn_type(&[pointer.into(), pointer.into()], false);
+        let poll = self
+            .module
+            .add_function("__rsts_async_poll_main", poll_type, None);
+        let poll_entry = self.context.append_basic_block(poll, "entry");
+        self.builder.position_at_end(poll_entry);
+        self.push_scope();
+        self.return_types.push(Type::Void);
+        for stmt in body {
+            self.emit_stmt(stmt, poll)?;
+        }
+        if !self.current_block_terminated() {
+            let result = poll.get_nth_param(1).unwrap().into_pointer_value();
+            let fulfill = self.declare_libc_fn(
+                "rsts_promise_fulfill",
+                &[pointer.into(), pointer.into(), pointer.into()],
+                Some(self.context.i32_type().into()),
+            );
+            self.builder
+                .build_call(
+                    fulfill,
+                    &[
+                        result.into(),
+                        pointer.const_null().into(),
+                        pointer.const_null().into(),
+                    ],
+                    "async.main.fulfill",
+                )
+                .unwrap();
+            self.builder
+                .build_return(Some(&self.context.i32_type().const_int(1, false)))
+                .unwrap();
+        }
+        self.return_types.pop();
+        self.pop_scope();
+
+        let main = *self
+            .fns
+            .get(name)
+            .ok_or_else(|| "internal: async main was not forward-declared".to_string())?;
+        let entry = self.context.append_basic_block(main, "entry");
+        self.builder.position_at_end(entry);
+        self.emit_env_startup()?;
+        let pending = self.declare_libc_fn("rsts_promise_pending", &[], Some(pointer.into()));
+        let promise = self
+            .builder
+            .build_call(pending, &[], "async.main.promise")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let task_new = self.declare_libc_fn(
+            "rsts_async_task_new",
+            &[
+                pointer.into(),
+                pointer.into(),
+                pointer.into(),
+                pointer.into(),
+            ],
+            Some(pointer.into()),
+        );
+        let task = self
+            .builder
+            .build_call(
+                task_new,
+                &[
+                    poll.as_global_value().as_pointer_value().into(),
+                    pointer.const_null().into(),
+                    pointer.const_null().into(),
+                    promise.into(),
+                ],
+                "async.main.task",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let schedule = self.declare_libc_fn("rsts_async_task_schedule", &[pointer.into()], None);
+        self.builder
+            .build_call(schedule, &[task.into()], "")
+            .unwrap();
+        let block_on = self.declare_libc_fn(
+            "rsts_async_block_on",
+            &[pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let status = self
+            .builder
+            .build_call(block_on, &[promise.into()], "async.main.status")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap();
+        let task_free = self.declare_libc_fn("rsts_async_task_free", &[pointer.into()], None);
+        self.builder
+            .build_call(task_free, &[task.into()], "")
+            .unwrap();
+        let promise_free = self.declare_libc_fn("rsts_promise_free", &[pointer.into()], None);
+        self.builder
+            .build_call(promise_free, &[promise.into()], "")
+            .unwrap();
+        self.builder.build_return(Some(&status)).unwrap();
+        Ok(())
     }
 
     pub(super) fn ensure_main_and_emit(&mut self, stmt: &Stmt) -> Result<(), String> {
@@ -1998,6 +2142,7 @@ fn validate_codegen_item(item: &Item) -> Result<(), String> {
         Item::TypeAlias { ty, .. } => validate_codegen_type(ty)?,
         Item::EnumDecl { .. } => {}
         Item::FnDecl {
+            name,
             is_async,
             params,
             ret_type,
@@ -2005,7 +2150,15 @@ fn validate_codegen_item(item: &Item) -> Result<(), String> {
             ..
         } => {
             if *is_async {
-                return Err("error: async function codegen is not implemented yet".to_string());
+                if name != "main" || !params.is_empty() || !is_promise_void(ret_type) {
+                    return Err("error: the first async codegen slice supports only `async function main(): Promise<void>` without parameters".to_string());
+                }
+                if stmts_contain_return(body) {
+                    return Err(
+                        "error: explicit `return` in async functions is not implemented yet"
+                            .to_string(),
+                    );
+                }
             }
             for param in params {
                 validate_codegen_type(&param.ty)?;
@@ -2013,7 +2166,9 @@ fn validate_codegen_item(item: &Item) -> Result<(), String> {
                     validate_codegen_expr(default_value)?;
                 }
             }
-            validate_codegen_type(ret_type)?;
+            if !*is_async {
+                validate_codegen_type(ret_type)?;
+            }
             validate_codegen_stmts(body)?;
         }
         Item::Stmt(stmt) => validate_codegen_stmt(stmt)?,
@@ -2367,4 +2522,42 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         | Type::Void
         | Type::InferVar(_) => Ok(()),
     }
+}
+
+fn is_promise_void(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Apply { name, args }
+            if name == "Promise" && args.as_slice() == [Type::Void]
+    )
+}
+
+fn stmts_contain_return(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|stmt| match stmt.kind() {
+        StmtKind::Return(_) => true,
+        StmtKind::While { body, .. }
+        | StmtKind::DoWhile { body, .. }
+        | StmtKind::For { body, .. }
+        | StmtKind::ForOf { body, .. }
+        | StmtKind::ForIn { body, .. } => stmts_contain_return(body),
+        StmtKind::Switch { cases, default, .. } => {
+            cases.iter().any(|case| stmts_contain_return(&case.body))
+                || default.as_deref().is_some_and(stmts_contain_return)
+        }
+        StmtKind::Match { arms, default, .. } => {
+            arms.iter().any(|arm| stmts_contain_return(&arm.body))
+                || default.as_deref().is_some_and(stmts_contain_return)
+        }
+        StmtKind::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            stmts_contain_return(try_body)
+                || stmts_contain_return(catch_body)
+                || finally_body.as_deref().is_some_and(stmts_contain_return)
+        }
+        _ => false,
+    })
 }

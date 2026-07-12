@@ -941,25 +941,37 @@ fn cmd_check(dir: &Path) {
 }
 
 fn require_main_function(program: &rsts_core::ast::Program) {
-    use rsts_core::ast::{Item, Type};
+    use rsts_core::ast::Item;
 
     let main = program.items.iter().find_map(|item| match item {
         Item::FnDecl {
             name,
+            is_async,
             params,
             ret_type,
             ..
-        } if name == "main" => Some((params, ret_type)),
+        } if name == "main" => Some((*is_async, params, ret_type)),
         _ => None,
     });
-    let Some((params, ret_type)) = main else {
+    let Some((is_async, params, ret_type)) = main else {
         eprintln!("error: `src/main.rsts` must declare `const main = (): void => {{ ... }};`");
         process::exit(1);
     };
-    if !params.is_empty() || !matches!(ret_type, Type::Void) {
-        eprintln!("error: `main` must have the signature `(): void`");
+    if !main_signature_is_supported(is_async, params.is_empty(), ret_type) {
+        eprintln!("error: `main` must have the signature `(): void` or `async (): Promise<void>`");
         process::exit(1);
     }
+}
+
+fn main_signature_is_supported(
+    is_async: bool,
+    params_empty: bool,
+    ret_type: &rsts_core::ast::Type,
+) -> bool {
+    use rsts_core::ast::Type;
+    params_empty
+        && (matches!(ret_type, Type::Void) && !is_async
+            || matches!(ret_type, Type::Apply { name, args } if is_async && name == "Promise" && args.as_slice() == [Type::Void]))
 }
 
 /// Replaces the program entry point with a generated `main` that runs each
@@ -1327,5 +1339,19 @@ mod tests {
         assert_eq!(value["service-no-reply"], "error");
         assert_eq!(value["api-no-verb-in-path"], "warn");
         rsts_lint::config::LintConfig::from_json(&config).unwrap();
+    }
+
+    #[test]
+    fn main_accepts_sync_void_and_the_first_async_void_slice() {
+        use rsts_core::ast::Type;
+        let promise_void = Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Void],
+        };
+        assert!(main_signature_is_supported(false, true, &Type::Void));
+        assert!(main_signature_is_supported(true, true, &promise_void));
+        assert!(!main_signature_is_supported(true, true, &Type::Void));
+        assert!(!main_signature_is_supported(false, true, &promise_void));
+        assert!(!main_signature_is_supported(true, false, &promise_void));
     }
 }

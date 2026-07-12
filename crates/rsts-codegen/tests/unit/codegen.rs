@@ -12,7 +12,7 @@ fn compile_error(source: &str) -> String {
 }
 
 #[test]
-fn rejects_async_function_before_llvm_codegen() {
+fn rejects_non_main_async_function_before_its_codegen_slice() {
     let error = compile_error(
         r#"
             async function load(): Promise<i32> {
@@ -20,7 +20,34 @@ fn rejects_async_function_before_llvm_codegen() {
             }
         "#,
     );
-    assert!(error.contains("async function codegen is not implemented yet"));
+    assert!(error.contains("first async codegen slice supports only"));
+}
+
+#[test]
+fn emits_async_main_for_the_tokio_runtime() {
+    let source = r#"
+        async function main(): Promise<void> {
+            console.log("async main");
+            console.log("assert:", "async main");
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-main-{}", std::process::id()));
+    compile(&program, "async_main", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    for symbol in [
+        "__rsts_async_poll_main",
+        "rsts_promise_pending",
+        "rsts_async_task_new",
+        "rsts_async_task_schedule",
+        "rsts_async_block_on",
+        "rsts_promise_fulfill",
+    ] {
+        assert!(ir.contains(symbol), "missing `{symbol}` in async main IR");
+    }
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
 }
 
 #[test]

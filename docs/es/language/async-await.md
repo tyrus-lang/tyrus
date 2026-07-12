@@ -14,16 +14,13 @@ rsts soporta parsing y type checking para `async`, `await` y `Promise<T>`.
 - `Promise` está reservado para el tipo nativo de resultado async; imports, aliases o declaraciones de usuario llamadas `Promise` se rechazan con `promise-native-shadow`.
 - El Language Server ofrece Quick Fixes para `return await` redundante y para agregar `async` a la función non-async que contiene `await` cuando la edición es determinística.
 - El Language Server muestra hover nativo para `Promise<T>` y completions planeadas para métodos estáticos y de instancia de Promise al estilo JavaScript.
-- Code generation actualmente rechaza construcciones async con un diagnóstico explícito hasta que el lowering async y la ejecución en runtime estén implementados.
+- El codegen ejecuta el primer recorte nativo: una `async function main(): Promise<void>` sin parámetros, `await` ni `return` explícito se transforma en un frame pollable y se ejecuta mediante el executor Tokio interno.
+- Otras funciones async, retornos async explícitos y el lowering de `await` todavía producen errores explícitos de codegen no soportado, sin ejecutarse silenciosamente de forma síncrona.
 
 ## Ejemplo
 
-```rsts
-async function load(): Promise<i32> {
-    return 42;
-}
-```
+<!-- @include: ../../.fragments/language/async-await/async-main.md -->
 
 ## Status de Runtime
 
-Async y await son experimentales en la documentación de v0.1.0. Se documentan aquí para que los usuarios entiendan la dirección de la sintaxis, pero los ejemplos de producción no deben depender de lowering async nativo hasta que el trabajo de runtime esté completo.
+Async y await continúan experimentales en v0.1.0. El runtime ahora tiene promises thread-safe, infraestructura de suspensión dirigida por wake y un executor Tokio, pero solo el subconjunto de `async main` anterior es ejecutable. El código de producción no debe asumir que las funciones async generales o `await` funcionan hasta completar sus respectivas fases de lowering.
