@@ -72,7 +72,7 @@ This is a tip.
 This is a warning.
 :::
 
-::: danger
+::: danger ALERT
 This is a dangerous warning.
 :::
 
@@ -101,3 +101,69 @@ Check out the documentation for the [full list of markdown extensions](https://v
     links: [{ icon: 'github', link: 'https://github.com/titenq' }]
   }
 ]" />
+
+<br>
+
+# Git Diff Simulator
+
+```rsts
+function v1() {
+  console.log("old version") // [!code --]
+  console.log("new version") // [!code ++]
+}
+```
+
+<br>
+
+# Build-Time Data Loading
+
+<script setup> 
+  import { data } from './.vitepress/project.data.ts'
+
+  const json = JSON.stringify(data.packageJson.scripts, null, 2)
+</script>
+
+<pre>
+  <code>
+  {{ json }}
+  </code>
+</pre>
+
+<br>
+
+# Focus, Error, and Warning
+
+```text
+[!code focus]
+[!code error]
+[!code warning]
+
+const token = "12345"; // [!code error]
+const url = "http://localhost:3000"; // [!code warning]
+
+const token = "12345"; // [!code error]
+const focus = true; // [!code focus]
+const url = "http://localhost:3000"; // [!code warning]
+```
+
+```rsts
+const token = "12345"; // [!code error]
+const url = "http://localhost:3000"; // [!code warning]
+```
+
+```rsts
+const token = "12345"; // [!code error]
+const focus = true; // [!code focus]
+const url = "http://localhost:3000"; // [!code warning]
+```
+
+<br>
+
+# Badges
+
+<br>
+
+<Badge type="tip" text="Tip" />
+<Badge type="info" text="Info" />
+<Badge type="danger" text="Deprecated" />
+<Badge type="warning" text="Alert" />

@@ -101,3 +101,14 @@ Consulta la documentación de la [lista completa de extensiones de markdown](htt
     links: [{ icon: 'github', link: 'https://github.com/titenq' }]
   }
 ]" />
+
+<br>
+
+# Git Diff Simulator
+
+```rsts
+function v1() {
+  console.log("old version") // [!code --]
+  console.log("new version") // [!code ++]
+}
+```
