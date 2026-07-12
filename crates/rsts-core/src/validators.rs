@@ -1,5 +1,6 @@
 use crate::ast::ExprKind;
 use crate::ast::StmtKind;
+use crate::span::Span;
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
@@ -19,6 +20,7 @@ pub fn resolve_membership_decorator_constants(
                 name,
                 repr,
                 members,
+                ..
             } => {
                 enums.insert(name.clone(), resolve_enum(repr, members).0);
             }
@@ -152,6 +154,9 @@ pub struct ValidatorDiagnostic {
     pub code: &'static str,
     pub severity: ValidatorDiagnosticSeverity,
     pub message: String,
+    /// The decorator the diagnostic is about, so it anchors on `@min(5)` itself
+    /// rather than on a name re-found in the token stream.
+    pub span: Span,
     pub subject: Option<String>,
     pub help: Option<String>,
 }
@@ -538,46 +543,6 @@ pub fn validator_display(decorator: &ValidatorDecorator) -> String {
 /// The AST carries no spans, so the analyzer re-finds the offending token in the
 /// source. Matching by name alone is ambiguous once the same field or function
 /// appears more than once, so the diagnostic carries the literal itself and the
-/// analyzer anchors on the token that actually holds this value.
-pub fn validator_literal_key(value: &Expr) -> Option<String> {
-    Some(match value {
-        Expr {
-            kind: ExprKind::IntLit(literal),
-            ..
-        } => format!("int:{literal}"),
-        Expr {
-            kind: ExprKind::UIntLit(literal),
-            ..
-        } => format!("int:{literal}"),
-        Expr {
-            kind: ExprKind::FloatLit(literal),
-            ..
-        } => format!("float:{literal}"),
-        Expr {
-            kind: ExprKind::StrLit(literal),
-            ..
-        } => format!("str:{literal}"),
-        Expr {
-            kind: ExprKind::BoolLit(literal),
-            ..
-        } => format!("bool:{literal}"),
-        Expr {
-            kind: ExprKind::Neg(inner),
-            ..
-        } => match inner.as_ref() {
-            Expr {
-                kind: ExprKind::IntLit(literal),
-                ..
-            } => format!("int:-{literal}"),
-            Expr {
-                kind: ExprKind::FloatLit(literal),
-                ..
-            } => format!("float:-{literal}"),
-            _ => return None,
-        },
-        _ => return None,
-    })
-}
 
 pub fn validate_literal_value(decorator: &ValidatorDecorator, value: &Expr) -> Option<String> {
     let spec = find_spec(&decorator.name)?;
@@ -706,6 +671,7 @@ pub fn validate_decorator(
             help: Some(
                 "use a built-in validator such as `@min`, `@email`, or `@notEqual`".to_string(),
             ),
+            span: decorator.span,
         }];
     };
 
@@ -720,6 +686,7 @@ pub fn validate_decorator(
             ),
             subject: Some(format!("@{}", decorator.name)),
             help: Some(target_help(spec.target).to_string()),
+            span: decorator.span,
         });
     }
     if let Some(message) = validate_args(spec, &decorator.args) {
@@ -729,6 +696,7 @@ pub fn validate_decorator(
             message,
             subject: Some(format!("@{}", decorator.name)),
             help: Some(format!("expected signature `{}`", signature(spec))),
+            span: decorator.span,
         });
     } else if let Some(message) = validate_regex_pattern(decorator) {
         diagnostics.push(ValidatorDiagnostic {
@@ -740,7 +708,7 @@ pub fn validate_decorator(
                 "use a supported pattern; look-around assertions and backreferences are not supported"
                     .to_string(),
             ),
-        });
+         span: decorator.span, });
     }
     if let Some(message) = validate_membership_argument(decorator, target_type) {
         diagnostics.push(ValidatorDiagnostic {
@@ -751,6 +719,7 @@ pub fn validate_decorator(
             help: Some(format!(
                 "use a compile-time constant array whose items are compatible with `{target_type}`"
             )),
+            span: decorator.span,
         });
     }
     diagnostics
@@ -887,6 +856,7 @@ pub fn validate_decorator_set(decorators: &[ValidatorDecorator]) -> Vec<Validato
                         .count()
                 )),
                 help: Some("remove the repeated validator from this target".to_string()),
+                span: decorator.span,
             });
         }
     }
@@ -1241,14 +1211,16 @@ fn validate_repeated_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorD
         // Track the per-name occurrence (matching how the analyzer counts the
         // `@name` tokens) and collect the valid numeric limits.
         let mut occurrence = 0;
-        let mut entries: Vec<(usize, f64)> = Vec::new();
+        // Each entry keeps the decorator's span, so the redundant one is reported
+        // on itself rather than on a `@name` token counted out of the stream.
+        let mut entries: Vec<(usize, f64, Span)> = Vec::new();
         for decorator in decorators.iter().filter(|d| d.name == *name) {
             occurrence += 1;
             let valid =
                 find_spec(name).is_some_and(|spec| validate_args(spec, &decorator.args).is_none());
             if valid {
                 if let Some(value) = numeric_arg_value(&decorator.args, 0) {
-                    entries.push((occurrence, value));
+                    entries.push((occurrence, value, decorator.span));
                 }
             }
         }
@@ -1268,10 +1240,10 @@ fn validate_repeated_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorD
                 best
             }
         });
-        let Some((binding_occurrence, _)) = binding else {
+        let Some((binding_occurrence, _, _)) = binding else {
             continue;
         };
-        for (occurrence, _) in entries.iter().filter(|(o, _)| *o != binding_occurrence) {
+        for (occurrence, _, span) in entries.iter().filter(|(o, _, _)| *o != binding_occurrence) {
             diagnostics.push(ValidatorDiagnostic {
                 code: "validator-decorations-redundant",
                 severity: ValidatorDiagnosticSeverity::Error,
@@ -1280,6 +1252,7 @@ fn validate_repeated_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorD
                 ),
                 subject: Some(format!("@{name}#{occurrence}")),
                 help: Some("keep only the strictest bound".to_string()),
+                span: *span,
             });
         }
     }
@@ -1300,6 +1273,7 @@ fn validate_numeric_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorDi
     if let (Some((min_value, min_name)), Some((max_value, max_name))) = (min, max) {
         if min_value > max_value {
             diagnostics.push(contradiction(
+            decorators,
                 min_name,
                 format!(
                     "`@{min_name}` conflicts with `@{max_name}` because the minimum {min_value} is greater than the maximum {max_value}"
@@ -1310,12 +1284,14 @@ fn validate_numeric_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorDi
 
     if has_validator(decorators, "positive") && has_validator(decorators, "nonPositive") {
         diagnostics.push(contradiction(
+            decorators,
             "nonPositive",
             "`@nonPositive` conflicts with `@positive`".to_string(),
         ));
     }
     if has_validator(decorators, "negative") && has_validator(decorators, "nonNegative") {
         diagnostics.push(contradiction(
+            decorators,
             "nonNegative",
             "`@nonNegative` conflicts with `@negative`".to_string(),
         ));
@@ -1323,6 +1299,7 @@ fn validate_numeric_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorDi
     if let Some((max_value, _)) = max {
         if has_validator(decorators, "positive") && max_value <= 0.0 {
             diagnostics.push(contradiction(
+                decorators,
                 "max",
                 format!("`@max({max_value})` conflicts with `@positive`"),
             ));
@@ -1331,6 +1308,7 @@ fn validate_numeric_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorDi
     if let Some((min_value, _)) = min {
         if has_validator(decorators, "negative") && min_value >= 0.0 {
             diagnostics.push(contradiction(
+                decorators,
                 "min",
                 format!("`@min({min_value})` conflicts with `@negative`"),
             ));
@@ -1359,6 +1337,7 @@ fn validate_length_bounds(
     if let (Some((min_value, _)), Some((max_value, _))) = (min, max) {
         if min_value > max_value {
             diagnostics.push(contradiction(
+            decorators,
                 min_name,
                 format!(
                     "`@{min_name}` conflicts with `@{max_name}` because the minimum {label} {min_value} is greater than the maximum {label} {max_value}"
@@ -1371,6 +1350,7 @@ fn validate_length_bounds(
         if let Some((min_value, _)) = min {
             if exact < min_value {
                 diagnostics.push(contradiction(
+                    decorators,
                     exact_name,
                     format!("`@{exact_name}({exact})` conflicts with `@{min_name}({min_value})`"),
                 ));
@@ -1379,6 +1359,7 @@ fn validate_length_bounds(
         if let Some((max_value, _)) = max {
             if exact > max_value {
                 diagnostics.push(contradiction(
+                    decorators,
                     exact_name,
                     format!("`@{exact_name}({exact})` conflicts with `@{max_name}({max_value})`"),
                 ));
@@ -1400,6 +1381,7 @@ fn validate_equal_not_equal(decorators: &[ValidatorDecorator]) -> Vec<ValidatorD
             .any(|(previous, _)| previous != value)
         {
             diagnostics.push(contradiction(
+                decorators,
                 "equal",
                 "`@equal` cannot require two different values".to_string(),
             ));
@@ -1412,6 +1394,7 @@ fn validate_equal_not_equal(decorators: &[ValidatorDecorator]) -> Vec<ValidatorD
             .any(|(not_equal, _)| not_equal == value)
         {
             diagnostics.push(contradiction(
+                decorators,
                 "notEqual",
                 format!(
                     "`@notEqual({})` conflicts with `@equal({})`",
@@ -1425,13 +1408,25 @@ fn validate_equal_not_equal(decorators: &[ValidatorDecorator]) -> Vec<ValidatorD
     diagnostics
 }
 
-fn contradiction(subject: &'static str, message: String) -> ValidatorDiagnostic {
+fn contradiction(
+    decorators: &[ValidatorDecorator],
+    subject: &'static str,
+    message: String,
+) -> ValidatorDiagnostic {
+    // The message names one of the two conflicting validators; the diagnostic
+    // anchors on that decorator rather than on a `@name` counted out of the token
+    // stream.
+    let span = decorators
+        .iter()
+        .find(|decorator| decorator.name == subject)
+        .map_or(Span::DUMMY, |decorator| decorator.span);
     ValidatorDiagnostic {
         code: "validator-decorations-contradictory",
         severity: ValidatorDiagnosticSeverity::Error,
         message,
         subject: Some(format!("@{subject}")),
         help: Some("remove or adjust one of the conflicting validators".to_string()),
+        span,
     }
 }
 
@@ -1621,6 +1616,7 @@ fn literal_array_value(expr: &Expr) -> Option<Vec<Expr>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::span::Span;
 
     #[test]
     fn validator_message_uses_default_when_custom_message_is_absent() {
@@ -1628,6 +1624,7 @@ mod tests {
             name: "email".to_string(),
             args: Vec::new(),
             argument_ranges: Vec::new(),
+            span: Span::DUMMY,
         };
         assert_eq!(
             validator_message(&decorator).as_deref(),
@@ -1641,6 +1638,7 @@ mod tests {
             name: "min".to_string(),
             args: vec![Expr::synthetic(ExprKind::IntLit(5))],
             argument_ranges: Vec::new(),
+            span: Span::DUMMY,
         };
         assert_eq!(
             validator_message(&decorator).as_deref(),
@@ -1654,6 +1652,7 @@ mod tests {
                 Expr::synthetic(ExprKind::IntLit(10)),
             ],
             argument_ranges: Vec::new(),
+            span: Span::DUMMY,
         };
         assert_eq!(
             validator_message(&decorator).as_deref(),
@@ -1672,6 +1671,7 @@ mod tests {
                 )),
             ],
             argument_ranges: Vec::new(),
+            span: Span::DUMMY,
         };
         assert_eq!(
             validator_message(&decorator).as_deref(),
@@ -1685,6 +1685,7 @@ mod tests {
             name: "statusCode".to_string(),
             args: Vec::new(),
             argument_ranges: Vec::new(),
+            span: Span::DUMMY,
         };
         // Inside 100..=599 → no diagnostic message.
         assert_eq!(
@@ -1721,6 +1722,7 @@ mod tests {
             name: "minLength".to_string(),
             args: vec![Expr::synthetic(ExprKind::StrLit("3".to_string()))],
             argument_ranges: Vec::new(),
+            span: Span::DUMMY,
         };
         assert_eq!(validator_message(&decorator), None);
     }

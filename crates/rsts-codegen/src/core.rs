@@ -1023,6 +1023,7 @@ impl<'ctx> Codegen<'ctx> {
                 name,
                 repr,
                 members,
+                ..
             } = item
             {
                 let (resolved, _) = resolve_enum(repr, members);
@@ -1033,6 +1034,7 @@ impl<'ctx> Codegen<'ctx> {
                 ty,
                 merged_fields,
                 type_params,
+                ..
             } = item
             {
                 // Resolve generic applications / `keyof` in non-generic alias

@@ -223,6 +223,7 @@ impl Printer {
                 extends,
                 fields,
                 from_type_alias,
+                ..
             } => {
                 if *from_type_alias {
                     self.push("type ");
@@ -239,6 +240,7 @@ impl Printer {
                 name,
                 repr,
                 members,
+                ..
             } => {
                 self.print_enum(name, repr, members);
             }
@@ -250,6 +252,7 @@ impl Printer {
                 ret_type,
                 throws,
                 body,
+                ..
             } => {
                 self.push("const ");
                 self.push(name);

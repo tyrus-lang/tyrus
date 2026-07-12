@@ -493,8 +493,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     // Index-access sites already claimed by an out-of-bounds diagnostic, so two
     // accesses with the same shape (`xs[5]` twice) land on distinct spans.
     let mut oob_sites_used: Vec<Range<usize>> = Vec::new();
-    let mut object_field_sites_used: Vec<Range<usize>> = Vec::new();
-    let mut call_argument_sites_used: Vec<Range<usize>> = Vec::new();
     let mut validator_sites_used: Vec<Range<usize>> = Vec::new();
     let mut process_env_sites_used: Vec<Range<usize>> = Vec::new();
     let mut style_text_sites_used: Vec<Range<usize>> = Vec::new();
@@ -504,13 +502,17 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let mut break_sites_used: Vec<Range<usize>> = Vec::new();
     let mut continue_sites_used: Vec<Range<usize>> = Vec::new();
     for diagnostic in check_result.diagnostics {
-        // The node the diagnostic came from, when it carries one.
+        // The node the diagnostic came from. Every diagnostic the checker raises
+        // carries one — `every_diagnostic_the_checker_raises_carries_a_span`
+        // pins that down — so the `None` arm below is reachable only for a node
+        // the compiler synthesized, which has no place in the source.
         let node = diagnostic.span.map(Span::to_range);
-        // The name-based search stays useful as a *refinement*: `badHandler` in
-        // `app.get(..., { handler: badHandler })` is a tighter anchor than the
-        // whole call. It is only trusted when it lands inside the node, which is
-        // checked below — outside the node it is the old bug, a caret jumping to
-        // a different occurrence of the same name.
+        // The name-based search survives as a *refinement*, not as the anchor:
+        // `badHandler` in `app.get(..., { handler: badHandler })` is tighter than
+        // the whole call. It is trusted only when it lands inside the node —
+        // outside the node it is the old bug, a caret jumping to a different
+        // occurrence of the same name — which is what the containment check
+        // below enforces, on this range and on every locator's.
         let mut range = diagnostic
             .subject
             .as_deref()
@@ -539,21 +541,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 diagnostic.subject.as_deref(),
                 &tokens,
                 &mut validator_sites_used,
-            ) {
-                range = precise;
-            }
-        }
-        if diagnostic.code == "validator-decorations-failed" {
-            if let Some(precise) = locate_call_argument(
-                diagnostic.subject.as_deref(),
-                &tokens,
-                &mut call_argument_sites_used,
-            ) {
-                range = precise;
-            } else if let Some(precise) = locate_object_field(
-                diagnostic.subject.as_deref(),
-                &tokens,
-                &mut object_field_sites_used,
             ) {
                 range = precise;
             }
@@ -880,6 +867,7 @@ impl<'a> NodeSpanCollector<'a> {
                 from_type_alias,
                 type_params: _,
                 extends: _,
+                ..
             } => {
                 if *from_type_alias {
                     self.seek(|token| matches!(token, Token::Type));
@@ -908,6 +896,7 @@ impl<'a> NodeSpanCollector<'a> {
                 ty: _,
                 merged_fields: _,
                 type_params: _,
+                ..
             } => {}
             Item::EnumDecl { name, members, .. } => {
                 self.seek(|token| matches!(token, Token::Enum));
@@ -2615,152 +2604,6 @@ fn find_validator_in_block(
     None
 }
 
-/// Anchors a failed field validation on the literal that actually failed.
-///
-/// The scan runs forward, in source order, so successive diagnostics consume the
-/// literals in the order the checker reported them. Scanning backwards anchored
-/// every diagnostic on the *last* matching field, which reported the error on an
-/// unrelated — and valid — object literal further down the file.
-///
-/// Requiring a literal after the colon also skips the interface declaration
-/// (`limit: i32;`), whose value is a type, and points the caret at the offending
-/// value (`3`) instead of the field name.
-fn locate_object_field(
-    subject: Option<&str>,
-    tokens: &[SpannedToken],
-    used: &mut Vec<Range<usize>>,
-) -> Option<Range<usize>> {
-    let raw = subject?;
-    let (name, key) = match raw.strip_prefix("object-field:") {
-        Some(rest) => match rest.split_once(':') {
-            Some((name, key)) => (name, Some(key)),
-            None => (rest, None),
-        },
-        None => (raw, None),
-    };
-    for (index, token) in tokens.iter().enumerate() {
-        if !matches!(&token.token, Token::Ident(value) if value == name) {
-            continue;
-        }
-        if !matches!(
-            tokens.get(index + 1).map(|token| &token.token),
-            Some(Token::Colon)
-        ) {
-            continue;
-        }
-        let Some(range) = literal_value_range(tokens, index + 2) else {
-            continue;
-        };
-        // Only the literal the checker actually rejected; another object literal
-        // may set the same field to a valid value.
-        if key.is_some_and(|key| !token_matches_literal_key(tokens, index + 2, key)) {
-            continue;
-        }
-        if used.iter().any(|used| *used == range) {
-            continue;
-        }
-        used.push(range.clone());
-        return Some(range);
-    }
-    None
-}
-
-/// Whether the literal token at `index` holds the value the diagnostic carries.
-fn token_matches_literal_key(tokens: &[SpannedToken], index: usize, key: &str) -> bool {
-    let Some((kind, value)) = key.split_once(':') else {
-        return false;
-    };
-    let Some(token) = tokens.get(index) else {
-        return false;
-    };
-    // A negative numeric literal is two tokens: `-` followed by the magnitude.
-    if let Some(magnitude) = value.strip_prefix('-') {
-        return matches!(token.token, Token::Minus)
-            && tokens
-                .get(index + 1)
-                .is_some_and(|next| literal_token_holds(&next.token, kind, magnitude));
-    }
-    literal_token_holds(&token.token, kind, value)
-}
-
-fn literal_token_holds(token: &Token, kind: &str, value: &str) -> bool {
-    match (kind, token) {
-        ("int", Token::IntLit(literal)) => literal.to_string() == value,
-        ("float", Token::FloatLit(literal)) => literal.to_string() == value,
-        ("str", Token::StringLit(literal)) => literal == value,
-        ("bool", Token::True) => value == "true",
-        ("bool", Token::False) => value == "false",
-        _ => false,
-    }
-}
-
-/// The span of the literal value at `index`, including a leading `-`. `None` for
-/// anything else, which is what distinguishes an object-literal field from an
-/// interface field declaration.
-fn literal_value_range(tokens: &[SpannedToken], index: usize) -> Option<Range<usize>> {
-    let token = tokens.get(index)?;
-    if matches!(token.token, Token::Minus) {
-        let value = tokens.get(index + 1)?;
-        return matches!(value.token, Token::IntLit(_) | Token::FloatLit(_))
-            .then(|| token.range.start..value.range.end);
-    }
-    matches!(
-        token.token,
-        Token::IntLit(_) | Token::FloatLit(_) | Token::StringLit(_) | Token::True | Token::False
-    )
-    .then(|| token.range.clone())
-}
-
-fn locate_call_argument(
-    subject: Option<&str>,
-    tokens: &[SpannedToken],
-    used: &mut Vec<Range<usize>>,
-) -> Option<Range<usize>> {
-    let raw = subject?.strip_prefix("call-arg:")?;
-    let mut parts = raw.splitn(3, ':');
-    let callee = parts.next()?;
-    let target_index = parts.next()?.parse::<usize>().ok()?;
-    let key = parts.next();
-    // Forward, in source order: scanning backwards anchored the diagnostic on the
-    // *last* call to the function, so a failing `opt(5)` was reported on a later,
-    // perfectly valid `opt(20)`. `Ident` + `(` only matches a call, never the
-    // declaration, so the forward scan cannot land on the definition.
-    for (token_index, token) in tokens.iter().enumerate() {
-        if !matches!(&token.token, Token::Ident(name) if name == callee) {
-            continue;
-        }
-        if !matches!(
-            tokens.get(token_index + 1).map(|token| &token.token),
-            Some(Token::LParen)
-        ) {
-            continue;
-        }
-        let Some(range) = locate_argument_after_open_paren(tokens, token_index + 2, target_index)
-        else {
-            continue;
-        };
-        // Only the call whose argument holds the rejected literal: other calls to
-        // the same function may pass a perfectly valid value.
-        if let Some(key) = key {
-            let Some(argument) = tokens
-                .iter()
-                .position(|token| token.range.start == range.start)
-            else {
-                continue;
-            };
-            if !token_matches_literal_key(tokens, argument, key) {
-                continue;
-            }
-        }
-        if used.iter().any(|used| *used == range) {
-            continue;
-        }
-        used.push(range.clone());
-        return Some(range);
-    }
-    None
-}
-
 /// The token-level shape of one `styleText` occurrence, reconstructed from the
 /// source (the AST has no spans). `piped` records a preceding `|>`, which the
 /// desugaring turns into an extra leading argument.
@@ -2997,46 +2840,6 @@ fn locate_figlet(
         }
         used.push(range.clone());
         return Some(range);
-    }
-    None
-}
-
-fn locate_argument_after_open_paren(
-    tokens: &[SpannedToken],
-    start: usize,
-    target_index: usize,
-) -> Option<Range<usize>> {
-    let mut current_index = 0;
-    let mut depth = 0_i32;
-    let mut argument_start: Option<usize> = None;
-    let mut previous_end: Option<usize> = None;
-    for token in tokens.iter().skip(start) {
-        if argument_start.is_none() && !matches!(token.token, Token::Comma | Token::RParen) {
-            argument_start = Some(token.range.start);
-        }
-        match token.token {
-            Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
-            Token::RParen if depth == 0 => {
-                if current_index == target_index {
-                    let start = argument_start?;
-                    return Some(start..previous_end.unwrap_or(token.range.start));
-                }
-                return None;
-            }
-            Token::RBracket | Token::RBrace | Token::RParen => depth -= 1,
-            Token::Comma if depth == 0 => {
-                if current_index == target_index {
-                    let start = argument_start?;
-                    return Some(start..previous_end.unwrap_or(token.range.start));
-                }
-                current_index += 1;
-                argument_start = None;
-                previous_end = Some(token.range.end);
-                continue;
-            }
-            _ => {}
-        }
-        previous_end = Some(token.range.end);
     }
     None
 }
@@ -3388,6 +3191,7 @@ fn collect_type_declaration_symbols(
                 from_type_alias,
                 type_params: _,
                 extends: _,
+                ..
             } => {
                 cursor = if *from_type_alias {
                     advance_token(tokens, cursor, |token| matches!(token, Token::Type))
@@ -3487,6 +3291,7 @@ fn collect_type_declaration_symbols(
                 name,
                 repr,
                 members,
+                ..
             } => {
                 let (resolved, _) = resolve_enum(repr, members);
                 cursor = advance_token(tokens, cursor, |token| matches!(token, Token::Enum));

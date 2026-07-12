@@ -5,6 +5,7 @@ use rsts_core::ast::{Expr, ExprKind, ValidatorDecorator};
 use rsts_core::doc_comments::{
     declaration_doc_anchor, doc_comment_before_decl, extract_doc_comments,
 };
+use rsts_core::span::Span;
 use rsts_core::validators::{validator_info, validator_infos, validator_message, ValidatorInfo};
 use rsts_core::{ast::Item, lexer::Token, parser::Parser};
 
@@ -1064,6 +1065,7 @@ fn validator_decorator_from_tokens(
             name: name.to_string(),
             args,
             argument_ranges,
+            span: Span::DUMMY,
         });
     }
     let mut index = at_index + 3;
@@ -1088,6 +1090,7 @@ fn validator_decorator_from_tokens(
         name: name.to_string(),
         args,
         argument_ranges,
+        span: Span::DUMMY,
     })
 }
 

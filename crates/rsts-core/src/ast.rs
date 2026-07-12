@@ -89,6 +89,10 @@ pub struct ValidatorDecorator {
     pub name: String,
     pub args: Vec<Expr>,
     pub argument_ranges: Vec<Range<usize>>,
+    /// Where the decorator was written, `@` included. A diagnostic about the
+    /// decorator itself — unknown, wrong target, redundant, contradictory —
+    /// anchors here.
+    pub span: Span,
 }
 
 impl std::fmt::Display for Type {
@@ -1052,6 +1056,8 @@ pub enum Item {
         /// semantics; this only preserves the original syntax for the
         /// formatter.
         from_type_alias: bool,
+        /// Where the declaration was written.
+        span: Span,
     },
     /// type Name = TypeExpr;
     TypeAlias {
@@ -1061,6 +1067,7 @@ pub enum Item {
         ty: Type,
         /// Merged fields for union types (flat struct representation).
         merged_fields: Vec<Field>,
+        span: Span,
     },
     /// enum Name[: repr] { Member[ = value], ... }
     EnumDecl {
@@ -1069,6 +1076,7 @@ pub enum Item {
         /// or one of `I32`/`I64`/`I128`/`Str`/`Bool` for a primitive enum.
         repr: Type,
         members: Vec<EnumMember>,
+        span: Span,
     },
     /// const name = (params): RetType => { body };
     FnDecl {
@@ -1079,10 +1087,26 @@ pub enum Item {
         ret_type: Type,
         throws: Vec<Type>,
         body: Vec<Stmt>,
+        /// Where the declaration was written.
+        span: Span,
     },
 
     /// Top-level statement (const x = ..., console.log(...), etc.)
     Stmt(Stmt),
+}
+
+impl Item {
+    /// Where the item was written. A diagnostic raised while checking an item —
+    /// a duplicate interface, for one — anchors here.
+    pub fn span(&self) -> Span {
+        match self {
+            Item::InterfaceDecl { span, .. }
+            | Item::TypeAlias { span, .. }
+            | Item::EnumDecl { span, .. }
+            | Item::FnDecl { span, .. } => *span,
+            Item::Stmt(statement) => statement.span,
+        }
+    }
 }
 
 /// The root of the AST — represents one .rsts file.

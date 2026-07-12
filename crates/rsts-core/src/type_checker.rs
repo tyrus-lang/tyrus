@@ -7,7 +7,7 @@ use crate::ast::{
 use crate::span::Span;
 use crate::validators::{
     regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
-    validate_literal_value, validator_display, validator_literal_key, ValidatorDiagnosticSeverity,
+    validate_literal_value, validator_display, ValidatorDiagnosticSeverity,
 };
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
@@ -198,6 +198,11 @@ enum ControlContext {
 }
 
 pub struct TypeChecker {
+    /// The item currently being visited by one of the declaration passes, which
+    /// run before any statement is checked. It is the base anchor for a diagnostic
+    /// raised there — a duplicate interface, for one — where the span stack below
+    /// is still empty.
+    item_span: Option<Span>,
     /// The AST node currently being checked, innermost last.
     ///
     /// Every diagnostic raised while checking a node anchors on that node. This
@@ -261,6 +266,7 @@ impl Default for TypeChecker {
 impl TypeChecker {
     pub fn new() -> Self {
         Self {
+            item_span: None,
             span_stack: Vec::new(),
             scopes: vec![HashMap::new()],
             validator_facts: vec![HashMap::new()],
@@ -589,6 +595,7 @@ impl TypeChecker {
         self.validate_native_promise_name_conflicts(program);
         self.generic_defs = crate::type_resolve::GenericDefs::collect(program);
         for item in &program.items {
+            self.item_span = Some(item.span());
             match item {
                 Item::InterfaceDecl {
                     name,
@@ -630,6 +637,7 @@ impl TypeChecker {
                     name,
                     repr,
                     members,
+                    ..
                 } => {
                     let (resolved, diagnostics) = resolve_enum(repr, members);
                     for diagnostic in diagnostics {
@@ -681,6 +689,7 @@ impl TypeChecker {
 
         // Top-level declarations are hoisted for forward references and recursion.
         for item in &program.items {
+            self.item_span = Some(item.span());
             match item {
                 Item::FnDecl {
                     name,
@@ -690,6 +699,7 @@ impl TypeChecker {
                     ret_type,
                     throws,
                     body,
+                    ..
                 } => {
                     self.validate_param_decorators(params);
                     self.fn_param_metadata.insert(name.clone(), params.clone());
@@ -779,6 +789,7 @@ impl TypeChecker {
         }
 
         for item in &program.items {
+            self.item_span = Some(item.span());
             self.check_item(item);
         }
         self.report_unused_imports();
@@ -819,6 +830,7 @@ impl TypeChecker {
             }
         }
         for item in &program.items {
+            self.item_span = Some(item.span());
             let name = match item {
                 Item::InterfaceDecl { name, .. }
                 | Item::TypeAlias { name, .. }
@@ -850,6 +862,7 @@ impl TypeChecker {
                 ty,
                 merged_fields: _,
                 type_params,
+                ..
             } => {
                 let resolved_ty = self.resolve_type_query(ty);
                 // Generic aliases are resolved at each application, not by name.
@@ -7176,20 +7189,15 @@ impl TypeChecker {
             for decorator in &field.decorators {
                 if let Some(message) = validate_literal_value(decorator, value) {
                     let validator = validator_display(decorator);
-                    self.diagnostics.push(CheckDiagnostic {
-                        code: "validator-decorations-failed",
-                        severity: CheckSeverity::Error,
-                        message: format!("`{validator}` failed for `{}`: {message}", field.name),
-                        // The literal pins the diagnostic to the exact object
-                        // literal that failed, not to another one that happens to
-                        // set the same field with a valid value.
-                        subject: Some(match validator_literal_key(value) {
-                            Some(literal) => format!("object-field:{}:{literal}", field.name),
-                            None => field.name.clone(),
-                        }),
-                        prefer_declaration: false,
-                        span: None,
-                    });
+                    // The value's own span is the anchor. It used to be found by
+                    // embedding the literal in the subject and re-scanning the
+                    // tokens for it, because two object literals setting the same
+                    // field were otherwise indistinguishable.
+                    self.error_at(
+                        "validator-decorations-failed",
+                        format!("`{validator}` failed for `{}`: {message}", field.name),
+                        value.span,
+                    );
                 }
             }
         }
@@ -7199,7 +7207,7 @@ impl TypeChecker {
         let Some(params) = self.fn_param_metadata.get(callee).cloned() else {
             return;
         };
-        for (index, (param, arg)) in params.iter().zip(args).enumerate() {
+        for (param, arg) in params.iter().zip(args) {
             if param.decorators.is_empty() {
                 continue;
             }
@@ -7213,20 +7221,12 @@ impl TypeChecker {
             for decorator in &param.decorators {
                 if let Some(message) = validate_literal_value(decorator, arg) {
                     let validator = validator_display(decorator);
-                    self.diagnostics.push(CheckDiagnostic {
-                        code: "validator-decorations-failed",
-                        severity: CheckSeverity::Error,
-                        message: format!("`{validator}` failed for `{param_name}`: {message}"),
-                        // The literal pins the diagnostic to the call that failed;
-                        // without it a later, valid call to the same function was
-                        // reported instead.
-                        subject: Some(match validator_literal_key(arg) {
-                            Some(literal) => format!("call-arg:{callee}:{index}:{literal}"),
-                            None => format!("call-arg:{callee}:{index}"),
-                        }),
-                        prefer_declaration: false,
-                        span: None,
-                    });
+                    // The argument's own span, for the same reason.
+                    self.error_at(
+                        "validator-decorations-failed",
+                        format!("`{validator}` failed for `{param_name}`: {message}"),
+                        arg.span,
+                    );
                 }
             }
         }
@@ -7315,9 +7315,11 @@ impl TypeChecker {
                 ValidatorDiagnosticSeverity::Warning => CheckSeverity::Warning,
             },
             message: diagnostic.message,
+            // The decorator's own span. `subject` is kept alongside it because the
+            // locator still refines within the decorator when it can.
+            span: (!diagnostic.span.is_dummy()).then_some(diagnostic.span),
             subject: diagnostic.subject,
             prefer_declaration: false,
-            span: None,
         });
     }
 
@@ -7365,28 +7367,31 @@ impl TypeChecker {
         self.span_stack
             .last()
             .copied()
+            .or(self.item_span)
             .filter(|span| !span.is_dummy())
     }
 
     fn error_on_declaration(&mut self, code: &'static str, message: String, subject: Option<&str>) {
+        let span = self.current_span();
         self.diagnostics.push(CheckDiagnostic {
             code,
             severity: CheckSeverity::Error,
             message,
+            span,
             subject: subject.map(str::to_string),
             prefer_declaration: true,
-            span: None,
         });
     }
 
     fn warning(&mut self, code: &'static str, message: String, subject: Option<&str>) {
+        let span = self.current_span();
         self.diagnostics.push(CheckDiagnostic {
             code,
             severity: CheckSeverity::Warning,
             message,
+            span,
             subject: subject.map(str::to_string),
             prefer_declaration: false,
-            span: None,
         });
     }
 }

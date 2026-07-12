@@ -744,6 +744,9 @@ impl Parser {
     pub(crate) fn parse_decorators(&mut self) -> Result<Vec<ValidatorDecorator>, String> {
         let mut decorators = Vec::new();
         while matches!(self.peek(), Some(Token::AtSign)) {
+            // The span opens on the `@`, so a diagnostic about the decorator
+            // covers the whole decorator and not just its name.
+            let decorator_start = self.start_span();
             self.advance();
             let name = match self.advance() {
                 Some(Token::Ident(name)) => name.clone(),
@@ -764,6 +767,7 @@ impl Parser {
                 name,
                 args,
                 argument_ranges,
+                span: self.finish_span(decorator_start),
             });
         }
         Ok(decorators)
@@ -1055,6 +1059,7 @@ impl Parser {
                         type_params,
                         ty: Type::Union(variants),
                         merged_fields: vec![],
+                        span: self.finish_span(__stmt_start),
                     });
                 }
                 Type::Object(fields) => {
@@ -1064,6 +1069,7 @@ impl Parser {
                         extends: Vec::new(),
                         fields,
                         from_type_alias: true,
+                        span: self.finish_span(__stmt_start),
                     });
                 }
                 other => {
@@ -1072,6 +1078,7 @@ impl Parser {
                         type_params,
                         ty: other,
                         merged_fields: vec![],
+                        span: self.finish_span(__stmt_start),
                     });
                 }
             }
@@ -1113,6 +1120,7 @@ impl Parser {
                 name,
                 repr,
                 members,
+                span: self.finish_span(__stmt_start),
             });
         }
         if matches!(self.peek(), Some(Token::Interface)) {
@@ -1181,6 +1189,7 @@ impl Parser {
                 extends,
                 fields,
                 from_type_alias: false,
+                span: self.finish_span(__stmt_start),
             });
         }
         // [async] function name<T>(params): RetType { body }
@@ -1202,6 +1211,7 @@ impl Parser {
                     ret_type,
                     throws,
                     body,
+                    span: self.finish_span(__stmt_start),
                 });
             }
         }
@@ -1239,6 +1249,7 @@ impl Parser {
                     ret_type,
                     throws,
                     body,
+                    span: self.finish_span(__stmt_start),
                 });
             }
 
@@ -1270,6 +1281,7 @@ impl Parser {
                         ret_type,
                         throws,
                         body,
+                        span: self.finish_span(__stmt_start),
                     });
                 }
                 // async arrow: async (params): RetType => { ... }
@@ -1283,6 +1295,7 @@ impl Parser {
                     ret_type,
                     throws,
                     body,
+                    span: self.finish_span(__stmt_start),
                 });
             }
 

@@ -4,6 +4,7 @@ use crate::analysis::{
 use crate::ast::*;
 use crate::env::EnvSchema;
 use crate::parser::Parser;
+use crate::span::Span;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -488,6 +489,7 @@ impl ModuleLoader<'_> {
                 continue;
             }
             self.items.push(Item::EnumDecl {
+                span: Span::DUMMY,
                 name: target,
                 repr: enum_info.repr.clone(),
                 members: enum_info
@@ -622,6 +624,7 @@ impl Renamer {
                 mut extends,
                 mut fields,
                 from_type_alias,
+                span,
             } => {
                 for ty in &mut extends {
                     self.rename_type(ty);
@@ -635,6 +638,7 @@ impl Renamer {
                     extends,
                     fields,
                     from_type_alias,
+                    span,
                 }
             }
             Item::TypeAlias {
@@ -642,6 +646,7 @@ impl Renamer {
                 type_params,
                 mut ty,
                 mut merged_fields,
+                span,
             } => {
                 self.rename_type(&mut ty);
                 for field in &mut merged_fields {
@@ -652,18 +657,21 @@ impl Renamer {
                     type_params,
                     ty,
                     merged_fields,
+                    span,
                 }
             }
             Item::EnumDecl {
                 name,
                 mut repr,
                 members,
+                span,
             } => {
                 self.rename_type(&mut repr);
                 Item::EnumDecl {
                     name: self.rename_global(&name),
                     repr,
                     members,
+                    span,
                 }
             }
             Item::FnDecl {
@@ -674,6 +682,7 @@ impl Renamer {
                 mut ret_type,
                 mut throws,
                 mut body,
+                span,
             } => {
                 let renamed = self.rename_global(&name);
                 for param in &mut params {
@@ -699,6 +708,7 @@ impl Renamer {
                     ret_type,
                     throws,
                     body,
+                    span,
                 }
             }
             // Renaming a module's globals rewrites what the declaration says, not

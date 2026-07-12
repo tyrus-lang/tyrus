@@ -1870,3 +1870,41 @@ const main = (): void => {
     let handled = source.rfind("acceptAge(readAge())").unwrap();
     assert_ne!(unhandled[0].range.start, handled);
 }
+
+#[test]
+fn every_diagnostic_the_checker_raises_carries_a_span() {
+    // The precondition for retiring the name-based search: no diagnostic may be
+    // published without knowing where it belongs. A node the compiler synthesized
+    // has no place in the source and is the only allowed exception — none of the
+    // programs below produce one.
+    let sources = [
+        "const main = (): void => {\n    const t: i32 = \"x\";\n    console.log(t);\n};\n",
+        "interface P { x: i32; }\nconst main = (): void => {\n    const p: P = { x: 1 };\n    console.log(p.y);\n};\n",
+        "interface B {\n    @doesNotExist()\n    n: i32;\n}\n",
+        "interface C {\n    @min(1)\n    @min(5)\n    n: i32;\n}\n",
+        "interface D {\n    @min(3)\n    s: string;\n}\n",
+        "const main = (): void => {\n    const x: i32 = 1;\n    const x: i32 = 2;\n    console.log(x);\n};\n",
+        "interface A { x: i32; }\ninterface A { y: i32; }\n",
+        "const main = (): void => {\n    break;\n};\n",
+        "const f = (a: i32): i32 => a;\nconst main = (): void => {\n    console.log(f());\n};\n",
+        "const main = (): void => {\n    const v: i32? = null;\n    console.log(v ?? 0);\n};\n",
+        "const main = (): void => {\n    const flag: boolean = true;\n    const n: i32 = flag - 1;\n    console.log(n);\n};\n",
+    ];
+    let mut total = 0;
+    for source in sources {
+        let program = crate::parser::Parser::from_source(source)
+            .unwrap()
+            .parse_program()
+            .unwrap();
+        for diagnostic in crate::type_checker::TypeChecker::new().check_program(&program) {
+            total += 1;
+            assert!(
+                diagnostic.span.is_some(),
+                "`{}` was published with no span (subject {:?}) for:\n{source}",
+                diagnostic.code,
+                diagnostic.subject
+            );
+        }
+    }
+    assert!(total >= 10, "expected the corpus to raise diagnostics");
+}
