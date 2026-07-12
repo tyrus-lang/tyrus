@@ -9004,6 +9004,10 @@ fn is_validator_literal(expr: &Expr) -> bool {
         | ExprKind::BoolLit(_)
         | ExprKind::RegexLit { .. } => true,
         ExprKind::ArrayLit(values) => values.iter().all(is_validator_literal),
+        // `-1` is a negation wrapped around a literal, and the literal check
+        // reads through it. Without this arm the compiler proved the value
+        // valid and still demanded a `try`/`catch` around it.
+        ExprKind::Neg(inner) => is_validator_literal(inner),
         _ => false,
     }
 }

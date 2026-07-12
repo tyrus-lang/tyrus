@@ -497,6 +497,23 @@ fn a_whole_number_validator_rejects_a_float_target() {
 }
 
 #[test]
+fn a_negative_literal_is_proven_at_compile_time_like_any_other() {
+    // `-1` is a negation wrapped around a literal. The literal check reads
+    // through it and proved the value valid, but the effect check did not
+    // recognize it as a literal and still demanded a `try`/`catch` around a
+    // value that can never fail.
+    assert_eq!(
+        diagnostics("interface T { @negative() value: i32; } const t: T = { value: -1 };"),
+        Vec::<CheckDiagnostic>::new(),
+    );
+    // And it is still checked: a negative literal that breaks the rule fails.
+    assert_error(
+        "interface T { @positive() value: i32; } const t: T = { value: -1 };",
+        "validator-decorations-failed",
+    );
+}
+
+#[test]
 fn unique_rejects_an_element_that_is_not_compared_by_value() {
     // `@unique` fell back to a byte compare for an element it could not take
     // apart. An array element is a `{ data, len, cap }` triple, so that compare
