@@ -118,7 +118,7 @@ function v1() {
 # Build-Time Data Loading
 
 <script setup> 
-  import { data } from './.vitepress/project.data.ts'
+  import { data } from '../.vitepress/project.data.ts'
 
   const json = JSON.stringify(data.packageJson.scripts, null, 2)
 </script>
