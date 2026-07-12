@@ -14,7 +14,7 @@ rsts supports parsing and type checking for `async`, `await`, and `Promise<T>`.
 - `Promise` is reserved for the native async result type; user imports, aliases, or declarations named `Promise` are rejected with `promise-native-shadow`.
 - The Language Server offers Quick Fixes for redundant `return await` and for adding `async` to an enclosing non-async function when the edit is deterministic.
 - The Language Server shows native hover for `Promise<T>` and planned completions for JavaScript-style Promise static and instance methods.
-- Code generation executes the first native slice: a parameterless `async function main(): Promise<void>` without `await` or an explicit `return` is lowered to a pollable frame and run by the internal Tokio executor.
+- Code generation executes the first native slice: a parameterless `async function main(): Promise<void>` without `await` can run to completion and supports both fallthrough and an explicit empty `return;`.
 - Other async functions, explicit async returns, and `await` lowering still produce explicit unsupported-codegen errors instead of silently running synchronously.
 
 ## Example
@@ -23,4 +23,4 @@ rsts supports parsing and type checking for `async`, `await`, and `Promise<T>`.
 
 ## Runtime Status
 
-Async and await remain experimental in v0.1.0. The runtime now has thread-safe promises, wake-driven suspension infrastructure, and a Tokio executor, but only the `async main` subset above is executable. Production code must not assume general async functions or `await` work until their lowering phases are complete.
+Async and await remain experimental in v0.1.0. Only the `async main` subset above is executable. Production code must not assume general async functions or `await` work until their implementation phases are complete.

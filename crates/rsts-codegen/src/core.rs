@@ -262,6 +262,7 @@ impl<'ctx> Codegen<'ctx> {
             generic_specializations: HashMap::new(),
             type_substitutions: Vec::new(),
             return_types: Vec::new(),
+            async_results: Vec::new(),
             type_aliases: HashMap::new(),
             interfaces,
             enums: HashMap::new(),
@@ -1805,31 +1806,15 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(poll_entry);
         self.push_scope();
         self.return_types.push(Type::Void);
+        let async_result = poll.get_nth_param(1).unwrap().into_pointer_value();
+        self.async_results.push(async_result);
         for stmt in body {
             self.emit_stmt(stmt, poll)?;
         }
         if !self.current_block_terminated() {
-            let result = poll.get_nth_param(1).unwrap().into_pointer_value();
-            let fulfill = self.declare_libc_fn(
-                "rsts_promise_fulfill",
-                &[pointer.into(), pointer.into(), pointer.into()],
-                Some(self.context.i32_type().into()),
-            );
-            self.builder
-                .build_call(
-                    fulfill,
-                    &[
-                        result.into(),
-                        pointer.const_null().into(),
-                        pointer.const_null().into(),
-                    ],
-                    "async.main.fulfill",
-                )
-                .unwrap();
-            self.builder
-                .build_return(Some(&self.context.i32_type().const_int(1, false)))
-                .unwrap();
+            self.emit_async_void_ready(async_result);
         }
+        self.async_results.pop();
         self.return_types.pop();
         self.pop_scope();
 
@@ -1902,6 +1887,29 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         self.builder.build_return(Some(&status)).unwrap();
         Ok(())
+    }
+
+    pub(super) fn emit_async_void_ready(&mut self, result: PointerValue<'ctx>) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let fulfill = self.declare_libc_fn(
+            "rsts_promise_fulfill",
+            &[pointer.into(), pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        self.builder
+            .build_call(
+                fulfill,
+                &[
+                    result.into(),
+                    pointer.const_null().into(),
+                    pointer.const_null().into(),
+                ],
+                "async.fulfill.void",
+            )
+            .unwrap();
+        self.builder
+            .build_return(Some(&self.context.i32_type().const_int(1, false)))
+            .unwrap();
     }
 
     pub(super) fn ensure_main_and_emit(&mut self, stmt: &Stmt) -> Result<(), String> {
@@ -2152,12 +2160,6 @@ fn validate_codegen_item(item: &Item) -> Result<(), String> {
             if *is_async {
                 if name != "main" || !params.is_empty() || !is_promise_void(ret_type) {
                     return Err("error: the first async codegen slice supports only `async function main(): Promise<void>` without parameters".to_string());
-                }
-                if stmts_contain_return(body) {
-                    return Err(
-                        "error: explicit `return` in async functions is not implemented yet"
-                            .to_string(),
-                    );
                 }
             }
             for param in params {
@@ -2530,34 +2532,4 @@ fn is_promise_void(ty: &Type) -> bool {
         Type::Apply { name, args }
             if name == "Promise" && args.as_slice() == [Type::Void]
     )
-}
-
-fn stmts_contain_return(stmts: &[Stmt]) -> bool {
-    stmts.iter().any(|stmt| match stmt.kind() {
-        StmtKind::Return(_) => true,
-        StmtKind::While { body, .. }
-        | StmtKind::DoWhile { body, .. }
-        | StmtKind::For { body, .. }
-        | StmtKind::ForOf { body, .. }
-        | StmtKind::ForIn { body, .. } => stmts_contain_return(body),
-        StmtKind::Switch { cases, default, .. } => {
-            cases.iter().any(|case| stmts_contain_return(&case.body))
-                || default.as_deref().is_some_and(stmts_contain_return)
-        }
-        StmtKind::Match { arms, default, .. } => {
-            arms.iter().any(|arm| stmts_contain_return(&arm.body))
-                || default.as_deref().is_some_and(stmts_contain_return)
-        }
-        StmtKind::TryCatch {
-            try_body,
-            catch_body,
-            finally_body,
-            ..
-        } => {
-            stmts_contain_return(try_body)
-                || stmts_contain_return(catch_body)
-                || finally_body.as_deref().is_some_and(stmts_contain_return)
-        }
-        _ => false,
-    })
 }

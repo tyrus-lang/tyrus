@@ -29,6 +29,7 @@ fn emits_async_main_for_the_tokio_runtime() {
         async function main(): Promise<void> {
             console.log("async main");
             console.log("assert:", "async main");
+            return;
         }
     "#;
     let tokens = rsts_core::lexer::lex(source).unwrap();

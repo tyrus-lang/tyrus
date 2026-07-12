@@ -64,6 +64,8 @@ pub struct Codegen<'ctx> {
     generic_specializations: HashMap<String, FunctionValue<'ctx>>,
     type_substitutions: Vec<HashMap<String, Type>>,
     return_types: Vec<Type>,
+    /// Result Promise for the currently emitted async poll function.
+    async_results: Vec<PointerValue<'ctx>>,
     type_aliases: HashMap<String, Type>,
     interfaces: HashMap<String, Vec<Field>>,
     /// Resolved enums, keyed by name, for member lowering and repr resolution.

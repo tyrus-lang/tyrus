@@ -288,6 +288,17 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             StmtKind::Return(expr) => {
+                if expr.is_none() {
+                    if let Some(result) = self.async_results.last().copied() {
+                        self.emit_pending_finally(fn_val, false, None)?;
+                        if self.current_block_terminated() {
+                            return Ok(());
+                        }
+                        self.emit_pending_validation_cleanups(None);
+                        self.emit_async_void_ready(result);
+                        return Ok(());
+                    }
+                }
                 match expr {
                     Some(e) => {
                         if matches!(self.return_types.last(), Some(Type::Void)) {
