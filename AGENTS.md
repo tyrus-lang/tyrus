@@ -1,5 +1,14 @@
 # Regras do projeto rsts
 
+## Regra zero: oriente-se pelo graphify antes de explorar o código
+
+- **Antes de qualquer exploração de código, rode o graphify.** Isto vale para toda pergunta do tipo "onde está", "quem chama", "como funciona" ou "o que quebra se eu mudar": use `graphify query "<pergunta>"`, `graphify explain "<conceito>"` ou `graphify path "<A>" "<B>"` **antes** de `grep`, `find`, `rg` ou de abrir arquivos de código para entender a estrutura.
+- A única exceção é quando você **já sabe** o arquivo e a linha exatos e vai apenas editar ou depurar aquele trecho; aí pode ler e alterar direto. Descobrir onde fica o trecho não é exceção: isso é exploração e exige o graphify primeiro.
+- Arquivos sujos em `graphify-out/` são esperados e **não** são motivo para pular o graphify. Só pule se a tarefa for justamente sobre grafo desatualizado ou incorreto, ou se o usuário disser explicitamente para não usar.
+- **Depois de modificar código, rode `graphify update .`** para manter o grafo em dia (só AST, sem custo de API).
+- Esta regra vale igualmente para subagentes: inclua-a no prompt de todo subagente que for explorar código.
+- Os detalhes de cada comando estão na seção `graphify` no fim deste arquivo.
+
 ## Comunicação
 
 - Sempre se comunique com o usuário em português.
