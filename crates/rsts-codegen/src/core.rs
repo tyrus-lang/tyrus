@@ -1808,23 +1808,33 @@ impl<'ctx> Codegen<'ctx> {
         self.return_types.push(Type::Void);
         let async_result = poll.get_nth_param(1).unwrap().into_pointer_value();
         self.async_results.push(async_result);
-        let await_index = body.iter().position(|stmt| {
-            matches!(stmt.kind(), StmtKind::Expr(expr) if matches!(expr.kind(), ExprKind::Await(_)))
-        });
-        if await_index.is_some() && name != "main" {
+        let await_indices: Vec<usize> = body
+            .iter()
+            .enumerate()
+            .filter_map(|(index, stmt)| {
+                matches!(stmt.kind(), StmtKind::Expr(expr) if matches!(expr.kind(), ExprKind::Await(_)))
+                    .then_some(index)
+            })
+            .collect();
+        if !await_indices.is_empty() && name != "main" {
             return Err(
                 "error: the current async codegen slice supports `await` only in `async main`"
                     .to_string(),
             );
         }
-        if await_index.is_some_and(|index| index != 0) {
-            return Err("error: the current async codegen slice requires `await` to be the first statement in `async main`".to_string());
+        if let Some(last_await) = await_indices.last().copied() {
+            if body[..last_await]
+                .iter()
+                .any(|stmt| matches!(stmt.kind(), StmtKind::VarDecl { .. }))
+            {
+                return Err("error: local bindings that remain in a body with a later `await` are not supported by the current async frame".to_string());
+            }
         }
-        let frame_type = await_index.map(|_| {
+        let frame_type = (!await_indices.is_empty()).then(|| {
             self.context
                 .struct_type(&[self.context.i32_type().into(), pointer.into()], false)
         });
-        if let (Some(index), Some(frame_type)) = (await_index, frame_type) {
+        if let Some(frame_type) = frame_type {
             let frame = poll.get_nth_param(0).unwrap().into_pointer_value();
             let state_pointer = self
                 .builder
@@ -1839,94 +1849,128 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .unwrap()
                 .into_int_value();
-            let initial = self.context.append_basic_block(poll, "async.initial");
-            let resumed = self.context.append_basic_block(poll, "async.resumed");
-            let is_resumed = self
-                .builder
-                .build_int_compare(
-                    inkwell::IntPredicate::EQ,
-                    state,
-                    self.context.i32_type().const_int(1, false),
-                    "async.is_resumed",
-                )
-                .unwrap();
-            self.builder
-                .build_conditional_branch(is_resumed, resumed, initial)
-                .unwrap();
-
-            self.builder.position_at_end(initial);
-            for stmt in &body[..index] {
-                self.emit_stmt(stmt, poll)?;
+            let segments: Vec<_> = (0..=await_indices.len())
+                .map(|index| {
+                    self.context
+                        .append_basic_block(poll, &format!("async.state.{index}"))
+                })
+                .collect();
+            for next_state in 1..=await_indices.len() {
+                let matches_state = self
+                    .builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::EQ,
+                        state,
+                        self.context.i32_type().const_int(next_state as u64, false),
+                        &format!("async.is_state.{next_state}"),
+                    )
+                    .unwrap();
+                let fallback = if next_state == await_indices.len() {
+                    segments[0]
+                } else {
+                    self.context
+                        .append_basic_block(poll, &format!("async.dispatch.{next_state}"))
+                };
+                self.builder
+                    .build_conditional_branch(matches_state, segments[next_state], fallback)
+                    .unwrap();
+                if next_state != await_indices.len() {
+                    self.builder.position_at_end(fallback);
+                }
             }
-            let StmtKind::Expr(await_expr) = body[index].kind() else {
-                unreachable!()
-            };
-            let ExprKind::Await(dependency_expr) = await_expr.kind() else {
-                unreachable!()
-            };
-            let dependency = self.emit_expr(dependency_expr)?.into_pointer_value();
-            let dependency_pointer = self
-                .builder
-                .build_struct_gep(frame_type, frame, 1, "async.frame.dependency")
-                .unwrap();
-            self.builder
-                .build_store(dependency_pointer, dependency)
-                .unwrap();
-            self.builder
-                .build_store(state_pointer, self.context.i32_type().const_int(1, false))
-                .unwrap();
-            let task = poll.get_nth_param(2).unwrap().into_pointer_value();
-            let retain = self.declare_libc_fn(
-                "rsts_async_task_retain",
-                &[pointer.into()],
-                Some(pointer.into()),
-            );
-            self.builder.build_call(retain, &[task.into()], "").unwrap();
-            let wake = self.declare_libc_fn("rsts_async_task_wake", &[pointer.into()], None);
-            let on_settle = self.declare_libc_fn(
-                "rsts_promise_on_settle",
-                &[pointer.into(), pointer.into(), pointer.into()],
-                Some(self.context.i32_type().into()),
-            );
-            self.builder
-                .build_call(
-                    on_settle,
-                    &[
-                        dependency.into(),
-                        wake.as_global_value().as_pointer_value().into(),
-                        task.into(),
-                    ],
-                    "async.await.register",
-                )
-                .unwrap();
-            self.builder
-                .build_return(Some(&self.context.i32_type().const_zero()))
-                .unwrap();
 
-            self.builder.position_at_end(resumed);
-            let dependency_pointer = self
-                .builder
-                .build_struct_gep(frame_type, frame, 1, "async.frame.dependency")
-                .unwrap();
-            let dependency = self
-                .builder
-                .build_load(pointer, dependency_pointer, "async.await.dependency")
-                .unwrap()
-                .into_pointer_value();
-            let await_ready = self.declare_libc_fn(
-                "rsts_promise_await",
-                &[pointer.into()],
-                Some(pointer.into()),
-            );
-            self.builder
-                .build_call(await_ready, &[dependency.into()], "async.await.ready")
-                .unwrap();
-            let promise_free = self.declare_libc_fn("rsts_promise_free", &[pointer.into()], None);
-            self.builder
-                .build_call(promise_free, &[dependency.into()], "")
-                .unwrap();
-            for stmt in &body[index + 1..] {
-                self.emit_stmt(stmt, poll)?;
+            for segment_index in 0..segments.len() {
+                self.builder.position_at_end(segments[segment_index]);
+                if segment_index > 0 {
+                    let dependency_pointer = self
+                        .builder
+                        .build_struct_gep(frame_type, frame, 1, "async.frame.dependency")
+                        .unwrap();
+                    let dependency = self
+                        .builder
+                        .build_load(pointer, dependency_pointer, "async.await.dependency")
+                        .unwrap()
+                        .into_pointer_value();
+                    let await_ready = self.declare_libc_fn(
+                        "rsts_promise_await",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    self.builder
+                        .build_call(await_ready, &[dependency.into()], "async.await.ready")
+                        .unwrap();
+                    let promise_free =
+                        self.declare_libc_fn("rsts_promise_free", &[pointer.into()], None);
+                    self.builder
+                        .build_call(promise_free, &[dependency.into()], "")
+                        .unwrap();
+                }
+
+                let start = if segment_index == 0 {
+                    0
+                } else {
+                    await_indices[segment_index - 1] + 1
+                };
+                let end = await_indices
+                    .get(segment_index)
+                    .copied()
+                    .unwrap_or(body.len());
+                for stmt in &body[start..end] {
+                    self.emit_stmt(stmt, poll)?;
+                }
+                if self.current_block_terminated() || segment_index == await_indices.len() {
+                    continue;
+                }
+
+                let StmtKind::Expr(await_expr) = body[await_indices[segment_index]].kind() else {
+                    unreachable!()
+                };
+                let ExprKind::Await(dependency_expr) = await_expr.kind() else {
+                    unreachable!()
+                };
+                let dependency = self.emit_expr(dependency_expr)?.into_pointer_value();
+                let dependency_pointer = self
+                    .builder
+                    .build_struct_gep(frame_type, frame, 1, "async.frame.dependency")
+                    .unwrap();
+                self.builder
+                    .build_store(dependency_pointer, dependency)
+                    .unwrap();
+                self.builder
+                    .build_store(
+                        state_pointer,
+                        self.context
+                            .i32_type()
+                            .const_int((segment_index + 1) as u64, false),
+                    )
+                    .unwrap();
+                let task = poll.get_nth_param(2).unwrap().into_pointer_value();
+                let retain = self.declare_libc_fn(
+                    "rsts_async_task_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder.build_call(retain, &[task.into()], "").unwrap();
+                let wake = self.declare_libc_fn("rsts_async_task_wake", &[pointer.into()], None);
+                let on_settle = self.declare_libc_fn(
+                    "rsts_promise_on_settle",
+                    &[pointer.into(), pointer.into(), pointer.into()],
+                    Some(self.context.i32_type().into()),
+                );
+                self.builder
+                    .build_call(
+                        on_settle,
+                        &[
+                            dependency.into(),
+                            wake.as_global_value().as_pointer_value().into(),
+                            task.into(),
+                        ],
+                        "async.await.register",
+                    )
+                    .unwrap();
+                self.builder
+                    .build_return(Some(&self.context.i32_type().const_zero()))
+                    .unwrap();
             }
         } else {
             for stmt in body {

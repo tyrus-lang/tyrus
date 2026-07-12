@@ -15,8 +15,9 @@ rsts supports parsing and type checking for `async`, `await`, and `Promise<T>`.
 - The Language Server offers Quick Fixes for redundant `return await` and for adding `async` to an enclosing non-async function when the edit is deterministic.
 - The Language Server shows native hover for `Promise<T>` and planned completions for Promise static and instance methods.
 - Code generation supports parameterless named async functions returning `Promise<void>`.
-- A parameterless `async function main(): Promise<void>` can suspend once when its first statement is a top-level `await` expression statement and resume after the awaited function completes.
-- Async functions with parameters, non-void Promise payloads, multiple or nested suspension points, async closures, and explicit async value returns still produce unsupported-codegen errors.
+- A parameterless `async function main(): Promise<void>` can suspend and resume at multiple top-level `await` expression statements, with ordinary statements before, between, and after them.
+- Local bindings before a later suspension point are rejected until local values can be stored in the async frame.
+- Async functions with parameters, non-void Promise payloads, nested suspension points, async closures, and explicit async value returns still produce unsupported-codegen errors.
 
 ## Example
 
@@ -24,4 +25,4 @@ rsts supports parsing and type checking for `async`, `await`, and `Promise<T>`.
 
 ## Runtime Status
 
-Async and await remain experimental in v0.1.0. The executable subset is currently limited to parameterless `Promise<void>` functions and one initial top-level suspension point in `async main`.
+Async and await remain experimental in v0.1.0. The executable subset is currently limited to parameterless `Promise<void>` functions and top-level suspension points in `async main` without local bindings that cross a later suspension.

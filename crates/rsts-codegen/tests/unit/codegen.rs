@@ -50,17 +50,43 @@ fn rejects_async_function_with_non_void_payload_before_its_codegen_slice() {
 }
 
 #[test]
-fn rejects_await_after_the_first_async_main_statement() {
+fn emits_multiple_top_level_await_states_in_async_main() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            console.log("before");
+            await load();
+            console.log("between");
+            await load();
+            console.log("after");
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-states-{}", std::process::id()));
+    compile(&program, "async_states", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.state.0"));
+    assert!(ir.contains("async.state.1"));
+    assert!(ir.contains("async.state.2"));
+    assert!(ir.contains("async.is_state.2"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn rejects_local_binding_before_a_later_await() {
     let error = compile_error(
         r#"
             async function load(): Promise<void> {}
             async function main(): Promise<void> {
-                console.log("before");
+                const message: string = "before";
                 await load();
+                console.log(message);
             }
         "#,
     );
-    assert!(error.contains("requires `await` to be the first statement in `async main`"));
+    assert!(error.contains("local bindings that remain in a body with a later `await`"));
 }
 
 #[test]

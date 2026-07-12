@@ -5,8 +5,13 @@ async function load(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+    console.log("before awaits");
+    console.log("assert:", "before awaits");
     await load();
-    console.log("await resumed main");
-    console.log("assert:", "await resumed main");
+    console.log("between awaits");
+    console.log("assert:", "between awaits");
+    await load();
+    console.log("after awaits");
+    console.log("assert:", "after awaits");
 }
 ```

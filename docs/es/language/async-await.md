@@ -15,8 +15,9 @@ rsts soporta parsing y type checking para `async`, `await` y `Promise<T>`.
 - El Language Server ofrece Quick Fixes para `return await` redundante y para agregar `async` a la función non-async que contiene `await` cuando la edición es determinística.
 - El Language Server muestra hover nativo para `Promise<T>` y completions planeadas para métodos estáticos y de instancia de Promise.
 - La generación de código admite funciones async nombradas sin parámetros que retornan `Promise<void>`.
-- Una `async function main(): Promise<void>` sin parámetros puede suspenderse una vez cuando su primera instrucción es una expresión `await` de nivel superior y reanudarse después de que termine la función esperada.
-- Las funciones async con parámetros, payloads de Promise distintos de void, puntos de suspensión múltiples o anidados, closures async y retornos async explícitos con valor todavía producen errores de generación de código no soportado.
+- Una `async function main(): Promise<void>` sin parámetros puede suspenderse y reanudarse en múltiples expresiones `await` de nivel superior, con instrucciones comunes antes, entre y después de ellas.
+- Los bindings locales anteriores a una suspensión posterior se rechazan hasta que los valores locales puedan almacenarse en el frame async.
+- Las funciones async con parámetros, payloads de Promise distintos de void, puntos de suspensión anidados, closures async y retornos async explícitos con valor todavía producen errores de generación de código no soportado.
 
 ## Ejemplo
 
@@ -24,4 +25,4 @@ rsts soporta parsing y type checking para `async`, `await` y `Promise<T>`.
 
 ## Status de Runtime
 
-Async y await continúan experimentales en v0.1.0. El subconjunto ejecutable está limitado actualmente a funciones `Promise<void>` sin parámetros y un punto de suspensión inicial de nivel superior en `async main`.
+Async y await continúan experimentales en v0.1.0. El subconjunto ejecutable está limitado actualmente a funciones `Promise<void>` sin parámetros y puntos de suspensión de nivel superior en `async main` sin bindings locales que atraviesen una suspensión posterior.
