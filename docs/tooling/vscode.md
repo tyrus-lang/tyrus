@@ -29,7 +29,7 @@ VS Code, Neovim, Zed, and IntelliJ/WebStorm should receive the same diagnostics 
 
 Compiler and linter diagnostics appear as squiggles in the editor and in the Problems panel. By default, the extension also adds a translucent full-line background: red for errors and yellow for warnings. The squiggle and its precise source range remain visible.
 
-Set `rsts.diagnostics.highlightWholeLine` to `false` in the VS Code settings to disable the full-line background without changing diagnostics.
+Set `rsts.diagnostics.highlightWholeLine` to `false` in `settings.json` to disable the full-line background without changing diagnostics. Alternatively, press `Ctrl+,`, search for `rsts`, find **Rsts › Diagnostics: Highlight Whole Line**, and clear the checkbox.
 
 ```rsts
 const maxUsers: u32 = "100"; // [!code error]
