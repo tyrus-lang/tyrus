@@ -147,9 +147,9 @@ const main = (): void => {
 
 ```text
 error[E0384]: cannot assign to immutable variable `limit`
-  at 4:17
-          console.log(limit);
-                      ^^^^^
+  at 3:5
+          limit = 2;
+          ^^^^^^^^^^
   help: declare `limit` with `let` to allow assignment
 ```
 ```text
@@ -172,9 +172,9 @@ const main = (): void => {
 
 ```text
 error[E0599]: no method named `doesNotExist` for type `string`
-  at 1:1
-      const main = (): void => {
-      ^
+  at 3:17
+          console.log(name.doesNotExist());
+                      ^^^^^^^^^^^^^^^^^^^
   help: check the member name and the receiver type; hover the value to see its type
 ```
 
@@ -194,9 +194,9 @@ const main = (): void => {
 
 ```text
 error[E0609]: no field `y` on type `Point`
-  at 1:1
-      interface Point {
-      ^
+  at 7:17
+          console.log(point.y);
+                      ^^^^^^^
   help: check the member name and the receiver type; hover the value to see its type
 ```
 
@@ -213,9 +213,9 @@ const main = (): void => {
 
 ```text
 error[E0061]: function `add` expects at least 2 argument(s), but 1 were provided
-  at 5:17
-          console.log(add(1, 2));
-                      ^^^
+  at 4:17
+          console.log(add(1));
+                      ^^^^^^
 ```
 
 ## E0716: force unwrap of an optional, with a later guarded use
@@ -302,9 +302,9 @@ const main = (): void => {
 
 ```text
 error[E0369]: operator `-` cannot be applied to `boolean` and `integer literal`
-  at 1:1
-      const main = (): void => {
-      ^
+  at 3:24
+          const total: i32 = flag - 1;
+                             ^^^^^^^^
 ```
 
 ## async-await-outside-async
@@ -336,7 +336,7 @@ const main = (): void => {
 
 ```text
 error[unsupported-null-literal]: `null` is not a value in rsts; use `T?` for nullable types and omit optional values instead
-  at 1:1
-      const main = (): void => {
-      ^
+  at 2:25
+          const value: i32? = null;
+                              ^^^^
 ```

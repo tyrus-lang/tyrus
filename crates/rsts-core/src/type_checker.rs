@@ -198,6 +198,14 @@ enum ControlContext {
 }
 
 pub struct TypeChecker {
+    /// The AST node currently being checked, innermost last.
+    ///
+    /// Every diagnostic raised while checking a node anchors on that node. This
+    /// is what replaces re-finding a name in the token stream: two mentions of
+    /// the same symbol are different nodes with different spans, so an error can
+    /// no longer land on the wrong one. A call site with a more precise anchor
+    /// still passes it explicitly through `error_at`.
+    span_stack: Vec<Span>,
     scopes: Vec<HashMap<String, Symbol>>,
     validator_facts: Vec<HashMap<String, ValidatorFacts>>,
     diagnostics: Vec<CheckDiagnostic>,
@@ -253,6 +261,7 @@ impl Default for TypeChecker {
 impl TypeChecker {
     pub fn new() -> Self {
         Self {
+            span_stack: Vec::new(),
             scopes: vec![HashMap::new()],
             validator_facts: vec![HashMap::new()],
             diagnostics: Vec::new(),
@@ -1197,6 +1206,12 @@ impl TypeChecker {
     }
 
     fn check_stmt(&mut self, statement: &Stmt) {
+        self.span_stack.push(statement.span);
+        self.check_stmt_kind(statement);
+        self.span_stack.pop();
+    }
+
+    fn check_stmt_kind(&mut self, statement: &Stmt) {
         match statement.kind() {
             StmtKind::VarDecl {
                 mutable,
@@ -2514,6 +2529,13 @@ impl TypeChecker {
     }
 
     fn check_expr_inner(&mut self, expr: &Expr) -> ValueType {
+        self.span_stack.push(expr.span);
+        let result = self.check_expr_kind(expr);
+        self.span_stack.pop();
+        result
+    }
+
+    fn check_expr_kind(&mut self, expr: &Expr) -> ValueType {
         // `styleText(...)` and `styleText.a.b(...)` are recognized by shape and
         // always produce a `string`; intercept before the generic call paths.
         if let Some(styled) = self.check_style_text(expr) {
@@ -4001,21 +4023,23 @@ impl TypeChecker {
                 );
             }
             if mutates {
+                // The receiver is what cannot be mutated, so the caret belongs on
+                // it rather than on the whole call.
                 if readonly_receiver {
-                    self.error(
+                    self.error_at(
                         "E2540",
                         format!("cannot call mutating method `{method}` on readonly array"),
-                        expression_subject(object),
+                        object.span,
                     );
                 }
                 if let ExprKind::Ident(name) = object.kind() {
                     if self.lookup(name).is_some_and(|symbol| !symbol.mutable) {
-                        self.error(
+                        self.error_at(
                             "E0384",
                             format!(
                                 "cannot call mutating method `{method}` on immutable array `{name}`"
                             ),
-                            Some(name),
+                            object.span,
                         );
                     }
                 }
@@ -7323,14 +7347,25 @@ impl TypeChecker {
     /// Kept only for the diagnostics not yet migrated to [`error_at`]; it goes
     /// away with the last of them.
     fn error(&mut self, code: &'static str, message: String, subject: Option<&str>) {
+        let span = self.current_span();
         self.diagnostics.push(CheckDiagnostic {
             code,
             severity: CheckSeverity::Error,
             message,
-            span: None,
+            span,
             subject: subject.map(str::to_string),
             prefer_declaration: false,
         });
+    }
+
+    /// The span of the node being checked, or `None` when it was synthesized and
+    /// has no place in the source. `None` keeps the old name-based fallback, so a
+    /// synthetic node never publishes a caret at the first byte of the file.
+    fn current_span(&self) -> Option<Span> {
+        self.span_stack
+            .last()
+            .copied()
+            .filter(|span| !span.is_dummy())
     }
 
     fn error_on_declaration(&mut self, code: &'static str, message: String, subject: Option<&str>) {

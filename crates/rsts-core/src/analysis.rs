@@ -504,24 +504,25 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let mut break_sites_used: Vec<Range<usize>> = Vec::new();
     let mut continue_sites_used: Vec<Range<usize>> = Vec::new();
     for diagnostic in check_result.diagnostics {
-        // A diagnostic that carries the span of the node it came from is already
-        // anchored, and nothing below may move it. Only the ones still reported by
-        // name fall back to searching the token stream, which cannot tell two
-        // mentions of the same name apart and so lands on the last one.
-        let anchored = diagnostic.span.is_some();
+        // The node the diagnostic came from, when it carries one.
+        let node = diagnostic.span.map(Span::to_range);
+        // The name-based search stays useful as a *refinement*: `badHandler` in
+        // `app.get(..., { handler: badHandler })` is a tighter anchor than the
+        // whole call. It is only trusted when it lands inside the node, which is
+        // checked below — outside the node it is the old bug, a caret jumping to
+        // a different occurrence of the same name.
         let mut range = diagnostic
-            .span
-            .map(Span::to_range)
-            .or_else(|| {
-                diagnostic.subject.as_deref().and_then(|subject| {
-                    find_subject_range(
-                        subject,
-                        &symbols,
-                        &references,
-                        diagnostic.prefer_declaration,
-                    )
-                })
+            .subject
+            .as_deref()
+            .and_then(|subject| {
+                find_subject_range(
+                    subject,
+                    &symbols,
+                    &references,
+                    diagnostic.prefer_declaration,
+                )
             })
+            .or_else(|| node.clone())
             .unwrap_or_else(|| fallback_diagnostic_range(&diagnostic.message, &tokens));
         let mut message = diagnostic.message;
         let mut related = Vec::new();
@@ -741,12 +742,18 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 help.push(hint);
             }
         }
-        // The node's own span is the truth. The blocks above may enrich a
-        // diagnostic with related labels and help, but they may not move an
-        // anchor that the AST already knows.
-        if let Some(span) = diagnostic.span {
-            debug_assert!(anchored);
-            range = span.to_range();
+        // The node the diagnostic came from bounds the anchor. A dedicated
+        // locator above may still *refine* it — pointing at the `break` keyword
+        // inside a `break` statement, or at the offending flag inside a regex
+        // literal — because those ranges lie within the node. What a locator may
+        // no longer do is land outside the node: that is the old bug, where a
+        // name was re-found in the token stream and the caret jumped to a
+        // different occurrence of the same symbol.
+        if let Some(node) = node {
+            let refines_the_node = range.start >= node.start && range.end <= node.end;
+            if !refines_the_node {
+                range = node;
+            }
         }
         diagnostics.push(AnalysisDiagnostic {
             code: diagnostic.code.to_string(),
