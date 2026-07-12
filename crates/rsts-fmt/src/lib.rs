@@ -53,12 +53,10 @@ pub fn format_source(source: &str, config: &Config) -> String {
             .push((is_trailing, comment.text.trim_end().to_string()));
     }
 
-    let tokens = match rsts_core::lexer::lex(source) {
-        Ok(tokens) => tokens,
+    let mut parser = match Parser::from_source(source) {
+        Ok(parser) => parser,
         Err(_) => return source.to_string(),
     };
-
-    let mut parser = Parser::new(tokens);
     let mut program = match parser.parse_program() {
         Ok(p) => p,
         Err(_) => return source.to_string(),

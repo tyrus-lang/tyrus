@@ -343,7 +343,8 @@ fn lint_rules_with_tokens(
     config: &LintConfig,
 ) -> Vec<LintDiagnostic> {
     let parse_tokens = tokens.iter().map(|t| t.token.clone()).collect::<Vec<_>>();
-    let Ok(program) = Parser::new(parse_tokens).parse_program() else {
+    let parse_ranges = tokens.iter().map(|t| t.range.clone()).collect::<Vec<_>>();
+    let Ok(program) = Parser::new_with_ranges(parse_tokens, parse_ranges).parse_program() else {
         return Vec::new();
     };
     let context = LintContext {

@@ -294,9 +294,10 @@ impl ModuleLoader<'_> {
         self.visiting.push(path.to_path_buf());
         let source = fs::read_to_string(path)
             .map_err(|error| format!("error: could not read `{}`: {error}", path.display()))?;
-        let tokens = crate::lexer::lex(&source)
-            .map_err(|_| format!("error[lex] in `{}`: invalid token", path.display()))?;
-        let program = Parser::new(tokens)
+        // An imported module is parsed from its own source, so its nodes carry
+        // spans into that file rather than dummy ones.
+        let program = Parser::from_source(&source)
+            .map_err(|_| format!("error[lex] in `{}`: invalid token", path.display()))?
             .parse_program()
             .map_err(|error| format!("error[parse] in `{}`: {error}", path.display()))?;
 

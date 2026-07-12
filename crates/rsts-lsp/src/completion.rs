@@ -1131,11 +1131,11 @@ fn parse_validator_hover_arg(
 
 fn declared_type_completion_items(source: &str) -> Vec<CompletionItem> {
     let docs = extract_doc_comments(source);
-    let tokens = match rsts_core::lexer::lex(source) {
-        Ok(tokens) => tokens,
+    let mut parser = match Parser::from_source(source) {
+        Ok(parser) => parser,
         Err(_) => return Vec::new(),
     };
-    let program = match Parser::new(tokens).parse_program() {
+    let program = match parser.parse_program() {
         Ok(program) => program,
         Err(_) => return Vec::new(),
     };

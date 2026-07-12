@@ -981,8 +981,8 @@ fn inject_test_harness(program: &mut rsts_core::ast::Program) {
         "    console.log(\"failures:\", __rsts_failed);\n    if (__rsts_failed > 0) {\n        process.exit(1);\n    }\n};\n",
     );
 
-    let tokens = rsts_core::lexer::lex(&source).expect("internal: test harness must lex");
-    let harness_program = rsts_core::parser::Parser::new(tokens)
+    let harness_program = rsts_core::parser::Parser::from_source(&source)
+        .expect("internal: test harness must lex")
         .parse_program()
         .expect("internal: test harness must parse");
     let harness = harness_program

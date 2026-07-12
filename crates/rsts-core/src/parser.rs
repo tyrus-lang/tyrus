@@ -1,5 +1,6 @@
 use crate::ast::*;
 use crate::lexer::Token;
+use crate::span::Span;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -182,9 +183,26 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
 }
 
 impl Parser {
+    /// Parses tokens that carry no position. Every span this parser produces is
+    /// [`Span::DUMMY`], so a diagnostic built from it has nothing to anchor on.
+    /// Use it only when the AST shape is all that matters and the source text is
+    /// not at hand; prefer [`Parser::from_source`] everywhere else.
+    ///
+    /// The ranges used to be `index..index`, the token's position in the vector
+    /// rather than its position in the file, which reads like a real byte offset
+    /// and is not one. A dummy span at least admits that it points nowhere.
     pub fn new(tokens: Vec<Token>) -> Self {
-        let token_ranges = (0..tokens.len()).map(|index| index..index).collect();
+        let token_ranges = vec![Span::DUMMY.to_range(); tokens.len()];
         Self::new_with_ranges(tokens, token_ranges)
+    }
+
+    /// Lexes `source` and keeps every token's byte range, so the spans this
+    /// parser produces point at the real text. This is the constructor a
+    /// diagnostic can be anchored on.
+    pub fn from_source(source: &str) -> Result<Self, crate::lexer::LexError> {
+        let spanned = crate::lexer::lex_spanned(source)?;
+        let (tokens, ranges) = spanned.into_iter().unzip();
+        Ok(Self::new_with_ranges(tokens, ranges))
     }
 
     pub fn new_with_ranges(tokens: Vec<Token>, token_ranges: Vec<Range<usize>>) -> Self {
@@ -196,6 +214,43 @@ impl Parser {
             pending_error: None,
             depth: 0,
         }
+    }
+
+    /// The span of the token about to be consumed, or a dummy span at the end of
+    /// input.
+    // Wired into the AST nodes when `Expr` and `Stmt` start carrying a span.
+    #[allow(dead_code)]
+    pub(crate) fn current_span(&self) -> Span {
+        self.token_ranges
+            .get(self.pos)
+            .cloned()
+            .map_or(Span::DUMMY, Span::from)
+    }
+
+    /// The span of the token just consumed. A node that ends on the token the
+    /// parser has already moved past closes its span here.
+    #[allow(dead_code)]
+    pub(crate) fn previous_span(&self) -> Span {
+        self.pos
+            .checked_sub(1)
+            .and_then(|index| self.token_ranges.get(index))
+            .cloned()
+            .map_or(Span::DUMMY, Span::from)
+    }
+
+    /// Opens a span at the current token. Pair it with [`Parser::finish_span`],
+    /// which closes it on the last token the node consumed, so the node covers
+    /// exactly the text it was built from.
+    #[allow(dead_code)]
+    pub(crate) fn start_span(&self) -> Span {
+        self.current_span()
+    }
+
+    /// Closes a span opened by [`Parser::start_span`], covering every token the
+    /// node consumed.
+    #[allow(dead_code)]
+    pub(crate) fn finish_span(&self, start: Span) -> Span {
+        start.join(self.previous_span())
     }
 
     /// Increments the recursion depth, returning an error when it exceeds

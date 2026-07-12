@@ -4,8 +4,8 @@ use super::*;
 use rsts_core::doc_comments::DocComment;
 
 fn function_throws_from_source(source: &str, name: &str) -> Option<Vec<Type>> {
-    let tokens = rsts_core::lexer::lex(source).ok()?;
-    let program = rsts_core::parser::Parser::new(tokens)
+    let program = rsts_core::parser::Parser::from_source(source)
+        .ok()?
         .parse_program()
         .ok()?;
     let rsts_core::ast::Item::FnDecl { params, throws, .. } = program.items.iter().find(|item| matches!(item, rsts_core::ast::Item::FnDecl { name: item_name, .. } if item_name == name))? else {
