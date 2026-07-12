@@ -7,6 +7,66 @@ import {
 
 let client: LanguageClient | undefined;
 
+const errorLineDecoration = vscode.window.createTextEditorDecorationType({
+  isWholeLine: true,
+  backgroundColor: "rgba(255, 64, 64, 0.14)",
+  overviewRulerColor: "rgba(255, 64, 64, 0.85)",
+  overviewRulerLane: vscode.OverviewRulerLane.Full,
+});
+
+const warningLineDecoration = vscode.window.createTextEditorDecorationType({
+  isWholeLine: true,
+  backgroundColor: "rgba(255, 190, 0, 0.12)",
+  overviewRulerColor: "rgba(255, 190, 0, 0.85)",
+  overviewRulerLane: vscode.OverviewRulerLane.Full,
+});
+
+function supportsDiagnosticDecoration(document: vscode.TextDocument): boolean {
+  return document.languageId === "rsts" || document.languageId === "rsts-env";
+}
+
+function updateDiagnosticDecorations(editor: vscode.TextEditor): void {
+  const enabled = vscode.workspace
+    .getConfiguration("rsts", editor.document.uri)
+    .get<boolean>("diagnostics.highlightWholeLine", true);
+  if (!enabled || !supportsDiagnosticDecoration(editor.document)) {
+    editor.setDecorations(errorLineDecoration, []);
+    editor.setDecorations(warningLineDecoration, []);
+    return;
+  }
+
+  const errorLines = new Set<number>();
+  const warningLines = new Set<number>();
+  for (const diagnostic of vscode.languages.getDiagnostics(editor.document.uri)) {
+    const line = Math.min(
+      diagnostic.range.start.line,
+      Math.max(editor.document.lineCount - 1, 0),
+    );
+    if (diagnostic.severity === vscode.DiagnosticSeverity.Error) {
+      errorLines.add(line);
+      warningLines.delete(line);
+    } else if (
+      diagnostic.severity === vscode.DiagnosticSeverity.Warning &&
+      !errorLines.has(line)
+    ) {
+      warningLines.add(line);
+    }
+  }
+
+  const ranges = (lines: Set<number>): vscode.Range[] =>
+    [...lines]
+      .sort((left, right) => left - right)
+      .map((line) => editor.document.lineAt(line).range);
+  editor.setDecorations(errorLineDecoration, ranges(errorLines));
+  editor.setDecorations(warningLineDecoration, ranges(warningLines));
+}
+
+function updateVisibleDiagnosticDecorations(): void {
+  for (const editor of vscode.window.visibleTextEditors) {
+    updateDiagnosticDecorations(editor);
+  }
+}
+
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const configuration = vscode.workspace.getConfiguration("rsts");
   const command = configuration.get<string>("server.path", "rsts");
@@ -45,7 +105,27 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     serverOptions,
     clientOptions,
   );
-  context.subscriptions.push(client);
+  context.subscriptions.push(
+    client,
+    errorLineDecoration,
+    warningLineDecoration,
+    vscode.languages.onDidChangeDiagnostics((event) => {
+      const changed = new Set(event.uris.map((uri) => uri.toString()));
+      for (const editor of vscode.window.visibleTextEditors) {
+        if (changed.has(editor.document.uri.toString())) {
+          updateDiagnosticDecorations(editor);
+        }
+      }
+    }),
+    vscode.window.onDidChangeVisibleTextEditors(() => {
+      updateVisibleDiagnosticDecorations();
+    }),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration("rsts.diagnostics.highlightWholeLine")) {
+        updateVisibleDiagnosticDecorations();
+      }
+    }),
+  );
   try {
     await client.start();
   } catch (error) {
@@ -56,6 +136,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         "Check rsts.server.path.",
     );
   }
+  updateVisibleDiagnosticDecorations();
   // Formatting, diagnostics, hover, and completion are all provided by the
   // language server; the extension stays a thin client with no language logic.
 }

@@ -11,6 +11,7 @@ The extension currently provides:
 - editor configuration for comments, brackets, auto-closing pairs, surrounding pairs, and indentation;
 - Language Server startup through the `rsts lsp` command;
 - parser, semantic, ownership, import, and type diagnostics from the native rsts analysis pipeline;
+- translucent full-line highlighting for errors and warnings while preserving the standard diagnostic underline;
 - hover information for variables, parameters, functions, imports, and inferred expression types;
 - go to definition within the current file and across imported local modules;
 - find all references to a symbol across the whole project;
@@ -32,8 +33,31 @@ The extension currently provides:
 
 ## Configuration
 
+For `.rsts` files, the extension automatically provides these defaults without writing them to the user or workspace `settings.json`:
+
+```json
+"[rsts]": {
+  "editor.defaultFormatter": "rsts.rsts-language-support",
+  "editor.formatOnSave": true
+}
+```
+
+User and workspace settings still take precedence. Open VS Code Settings with `Ctrl+,` and search for `rsts`, or use `@ext:rsts.rsts-language-support` to show only this extension's settings.
+
 - `rsts.server.path`: path to the `rsts` executable used to start `rsts lsp`. Defaults to `rsts`.
 - `rsts.format.enable`: enables the `.rsts` document formatter. Defaults to `true`.
+- `rsts.diagnostics.highlightWholeLine`: highlights the full line behind errors and warnings while preserving the standard diagnostic underline. Defaults to `true`; set it to `false` to use only the editor's standard diagnostic presentation.
+
+## Testing a Warning
+
+The shortest default warning is `prefer-const`: declare a `let` binding and never reassign it.
+
+```rsts
+let message: string = "warning example";
+console.log(message);
+```
+
+The editor reports that `message` is never reassigned and offers a Quick Fix to replace `let` with `const`.
 
 ## Development
 

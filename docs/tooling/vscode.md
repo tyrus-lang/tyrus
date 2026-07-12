@@ -17,13 +17,17 @@ npm run package
 code --install-extension rsts-language-support-*.vsix
 ```
 
+The extension automatically selects itself as the default formatter for `.rsts` files and enables format on save. These defaults do not add entries to `settings.json`, and explicit user or workspace settings take precedence. Open Settings with `Ctrl+,` and search for `rsts`, or search for `@ext:rsts.rsts-language-support` to show only the extension settings.
+
 ::: tip Shared intelligence
 VS Code, Neovim, Zed, and IntelliJ/WebStorm should receive the same diagnostics and code intelligence from `rsts lsp`.
 :::
 
 ## Diagnostics
 
-Compiler and linter diagnostics appear as squiggles in the editor and in the Problems panel.
+Compiler and linter diagnostics appear as squiggles in the editor and in the Problems panel. By default, the extension also adds a translucent full-line background: red for errors and yellow for warnings. The squiggle and its precise source range remain visible.
+
+Set `rsts.diagnostics.highlightWholeLine` to `false` in the VS Code settings to disable the full-line background without changing diagnostics.
 
 ```rsts
 const maxUsers: u32 = "100"; // [!code error]

@@ -84,7 +84,19 @@
           "default": true,
           "scope": "resource",
           "description": "Enable/disable the rsts formatter. When enabled, the extension registers a DocumentFormattingEditProvider for .rsts files."
+        },
+        "rsts.diagnostics.highlightWholeLine": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Highlight the full line behind errors and warnings while preserving the editor's diagnostic underline."
         }
+      }
+    },
+    "configurationDefaults": {
+      "[rsts]": {
+        "editor.defaultFormatter": "rsts.rsts-language-support",
+        "editor.formatOnSave": true
       }
     },
     "jsonValidation": [
