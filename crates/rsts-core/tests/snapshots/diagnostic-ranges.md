@@ -26,9 +26,9 @@ const main = (): void => {
 
 ```text
 error[unhandled-throw]: call to `acceptAge` may throw `ValidationError`; catch it or add `throws ValidationError` to the enclosing function
-  at 11:9
-              acceptAge(readAge());
-              ^^^^^^^^^
+  at 8:5
+          acceptAge(readAge());
+          ^^^^^^^^^^^^^^^^^^^^
 ```
 
 ## validator-decorations-failed: an invalid field before a valid one

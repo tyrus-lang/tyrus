@@ -11,6 +11,7 @@ use crate::analysis::{AnalysisDiagnostic, AnalysisRelatedInformation, Diagnostic
 use crate::ast::{Expr, ExprKind, Field, Type, ValidatorDecorator};
 use crate::parser::Parser;
 use crate::project::ProjectConfig;
+use crate::span::Span;
 use crate::validators::{
     validate_decorator, validate_decorator_set, validate_literal_value, ValidatorDiagnostic,
     ValidatorDiagnosticSeverity,
@@ -75,6 +76,7 @@ impl EnvSchema {
                 readonly: true,
                 optional: false,
                 decorators: var.decorators.clone(),
+                span: Span::DUMMY,
             })
             .collect()
     }

@@ -3,6 +3,7 @@
 use super::*;
 use rsts_core::ast::ExprKind;
 use rsts_core::ast::StmtKind;
+use rsts_core::span::Span;
 
 impl<'ctx> Codegen<'ctx> {
     pub fn new(context: &'ctx Context, module_name: &str, optimize: bool) -> Self {
@@ -19,6 +20,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                     Field {
                         name: "path".to_string(),
@@ -26,6 +28,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                     Field {
                         name: "body".to_string(),
@@ -33,6 +36,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                     Field {
                         name: "params".to_string(),
@@ -40,6 +44,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                     Field {
                         name: "query".to_string(),
@@ -47,6 +52,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                     Field {
                         name: "headers".to_string(),
@@ -54,6 +60,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                     Field {
                         name: "cookies".to_string(),
@@ -61,6 +68,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                 ],
             ),
@@ -73,6 +81,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                     Field {
                         name: "body".to_string(),
@@ -80,6 +89,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                     Field {
                         name: "cookies".to_string(),
@@ -87,6 +97,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                 ],
             ),
@@ -99,6 +110,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: true,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                     Field {
                         name: "error".to_string(),
@@ -106,6 +118,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: true,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                     Field {
                         name: "message".to_string(),
@@ -113,6 +126,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: true,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                 ],
             ),
@@ -125,6 +139,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                     Field {
                         name: "methods".to_string(),
@@ -132,6 +147,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                     Field {
                         name: "allowedHeaders".to_string(),
@@ -139,6 +155,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                     Field {
                         name: "exposedHeaders".to_string(),
@@ -146,6 +163,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                     Field {
                         name: "credentials".to_string(),
@@ -153,6 +171,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                     Field {
                         name: "maxAge".to_string(),
@@ -160,6 +179,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     },
                 ],
             ),
@@ -174,6 +194,7 @@ impl<'ctx> Codegen<'ctx> {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 Field {
                     name: "validator".to_string(),
@@ -181,6 +202,7 @@ impl<'ctx> Codegen<'ctx> {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 Field {
                     name: "message".to_string(),
@@ -188,6 +210,7 @@ impl<'ctx> Codegen<'ctx> {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
             ],
         );
@@ -200,6 +223,7 @@ impl<'ctx> Codegen<'ctx> {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 Field {
                     name: "message".to_string(),
@@ -207,6 +231,7 @@ impl<'ctx> Codegen<'ctx> {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 Field {
                     name: "issues".to_string(),
@@ -216,6 +241,7 @@ impl<'ctx> Codegen<'ctx> {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
             ],
         );

@@ -112,6 +112,7 @@ impl Analyzer {
                     message: format!("`{name}` is declared but never assigned a value"),
                     subject: Some(name.clone()),
                     prefer_declaration: true,
+                    span: None,
                 });
             }
         }
@@ -386,6 +387,7 @@ impl Analyzer {
                 // The AST has no spans, so anchor on the declaration (stable)
                 // rather than an arbitrary later reference.
                 prefer_declaration: true,
+                span: None,
             });
         }
     }

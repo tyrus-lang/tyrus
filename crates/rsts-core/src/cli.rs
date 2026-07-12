@@ -6,6 +6,7 @@
 //! resolution). Keeping it here prevents the definitions from drifting apart.
 
 use crate::ast::{Field, Type};
+use crate::span::Span;
 
 /// A prompt option interface: its name and its fields, in declaration order.
 /// The field order is significant: it is the C-ABI struct layout the runtime
@@ -31,6 +32,7 @@ fn required(name: &str, ty: Type) -> Field {
         readonly: false,
         optional: false,
         decorators: Vec::new(),
+        span: Span::DUMMY,
     }
 }
 
@@ -41,6 +43,7 @@ fn optional(name: &str, ty: Type) -> Field {
         readonly: false,
         optional: true,
         decorators: Vec::new(),
+        span: Span::DUMMY,
     }
 }
 

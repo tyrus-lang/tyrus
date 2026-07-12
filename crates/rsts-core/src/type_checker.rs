@@ -4,6 +4,7 @@ use crate::ast::{
     contains_outer_topic, desugar_pipeline, resolve_enum, BinOp, Expr, Field, Item, MatchPattern,
     Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
 };
+use crate::span::Span;
 use crate::validators::{
     regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
     validate_literal_value, validator_display, validator_literal_key, ValidatorDiagnosticSeverity,
@@ -26,6 +27,15 @@ pub struct CheckDiagnostic {
     pub code: &'static str,
     pub severity: CheckSeverity,
     pub message: String,
+    /// Where the diagnostic belongs, taken from the AST node that produced it.
+    ///
+    /// This is the anchor `analysis.rs` publishes when it is present. `subject`
+    /// below is the mechanism it replaces: a textual name that has to be found
+    /// again in the token stream, which cannot tell two mentions of the same name
+    /// apart and so lands on the last one. Every diagnostic migrated to a span
+    /// stops depending on that search; `subject` stays only for the ones not
+    /// migrated yet, and goes away with the last of them.
+    pub span: Option<Span>,
     pub subject: Option<String>,
     pub prefer_declaration: bool,
 }
@@ -323,6 +333,7 @@ impl TypeChecker {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 Field {
                     name: "validator".to_string(),
@@ -330,6 +341,7 @@ impl TypeChecker {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 Field {
                     name: "message".to_string(),
@@ -337,6 +349,7 @@ impl TypeChecker {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
             ],
         );
@@ -351,6 +364,7 @@ impl TypeChecker {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 Field {
                     name: "message".to_string(),
@@ -358,6 +372,7 @@ impl TypeChecker {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 Field {
                     name: "issues".to_string(),
@@ -367,6 +382,7 @@ impl TypeChecker {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
             ],
         );
@@ -379,6 +395,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 crate::ast::Field {
                     name: "path".to_string(),
@@ -386,6 +403,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 crate::ast::Field {
                     name: "body".to_string(),
@@ -393,6 +411,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 crate::ast::Field {
                     name: "params".to_string(),
@@ -400,6 +419,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 crate::ast::Field {
                     name: "query".to_string(),
@@ -407,6 +427,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 crate::ast::Field {
                     name: "headers".to_string(),
@@ -414,6 +435,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 crate::ast::Field {
                     name: "cookies".to_string(),
@@ -421,6 +443,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
             ],
         );
@@ -433,6 +456,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 crate::ast::Field {
                     name: "body".to_string(),
@@ -440,6 +464,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 crate::ast::Field {
                     name: "cookies".to_string(),
@@ -447,6 +472,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
             ],
         );
@@ -459,6 +485,7 @@ impl TypeChecker {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 crate::ast::Field {
                     name: "error".to_string(),
@@ -466,6 +493,7 @@ impl TypeChecker {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 crate::ast::Field {
                     name: "message".to_string(),
@@ -473,6 +501,7 @@ impl TypeChecker {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
             ],
         );
@@ -485,6 +514,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 crate::ast::Field {
                     name: "methods".to_string(),
@@ -492,6 +522,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 crate::ast::Field {
                     name: "allowedHeaders".to_string(),
@@ -499,6 +530,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 crate::ast::Field {
                     name: "exposedHeaders".to_string(),
@@ -506,6 +538,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 crate::ast::Field {
                     name: "credentials".to_string(),
@@ -513,6 +546,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
                 crate::ast::Field {
                     name: "maxAge".to_string(),
@@ -520,6 +554,7 @@ impl TypeChecker {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 },
             ],
         );
@@ -2937,7 +2972,7 @@ impl TypeChecker {
                 callee,
                 type_args,
                 args,
-            } => self.check_call(callee, type_args, args),
+            } => self.check_call(callee, type_args, args, expr.span),
             ExprKind::MethodCall {
                 object,
                 method,
@@ -3410,8 +3445,14 @@ impl TypeChecker {
         }
     }
 
-    fn check_call(&mut self, callee: &str, type_args: &[Type], args: &[Expr]) -> ValueType {
-        self.check_call_effects(callee, args);
+    fn check_call(
+        &mut self,
+        callee: &str,
+        type_args: &[Type],
+        args: &[Expr],
+        span: Span,
+    ) -> ValueType {
+        self.check_call_effects(callee, args, span);
         // Built-in conversion and assertion functions, unless shadowed.
         if type_args.is_empty() && !self.has_symbol(callee) {
             if let Some(result) = self.check_conversion_builtin(callee, args) {
@@ -3610,7 +3651,7 @@ impl TypeChecker {
         ValueType::Known(*ret)
     }
 
-    fn check_call_effects(&mut self, callee: &str, args: &[Expr]) {
+    fn check_call_effects(&mut self, callee: &str, args: &[Expr], span: Span) {
         let effects = self.fn_throws.get(callee).cloned().unwrap_or_default();
         for effect in effects {
             if effect == Type::Named("ValidationError".to_string())
@@ -3618,11 +3659,11 @@ impl TypeChecker {
             {
                 continue;
             }
-            self.check_unhandled_effect(&effect, &format!("call to `{callee}`"), Some(callee));
+            self.check_unhandled_effect(&effect, &format!("call to `{callee}`"), span);
         }
     }
 
-    fn check_unhandled_effect(&mut self, effect: &Type, operation: &str, subject: Option<&str>) {
+    fn check_unhandled_effect(&mut self, effect: &Type, operation: &str, span: Span) {
         let caught = self.try_catch_type.last().is_some_and(|catch_type| {
             catch_type == effect
                 || matches!(catch_type, Type::Union(types) if types.contains(effect))
@@ -3632,10 +3673,10 @@ impl TypeChecker {
             .last()
             .is_some_and(|types| types.contains(effect));
         if !caught && !propagated {
-            self.error(
+            self.error_at(
                 "unhandled-throw",
                 format!("{operation} may throw `{effect}`; catch it or add `throws {effect}` to the enclosing function"),
-                subject,
+                span,
             );
         }
     }
@@ -5740,6 +5781,7 @@ impl TypeChecker {
                             readonly: true,
                             optional: false,
                             decorators: Vec::new(),
+                            span: Span::DUMMY,
                         });
                     }
                 }
@@ -7104,7 +7146,7 @@ impl TypeChecker {
                 self.check_unhandled_effect(
                     &Type::Named("ValidationError".to_string()),
                     &format!("validation of field `{}`", field.name),
-                    Some(&field.name),
+                    value.span,
                 );
             }
             for decorator in &field.decorators {
@@ -7122,6 +7164,7 @@ impl TypeChecker {
                             None => field.name.clone(),
                         }),
                         prefer_declaration: false,
+                        span: None,
                     });
                 }
             }
@@ -7158,6 +7201,7 @@ impl TypeChecker {
                             None => format!("call-arg:{callee}:{index}"),
                         }),
                         prefer_declaration: false,
+                        span: None,
                     });
                 }
             }
@@ -7249,14 +7293,41 @@ impl TypeChecker {
             message: diagnostic.message,
             subject: diagnostic.subject,
             prefer_declaration: false,
+            span: None,
         });
     }
 
+    /// Reports an error anchored on the node that produced it.
+    ///
+    /// This is the channel every diagnostic should use. The older [`error`]
+    /// below carries a name instead of a position, and `analysis.rs` has to find
+    /// that name again in the token stream — which is why an error could land on
+    /// the last mention of a symbol rather than the one that was wrong. A
+    /// `Span::DUMMY` means the node was synthesized and has no place in the
+    /// source, so the fallback still applies to it.
+    ///
+    /// [`error`]: Self::error
+    fn error_at(&mut self, code: &'static str, message: String, span: Span) {
+        self.diagnostics.push(CheckDiagnostic {
+            code,
+            severity: CheckSeverity::Error,
+            message,
+            span: (!span.is_dummy()).then_some(span),
+            subject: None,
+            prefer_declaration: false,
+        });
+    }
+
+    /// Reports an error by name, to be resolved by searching the token stream.
+    ///
+    /// Kept only for the diagnostics not yet migrated to [`error_at`]; it goes
+    /// away with the last of them.
     fn error(&mut self, code: &'static str, message: String, subject: Option<&str>) {
         self.diagnostics.push(CheckDiagnostic {
             code,
             severity: CheckSeverity::Error,
             message,
+            span: None,
             subject: subject.map(str::to_string),
             prefer_declaration: false,
         });
@@ -7269,6 +7340,7 @@ impl TypeChecker {
             message,
             subject: subject.map(str::to_string),
             prefer_declaration: true,
+            span: None,
         });
     }
 
@@ -7279,6 +7351,7 @@ impl TypeChecker {
             message,
             subject: subject.map(str::to_string),
             prefer_declaration: false,
+            span: None,
         });
     }
 }
@@ -7428,6 +7501,7 @@ fn const_assertion_type(expr: &Expr) -> Type {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 })
                 .collect(),
         ),
@@ -7509,6 +7583,7 @@ fn http_response_map_type(responses: &[(u16, Type)]) -> Type {
                 readonly: true,
                 optional: false,
                 decorators: Vec::new(),
+                span: Span::DUMMY,
             })
             .collect(),
     )
@@ -7949,6 +8024,7 @@ fn value_type_to_type(value: &ValueType) -> Option<Type> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     })
                 })
                 .collect(),

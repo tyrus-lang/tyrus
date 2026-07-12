@@ -7,6 +7,7 @@ use crate::ast::StmtKind;
 use crate::ast::{
     Expr, ExprKind, Field, Item, Param, Program, Stmt, TemplatePart, Type, TypeParam,
 };
+use crate::span::Span;
 use std::collections::HashMap;
 
 /// The built-in utility type names, resolved by the mapped-type/conditional
@@ -388,6 +389,7 @@ impl GenericDefs {
                     readonly: false,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 })
                 .collect();
             return Type::Object(fields);

@@ -1299,3 +1299,23 @@ fn a_parameter_span_covers_its_decorators() {
     assert_eq!(&source[params[0].span.to_range()], "@min(18) age: i32");
     assert_eq!(&source[params[1].span.to_range()], "name: string");
 }
+
+#[test]
+fn an_interface_field_span_covers_its_decorators() {
+    // A validator that fails on a field anchors on the field, decorator included,
+    // and must not swallow the `;` that ends it.
+    let source = "interface Filter {\n    @min(5)\n    pageSize: i32;\n\n    name: string;\n}\n";
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let Item::InterfaceDecl { fields, .. } = &program.items[0] else {
+        panic!("expected an interface declaration");
+    };
+
+    assert_eq!(
+        &source[fields[0].span.to_range()],
+        "@min(5)\n    pageSize: i32"
+    );
+    assert_eq!(&source[fields[1].span.to_range()], "name: string");
+}

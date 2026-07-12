@@ -2,6 +2,7 @@
 
 use super::*;
 use rsts_core::ast::ExprKind;
+use rsts_core::span::Span;
 
 /// Extract a compile-time integer value from a literal or negated literal,
 /// used to widen out-of-`i32`-range initializers during inference.
@@ -4100,6 +4101,7 @@ impl<'ctx> Codegen<'ctx> {
                         readonly: false,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     });
                 }
                 self.infer_exact_interface_type(&inferred)

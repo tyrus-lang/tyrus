@@ -2,6 +2,7 @@ use super::*;
 use crate::backend::is_lint_owned_analysis_diagnostic;
 use crate::server::{inferred_type_inlay_hint, is_valid_inlay_argument_range};
 use rsts_core::doc_comments::DocComment;
+use rsts_core::span::Span;
 
 #[test]
 fn validator_failed_is_language_owned_not_lint_owned() {
@@ -137,6 +138,7 @@ fn anonymous_object_diagnostic_finds_literal_fields() {
                 readonly: false,
                 optional: false,
                 decorators: Vec::new(),
+                span: Span::DUMMY,
             },
             Field {
                 name: "b".to_string(),
@@ -144,6 +146,7 @@ fn anonymous_object_diagnostic_finds_literal_fields() {
                 readonly: false,
                 optional: false,
                 decorators: Vec::new(),
+                span: Span::DUMMY,
             },
             Field {
                 name: "c".to_string(),
@@ -151,6 +154,7 @@ fn anonymous_object_diagnostic_finds_literal_fields() {
                 readonly: false,
                 optional: false,
                 decorators: Vec::new(),
+                span: Span::DUMMY,
             },
         ],
         &fields

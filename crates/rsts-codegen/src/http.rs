@@ -2,6 +2,7 @@
 
 use super::*;
 use rsts_core::ast::ExprKind;
+use rsts_core::span::Span;
 
 #[derive(Debug, Clone)]
 struct HttpSchemaHandler {
@@ -52,6 +53,7 @@ impl HttpRouteContract {
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
+                    span: Span::DUMMY,
                 })
                 .collect(),
         )
@@ -69,6 +71,7 @@ impl HttpRouteContract {
                         readonly: true,
                         optional: false,
                         decorators: Vec::new(),
+                        span: Span::DUMMY,
                     })
                     .collect(),
             )],

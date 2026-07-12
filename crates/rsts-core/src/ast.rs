@@ -556,6 +556,14 @@ pub struct Field {
     pub readonly: bool,
     pub optional: bool,
     pub decorators: Vec<ValidatorDecorator>,
+    /// Where the field was written, decorators included. A validator that fails
+    /// on this field anchors here.
+    ///
+    /// Only a field parsed from an interface or an object type has a real span.
+    /// A field the compiler builds to describe an inferred object type, a generic
+    /// substitution or a struct layout has no place in the source and says so
+    /// with [`Span::DUMMY`].
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]

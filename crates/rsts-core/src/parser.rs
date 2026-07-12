@@ -702,6 +702,10 @@ impl Parser {
         self.expect(&Token::LBrace)?;
         let mut fields = Vec::new();
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            // The field's span opens on its first token, which is the first
+            // decorator when it has one, so a validator failure anchors on the
+            // whole field.
+            let field_start = self.start_span();
             let decorators = self.parse_decorators()?;
             let readonly = matches!(self.peek(), Some(Token::Readonly));
             if readonly {
@@ -719,6 +723,7 @@ impl Parser {
             };
             self.expect(&Token::Colon)?;
             let ty = self.parse_type()?;
+            let span = self.finish_span(field_start);
             self.skip_semicolon();
             if matches!(self.peek(), Some(Token::Comma)) {
                 self.advance();
@@ -729,6 +734,7 @@ impl Parser {
                 readonly,
                 optional,
                 decorators,
+                span,
             });
         }
         self.expect(&Token::RBrace)?;
@@ -1131,6 +1137,10 @@ impl Parser {
             self.expect(&Token::LBrace)?;
             let mut fields = Vec::new();
             while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                // The field's span opens on its first token, which is the first
+                // decorator when it has one, so a validator failure anchors on the
+                // whole field.
+                let field_start = self.start_span();
                 let decorators = self.parse_decorators()?;
                 let readonly = matches!(self.peek(), Some(Token::Readonly));
                 if readonly {
@@ -1148,6 +1158,7 @@ impl Parser {
                 };
                 self.expect(&Token::Colon)?;
                 let ty = self.parse_type()?;
+                let span = self.finish_span(field_start);
                 self.skip_semicolon();
                 if matches!(self.peek(), Some(Token::Comma)) {
                     self.advance();
@@ -1158,6 +1169,7 @@ impl Parser {
                     readonly,
                     optional,
                     decorators,
+                    span,
                 });
             }
             self.expect(&Token::RBrace)?;

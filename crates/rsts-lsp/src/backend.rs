@@ -4,6 +4,7 @@ use super::*;
 use rsts_core::ast::ExprKind;
 use rsts_core::ast::StmtKind;
 use rsts_core::doc_comments::DocComment;
+use rsts_core::span::Span;
 
 fn function_throws_from_source(source: &str, name: &str) -> Option<Vec<Type>> {
     let program = rsts_core::parser::Parser::from_source(source)
@@ -944,6 +945,7 @@ fn infer_object_literal_fields(fields: &[(String, Expr)]) -> Option<Vec<Field>> 
                 readonly: false,
                 optional: false,
                 decorators: Vec::new(),
+                span: Span::DUMMY,
             })
         })
         .collect()

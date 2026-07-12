@@ -1,4 +1,5 @@
 use super::*;
+use crate::span::Span;
 
 #[test]
 fn invalid_token_diagnostic_uses_lexer_range() {
@@ -969,6 +970,7 @@ fn interface_import_resolves_correctly() {
             optional: false,
             readonly: false,
             decorators: Vec::new(),
+            span: Span::DUMMY,
         },
         Field {
             name: "y".to_string(),
@@ -976,6 +978,7 @@ fn interface_import_resolves_correctly() {
             optional: false,
             readonly: false,
             decorators: Vec::new(),
+            span: Span::DUMMY,
         },
     ];
     let source = r#"
@@ -1016,6 +1019,7 @@ fn account_interface_with_optional_and_readonly_fields() {
             readonly: true,
             optional: false,
             decorators: Vec::new(),
+            span: Span::DUMMY,
         },
         Field {
             name: "owner".to_string(),
@@ -1023,6 +1027,7 @@ fn account_interface_with_optional_and_readonly_fields() {
             readonly: false,
             optional: false,
             decorators: Vec::new(),
+            span: Span::DUMMY,
         },
         Field {
             name: "nickname".to_string(),
@@ -1030,6 +1035,7 @@ fn account_interface_with_optional_and_readonly_fields() {
             readonly: false,
             optional: true,
             decorators: Vec::new(),
+            span: Span::DUMMY,
         },
         Field {
             name: "active".to_string(),
@@ -1037,6 +1043,7 @@ fn account_interface_with_optional_and_readonly_fields() {
             readonly: false,
             optional: false,
             decorators: Vec::new(),
+            span: Span::DUMMY,
         },
     ];
     let source = r#"
@@ -1821,4 +1828,45 @@ fn break_inside_switch_case_points_at_the_break_and_explains() {
         .help
         .iter()
         .any(|help| help.contains("cases do not fall through")));
+}
+
+#[test]
+fn unhandled_throw_anchors_on_the_call_that_is_not_handled() {
+    // The original bug this whole migration exists to kill. The range used to be
+    // found by searching the token stream for the callee's name with `rfind`, so
+    // the error landed on the *last* mention of `acceptAge` — the call that is
+    // correctly wrapped in `try`/`catch`. It must land on the first one.
+    let source = r#"const readAge = (): i32 => 16;
+
+const acceptAge = (@min(18) age: i32): void => {
+    console.log(age);
+};
+
+const main = (): void => {
+    acceptAge(readAge());
+
+    try {
+        acceptAge(readAge());
+    } catch (error: ValidationError) {
+        console.log(error.message);
+    }
+};
+"#;
+    let diagnostics = analyze(source).diagnostics;
+    let unhandled: Vec<_> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "unhandled-throw")
+        .collect();
+    assert_eq!(unhandled.len(), 1, "expected exactly one unhandled call");
+
+    // The caret covers the offending call, and that call is the one outside the
+    // `try` block: the first of the two.
+    let anchored = &source[unhandled[0].range.clone()];
+    assert_eq!(anchored, "acceptAge(readAge())");
+    let first = source.find("acceptAge(readAge())").unwrap();
+    assert_eq!(unhandled[0].range.start, first);
+
+    // And it is not the call inside the `try`, which is handled.
+    let handled = source.rfind("acceptAge(readAge())").unwrap();
+    assert_ne!(unhandled[0].range.start, handled);
 }

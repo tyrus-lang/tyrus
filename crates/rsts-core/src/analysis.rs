@@ -8,6 +8,7 @@ use crate::borrow_checker::BorrowChecker;
 use crate::doc_comments::{doc_comment_before_decl, extract_doc_comments, DocComment};
 use crate::lexer::Token;
 use crate::parser::Parser;
+use crate::span::Span;
 use crate::type_checker::{CheckSeverity, TypeChecker};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
@@ -462,6 +463,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 message: diagnostic.message,
                 subject: diagnostic.subject,
                 prefer_declaration: false,
+                span: None,
             });
     }
     // Apply contextually inferred types (callback parameters and destructuring
@@ -502,16 +504,23 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let mut break_sites_used: Vec<Range<usize>> = Vec::new();
     let mut continue_sites_used: Vec<Range<usize>> = Vec::new();
     for diagnostic in check_result.diagnostics {
+        // A diagnostic that carries the span of the node it came from is already
+        // anchored, and nothing below may move it. Only the ones still reported by
+        // name fall back to searching the token stream, which cannot tell two
+        // mentions of the same name apart and so lands on the last one.
+        let anchored = diagnostic.span.is_some();
         let mut range = diagnostic
-            .subject
-            .as_deref()
-            .and_then(|subject| {
-                find_subject_range(
-                    subject,
-                    &symbols,
-                    &references,
-                    diagnostic.prefer_declaration,
-                )
+            .span
+            .map(Span::to_range)
+            .or_else(|| {
+                diagnostic.subject.as_deref().and_then(|subject| {
+                    find_subject_range(
+                        subject,
+                        &symbols,
+                        &references,
+                        diagnostic.prefer_declaration,
+                    )
+                })
             })
             .unwrap_or_else(|| fallback_diagnostic_range(&diagnostic.message, &tokens));
         let mut message = diagnostic.message;
@@ -731,6 +740,13 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             if let Some(hint) = common_help(diagnostic.code, diagnostic.subject.as_deref()) {
                 help.push(hint);
             }
+        }
+        // The node's own span is the truth. The blocks above may enrich a
+        // diagnostic with related labels and help, but they may not move an
+        // anchor that the AST already knows.
+        if let Some(span) = diagnostic.span {
+            debug_assert!(anchored);
+            range = span.to_range();
         }
         diagnostics.push(AnalysisDiagnostic {
             code: diagnostic.code.to_string(),
