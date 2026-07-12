@@ -18,7 +18,7 @@
   },
   "keywords": [],
   "author": "TitenQ <titenq@gmail.com> (https://github.com/titenq)",
-  "license": "GPL-3.0",
+  "license": "MIT",
   "type": "module",
   "bugs": {
     "url": "https://github.com/titenq/rsts/issues"

@@ -2,7 +2,7 @@
 
 **TypeScript syntax. Rust semantics.**
 
-`rsts` is a compiled, systems programming language that combines the familiar syntax of TypeScript with the memory safety guarantees of Rust — ownership, borrowing, and zero garbage collection — compiled to native binaries via LLVM.
+`rsts` is a compiled, systems programming language that combines familiar TypeScript syntax with Rust-inspired ownership and borrowing analysis, compiled to native binaries via LLVM. The current compiler does not claim the complete memory-safety guarantees of Rust.
 
 ---
 
@@ -20,7 +20,7 @@ Rust solves those problems with ownership and borrowing, but has a steep learnin
 
 | Principle | Detail |
 |-----------|--------|
-| **No garbage collector** | Memory is managed through ownership and borrowing, freed deterministically at end of scope |
+| **No tracing garbage collector** | Generated programs use native stack storage, explicit runtime allocation and compiler-inserted cleanup; complete deterministic destruction and freedom from memory leaks are not yet guaranteed |
 | **No `undefined`** | Variables must be initialized before use — the compiler rejects uninitialized reads |
 | **No `null` literal** | Nullable values are expressed as `T?`; absence comes from optional fields, optional parameters, and external boundaries |
 | **Move by default** | Non-Copy types are moved on assignment; the original variable becomes invalid |
@@ -30,7 +30,9 @@ Rust solves those problems with ownership and borrowing, but has a steep learnin
 
 ---
 
-## Installation
+## Development Setup
+
+The commands below are for contributors building the compiler from source. A supported end-user installer that installs the compiler and its system dependencies is planned for v0.1.0.
 
 ### Prerequisites
 
@@ -44,7 +46,7 @@ sudo apt install llvm-17 llvm-17-dev clang-17 libclang-17-dev
 
 The build links against LLVM 17 through `llvm-sys`. If LLVM 17 is not on the default path, set `LLVM_SYS_170_PREFIX` to your installation prefix (for example `/usr/lib/llvm-17`), either as an environment variable or in a local `.cargo/config.toml` (copy `.cargo/config.toml.example` as a starting point).
 
-### Build from source
+### Build from Source
 
 ```bash
 git clone https://github.com/your-org/rsts
@@ -320,7 +322,7 @@ A static library written in Rust that provides the runtime services the generate
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
 
-The runtime exposes a stable C ABI that the generated LLVM code links against at compile time. The entire runtime is statically linked into the final binary — no dynamic libraries, no interpreter, no garbage collector.
+The runtime exposes a C ABI that the generated LLVM code links against at compile time. The runtime is statically linked into the final binary and does not use a tracing garbage collector. Generated code and runtime services currently combine stack allocation, explicit heap allocation and targeted cleanup; deterministic destruction for every resource type and a formal absence-of-leaks guarantee remain pending.
 
 ---
 
@@ -784,7 +786,7 @@ Two groups are reserved. The first is the keywords already in the language (`con
 
 A reserved word is still valid where it names a member rather than a binding: object-literal keys (`{ type: 1 }`) and member access (`config.type`) are accepted.
 
-TypeScript type names that rsts does not have are **not** reserved and remain ordinary identifiers: `number`, `any`, `object`, `symbol`, `bigint`, and `undefined`. rsts uses `i32`/`i64`/`f64` and the other sized numeric types, `unknown`, records and interfaces, and `null`/`T?` instead — so `number`, for example, is free to use as a name (it is also the `rsts:cli` numeric prompt).
+TypeScript type names that rsts does not have are **not** reserved and remain ordinary identifiers: `number`, `any`, `object`, `symbol`, `bigint`, and `undefined`. rsts uses `i32`/`i64`/`f64` and the other sized numeric types, `unknown`, records and interfaces, and `T?` for absence instead — so `number`, for example, is free to use as a name (it is also the `rsts:cli` numeric prompt).
 
 ### Type inference
 

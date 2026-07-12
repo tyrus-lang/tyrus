@@ -6,6 +6,16 @@ description = "rsts — TypeScript syntax, Rust semantics. A systems programming
 authors = ["rsts contributors"]
 license.workspace = true
 repository.workspace = true
+include = [
+    "/.cargo/config.toml.example",
+    "/Cargo.lock",
+    "/Cargo.toml",
+    "/LICENSE",
+    "/README.md",
+    "/RSTS-FMT.md",
+    "/RSTS-LINT.md",
+    "/src/**",
+]
 
 [workspace]
 members = [
