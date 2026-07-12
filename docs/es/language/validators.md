@@ -112,6 +112,8 @@ Las fallas de validación dinámica lanzan `ValidationError`; no terminan la apl
 
 El destino de cada issue es una ruta lógica determinista. Los campos anidados usan notación de punto, como `profile.address.zipCode`, y los elementos de array incluyen su índice basado en cero, como `members[0].address.zipCode`.
 
+La ruta tiene como raíz el valor que la operación valida, y no un tipo más externo cualquiera. Construir un objeto anidado antes, en su propia variable, convierte esa construcción en una operación de validación por sí misma, así que sus issues tienen como raíz ese objeto: el destino es `zipCode`, y no `members[0].address.zipCode`.
+
 Una operación de validación recopila todas las reglas que fallaron antes de lanzar: la creación o actualización de un objeto recopila issues de todos los campos decorados, y una llamada de función decorada recopila issues de todos los parámetros decorados. Las issues preservan el orden de declaración y evaluación. Operaciones separadas lanzan valores `ValidationError` separados y nunca se combinan.
 
 ```rsts

@@ -112,6 +112,8 @@ Falhas de validação dinâmica lançam `ValidationError`; elas não encerram a 
 
 O alvo de cada issue é um caminho lógico determinístico. Campos aninhados usam notação de ponto, como `profile.address.zipCode`, e elementos de array incluem seu índice baseado em zero, como `members[0].address.zipCode`.
 
+O caminho tem como raiz o valor que a operação valida, e não um tipo mais externo qualquer. Construir um objeto aninhado antes, numa variável própria, torna aquela construção uma operação de validação por si só, então as issues dela têm como raiz aquele objeto: o alvo é `zipCode`, e não `members[0].address.zipCode`.
+
 Uma operação de validação coleta todas as regras que falharam antes de lançar: a criação ou atualização de um objeto coleta issues de todos os campos decorados, e uma chamada de função decorada coleta issues de todos os parâmetros decorados. As issues preservam a ordem de declaração e avaliação. Operações separadas lançam valores `ValidationError` separados e nunca são mescladas.
 
 ```rsts

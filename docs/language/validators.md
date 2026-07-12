@@ -112,6 +112,8 @@ Dynamic validation failures throw `ValidationError`; they do not stop the applic
 
 Each issue target is a deterministic logical path. Nested fields use dot notation such as `profile.address.zipCode`, and array elements include their zero-based index such as `members[0].address.zipCode`.
 
+The path is rooted at the value the operation validates, not at some outermost type. Building a nested object into its own variable first makes that construction a validation operation of its own, so its issues are rooted there: the target is `zipCode`, not `members[0].address.zipCode`.
+
 One validation operation collects every failed rule before throwing: an object creation or update collects issues across all decorated fields, and a decorated function call collects issues across all decorated parameters. Issues preserve declaration and evaluation order. Separate operations throw separate `ValidationError` values and are never merged.
 
 ```rsts
