@@ -467,6 +467,7 @@ fn member_completion_items_for_type(ty: &Type) -> Option<Vec<CompletionItem>> {
         Type::Map(_, _) => Some(map_completion_items()),
         Type::Set(_) => Some(set_completion_items()),
         Type::Str => Some(string_completion_items()),
+        Type::Char => Some(char_completion_items()),
         Type::Regex => Some(regex_completion_items()),
         Type::Apply { name, args } if name == "Promise" && args.len() == 1 => {
             Some(promise_completion_items(&args[0]))
@@ -617,6 +618,7 @@ fn parse_completion_type(source: &str) -> Option<Type> {
         return parse_completion_type(inner).map(|ty| Type::Optional(Box::new(ty)));
     }
     Some(match source {
+        "char" => Type::Char,
         "i8" => Type::I8,
         "i16" => Type::I16,
         "i32" => Type::I32,
@@ -795,6 +797,7 @@ fn function_completion_item(label: &str, detail: &str, insert_text: &str) -> Com
 
 pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
     let mut items = [
+        ("char", "a single Unicode character"),
         ("i8", "8-bit signed integer"),
         ("i16", "16-bit signed integer"),
         ("i32", "32-bit signed integer"),
@@ -1438,9 +1441,35 @@ pub(super) fn set_completion_items() -> Vec<CompletionItem> {
     items
 }
 
+pub(super) fn char_completion_items() -> Vec<CompletionItem> {
+    let mut items = [
+        ("toUpperCase", "() => char", &[][..]),
+        ("toLowerCase", "() => char", &[][..]),
+        ("isDigit", "() => boolean", &[][..]),
+        ("isAlphabetic", "() => boolean", &[][..]),
+        ("isAlphanumeric", "() => boolean", &[][..]),
+        ("isWhitespace", "() => boolean", &[][..]),
+        ("toString", "() => string", &[][..]),
+    ]
+    .into_iter()
+    .map(
+        |(name, detail, _parameters): (&str, &str, &[&str])| CompletionItem {
+            label: name.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(detail.to_string()),
+            insert_text: Some(format!("{name}()")),
+            ..CompletionItem::default()
+        },
+    )
+    .collect::<Vec<_>>();
+    items.sort_by(|left, right| left.label.cmp(&right.label));
+    items
+}
+
 pub(super) fn string_completion_items() -> Vec<CompletionItem> {
     let mut items = [
         ("charAt", "(index: i64) => string", &["index"][..]),
+        ("chars", "() => char[]", &[][..]),
         ("charCodeAt", "(index: i64) => i32", &["index"][..]),
         ("includes", "(search: string) => boolean", &["search"][..]),
         ("startsWith", "(search: string) => boolean", &["search"][..]),

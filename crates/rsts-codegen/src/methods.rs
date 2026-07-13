@@ -522,6 +522,16 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        // The `char` methods: case mapping and the Unicode predicates.
+        if self
+            .expr_type_hint(object)
+            .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::Char))
+        {
+            if let Some(result) = self.emit_char_method(object, method) {
+                return result;
+            }
+        }
+
         // `x.toString()` renders a primitive scalar to a string.
         if method == "toString" && args.is_empty() {
             if let Some(ty) = self.expr_type_hint(object) {
@@ -758,6 +768,10 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .unwrap();
             self.emit_printf_to("%s", &[text.into()], "print.bool", output);
+        } else if matches!(transparent_codegen_type(hint), Type::Char) && val.is_int_value() {
+            // A `char` prints as its character, not as its code point.
+            let text = self.emit_format_char(val.into_int_value());
+            self.emit_printf_to("%s", &[text.into()], "print.char", output);
         } else if val.is_int_value() {
             let is_unsigned = is_unsigned_int_type(hint);
             let int_val = self.promote_int_for_printf(val.into_int_value(), is_unsigned);
@@ -999,6 +1013,70 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_pointer_value()
+    }
+
+    /// Render a `char` — a code point in a 32-bit integer — as its UTF-8 text.
+    pub(super) fn emit_format_char(&self, code_point: IntValue<'ctx>) -> PointerValue<'ctx> {
+        let i32_type = self.context.i32_type();
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let format_fn = self.declare_libc_fn(
+            "rsts_format_char",
+            &[i32_type.into()],
+            Some(ptr_type.into()),
+        );
+        self.builder
+            .build_call(format_fn, &[code_point.into()], "char_fmt")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value()
+    }
+
+    /// The `char` methods. Case mapping answers with another `char`; the
+    /// predicates answer with a `boolean`; `toString` renders the character. Each
+    /// one is a call into the runtime, which owns the Unicode tables.
+    fn emit_char_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let runtime = match method {
+            "toUpperCase" => "rsts_char_to_upper",
+            "toLowerCase" => "rsts_char_to_lower",
+            "isDigit" => "rsts_char_is_digit",
+            "isAlphabetic" => "rsts_char_is_alphabetic",
+            "isAlphanumeric" => "rsts_char_is_alphanumeric",
+            "isWhitespace" => "rsts_char_is_whitespace",
+            "toString" => {
+                let value = match self.emit_expr(object) {
+                    Ok(value) => value,
+                    Err(error) => return Some(Err(error)),
+                };
+                return Some(Ok(self.emit_format_char(value.into_int_value()).into()));
+            }
+            _ => return None,
+        };
+        let value = match self.emit_expr(object) {
+            Ok(value) => value,
+            Err(error) => return Some(Err(error)),
+        };
+        let i32_type = self.context.i32_type();
+        let returns_bool = method.starts_with("is");
+        let return_type: BasicTypeEnum<'ctx> = if returns_bool {
+            self.context.bool_type().into()
+        } else {
+            i32_type.into()
+        };
+        let function = self.declare_libc_fn(runtime, &[i32_type.into()], Some(return_type));
+        let result = self
+            .builder
+            .build_call(function, &[value.into()], "char.method")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap();
+        Some(Ok(result))
     }
 
     fn emit_literal_to(&self, text: &str, name: &str, output: ConsoleOutput) {
@@ -1248,6 +1326,10 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Array(element) => {
                 self.emit_print_array_to(val.into_struct_value(), element, false, output);
+            }
+            Type::Char if val.is_int_value() => {
+                let text = self.emit_format_char(val.into_int_value());
+                printf_str("%s", text.into(), "obj.fmt.char");
             }
             hint if val.is_int_value() => {
                 let unsigned = is_unsigned_int_type(hint);

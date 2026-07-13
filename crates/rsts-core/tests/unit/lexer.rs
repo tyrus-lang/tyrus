@@ -95,6 +95,12 @@ fn tokenizes_full_numeric_type_set() {
 }
 
 #[test]
+fn tokenizes_the_char_type_keyword() {
+    let tokens = Token::lexer("char").collect::<Result<Vec<_>, _>>().unwrap();
+    assert_eq!(tokens, vec![Token::TyChar]);
+}
+
+#[test]
 fn tokenizes_integer_literals_wider_than_i64() {
     let tokens = Token::lexer("3_000_000_000_000_000_000_000")
         .collect::<Result<Vec<_>, _>>()

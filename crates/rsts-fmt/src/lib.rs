@@ -533,6 +533,7 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         | Type::F32
         | Type::F64
         | Type::F128
+        | Type::Char
         | Type::Bool
         | Type::Regex
         | Type::Str

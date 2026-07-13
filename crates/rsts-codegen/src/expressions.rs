@@ -291,6 +291,32 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(ok_block);
     }
 
+    /// Abort when an integer being converted into a `char` is not a Unicode
+    /// scalar value. `u32 as char` is checked for the same reason a narrowing
+    /// integer cast is: the value may not fit what the target can hold. The
+    /// fallible form (`as char?`) branches on the same predicate and yields
+    /// absence instead of aborting.
+    pub(super) fn emit_char_range_check(&self, value: IntValue<'ctx>, source: &Type) {
+        if self.optimized {
+            return;
+        }
+        let fits = self.emit_char_fits(value, source);
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: char range check outside function");
+        let error_block = self.context.append_basic_block(function, "cast.char.error");
+        let ok_block = self.context.append_basic_block(function, "cast.char.ok");
+        self.builder
+            .build_conditional_branch(fits, ok_block, error_block)
+            .unwrap();
+
+        self.builder.position_at_end(error_block);
+        self.emit_runtime_panic("rsts runtime error: value is not a valid `char`");
+        self.builder.position_at_end(ok_block);
+    }
+
     /// Recognizes a `styleText` use and lowers it to `rsts_style(open, text,
     /// close)`, resolving the ANSI open sequence at compile time. Returns `None`
     /// when `expr` is not a `styleText` expression.
@@ -2418,6 +2444,19 @@ impl<'ctx> Codegen<'ctx> {
         if &resolved_expected != expected {
             return self.emit_expr_as(expr, &resolved_expected);
         }
+        // A `char` written as a one-character string literal lowers to its code
+        // point. The type checker has already rejected any other length.
+        if matches!(transparent_codegen_type(expected), Type::Char) {
+            if let ExprKind::StrLit(text) = expr.kind() {
+                if let Some(character) = text.chars().next() {
+                    return Ok(self
+                        .context
+                        .i32_type()
+                        .const_int(u64::from(character as u32), false)
+                        .into());
+                }
+            }
+        }
         if let Type::Union(variants) = transparent_codegen_type(expected) {
             if self
                 .expr_type_hint(expr)
@@ -2796,7 +2835,11 @@ impl<'ctx> Codegen<'ctx> {
             Type::Optional(inner) => (true, transparent_codegen_type(inner).clone()),
             other => (false, other.clone()),
         };
-        if !is_numeric_type(&payload) || !is_numeric_type(target) {
+        // `as char?` is fallible for the same reason `as u8?` is: the value may
+        // not be one the target can hold. A `char` source is a code point, so it
+        // converts out like an integer.
+        let castable = |ty: &Type| is_numeric_type(ty) || matches!(ty, Type::Char);
+        if !castable(&payload) || !castable(target) {
             return None;
         }
         if source_optional && &payload == transparent_codegen_type(target) {
@@ -2912,12 +2955,89 @@ impl<'ctx> Codegen<'ctx> {
     /// An `i1` telling whether `value` survives the conversion to `target`.
     /// `None` means every value of the source type fits, so no check is needed:
     /// widening an integer, and any conversion that produces a float.
+    /// Whether `value` is a Unicode scalar value, i.e. something a `char` may
+    /// hold: inside `0..=0x10FFFF` and not a surrogate (`0xD800..=0xDFFF`). The
+    /// comparison happens at 64 bits so a negative source is caught rather than
+    /// wrapping into range.
+    fn emit_char_fits(&self, value: IntValue<'ctx>, source: &Type) -> IntValue<'ctx> {
+        let i64_type = self.context.i64_type();
+        let widened = if is_unsigned_int_type(source) {
+            self.builder
+                .build_int_z_extend(value, i64_type, "char.widened")
+                .unwrap()
+        } else {
+            self.builder
+                .build_int_s_extend(value, i64_type, "char.widened")
+                .unwrap()
+        };
+        let at_least = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SGE,
+                widened,
+                i64_type.const_int(0, false),
+                "char.min",
+            )
+            .unwrap();
+        let at_most = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SLE,
+                widened,
+                i64_type.const_int(0x10_FFFF, false),
+                "char.max",
+            )
+            .unwrap();
+        let above_surrogates = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SGE,
+                widened,
+                i64_type.const_int(0xD800, false),
+                "char.surrogate.low",
+            )
+            .unwrap();
+        let below_surrogates = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SLE,
+                widened,
+                i64_type.const_int(0xDFFF, false),
+                "char.surrogate.high",
+            )
+            .unwrap();
+        let is_surrogate = self
+            .builder
+            .build_and(above_surrogates, below_surrogates, "char.surrogate")
+            .unwrap();
+        let not_surrogate = self
+            .builder
+            .build_not(is_surrogate, "char.not_surrogate")
+            .unwrap();
+        let in_range = self
+            .builder
+            .build_and(at_least, at_most, "char.in_range")
+            .unwrap();
+        self.builder
+            .build_and(in_range, not_surrogate, "char.fits")
+            .unwrap()
+    }
+
     fn numeric_cast_fits(
         &self,
         value: BasicValueEnum<'ctx>,
         source: &Type,
         target: &Type,
     ) -> Option<IntValue<'ctx>> {
+        // A `char` carries a code point, so as a *source* it behaves like the
+        // 32-bit unsigned integer it is.
+        let char_source = matches!(transparent_codegen_type(source), Type::Char);
+        let source = if char_source { &Type::U32 } else { source };
+        // As a *target* it accepts only Unicode scalar values: within
+        // `0..=0x10FFFF`, and never a surrogate.
+        if matches!(transparent_codegen_type(target), Type::Char) && is_integer_type(source) {
+            return Some(self.emit_char_fits(value.into_int_value(), source));
+        }
         if is_integer_type(source) && is_integer_type(target) {
             let (source_min, source_max) = int_type_bounds(source)?;
             let (target_min, target_max) = int_type_bounds(target)?;
@@ -3024,6 +3144,12 @@ impl<'ctx> Codegen<'ctx> {
         source: &Type,
         target: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        // A code point converts like the 32-bit unsigned integer it is, in both
+        // directions; the range check above is what makes the inbound one safe.
+        let char_source = matches!(transparent_codegen_type(source), Type::Char);
+        let source = if char_source { &Type::U32 } else { source };
+        let char_target = matches!(transparent_codegen_type(target), Type::Char);
+        let target = if char_target { &Type::U32 } else { target };
         let unsigned = is_unsigned_int_type(source);
         if is_integer_type(source) && is_integer_type(target) {
             let value = value.into_int_value();
@@ -3084,6 +3210,27 @@ impl<'ctx> Codegen<'ctx> {
         source: Option<&Type>,
         expected: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        // `char` conversions. Out of a `char` they are infallible: the code point
+        // is already valid, and it renders as text or widens as an integer. Into
+        // a `char` they are checked, because not every integer is a code point.
+        if let Some(source_ty) = source {
+            let source_is_char = matches!(transparent_codegen_type(source_ty), Type::Char);
+            if source_is_char && value.is_int_value() {
+                if matches!(transparent_codegen_type(expected), Type::Str) {
+                    return Ok(self.emit_format_char(value.into_int_value()).into());
+                }
+                if is_integer_type(expected) {
+                    return self.coerce_value_with_source(_expr, value, Some(&Type::U32), expected);
+                }
+            }
+            if matches!(transparent_codegen_type(expected), Type::Char)
+                && value.is_int_value()
+                && is_integer_type(source_ty)
+            {
+                self.emit_char_range_check(value.into_int_value(), source_ty);
+                return self.numeric_cast_convert(value, source_ty, expected);
+            }
+        }
         let source_unsigned = source.is_some_and(is_unsigned_int_type);
         let target_unsigned = is_unsigned_int_type(expected);
         match expected {
@@ -3197,6 +3344,10 @@ impl<'ctx> Codegen<'ctx> {
         }
         if value.is_int_value() {
             let integer = value.into_int_value();
+            // A `char` carries a code point, so it renders as its character.
+            if matches!(hint.map(transparent_codegen_type), Some(Type::Char)) {
+                return Ok(self.emit_format_char(integer));
+            }
             let is_bool = matches!(hint.map(transparent_codegen_type), Some(Type::Bool))
                 || integer.get_type().get_bit_width() == 1;
             if is_bool {
@@ -5068,9 +5219,20 @@ impl<'ctx> Codegen<'ctx> {
                         _ => None,
                     };
                 }
+                if let Type::Char = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "toUpperCase" | "toLowerCase" => Some(Type::Char),
+                        "isDigit" | "isAlphabetic" | "isAlphanumeric" | "isWhitespace" => {
+                            Some(Type::Bool)
+                        }
+                        "toString" => Some(Type::Str),
+                        _ => None,
+                    };
+                }
                 if let Type::Str = transparent_codegen_type(&object_type) {
                     let result = match method.as_str() {
                         "charAt" => Some(Type::Str),
+                        "chars" => Some(Type::Array(Box::new(Type::Char))),
                         "charCodeAt" => Some(Type::I32),
                         "indexOf" | "lastIndexOf" => Some(Type::I64),
                         "includes" | "startsWith" | "endsWith" => Some(Type::Bool),

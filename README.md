@@ -674,6 +674,7 @@ The Language Server is written in Rust and reuses the compiler analysis. The VS 
 | `f64` | 64-bit float | ✅ |
 | `f128` | 128-bit float | ✅ |
 | `boolean` | boolean (`true` / `false`) | ✅ |
+| `char` | a single Unicode character (a code point) | ✅ |
 | `string` | UTF-8 string | ❌ (moved) |
 | `unknown` | top type — accepts all values, requires narrowing to use | — |
 | `never` | bottom type — no value can inhabit this type | ✅ |
@@ -689,6 +690,21 @@ const largestFloat: f128 = f128.MAX;
 ```
 
 `isize` and `usize` are as wide as a pointer on the machine the program is built for, so their bounds are not fixed by the language and they expose no `MIN` or `MAX`; use a fixed-width type when the limit itself matters.
+
+A `char` holds exactly one Unicode character and is never inferred: it arrives through an annotation, and the value is written as a one-character literal. Text of any other length is a `string`.
+
+```typescript
+const letter: char = 'A';
+const emoji: char = '😀';
+const upper: char = letter.toUpperCase();     // 'A'
+const isLetter: boolean = letter.isAlphabetic();
+const code: u32 = letter as u32;              // 65
+const back: char = code as char;              // checked: not every integer is a character
+const maybe: char? = 55296 as char?;          // absent — a surrogate is not a character
+const letters: char[] = "héllo".chars();      // 5 characters, not 6 bytes
+```
+
+`char` also carries `toLowerCase`, `isDigit`, `isAlphanumeric`, `isWhitespace` and `toString`. The case and classification methods answer with Unicode's rules, not ASCII's, so `'ç'.toUpperCase()` is `'Ç'`. Converting an integer into a `char` is checked: a value that is not a Unicode scalar aborts, and `as char?` yields absence instead.
 
 An integer literal must fit the type it is written against. `const byte: u8 = 300;` is a compile error (`E0706`) pointing at the literal, not a value that silently wraps; the editor offers a quick fix that widens the annotation to the narrowest type holding the value.
 

@@ -2092,3 +2092,26 @@ fn narrow_integer_types_expose_min_and_max() {
         .collect::<Vec<_>>();
     assert!(errors.is_empty(), "diagnostics: {errors:#?}");
 }
+
+#[test]
+fn char_literal_of_the_wrong_length_points_at_the_literal() {
+    let source = "const main = (): void => {\n\
+                  const letter: char = 'ab';\n\
+                  console.log(letter);\n\
+                  };\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0708")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+
+    assert_eq!(&source[diagnostic.range.clone()], "'ab'");
+    assert!(diagnostic
+        .message
+        .contains("a `char` holds exactly one character, but `ab` has 2"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("annotate the value with `string`")));
+}

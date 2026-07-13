@@ -1107,6 +1107,7 @@ impl Renamer {
             | Type::F32
             | Type::F64
             | Type::F128
+            | Type::Char
             | Type::Bool
             | Type::Regex
             | Type::Str

@@ -816,6 +816,31 @@ impl LanguageServer for Backend {
                 push_add_async_code_action(&mut actions, &uri, &source, &diagnostic);
                 continue;
             }
+            if diagnostic_code_is(&diagnostic, "E0708") {
+                // Text of any other length is a `string`, so the fix retypes the
+                // annotation rather than editing the literal, which is what the
+                // author wrote and meant.
+                if let Some(range) = annotation_range_before(&source, diagnostic.range.start) {
+                    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                        title: "Change type annotation to `string`".to_string(),
+                        kind: Some(CodeActionKind::QUICKFIX),
+                        diagnostics: Some(vec![diagnostic.clone()]),
+                        edit: Some(WorkspaceEdit {
+                            changes: Some(HashMap::from([(
+                                uri.clone(),
+                                vec![TextEdit {
+                                    range,
+                                    new_text: "string".to_string(),
+                                }],
+                            )])),
+                            ..WorkspaceEdit::default()
+                        }),
+                        is_preferred: Some(true),
+                        ..CodeAction::default()
+                    }));
+                }
+                continue;
+            }
             if diagnostic_code_is(&diagnostic, "E0706") {
                 push_widen_integer_annotation_code_action(&mut actions, &uri, &source, &diagnostic);
                 continue;

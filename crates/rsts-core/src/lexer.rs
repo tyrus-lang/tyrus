@@ -407,6 +407,9 @@ pub enum Token {
     #[token("f128")]
     TyF128,
 
+    #[token("char")]
+    TyChar,
+
     #[token("boolean")]
     TyBool,
 

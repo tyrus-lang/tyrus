@@ -566,6 +566,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Str => "string",
             Type::Regex => "object",
             Type::Bool => "boolean",
+            Type::Char => "char",
             Type::I8 => "i8",
             Type::I16 => "i16",
             Type::I32 => "i32",
@@ -722,6 +723,8 @@ impl<'ctx> Codegen<'ctx> {
             Type::F64 => self.context.f64_type().into(),
             Type::F128 => self.context.f128_type().into(),
             Type::Bool => self.context.bool_type().into(),
+            // A Unicode scalar value fits in 32 bits, like Rust's `char`.
+            Type::Char => self.context.i32_type().into(),
             Type::Apply { name, args } if name == "Promise" && args.len() == 1 => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
@@ -837,7 +840,8 @@ impl<'ctx> Codegen<'ctx> {
             | Type::U64
             | Type::U128
             | Type::Usize
-            | Type::Bool => {
+            | Type::Bool
+            | Type::Char => {
                 let int_ty = self.llvm_type(ty).into_int_type();
                 int_ty.const_int(0, false).into()
             }
@@ -865,7 +869,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Bool => (1, 1),
             Type::I8 | Type::U8 => (1, 1),
             Type::I16 | Type::U16 => (2, 2),
-            Type::I32 | Type::U32 | Type::F32 => (4, 4),
+            Type::I32 | Type::U32 | Type::F32 | Type::Char => (4, 4),
             Type::I64
             | Type::Isize
             | Type::U64
@@ -3452,6 +3456,7 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         }
         Type::Set(value) => validate_codegen_type(value),
         Type::Infer
+        | Type::Char
         | Type::I8
         | Type::I16
         | Type::I32

@@ -31,6 +31,7 @@ rsts usa anotaciones de tipo con forma TypeScript y semántica nativa aplicada p
 | `f32` | Valores de punto flotante compactos cuando el tradeoff de precisión es aceptable. | `const ratio: f32 = 0.75;` |
 | `f64` | Cálculos de punto flotante default. | `const total: f64 = 19.99;` |
 | `f128` | Cálculos de punto flotante extendidos y constantes nativas min/max. | `const largest: f128 = f128.MAX;` |
+| `char` | Un único carácter Unicode, para recorrer texto carácter a carácter. | `const letter: char = 'A';` |
 | `string` | Texto UTF-8 con ownership. | `const label: string = "rsts";` |
 | `void` | Funciones que no devuelven valor. | `function log(): void { console.log("ok"); }` |
 | `unknown` | Valores que necesitan narrowing antes del uso. | `const payload: unknown = readInput();` |
@@ -78,6 +79,23 @@ const largestFloat: f128 = f128.MAX;
 ::: warning Un literal entero debe caber en su tipo
 `const byte: u8 = 300;` es un error de compilación (`E0706`) anclado en el literal, nunca un valor que da la vuelta en silencio. El editor ofrece un quick fix que ensancha el tipo al más estrecho que sostiene el valor.
 :::
+## Caracteres
+
+Un `char` guarda exactamente un carácter Unicode y nunca se infiere: llega por anotación, y el valor se escribe como un literal de un carácter. Texto de cualquier otra longitud es `string`.
+
+```rsts
+const letter: char = 'A';
+const emoji: char = '😀';
+const upper: char = letter.toUpperCase();
+const isLetter: boolean = letter.isAlphabetic();
+const code: u32 = letter as u32;
+const back: char = code as char;
+const maybe: char? = 55296 as char?;
+const letters: char[] = "héllo".chars();
+```
+
+`char` ofrece `toUpperCase`, `toLowerCase`, `isDigit`, `isAlphabetic`, `isAlphanumeric`, `isWhitespace` y `toString`. Mayúsculas y clasificación siguen las reglas de Unicode, no las de ASCII, así que `'ç'.toUpperCase()` es `'Ç'`. Convertir un entero en `char` está comprobado: un valor que no es un carácter Unicode aborta, y `as char?` devuelve ausencia.
+
 ## Tipos opcionales
 
 `T?` representa un valor que puede estar ausente. rsts no tiene `undefined` ni valor `null`: la ausencia no es un valor, sino el estado de un `T?` que no tiene valor.

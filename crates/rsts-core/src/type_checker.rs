@@ -2413,6 +2413,29 @@ impl TypeChecker {
                 .unwrap_or_else(|| expected.clone()),
             _ => expected.clone(),
         };
+        // A `char` is written as a string literal of exactly one Unicode scalar
+        // value: `const letter: char = 'A';`. The annotation is what makes it a
+        // `char` — the quotes carry no meaning, so `"A"` reads the same. A
+        // literal of any other length is not a character.
+        if matches!(transparent_type(&resolved), Type::Char) {
+            if let ExprKind::StrLit(text) = expr.kind() {
+                let mut characters = text.chars();
+                return match (characters.next(), characters.next()) {
+                    (Some(_), None) => ValueType::Known(Type::Char),
+                    _ => {
+                        self.error_at(
+                            "E0708",
+                            format!(
+                                "a `char` holds exactly one character, but `{text}` has {}",
+                                text.chars().count()
+                            ),
+                            expr.span,
+                        );
+                        ValueType::Error
+                    }
+                };
+            }
+        }
         if let Type::Lit(expected_lit) = transparent_type(&resolved) {
             if literal_expr_matches(expected_lit, expr) {
                 return ValueType::Known(resolved.clone());
@@ -3573,8 +3596,13 @@ impl TypeChecker {
             }
             BinOp::NullCoalesce => match &left_ty {
                 ValueType::Known(Type::Optional(inner)) => {
-                    self.require_assignable(inner, &right_ty, "right operand of `??`", "E0308");
-                    ValueType::Known((**inner).clone())
+                    // The fallback is checked against the payload type, so a
+                    // literal takes its meaning from it — `letter ?? 'x'` reads
+                    // `'x'` as the `char` the left side promises.
+                    let inner = inner.as_ref().clone();
+                    let right_ty = self.check_expr_as(right, &inner);
+                    self.require_assignable(&inner, &right_ty, "right operand of `??`", "E0308");
+                    ValueType::Known(inner)
                 }
                 ValueType::Unknown | ValueType::Error => left_ty,
                 _ => {
@@ -4505,6 +4533,37 @@ impl TypeChecker {
             }
             return optional_value_type(ValueType::Known(return_type), optional_receiver);
         }
+        if let ValueType::Known(Type::Char) = &object_ty {
+            let (arity, return_type) = match method {
+                "toUpperCase" | "toLowerCase" => (0, Type::Char),
+                "isDigit" | "isAlphabetic" | "isAlphanumeric" | "isWhitespace" => (0, Type::Bool),
+                "toString" => (0, Type::Str),
+                other => {
+                    self.error(
+                        "E0599",
+                        format!(
+                            "no method named `{other}` for a `char`; use `toUpperCase`, `toLowerCase`, `isDigit`, `isAlphabetic`, `isAlphanumeric`, `isWhitespace` or `toString`"
+                        ),
+                        Some(method),
+                    );
+                    return ValueType::Error;
+                }
+            };
+            if args.len() != arity {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`{method}` takes {arity} argument(s), but {} were supplied",
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return optional_value_type(ValueType::Known(return_type), optional_receiver);
+        }
         if let ValueType::Known(Type::Str) = &object_ty {
             let (minimum, maximum, return_type) = match method {
                 "charAt" => (1, 1, Type::Str),
@@ -4524,6 +4583,9 @@ impl TypeChecker {
                 ),
                 "search" => (1, 1, Type::I32),
                 "split" => (1, 1, Type::Array(Box::new(Type::Str))),
+                // The string's Unicode scalar values, in order. Indexing by
+                // byte would split a character apart; this does not.
+                "chars" => (0, 0, Type::Array(Box::new(Type::Char))),
                 "matchAll" => (
                     1,
                     1,
@@ -5977,6 +6039,27 @@ impl TypeChecker {
             },
             _ => false,
         };
+        // A `char` is a code point, so it converts to and from integers, and it
+        // renders as a one-character `string`. Going *into* a `char` is checked:
+        // not every integer is a Unicode scalar value, so `u32 as char` aborts on
+        // an invalid one and `u32 as char?` yields absence instead.
+        let char_source = matches!(&converted, ValueType::Known(ty) if matches!(transparent_type(ty), Type::Char));
+        let integer_source = matches!(&converted, ValueType::Known(ty) if is_integer_type(transparent_type(ty)))
+            || matches!(
+                converted,
+                ValueType::IntegerLiteral | ValueType::UnsignedIntegerLiteral
+            );
+        let char_target = matches!(transparent_type(target), Type::Char);
+        let fallible_char_target = match transparent_type(target) {
+            Type::Optional(inner) => matches!(transparent_type(inner), Type::Char),
+            _ => false,
+        };
+        let integer_target = is_integer_type(transparent_type(target));
+        if (char_source && (integer_target || matches!(transparent_type(target), Type::Str)))
+            || (integer_source && (char_target || fallible_char_target))
+        {
+            return;
+        }
         if self.is_assignable(target, source)
             || self.is_assignable(target, &converted)
             || (numeric_source && (numeric_target || fallible_target))
@@ -9432,7 +9515,7 @@ fn is_float_type(ty: &Type) -> bool {
 /// hash by content (string) or by raw bytes (numbers and booleans).
 fn is_collection_key_type(ty: &Type) -> bool {
     let ty = transparent_type(ty);
-    matches!(ty, Type::Str | Type::Bool) || is_integer_type(ty) || is_float_type(ty)
+    matches!(ty, Type::Str | Type::Bool | Type::Char) || is_integer_type(ty) || is_float_type(ty)
 }
 
 /// Whether a value can be rendered to a string with `.toString()`: any numeric
@@ -9449,7 +9532,9 @@ fn is_stringifiable_scalar(value: &ValueType) -> bool {
     }
     match transparent_value_type(value) {
         Some(ty) => {
-            matches!(ty, Type::Str | Type::Bool) || is_integer_type(ty) || is_float_type(ty)
+            matches!(ty, Type::Str | Type::Bool | Type::Char)
+                || is_integer_type(ty)
+                || is_float_type(ty)
         }
         None => false,
     }
@@ -9549,7 +9634,7 @@ fn is_console_value(ty: &ValueType) -> bool {
     matches!(ty, ValueType::Unknown | ValueType::Error)
         || is_numeric(ty)
         || is_string(ty)
-        || matches!(ty, ValueType::Known(known) if matches!(transparent_type(known), Type::Regex | Type::Bool))
+        || matches!(ty, ValueType::Known(known) if matches!(transparent_type(known), Type::Regex | Type::Bool | Type::Char))
         || matches!(
             ty,
             ValueType::Known(known)
@@ -10735,6 +10820,7 @@ fn type_matches_typeof_name(ty: &Type, type_name: &str) -> bool {
         Type::Str => type_name == "string",
         Type::Regex => type_name == "object",
         Type::Bool => type_name == "boolean",
+        Type::Char => type_name == "char",
         Type::I8 => type_name == "i8",
         Type::I16 => type_name == "i16",
         Type::I32 => type_name == "i32",

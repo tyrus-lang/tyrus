@@ -1352,6 +1352,42 @@ fn rejects_out_of_range_literal_in_argument_and_object_field() {
 }
 
 #[test]
+fn accepts_a_char_written_as_a_one_character_literal() {
+    let source = r#"
+        const letter: char = 'A';
+        const quoted: char = "B";
+        const emoji: char = '😀';
+        const code: u32 = letter as u32;
+        const back: char = code as char;
+        const maybe: char? = code as char?;
+        const text: string = letter as string;
+        const upper: char = letter.toUpperCase();
+        const digit: boolean = letter.isDigit();
+        const letters: char[] = "hello".chars();
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_a_char_literal_that_is_not_one_character() {
+    assert_error("const letter: char = 'ab';", "E0708");
+    assert_error("const letter: char = '';", "E0708");
+}
+
+#[test]
+fn rejects_unrelated_conversions_involving_char() {
+    // A `string` is not a character, and a float is not a code point.
+    assert_error(
+        "const text: string = \"ab\";\nconst letter: char = text as char;",
+        "E0605",
+    );
+    assert_error(
+        "const ratio: f64 = 1.5;\nconst letter: char = ratio as char;",
+        "E0605",
+    );
+}
+
+#[test]
 fn rejects_min_and_max_on_pointer_sized_types() {
     assert_error("const limit: usize = usize.MAX;", "E0707");
     assert_error("const low: isize = isize.MIN;", "E0707");

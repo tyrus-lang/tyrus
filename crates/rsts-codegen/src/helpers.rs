@@ -369,6 +369,7 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::F64 => "f64".to_string(),
         Type::F128 => "f128".to_string(),
         Type::Bool => "bool".to_string(),
+        Type::Char => "char".to_string(),
         Type::Regex => "regexp".to_string(),
         Type::Str => "string".to_string(),
         Type::Void => "void".to_string(),

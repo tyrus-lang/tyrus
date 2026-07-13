@@ -353,6 +353,18 @@ fn parses_narrow_integer_types() {
 }
 
 #[test]
+fn parses_the_char_type() {
+    let program = parse("const main = (): void => { const letter: char = 'A'; };");
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    assert!(matches!(
+        body[0].kind(),
+        StmtKind::VarDecl { ty: Type::Char, .. }
+    ));
+}
+
+#[test]
 fn parses_optional_object_fields_and_object_update() {
     let program = parse(
         r#"

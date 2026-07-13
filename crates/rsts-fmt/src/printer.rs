@@ -419,6 +419,7 @@ impl Printer {
             Type::F64 => self.push("f64"),
             Type::F128 => self.push("f128"),
             Type::Bool => self.push("boolean"),
+            Type::Char => self.push("char"),
             Type::Regex => self.push("RegExp"),
             Type::Str => self.push("string"),
             Type::Void => self.push("void"),
@@ -2172,6 +2173,7 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::F64 => 3,
         Type::F128 => 4,
         Type::Bool => 7,
+        Type::Char => 4,
         Type::Regex => 6,
         Type::Str => 6,
         Type::Void => 4,
@@ -2283,6 +2285,17 @@ mod tests {
         let mut p = Printer::new(config);
         p.print_program(&program);
         p.into_string()
+    }
+
+    #[test]
+    fn formats_the_char_type() {
+        // The literal keeps whatever quote style the formatter is configured to
+        // use — the quotes carry no meaning, the `char` annotation does.
+        let result = fmt("const main=():void=>{const letter:char='A';};");
+        assert_eq!(
+            result,
+            "const main = (): void => {\n    const letter: char = \"A\";\n};\n"
+        );
     }
 
     #[test]

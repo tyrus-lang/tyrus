@@ -20,6 +20,8 @@ pub enum Type {
     F64,
     F128,
     Bool,
+    /// A single Unicode scalar value (a code point, surrogates excluded).
+    Char,
     Regex,
     Str,
     Void,
@@ -119,6 +121,7 @@ impl std::fmt::Display for Type {
             Type::F64 => write!(f, "f64"),
             Type::F128 => write!(f, "f128"),
             Type::Bool => write!(f, "boolean"),
+            Type::Char => write!(f, "char"),
             Type::Regex => write!(f, "RegExp"),
             Type::Str => write!(f, "string"),
             Type::Void => write!(f, "void"),
@@ -513,6 +516,7 @@ impl Type {
             | Type::F64
             | Type::F128
             | Type::Bool
+            | Type::Char
             | Type::Regex
             | Type::Function { .. }
             | Type::Never => true,

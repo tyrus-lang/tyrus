@@ -1939,6 +1939,10 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
             }
             None => "change the value so it fits the expected type".to_string(),
         }),
+        "E0708" => Some(
+            "annotate the value with `string` to hold text of any length, or keep a single character"
+                .to_string(),
+        ),
         "E0707" => Some(
             "use a fixed-width type when the limit itself matters, such as `u64.MAX` or `i64.MIN`"
                 .to_string(),

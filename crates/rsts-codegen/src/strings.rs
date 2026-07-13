@@ -521,6 +521,24 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(result)
             }
 
+            "chars" => {
+                let array_type = self.llvm_type(&Type::Array(Box::new(Type::Char)));
+                let out_slot = self.builder.build_alloca(array_type, "chars_out").unwrap();
+                let function = self.declare_libc_fn(
+                    "rsts_string_chars",
+                    &[ptr_type.into(), ptr_type.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(function, &[s.into(), out_slot.into()], "chars")
+                    .unwrap();
+                let result = self
+                    .builder
+                    .build_load(array_type, out_slot, "chars_result")
+                    .unwrap();
+                Ok(result)
+            }
+
             "split" => {
                 let array_type = self.llvm_type(&Type::Array(Box::new(Type::Str)));
                 let out_slot = self.builder.build_alloca(array_type, "split_out").unwrap();

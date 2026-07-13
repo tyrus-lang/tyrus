@@ -62,6 +62,24 @@ pub extern "C" fn rsts_format_i128(value: i128) -> *mut c_char {
     alloc_string(&value.to_string())
 }
 
+/// Render a `char` — a Unicode scalar value carried as a 32-bit code point — as
+/// its UTF-8 text. The compiler only ever produces valid scalars (the literal is
+/// checked, and `u32 as char` is range-checked), so an invalid one would be a
+/// compiler bug; it renders as the replacement character rather than aborting.
+/// Returns a heap C string owned by the caller.
+#[no_mangle]
+pub extern "C" fn rsts_format_char(value: u32) -> *mut c_char {
+    let character = char::from_u32(value).unwrap_or(char::REPLACEMENT_CHARACTER);
+    alloc_string(&character.to_string())
+}
+
+/// Whether `value` is a Unicode scalar value, i.e. a code point that a `char`
+/// may hold: surrogates and anything above `U+10FFFF` are not.
+#[no_mangle]
+pub extern "C" fn rsts_char_is_valid(value: u32) -> bool {
+    char::from_u32(value).is_some()
+}
+
 /// Format an unsigned 128-bit integer as decimal. Narrower unsigned integers are
 /// zero-extended to `u128` first. Returns a heap C string owned by the caller.
 #[no_mangle]
@@ -936,6 +954,85 @@ pub unsafe extern "C" fn rsts_string_split(
     for part in parts {
         data.push(alloc_string(part) as *const c_char);
     }
+    let ptr = data.as_mut_ptr();
+    let len = data.len();
+    let cap = data.capacity();
+    std::mem::forget(data);
+    unsafe {
+        (*out_array).data = ptr as *mut u8;
+        (*out_array).length = len;
+        (*out_array).capacity = cap;
+    }
+}
+
+/// The `char` methods. Each takes a code point and answers with Rust's Unicode
+/// tables, so `'ç'.toUpperCase()` and `'٣'.isDigit()` behave for every script,
+/// not just ASCII. An invalid code point cannot reach these: the compiler checks
+/// the literal and range-checks `as char`.
+fn scalar(value: u32) -> char {
+    char::from_u32(value).unwrap_or(char::REPLACEMENT_CHARACTER)
+}
+
+/// Uppercase a `char`. A character whose uppercase form is more than one
+/// character (`'ß'` → `"SS"`) has no single-`char` answer, so it is returned
+/// unchanged; `string.toUpperCase()` is the method that handles those.
+#[no_mangle]
+pub extern "C" fn rsts_char_to_upper(value: u32) -> u32 {
+    let mut uppercase = scalar(value).to_uppercase();
+    match (uppercase.next(), uppercase.next()) {
+        (Some(single), None) => single as u32,
+        _ => value,
+    }
+}
+
+/// Lowercase a `char`, with the same single-character rule as
+/// [`rsts_char_to_upper`].
+#[no_mangle]
+pub extern "C" fn rsts_char_to_lower(value: u32) -> u32 {
+    let mut lowercase = scalar(value).to_lowercase();
+    match (lowercase.next(), lowercase.next()) {
+        (Some(single), None) => single as u32,
+        _ => value,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn rsts_char_is_digit(value: u32) -> bool {
+    scalar(value).is_numeric()
+}
+
+#[no_mangle]
+pub extern "C" fn rsts_char_is_alphabetic(value: u32) -> bool {
+    scalar(value).is_alphabetic()
+}
+
+#[no_mangle]
+pub extern "C" fn rsts_char_is_alphanumeric(value: u32) -> bool {
+    scalar(value).is_alphanumeric()
+}
+
+#[no_mangle]
+pub extern "C" fn rsts_char_is_whitespace(value: u32) -> bool {
+    scalar(value).is_whitespace()
+}
+
+/// `string.chars()` — the string's Unicode scalar values, in order. This is the
+/// unit of iteration a `char` is for: it counts characters, where indexing by
+/// byte would split one apart.
+///
+/// # Safety
+/// `out_array` must point to a writable `RstsArray`.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_string_chars(s: *const c_char, out_array: *mut RstsArray) {
+    let Ok(text) = text(s) else {
+        unsafe {
+            (*out_array).data = std::ptr::null_mut();
+            (*out_array).length = 0;
+            (*out_array).capacity = 0;
+        }
+        return;
+    };
+    let mut data: Vec<u32> = text.chars().map(|character| character as u32).collect();
     let ptr = data.as_mut_ptr();
     let len = data.len();
     let cap = data.capacity();
