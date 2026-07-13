@@ -38,6 +38,28 @@ fn emits_parameterless_named_async_void_function() {
 }
 
 #[test]
+fn stores_copy_parameters_in_named_async_frames() {
+    let source = r#"
+        async function load(value: i32): Promise<void> {
+            console.log(value);
+        }
+
+        async function main(): Promise<void> {
+            await load(41);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-param-{}", std::process::id()));
+    compile(&program, "async_param", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("define ptr @load(i32"));
+    assert!(ir.contains("async.frame.param.value"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn rejects_async_function_with_non_void_payload_before_its_codegen_slice() {
     let error = compile_error(
         r#"
@@ -46,7 +68,19 @@ fn rejects_async_function_with_non_void_payload_before_its_codegen_slice() {
             }
         "#,
     );
-    assert!(error.contains("supports only parameterless functions returning `Promise<void>`"));
+    assert!(error.contains("named async functions returning `Promise<void>`"));
+}
+
+#[test]
+fn rejects_non_copy_parameter_in_named_async_function() {
+    let error = compile_error(
+        r#"
+            async function load(value: string): Promise<void> {
+                console.log(value);
+            }
+        "#,
+    );
+    assert!(error.contains("async parameter `value` must use a Copy type"));
 }
 
 #[test]
@@ -80,10 +114,12 @@ fn stores_copy_locals_in_the_async_frame_across_awaits() {
         async function load(): Promise<void> {}
         async function main(): Promise<void> {
             let count: i32 = 0;
+            const label: string = "completed";
             await load();
             count += 1;
             await load();
             console.log(count);
+            console.log(label);
         }
     "#;
     let tokens = rsts_core::lexer::lex(source).unwrap();
@@ -92,6 +128,7 @@ fn stores_copy_locals_in_the_async_frame_across_awaits() {
     compile(&program, "async_locals", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.count"));
+    assert!(ir.contains("async.frame.local.label"));
     assert!(ir.contains("async.state.2"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -103,7 +140,7 @@ fn rejects_non_copy_local_before_a_later_await() {
         r#"
             async function load(): Promise<void> {}
             async function main(): Promise<void> {
-                const message: string = "before";
+                const message: string = "before".toUpperCase();
                 await load();
                 console.log(message);
             }

@@ -1798,8 +1798,30 @@ impl<'ctx> Codegen<'ctx> {
         ret_type: &Type,
         body: &[Stmt],
     ) -> Result<(), String> {
-        if !params.is_empty() || !is_promise_void(ret_type) {
-            return Err("error: the current async codegen slice supports only parameterless functions returning `Promise<void>`".to_string());
+        if !is_promise_void(ret_type) || (name == "main" && !params.is_empty()) {
+            return Err("error: the current async codegen slice supports `async main` without parameters and named async functions returning `Promise<void>`".to_string());
+        }
+        let mut frame_params = Vec::new();
+        for param in params {
+            let ParamPattern::Name(param_name) = &param.pattern else {
+                return Err(
+                    "error: destructured async parameters are not implemented yet".to_string(),
+                );
+            };
+            if param.optional
+                || param.default_value.is_some()
+                || param.rest
+                || !param.decorators.is_empty()
+            {
+                return Err("error: optional, defaulted, rest, and decorated async parameters are not implemented yet".to_string());
+            }
+            let param_type = self.resolve_type(&param.ty);
+            if !param_type.is_copy() {
+                return Err(format!(
+                    "error: async parameter `{param_name}` must use a Copy type in the current codegen slice"
+                ));
+            }
+            frame_params.push((param_name.clone(), param_type));
         }
 
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -1834,11 +1856,19 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(last_await) = await_indices.last().copied() {
             for stmt in &body[..last_await] {
                 if let StmtKind::VarDecl {
-                    name, ty, value, ..
+                    mutable,
+                    name,
+                    ty,
+                    value,
                 } = stmt.kind()
                 {
                     let resolved = self.resolve_binding_type(ty, value.as_ref())?;
-                    if !resolved.is_copy() {
+                    let static_string = !*mutable
+                        && matches!(resolved, Type::Str)
+                        && value
+                            .as_ref()
+                            .is_some_and(|value| matches!(value.kind(), ExprKind::StrLit(_)));
+                    if !resolved.is_copy() && !static_string {
                         return Err(format!(
                             "error: async frame storage for non-Copy local `{name}` of type `{}` is not implemented yet",
                             resolved
@@ -1848,14 +1878,27 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
-        let frame_type = (!await_indices.is_empty()).then(|| {
+        let frame_type = (!await_indices.is_empty() || !frame_params.is_empty()).then(|| {
             let mut fields: Vec<BasicTypeEnum<'ctx>> =
                 vec![self.context.i32_type().into(), pointer.into()];
+            fields.extend(frame_params.iter().map(|(_, ty)| self.llvm_type(ty)));
             fields.extend(frame_locals.iter().map(|(_, ty)| self.llvm_type(ty)));
             self.context.struct_type(&fields, false)
         });
         if let Some(frame_type) = frame_type {
             let frame = poll.get_nth_param(0).unwrap().into_pointer_value();
+            for (index, (param_name, param_type)) in frame_params.iter().enumerate() {
+                let slot = self
+                    .builder
+                    .build_struct_gep(
+                        frame_type,
+                        frame,
+                        (index + 2) as u32,
+                        &format!("async.frame.param.{param_name}"),
+                    )
+                    .unwrap();
+                self.store_var(param_name, slot, param_type.clone());
+            }
             let mut frame_slots = HashMap::new();
             for (index, (local_name, local_type)) in frame_locals.iter().enumerate() {
                 let slot = self
@@ -1863,7 +1906,7 @@ impl<'ctx> Codegen<'ctx> {
                     .build_struct_gep(
                         frame_type,
                         frame,
-                        (index + 2) as u32,
+                        (index + frame_params.len() + 2) as u32,
                         &format!("async.frame.local.{local_name}"),
                     )
                     .unwrap();
@@ -1889,6 +1932,11 @@ impl<'ctx> Codegen<'ctx> {
                         .append_basic_block(poll, &format!("async.state.{index}"))
                 })
                 .collect();
+            if await_indices.is_empty() {
+                self.builder
+                    .build_unconditional_branch(segments[0])
+                    .unwrap();
+            }
             for next_state in 1..=await_indices.len() {
                 let matches_state = self
                     .builder
@@ -2060,6 +2108,19 @@ impl<'ctx> Codegen<'ctx> {
             self.builder
                 .build_store(state_pointer, self.context.i32_type().const_zero())
                 .unwrap();
+            for (index, _) in frame_params.iter().enumerate() {
+                let slot = self
+                    .builder
+                    .build_struct_gep(
+                        frame_type,
+                        frame,
+                        (index + 2) as u32,
+                        "async.frame.param.store",
+                    )
+                    .unwrap();
+                let value = function.get_nth_param(index as u32).unwrap();
+                self.builder.build_store(slot, value).unwrap();
+            }
             frame
         } else {
             pointer.const_null()
@@ -2381,7 +2442,7 @@ fn validate_codegen_item(item: &Item) -> Result<(), String> {
         Item::TypeAlias { ty, .. } => validate_codegen_type(ty)?,
         Item::EnumDecl { .. } => {}
         Item::FnDecl {
-            name: _,
+            name,
             is_async,
             params,
             ret_type,
@@ -2389,8 +2450,8 @@ fn validate_codegen_item(item: &Item) -> Result<(), String> {
             ..
         } => {
             if *is_async {
-                if !params.is_empty() || !is_promise_void(ret_type) {
-                    return Err("error: the current async codegen slice supports only parameterless functions returning `Promise<void>`".to_string());
+                if !is_promise_void(ret_type) || (name == "main" && !params.is_empty()) {
+                    return Err("error: the current async codegen slice supports `async main` without parameters and named async functions returning `Promise<void>`".to_string());
                 }
             }
             for param in params {
