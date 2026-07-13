@@ -1907,6 +1907,18 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
             Some(name) => format!("declare `{name}` before use, or check for a typo"),
             None => "declare the identifier before use, or check for a typo".to_string(),
         }),
+        // `subject` carries the narrowest integer type that holds the literal,
+        // and is empty when no type does.
+        "E0706" => Some(match subject.filter(|name| !name.is_empty()) {
+            Some(name) => {
+                format!("annotate the value with `{name}`, the narrowest type that holds it, or change the value to fit")
+            }
+            None => "change the value so it fits the annotated type".to_string(),
+        }),
+        "E0707" => Some(
+            "use a fixed-width type when the limit itself matters, such as `u64.MAX` or `i64.MIN`"
+                .to_string(),
+        ),
         "E0599" | "E0609" => Some(
             "check the member name and the receiver type; hover the value to see its type"
                 .to_string(),

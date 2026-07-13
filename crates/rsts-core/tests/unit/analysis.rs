@@ -2004,3 +2004,91 @@ fn every_diagnostic_the_checker_raises_carries_a_span() {
     }
     assert!(total >= 10, "expected the corpus to raise diagnostics");
 }
+
+#[test]
+fn integer_literal_out_of_range_points_at_the_literal_and_suggests_a_wider_type() {
+    let source = "const main = (): void => {\n\
+                  const byte: u8 = 300;\n\
+                  console.log(byte);\n\
+                  };\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0706")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+
+    assert_eq!(&source[diagnostic.range.clone()], "300");
+    assert!(diagnostic
+        .message
+        .contains("integer literal `300` does not fit in `u8`, which holds values from 0 to 255"));
+    // The suggestion keeps the signedness the code asked for: `u8` widens to
+    // `u16`, never to `i16`.
+    assert!(diagnostic.help.iter().any(|help| {
+        help == "annotate the value with `u16`, the narrowest type that holds it, or change the value to fit"
+    }));
+}
+
+#[test]
+fn integer_literal_out_of_range_is_reported_for_the_wider_types_too() {
+    let source = "const main = (): void => {\n\
+                  const wide: i32 = 3000000000;\n\
+                  console.log(wide);\n\
+                  };\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0706")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+
+    assert_eq!(&source[diagnostic.range.clone()], "3000000000");
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("annotate the value with `i64`")));
+}
+
+#[test]
+fn pointer_sized_types_have_no_min_or_max() {
+    let source = "const main = (): void => {\n\
+                  const limit: usize = usize.MAX;\n\
+                  console.log(limit);\n\
+                  };\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0707")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+
+    assert_eq!(&source[diagnostic.range.clone()], "usize.MAX");
+    assert!(diagnostic
+        .message
+        .contains("`usize` has no `MAX`: it is as wide as a pointer"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("use a fixed-width type")));
+    // The borrow checker must not also read `usize` as an undeclared variable.
+    assert!(!analysis
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message.contains("undeclared variable `usize`")));
+}
+
+#[test]
+fn narrow_integer_types_expose_min_and_max() {
+    let source = "const main = (): void => {\n\
+                  const low: i8 = i8.MIN;\n\
+                  const high: u16 = u16.MAX;\n\
+                  console.log(low, high);\n\
+                  };\n";
+    let analysis = analyze(source);
+    let errors = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "diagnostics: {errors:#?}");
+}

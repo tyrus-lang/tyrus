@@ -2477,3 +2477,65 @@ fn nearest_project_root_walks_up_to_rsts_json() {
 
     std::fs::remove_dir_all(&base).ok();
 }
+
+#[test]
+fn out_of_range_integer_literal_quick_fix_widens_the_annotation() {
+    let source =
+        "const main = (): void => {\n    const byte: u8 = 300;\n    console.log(byte);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0706")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let mut actions = Vec::new();
+    crate::server::push_widen_integer_annotation_code_action(
+        &mut actions,
+        &uri,
+        source,
+        &lsp_diagnostic,
+    );
+    let [CodeActionOrCommand::CodeAction(action)] = actions.as_slice() else {
+        panic!("expected one code action");
+    };
+    assert_eq!(action.title, "Change type annotation to `u16`");
+    let edit = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .and_then(|edits| edits.first())
+        .expect("expected edit");
+    // The caret sits on the literal, but the edit lands on the annotation.
+    assert_eq!(edit.new_text, "u16");
+    let annotation = source.find("u8").unwrap();
+    assert_eq!(
+        edit.range,
+        byte_range_to_lsp(source, annotation..annotation + 2)
+    );
+}
+
+#[test]
+fn out_of_range_integer_literal_offers_no_quick_fix_without_an_annotation() {
+    // A reassignment has no annotation to widen, so there is nothing
+    // deterministic to offer.
+    let source = "const main = (): void => {\n    let byte: u8 = 1;\n    byte = 300;\n    console.log(byte);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0706")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let mut actions = Vec::new();
+    crate::server::push_widen_integer_annotation_code_action(
+        &mut actions,
+        &uri,
+        source,
+        &lsp_diagnostic,
+    );
+    assert!(actions.is_empty());
+}

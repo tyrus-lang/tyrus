@@ -2312,6 +2312,34 @@ impl<'ctx> Codegen<'ctx> {
 
     fn emit_numeric_constant(&self, type_name: &str, field: &str) -> Option<BasicValueEnum<'ctx>> {
         match (type_name, field) {
+            ("i8", "MIN") => Some(
+                self.context
+                    .i8_type()
+                    .const_int(i8::MIN as u64, true)
+                    .into(),
+            ),
+            ("i8", "MAX") => Some(
+                self.context
+                    .i8_type()
+                    .const_int(i8::MAX as u64, true)
+                    .into(),
+            ),
+            ("i16", "MIN") => Some(
+                self.context
+                    .i16_type()
+                    .const_int(i16::MIN as u64, true)
+                    .into(),
+            ),
+            ("i16", "MAX") => Some(
+                self.context
+                    .i16_type()
+                    .const_int(i16::MAX as u64, true)
+                    .into(),
+            ),
+            ("u8", "MIN") => Some(self.context.i8_type().const_zero().into()),
+            ("u8", "MAX") => Some(self.context.i8_type().const_all_ones().into()),
+            ("u16", "MIN") => Some(self.context.i16_type().const_zero().into()),
+            ("u16", "MAX") => Some(self.context.i16_type().const_all_ones().into()),
             ("i32", "MIN") => Some(
                 self.context
                     .i32_type()
@@ -2348,16 +2376,15 @@ impl<'ctx> Codegen<'ctx> {
                     .const_int_arbitrary_precision(&[u64::MAX, 0x7fff_ffff_ffff_ffff])
                     .into(),
             ),
-            ("isize", "MIN") => Some(self.usize_type().const_int(isize::MIN as u64, true).into()),
-            ("isize", "MAX") => Some(self.usize_type().const_int(isize::MAX as u64, true).into()),
+            // `isize` and `usize` are as wide as a pointer on the target machine,
+            // so they have no portable bounds and expose no `MIN`/`MAX`; the type
+            // checker rejects the access before code generation sees it.
             ("u32", "MIN") => Some(self.context.i32_type().const_zero().into()),
             ("u32", "MAX") => Some(self.context.i32_type().const_all_ones().into()),
             ("u64", "MIN") => Some(self.context.i64_type().const_zero().into()),
             ("u64", "MAX") => Some(self.context.i64_type().const_all_ones().into()),
             ("u128", "MIN") => Some(self.context.i128_type().const_zero().into()),
             ("u128", "MAX") => Some(self.context.i128_type().const_all_ones().into()),
-            ("usize", "MIN") => Some(self.usize_type().const_zero().into()),
-            ("usize", "MAX") => Some(self.usize_type().const_all_ones().into()),
             ("f32", "MIN") => Some(self.context.f32_type().const_float(f32::MIN as f64).into()),
             ("f32", "MAX") => Some(self.context.f32_type().const_float(f32::MAX as f64).into()),
             ("f64", "MIN") => Some(self.context.f64_type().const_float(f64::MIN).into()),
@@ -2693,8 +2720,13 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(self.emit_optional_box(value, inner)?.into())
             }
             _ => {
+                // The source type has to travel with the value: without it the
+                // range check reads the bits as a signed integer of their width,
+                // and an unsigned value with its top bit set — `u32.MAX` — looks
+                // like `-1` and trips a bogus out-of-range abort.
+                let source = self.expr_type_hint(expr);
                 let value = self.emit_expr(expr)?;
-                self.coerce_value(value, expected)
+                self.coerce_value_with_source(expr, value, source.as_ref(), expected)
             }
         }
     }

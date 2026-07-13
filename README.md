@@ -680,7 +680,6 @@ Numeric types expose `MIN` and `MAX` constants through type-name property syntax
 ```typescript
 const lower: i64 = i64.MIN;
 const upper: u128 = u128.MAX;
-const lengthLimit: usize = usize.MAX;
 const largestFloat: f128 = f128.MAX;
 ```
 

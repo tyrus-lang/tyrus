@@ -1038,7 +1038,11 @@ impl BorrowChecker {
                     Expr { kind: ExprKind::Ident(name), .. }
                         if matches!(
                             name.as_str(),
-                            "i32" | "i64" | "i128" | "isize" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64" | "f128"
+                            // `isize`/`usize` stay here even though they have no
+                            // `MIN`/`MAX`: this only says the name is a type, not
+                            // a variable. The type checker is what rejects the
+                            // access, and it must be the only voice doing it.
+                            "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64" | "f128"
                         ) && matches!(field.as_str(), "MIN" | "MAX")
                 ) {
                     return;

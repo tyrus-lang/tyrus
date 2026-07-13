@@ -65,12 +65,10 @@ Tipos numéricos expõem constantes `MIN` e `MAX` por sintaxe de propriedade no 
 ```rsts
 const lower: i64 = i64.MIN;
 const upper: u128 = u128.MAX;
-const lengthLimit: usize = usize.MAX;
-const pointerFloor: isize = isize.MIN;
 const largestFloat: f128 = f128.MAX;
 ```
 
-`MIN` de inteiro unsigned é sempre zero. Tipos pointer-sized (`isize`, `usize`) seguem a arquitetura do target.
+`MIN` de inteiro unsigned é sempre zero. `isize` e `usize` têm a largura de um ponteiro na máquina para a qual o programa é compilado, então seus limites não são fixados pela linguagem: eles não expõem `MIN` nem `MAX`, e um tipo de largura fixa deve ser usado quando o limite em si importa.
 
 ## Tipos opcionais
 

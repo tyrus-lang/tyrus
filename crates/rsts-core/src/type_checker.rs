@@ -1015,6 +1015,7 @@ impl TypeChecker {
                     let resolved_ty = expected_ty
                         .unwrap_or_else(|| self.resolve_declared_type(name, ty, value, &actual));
                     self.require_assignable_on_declaration(&resolved_ty, &actual, name, "E0308");
+                    self.require_integer_literal_fits(&resolved_ty, value);
                     if matches!(ty, Type::Infer) {
                         if let ExprKind::ObjectLit(fields) = value.kind() {
                             self.validate_object_literal_decorators(&resolved_ty, fields);
@@ -1354,6 +1355,7 @@ impl TypeChecker {
                 let resolved_ty = expected_ty
                     .unwrap_or_else(|| self.resolve_declared_type(name, ty, value, &actual));
                 self.require_assignable_on_declaration(&resolved_ty, &actual, name, "E0308");
+                self.require_integer_literal_fits(&resolved_ty, value);
                 if matches!(ty, Type::Infer) {
                     if let ExprKind::ObjectLit(fields) = value.kind() {
                         self.validate_object_literal_decorators(&resolved_ty, fields);
@@ -1726,6 +1728,8 @@ impl TypeChecker {
                 };
                 if matches!(op, crate::ast::AssignOp::Assign) {
                     self.require_assignable(target_ty, &actual, name, "E0308");
+                    let target_ty = target_ty.clone();
+                    self.require_integer_literal_fits(&target_ty, value);
                 } else {
                     self.check_compound_assignment(name, target_ty, &actual, op);
                 }
@@ -2884,6 +2888,18 @@ impl TypeChecker {
                 if let ExprKind::Ident(type_name) = object.as_ref().kind() {
                     if let Some(ty) = numeric_constant_type(type_name, field) {
                         return ValueType::Known(ty);
+                    }
+                    if matches!(type_name.as_str(), "isize" | "usize")
+                        && matches!(field.as_str(), "MIN" | "MAX")
+                    {
+                        self.error(
+                            "E0707",
+                            format!(
+                                "`{type_name}` has no `{field}`: it is as wide as a pointer on the machine the program is built for, so its bounds are not fixed by the language"
+                            ),
+                            Some(type_name),
+                        );
+                        return ValueType::Error;
                     }
                     // Enum member access: `Status.Success` has the enum's type.
                     if let Some(enum_info) = self.enums.get(type_name) {
@@ -5429,6 +5445,39 @@ impl TypeChecker {
             }
             _ => false,
         }
+    }
+
+    /// An integer literal must fit the type it is written against. Nothing else
+    /// rejects it: the literal is assignable to every integer type, so without
+    /// this check the value silently wraps at code generation — `const a: i32 =
+    /// 3_000_000_000` would run as `-1294967296`.
+    ///
+    /// The caret lands on the literal, which is the value that is wrong, not on
+    /// the binding that holds it.
+    fn require_integer_literal_fits(&mut self, expected: &Type, value: &Expr) {
+        let expected = transparent_type(expected).clone();
+        let Some((min, max)) = integer_type_bounds(&expected) else {
+            return;
+        };
+        let Some(literal) = const_int_value(value) else {
+            return;
+        };
+        if literal >= min && max.is_none_or(|max| literal <= max) {
+            return;
+        }
+        let bounds = match max {
+            Some(max) => format!("values from {min} to {max}"),
+            None => format!("values from {min} up"),
+        };
+        let subject = narrowest_integer_type_for(literal, &expected).unwrap_or_default();
+        self.error_at_with_subject(
+            "E0706",
+            format!(
+                "integer literal `{literal}` does not fit in `{expected}`, which holds {bounds}"
+            ),
+            value.span,
+            subject.to_string(),
+        );
     }
 
     fn require_bool(&mut self, actual: &ValueType, context: &str) {
@@ -7990,6 +8039,26 @@ impl TypeChecker {
         });
     }
 
+    /// Reports an error anchored at `span`, carrying a `subject` that only feeds
+    /// the `help:` text — the span already answers *where*, so the subject is
+    /// never searched for in the token stream.
+    fn error_at_with_subject(
+        &mut self,
+        code: &'static str,
+        message: String,
+        span: Span,
+        subject: String,
+    ) {
+        self.diagnostics.push(CheckDiagnostic {
+            code,
+            severity: CheckSeverity::Error,
+            message,
+            span: (!span.is_dummy()).then_some(span),
+            subject: Some(subject),
+            prefer_declaration: false,
+        });
+    }
+
     /// Reports an error by name, to be resolved by searching the token stream.
     ///
     /// Kept only for the diagnostics not yet migrated to [`error_at`]; it goes
@@ -9364,22 +9433,88 @@ fn is_stringifiable_scalar(value: &ValueType) -> bool {
     }
 }
 
+/// The type of `<type>.MIN` / `<type>.MAX`.
+///
+/// `isize` and `usize` are deliberately absent: they are as wide as a pointer on
+/// the machine the program is built for, so their bounds are not a property of
+/// the language and cannot be written down portably. Use a fixed-width type when
+/// the limit itself matters.
 fn numeric_constant_type(type_name: &str, field: &str) -> Option<Type> {
     if !matches!(field, "MIN" | "MAX") {
         return None;
     }
     match type_name {
+        "i8" => Some(Type::I8),
+        "i16" => Some(Type::I16),
         "i32" => Some(Type::I32),
         "i64" => Some(Type::I64),
         "i128" => Some(Type::I128),
-        "isize" => Some(Type::Isize),
+        "u8" => Some(Type::U8),
+        "u16" => Some(Type::U16),
         "u32" => Some(Type::U32),
         "u64" => Some(Type::U64),
         "u128" => Some(Type::U128),
-        "usize" => Some(Type::Usize),
         "f32" => Some(Type::F32),
         "f64" => Some(Type::F64),
         "f128" => Some(Type::F128),
+        _ => None,
+    }
+}
+
+/// The inclusive bounds of an integer type, used to reject a literal that does
+/// not fit the type it is annotated with. `u128`'s upper bound is `None`: it
+/// reaches past `i128::MAX`, which is the widest value a literal can carry.
+///
+/// `isize` and `usize` have no entry for the same reason they have no `MIN`/`MAX`
+/// (see [`numeric_constant_type`]): their width is a property of the target
+/// machine, so a literal cannot be proven out of range at compile time.
+fn integer_type_bounds(ty: &Type) -> Option<(i128, Option<i128>)> {
+    Some(match ty {
+        Type::I8 => (i128::from(i8::MIN), Some(i128::from(i8::MAX))),
+        Type::I16 => (i128::from(i16::MIN), Some(i128::from(i16::MAX))),
+        Type::I32 => (i128::from(i32::MIN), Some(i128::from(i32::MAX))),
+        Type::I64 => (i128::from(i64::MIN), Some(i128::from(i64::MAX))),
+        Type::I128 => (i128::MIN, Some(i128::MAX)),
+        Type::U8 => (0, Some(i128::from(u8::MAX))),
+        Type::U16 => (0, Some(i128::from(u16::MAX))),
+        Type::U32 => (0, Some(i128::from(u32::MAX))),
+        Type::U64 => (0, Some(i128::from(u64::MAX))),
+        Type::U128 => (0, None),
+        _ => return None,
+    })
+}
+
+/// The narrowest integer type that holds `literal` — the annotation the `help:`
+/// suggests. It keeps the signedness the code already asked for: a value written
+/// against a `u8` is offered a wider *unsigned* type, so the suggestion does not
+/// quietly turn an unsigned binding into a signed one.
+fn narrowest_integer_type_for(literal: i128, rejected: &Type) -> Option<&'static str> {
+    let unsigned: [&str; 5] = ["u8", "u16", "u32", "u64", "u128"];
+    let signed: [&str; 5] = ["i8", "i16", "i32", "i64", "i128"];
+    let candidates = if is_unsigned_integer_type(rejected) && literal >= 0 {
+        unsigned
+    } else {
+        signed
+    };
+    candidates.into_iter().find(|name| {
+        type_name_to_type(name)
+            .and_then(|ty| integer_type_bounds(&ty))
+            .is_some_and(|(min, max)| literal >= min && max.is_none_or(|max| literal <= max))
+    })
+}
+
+fn type_name_to_type(name: &str) -> Option<Type> {
+    match name {
+        "i8" => Some(Type::I8),
+        "i16" => Some(Type::I16),
+        "i32" => Some(Type::I32),
+        "i64" => Some(Type::I64),
+        "i128" => Some(Type::I128),
+        "u8" => Some(Type::U8),
+        "u16" => Some(Type::U16),
+        "u32" => Some(Type::U32),
+        "u64" => Some(Type::U64),
+        "u128" => Some(Type::U128),
         _ => None,
     }
 }

@@ -816,6 +816,10 @@ impl LanguageServer for Backend {
                 push_add_async_code_action(&mut actions, &uri, &source, &diagnostic);
                 continue;
             }
+            if diagnostic_code_is(&diagnostic, "E0706") {
+                push_widen_integer_annotation_code_action(&mut actions, &uri, &source, &diagnostic);
+                continue;
+            }
             if let Some(name) = diagnostic
                 .message
                 .strip_prefix("use of undeclared identifier `")
@@ -979,6 +983,73 @@ pub(super) fn comment_all_raw_decorators_action(
         is_preferred: Some(true),
         ..CodeAction::default()
     })
+}
+
+/// Quick fix for `E0706` (integer literal out of range): retype the annotation
+/// to the narrowest type that holds the literal, which the `help:` names.
+///
+/// The diagnostic anchors on the literal, so the annotation has to be located on
+/// the same line: it is the type written between the last `:` and the `=` that
+/// precede the literal. When there is no annotation to widen — a reassignment,
+/// say — there is no deterministic fix and no action is offered.
+pub(super) fn push_widen_integer_annotation_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let Some(ty) = diagnostic_help_strings(diagnostic)
+        .iter()
+        .find_map(|help| suggested_integer_type_help(help))
+    else {
+        return;
+    };
+    let Some(range) = annotation_range_before(source, diagnostic.range.start) else {
+        return;
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Change type annotation to `{ty}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range,
+                    new_text: ty,
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+fn suggested_integer_type_help(help: &str) -> Option<String> {
+    help.strip_prefix("annotate the value with `")?
+        .split('`')
+        .next()
+        .map(ToString::to_string)
+}
+
+/// The range of the type annotation that precedes `literal` on its line, i.e.
+/// the `u8` in `const byte: u8 = 300;`.
+fn annotation_range_before(source: &str, literal: Position) -> Option<Range> {
+    let line = source.lines().nth(literal.line as usize)?;
+    let chars: Vec<char> = line.chars().collect();
+    let before_literal = chars.get(..literal.character as usize)?;
+    let equals = before_literal.iter().rposition(|c| *c == '=')?;
+    let colon = before_literal[..equals].iter().rposition(|c| *c == ':')?;
+    let start = (colon + 1..equals).find(|index| !chars[*index].is_whitespace())?;
+    let end = (start..equals)
+        .rev()
+        .find(|index| !chars[*index].is_whitespace())?
+        + 1;
+    Some(Range::new(
+        Position::new(literal.line, start as u32),
+        Position::new(literal.line, end as u32),
+    ))
 }
 
 fn push_import_code_action(

@@ -634,12 +634,14 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
     let source = r#"
         const main = (): void => {
             const signed: i128 = i128.MAX;
-            const pointerSigned: isize = isize.MIN;
+            // `isize`/`usize` are as wide as a pointer on the target, so they
+            // expose no `MIN`/`MAX`; only their values take part here.
+            const pointerSigned: isize = -1;
             const signedMinLiteral: i128 = -170_141_183_460_469_231_731_687_303_715_884_105_728;
             const inferredHuge = 3_000_000_000_000_000_000_000;
             const explicitHuge: i128 = inferredHuge;
             const unsigned: u128 = u128.MAX;
-            const pointerUnsigned: usize = usize.MAX;
+            const pointerUnsigned: usize = 4_294_967_296;
             const unsignedFromLiteral: u128 = 170_141_183_460_469_231_731_687_303_715_884_105_728;
             const smallUnsigned: u32 = 42;
             const unsignedSum: u64 = (smallUnsigned as u64) + 1;
@@ -721,6 +723,38 @@ fn emits_narrow_integer_types_at_their_own_width() {
     assert!(
         ir.contains("zext i16"),
         "expected u16 printed without a sign"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn emits_narrow_and_unsigned_maximums_without_a_bogus_range_check() {
+    // An unsigned maximum has its top bit set, so a coercion that forgot the
+    // source type read it as `-1` and aborted at runtime. The constants must
+    // survive the declaration untouched.
+    let source = r#"
+        const main = (): void => {
+            const byte: u8 = u8.MAX;
+            const word: u16 = u16.MAX;
+            const wide: u32 = u32.MAX;
+            const low: i8 = i8.MIN;
+            const high: i16 = i16.MAX;
+            console.log(byte);
+            console.log(word);
+            console.log(wide);
+            console.log(low);
+            console.log(high);
+        };
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-narrow-max-{}", std::process::id()));
+    compile(&program, "narrow_max", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        !ir.contains("cast.range.error"),
+        "a constant assigned to its own type must not be range-checked"
     );
     std::fs::remove_file(ir_path).unwrap();
 }

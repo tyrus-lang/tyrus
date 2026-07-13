@@ -807,10 +807,14 @@ fn membership_literal_matches_type(value: &Expr, target_type: &Type) -> bool {
 fn is_membership_integer_type(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::I32
+        Type::I8
+            | Type::I16
+            | Type::I32
             | Type::I64
             | Type::I128
             | Type::Isize
+            | Type::U8
+            | Type::U16
             | Type::U32
             | Type::U64
             | Type::U128
@@ -1719,10 +1723,14 @@ fn unwrap_optional(ty: &Type) -> &Type {
 fn is_numeric(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::I32
+        Type::I8
+            | Type::I16
+            | Type::I32
             | Type::I64
             | Type::I128
             | Type::Isize
+            | Type::U8
+            | Type::U16
             | Type::U32
             | Type::U64
             | Type::U128
@@ -1736,10 +1744,14 @@ fn is_numeric(ty: &Type) -> bool {
 fn is_integer(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::I32
+        Type::I8
+            | Type::I16
+            | Type::I32
             | Type::I64
             | Type::I128
             | Type::Isize
+            | Type::U8
+            | Type::U16
             | Type::U32
             | Type::U64
             | Type::U128

@@ -1293,9 +1293,15 @@ fn rejects_for_of_over_non_array() {
 fn accepts_full_numeric_type_set_constants_and_explicit_conversions() {
     let source = r#"
         const signed: i128 = i128.MAX;
-        const pointerSigned: isize = isize.MIN;
+        const tiny: i8 = i8.MIN;
+        const small: i16 = i16.MAX;
+        const byte: u8 = u8.MAX;
+        const word: u16 = u16.MAX;
+        // `isize`/`usize` are as wide as a pointer on the target machine, so they
+        // expose no `MIN`/`MAX` (see `pointer_sized_types_have_no_min_or_max`).
+        const pointerSigned: isize = -1;
         const unsigned: u128 = u128.MAX;
-        const pointerUnsigned: usize = usize.MAX;
+        const pointerUnsigned: usize = 0;
         const unsignedMin: u64 = u64.MIN;
         const floatMax: f128 = f128.MAX;
         const promoted: f128 = unsigned as f128;
@@ -1309,6 +1315,34 @@ fn accepts_full_numeric_type_set_constants_and_explicit_conversions() {
         names.forEach((value: string, index: usize): void => {});
     "#;
     assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_integer_literal_that_does_not_fit_its_annotation() {
+    assert_error("const byte: u8 = 300;", "E0706");
+    assert_error("const small: i16 = 40000;", "E0706");
+    assert_error("const tiny: i8 = -129;", "E0706");
+    // The check is not about the new widths only: it closes the same hole on
+    // every integer type, where the value used to wrap silently.
+    assert_error("const wide: i32 = 3000000000;", "E0706");
+}
+
+#[test]
+fn accepts_integer_literals_at_the_bounds_of_the_narrow_types() {
+    let source = r#"
+        const tiny: i8 = -128;
+        const tinyMax: i8 = 127;
+        const small: i16 = -32768;
+        const byte: u8 = 255;
+        const word: u16 = 65535;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_min_and_max_on_pointer_sized_types() {
+    assert_error("const limit: usize = usize.MAX;", "E0707");
+    assert_error("const low: isize = isize.MIN;", "E0707");
 }
 
 #[test]

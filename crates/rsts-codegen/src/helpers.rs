@@ -481,14 +481,16 @@ pub(super) fn numeric_constant_type(type_name: &str, field: &str) -> Option<Type
         return None;
     }
     match type_name {
+        "i8" => Some(Type::I8),
+        "i16" => Some(Type::I16),
         "i32" => Some(Type::I32),
         "i64" => Some(Type::I64),
         "i128" => Some(Type::I128),
-        "isize" => Some(Type::Isize),
+        "u8" => Some(Type::U8),
+        "u16" => Some(Type::U16),
         "u32" => Some(Type::U32),
         "u64" => Some(Type::U64),
         "u128" => Some(Type::U128),
-        "usize" => Some(Type::Usize),
         "f32" => Some(Type::F32),
         "f64" => Some(Type::F64),
         "f128" => Some(Type::F128),

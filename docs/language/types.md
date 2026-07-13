@@ -65,12 +65,10 @@ Numeric types expose `MIN` and `MAX` constants through type-name property syntax
 ```rsts
 const lower: i64 = i64.MIN;
 const upper: u128 = u128.MAX;
-const lengthLimit: usize = usize.MAX;
-const pointerFloor: isize = isize.MIN;
 const largestFloat: f128 = f128.MAX;
 ```
 
-Unsigned integer `MIN` is always zero. Pointer-sized types (`isize`, `usize`) follow the target architecture.
+Unsigned integer `MIN` is always zero. `isize` and `usize` are as wide as a pointer on the machine the program is built for, so their bounds are not fixed by the language: they expose no `MIN` or `MAX`, and a fixed-width type should be used when the limit itself matters.
 
 ## Optional Types
 
