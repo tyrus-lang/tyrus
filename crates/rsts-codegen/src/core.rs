@@ -672,6 +672,27 @@ impl<'ctx> Codegen<'ctx> {
         self.context.i64_type()
     }
 
+    pub(super) fn heap_alloc(
+        &self,
+        ty: BasicTypeEnum<'ctx>,
+        name: &str,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let size = ty
+            .size_of()
+            .ok_or_else(|| format!("error: `{name}` has no native allocation size"))?;
+        let malloc =
+            self.declare_libc_fn("malloc", &[self.usize_type().into()], Some(pointer.into()));
+        Ok(self
+            .builder
+            .build_call(malloc, &[size.into()], name)
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| format!("internal: `{name}` allocation returned no value"))?
+            .into_pointer_value())
+    }
+
     pub(super) fn llvm_type(&self, ty: &Type) -> BasicTypeEnum<'ctx> {
         let resolved = self.resolve_type(ty);
         if &resolved != ty {
@@ -825,7 +846,7 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
-    fn type_layout(&self, ty: &Type) -> (usize, usize) {
+    pub(super) fn type_layout(&self, ty: &Type) -> (usize, usize) {
         match transparent_codegen_type(&self.resolve_type(ty)) {
             Type::Bool => (1, 1),
             Type::I32 | Type::U32 | Type::F32 => (4, 4),
@@ -2356,10 +2377,7 @@ impl<'ctx> Codegen<'ctx> {
             Some(pointer.into()),
         );
         let frame = if let Some(frame_type) = frame_type {
-            let frame = self
-                .builder
-                .build_malloc(frame_type, "async.frame")
-                .unwrap();
+            let frame = self.heap_alloc(frame_type.into(), "async.frame").unwrap();
             let state_pointer = self
                 .builder
                 .build_struct_gep(frame_type, frame, 0, "async.frame.state")
@@ -2617,8 +2635,7 @@ impl<'ctx> Codegen<'ctx> {
             value
         };
         let payload = self
-            .builder
-            .build_malloc(self.llvm_type(value_type), "async.payload")
+            .heap_alloc(self.llvm_type(value_type), "async.payload")
             .unwrap();
         self.builder.build_store(payload, value).unwrap();
         let drop_symbol = match transparent_codegen_type(value_type) {
@@ -3201,10 +3218,10 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
     match ty {
         Type::Apply { name, args } if name == "Promise" => {
             if args.len() == 1 {
-                Err("error: Promise<T> codegen is not implemented yet".to_string())
+                validate_codegen_type(&args[0])
             } else {
                 Err(format!(
-                    "error: Promise<T> codegen is not implemented yet; `Promise` received {} type argument(s)",
+                    "error: `Promise` received {} type argument(s), but exactly 1 is required",
                     args.len()
                 ))
             }

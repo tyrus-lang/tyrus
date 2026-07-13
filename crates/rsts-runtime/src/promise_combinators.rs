@@ -12,6 +12,11 @@ use std::ffi::{c_void, CString};
 use std::ptr;
 use std::sync::{Arc, Mutex};
 
+unsafe extern "C" {
+    fn free(value: *mut c_void);
+    fn malloc(size: usize) -> *mut c_void;
+}
+
 const MAX_COMBINATOR_INPUTS: usize = 1_000_000;
 
 #[repr(C)]
@@ -40,6 +45,134 @@ pub struct RstsSettledPromisePayload {
 pub struct RstsSettledPromiseList {
     pub items: *mut RstsSettledPromisePayload,
     pub len: usize,
+}
+
+#[repr(C)]
+struct RstsArray {
+    data: *mut c_void,
+    len: usize,
+    capacity: usize,
+}
+
+struct TypedAllContext {
+    element_size: usize,
+    drop_array: RstsPromiseDrop,
+}
+
+struct TypedAllSettledContext {
+    element_size: usize,
+    result_size: usize,
+    payload_offset: usize,
+    fulfilled_value_offset: usize,
+    rejected_reason_offset: usize,
+    drop_array: RstsPromiseDrop,
+}
+
+unsafe extern "C" fn drop_typed_all_context(context: *mut c_void) {
+    drop(Box::from_raw(context.cast::<TypedAllContext>()));
+}
+
+unsafe extern "C" fn drop_typed_all_settled_context(context: *mut c_void) {
+    drop(Box::from_raw(context.cast::<TypedAllSettledContext>()));
+}
+
+unsafe extern "C" fn materialize_typed_all(
+    value: *mut c_void,
+    context: *mut c_void,
+) -> *mut RstsPromise {
+    let list = &mut *value.cast::<RstsPromisePayloadList>();
+    let context = &*context.cast::<TypedAllContext>();
+    let Some(byte_len) = list.len.checked_mul(context.element_size) else {
+        return crate::rsts_promise_reject(c"Promise.all result is too large".as_ptr());
+    };
+    let data = if byte_len == 0 {
+        ptr::null_mut()
+    } else {
+        malloc(byte_len)
+    };
+    if byte_len != 0 && data.is_null() {
+        return crate::rsts_promise_reject(c"Promise.all could not allocate its result".as_ptr());
+    }
+    for index in 0..list.len {
+        let item = &mut *list.items.add(index);
+        if item.value.is_null() {
+            free(data);
+            return crate::rsts_promise_reject(c"Promise.all received an empty payload".as_ptr());
+        }
+        ptr::copy_nonoverlapping(
+            item.value.cast::<u8>(),
+            data.cast::<u8>().add(index * context.element_size),
+            context.element_size,
+        );
+        free(item.value);
+        item.value = ptr::null_mut();
+        item.drop_value = None;
+    }
+    let array = Box::new(RstsArray {
+        data,
+        len: list.len,
+        capacity: list.len,
+    });
+    crate::rsts_promise_resolve(Box::into_raw(array).cast(), context.drop_array)
+}
+
+unsafe extern "C" fn materialize_typed_all_settled(
+    value: *mut c_void,
+    context: *mut c_void,
+) -> *mut RstsPromise {
+    let list = &mut *value.cast::<RstsSettledPromiseList>();
+    let context = &*context.cast::<TypedAllSettledContext>();
+    let Some(byte_len) = list.len.checked_mul(context.result_size) else {
+        return crate::rsts_promise_reject(c"Promise.allSettled result is too large".as_ptr());
+    };
+    let data = if byte_len == 0 {
+        ptr::null_mut()
+    } else {
+        malloc(byte_len)
+    };
+    if byte_len != 0 && data.is_null() {
+        return crate::rsts_promise_reject(
+            c"Promise.allSettled could not allocate its result".as_ptr(),
+        );
+    }
+    if byte_len != 0 {
+        ptr::write_bytes(data, 0, byte_len);
+    }
+    for index in 0..list.len {
+        let item = &mut *list.items.add(index);
+        let target = data.cast::<u8>().add(index * context.result_size);
+        if item.state == RSTS_PROMISE_FULFILLED {
+            *target = 0;
+            *target
+                .add(context.payload_offset)
+                .cast::<*const std::ffi::c_char>() = c"fulfilled".as_ptr();
+            if !item.value.is_null() {
+                ptr::copy_nonoverlapping(
+                    item.value.cast::<u8>(),
+                    target.add(context.fulfilled_value_offset),
+                    context.element_size,
+                );
+                free(item.value);
+                item.value = ptr::null_mut();
+                item.drop_value = None;
+            }
+        } else {
+            *target = 1;
+            *target
+                .add(context.payload_offset)
+                .cast::<*const std::ffi::c_char>() = c"rejected".as_ptr();
+            *target
+                .add(context.rejected_reason_offset)
+                .cast::<*mut std::ffi::c_char>() = item.error;
+            item.error = ptr::null_mut();
+        }
+    }
+    let array = Box::new(RstsArray {
+        data,
+        len: list.len,
+        capacity: list.len,
+    });
+    crate::rsts_promise_resolve(Box::into_raw(array).cast(), context.drop_array)
 }
 
 unsafe extern "C" fn drop_settled_list(value: *mut c_void) {
@@ -343,6 +476,64 @@ pub unsafe extern "C" fn rsts_promise_all_settled(
     combinator(inputs, len, Mode::AllSettled)
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn rsts_promise_all_typed(
+    inputs: *const *mut RstsPromise,
+    len: usize,
+    element_size: usize,
+    drop_array: RstsPromiseDrop,
+) -> *mut RstsPromise {
+    if element_size == 0 {
+        return crate::rsts_promise_reject(c"Promise.all requires a sized payload".as_ptr());
+    }
+    let raw = rsts_promise_all(inputs, len);
+    let context = Box::new(TypedAllContext {
+        element_size,
+        drop_array,
+    });
+    let output = crate::promise_chains::rsts_promise_then(
+        raw,
+        Some(materialize_typed_all),
+        Box::into_raw(context).cast(),
+        Some(drop_typed_all_context),
+    );
+    rsts_promise_free(raw);
+    output
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_promise_all_settled_typed(
+    inputs: *const *mut RstsPromise,
+    len: usize,
+    element_size: usize,
+    result_size: usize,
+    payload_offset: usize,
+    fulfilled_value_offset: usize,
+    rejected_reason_offset: usize,
+    drop_array: RstsPromiseDrop,
+) -> *mut RstsPromise {
+    if element_size == 0 || result_size == 0 {
+        return crate::rsts_promise_reject(c"Promise.allSettled requires sized payloads".as_ptr());
+    }
+    let raw = rsts_promise_all_settled(inputs, len);
+    let context = Box::new(TypedAllSettledContext {
+        element_size,
+        result_size,
+        payload_offset,
+        fulfilled_value_offset,
+        rejected_reason_offset,
+        drop_array,
+    });
+    let output = crate::promise_chains::rsts_promise_then(
+        raw,
+        Some(materialize_typed_all_settled),
+        Box::into_raw(context).cast(),
+        Some(drop_typed_all_settled_context),
+    );
+    rsts_promise_free(raw);
+    output
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,6 +549,68 @@ mod tests {
 
     fn resolved(value: i32) -> *mut RstsPromise {
         rsts_promise_resolve(Box::into_raw(Box::new(value)).cast(), Some(drop_i32))
+    }
+
+    unsafe extern "C" fn drop_test_array(value: *mut c_void) {
+        let array = Box::from_raw(value.cast::<RstsArray>());
+        free(array.data);
+    }
+
+    #[test]
+    fn typed_combinators_materialize_language_array_layouts() {
+        unsafe {
+            let inputs = [resolved(20), resolved(22)];
+            let output = rsts_promise_all_typed(
+                inputs.as_ptr(),
+                inputs.len(),
+                std::mem::size_of::<i32>(),
+                Some(drop_test_array),
+            );
+            assert_eq!(crate::rsts_async_block_on(output), 0);
+            let (payload, drop_payload) = rsts_promise_take_payload(output);
+            let array = &*payload.cast::<RstsArray>();
+            assert_eq!(array.len, 2);
+            assert_eq!(
+                std::slice::from_raw_parts(array.data.cast::<i32>(), 2),
+                &[20, 22]
+            );
+            drop_payload.unwrap()(payload);
+            rsts_promise_free(output);
+            for input in inputs {
+                rsts_promise_free(input);
+            }
+
+            let settled_inputs = [
+                resolved(42),
+                crate::rsts_promise_reject(c"expected".as_ptr()),
+            ];
+            let settled = rsts_promise_all_settled_typed(
+                settled_inputs.as_ptr(),
+                settled_inputs.len(),
+                std::mem::size_of::<i32>(),
+                24,
+                8,
+                16,
+                16,
+                Some(drop_test_array),
+            );
+            assert_eq!(crate::rsts_async_block_on(settled), 0);
+            let (payload, _) = rsts_promise_take_payload(settled);
+            let array = Box::from_raw(payload.cast::<RstsArray>());
+            let first = array.data.cast::<u8>();
+            let second = first.add(24);
+            assert_eq!(*first, 0);
+            assert_eq!(*first.add(16).cast::<i32>(), 42);
+            assert_eq!(*second, 1);
+            let reason = *second.add(16).cast::<*mut std::ffi::c_char>();
+            assert_eq!(CStr::from_ptr(reason).to_str().unwrap(), "expected");
+            drop(CString::from_raw(reason));
+            free(array.data);
+            rsts_promise_free(settled);
+            for input in settled_inputs {
+                rsts_promise_free(input);
+            }
+        }
     }
 
     #[test]

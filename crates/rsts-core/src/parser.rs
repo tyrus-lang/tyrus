@@ -2221,12 +2221,27 @@ impl Parser {
                         }
                         other => return Err(format!("Expected method name, found {other:?}")),
                     };
+                    let type_args = if matches!(self.peek(), Some(Token::Lt)) {
+                        let mark = self.mark();
+                        match self.parse_type_arguments() {
+                            Ok(type_args) if matches!(self.peek(), Some(Token::LParen)) => {
+                                type_args
+                            }
+                            _ => {
+                                self.reset(mark);
+                                Vec::new()
+                            }
+                        }
+                    } else {
+                        Vec::new()
+                    };
                     if matches!(self.peek(), Some(Token::LParen)) {
                         self.advance();
                         let args = self.parse_args()?;
                         expr = ExprKind::MethodCall {
                             object: Box::new(expr),
                             method,
+                            type_args,
                             args,
                         }
                         .spanned(self.finish_span(__start));
@@ -2250,12 +2265,27 @@ impl Parser {
                             return Err(format!("Expected member name after ?., found {other:?}"))
                         }
                     };
+                    let type_args = if matches!(self.peek(), Some(Token::Lt)) {
+                        let mark = self.mark();
+                        match self.parse_type_arguments() {
+                            Ok(type_args) if matches!(self.peek(), Some(Token::LParen)) => {
+                                type_args
+                            }
+                            _ => {
+                                self.reset(mark);
+                                Vec::new()
+                            }
+                        }
+                    } else {
+                        Vec::new()
+                    };
                     if matches!(self.peek(), Some(Token::LParen)) {
                         self.advance();
                         let args = self.parse_args()?;
                         expr = ExprKind::OptionalMethodCall {
                             object: Box::new(expr),
                             method: member,
+                            type_args,
                             args,
                         }
                         .spanned(self.finish_span(__start));

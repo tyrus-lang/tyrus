@@ -1160,6 +1160,7 @@ fn types_native_promise_static_and_instance_methods() {
         async function ready(): Promise<i32> { return 21; }
         async function main(): Promise<void> {
             const direct = Promise.resolve(21);
+            const empty = Promise.resolve().then((): void => {});
             const doubled = direct.then((value: i32): i32 => value * 2);
             const recovered = doubled.catch((error: Error): i32 => 0);
             const finalized = recovered.finally((): void => {});
@@ -1167,11 +1168,17 @@ fn types_native_promise_static_and_instance_methods() {
             const settled = Promise.allSettled([ready(), ready()]);
             const fastest = Promise.race([ready(), ready()]);
             const first = Promise.any([ready(), ready()]);
+            const capability = Promise.withResolvers<i32>();
+            capability.resolve(42);
+            const explicitlyRejected = Promise.reject<i32>({ message: "expected" });
             await finalized;
             await combined;
             await settled;
             await fastest;
             await first;
+            await capability.promise;
+            await explicitlyRejected;
+            await empty;
         }
     "#;
     assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());

@@ -1322,22 +1322,44 @@ impl Printer {
             ExprKind::OptionalMethodCall {
                 object,
                 method,
+                type_args,
                 args,
             } => {
                 self.print_expr(object);
                 self.push("?.");
                 self.push(method);
+                if !type_args.is_empty() {
+                    self.push("<");
+                    for (index, ty) in type_args.iter().enumerate() {
+                        if index > 0 {
+                            self.push(", ");
+                        }
+                        self.print_type(ty);
+                    }
+                    self.push(">");
+                }
                 self.push("(");
                 self.print_args_or_list(args);
             }
             ExprKind::MethodCall {
                 object,
                 method,
+                type_args,
                 args,
             } => {
                 self.print_expr(object);
                 self.push(".");
                 self.push(method);
+                if !type_args.is_empty() {
+                    self.push("<");
+                    for (index, ty) in type_args.iter().enumerate() {
+                        if index > 0 {
+                            self.push(", ");
+                        }
+                        self.print_type(ty);
+                    }
+                    self.push(">");
+                }
                 self.push("(");
                 self.print_args_or_list(args);
             }
@@ -1944,6 +1966,14 @@ fn collect_pipeline_parts<'a>(expr: &'a Expr, parts: &mut Vec<&'a Expr>) {
     }
 }
 
+fn call_type_args_inline_len(type_args: &[Type]) -> usize {
+    if type_args.is_empty() {
+        0
+    } else {
+        2 + type_args.iter().map(type_inline_len).sum::<usize>() + 2 * (type_args.len() - 1)
+    }
+}
+
 fn expr_inline_len(expr: &Expr) -> usize {
     match expr.kind() {
         ExprKind::StrLit(s) => s.len() + 2,
@@ -2062,15 +2092,33 @@ fn expr_inline_len(expr: &Expr) -> usize {
         ExprKind::OptionalMethodCall {
             object,
             method,
+            type_args,
             args,
             ..
-        } => expr_inline_len(object) + 2 + method.len() + 1 + inline_expr_list_len(args) + 1,
+        } => {
+            expr_inline_len(object)
+                + 2
+                + method.len()
+                + call_type_args_inline_len(type_args)
+                + 1
+                + inline_expr_list_len(args)
+                + 1
+        }
         ExprKind::MethodCall {
             object,
             method,
+            type_args,
             args,
             ..
-        } => expr_inline_len(object) + 1 + method.len() + 1 + inline_expr_list_len(args) + 1,
+        } => {
+            expr_inline_len(object)
+                + 1
+                + method.len()
+                + call_type_args_inline_len(type_args)
+                + 1
+                + inline_expr_list_len(args)
+                + 1
+        }
         ExprKind::FnCall {
             callee,
             type_args,
@@ -2252,6 +2300,12 @@ mod tests {
             result,
             "const load = async (value: Promise<i32>): Promise<i32> => {\n    return await value;\n};\n"
         );
+    }
+
+    #[test]
+    fn formats_method_call_type_arguments() {
+        let result = fmt("const capability=Promise.withResolvers<i32>();");
+        assert_eq!(result, "const capability = Promise.withResolvers<i32>();\n");
     }
 
     #[test]

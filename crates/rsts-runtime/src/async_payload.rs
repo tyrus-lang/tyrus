@@ -82,6 +82,24 @@ unsafe extern "C" {
     fn free(value: *mut c_void);
 }
 
+#[repr(C)]
+struct RstsPromiseClosureContext {
+    function: *mut c_void,
+    environment: *mut c_void,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_drop_promise_closure_context(context: *mut c_void) {
+    if context.is_null() {
+        return;
+    }
+    let closure = &*context.cast::<RstsPromiseClosureContext>();
+    if !closure.environment.is_null() {
+        free(closure.environment);
+    }
+    free(context);
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn rsts_drop_async_box(value: *mut c_void) {
     free(value);
@@ -106,6 +124,24 @@ pub unsafe extern "C" fn rsts_drop_async_copy_array(value: *mut c_void) {
     }
     let array = &*value.cast::<RstsArray>();
     if !array.data.is_null() {
+        free(array.data);
+    }
+    free(value);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_drop_async_string_array(value: *mut c_void) {
+    if value.is_null() {
+        return;
+    }
+    let array = &*value.cast::<RstsArray>();
+    if !array.data.is_null() {
+        let strings = std::slice::from_raw_parts_mut(array.data.cast::<*mut c_char>(), array.len);
+        for string in strings {
+            if !string.is_null() {
+                free((*string).cast());
+            }
+        }
         free(array.data);
     }
     free(value);

@@ -413,6 +413,7 @@ pub fn desugar_pipeline(left: &Expr, right: &Expr) -> Option<Expr> {
         } => Some(Expr::synthetic(ExprKind::MethodCall {
             object: object.clone(),
             method: field.clone(),
+            type_args: Vec::new(),
             args: vec![left.clone()],
         })),
         // x |> f(y)  ->  f(x, y)
@@ -435,12 +436,14 @@ pub fn desugar_pipeline(left: &Expr, right: &Expr) -> Option<Expr> {
                 ExprKind::MethodCall {
                     object,
                     method,
+                    type_args,
                     args,
                 },
             ..
         } => Some(Expr::synthetic(ExprKind::MethodCall {
             object: object.clone(),
             method: method.clone(),
+            type_args: type_args.clone(),
             args: inject_first(args),
         })),
         // x |> a?.b(y)  ->  a?.b(x, y)
@@ -449,12 +452,14 @@ pub fn desugar_pipeline(left: &Expr, right: &Expr) -> Option<Expr> {
                 ExprKind::OptionalMethodCall {
                     object,
                     method,
+                    type_args,
                     args,
                 },
             ..
         } => Some(Expr::synthetic(ExprKind::OptionalMethodCall {
             object: object.clone(),
             method: method.clone(),
+            type_args: type_args.clone(),
             args: inject_first(args),
         })),
         _ => None,
@@ -766,6 +771,7 @@ pub enum ExprKind {
     OptionalMethodCall {
         object: Box<Expr>,
         method: String,
+        type_args: Vec<Type>,
         args: Vec<Expr>,
     },
 
@@ -779,6 +785,7 @@ pub enum ExprKind {
     MethodCall {
         object: Box<Expr>,
         method: String,
+        type_args: Vec<Type>,
         args: Vec<Expr>,
     },
 

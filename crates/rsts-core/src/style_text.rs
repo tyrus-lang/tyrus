@@ -56,6 +56,7 @@ pub fn as_style_text<'a>(
                     object,
                     method,
                     args,
+                    ..
                 },
             ..
         } => {

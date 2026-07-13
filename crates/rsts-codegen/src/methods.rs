@@ -402,6 +402,7 @@ impl<'ctx> Codegen<'ctx> {
             .expr_type_hint(&Expr::synthetic(ExprKind::OptionalMethodCall {
                 object: Box::new(object.clone()),
                 method: method.to_string(),
+                type_args: Vec::new(),
                 args: args.to_vec(),
             }))
             .ok_or_else(|| format!("error: cannot infer optional method `{method}` result"))?
@@ -533,6 +534,10 @@ impl<'ctx> Codegen<'ctx> {
                     return Ok(self.emit_template_value_string(value, Some(&ty))?.into());
                 }
             }
+        }
+
+        if let Some(result) = self.emit_promise_instance_method(object, method, args) {
+            return result;
         }
 
         if let Some(Type::Map(key, value)) = self.expr_type_hint(object) {

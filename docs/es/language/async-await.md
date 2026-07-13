@@ -45,6 +45,20 @@ rsts ofrece funciones `async` ejecutables, expresiones `await`, valores nativos 
 
 <!-- @include: ../../.fragments/language/async-await/async-main.md -->
 
+## Biblioteca Promise <Badge type="tip" text="Completada" />
+
+La biblioteca pública nativa incluye `Promise.resolve`, `Promise.reject`, `Promise.all`, `Promise.race`, `Promise.allSettled`, `Promise.any`, `Promise.withResolvers`, `then`, `catch` y `finally`. Los argumentos de tipo genéricos son compatibles en llamadas de método cuando la inferencia no está disponible, como en `Promise.reject<i32>(error)` y `Promise.withResolvers<i32>()`.
+
+<!-- @include: ../../.fragments/language/async-await/promise-library.md -->
+
+### Diferencias intencionales
+
+- Solo los valores nativos `Promise<T>` pueden esperarse; los thenables externos se rechazan con `async-external-thenable`.
+- Los rechazos usan `Error` o `AggregateError` en lugar de valores arbitrarios.
+- Las continuaciones se programan de forma asíncrona, pero rsts no afirma el mismo orden de microtasks de JavaScript.
+- La cancelación pública, `await` de nivel superior y la interoperabilidad con Node.js no forman parte de v0.1.0.
+- La generación de código nativo acepta actualmente las categorías de payload async enumeradas en la sección de estado; los payloads con ownership no compatibles producen un error explícito de generación de código en lugar de un lowering inseguro.
+
 ## Status de Runtime
 
-Async y await continúan experimentales en v0.1.0. La liquidación de Promises está dirigida por callbacks, sin busy-wait. Las operaciones agregadas conservan el orden de entrada, retienen las entradas perdedoras hasta su liquidación, aplican límites de asignación verificados y usan la primera liquidación observada en carreras. Los callbacks de continuación se programan en lugar de ejecutarse inline, y las Promises retornadas se aplanan. La superficie pública completa de métodos sigue condicionada a la fase de la biblioteca Promise, aunque estas bases de runtime y signatures del editor ya están disponibles.
+Async y await continúan experimentales en v0.1.0. La liquidación de Promises está dirigida por callbacks, sin busy-wait. Las operaciones agregadas conservan el orden de entrada, retienen las entradas perdedoras hasta su liquidación, aplican límites de asignación verificados y usan la primera liquidación observada en carreras. Los callbacks de continuación se programan en lugar de ejecutarse inline, las Promises retornadas se aplanan y la biblioteca Promise completa de v0.1.0 es ejecutable.

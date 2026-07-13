@@ -24,6 +24,40 @@ fn is_numeric_type(ty: &Type) -> bool {
     is_integer_type(ty) || is_float_type(ty)
 }
 
+fn promise_native_field(name: &str, ty: Type) -> Field {
+    Field {
+        name: name.to_string(),
+        ty,
+        readonly: false,
+        optional: false,
+        decorators: Vec::new(),
+        span: Span::DUMMY,
+    }
+}
+
+fn promise_settled_codegen_type(payload: Type) -> Type {
+    Type::Union(vec![
+        Type::Object(vec![
+            promise_native_field(
+                "status",
+                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                    "fulfilled".to_string(),
+                )))),
+            ),
+            promise_native_field("value", payload),
+        ]),
+        Type::Object(vec![
+            promise_native_field(
+                "status",
+                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                    "rejected".to_string(),
+                )))),
+            ),
+            promise_native_field("reason", Type::Named("Error".to_string())),
+        ]),
+    ])
+}
+
 /// The inclusive bounds of an integer type. An upper bound of `None` means the
 /// type reaches past `i128::MAX`, which only `u128` does, so no upper check is
 /// representable in the 128-bit comparison the cast uses.
@@ -412,10 +446,130 @@ impl<'ctx> Codegen<'ctx> {
         }))
     }
 
+    fn emit_promise_settled_array_drop(
+        &mut self,
+        settled: &Type,
+    ) -> Result<FunctionValue<'ctx>, String> {
+        let Type::Union(variants) = settled else {
+            return Err("internal: Promise.allSettled result is not a union".to_string());
+        };
+        let symbol = format!("__rsts_drop_settled_array_{}", self.arrow_fn_count);
+        self.arrow_fn_count += 1;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.module.add_function(
+            &symbol,
+            self.context.void_type().fn_type(&[pointer.into()], false),
+            None,
+        );
+        let entry = self.context.append_basic_block(function, "entry");
+        let loop_check = self.context.append_basic_block(function, "loop.check");
+        let loop_body = self.context.append_basic_block(function, "loop.body");
+        let rejected = self.context.append_basic_block(function, "rejected");
+        let next = self.context.append_basic_block(function, "next");
+        let done = self.context.append_basic_block(function, "done");
+        let outer_block = self.builder.get_insert_block();
+        self.builder.position_at_end(entry);
+        let boxed = function.get_nth_param(0).unwrap().into_pointer_value();
+        let array_type = self.llvm_type(&Type::Array(Box::new(settled.clone())));
+        let array = self
+            .builder
+            .build_load(array_type, boxed, "settled.array")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(array, 0, "settled.data")
+            .unwrap()
+            .into_pointer_value();
+        let len = self
+            .builder
+            .build_extract_value(array, 1, "settled.len")
+            .unwrap()
+            .into_int_value();
+        let index = self
+            .builder
+            .build_alloca(self.usize_type(), "settled.index")
+            .unwrap();
+        self.builder
+            .build_store(index, self.usize_type().const_zero())
+            .unwrap();
+        self.builder.build_unconditional_branch(loop_check).unwrap();
+        self.builder.position_at_end(loop_check);
+        let current = self
+            .builder
+            .build_load(self.usize_type(), index, "settled.index.current")
+            .unwrap()
+            .into_int_value();
+        let has_next = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, current, len, "settled.has.next")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(has_next, loop_body, done)
+            .unwrap();
+        self.builder.position_at_end(loop_body);
+        let slot = unsafe {
+            self.builder
+                .build_gep(self.llvm_type(settled), data, &[current], "settled.item")
+                .unwrap()
+        };
+        let tag = self.load_union_tag(variants, slot)?;
+        let is_rejected = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                tag,
+                self.context.i8_type().const_int(1, false),
+                "settled.is.rejected",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(is_rejected, rejected, next)
+            .unwrap();
+        self.builder.position_at_end(rejected);
+        let rejected_value = self
+            .load_union_payload(variants, slot, &variants[1], "settled.rejected")?
+            .into_struct_value();
+        let reason = self
+            .builder
+            .build_extract_value(rejected_value, 1, "settled.reason")
+            .unwrap()
+            .into_struct_value();
+        let message = self
+            .builder
+            .build_extract_value(reason, 0, "settled.reason.message")
+            .unwrap();
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[message.into()], "")
+            .unwrap();
+        self.builder.build_unconditional_branch(next).unwrap();
+        self.builder.position_at_end(next);
+        let incremented = self
+            .builder
+            .build_int_add(
+                current,
+                self.usize_type().const_int(1, false),
+                "settled.index.next",
+            )
+            .unwrap();
+        self.builder.build_store(index, incremented).unwrap();
+        self.builder.build_unconditional_branch(loop_check).unwrap();
+        self.builder.position_at_end(done);
+        self.builder.build_call(free, &[data.into()], "").unwrap();
+        self.builder.build_call(free, &[boxed.into()], "").unwrap();
+        self.builder.build_return(None).unwrap();
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        Ok(function)
+    }
+
     fn emit_promise_static_method(
         &mut self,
         object: &Expr,
         method: &str,
+        type_args: &[Type],
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
         if !matches!(object.kind(), ExprKind::Ident(name) if name == "Promise")
@@ -435,7 +589,18 @@ impl<'ctx> Codegen<'ctx> {
                     let message = match self.expr_type_hint(error).map(|ty| self.resolve_type(&ty))
                     {
                         Some(Type::Named(name)) if name == "Error" || name == "AggregateError" => {
-                            let value = self.emit_expr(error)?.into_struct_value();
+                            let value = self
+                                .emit_expr_as(error, &Type::Named(name))?
+                                .into_struct_value();
+                            self.builder
+                                .build_extract_value(value, 0, "promise.reject.message")
+                                .unwrap()
+                                .into_pointer_value()
+                        }
+                        None if matches!(error.kind(), ExprKind::ObjectLit(_)) => {
+                            let value = self
+                                .emit_expr_as(error, &Type::Named("Error".to_string()))?
+                                .into_struct_value();
                             self.builder
                                 .build_extract_value(value, 0, "promise.reject.message")
                                 .unwrap()
@@ -485,9 +650,13 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap()
                     } else {
-                        let ty = self.expr_type_hint(value).ok_or_else(|| {
-                            "error: cannot infer `Promise.resolve` payload type".to_string()
-                        })?;
+                        let ty = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| self.expr_type_hint(value))
+                            .ok_or_else(|| {
+                                "error: cannot infer `Promise.resolve` payload type".to_string()
+                            })?;
                         let emitted = self.emit_expr_as(value, &ty)?;
                         let emitted = if matches!(transparent_codegen_type(&ty), Type::Str) {
                             let strdup = self.declare_libc_fn(
@@ -508,10 +677,8 @@ impl<'ctx> Codegen<'ctx> {
                         } else {
                             emitted
                         };
-                        let payload = self
-                            .builder
-                            .build_malloc(self.llvm_type(&ty), "promise.resolve.payload")
-                            .unwrap();
+                        let payload =
+                            self.heap_alloc(self.llvm_type(&ty), "promise.resolve.payload")?;
                         self.builder.build_store(payload, emitted).unwrap();
                         let drop_symbol = match transparent_codegen_type(&ty) {
                             Type::Str => "rsts_drop_async_string",
@@ -546,6 +713,15 @@ impl<'ctx> Codegen<'ctx> {
                     let Some(values) = args.first() else {
                         return Err(format!("error: `Promise.{method}` expects an array"));
                     };
+                    let payload = type_args.first().cloned().or_else(|| {
+                        let Type::Array(element) = self.expr_type_hint(values)? else {
+                            return None;
+                        };
+                        let Type::Apply { name, args } = element.as_ref() else {
+                            return None;
+                        };
+                        (name == "Promise").then(|| args.first().cloned()).flatten()
+                    });
                     let array = self.emit_expr(values)?.into_struct_value();
                     let data = self
                         .builder
@@ -556,26 +732,344 @@ impl<'ctx> Codegen<'ctx> {
                         .build_extract_value(array, 1, "promise.inputs.len")
                         .unwrap();
                     let symbol = match method {
-                        "all" => "rsts_promise_all",
+                        "all" => "rsts_promise_all_typed",
                         "race" => "rsts_promise_race",
                         "any" => "rsts_promise_any",
-                        _ => "rsts_promise_all_settled",
+                        _ => "rsts_promise_all_settled_typed",
                     };
-                    let combinator = self.declare_libc_fn(
-                        symbol,
-                        &[pointer.into(), self.usize_type().into()],
-                        Some(pointer.into()),
-                    );
+                    let mut call_args = vec![data.into(), len.into()];
+                    let param_types = if method == "all" {
+                        let payload = payload.ok_or_else(|| {
+                            "error: cannot infer `Promise.all` payload type".to_string()
+                        })?;
+                        let (element_size, _) = self.type_layout(&payload);
+                        if element_size == 0 {
+                            return Err(format!(
+                                "error: `Promise.all` payload `{payload}` has no native size"
+                            ));
+                        }
+                        let drop_symbol = match transparent_codegen_type(&payload) {
+                            Type::Str => "rsts_drop_async_string_array",
+                            _ if payload.is_copy() => "rsts_drop_async_copy_array",
+                            _ => {
+                                return Err(format!(
+                                    "error: `Promise.all` payload `{payload}` is not supported by native code generation"
+                                ))
+                            }
+                        };
+                        let drop_array = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                        call_args.push(
+                            self.usize_type()
+                                .const_int(element_size as u64, false)
+                                .into(),
+                        );
+                        call_args.push(drop_array.as_global_value().as_pointer_value().into());
+                        vec![
+                            pointer.into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            pointer.into(),
+                        ]
+                    } else if method == "allSettled" {
+                        let payload = payload.ok_or_else(|| {
+                            "error: cannot infer `Promise.allSettled` payload type".to_string()
+                        })?;
+                        if !payload.is_copy() {
+                            return Err(format!(
+                                "error: `Promise.allSettled` payload `{payload}` is not supported by native code generation"
+                            ));
+                        }
+                        let settled = promise_settled_codegen_type(payload.clone());
+                        let Type::Union(variants) = &settled else {
+                            unreachable!()
+                        };
+                        let (element_size, element_align) = self.type_layout(&payload);
+                        let (result_size, _) = self.type_layout(&settled);
+                        let (_, fulfilled_align) = self.type_layout(&variants[0]);
+                        let payload_offset =
+                            (1 + fulfilled_align - 1) / fulfilled_align * fulfilled_align;
+                        let fulfilled_value_offset = payload_offset
+                            + (std::mem::size_of::<usize>() + element_align - 1) / element_align
+                                * element_align;
+                        let (_, error_align) = self.type_layout(&Type::Named("Error".to_string()));
+                        let rejected_reason_offset = payload_offset
+                            + (std::mem::size_of::<usize>() + error_align - 1) / error_align
+                                * error_align;
+                        let drop_array = self.emit_promise_settled_array_drop(&settled)?;
+                        for value in [
+                            element_size,
+                            result_size,
+                            payload_offset,
+                            fulfilled_value_offset,
+                            rejected_reason_offset,
+                        ] {
+                            call_args.push(self.usize_type().const_int(value as u64, false).into());
+                        }
+                        call_args.push(drop_array.as_global_value().as_pointer_value().into());
+                        vec![
+                            pointer.into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            pointer.into(),
+                        ]
+                    } else {
+                        vec![pointer.into(), self.usize_type().into()]
+                    };
+                    let combinator =
+                        self.declare_libc_fn(symbol, &param_types, Some(pointer.into()));
                     self.builder
-                        .build_call(
-                            combinator,
-                            &[data.into(), len.into()],
-                            &format!("promise.{method}"),
-                        )
+                        .build_call(combinator, &call_args, &format!("promise.{method}"))
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
                         .unwrap()
+                }
+                "withResolvers" => {
+                    let payload = type_args.first().cloned().ok_or_else(|| {
+                        "error: `Promise.withResolvers` requires an explicit payload type during native code generation"
+                            .to_string()
+                    })?;
+                    let capability_fn = self.declare_libc_fn(
+                        "rsts_promise_with_resolvers",
+                        &[],
+                        Some(pointer.into()),
+                    );
+                    let capability = self
+                        .builder
+                        .build_call(capability_fn, &[], "promise.capability")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap()
+                        .into_pointer_value();
+                    let promise_fn = self.declare_libc_fn(
+                        "rsts_promise_capability_promise",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    let promise = self
+                        .builder
+                        .build_call(
+                            promise_fn,
+                            &[capability.into()],
+                            "promise.capability.promise",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    let capability_free = self.declare_libc_fn(
+                        "rsts_promise_capability_free",
+                        &[pointer.into()],
+                        None,
+                    );
+                    self.builder
+                        .build_call(capability_free, &[capability.into()], "")
+                        .unwrap();
+                    let promise_pointer = promise.into_pointer_value();
+
+                    let resolve_type = Type::Function {
+                        params: vec![payload.clone()],
+                        ret: Box::new(Type::Void),
+                    };
+                    let reject_type = Type::Function {
+                        params: vec![Type::Named("Error".to_string())],
+                        ret: Box::new(Type::Void),
+                    };
+                    let resolve_fn_type =
+                        self.llvm_closure_fn_type(&[payload.clone()], &Type::Void);
+                    let resolve_name = format!("__rsts_capability_resolve_{}", self.arrow_fn_count);
+                    self.arrow_fn_count += 1;
+                    let resolve_fn = self
+                        .module
+                        .add_function(&resolve_name, resolve_fn_type, None);
+                    let resolve_entry = self.context.append_basic_block(resolve_fn, "entry");
+                    let outer_block = self.builder.get_insert_block();
+                    self.builder.position_at_end(resolve_entry);
+                    let resolve_promise = resolve_fn.get_nth_param(0).unwrap().into_pointer_value();
+                    let mut resolve_value = resolve_fn.get_nth_param(1).unwrap();
+                    if matches!(transparent_codegen_type(&payload), Type::Str) {
+                        let strdup =
+                            self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
+                        resolve_value = self
+                            .builder
+                            .build_call(
+                                strdup,
+                                &[resolve_value.into_pointer_value().into()],
+                                "promise.capability.string.clone",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                    }
+                    let boxed =
+                        self.heap_alloc(self.llvm_type(&payload), "promise.capability.payload")?;
+                    self.builder.build_store(boxed, resolve_value).unwrap();
+                    let drop_symbol = match transparent_codegen_type(&payload) {
+                        Type::Str => "rsts_drop_async_string",
+                        Type::Array(element) if element.is_copy() => "rsts_drop_async_copy_array",
+                        _ if payload.is_copy() => "rsts_drop_async_box",
+                        _ => {
+                            return Err(format!(
+                                "error: `Promise.withResolvers` payload `{payload}` is not supported by native code generation"
+                            ))
+                        }
+                    };
+                    let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                    let settle = self.declare_libc_fn(
+                        "rsts_promise_fulfill_owned",
+                        &[pointer.into(), pointer.into(), pointer.into()],
+                        Some(self.context.i32_type().into()),
+                    );
+                    self.builder
+                        .build_call(
+                            settle,
+                            &[
+                                resolve_promise.into(),
+                                boxed.into(),
+                                drop_payload.as_global_value().as_pointer_value().into(),
+                            ],
+                            "promise.capability.resolve",
+                        )
+                        .unwrap();
+                    self.builder.build_return(None).unwrap();
+
+                    let reject_fn_type =
+                        self.llvm_closure_fn_type(&[Type::Named("Error".to_string())], &Type::Void);
+                    let reject_name = format!("__rsts_capability_reject_{}", self.arrow_fn_count);
+                    self.arrow_fn_count += 1;
+                    let reject_fn = self.module.add_function(&reject_name, reject_fn_type, None);
+                    let reject_entry = self.context.append_basic_block(reject_fn, "entry");
+                    self.builder.position_at_end(reject_entry);
+                    let reject_promise = reject_fn.get_nth_param(0).unwrap().into_pointer_value();
+                    let error = reject_fn.get_nth_param(1).unwrap().into_struct_value();
+                    let message = self
+                        .builder
+                        .build_extract_value(error, 0, "promise.capability.error.message")
+                        .unwrap();
+                    let reject = self.declare_libc_fn(
+                        "rsts_promise_reject_pending",
+                        &[pointer.into(), pointer.into()],
+                        Some(self.context.i32_type().into()),
+                    );
+                    self.builder
+                        .build_call(
+                            reject,
+                            &[reject_promise.into(), message.into()],
+                            "promise.capability.reject",
+                        )
+                        .unwrap();
+                    self.builder.build_return(None).unwrap();
+                    if let Some(block) = outer_block {
+                        self.builder.position_at_end(block);
+                    }
+
+                    let mut resolve_closure = self
+                        .llvm_type(&resolve_type)
+                        .into_struct_type()
+                        .const_zero();
+                    resolve_closure = self
+                        .builder
+                        .build_insert_value(
+                            resolve_closure,
+                            resolve_fn.as_global_value().as_pointer_value(),
+                            0,
+                            "promise.capability.resolve.function",
+                        )
+                        .unwrap()
+                        .into_struct_value();
+                    resolve_closure = self
+                        .builder
+                        .build_insert_value(
+                            resolve_closure,
+                            promise_pointer,
+                            1,
+                            "promise.capability.resolve.environment",
+                        )
+                        .unwrap()
+                        .into_struct_value();
+                    let mut reject_closure =
+                        self.llvm_type(&reject_type).into_struct_type().const_zero();
+                    reject_closure = self
+                        .builder
+                        .build_insert_value(
+                            reject_closure,
+                            reject_fn.as_global_value().as_pointer_value(),
+                            0,
+                            "promise.capability.reject.function",
+                        )
+                        .unwrap()
+                        .into_struct_value();
+                    reject_closure = self
+                        .builder
+                        .build_insert_value(
+                            reject_closure,
+                            promise_pointer,
+                            1,
+                            "promise.capability.reject.environment",
+                        )
+                        .unwrap()
+                        .into_struct_value();
+                    let result_type = Type::Object(vec![
+                        Field {
+                            name: "promise".to_string(),
+                            ty: Type::Apply {
+                                name: "Promise".to_string(),
+                                args: vec![payload],
+                            },
+                            readonly: false,
+                            optional: false,
+                            decorators: Vec::new(),
+                            span: Span::DUMMY,
+                        },
+                        Field {
+                            name: "resolve".to_string(),
+                            ty: resolve_type,
+                            readonly: false,
+                            optional: false,
+                            decorators: Vec::new(),
+                            span: Span::DUMMY,
+                        },
+                        Field {
+                            name: "reject".to_string(),
+                            ty: reject_type,
+                            readonly: false,
+                            optional: false,
+                            decorators: Vec::new(),
+                            span: Span::DUMMY,
+                        },
+                    ]);
+                    let mut result = self.llvm_type(&result_type).into_struct_type().const_zero();
+                    result = self
+                        .builder
+                        .build_insert_value(result, promise, 0, "promise.capability.result.promise")
+                        .unwrap()
+                        .into_struct_value();
+                    result = self
+                        .builder
+                        .build_insert_value(
+                            result,
+                            resolve_closure,
+                            1,
+                            "promise.capability.result.resolve",
+                        )
+                        .unwrap()
+                        .into_struct_value();
+                    self.builder
+                        .build_insert_value(
+                            result,
+                            reject_closure,
+                            2,
+                            "promise.capability.result.reject",
+                        )
+                        .unwrap()
+                        .into_struct_value()
+                        .into()
                 }
                 _ => {
                     return Err(format!(
@@ -584,6 +1078,251 @@ impl<'ctx> Codegen<'ctx> {
                 }
             };
             Ok(result)
+        })())
+    }
+
+    pub(super) fn emit_promise_instance_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Apply {
+            name,
+            args: promise_args,
+        } = object_type
+        else {
+            return None;
+        };
+        if name != "Promise" || promise_args.len() != 1 {
+            return None;
+        }
+        let payload = promise_args[0].clone();
+        if !matches!(method, "then" | "catch" | "finally") {
+            return Some(Err(format!("error: unknown Promise method `{method}`")));
+        }
+        Some((|| {
+            let callback = args
+                .first()
+                .ok_or_else(|| format!("error: `Promise.{method}` expects a callback argument"))?;
+            let callback_params = match method {
+                "then" if matches!(payload, Type::Void) => Vec::new(),
+                "then" => vec![payload.clone()],
+                "catch" => vec![Type::Named("Error".to_string())],
+                _ => Vec::new(),
+            };
+            let callback_return = self
+                .infer_callback_return_type(callback, &callback_params)
+                .unwrap_or(Type::Void);
+            let callback_type = Type::Function {
+                params: callback_params.clone(),
+                ret: Box::new(callback_return.clone()),
+            };
+            let closure = match callback.kind() {
+                ExprKind::ArrowFn {
+                    is_async,
+                    params,
+                    ret_type,
+                    body,
+                    ..
+                } => self.emit_contextual_arrow_fn(
+                    params,
+                    ret_type,
+                    body,
+                    &callback_params,
+                    &callback_return,
+                    *is_async,
+                    true,
+                )?,
+                _ => self.emit_expr_as(callback, &callback_type)?,
+            };
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let closure_type = self.llvm_type(&callback_type).into_struct_type();
+            let context = self.heap_alloc(closure_type.into(), "promise.callback.context")?;
+            self.builder
+                .build_store(context, closure)
+                .map_err(|error| error.to_string())?;
+
+            let adapter_name = format!("__rsts_promise_{method}_{}", self.arrow_fn_count);
+            self.arrow_fn_count += 1;
+            let adapter_type = if method == "finally" {
+                pointer.fn_type(&[pointer.into()], false)
+            } else {
+                pointer.fn_type(&[pointer.into(), pointer.into()], false)
+            };
+            let adapter = self.module.add_function(&adapter_name, adapter_type, None);
+            let entry = self.context.append_basic_block(adapter, "entry");
+            let outer_block = self.builder.get_insert_block();
+            self.builder.position_at_end(entry);
+            let context_param = adapter
+                .get_nth_param(if method == "finally" { 0 } else { 1 })
+                .unwrap()
+                .into_pointer_value();
+            let loaded_closure = self
+                .builder
+                .build_load(closure_type, context_param, "promise.callback")
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+            let function = self
+                .builder
+                .build_extract_value(loaded_closure, 0, "promise.callback.function")
+                .unwrap()
+                .into_pointer_value();
+            let environment = self
+                .builder
+                .build_extract_value(loaded_closure, 1, "promise.callback.environment")
+                .unwrap();
+            let mut callback_args = vec![environment.into()];
+            if method == "then" && !matches!(payload, Type::Void) {
+                let value_ptr = adapter.get_nth_param(0).unwrap().into_pointer_value();
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(&payload), value_ptr, "promise.then.value")
+                    .map_err(|error| error.to_string())?;
+                callback_args.push(value.into());
+            } else if method == "catch" {
+                let message = adapter.get_nth_param(0).unwrap().into_pointer_value();
+                let error_type = self.llvm_type(&Type::Named("Error".to_string()));
+                let error = self
+                    .builder
+                    .build_insert_value(
+                        error_type.into_struct_type().const_zero(),
+                        message,
+                        0,
+                        "promise.catch.error",
+                    )
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value();
+                callback_args.push(error.into());
+            }
+            let call = self
+                .builder
+                .build_indirect_call(
+                    self.llvm_closure_fn_type(&callback_params, &callback_return),
+                    function,
+                    &callback_args,
+                    "promise.callback.call",
+                )
+                .map_err(|error| error.to_string())?;
+            let returned = if let Type::Apply { name, .. } = &callback_return {
+                if name == "Promise" {
+                    call.try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: Promise callback lost its returned Promise")?
+                        .into_pointer_value()
+                } else {
+                    return Err(format!(
+                        "error: unsupported Promise callback return type `{callback_return}`"
+                    ));
+                }
+            } else if matches!(callback_return, Type::Void) {
+                let resolve =
+                    self.declare_libc_fn("rsts_promise_resolve_void", &[], Some(pointer.into()));
+                self.builder
+                    .build_call(resolve, &[], "promise.callback.resolve.void")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value()
+            } else {
+                let mut value = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("internal: Promise callback lost its return value")?;
+                if matches!(transparent_codegen_type(&callback_return), Type::Str) {
+                    let strdup =
+                        self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
+                    value = self
+                        .builder
+                        .build_call(
+                            strdup,
+                            &[value.into_pointer_value().into()],
+                            "promise.callback.string.clone",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                }
+                let boxed =
+                    self.heap_alloc(self.llvm_type(&callback_return), "promise.callback.payload")?;
+                self.builder
+                    .build_store(boxed, value)
+                    .map_err(|error| error.to_string())?;
+                let drop_symbol = match transparent_codegen_type(&callback_return) {
+                    Type::Str => "rsts_drop_async_string",
+                    Type::Array(element) if element.is_copy() => "rsts_drop_async_copy_array",
+                    _ if callback_return.is_copy() => "rsts_drop_async_box",
+                    _ => {
+                        return Err(format!(
+                            "error: Promise callback return `{callback_return}` is not supported by native code generation"
+                        ))
+                    }
+                };
+                let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                let resolve = self.declare_libc_fn(
+                    "rsts_promise_resolve",
+                    &[pointer.into(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(
+                        resolve,
+                        &[
+                            boxed.into(),
+                            drop_payload.as_global_value().as_pointer_value().into(),
+                        ],
+                        "promise.callback.resolve",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value()
+            };
+            self.builder.build_return(Some(&returned)).unwrap();
+            if let Some(block) = outer_block {
+                self.builder.position_at_end(block);
+            }
+
+            let source = self.emit_expr(object)?.into_pointer_value();
+            let runtime_symbol = match method {
+                "then" => "rsts_promise_then",
+                "catch" => "rsts_promise_catch",
+                _ => "rsts_promise_finally",
+            };
+            let runtime = self.declare_libc_fn(
+                runtime_symbol,
+                &[
+                    pointer.into(),
+                    pointer.into(),
+                    pointer.into(),
+                    pointer.into(),
+                ],
+                Some(pointer.into()),
+            );
+            let drop_context =
+                self.declare_libc_fn("rsts_drop_promise_closure_context", &[pointer.into()], None);
+            Ok(self
+                .builder
+                .build_call(
+                    runtime,
+                    &[
+                        source.into(),
+                        adapter.as_global_value().as_pointer_value().into(),
+                        context.into(),
+                        drop_context.as_global_value().as_pointer_value().into(),
+                    ],
+                    &format!("promise.{method}"),
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap())
         })())
     }
 
@@ -1319,6 +2058,7 @@ impl<'ctx> Codegen<'ctx> {
                     ExprKind::MethodCall {
                         object,
                         method,
+                        type_args,
                         args,
                     },
                 ..
@@ -1326,7 +2066,9 @@ impl<'ctx> Codegen<'ctx> {
                 if let Some(result) = self.emit_array_static_method(object, method, args) {
                     return result;
                 }
-                if let Some(result) = self.emit_promise_static_method(object, method, args) {
+                if let Some(result) =
+                    self.emit_promise_static_method(object, method, type_args, args)
+                {
                     return result;
                 }
                 if let Some(result) = self.emit_http_error_method(object, method, args) {
@@ -1340,6 +2082,7 @@ impl<'ctx> Codegen<'ctx> {
                         object,
                         method,
                         args,
+                        ..
                     },
                 ..
             } => self.emit_optional_method_call(object, method, args),
@@ -1697,6 +2440,7 @@ impl<'ctx> Codegen<'ctx> {
                             object,
                             method,
                             args,
+                            ..
                         },
                     ..
                 },
@@ -2795,6 +3539,7 @@ impl<'ctx> Codegen<'ctx> {
 
         let outer_block = self.builder.get_insert_block();
         let outer_vars = std::mem::replace(&mut self.vars, vec![HashMap::new()]);
+        let outer_async_results = std::mem::take(&mut self.async_results);
         self.return_types.push(ret_type.clone());
         self.builder.position_at_end(entry);
 
@@ -2980,6 +3725,7 @@ impl<'ctx> Codegen<'ctx> {
         })();
 
         self.vars = outer_vars;
+        self.async_results = outer_async_results;
         self.return_types.pop();
         if let Some(block) = outer_block {
             self.builder.position_at_end(block);
@@ -3876,6 +4622,7 @@ impl<'ctx> Codegen<'ctx> {
                 ExprKind::MethodCall {
                     object,
                     method,
+                    type_args,
                     args,
                 },
             ..
@@ -3912,14 +4659,15 @@ impl<'ctx> Codegen<'ctx> {
                     "reject" => {
                         return Some(Type::Apply {
                             name: "Promise".to_string(),
-                            args: vec![Type::Unknown],
+                            args: vec![type_args.first().cloned().unwrap_or(Type::Unknown)],
                         })
                     }
                     "resolve" => {
-                        let payload = args
-                            .first()
-                            .and_then(|value| self.expr_type_hint(value))
-                            .unwrap_or(Type::Void);
+                        let payload = type_args.first().cloned().unwrap_or_else(|| {
+                            args.first()
+                                .and_then(|value| self.expr_type_hint(value))
+                                .unwrap_or(Type::Void)
+                        });
                         return Some(match payload {
                             Type::Apply { ref name, .. } if name == "Promise" => payload,
                             payload => Type::Apply {
@@ -3928,17 +4676,65 @@ impl<'ctx> Codegen<'ctx> {
                             },
                         });
                     }
-                    "all" | "allSettled" => {
+                    "all" => {
+                        let payload = type_args.first().cloned().unwrap_or(Type::Unknown);
                         return Some(Type::Apply {
                             name: "Promise".to_string(),
-                            args: vec![Type::Array(Box::new(Type::Unknown))],
-                        })
+                            args: vec![Type::Array(Box::new(payload))],
+                        });
+                    }
+                    "allSettled" => {
+                        let payload = type_args.first().cloned().unwrap_or(Type::Unknown);
+                        return Some(Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![Type::Array(Box::new(promise_settled_codegen_type(
+                                payload,
+                            )))],
+                        });
                     }
                     "race" | "any" => {
                         return Some(Type::Apply {
                             name: "Promise".to_string(),
-                            args: vec![Type::Unknown],
+                            args: vec![type_args.first().cloned().unwrap_or(Type::Unknown)],
                         })
+                    }
+                    "withResolvers" => {
+                        let payload = type_args.first().cloned().unwrap_or(Type::Unknown);
+                        return Some(Type::Object(vec![
+                            Field {
+                                name: "promise".to_string(),
+                                ty: Type::Apply {
+                                    name: "Promise".to_string(),
+                                    args: vec![payload.clone()],
+                                },
+                                readonly: false,
+                                optional: false,
+                                decorators: Vec::new(),
+                                span: Span::DUMMY,
+                            },
+                            Field {
+                                name: "resolve".to_string(),
+                                ty: Type::Function {
+                                    params: vec![payload],
+                                    ret: Box::new(Type::Void),
+                                },
+                                readonly: false,
+                                optional: false,
+                                decorators: Vec::new(),
+                                span: Span::DUMMY,
+                            },
+                            Field {
+                                name: "reject".to_string(),
+                                ty: Type::Function {
+                                    params: vec![Type::Named("Error".to_string())],
+                                    ret: Box::new(Type::Void),
+                                },
+                                readonly: false,
+                                optional: false,
+                                decorators: Vec::new(),
+                                span: Span::DUMMY,
+                            },
+                        ]));
                     }
                     _ => {}
                 }
@@ -4101,11 +4897,13 @@ impl<'ctx> Codegen<'ctx> {
                 object,
                 method,
                 args,
+                ..
             }
             | ExprKind::OptionalMethodCall {
                 object,
                 method,
                 args,
+                ..
             } => {
                 // `x.toString()` on any primitive scalar is a string.
                 if method == "toString" && args.is_empty() {
@@ -4244,6 +5042,58 @@ impl<'ctx> Codegen<'ctx> {
                             ty
                         }
                     });
+                }
+                if let Type::Apply {
+                    name,
+                    args: promise_args,
+                } = &object_type
+                {
+                    if name == "Promise" && promise_args.len() == 1 {
+                        let payload = promise_args[0].clone();
+                        let result = match method.as_str() {
+                            "then" => self
+                                .infer_callback_return_type(args.first()?, &[payload])
+                                .map(|returned| match returned {
+                                    Type::Apply { name, args }
+                                        if name == "Promise" && args.len() == 1 =>
+                                    {
+                                        Type::Apply { name, args }
+                                    }
+                                    returned => Type::Apply {
+                                        name: "Promise".to_string(),
+                                        args: vec![returned],
+                                    },
+                                }),
+                            "catch" => {
+                                let recovered = self.infer_callback_return_type(
+                                    args.first()?,
+                                    &[Type::Named("Error".to_string())],
+                                )?;
+                                let recovered = match recovered {
+                                    Type::Apply { name, args }
+                                        if name == "Promise" && args.len() == 1 =>
+                                    {
+                                        args[0].clone()
+                                    }
+                                    recovered => recovered,
+                                };
+                                Some(Type::Apply {
+                                    name: "Promise".to_string(),
+                                    args: vec![if recovered == payload {
+                                        payload
+                                    } else {
+                                        Type::Union(vec![payload, recovered])
+                                    }],
+                                })
+                            }
+                            "finally" => Some(Type::Apply {
+                                name: "Promise".to_string(),
+                                args: vec![payload],
+                            }),
+                            _ => None,
+                        };
+                        return result;
+                    }
                 }
                 let Type::Array(element) = object_type else {
                     return None;

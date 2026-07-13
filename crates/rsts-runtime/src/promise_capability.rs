@@ -36,9 +36,20 @@ pub unsafe extern "C" fn rsts_promise_capability_resolve(
     drop_value: RstsPromiseDrop,
 ) -> i32 {
     if capability.is_null() {
+        if !value.is_null() {
+            if let Some(drop_value) = drop_value {
+                drop_value(value);
+            }
+        }
         return 0;
     }
-    rsts_promise_fulfill((*capability).promise, value, drop_value)
+    let settled = rsts_promise_fulfill((*capability).promise, value, drop_value);
+    if settled == 0 && !value.is_null() {
+        if let Some(drop_value) = drop_value {
+            drop_value(value);
+        }
+    }
+    settled
 }
 
 #[no_mangle]

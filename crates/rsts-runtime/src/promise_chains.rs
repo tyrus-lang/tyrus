@@ -1,7 +1,9 @@
 //! Scheduled Promise continuation primitives used by `then`, `catch`, and `finally`.
 
 use crate::executor::schedule_runtime_callback;
-use crate::promise::{promise_error_string, rsts_promise_take_payload, RstsPromise};
+use crate::promise::{
+    promise_error_string, rsts_promise_take_payload, rsts_promise_value_ptr, RstsPromise,
+};
 use crate::{
     rsts_promise_free, rsts_promise_on_settle, rsts_promise_pending,
     rsts_promise_propagate_failure, rsts_promise_reject_pending, rsts_promise_retain,
@@ -101,7 +103,7 @@ unsafe extern "C" fn run_chain(context: *mut c_void) {
                 transfer_or_propagate(chain.source, chain.output);
                 return;
             };
-            let (value, _) = rsts_promise_take_payload(chain.source);
+            let value = rsts_promise_value_ptr(chain.source);
             adopt(chain.clone(), callback(value, chain.context), false);
         }
         ChainCallback::Catch(callback) if source_state != RSTS_PROMISE_FULFILLED => {
@@ -216,7 +218,7 @@ mod tests {
     ) -> *mut RstsPromise {
         let calls = &*context.cast::<AtomicUsize>();
         calls.fetch_add(1, Ordering::SeqCst);
-        let value = *Box::from_raw(value.cast::<i32>());
+        let value = *value.cast::<i32>();
         rsts_promise_resolve(Box::into_raw(Box::new(value * 2)).cast(), Some(drop_i32))
     }
 

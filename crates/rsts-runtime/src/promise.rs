@@ -266,6 +266,21 @@ pub unsafe extern "C" fn rsts_promise_fulfill(
     1
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn rsts_promise_fulfill_owned(
+    promise: *mut RstsPromise,
+    value: *mut c_void,
+    drop_value: RstsPromiseDrop,
+) -> i32 {
+    let settled = rsts_promise_fulfill(promise, value, drop_value);
+    if settled == 0 && !value.is_null() {
+        if let Some(drop_value) = drop_value {
+            drop_value(value);
+        }
+    }
+    settled
+}
+
 /// Reject a pending Promise. Returns 1 when the transition succeeds.
 ///
 /// # Safety

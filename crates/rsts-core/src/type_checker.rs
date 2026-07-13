@@ -3097,18 +3097,20 @@ impl TypeChecker {
             ExprKind::MethodCall {
                 object,
                 method,
+                type_args,
                 args,
             } => {
-                let result = self.check_method_call(object, method, args, false);
+                let result = self.check_method_call(object, method, type_args, args, false);
                 self.update_len_after_method(object, method, args);
                 result
             }
             ExprKind::OptionalMethodCall {
                 object,
                 method,
+                type_args,
                 args,
             } => {
-                let result = self.check_method_call(object, method, args, true);
+                let result = self.check_method_call(object, method, type_args, args, true);
                 self.update_len_after_method(object, method, args);
                 result
             }
@@ -3931,23 +3933,53 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
-    fn check_promise_static_method(&mut self, method: &str, args: &[Expr]) -> ValueType {
+    fn check_promise_static_method(
+        &mut self,
+        method: &str,
+        type_args: &[Type],
+        args: &[Expr],
+    ) -> ValueType {
+        if type_args.len() > 1 {
+            self.error(
+                "E0107",
+                format!(
+                    "`Promise.{method}` expects at most 1 type argument, but {} were provided",
+                    type_args.len()
+                ),
+                Some(method),
+            );
+        }
+        let explicit_payload = type_args.first().cloned();
         match method {
             "resolve" => {
-                if args.len() != 1 {
+                if args.len() > 1 {
                     self.error(
                         "E0061",
                         format!(
-                            "`Promise.resolve` expects 1 argument, but {} were provided",
+                            "`Promise.resolve` expects at most 1 argument, but {} were provided",
                             args.len()
                         ),
                         Some(method),
                     );
                 }
-                let payload = args
-                    .first()
-                    .and_then(|argument| value_type_to_type(&self.check_expr(argument)))
-                    .unwrap_or(Type::Unknown);
+                let inferred = match (args.first(), type_args.first()) {
+                    (Some(argument), Some(expected)) => {
+                        let actual = self.check_expr_as(argument, expected);
+                        self.require_assignable(
+                            expected,
+                            &actual,
+                            "Promise.resolve value",
+                            "E0308",
+                        );
+                        expected.clone()
+                    }
+                    (Some(argument), None) => {
+                        value_type_to_type(&self.check_expr(argument)).unwrap_or(Type::Unknown)
+                    }
+                    (None, _) => Type::Void,
+                };
+                let payload = explicit_payload
+                    .unwrap_or_else(|| promise_payload(&inferred).cloned().unwrap_or(inferred));
                 ValueType::Known(promise_of(
                     promise_payload(&payload).cloned().unwrap_or(payload),
                 ))
@@ -3971,7 +4003,7 @@ impl TypeChecker {
                     let actual = self.check_expr_as(argument, &reason);
                     self.require_assignable(&reason, &actual, "Promise.reject reason", "E0308");
                 }
-                ValueType::Known(promise_of(Type::Unknown))
+                ValueType::Known(promise_of(explicit_payload.unwrap_or(Type::Unknown)))
             }
             "all" | "race" | "allSettled" | "any" => {
                 if args.len() != 1 {
@@ -3984,16 +4016,16 @@ impl TypeChecker {
                         Some(method),
                     );
                 }
-                let payload = args
+                let inferred_payload = args
                     .first()
                     .map(|argument| self.check_expr(argument))
+                    .and_then(|value| value_type_to_type(&value))
                     .and_then(|value| match value {
-                        ValueType::Known(Type::Array(element)) => {
-                            promise_payload(&element).cloned()
-                        }
+                        Type::Array(element) => promise_payload(&element).cloned(),
                         _ => None,
                     })
                     .unwrap_or(Type::Unknown);
+                let payload = explicit_payload.unwrap_or(inferred_payload);
                 let result = match method {
                     "all" => Type::Array(Box::new(payload)),
                     "allSettled" => Type::Array(Box::new(promise_settled_result(payload))),
@@ -4013,7 +4045,7 @@ impl TypeChecker {
                         Some(method),
                     );
                 }
-                let payload = Type::Unknown;
+                let payload = explicit_payload.unwrap_or(Type::Unknown);
                 ValueType::Known(Type::Object(vec![
                     native_field("promise", promise_of(payload.clone())),
                     native_field(
@@ -4070,7 +4102,11 @@ impl TypeChecker {
                         self.check_expr_as(
                             callback,
                             &Type::Function {
-                                params: vec![payload.clone()],
+                                params: if matches!(payload, Type::Void) {
+                                    Vec::new()
+                                } else {
+                                    vec![payload.clone()]
+                                },
                                 ret: Box::new(Type::Infer),
                             },
                         )
@@ -4100,10 +4136,11 @@ impl TypeChecker {
                 let callback_payload = promise_payload(&callback_return)
                     .cloned()
                     .unwrap_or(callback_return);
-                ValueType::Known(promise_of(Type::Union(vec![
-                    payload.clone(),
-                    callback_payload,
-                ])))
+                ValueType::Known(promise_of(if callback_payload == *payload {
+                    payload.clone()
+                } else {
+                    Type::Union(vec![payload.clone(), callback_payload])
+                }))
             }
             "finally" => {
                 for callback in args {
@@ -4135,6 +4172,7 @@ impl TypeChecker {
         &mut self,
         object: &Expr,
         method: &str,
+        type_args: &[Type],
         args: &[Expr],
         optional: bool,
     ) -> ValueType {
@@ -4148,7 +4186,14 @@ impl TypeChecker {
             && matches!(object.kind(), ExprKind::Ident(name) if name == "Promise")
             && !self.has_symbol("Promise")
         {
-            return self.check_promise_static_method(method, args);
+            return self.check_promise_static_method(method, type_args, args);
+        }
+        if !type_args.is_empty() {
+            self.error(
+                "E0107",
+                format!("method `{method}` does not accept explicit type arguments"),
+                Some(method),
+            );
         }
         if !optional
             && matches!(object.kind(), ExprKind::Ident(name) if name == "HttpError")
@@ -5479,6 +5524,7 @@ impl TypeChecker {
                 object,
                 method,
                 args,
+                ..
             } => regex_match_result_len(object, method, args).or_else(|| {
                 if LENGTH_PRESERVING_RESULT_METHODS.contains(&method.as_str()) {
                     if let ExprKind::Ident(receiver) = object.as_ref().kind() {
@@ -9747,11 +9793,13 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
             object,
             method,
             args,
+            ..
         }
         | ExprKind::OptionalMethodCall {
             object,
             method,
             args,
+            ..
         } => {
             if let ExprKind::Ident(name) = object.as_ref().kind() {
                 if ARRAY_MUTATING_METHODS.contains(&method.as_str()) {

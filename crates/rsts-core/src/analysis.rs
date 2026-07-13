@@ -1335,11 +1335,13 @@ impl<'a> NodeSpanCollector<'a> {
                 object,
                 method,
                 args,
+                ..
             }
             | ExprKind::OptionalMethodCall {
                 object,
                 method,
                 args,
+                ..
             } => {
                 start = self.expression(object).start;
                 self.seek(|token| matches!(token, Token::Ident(name) if name == method));

@@ -1319,3 +1319,29 @@ fn an_interface_field_span_covers_its_decorators() {
     );
     assert_eq!(&source[fields[1].span.to_range()], "name: string");
 }
+
+#[test]
+fn parses_explicit_type_arguments_on_method_calls() {
+    let program = Parser::from_source("const capability = Promise.withResolvers<i32>();")
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected a variable declaration");
+    };
+    assert!(matches!(
+        value.kind(),
+        ExprKind::MethodCall {
+            method,
+            type_args,
+            args,
+            ..
+        } if method == "withResolvers" && type_args == &[Type::I32] && args.is_empty()
+    ));
+}

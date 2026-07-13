@@ -1076,11 +1076,13 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
             object,
             method,
             args,
+            ..
         }
         | ExprKind::OptionalMethodCall {
             object,
             method,
             args,
+            ..
         } => {
             // `xs.push(…)` mutates `xs` in place.
             if let ExprKind::Ident(name) = object.as_ref().kind() {

@@ -247,6 +247,58 @@ fn emits_owned_copy_array_payload_and_transfers_it_through_return_await() {
 }
 
 #[test]
+fn emits_the_complete_native_promise_library_surface() {
+    let source = r#"
+        function capabilityPromise(): Promise<i32> {
+            const capability = Promise.withResolvers<i32>();
+            capability.resolve(42);
+            return capability.promise;
+        }
+
+        async function main(): Promise<void> {
+            await Promise.resolve(Promise.resolve(42));
+            await Promise.resolve().then((): void => {});
+            await Promise.all<i32>([Promise.resolve(20), Promise.resolve(22)]).then((values: i32[]): void => {
+                console.log(values.length);
+            });
+            await Promise.race<i32>([Promise.resolve(42), Promise.resolve(7)]);
+            await Promise.any<i32>([Promise.reject<i32>({ message: "skip" }), Promise.resolve(42)]);
+            await Promise.allSettled<i32>([Promise.resolve(42), Promise.reject<i32>({ message: "expected" })]).then((results): void => {
+                console.log(results.length);
+            });
+            await Promise.resolve(21).then((value: i32): i32 => value * 2);
+            await Promise.resolve(42).then((value: i32): Promise<i32> => Promise.resolve(value));
+            await Promise.reject<i32>({ message: "boom" }).catch((error: Error): i32 => 42);
+            await Promise.resolve(42).finally((): void => {});
+            await capabilityPromise();
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-promise-library-{}", std::process::id()));
+    compile(&program, "promise_library", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    for symbol in [
+        "rsts_promise_resolve",
+        "rsts_promise_reject",
+        "rsts_promise_all_typed",
+        "rsts_promise_race",
+        "rsts_promise_all_settled_typed",
+        "rsts_promise_any",
+        "rsts_promise_with_resolvers",
+        "rsts_promise_then",
+        "rsts_promise_catch",
+        "rsts_promise_finally",
+    ] {
+        assert!(ir.contains(symbol), "missing `{symbol}` in generated IR");
+    }
+    assert!(ir.contains("__rsts_drop_settled_array_"));
+    assert!(ir.contains("promise.resolve.flatten"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn rejects_non_copy_parameter_in_named_async_function() {
     let error = compile_error(
         r#"
@@ -371,9 +423,16 @@ fn emits_async_main_for_the_tokio_runtime() {
 }
 
 #[test]
-fn rejects_promise_type_before_llvm_codegen() {
-    let error = compile_error("const pending: Promise<i32> = 1;");
-    assert!(error.contains("Promise<T> codegen is not implemented yet"));
+fn accepts_native_promise_bindings_during_codegen() {
+    let source = "const pending: Promise<i32> = Promise.resolve(1);";
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-promise-binding-{}", std::process::id()));
+    compile(&program, "promise_binding", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("rsts_promise_resolve"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
 }
 
 #[test]

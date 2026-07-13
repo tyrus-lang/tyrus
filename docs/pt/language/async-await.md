@@ -45,6 +45,20 @@ rsts oferece funções `async` executáveis, expressões `await`, valores nativo
 
 <!-- @include: ../../.fragments/language/async-await/async-main.md -->
 
+## Biblioteca Promise <Badge type="tip" text="Concluída" />
+
+A biblioteca pública nativa inclui `Promise.resolve`, `Promise.reject`, `Promise.all`, `Promise.race`, `Promise.allSettled`, `Promise.any`, `Promise.withResolvers`, `then`, `catch` e `finally`. Argumentos de tipo genéricos são aceitos em chamadas de método quando a inferência não está disponível, como em `Promise.reject<i32>(error)` e `Promise.withResolvers<i32>()`.
+
+<!-- @include: ../../.fragments/language/async-await/promise-library.md -->
+
+### Diferenças intencionais
+
+- Apenas valores nativos `Promise<T>` podem ser aguardados; thenables externos são rejeitados com `async-external-thenable`.
+- Rejeições usam `Error` ou `AggregateError` em vez de valores arbitrários.
+- Continuações são agendadas de forma assíncrona, mas o rsts não declara a mesma ordem de microtasks do JavaScript.
+- Cancelamento público, `await` no nível superior e interoperabilidade com Node.js não fazem parte da v0.1.0.
+- A geração de código nativo aceita atualmente as categorias de payload assíncrono listadas na seção de status; payloads com ownership não suportados produzem um erro explícito de geração de código em vez de lowering inseguro.
+
 ## Status de Runtime
 
-Async e await continuam experimentais na v0.1.0. A liquidação de Promises é orientada por callbacks, sem busy-wait. Operações agregadas preservam a ordem de entrada, retêm entradas perdedoras até a liquidação, aplicam limites de alocação verificados e usam a primeira liquidação observada em corridas. Callbacks de continuação são agendados em vez de executados inline, e Promises retornadas são achatadas. A superfície pública completa de métodos permanece condicionada à fase da biblioteca Promise, embora essas fundações de runtime e signatures do editor já estejam disponíveis.
+Async e await continuam experimentais na v0.1.0. A liquidação de Promises é orientada por callbacks, sem busy-wait. Operações agregadas preservam a ordem de entrada, retêm entradas perdedoras até a liquidação, aplicam limites de alocação verificados e usam a primeira liquidação observada em corridas. Callbacks de continuação são agendados em vez de executados inline, Promises retornadas são achatadas e a biblioteca Promise completa da v0.1.0 é executável.

@@ -45,6 +45,20 @@ rsts supports executable `async` functions, `await` expressions, native `Promise
 
 <!-- @include: ../.fragments/language/async-await/async-main.md -->
 
+## Promise Library <Badge type="tip" text="Complete" />
+
+The native public library includes `Promise.resolve`, `Promise.reject`, `Promise.all`, `Promise.race`, `Promise.allSettled`, `Promise.any`, `Promise.withResolvers`, `then`, `catch`, and `finally`. Generic type arguments are supported on method calls when inference is unavailable, as in `Promise.reject<i32>(error)` and `Promise.withResolvers<i32>()`.
+
+<!-- @include: ../.fragments/language/async-await/promise-library.md -->
+
+### Intentional differences
+
+- Only native `Promise<T>` values are awaitable; external thenables are rejected with `async-external-thenable`.
+- Rejections use `Error` or `AggregateError` instead of arbitrary values.
+- Continuations are scheduled asynchronously, but rsts does not claim JavaScript microtask ordering.
+- Public cancellation, top-level `await`, and Node.js interoperability are not part of v0.1.0.
+- Native code generation currently accepts the async payload categories listed in the status section; unsupported owned payloads produce an explicit code-generation error instead of unsafe lowering.
+
 ## Runtime Status
 
-Async and await remain experimental in v0.1.0. Promise settlement is callback-driven without busy-wait. Aggregate operations preserve input order, retain losing inputs until settlement, apply checked allocation limits, and use the first settlement observed for races. Continuation callbacks are scheduled rather than invoked inline, and returned Promises are flattened. The full public method surface remains gated by the Promise-library phase even though these runtime foundations and editor signatures are available.
+Async and await remain experimental in v0.1.0. Promise settlement is callback-driven without busy-wait. Aggregate operations preserve input order, retain losing inputs until settlement, apply checked allocation limits, and use the first settlement observed for races. Continuation callbacks are scheduled rather than invoked inline, returned Promises are flattened, and the complete v0.1.0 Promise library is executable.
