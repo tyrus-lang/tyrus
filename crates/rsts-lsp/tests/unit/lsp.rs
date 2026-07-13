@@ -1020,6 +1020,62 @@ fn async_borrow_across_await_diagnostic_exposes_related_await() {
 }
 
 #[test]
+fn async_closure_capture_diagnostic_exposes_precise_reference_and_declaration() {
+    let source = "function setup(): void {\nconst offset: i32 = 2;\nconst calculate = async (value: i32): Promise<i32> => value + offset;\nconsole.log(offset);\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-unsupported-capture")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let closure_start = source.find("async").unwrap();
+    let captured_start = source[closure_start..].find("offset").unwrap() + closure_start;
+    assert_eq!(
+        lsp.range,
+        byte_range_to_lsp(source, captured_start..captured_start + "offset".len())
+    );
+    let related = lsp.related_information.unwrap();
+    assert_eq!(related.len(), 1);
+    let declaration_start = source.find("offset").unwrap();
+    assert_eq!(
+        related[0].location.range,
+        byte_range_to_lsp(
+            source,
+            declaration_start..declaration_start + "offset".len()
+        )
+    );
+    assert!(related[0].message.contains("declared here"));
+}
+
+#[test]
+fn owned_async_local_diagnostic_exposes_declaration_and_related_await() {
+    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nconst message: string = \"before\".toUpperCase();\nawait load();\nconsole.log(message);\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-owned-local-unsupported")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let declaration = source.find("message").unwrap();
+    assert_eq!(
+        lsp.range,
+        byte_range_to_lsp(source, declaration..declaration + "message".len())
+    );
+    let related = lsp.related_information.unwrap();
+    assert_eq!(related.len(), 1);
+    let await_start = source.find("await").unwrap();
+    assert_eq!(
+        related[0].location.range,
+        byte_range_to_lsp(source, await_start..await_start + "await".len())
+    );
+    assert!(related[0].message.contains("suspension point"));
+}
+
+#[test]
 fn null_literal_diagnostic_is_exposed_in_lsp() {
     let source = "const value = null;\n";
     let analysis = analyze(source);

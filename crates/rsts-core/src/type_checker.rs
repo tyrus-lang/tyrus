@@ -5,6 +5,7 @@ use crate::ast::{
     MatchPattern, Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type,
     ValidatorDecorator,
 };
+use crate::borrow_checker::closure_capture_names;
 use crate::span::Span;
 use crate::validators::{
     regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
@@ -1146,9 +1147,6 @@ impl TypeChecker {
         let anchor = self.current_span().unwrap_or(Span::DUMMY);
         self.check_type_name(ret_type, anchor);
         let ret_type = self.resolve_type_annotation(ret_type);
-        if is_async {
-            self.check_async_codegen_boundaries(params, &ret_type, body);
-        }
         let expected_return = if is_async {
             if matches!(&ret_type, Type::Infer) {
                 Type::Infer
@@ -1280,6 +1278,9 @@ impl TypeChecker {
         for statement in body {
             self.check_stmt(statement);
         }
+        if is_async {
+            self.check_async_codegen_boundaries(params, &ret_type, body);
+        }
         if !matches!(expected_return, Type::Void | Type::Infer) && !block_always_returns(body) {
             if is_async {
                 let payload = expected_return.to_string();
@@ -1371,6 +1372,44 @@ impl TypeChecker {
                     "this `await` position requires continuation lowering that is not implemented yet"
                         .to_string(),
                     span,
+                );
+            }
+        }
+        let Some(last_await_index) = body.iter().rposition(|statement| {
+            async_statement_await_is_lowerable(statement)
+                && first_await_in_statement(statement).is_some()
+        }) else {
+            return;
+        };
+        for statement in &body[..=last_await_index] {
+            let StmtKind::VarDecl {
+                mutable,
+                name,
+                value,
+                ..
+            } = statement.kind()
+            else {
+                continue;
+            };
+            let Some(ty) = self.lookup(name).and_then(|symbol| match &symbol.ty {
+                ValueType::Known(ty) => Some(ty.clone()),
+                _ => None,
+            }) else {
+                continue;
+            };
+            let static_string = !*mutable
+                && matches!(ty, Type::Str)
+                && value
+                    .as_ref()
+                    .is_some_and(|value| matches!(value.kind(), ExprKind::StrLit(_)));
+            if !ty.is_copy() && !static_string && !async_promise_handle(&ty) {
+                self.error_at_with_subject(
+                    "async-owned-local-unsupported",
+                    format!(
+                        "async local `{name}` of type `{ty}` requires owned frame storage that is not implemented yet"
+                    ),
+                    statement.span,
+                    name.clone(),
                 );
             }
         }
@@ -2651,6 +2690,7 @@ impl TypeChecker {
                 body,
                 expected,
                 *is_async,
+                expr.span,
             )
         } else {
             self.check_expr_inner(expr)
@@ -2682,7 +2722,29 @@ impl TypeChecker {
         body: &[Stmt],
         expected: Option<&Type>,
         is_async: bool,
+        closure_span: Span,
     ) -> ValueType {
+        if is_async {
+            let mut captures = closure_capture_names(params, body)
+                .into_iter()
+                .filter(|name| {
+                    self.lookup(name).is_some_and(|symbol| {
+                        matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Parameter)
+                    })
+                })
+                .collect::<Vec<_>>();
+            captures.sort();
+            for name in captures {
+                self.error_at_with_subject(
+                    "async-unsupported-capture",
+                    format!(
+                        "async closure capture `{name}` requires an owned environment frame that is not implemented yet"
+                    ),
+                    closure_span,
+                    name,
+                );
+            }
+        }
         let expected_function = match expected {
             Some(Type::Function { params, ret }) => Some((params.as_slice(), ret.as_ref())),
             _ => None,

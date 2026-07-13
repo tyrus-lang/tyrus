@@ -681,6 +681,31 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                     .to_string(),
             );
         }
+        if diagnostic.code == "async-unsupported-capture" {
+            if let (Some(name), Some(node)) = (diagnostic.subject.as_deref(), node.as_ref()) {
+                if let Some(reference) = references.iter().find(|reference| {
+                    reference.name == name
+                        && reference.range.start >= node.start
+                        && reference.range.end <= node.end
+                }) {
+                    range = reference.range.clone();
+                    if let Some(declaration) = reference.definition.clone().or_else(|| {
+                        symbols
+                            .iter()
+                            .find(|symbol| symbol.name == name)
+                            .map(|symbol| symbol.declaration.clone())
+                    }) {
+                        related.push(AnalysisRelatedInformation {
+                            range: declaration,
+                            message: format!("captured value `{name}` is declared here"),
+                        });
+                    }
+                }
+                help.push(format!(
+                    "pass `{name}` as an explicit parameter to the async closure until captured environment frames are supported"
+                ));
+            }
+        }
         if diagnostic.code == "async-parameter-frame-unsupported" {
             help.push(
                 "use Copy or string array elements, or an object whose stored fields are Copy, string, or string arrays; other owned parameter patterns require deep frame cleanup"
@@ -692,6 +717,34 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 "pass a Copy value or a native `Promise<T>` handle until deep async frame cleanup supports this type"
                     .to_string(),
             );
+        }
+        if diagnostic.code == "async-owned-local-unsupported" {
+            if let Some(name) = diagnostic.subject.as_deref() {
+                let declaration = symbols
+                    .iter()
+                    .find(|symbol| {
+                        symbol.name == name
+                            && node.as_ref().is_none_or(|node| {
+                                symbol.declaration.start >= node.start
+                                    && symbol.declaration.end <= node.end
+                            })
+                    })
+                    .map(|symbol| symbol.declaration.clone());
+                if let Some(declaration) = declaration {
+                    range = declaration;
+                }
+                if let Some(await_range) = locate_token_after(Token::Await, &tokens, range.end) {
+                    related.push(AnalysisRelatedInformation {
+                        range: await_range,
+                        message: format!(
+                            "local `{name}` must be stored before this suspension point"
+                        ),
+                    });
+                }
+                help.push(format!(
+                    "move the declaration of `{name}` after the suspension, or use a Copy value until owned local frame cleanup is supported"
+                ));
+            }
         }
         if diagnostic.code == "async-owned-payload-unsupported" {
             help.push(

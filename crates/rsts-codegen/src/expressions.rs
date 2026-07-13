@@ -4000,7 +4000,10 @@ impl<'ctx> Codegen<'ctx> {
                     .to_string(),
             );
         }
-        let captures = closure_captures(params, body);
+        let captures = closure_captures(params, body)
+            .into_iter()
+            .filter(|name| self.load_var(name).is_some())
+            .collect::<HashSet<_>>();
         if !captures.is_empty() {
             let mut captures = captures.into_iter().collect::<Vec<_>>();
             captures.sort();

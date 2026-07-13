@@ -1064,6 +1064,44 @@ fn accepts_async_function_returning_promise_payload() {
 }
 
 #[test]
+fn reports_async_closure_captures_before_codegen() {
+    let source = r#"
+        function setup(): void {
+            const offset: i32 = 2;
+            const calculate = async (value: i32): Promise<i32> => value + offset;
+            console.log(offset);
+        }
+    "#;
+    let diagnostics = diagnostics(source);
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-unsupported-capture")
+        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
+    assert!(diagnostic.message.contains("`offset`"));
+    assert_eq!(diagnostic.subject.as_deref(), Some("offset"));
+}
+
+#[test]
+fn reports_owned_async_locals_before_codegen() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const message: string = "before".toUpperCase();
+            await load();
+            console.log(message);
+        }
+    "#;
+    let diagnostics = diagnostics(source);
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-owned-local-unsupported")
+        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
+    assert!(diagnostic.message.contains("`message`"));
+    assert!(diagnostic.message.contains("`string`"));
+    assert_eq!(diagnostic.subject.as_deref(), Some("message"));
+}
+
+#[test]
 fn accepts_supported_async_parameter_frames_and_rejects_owned_array_fields() {
     let source = r#"
         async function optional(value?: i32): Promise<void> {}
@@ -1115,25 +1153,29 @@ fn accepts_non_async_promise_delegation_and_rejects_a_non_promise_value() {
 }
 
 #[test]
-fn narrows_optional_and_union_payloads_after_await() {
+fn narrows_optional_and_union_payloads_before_the_owned_local_codegen_boundary() {
     let source = r#"
-        async function inspectOptional(value: Promise<string?>): Promise<void> {
+        async function inspectOptional(value: Promise<i32?>): Promise<void> {
             const result = await value;
             if (result) {
-                console.log(result.length);
+                console.log(result + 1);
             }
         }
 
-        async function inspectUnion(value: Promise<string | i32>): Promise<void> {
+        async function inspectUnion(value: Promise<boolean | i32>): Promise<void> {
             const result = await value;
-            if (typeof result === "string") {
-                console.log(result.length);
+            if (typeof result === "boolean") {
+                console.log(result);
             } else {
                 console.log(result + 1);
             }
         }
     "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+    let diagnostics = diagnostics(source);
+    assert_eq!(diagnostics.len(), 2, "diagnostics: {diagnostics:#?}");
+    assert!(diagnostics
+        .iter()
+        .all(|diagnostic| diagnostic.code == "async-owned-local-unsupported"));
 }
 
 #[test]
@@ -1207,6 +1249,11 @@ fn rejects_external_thenables_with_a_dedicated_diagnostic() {
 fn types_native_promise_static_and_instance_methods() {
     let source = r#"
         async function ready(): Promise<i32> { return 21; }
+        function testCapability(): void {
+            const capability = Promise.withResolvers<i32>();
+            capability.resolve(42);
+            capability.reject({ message: "expected" });
+        }
         async function main(): Promise<void> {
             const direct = Promise.resolve(21);
             const empty = Promise.resolve().then((): void => {});
@@ -1217,15 +1264,12 @@ fn types_native_promise_static_and_instance_methods() {
             const settled = Promise.allSettled([ready(), ready()]);
             const fastest = Promise.race([ready(), ready()]);
             const first = Promise.any([ready(), ready()]);
-            const capability = Promise.withResolvers<i32>();
-            capability.resolve(42);
             const explicitlyRejected = Promise.reject<i32>({ message: "expected" });
             await finalized;
             await combined;
             await settled;
             await fastest;
             await first;
-            await capability.promise;
             await explicitlyRejected;
             await empty;
         }

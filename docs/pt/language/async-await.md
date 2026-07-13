@@ -25,7 +25,7 @@ rsts oferece funções `async` executáveis, expressões `await`, valores nativo
 - Payloads de Promise são transferidos uma única vez através de `await`; strings e arrays com ownership suportados possuem cleanup de runtime quando descartados sem consumo.
 - Uma Promise não pode ser descartada como expressão isolada: `async-unused-promise` exige que o chamador aguarde, retorne ou preserve a Promise para um `await` posterior explícito, impedindo que trabalho assíncrono sobreviva silenciosamente ao limite do programa.
 - Frames assíncronos são inicializados com zero e usam callbacks de cleanup gerados para dependências retidas, handles Promise, parâmetros string owned, armazenamento opcional Copy e clone/drop profundo de arrays de strings, campos string diretos e campos de arrays de strings em parâmetros de objeto suportados.
-- Locals dinâmicos com ownership que precisam permanecer vivos através de uma suspensão e closures assíncronas com captura ainda produzem erros explícitos de geração de código não suportado. Posições de suspensão aninhadas ou em controle de fluxo e formas de parâmetro não suportadas são rejeitadas antes por diagnósticos estáveis do analyzer, com ranges precisos e help acionável.
+- Locals dinâmicos com ownership declarados antes de uma suspensão posterior são rejeitados semanticamente por `async-owned-local-unsupported`, com range primário na declaração, informação relacionada na suspensão e help acionável. Closures assíncronas com captura usam o diagnóstico equivalente `async-unsupported-capture`. Posições de suspensão aninhadas ou em controle de fluxo e formas de parâmetro não suportadas também usam diagnósticos estáveis do analyzer.
 
 ## Fundações de Promise <Badge type="tip" text="Concluída" />
 

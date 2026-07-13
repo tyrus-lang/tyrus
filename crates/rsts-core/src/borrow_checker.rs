@@ -1550,7 +1550,7 @@ fn is_sync_array_method(method: &str) -> bool {
 /// Mirrors the equivalent analysis in `rsts-codegen::helpers::closure_captures`
 /// but lives in `rsts-core` so the borrow checker can use it without depending
 /// on the codegen crate.
-fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
+pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
     fn expr_refs(expr: &Expr, names: &mut HashSet<String>) {
         match expr.kind() {
             ExprKind::Ident(name) | ExprKind::Borrow { name, .. } => {

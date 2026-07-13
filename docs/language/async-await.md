@@ -25,7 +25,7 @@ rsts supports executable `async` functions, `await` expressions, native `Promise
 - Promise payloads are transferred once through `await`; supported owned strings and arrays have runtime cleanup when discarded without consumption.
 - A Promise cannot be discarded as a bare expression: `async-unused-promise` requires callers to await it, return it, or keep it for an explicit later await so asynchronous work cannot silently outlive the program boundary.
 - Async frames are zero-initialized and use generated cleanup callbacks for retained dependencies, Promise handles, owned string parameters, optional Copy storage, and deep clone/drop of string arrays, direct string fields, and string-array fields in supported object parameters.
-- Dynamic owned locals that must remain live across a suspension and capturing async closures still produce explicit unsupported-codegen errors. Unsupported nested or control-flow suspension positions and parameter forms are rejected earlier by stable analyzer diagnostics with precise ranges and actionable help.
+- Dynamic owned locals declared before a later suspension are rejected semantically by `async-owned-local-unsupported`, with the primary range on the declaration, related information on the suspension, and actionable help. Capturing async closures use the equivalent `async-unsupported-capture` diagnostic. Unsupported nested or control-flow suspension positions and parameter forms also use stable analyzer diagnostics.
 
 ## Promise Foundations <Badge type="tip" text="Complete" />
 

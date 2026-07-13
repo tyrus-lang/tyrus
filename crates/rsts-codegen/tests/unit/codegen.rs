@@ -423,9 +423,13 @@ fn emits_ordered_aggregate_error_binding_for_promise_any() {
 #[test]
 fn emits_a_noncapturing_async_closure() {
     let source = r#"
+        function increment(value: i32): i32 {
+            return value + 1;
+        }
+
         function setup(): void {
             const task = async (value: i32): Promise<i32> => {
-                return value + 1;
+                return increment(value);
             };
         }
 
