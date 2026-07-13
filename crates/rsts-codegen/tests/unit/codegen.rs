@@ -105,6 +105,7 @@ fn emits_named_async_await_and_return_await_payload() {
     assert!(ir.contains("__rsts_async_poll_delegated"));
     assert!(ir.contains("async.await.payload"));
     assert!(ir.contains("async.fulfill.value"));
+    assert!(ir.contains("rsts_promise_propagate_failure"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }

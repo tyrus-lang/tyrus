@@ -368,6 +368,25 @@ pub unsafe extern "C" fn rsts_promise_error_message(promise: *const RstsPromise)
         .unwrap_or(ptr::null())
 }
 
+/// Copy a rejected or cancelled state from `source` into pending `target`.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_promise_propagate_failure(
+    source: *const RstsPromise,
+    target: *mut RstsPromise,
+) -> i32 {
+    let source = promise_data(promise_ref(source));
+    let message = source
+        .error
+        .as_ref()
+        .map(|message| message.as_ptr())
+        .unwrap_or(ptr::null());
+    match source.state {
+        PromiseState::Rejected => rsts_promise_reject_pending(target, message),
+        PromiseState::Cancelled => rsts_promise_cancel_pending(target, message),
+        PromiseState::Pending | PromiseState::Fulfilled => 0,
+    }
+}
+
 /// Return the fulfilled payload pointer or abort on stderr for pending/rejected/cancelled promises.
 ///
 /// # Safety
@@ -534,6 +553,27 @@ mod tests {
             assert_eq!((*wakes).load(Ordering::SeqCst), 1);
             rsts_promise_free(promise);
             drop(Box::from_raw(wakes));
+        }
+    }
+
+    #[test]
+    fn rejected_and_cancelled_states_propagate_without_aborting() {
+        unsafe {
+            let rejected = rsts_promise_reject(c"boom".as_ptr());
+            let rejected_target = rsts_promise_pending();
+            let cancelled = rsts_promise_cancelled(c"stop".as_ptr());
+            let cancelled_target = rsts_promise_pending();
+            assert_eq!(rsts_promise_propagate_failure(rejected, rejected_target), 1);
+            assert_eq!(rsts_promise_state(rejected_target), RSTS_PROMISE_REJECTED);
+            assert_eq!(
+                rsts_promise_propagate_failure(cancelled, cancelled_target),
+                1
+            );
+            assert_eq!(rsts_promise_state(cancelled_target), RSTS_PROMISE_CANCELLED);
+            rsts_promise_free(rejected);
+            rsts_promise_free(rejected_target);
+            rsts_promise_free(cancelled);
+            rsts_promise_free(cancelled_target);
         }
     }
 }

@@ -183,6 +183,12 @@ pub unsafe extern "C" fn rsts_async_block_on(promise: *mut RstsPromise) -> i32 {
     if state == RSTS_PROMISE_FULFILLED {
         0
     } else {
+        let message = crate::rsts_promise_error_message(promise);
+        if message.is_null() {
+            eprintln!("rsts asynchronous operation failed with state {state}");
+        } else {
+            eprintln!("{}", std::ffi::CStr::from_ptr(message).to_string_lossy());
+        }
         state
     }
 }

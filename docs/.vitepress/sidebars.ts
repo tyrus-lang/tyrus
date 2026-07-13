@@ -241,6 +241,14 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.styleText, link: withLocale('/modules/utils/style-text') },
             { text: t.figlet, link: withLocale('/modules/utils/figlet') }
           ]
+        },
+        {
+          text: 'rsts:tasks',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/tasks/') },
+            { text: 'sleep', link: withLocale('/modules/tasks/#sleep') }
+          ]
         }
       ]
     },

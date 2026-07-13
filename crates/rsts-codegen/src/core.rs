@@ -1984,6 +1984,57 @@ impl<'ctx> Codegen<'ctx> {
                         .build_load(pointer, dependency_pointer, "async.await.dependency")
                         .unwrap()
                         .into_pointer_value();
+                    let promise_state = self.declare_libc_fn(
+                        "rsts_promise_state",
+                        &[pointer.into()],
+                        Some(self.context.i32_type().into()),
+                    );
+                    let state = self
+                        .builder
+                        .build_call(promise_state, &[dependency.into()], "async.await.state")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap()
+                        .into_int_value();
+                    let fulfilled = self
+                        .context
+                        .append_basic_block(poll, "async.await.fulfilled");
+                    let failed = self.context.append_basic_block(poll, "async.await.failed");
+                    let is_fulfilled = self
+                        .builder
+                        .build_int_compare(
+                            inkwell::IntPredicate::EQ,
+                            state,
+                            self.context.i32_type().const_int(1, false),
+                            "async.await.is_fulfilled",
+                        )
+                        .unwrap();
+                    self.builder
+                        .build_conditional_branch(is_fulfilled, fulfilled, failed)
+                        .unwrap();
+                    self.builder.position_at_end(failed);
+                    let propagate = self.declare_libc_fn(
+                        "rsts_promise_propagate_failure",
+                        &[pointer.into(), pointer.into()],
+                        Some(self.context.i32_type().into()),
+                    );
+                    self.builder
+                        .build_call(
+                            propagate,
+                            &[dependency.into(), async_result.into()],
+                            "async.await.propagate",
+                        )
+                        .unwrap();
+                    let promise_free =
+                        self.declare_libc_fn("rsts_promise_free", &[pointer.into()], None);
+                    self.builder
+                        .build_call(promise_free, &[dependency.into()], "")
+                        .unwrap();
+                    self.builder
+                        .build_return(Some(&self.context.i32_type().const_int(1, false)))
+                        .unwrap();
+                    self.builder.position_at_end(fulfilled);
                     let await_ready = self.declare_libc_fn(
                         "rsts_promise_await",
                         &[pointer.into()],
@@ -1997,8 +2048,6 @@ impl<'ctx> Codegen<'ctx> {
                         .basic()
                         .unwrap()
                         .into_pointer_value();
-                    let promise_free =
-                        self.declare_libc_fn("rsts_promise_free", &[pointer.into()], None);
                     let returns_awaited = await_sites[segment_index - 1].1;
                     if returns_awaited {
                         if matches!(payload_type, Type::Void) {
