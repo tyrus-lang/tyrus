@@ -263,6 +263,7 @@ impl<'ctx> Codegen<'ctx> {
             type_substitutions: Vec::new(),
             return_types: Vec::new(),
             async_results: Vec::new(),
+            async_frame_slots: Vec::new(),
             type_aliases: HashMap::new(),
             interfaces,
             enums: HashMap::new(),
@@ -353,6 +354,13 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         None
+    }
+
+    pub(super) fn async_frame_slot(&self, name: &str) -> Option<(PointerValue<'ctx>, Type)> {
+        self.async_frame_slots
+            .last()
+            .and_then(|slots| slots.get(name))
+            .cloned()
     }
 
     pub(super) fn store_concrete_type(&mut self, name: &str, concrete: Type) {
@@ -1822,20 +1830,46 @@ impl<'ctx> Codegen<'ctx> {
                     .to_string(),
             );
         }
+        let mut frame_locals = Vec::new();
         if let Some(last_await) = await_indices.last().copied() {
-            if body[..last_await]
-                .iter()
-                .any(|stmt| matches!(stmt.kind(), StmtKind::VarDecl { .. }))
-            {
-                return Err("error: local bindings that remain in a body with a later `await` are not supported by the current async frame".to_string());
+            for stmt in &body[..last_await] {
+                if let StmtKind::VarDecl {
+                    name, ty, value, ..
+                } = stmt.kind()
+                {
+                    let resolved = self.resolve_binding_type(ty, value.as_ref())?;
+                    if !resolved.is_copy() {
+                        return Err(format!(
+                            "error: async frame storage for non-Copy local `{name}` of type `{}` is not implemented yet",
+                            resolved
+                        ));
+                    }
+                    frame_locals.push((name.clone(), resolved));
+                }
             }
         }
         let frame_type = (!await_indices.is_empty()).then(|| {
-            self.context
-                .struct_type(&[self.context.i32_type().into(), pointer.into()], false)
+            let mut fields: Vec<BasicTypeEnum<'ctx>> =
+                vec![self.context.i32_type().into(), pointer.into()];
+            fields.extend(frame_locals.iter().map(|(_, ty)| self.llvm_type(ty)));
+            self.context.struct_type(&fields, false)
         });
         if let Some(frame_type) = frame_type {
             let frame = poll.get_nth_param(0).unwrap().into_pointer_value();
+            let mut frame_slots = HashMap::new();
+            for (index, (local_name, local_type)) in frame_locals.iter().enumerate() {
+                let slot = self
+                    .builder
+                    .build_struct_gep(
+                        frame_type,
+                        frame,
+                        (index + 2) as u32,
+                        &format!("async.frame.local.{local_name}"),
+                    )
+                    .unwrap();
+                frame_slots.insert(local_name.clone(), (slot, local_type.clone()));
+            }
+            self.async_frame_slots.push(frame_slots);
             let state_pointer = self
                 .builder
                 .build_struct_gep(frame_type, frame, 0, "async.frame.state")
@@ -1973,6 +2007,7 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
             }
         } else {
+            self.async_frame_slots.push(HashMap::new());
             for stmt in body {
                 self.emit_stmt(stmt, poll)?;
             }
@@ -1980,6 +2015,7 @@ impl<'ctx> Codegen<'ctx> {
         if !self.current_block_terminated() {
             self.emit_async_void_ready(async_result);
         }
+        self.async_frame_slots.pop();
         self.async_results.pop();
         self.return_types.pop();
         self.pop_scope();

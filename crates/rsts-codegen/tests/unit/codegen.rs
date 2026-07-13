@@ -75,7 +75,30 @@ fn emits_multiple_top_level_await_states_in_async_main() {
 }
 
 #[test]
-fn rejects_local_binding_before_a_later_await() {
+fn stores_copy_locals_in_the_async_frame_across_awaits() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let count: i32 = 0;
+            await load();
+            count += 1;
+            await load();
+            console.log(count);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-locals-{}", std::process::id()));
+    compile(&program, "async_locals", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.local.count"));
+    assert!(ir.contains("async.state.2"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn rejects_non_copy_local_before_a_later_await() {
     let error = compile_error(
         r#"
             async function load(): Promise<void> {}
@@ -86,7 +109,7 @@ fn rejects_local_binding_before_a_later_await() {
             }
         "#,
     );
-    assert!(error.contains("local bindings that remain in a body with a later `await`"));
+    assert!(error.contains("async frame storage for non-Copy local `message`"));
 }
 
 #[test]

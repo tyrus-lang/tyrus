@@ -45,7 +45,9 @@ impl<'ctx> Codegen<'ctx> {
                     // register the variable; the first assignment stores into it
                     // (the checker guarantees it precedes any read).
                     let resolved = self.resolve_type(ty);
-                    let alloca = if let Type::Union(variants) =
+                    let alloca = if let Some((slot, _)) = self.async_frame_slot(name) {
+                        slot
+                    } else if let Type::Union(variants) =
                         transparent_codegen_type(&resolved).clone()
                     {
                         let union_ty = self.union_llvm_type(&variants);
@@ -73,7 +75,10 @@ impl<'ctx> Codegen<'ctx> {
                 let ty = self.resolve_binding_type(ty, Some(value))?;
                 if let Type::Union(variants) = transparent_codegen_type(&ty).clone() {
                     let union_ty = self.union_llvm_type(&variants);
-                    let alloca = self.builder.build_alloca(union_ty, name).unwrap();
+                    let alloca = self
+                        .async_frame_slot(name)
+                        .map(|(slot, _)| slot)
+                        .unwrap_or_else(|| self.builder.build_alloca(union_ty, name).unwrap());
                     if self
                         .expr_type_hint(value)
                         .map(|hint| {
@@ -94,7 +99,10 @@ impl<'ctx> Codegen<'ctx> {
                     self.store_var(name, alloca, ty);
                 } else {
                     let llvm_ty = self.llvm_type(&ty);
-                    let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
+                    let alloca = self
+                        .async_frame_slot(name)
+                        .map(|(slot, _)| slot)
+                        .unwrap_or_else(|| self.builder.build_alloca(llvm_ty, name).unwrap());
                     let val = self.emit_expr_as(value, &ty)?;
                     self.builder.build_store(alloca, val).unwrap();
                     self.store_var(name, alloca, ty);

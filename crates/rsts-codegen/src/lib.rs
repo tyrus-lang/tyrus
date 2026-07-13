@@ -66,6 +66,8 @@ pub struct Codegen<'ctx> {
     return_types: Vec<Type>,
     /// Result Promise for the currently emitted async poll function.
     async_results: Vec<PointerValue<'ctx>>,
+    /// Heap-frame slots reserved for locals that cross an async suspension.
+    async_frame_slots: Vec<HashMap<String, (PointerValue<'ctx>, Type)>>,
     type_aliases: HashMap<String, Type>,
     interfaces: HashMap<String, Vec<Field>>,
     /// Resolved enums, keyed by name, for member lowering and repr resolution.
