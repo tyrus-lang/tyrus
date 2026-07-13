@@ -74,6 +74,10 @@ pub struct Codegen<'ctx> {
     enums: HashMap<String, ResolvedEnum>,
     /// Monotonic suffix for anonymous function symbols.
     arrow_fn_count: usize,
+    /// Where emission into `main` left off, which is not the last block appended
+    /// to it: a validated top-level declaration appends its failure block after
+    /// the block that carries on.
+    main_block: Option<BasicBlock<'ctx>>,
     /// Loop nest stack: (continue_bb, break_bb)
     loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
     finally_scopes: Vec<FinallyScope>,

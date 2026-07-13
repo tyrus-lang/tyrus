@@ -285,6 +285,15 @@ const CASES: &[Case] = &[
         accepted: "[1, 2]",
         rejected: "[1, 1]",
     },
+    // A float is a number and not its bytes: `0.0` and `-0.0` are the same
+    // number written with different bits, so an array holding both is not
+    // unique — which is what `0.0 === -0.0` already said.
+    Case {
+        decorator: "@unique()",
+        ty: "f64[]",
+        accepted: "[1.5, 2.5]",
+        rejected: "[0.0, -0.0]",
+    },
     // ── Unicode ──────────────────────────────────────────────────────────────
     //
     // The string rules are the ones a sampled table is weakest at: an ASCII-only

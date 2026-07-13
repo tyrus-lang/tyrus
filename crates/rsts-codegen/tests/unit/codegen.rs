@@ -2305,6 +2305,53 @@ fn emits_normalized_runtime_validator_checks() {
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
+/// A top-level declaration is emitted into `main` before its body, and the
+/// blocks it leaves behind are where the body has to carry on from.
+///
+/// Resuming at the *last* block appended to `main` is not the same thing: a
+/// validated declaration appends its failure block — which ends in a `throw` —
+/// after the block that carries on. `main` then resumed inside code that had
+/// already left the function, and a module-level `const` of a decorated
+/// interface failed to compile at all: `` `main` was terminated before its
+/// body``. The `async main` shape was worse, because it appended a fresh entry
+/// block and orphaned the declarations, which is invalid IR for *any* top-level
+/// declaration, decorated or not.
+#[test]
+fn a_top_level_declaration_is_carried_into_main() {
+    for (name, source) in [
+        (
+            "global_validated_sync_main",
+            r#"
+            interface Counter { @min(1) total: i32; }
+            const counter: Counter = { total: 5 };
+            const main = (): void => { console.log(counter.total); };
+        "#,
+        ),
+        (
+            "global_validated_async_main",
+            r#"
+            interface Counter { @min(1) total: i32; }
+            const counter: Counter = { total: 5 };
+            async function main(): Promise<void> { console.log(counter.total); }
+        "#,
+        ),
+        (
+            "global_plain_async_main",
+            r#"
+            const total: i32 = 5;
+            async function main(): Promise<void> { console.log(total); }
+        "#,
+        ),
+    ] {
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let output = std::env::temp_dir().join(format!("rsts-{name}-{}", std::process::id()));
+        compile(&program, name, output.to_str().unwrap(), false)
+            .unwrap_or_else(|error| panic!("`{name}` did not compile: {error}"));
+        std::fs::remove_file(output.with_extension("ll")).unwrap();
+    }
+}
+
 #[test]
 fn emits_runtime_validator_check_for_port_decorator() {
     let source = r#"

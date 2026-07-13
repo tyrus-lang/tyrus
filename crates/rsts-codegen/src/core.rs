@@ -269,6 +269,7 @@ impl<'ctx> Codegen<'ctx> {
             interfaces,
             enums: HashMap::new(),
             arrow_fn_count: 0,
+            main_block: None,
             loop_stack: Vec::new(),
             finally_scopes: Vec::new(),
             validation_cleanup_scopes: Vec::new(),
@@ -1602,7 +1603,7 @@ impl<'ctx> Codegen<'ctx> {
                     .ok_or_else(|| format!("internal: function `{name}` not forward-declared"))?;
 
                 if name == "main" {
-                    if let Some(block) = fn_val.get_last_basic_block() {
+                    if let Some(block) = self.main_continuation(fn_val) {
                         if block.get_terminator().is_some() {
                             return Err("error: `main` was terminated before its body".to_string());
                         }
@@ -2449,7 +2450,16 @@ impl<'ctx> Codegen<'ctx> {
             .fns
             .get(name)
             .ok_or_else(|| format!("internal: async function `{name}` was not forward-declared"))?;
-        let entry = self.context.append_basic_block(function, "entry");
+        // An `async main` still has the top-level declarations emitted into it
+        // before its body. Appending a fresh entry block would orphan them:
+        // they would sit in `main` with nothing to carry them into the driver
+        // below and no terminator of their own, which is invalid IR. Carry on
+        // from where they left off.
+        let entry = self
+            .main_continuation(function)
+            .filter(|_| name == "main")
+            .filter(|block| block.get_terminator().is_none())
+            .unwrap_or_else(|| self.context.append_basic_block(function, "entry"));
         self.builder.position_at_end(entry);
         if name == "main" {
             self.emit_env_startup()?;
@@ -2765,7 +2775,31 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn ensure_main_and_emit(&mut self, stmt: &Stmt) -> Result<(), String> {
         let main_fn = self.ensure_main_block()?;
         self.emit_stmt(stmt, main_fn)?;
+        self.remember_main_continuation();
         Ok(())
+    }
+
+    /// Where emission into `main` left off, so the next thing emitted into it
+    /// carries on from there.
+    ///
+    /// This is *not* the last block appended to `main`. A top-level declaration
+    /// with a validator appends its failure block — which ends in a `throw` —
+    /// after the block that carries on, so resuming at "the last block" resumes
+    /// inside code that has already left the function. That is why a module-level
+    /// `const` of a decorated interface used to fail to compile.
+    fn remember_main_continuation(&mut self) {
+        let main = self.module.get_function("main");
+        if let Some(block) = self.builder.get_insert_block() {
+            if block.get_parent() == main {
+                self.main_block = Some(block);
+            }
+        }
+    }
+
+    fn main_continuation(&self, main: FunctionValue<'ctx>) -> Option<BasicBlock<'ctx>> {
+        self.main_block
+            .filter(|block| block.get_parent() == Some(main))
+            .or_else(|| main.get_last_basic_block())
     }
 
     pub(super) fn ensure_main_block(&mut self) -> Result<FunctionValue<'ctx>, String> {
@@ -2787,8 +2821,8 @@ impl<'ctx> Codegen<'ctx> {
                     );
                 }
             } else {
-                let block = f
-                    .get_last_basic_block()
+                let block = self
+                    .main_continuation(f)
                     .unwrap_or_else(|| self.context.append_basic_block(f, "entry"));
                 if block.get_terminator().is_some() {
                     return Err(
@@ -2837,6 +2871,7 @@ impl<'ctx> Codegen<'ctx> {
                 .build_store(global.as_pointer_value(), value)
                 .unwrap();
         }
+        self.remember_main_continuation();
         Ok(())
     }
 
@@ -2852,7 +2887,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .get_insert_block()
             .filter(|block| block.get_parent() == Some(main))
-            .or_else(|| main.get_last_basic_block());
+            .or_else(|| self.main_continuation(main));
         let Some(block) = block else {
             return;
         };

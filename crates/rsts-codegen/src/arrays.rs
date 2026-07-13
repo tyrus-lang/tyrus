@@ -4,6 +4,21 @@ use super::*;
 use rsts_core::ast::ExprKind;
 
 impl<'ctx> Codegen<'ctx> {
+    /// How the runtime must compare two elements of this array, which has to be
+    /// how `===` compares them. A `string` is its text and not its address, and
+    /// a float is a number and not its bytes: `-0.0` and `0.0` are the same
+    /// number with different bits, and two `NaN`s are different numbers with the
+    /// same bits. Everything else is its bytes. Keep in step with the element
+    /// kinds in `crates/rsts-runtime/src/arrays.rs`.
+    pub(super) fn array_element_kind(&self, element: &Type) -> u64 {
+        match transparent_codegen_type(&self.resolve_type(element)) {
+            Type::Str => 1,
+            Type::F32 => 2,
+            Type::F64 => 3,
+            _ => 0,
+        }
+    }
+
     pub(super) fn emit_object_literal(
         &mut self,
         name: &str,
@@ -430,7 +445,7 @@ impl<'ctx> Codegen<'ctx> {
                             value.into(),
                             element_size.into(),
                             i32_type
-                                .const_int(matches!(element, Type::Str) as u64, false)
+                                .const_int(self.array_element_kind(&element), false)
                                 .into(),
                             self.context
                                 .bool_type()

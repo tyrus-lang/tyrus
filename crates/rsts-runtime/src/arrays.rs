@@ -7,10 +7,18 @@ extern "C" {
     fn realloc(pointer: *mut c_void, size: usize) -> *mut c_void;
 }
 
-/// The element kind generated code passes when the array holds `string`: the
-/// slot holds a pointer, so equality is about the text it points at and not
-/// about the address. Every other kind compares its raw bytes.
+/// How generated code says two elements of an array should be compared.
+///
+/// Most values are their bytes, but two kinds are not. A `string` slot holds a
+/// pointer, so equality is about the text it points at and not about the
+/// address. A float is a *number*, and its bytes lie about it in both
+/// directions: `-0.0` and `0.0` are the same number written with different
+/// bits, and two `NaN`s are different numbers — `NaN !== NaN` — written with
+/// the same bits. Comparing a float bytewise made the array methods disagree
+/// with the language's own `===`. Kind `0` is the bytes, and is the default.
 const STRING_ELEMENT: i32 = 1;
+const F32_ELEMENT: i32 = 2;
+const F64_ELEMENT: i32 = 3;
 
 unsafe fn validate_array(array: *const RstsArray, element_size: usize) -> Result<(), ()> {
     let array = array.as_ref().ok_or(())?;
@@ -92,14 +100,41 @@ fn normalize_index(index: i64, length: usize) -> usize {
 }
 
 unsafe fn array_values_equal(left: *const u8, right: *const u8, size: usize, kind: i32) -> bool {
-    if kind == STRING_ELEMENT {
-        let left = *(left.cast::<*const c_char>());
-        let right = *(right.cast::<*const c_char>());
-        return !left.is_null()
-            && !right.is_null()
-            && CStr::from_ptr(left).to_bytes() == CStr::from_ptr(right).to_bytes();
+    match kind {
+        STRING_ELEMENT => {
+            let left = *(left.cast::<*const c_char>());
+            let right = *(right.cast::<*const c_char>());
+            !left.is_null()
+                && !right.is_null()
+                && CStr::from_ptr(left).to_bytes() == CStr::from_ptr(right).to_bytes()
+        }
+        // Float comparison, which is what `===` does: `0.0 == -0.0` despite the
+        // different bits, and `NaN != NaN` despite the identical ones.
+        F32_ELEMENT => *(left.cast::<f32>()) == *(right.cast::<f32>()),
+        F64_ELEMENT => *(left.cast::<f64>()) == *(right.cast::<f64>()),
+        _ => std::slice::from_raw_parts(left, size) == std::slice::from_raw_parts(right, size),
     }
-    std::slice::from_raw_parts(left, size) == std::slice::from_raw_parts(right, size)
+}
+
+/// The key that decides whether a float has been seen before, matching `===`.
+///
+/// `NaN` is equal to nothing, not even to itself, so it never has a key and can
+/// never collide. `-0.0` is the same number as `0.0`, so both must hash alike.
+unsafe fn float_unique_key(element: *const u8, kind: i32) -> Option<u64> {
+    if kind == F32_ELEMENT {
+        let value = *(element.cast::<f32>());
+        if value.is_nan() {
+            return None;
+        }
+        let value = if value == 0.0 { 0.0 } else { value };
+        return Some(u64::from(value.to_bits()));
+    }
+    let value = *(element.cast::<f64>());
+    if value.is_nan() {
+        return None;
+    }
+    let value = if value == 0.0 { 0.0 } else { value };
+    Some(value.to_bits())
 }
 
 #[no_mangle]
@@ -156,6 +191,18 @@ pub unsafe extern "C" fn rsts_array_unique(
     let length = array.length;
     if validate_array(array, element_size).is_err() {
         return 0;
+    }
+    if matches!(kind, F32_ELEMENT | F64_ELEMENT) {
+        let mut seen: HashSet<u64> = HashSet::with_capacity(length);
+        for index in 0..length {
+            let Some(key) = float_unique_key(array.data.add(index * element_size), kind) else {
+                continue;
+            };
+            if !seen.insert(key) {
+                return 0;
+            }
+        }
+        return 1;
     }
     let mut seen: HashSet<&[u8]> = HashSet::with_capacity(length);
     for index in 0..length {
@@ -490,6 +537,65 @@ mod tests {
             assert_eq!(
                 rsts_array_unique(&array(&distinct), size, STRING_ELEMENT),
                 1
+            );
+        }
+    }
+
+    /// A float is a number, not its bytes, and its bytes lie in both directions.
+    /// Comparing them bytewise made `@unique` and `includes` disagree with the
+    /// `===` of the language that emits them.
+    #[test]
+    fn float_elements_are_compared_as_numbers_and_not_as_bytes() {
+        let size = std::mem::size_of::<f64>();
+        let array = |values: &Vec<f64>| RstsArray {
+            data: values.as_ptr() as *mut u8,
+            length: values.len(),
+            capacity: values.len(),
+        };
+
+        // `0.0 == -0.0` is true, though the sign bit differs: the same number.
+        let signed_zeros = vec![0.0_f64, -0.0];
+        assert_ne!(0.0_f64.to_bits(), (-0.0_f64).to_bits());
+        unsafe {
+            assert_eq!(
+                rsts_array_unique(&array(&signed_zeros), size, F64_ELEMENT),
+                0,
+                "`0.0` and `-0.0` are one number, so the array is not unique"
+            );
+            assert!(array_values_equal(
+                signed_zeros.as_ptr().cast(),
+                signed_zeros.as_ptr().add(1).cast(),
+                size,
+                F64_ELEMENT,
+            ));
+        }
+
+        // `NaN != NaN` is true, though the bits are identical: different numbers.
+        let nans = vec![f64::NAN, f64::NAN];
+        assert_eq!(f64::NAN.to_bits(), f64::NAN.to_bits());
+        unsafe {
+            assert_eq!(
+                rsts_array_unique(&array(&nans), size, F64_ELEMENT),
+                1,
+                "no two `NaN`s are equal, so the array is unique"
+            );
+            assert!(!array_values_equal(
+                nans.as_ptr().cast(),
+                nans.as_ptr().add(1).cast(),
+                size,
+                F64_ELEMENT,
+            ));
+        }
+
+        // And the ordinary case still works.
+        unsafe {
+            assert_eq!(
+                rsts_array_unique(&array(&vec![1.5, 2.5]), size, F64_ELEMENT),
+                1
+            );
+            assert_eq!(
+                rsts_array_unique(&array(&vec![1.5, 1.5]), size, F64_ELEMENT),
+                0
             );
         }
     }

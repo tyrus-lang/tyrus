@@ -1784,7 +1784,7 @@ impl<'ctx> Codegen<'ctx> {
                         slot.into(),
                         element_size.into(),
                         i32_type
-                            .const_int(matches!(element, Type::Str) as u64, false)
+                            .const_int(self.array_element_kind(&element), false)
                             .into(),
                     ],
                     "validator.unique",
