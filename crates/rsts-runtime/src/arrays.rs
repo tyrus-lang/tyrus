@@ -5,6 +5,87 @@ use std::collections::HashSet;
 
 extern "C" {
     fn realloc(pointer: *mut c_void, size: usize) -> *mut c_void;
+    fn free(pointer: *mut c_void);
+    fn strdup(value: *const c_char) -> *mut c_char;
+}
+
+unsafe fn drop_string_elements(array: &mut RstsArray) {
+    if !array.data.is_null() {
+        let strings =
+            std::slice::from_raw_parts_mut(array.data.cast::<*mut c_char>(), array.length);
+        for string in strings {
+            if !string.is_null() {
+                free((*string).cast());
+            }
+        }
+        free(array.data.cast());
+    }
+    array.data = std::ptr::null_mut();
+    array.length = 0;
+    array.capacity = 0;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_array_clone_strings(
+    source: *const RstsArray,
+    output: *mut RstsArray,
+) -> i32 {
+    let (Some(source), Some(output)) = (source.as_ref(), output.as_mut()) else {
+        return -1;
+    };
+    *output = RstsArray {
+        data: std::ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    if validate_array(source, std::mem::size_of::<*mut c_char>()).is_err() {
+        return -1;
+    }
+    if source.length == 0 {
+        return 0;
+    }
+    let bytes = match source
+        .length
+        .checked_mul(std::mem::size_of::<*mut c_char>())
+    {
+        Some(bytes) => bytes,
+        None => return -1,
+    };
+    let data = realloc(std::ptr::null_mut(), bytes).cast::<*mut c_char>();
+    if data.is_null() {
+        return -1;
+    }
+    let source_strings =
+        std::slice::from_raw_parts(source.data.cast::<*const c_char>(), source.length);
+    for (index, source_string) in source_strings.iter().enumerate() {
+        let cloned = if source_string.is_null() {
+            std::ptr::null_mut()
+        } else {
+            strdup(*source_string)
+        };
+        if !source_string.is_null() && cloned.is_null() {
+            let initialized = std::slice::from_raw_parts_mut(data, index);
+            for string in initialized {
+                if !string.is_null() {
+                    free((*string).cast());
+                }
+            }
+            free(data.cast());
+            return -1;
+        }
+        data.add(index).write(cloned);
+    }
+    output.data = data.cast();
+    output.length = source.length;
+    output.capacity = source.length;
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_array_drop_string_contents(array: *mut RstsArray) {
+    if let Some(array) = array.as_mut() {
+        drop_string_elements(array);
+    }
 }
 
 /// How generated code says two elements of an array should be compared.
@@ -680,5 +761,38 @@ mod tests {
                 0
             );
         }
+    }
+
+    #[test]
+    fn clones_and_drops_string_array_contents_independently() {
+        let alpha = CString::new("alpha").unwrap();
+        let beta = CString::new("beta").unwrap();
+        let source_values = vec![alpha.as_ptr(), beta.as_ptr()];
+        let source = RstsArray {
+            data: source_values.as_ptr() as *mut u8,
+            length: source_values.len(),
+            capacity: source_values.len(),
+        };
+        let mut cloned = RstsArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        unsafe {
+            assert_eq!(rsts_array_clone_strings(&source, &mut cloned), 0);
+            assert_eq!(cloned.length, 2);
+            let cloned_values =
+                std::slice::from_raw_parts(cloned.data.cast::<*const c_char>(), cloned.length);
+            assert_ne!(cloned_values[0], source_values[0]);
+            assert_ne!(cloned_values[1], source_values[1]);
+            assert_eq!(CStr::from_ptr(cloned_values[0]).to_bytes(), b"alpha");
+            assert_eq!(CStr::from_ptr(cloned_values[1]).to_bytes(), b"beta");
+            rsts_array_drop_string_contents(&mut cloned);
+        }
+        assert!(cloned.data.is_null());
+        assert_eq!(cloned.length, 0);
+        assert_eq!(cloned.capacity, 0);
+        assert_eq!(alpha.to_bytes(), b"alpha");
+        assert_eq!(beta.to_bytes(), b"beta");
     }
 }

@@ -1329,11 +1329,11 @@ impl TypeChecker {
                 .unwrap_or("parameter");
             let ty = self.resolve_type_annotation(&param.ty);
             let supported_form = match &param.pattern {
-                ParamPattern::Name(_) if param.rest => async_copy_array(&ty),
+                ParamPattern::Name(_) if param.rest => async_frame_array(&ty),
                 ParamPattern::Name(_) => {
                     !(param.optional && param.default_value.is_none() && !ty.is_copy())
                 }
-                ParamPattern::Array(_) => async_copy_array(&ty),
+                ParamPattern::Array(_) => async_frame_array(&ty),
                 ParamPattern::Object(_) => self.async_frame_object(&ty),
             };
             if !supported_form {
@@ -1348,7 +1348,7 @@ impl TypeChecker {
             } else if !ty.is_copy()
                 && !async_promise_handle(&ty)
                 && !matches!(ty, Type::Str)
-                && !async_copy_array(&ty)
+                && !async_frame_array(&ty)
                 && !self.async_frame_object(&ty)
             {
                 self.error_at_with_subject(
@@ -1385,7 +1385,9 @@ impl TypeChecker {
         fields.is_some_and(|fields| {
             fields.iter().all(|field| {
                 let field_type = self.resolve_type_annotation(&field_value_type(field));
-                field_type.is_copy() || matches!(field_type, Type::Str)
+                field_type.is_copy()
+                    || matches!(field_type, Type::Str)
+                    || async_string_array(&field_type)
             })
         })
     }
@@ -8317,6 +8319,14 @@ fn async_promise_handle(ty: &Type) -> bool {
 
 fn async_copy_array(ty: &Type) -> bool {
     matches!(ty, Type::Array(element) if element.is_copy())
+}
+
+fn async_string_array(ty: &Type) -> bool {
+    matches!(ty, Type::Array(element) if matches!(element.as_ref(), Type::Str))
+}
+
+fn async_frame_array(ty: &Type) -> bool {
+    async_copy_array(ty) || async_string_array(ty)
 }
 
 fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {

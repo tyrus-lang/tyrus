@@ -204,23 +204,70 @@ fn persists_copy_array_rest_and_destructured_async_parameters() {
 }
 
 #[test]
-fn clones_and_releases_string_fields_in_async_object_parameters() {
+fn deeply_clones_and_releases_string_array_async_parameters() {
     let source = r#"
-        interface User { name: string; age: usize; }
-
-        async function fromObject(value: User): Promise<usize> {
+        async function fromArray(values: string[]): Promise<usize> {
             await Promise.resolve();
-            return value.name.length + value.age;
+            return values[0].length + values[1].length;
         }
 
-        async function fromPattern({ name, age }: User): Promise<usize> {
+        async function fromPattern([left, right]: string[]): Promise<usize> {
             await Promise.resolve();
-            return name.length + age;
+            return left.length + right.length;
+        }
+
+        async function fromRest(...values: string[]): Promise<usize> {
+            await Promise.resolve();
+            return values[0].length + values[1].length;
         }
 
         async function main(): Promise<void> {
-            const direct: usize = await fromObject({ name: "Ada", age: 39 });
-            const destructured: usize = await fromPattern({ name: "Ada", age: 39 });
+            const direct: usize = await fromArray(["twenty", "two"]);
+            const destructured: usize = await fromPattern(["twenty", "two"]);
+            const rest: usize = await fromRest("twenty", "two");
+            console.log(direct + destructured + rest);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-string-array-{}", std::process::id()));
+    compile(
+        &program,
+        "async_string_array",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@rsts_array_clone_strings"));
+    assert!(ir.contains("async.param.string.array.clone"));
+    assert!(ir.contains("@rsts_array_drop_string_contents"));
+    assert!(ir.contains("async.param.rest.array.data"));
+    assert!(ir.contains("__rsts_async_poll_fromPattern"));
+    assert!(ir.contains("__rsts_async_poll_fromRest"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn clones_and_releases_string_fields_in_async_object_parameters() {
+    let source = r#"
+        interface User { name: string; aliases: string[]; age: usize; }
+
+        async function fromObject(value: User): Promise<usize> {
+            await Promise.resolve();
+            return value.name.length + value.aliases[0].length + value.age;
+        }
+
+        async function fromPattern({ name, aliases, age }: User): Promise<usize> {
+            await Promise.resolve();
+            return name.length + aliases[0].length + age;
+        }
+
+        async function main(): Promise<void> {
+            const direct: usize = await fromObject({ name: "Ada", aliases: ["A"], age: 38 });
+            const destructured: usize = await fromPattern({ name: "Ada", aliases: ["A"], age: 38 });
             console.log(direct + destructured);
         }
     "#;
@@ -237,6 +284,7 @@ fn clones_and_releases_string_fields_in_async_object_parameters() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.param.object.name.clone"));
+    assert!(ir.contains("async.param.object.aliases.array.clone"));
     assert!(ir.contains("async.drop.value.name.present"));
     assert!(ir.contains("async.drop.__rsts_async_param_0.name.present"));
     assert!(ir.contains("release.object.string"));

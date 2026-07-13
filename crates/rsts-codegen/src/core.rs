@@ -1870,14 +1870,14 @@ impl<'ctx> Codegen<'ctx> {
                 }
             };
             let supported = match &param.pattern {
-                ParamPattern::Array(_) => async_copy_array(&param_type),
+                ParamPattern::Array(_) => async_frame_array(&param_type),
                 ParamPattern::Object(_) => self.async_frame_object(&param_type),
                 ParamPattern::Name(_) => {
                     param_type.is_copy()
                         || async_promise_handle(&param_type)
                         || matches!(transparent_codegen_type(&param_type), Type::Str)
                         || async_optional_copy(&param_type)
-                        || async_copy_array(&param_type)
+                        || async_frame_array(&param_type)
                         || self.async_frame_object(&param_type)
                 }
             };
@@ -2730,7 +2730,8 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .unwrap();
         } else if let Type::Array(element) = transparent_codegen_type(&parameter.ty) {
-            if parameter.rest {
+            let string_elements = matches!(transparent_codegen_type(element), Type::Str);
+            if parameter.rest && !string_elements {
                 self.builder.build_store(slot, value).unwrap();
                 return Ok(());
             }
@@ -2740,55 +2741,84 @@ impl<'ctx> Codegen<'ctx> {
                 .build_alloca(array_type, "async.param.array.source")
                 .unwrap();
             self.builder.build_store(source, value).unwrap();
-            let array = value.into_struct_value();
-            let length = self
-                .builder
-                .build_extract_value(array, 1, "async.param.array.length")
-                .unwrap()
-                .into_int_value();
-            let element_size = self
-                .llvm_type(element)
-                .size_of()
-                .ok_or_else(|| "error: async array parameter element must be sized".to_string())?;
-            let clone = self.declare_libc_fn(
-                "rsts_array_slice",
-                &[
-                    pointer.into(),
-                    self.context.i64_type().into(),
-                    self.context.i64_type().into(),
-                    self.context.i64_type().into(),
-                    pointer.into(),
-                ],
-                Some(self.context.i32_type().into()),
-            );
-            let status = self
-                .builder
-                .build_call(
-                    clone,
+            let status = if string_elements {
+                let clone = self.declare_libc_fn(
+                    "rsts_array_clone_strings",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.i32_type().into()),
+                );
+                self.builder
+                    .build_call(
+                        clone,
+                        &[source.into(), slot.into()],
+                        "async.param.string.array.clone",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value()
+            } else {
+                let array = value.into_struct_value();
+                let length = self
+                    .builder
+                    .build_extract_value(array, 1, "async.param.array.length")
+                    .unwrap()
+                    .into_int_value();
+                let element_size = self.llvm_type(element).size_of().ok_or_else(|| {
+                    "error: async array parameter element must be sized".to_string()
+                })?;
+                let clone = self.declare_libc_fn(
+                    "rsts_array_slice",
                     &[
-                        source.into(),
-                        self.context.i64_type().const_zero().into(),
-                        length.into(),
-                        element_size.into(),
-                        slot.into(),
+                        pointer.into(),
+                        self.context.i64_type().into(),
+                        self.context.i64_type().into(),
+                        self.context.i64_type().into(),
+                        pointer.into(),
                     ],
-                    "async.param.array.clone",
-                )
-                .unwrap()
-                .try_as_basic_value()
-                .basic()
-                .unwrap()
-                .into_int_value();
+                    Some(self.context.i32_type().into()),
+                );
+                self.builder
+                    .build_call(
+                        clone,
+                        &[
+                            source.into(),
+                            self.context.i64_type().const_zero().into(),
+                            length.into(),
+                            element_size.into(),
+                            slot.into(),
+                        ],
+                        "async.param.array.clone",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value()
+            };
             self.emit_abort_if_negative(status, "async parameter", "async.param.array")?;
+            if parameter.rest && string_elements {
+                let array = value.into_struct_value();
+                let data = self
+                    .builder
+                    .build_extract_value(array, 0, "async.param.rest.array.data")
+                    .unwrap()
+                    .into_pointer_value();
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder.build_call(free, &[data.into()], "").unwrap();
+            }
             return Ok(());
         } else if let Some(fields) = self.async_object_fields(&parameter.ty) {
-            self.builder.build_store(slot, value).unwrap();
             let object_type = self.llvm_type(&parameter.ty).into_struct_type();
+            let source_object = self
+                .builder
+                .build_alloca(object_type, "async.param.object.source")
+                .unwrap();
+            self.builder.build_store(source_object, value).unwrap();
+            self.builder.build_store(slot, value).unwrap();
             for (index, field) in fields.iter().enumerate() {
                 let field_type = self.resolve_type(&field_storage_type(field));
-                if !matches!(transparent_codegen_type(&field_type), Type::Str) {
-                    continue;
-                }
                 let field_slot = self
                     .builder
                     .build_struct_gep(
@@ -2798,25 +2828,59 @@ impl<'ctx> Codegen<'ctx> {
                         &format!("async.param.object.{}.slot", field.name),
                     )
                     .map_err(|error| error.to_string())?;
-                let source = self
+                let source_field = self
                     .builder
-                    .build_load(pointer, field_slot, "async.param.object.string")
-                    .map_err(|error| error.to_string())?
-                    .into_pointer_value();
-                let strdup =
-                    self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
-                let cloned = self
-                    .builder
-                    .build_call(
-                        strdup,
-                        &[source.into()],
-                        &format!("async.param.object.{}.clone", field.name),
+                    .build_struct_gep(
+                        object_type,
+                        source_object,
+                        index as u32,
+                        &format!("async.param.object.{}.source", field.name),
                     )
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap();
-                self.builder.build_store(field_slot, cloned).unwrap();
+                    .map_err(|error| error.to_string())?;
+                if matches!(transparent_codegen_type(&field_type), Type::Str) {
+                    let source = self
+                        .builder
+                        .build_load(pointer, source_field, "async.param.object.string")
+                        .map_err(|error| error.to_string())?
+                        .into_pointer_value();
+                    let strdup =
+                        self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
+                    let cloned = self
+                        .builder
+                        .build_call(
+                            strdup,
+                            &[source.into()],
+                            &format!("async.param.object.{}.clone", field.name),
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    self.builder.build_store(field_slot, cloned).unwrap();
+                } else if async_string_array(&field_type) {
+                    let clone = self.declare_libc_fn(
+                        "rsts_array_clone_strings",
+                        &[pointer.into(), pointer.into()],
+                        Some(self.context.i32_type().into()),
+                    );
+                    let status = self
+                        .builder
+                        .build_call(
+                            clone,
+                            &[source_field.into(), field_slot.into()],
+                            &format!("async.param.object.{}.array.clone", field.name),
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap()
+                        .into_int_value();
+                    self.emit_abort_if_negative(
+                        status,
+                        "async parameter",
+                        "async.param.object.array",
+                    )?;
+                }
             }
             return Ok(());
         }
@@ -2913,7 +2977,9 @@ impl<'ctx> Codegen<'ctx> {
         self.async_object_fields(ty).is_some_and(|fields| {
             fields.iter().all(|field| {
                 let field_type = self.resolve_type(&field_storage_type(field));
-                field_type.is_copy() || matches!(transparent_codegen_type(&field_type), Type::Str)
+                field_type.is_copy()
+                    || matches!(transparent_codegen_type(&field_type), Type::Str)
+                    || async_string_array(&field_type)
             })
         })
     }
@@ -3095,6 +3161,26 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_unconditional_branch(next).unwrap();
             self.builder.position_at_end(next);
         }
+        let drop_string_array =
+            self.declare_libc_fn("rsts_array_drop_string_contents", &[pointer.into()], None);
+        for (index, parameter) in frame_params
+            .iter()
+            .enumerate()
+            .filter(|(_, parameter)| async_string_array(&parameter.ty))
+        {
+            let slot = self
+                .builder
+                .build_struct_gep(
+                    frame_type,
+                    frame,
+                    (index + 2) as u32,
+                    &format!("async.drop.{}.slot", parameter.storage_name),
+                )
+                .unwrap();
+            self.builder
+                .build_call(drop_string_array, &[slot.into()], "")
+                .unwrap();
+        }
         for (parameter_index, parameter) in frame_params.iter().enumerate() {
             let Some(fields) = self.async_object_fields(&parameter.ty) else {
                 continue;
@@ -3111,9 +3197,6 @@ impl<'ctx> Codegen<'ctx> {
             let object_type = self.llvm_type(&parameter.ty).into_struct_type();
             for (field_index, field) in fields.iter().enumerate() {
                 let field_type = self.resolve_type(&field_storage_type(field));
-                if !matches!(transparent_codegen_type(&field_type), Type::Str) {
-                    continue;
-                }
                 let field_slot = self
                     .builder
                     .build_struct_gep(
@@ -3123,6 +3206,15 @@ impl<'ctx> Codegen<'ctx> {
                         &format!("async.drop.{}.{}.slot", parameter.storage_name, field.name),
                     )
                     .unwrap();
+                if async_string_array(&field_type) {
+                    self.builder
+                        .build_call(drop_string_array, &[field_slot.into()], "")
+                        .unwrap();
+                    continue;
+                }
+                if !matches!(transparent_codegen_type(&field_type), Type::Str) {
+                    continue;
+                }
                 let value = self
                     .builder
                     .build_load(
@@ -4129,4 +4221,12 @@ fn async_optional_copy(ty: &Type) -> bool {
 
 fn async_copy_array(ty: &Type) -> bool {
     matches!(transparent_codegen_type(ty), Type::Array(element) if element.is_copy())
+}
+
+fn async_string_array(ty: &Type) -> bool {
+    matches!(transparent_codegen_type(ty), Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str))
+}
+
+fn async_frame_array(ty: &Type) -> bool {
+    async_copy_array(ty) || async_string_array(ty)
 }

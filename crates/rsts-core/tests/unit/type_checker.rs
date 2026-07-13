@@ -1069,6 +1069,9 @@ fn accepts_supported_async_parameter_frames_and_rejects_owned_array_fields() {
         async function optional(value?: i32): Promise<void> {}
         async function rest(...values: i32[]): Promise<void> {}
         async function destructured([value]: i32[]): Promise<void> {}
+        async function stringArray(values: string[]): Promise<void> {}
+        async function stringRest(...values: string[]): Promise<void> {}
+        async function stringPattern([value]: string[]): Promise<void> {}
         async function nativeSize(value: usize): Promise<usize> { return value; }
         interface Point { x: i32; y: i32; }
         async function object({ x, y }: Point): Promise<void> {}
@@ -1076,7 +1079,9 @@ fn accepts_supported_async_parameter_frames_and_rejects_owned_array_fields() {
         async function owned(value: User): Promise<void> {}
         async function ownedPattern({ name }: User): Promise<void> {}
         interface OwnedList { values: string[]; }
-        async function unsupported(value: OwnedList): Promise<void> {}
+        async function ownedList(value: OwnedList): Promise<void> {}
+        interface OwnedGroup { users: User[]; }
+        async function unsupported(value: OwnedGroup): Promise<void> {}
     "#;
     let diagnostics = diagnostics(source);
     assert!(!diagnostics
