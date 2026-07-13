@@ -24,6 +24,23 @@ rsts oferece funções `async` executáveis, expressões `await`, valores nativo
 - Uma Promise não pode ser descartada como expressão isolada: `async-unused-promise` exige que o chamador aguarde, retorne ou preserve a Promise para um `await` posterior explícito, impedindo que trabalho assíncrono sobreviva silenciosamente ao limite do programa.
 - Locals dinâmicos com ownership que precisam permanecer vivos através de uma suspensão, pontos de suspensão aninhados e algumas closures assíncronas ainda produzem erros explícitos de geração de código não suportado.
 
+## Fundações de Promise <Badge type="tip" text="Concluída" />
+
+- [x] Rejeições e cancelamentos são propagados através de `await`.
+- [x] `try`/`catch`/`finally` assíncrono preserva o erro e executa `finally` uma vez.
+- [x] `Error` nativo e `AggregateError` ordenado fornecem motivos estáveis de rejeição.
+- [x] Payloads com ownership são transferidos uma vez, e payloads suportados descartados recebem cleanup profundo.
+- [x] Arrays de payloads agregados preservam ownership sem cópia rasa ou double-free.
+- [x] Entradas perdedoras de `race` e `any` permanecem retidas com segurança até a liquidação.
+- [x] `all`, `allSettled`, `any` e `race` possuem regras determinísticas de ordenação.
+- [x] Thenables externos são rejeitados com diagnóstico estável.
+- [x] Callbacks de continuação são agendados e nunca executados inline durante a liquidação.
+- [x] Continuações achatam Promises retornadas.
+- [x] Operações agregadas validam limites e overflow de alocação antes de reservar memória.
+- [x] Testes de runtime cobrem liquidação, rejeição, concorrência, waiters, ordem, cleanup, entradas vazias, descarte antecipado e ausência de busy-wait.
+- [x] O Language Server expõe tipos compartilhados, hover, completion, signature help, diagnósticos e Quick Fixes aplicáveis.
+- [x] README, documentação localizada e exemplo executável estão sincronizados.
+
 ## Exemplo
 
 <!-- @include: ../../.fragments/language/async-await/async-main.md -->

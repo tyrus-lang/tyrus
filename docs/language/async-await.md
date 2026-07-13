@@ -24,6 +24,23 @@ rsts supports executable `async` functions, `await` expressions, native `Promise
 - A Promise cannot be discarded as a bare expression: `async-unused-promise` requires callers to await it, return it, or keep it for an explicit later await so asynchronous work cannot silently outlive the program boundary.
 - Dynamic owned locals that must remain live across a suspension, nested suspension points, and some async closures still produce explicit unsupported-codegen errors.
 
+## Promise Foundations <Badge type="tip" text="Complete" />
+
+- [x] Rejections and cancellations propagate through `await`.
+- [x] Async `try`/`catch`/`finally` preserves the error and executes `finally` once.
+- [x] Native `Error` and ordered `AggregateError` provide stable rejection reasons.
+- [x] Owned payloads transfer once and supported discarded payloads receive deep cleanup.
+- [x] Aggregate payload arrays preserve ownership without shallow copies or double-free.
+- [x] Losing inputs in `race` and `any` remain retained safely until settlement.
+- [x] `all`, `allSettled`, `any`, and `race` have deterministic ordering rules.
+- [x] External thenables are rejected with a stable diagnostic.
+- [x] Continuation callbacks are scheduled and never execute inline during settlement.
+- [x] Continuations flatten returned Promises.
+- [x] Aggregate operations validate limits and allocation overflow before reserving memory.
+- [x] Runtime tests cover settlement, rejection, concurrency, waiters, ordering, cleanup, empty inputs, early disposal, and absence of busy-wait.
+- [x] The Language Server exposes the shared types, hover, completion, signature help, diagnostics, and applicable Quick Fixes.
+- [x] README, localized documentation, and the executable example are synchronized.
+
 ## Example
 
 <!-- @include: ../.fragments/language/async-await/async-main.md -->

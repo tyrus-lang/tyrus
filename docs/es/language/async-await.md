@@ -24,6 +24,23 @@ rsts ofrece funciones `async` ejecutables, expresiones `await`, valores nativos 
 - Una Promise no puede descartarse como expresión aislada: `async-unused-promise` exige que el llamador espere, retorne o conserve la Promise para un `await` posterior explícito, evitando que el trabajo async sobreviva silenciosamente al límite del programa.
 - Los locals dinámicos con ownership que deben permanecer vivos durante una suspensión, los puntos de suspensión anidados y algunas closures async todavía producen errores explícitos de generación de código no soportado.
 
+## Fundamentos de Promise <Badge type="tip" text="Completada" />
+
+- [x] Los rechazos y cancelaciones se propagan mediante `await`.
+- [x] `try`/`catch`/`finally` async conserva el error y ejecuta `finally` una vez.
+- [x] `Error` nativo y `AggregateError` ordenado proporcionan motivos estables de rechazo.
+- [x] Los payloads con ownership se transfieren una vez, y los payloads compatibles descartados reciben cleanup profundo.
+- [x] Los arrays de payloads agregados conservan ownership sin copia superficial ni double-free.
+- [x] Las entradas perdedoras de `race` y `any` permanecen retenidas de forma segura hasta su liquidación.
+- [x] `all`, `allSettled`, `any` y `race` tienen reglas deterministas de ordenación.
+- [x] Los thenables externos se rechazan con un diagnóstico estable.
+- [x] Los callbacks de continuación se programan y nunca se ejecutan inline durante la liquidación.
+- [x] Las continuaciones aplanan las Promises retornadas.
+- [x] Las operaciones agregadas validan límites y overflow de asignación antes de reservar memoria.
+- [x] Las pruebas de runtime cubren liquidación, rechazo, concurrencia, waiters, orden, cleanup, entradas vacías, descarte anticipado y ausencia de busy-wait.
+- [x] El Language Server expone tipos compartidos, hover, completion, signature help, diagnósticos y Quick Fixes aplicables.
+- [x] README, documentación localizada y ejemplo ejecutable están sincronizados.
+
 ## Ejemplo
 
 <!-- @include: ../../.fragments/language/async-await/async-main.md -->
