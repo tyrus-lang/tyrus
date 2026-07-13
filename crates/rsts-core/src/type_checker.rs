@@ -1,8 +1,9 @@
 use crate::ast::ExprKind;
 use crate::ast::StmtKind;
 use crate::ast::{
-    contains_outer_topic, desugar_pipeline, resolve_enum, BinOp, Expr, Field, Item, MatchPattern,
-    Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
+    contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BinOp, Expr, Field, Item,
+    MatchPattern, Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type,
+    ValidatorDecorator,
 };
 use crate::span::Span;
 use crate::validators::{
@@ -1145,6 +1146,9 @@ impl TypeChecker {
         let anchor = self.current_span().unwrap_or(Span::DUMMY);
         self.check_type_name(ret_type, anchor);
         let ret_type = self.resolve_type_annotation(ret_type);
+        if is_async {
+            self.check_async_codegen_boundaries(params, &ret_type, body);
+        }
         let expected_return = if is_async {
             if matches!(&ret_type, Type::Infer) {
                 Type::Infer
@@ -1301,6 +1305,65 @@ impl TypeChecker {
         self.fn_depth -= 1;
         self.pop_scope();
         self.expected_return = previous_return;
+    }
+
+    fn check_async_codegen_boundaries(&mut self, params: &[Param], ret_type: &Type, body: &[Stmt]) {
+        if let Some(payload) = promise_payload(ret_type) {
+            let payload = self.resolve_type_annotation(payload);
+            if !async_codegen_payload_supported(&payload) {
+                self.error(
+                    "async-owned-payload-unsupported",
+                    format!(
+                        "async return payload `{payload}` does not have ownership-safe cleanup yet"
+                    ),
+                    Some(&payload.to_string()),
+                );
+            }
+        }
+        for param in params {
+            let name = param
+                .pattern
+                .binding_names()
+                .first()
+                .copied()
+                .unwrap_or("parameter");
+            let ty = self.resolve_type_annotation(&param.ty);
+            let unsupported_form = !matches!(param.pattern, ParamPattern::Name(_))
+                || param.rest
+                || (param.optional && param.default_value.is_none() && !ty.is_copy());
+            if unsupported_form {
+                self.error_at_with_subject(
+                    "async-parameter-frame-unsupported",
+                    format!(
+                        "async parameter `{name}` requires owned argument-frame lowering that is not implemented yet"
+                    ),
+                    param.span,
+                    name.to_string(),
+                );
+            } else if !ty.is_copy() && !async_promise_handle(&ty) && !matches!(ty, Type::Str) {
+                self.error_at_with_subject(
+                    "async-owned-parameter-unsupported",
+                    format!(
+                        "async parameter `{name}` of type `{ty}` does not have ownership-safe frame cleanup yet"
+                    ),
+                    param.span,
+                    name.to_string(),
+                );
+            }
+        }
+        for statement in body {
+            if async_statement_await_is_lowerable(statement) {
+                continue;
+            }
+            if let Some(span) = first_await_in_statement(statement) {
+                self.error_at(
+                    "async-await-position-unsupported",
+                    "this `await` position requires continuation lowering that is not implemented yet"
+                        .to_string(),
+                    span,
+                );
+            }
+        }
     }
 
     fn check_stmt(&mut self, statement: &Stmt) {
@@ -8213,6 +8276,221 @@ impl TypeChecker {
             subject: subject.map(str::to_string),
             prefer_declaration: false,
         });
+    }
+}
+
+fn async_codegen_payload_supported(ty: &Type) -> bool {
+    match ty {
+        Type::Void | Type::Str => true,
+        Type::Array(element) => element.is_copy(),
+        ty => ty.is_copy(),
+    }
+}
+
+fn async_promise_handle(ty: &Type) -> bool {
+    matches!(ty, Type::Apply { name, args } if name == "Promise" && args.len() == 1)
+}
+
+fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
+    match statement.kind() {
+        StmtKind::Expr(expression) => match expression.kind() {
+            ExprKind::Await(dependency) => first_await_in_expr(dependency).is_none(),
+            _ => first_await_in_expr(expression).is_none(),
+        },
+        StmtKind::VarDecl {
+            value: Some(value), ..
+        } => match value.kind() {
+            ExprKind::Await(dependency) => first_await_in_expr(dependency).is_none(),
+            _ => first_await_in_expr(value).is_none(),
+        },
+        StmtKind::Assign {
+            op: AssignOp::Assign,
+            value,
+            ..
+        } => match value.kind() {
+            ExprKind::Await(dependency) => first_await_in_expr(dependency).is_none(),
+            _ => first_await_in_expr(value).is_none(),
+        },
+        StmtKind::Return(Some(value)) => match value.kind() {
+            ExprKind::Await(dependency) => first_await_in_expr(dependency).is_none(),
+            _ => first_await_in_expr(value).is_none(),
+        },
+        StmtKind::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            let direct_awaits = try_body
+                .iter()
+                .filter(|statement| {
+                    matches!(statement.kind(), StmtKind::Expr(expression) if matches!(expression.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none()))
+                })
+                .count();
+            direct_awaits == 1
+                && try_body.iter().all(|statement| {
+                    matches!(statement.kind(), StmtKind::Expr(expression) if matches!(expression.kind(), ExprKind::Await(_)))
+                        || first_await_in_statement(statement).is_none()
+                })
+                && catch_body.iter().all(|statement| first_await_in_statement(statement).is_none())
+                && finally_body.as_ref().is_none_or(|body| {
+                    body.iter().all(|statement| first_await_in_statement(statement).is_none())
+                })
+        }
+        _ => first_await_in_statement(statement).is_none(),
+    }
+}
+
+fn first_await_in_statement(statement: &Stmt) -> Option<Span> {
+    match statement.kind() {
+        StmtKind::VarDecl { value, .. } => value.as_ref().and_then(first_await_in_expr),
+        StmtKind::ArrayDestructure { value, .. }
+        | StmtKind::ObjectDestructure { value, .. }
+        | StmtKind::Throw(value)
+        | StmtKind::Expr(value) => first_await_in_expr(value),
+        StmtKind::Assign { value, .. } => first_await_in_expr(value),
+        StmtKind::IndexAssign { index, value, .. } => {
+            first_await_in_expr(index).or_else(|| first_await_in_expr(value))
+        }
+        StmtKind::Return(value) => value.as_ref().and_then(first_await_in_expr),
+        StmtKind::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => first_await_in_block(try_body)
+            .or_else(|| first_await_in_block(catch_body))
+            .or_else(|| finally_body.as_deref().and_then(first_await_in_block)),
+        StmtKind::While { cond, body } => {
+            first_await_in_expr(cond).or_else(|| first_await_in_block(body))
+        }
+        StmtKind::DoWhile { body, cond } => {
+            first_await_in_block(body).or_else(|| first_await_in_expr(cond))
+        }
+        StmtKind::For {
+            init,
+            cond,
+            update,
+            body,
+        } => first_await_in_statement(init)
+            .or_else(|| first_await_in_expr(cond))
+            .or_else(|| first_await_in_statement(update))
+            .or_else(|| first_await_in_block(body)),
+        StmtKind::ForOf { iterable, body, .. } => {
+            first_await_in_expr(iterable).or_else(|| first_await_in_block(body))
+        }
+        StmtKind::ForIn { object, body, .. } => {
+            first_await_in_expr(object).or_else(|| first_await_in_block(body))
+        }
+        StmtKind::Switch {
+            expr,
+            cases,
+            default,
+        } => first_await_in_expr(expr)
+            .or_else(|| {
+                cases.iter().find_map(|case| {
+                    first_await_in_expr(&case.value).or_else(|| first_await_in_block(&case.body))
+                })
+            })
+            .or_else(|| default.as_deref().and_then(first_await_in_block)),
+        StmtKind::Match {
+            expr,
+            arms,
+            default,
+        } => first_await_in_expr(expr)
+            .or_else(|| {
+                arms.iter().find_map(|arm| {
+                    arm.guard
+                        .as_ref()
+                        .and_then(first_await_in_expr)
+                        .or_else(|| first_await_in_block(&arm.body))
+                })
+            })
+            .or_else(|| default.as_deref().and_then(first_await_in_block)),
+        StmtKind::Break | StmtKind::Continue => None,
+    }
+}
+
+fn first_await_in_block(body: &[Stmt]) -> Option<Span> {
+    body.iter().find_map(first_await_in_statement)
+}
+
+fn first_await_in_expr(expression: &Expr) -> Option<Span> {
+    match expression.kind() {
+        ExprKind::Await(_) => Some(expression.span),
+        ExprKind::NewRegex { pattern, flags } => {
+            first_await_in_expr(pattern).or_else(|| flags.as_deref().and_then(first_await_in_expr))
+        }
+        ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
+            initial.as_deref().and_then(first_await_in_expr)
+        }
+        ExprKind::TemplateLit(parts) => parts.iter().find_map(|part| match part {
+            crate::ast::TemplatePart::Text(_) => None,
+            crate::ast::TemplatePart::Expr(expression) => first_await_in_expr(expression),
+        }),
+        ExprKind::ObjectLit(fields) => fields
+            .iter()
+            .find_map(|(_, value)| first_await_in_expr(value)),
+        ExprKind::ObjectUpdate { base, fields } => first_await_in_expr(base).or_else(|| {
+            fields
+                .iter()
+                .find_map(|(_, value)| first_await_in_expr(value))
+        }),
+        ExprKind::ArrayLit(values) => values.iter().find_map(first_await_in_expr),
+        ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
+            first_await_in_expr(object)
+        }
+        ExprKind::IndexAccess { object, index } => {
+            first_await_in_expr(object).or_else(|| first_await_in_expr(index))
+        }
+        ExprKind::BinOp { left, right, .. }
+        | ExprKind::Pipeline { left, right }
+        | ExprKind::In {
+            key: left,
+            object: right,
+        } => first_await_in_expr(left).or_else(|| first_await_in_expr(right)),
+        ExprKind::Not(inner)
+        | ExprKind::Neg(inner)
+        | ExprKind::BitNot(inner)
+        | ExprKind::PrefixIncr(inner)
+        | ExprKind::PrefixDecr(inner)
+        | ExprKind::PostfixIncr(inner)
+        | ExprKind::PostfixDecr(inner)
+        | ExprKind::Unwrap(inner)
+        | ExprKind::Typeof(inner)
+        | ExprKind::Spread(inner)
+        | ExprKind::TypeAssert { value: inner, .. }
+        | ExprKind::ConstAssert(inner) => first_await_in_expr(inner),
+        ExprKind::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => first_await_in_expr(cond)
+            .or_else(|| first_await_in_expr(then_expr))
+            .or_else(|| first_await_in_expr(else_expr)),
+        ExprKind::OptionalMethodCall { object, args, .. }
+        | ExprKind::MethodCall { object, args, .. } => {
+            first_await_in_expr(object).or_else(|| args.iter().find_map(first_await_in_expr))
+        }
+        ExprKind::FnCall { args, .. } => args.iter().find_map(first_await_in_expr),
+        ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => first_await_in_expr(cond)
+            .or_else(|| first_await_in_block(then_block))
+            .or_else(|| else_block.as_deref().and_then(first_await_in_block)),
+        ExprKind::ArrowFn { .. }
+        | ExprKind::StrLit(_)
+        | ExprKind::RegexLit { .. }
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null
+        | ExprKind::Ident(_)
+        | ExprKind::Topic
+        | ExprKind::Borrow { .. } => None,
     }
 }
 

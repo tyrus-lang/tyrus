@@ -663,6 +663,42 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 range = await_range;
             }
         }
+        if diagnostic.code == "async-await-position-unsupported" {
+            if let Some(await_range) =
+                locate_token_after(Token::Await, &tokens, range.start.saturating_sub(1))
+            {
+                range = await_range;
+            }
+            if let Some(annotation) = locate_async_return_annotation_before(&tokens, range.start) {
+                related.push(AnalysisRelatedInformation {
+                    range: annotation,
+                    message: "this async function is lowered as a resumable state machine"
+                        .to_string(),
+                });
+            }
+            help.push(
+                "move the suspension to a standalone statement, for example `const value = await promise;`"
+                    .to_string(),
+            );
+        }
+        if diagnostic.code == "async-parameter-frame-unsupported" {
+            help.push(
+                "use a required named parameter until owned optional, rest, and destructured async parameter frames are supported"
+                    .to_string(),
+            );
+        }
+        if diagnostic.code == "async-owned-parameter-unsupported" {
+            help.push(
+                "pass a Copy value or a native `Promise<T>` handle until deep async frame cleanup supports this type"
+                    .to_string(),
+            );
+        }
+        if diagnostic.code == "async-owned-payload-unsupported" {
+            help.push(
+                "return a Copy value, `string`, or an array of Copy elements until this payload has a deep-drop implementation"
+                    .to_string(),
+            );
+        }
         if diagnostic.code == "async-borrow-across-await" {
             if let Some(await_range) = locate_token_after(Token::Await, &tokens, range.end) {
                 related.push(AnalysisRelatedInformation {

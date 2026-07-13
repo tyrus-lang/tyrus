@@ -20,11 +20,12 @@ rsts supports executable `async` functions, `await` expressions, native `Promise
 - Code generation supports named async functions returning `Promise<void>` or `Promise<T>` when `T` is a supported value type, including explicit value returns and `return await` delegation.
 - A parameterless `async function main(): Promise<void>` can suspend and resume at multiple top-level `await` expression statements, with ordinary statements before, between, and after them.
 - A top-level binding such as `const value: T = await operation` transfers the fulfilled payload into the async frame and makes it available after resumption.
-- Defaulted and validated value-type parameters run before the first suspension.
+- Required Copy parameters, owned strings, native `Promise<T>` handles, optional Copy parameters, and defaulted or validated Copy parameters are persisted safely in the async frame before the first suspension.
 - Local bindings with supported value types, including numbers and booleans, can cross later suspension points and preserve assignments. Immutable string literals can also cross suspensions.
 - Promise payloads are transferred once through `await`; supported owned strings and arrays have runtime cleanup when discarded without consumption.
 - A Promise cannot be discarded as a bare expression: `async-unused-promise` requires callers to await it, return it, or keep it for an explicit later await so asynchronous work cannot silently outlive the program boundary.
-- Dynamic owned locals that must remain live across a suspension, nested suspension points, and some async closures still produce explicit unsupported-codegen errors.
+- Async frames are zero-initialized and use generated cleanup callbacks for retained dependencies, Promise handles, owned string parameters, and optional Copy storage.
+- Dynamic owned locals that must remain live across a suspension and capturing async closures still produce explicit unsupported-codegen errors. Unsupported nested or control-flow suspension positions and parameter forms are rejected earlier by stable analyzer diagnostics with precise ranges and actionable help.
 
 ## Promise Foundations <Badge type="tip" text="Complete" />
 
@@ -63,4 +64,4 @@ The native public library includes `Promise.resolve`, `Promise.reject`, `Promise
 
 ## Runtime Status
 
-Async and await remain experimental in v0.1.0. Promise settlement is callback-driven without busy-wait. Aggregate operations preserve input order, retain losing inputs until settlement, apply checked allocation limits, and use the first settlement observed for races. Continuation callbacks are scheduled rather than invoked inline, returned Promises are flattened, and the complete v0.1.0 Promise library is executable.
+Async and await remain experimental until the continuation IR, general owned-local cleanup, capturing async closures, and remaining parameter forms pass the v0.1.0 release gates. Promise settlement is callback-driven without busy-wait. Aggregate operations preserve input order, retain losing inputs until settlement, apply checked allocation limits, and use the first settlement observed for races. Continuation callbacks are scheduled rather than invoked inline, returned Promises are flattened, and the complete v0.1.0 Promise library is executable.

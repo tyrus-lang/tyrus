@@ -1064,6 +1064,28 @@ fn accepts_async_function_returning_promise_payload() {
 }
 
 #[test]
+fn reports_async_parameter_forms_that_need_owned_frame_lowering() {
+    let source = r#"
+        async function optional(value?: i32): Promise<void> {}
+        async function rest(...values: i32[]): Promise<void> {}
+        async function destructured([value]: i32[]): Promise<void> {}
+        interface User { name: string; }
+        async function owned(value: User): Promise<void> {}
+    "#;
+    let diagnostics = diagnostics(source);
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "async-parameter-frame-unsupported")
+            .count(),
+        2
+    );
+    assert!(diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "async-owned-parameter-unsupported"));
+}
+
+#[test]
 fn accepts_non_async_promise_delegation_and_rejects_a_non_promise_value() {
     assert_eq!(
         diagnostics(

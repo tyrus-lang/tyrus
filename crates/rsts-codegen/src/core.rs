@@ -1862,11 +1862,23 @@ impl<'ctx> Codegen<'ctx> {
                     "error: destructured async parameters are not implemented yet".to_string(),
                 );
             };
-            if (param.optional && param.default_value.is_none()) || param.rest {
-                return Err("error: optional parameters without defaults and rest async parameters require owned argument-frame lowering".to_string());
+            if param.rest {
+                return Err(
+                    "error: rest async parameters require owned argument-frame lowering"
+                        .to_string(),
+                );
             }
-            let param_type = self.resolve_type(&param.ty);
-            if !param_type.is_copy() {
+            let declared_type = self.resolve_type(&param.ty);
+            let param_type = if param.optional && param.default_value.is_none() {
+                Type::Optional(Box::new(declared_type))
+            } else {
+                declared_type
+            };
+            if !param_type.is_copy()
+                && !async_promise_handle(&param_type)
+                && !matches!(transparent_codegen_type(&param_type), Type::Str)
+                && !async_optional_copy(&param_type)
+            {
                 return Err(format!(
                     "error: async parameter `{param_name}` must use a Copy type in the current codegen slice"
                 ));
@@ -2190,6 +2202,9 @@ impl<'ctx> Codegen<'ctx> {
                             self.builder
                                 .build_call(promise_free, &[dependency.into()], "")
                                 .unwrap();
+                            self.builder
+                                .build_store(dependency_pointer, pointer.const_null())
+                                .unwrap();
                             for statement in catch_body {
                                 if matches!(statement.kind(), StmtKind::Return(_)) {
                                     self.emit_async_error_cleanup(&error_cleanup);
@@ -2234,6 +2249,9 @@ impl<'ctx> Codegen<'ctx> {
                                 .unwrap();
                             self.builder
                                 .build_call(promise_free, &[dependency.into()], "")
+                                .unwrap();
+                            self.builder
+                                .build_store(dependency_pointer, pointer.const_null())
                                 .unwrap();
                             self.builder
                                 .build_return(Some(&self.context.i32_type().const_int(1, false)))
@@ -2282,6 +2300,9 @@ impl<'ctx> Codegen<'ctx> {
                         self.builder
                             .build_call(promise_free, &[dependency.into()], "")
                             .unwrap();
+                        self.builder
+                            .build_store(dependency_pointer, pointer.const_null())
+                            .unwrap();
                         let free = self.declare_libc_fn("free", &[pointer.into()], None);
                         self.builder
                             .build_call(free, &[awaited_payload.into()], "")
@@ -2301,6 +2322,9 @@ impl<'ctx> Codegen<'ctx> {
                             self.builder
                                 .build_call(promise_free, &[dependency.into()], "")
                                 .unwrap();
+                            self.builder
+                                .build_store(dependency_pointer, pointer.const_null())
+                                .unwrap();
                             self.emit_async_void_ready(async_result);
                         } else {
                             let value = self
@@ -2313,6 +2337,9 @@ impl<'ctx> Codegen<'ctx> {
                                 .unwrap();
                             self.builder
                                 .build_call(promise_free, &[dependency.into()], "")
+                                .unwrap();
+                            self.builder
+                                .build_store(dependency_pointer, pointer.const_null())
                                 .unwrap();
                             let free = self.declare_libc_fn("free", &[pointer.into()], None);
                             self.builder
@@ -2328,6 +2355,9 @@ impl<'ctx> Codegen<'ctx> {
                     } else {
                         self.builder
                             .build_call(promise_free, &[dependency.into()], "")
+                            .unwrap();
+                        self.builder
+                            .build_store(dependency_pointer, pointer.const_null())
                             .unwrap();
                     }
                     if let AsyncAwaitKind::Try {
@@ -2404,6 +2434,17 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
                 let dependency = self.emit_expr(&await_site.dependency)?.into_pointer_value();
+                if matches!(await_site.dependency.kind(), ExprKind::Ident(identifier) if self.load_var(identifier).is_some_and(|(_, ty)| async_promise_handle(&ty)))
+                {
+                    let retain = self.declare_libc_fn(
+                        "rsts_promise_retain",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    self.builder
+                        .build_call(retain, &[dependency.into()], "async.await.retain")
+                        .unwrap();
+                }
                 let dependency_pointer = self
                     .builder
                     .build_struct_gep(frame_type, frame, 1, "async.frame.dependency")
@@ -2503,7 +2544,29 @@ impl<'ctx> Codegen<'ctx> {
             Some(pointer.into()),
         );
         let frame = if let Some(frame_type) = frame_type {
-            let frame = self.heap_alloc(frame_type.into(), "async.frame").unwrap();
+            let calloc = self.declare_libc_fn(
+                "calloc",
+                &[
+                    self.context.i64_type().into(),
+                    self.context.i64_type().into(),
+                ],
+                Some(pointer.into()),
+            );
+            let frame = self
+                .builder
+                .build_call(
+                    calloc,
+                    &[
+                        self.context.i64_type().const_int(1, false).into(),
+                        frame_type.size_of().unwrap().into(),
+                    ],
+                    "async.frame",
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value();
             let state_pointer = self
                 .builder
                 .build_struct_gep(frame_type, frame, 0, "async.frame.state")
@@ -2511,7 +2574,7 @@ impl<'ctx> Codegen<'ctx> {
             self.builder
                 .build_store(state_pointer, self.context.i32_type().const_zero())
                 .unwrap();
-            for (index, _) in frame_params.iter().enumerate() {
+            for (index, (_, param_type)) in frame_params.iter().enumerate() {
                 let slot = self
                     .builder
                     .build_struct_gep(
@@ -2521,17 +2584,84 @@ impl<'ctx> Codegen<'ctx> {
                         "async.frame.param.store",
                     )
                     .unwrap();
-                let value = function.get_nth_param(index as u32).unwrap();
+                let mut value = function.get_nth_param(index as u32).unwrap();
+                if let Type::Optional(inner) = transparent_codegen_type(param_type) {
+                    if inner.is_copy() {
+                        let source = value.into_pointer_value();
+                        let origin = self.builder.get_insert_block().unwrap();
+                        let clone_block = self
+                            .context
+                            .append_basic_block(function, "async.param.optional.clone");
+                        let merge = self
+                            .context
+                            .append_basic_block(function, "async.param.optional.merge");
+                        let present = self
+                            .builder
+                            .build_is_not_null(source, "async.param.optional.present")
+                            .unwrap();
+                        self.builder
+                            .build_conditional_branch(present, clone_block, merge)
+                            .unwrap();
+                        self.builder.position_at_end(clone_block);
+                        let cloned = self
+                            .heap_alloc(self.llvm_type(inner), "async.param.optional.value")
+                            .unwrap();
+                        let loaded = self
+                            .builder
+                            .build_load(self.llvm_type(inner), source, "async.param.optional.load")
+                            .unwrap();
+                        self.builder.build_store(cloned, loaded).unwrap();
+                        self.builder.build_unconditional_branch(merge).unwrap();
+                        self.builder.position_at_end(merge);
+                        let phi = self
+                            .builder
+                            .build_phi(pointer, "async.param.optional")
+                            .unwrap();
+                        phi.add_incoming(&[
+                            (&pointer.const_null(), origin),
+                            (&cloned, clone_block),
+                        ]);
+                        value = phi.as_basic_value();
+                    }
+                } else if async_promise_handle(param_type) {
+                    let retain = self.declare_libc_fn(
+                        "rsts_promise_retain",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    self.builder
+                        .build_call(
+                            retain,
+                            &[value.into_pointer_value().into()],
+                            "async.frame.param.retain",
+                        )
+                        .unwrap();
+                } else if matches!(transparent_codegen_type(param_type), Type::Str) {
+                    let strdup =
+                        self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
+                    value = self
+                        .builder
+                        .build_call(
+                            strdup,
+                            &[value.into_pointer_value().into()],
+                            "async.frame.param.string.clone",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                }
                 self.builder.build_store(slot, value).unwrap();
             }
             frame
         } else {
             pointer.const_null()
         };
-        let drop_frame = if frame_type.is_some() {
-            self.declare_libc_fn("free", &[pointer.into()], None)
-                .as_global_value()
-                .as_pointer_value()
+        let drop_frame = if let Some(frame_type) = frame_type {
+            let wrapper_block = self.builder.get_insert_block().unwrap();
+            let drop = self.emit_async_frame_drop(name, frame_type, &frame_params, &frame_locals);
+            self.builder.position_at_end(wrapper_block);
+            drop.as_global_value().as_pointer_value()
         } else {
             pointer.const_null()
         };
@@ -2582,6 +2712,143 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_return(Some(&promise)).unwrap();
         }
         Ok(())
+    }
+
+    fn emit_async_frame_drop(
+        &mut self,
+        name: &str,
+        frame_type: inkwell::types::StructType<'ctx>,
+        frame_params: &[(String, Type)],
+        frame_locals: &[(String, Type)],
+    ) -> FunctionValue<'ctx> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let drop = self.module.add_function(
+            &format!("__rsts_async_drop_{name}"),
+            self.context.void_type().fn_type(&[pointer.into()], false),
+            None,
+        );
+        let entry = self.context.append_basic_block(drop, "entry");
+        self.builder.position_at_end(entry);
+        let frame = drop.get_first_param().unwrap().into_pointer_value();
+        let mut promise_fields = vec![(1usize, "dependency")];
+        promise_fields.extend(
+            frame_params
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, ty))| async_promise_handle(ty))
+                .map(|(index, (field, _))| (index + 2, field.as_str())),
+        );
+        promise_fields.extend(
+            frame_locals
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, ty))| async_promise_handle(ty))
+                .map(|(index, (field, _))| (index + frame_params.len() + 2, field.as_str())),
+        );
+        let promise_free = self.declare_libc_fn("rsts_promise_free", &[pointer.into()], None);
+        for (index, field_name) in promise_fields {
+            let slot = self
+                .builder
+                .build_struct_gep(
+                    frame_type,
+                    frame,
+                    index as u32,
+                    &format!("async.drop.{field_name}.slot"),
+                )
+                .unwrap();
+            let value = self
+                .builder
+                .build_load(pointer, slot, &format!("async.drop.{field_name}"))
+                .unwrap()
+                .into_pointer_value();
+            let release = self.context.append_basic_block(drop, "release.promise");
+            let next = self.context.append_basic_block(drop, "next.promise");
+            let present = self
+                .builder
+                .build_is_not_null(value, &format!("async.drop.{field_name}.present"))
+                .unwrap();
+            self.builder
+                .build_conditional_branch(present, release, next)
+                .unwrap();
+            self.builder.position_at_end(release);
+            self.builder
+                .build_call(promise_free, &[value.into()], "")
+                .unwrap();
+            self.builder.build_unconditional_branch(next).unwrap();
+            self.builder.position_at_end(next);
+        }
+        for (index, (field_name, _)) in frame_params
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, ty))| matches!(transparent_codegen_type(ty), Type::Str))
+        {
+            let slot = self
+                .builder
+                .build_struct_gep(
+                    frame_type,
+                    frame,
+                    (index + 2) as u32,
+                    &format!("async.drop.{field_name}.slot"),
+                )
+                .unwrap();
+            let value = self
+                .builder
+                .build_load(pointer, slot, &format!("async.drop.{field_name}"))
+                .unwrap()
+                .into_pointer_value();
+            let release = self.context.append_basic_block(drop, "release.string");
+            let next = self.context.append_basic_block(drop, "next.string");
+            let present = self
+                .builder
+                .build_is_not_null(value, &format!("async.drop.{field_name}.present"))
+                .unwrap();
+            self.builder
+                .build_conditional_branch(present, release, next)
+                .unwrap();
+            self.builder.position_at_end(release);
+            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+            self.builder.build_call(free, &[value.into()], "").unwrap();
+            self.builder.build_unconditional_branch(next).unwrap();
+            self.builder.position_at_end(next);
+        }
+        for (index, (field_name, _)) in frame_params
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, ty))| async_optional_copy(ty))
+        {
+            let slot = self
+                .builder
+                .build_struct_gep(
+                    frame_type,
+                    frame,
+                    (index + 2) as u32,
+                    &format!("async.drop.{field_name}.slot"),
+                )
+                .unwrap();
+            let value = self
+                .builder
+                .build_load(pointer, slot, &format!("async.drop.{field_name}"))
+                .unwrap()
+                .into_pointer_value();
+            let release = self.context.append_basic_block(drop, "release.optional");
+            let next = self.context.append_basic_block(drop, "next.optional");
+            let present = self
+                .builder
+                .build_is_not_null(value, &format!("async.drop.{field_name}.present"))
+                .unwrap();
+            self.builder
+                .build_conditional_branch(present, release, next)
+                .unwrap();
+            self.builder.position_at_end(release);
+            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+            self.builder.build_call(free, &[value.into()], "").unwrap();
+            self.builder.build_unconditional_branch(next).unwrap();
+            self.builder.position_at_end(next);
+        }
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder.build_call(free, &[frame.into()], "").unwrap();
+        self.builder.build_return(None).unwrap();
+        drop
     }
 
     pub(super) fn emit_async_void_ready(&mut self, result: PointerValue<'ctx>) {
@@ -3531,4 +3798,12 @@ fn async_payload_supported(ty: &Type) -> bool {
         Type::Array(element) => element.is_copy(),
         ty => ty.is_copy(),
     }
+}
+
+fn async_promise_handle(ty: &Type) -> bool {
+    matches!(transparent_codegen_type(ty), Type::Apply { name, args } if name == "Promise" && args.len() == 1)
+}
+
+fn async_optional_copy(ty: &Type) -> bool {
+    matches!(transparent_codegen_type(ty), Type::Optional(inner) if inner.is_copy())
 }

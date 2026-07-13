@@ -868,6 +868,36 @@ fn await_non_promise_diagnostic_exposes_await_range_and_related_expression() {
 }
 
 #[test]
+fn unsupported_await_position_is_published_with_precise_range_and_related_function() {
+    let source = "async function ready(): Promise<boolean> { return true; }\nasync function run(): Promise<void> { while (await ready()) { break; } }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-await-position-unsupported")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let await_start = source.rfind("await").unwrap();
+    let annotation_start = source.rfind("Promise<void>").unwrap();
+    assert_eq!(
+        lsp.range,
+        byte_range_to_lsp(source, await_start..await_start + "await".len())
+    );
+    let related = lsp.related_information.unwrap();
+    assert_eq!(related.len(), 1);
+    assert_eq!(related[0].location.uri, uri);
+    assert_eq!(
+        related[0].location.range,
+        byte_range_to_lsp(
+            source,
+            annotation_start..annotation_start + "Promise<void>".len()
+        )
+    );
+    assert!(related[0].message.contains("resumable state machine"));
+}
+
+#[test]
 fn external_thenable_diagnostic_is_shared_with_the_lsp() {
     let source = "interface Thenable { then: (value: i32) => void; } async function load(value: Thenable): Promise<void> { await value; }\n";
     let analysis = analyze(source);

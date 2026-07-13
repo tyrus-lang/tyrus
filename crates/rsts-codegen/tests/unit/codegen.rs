@@ -60,6 +60,40 @@ fn stores_copy_parameters_in_named_async_frames() {
 }
 
 #[test]
+fn retains_promise_parameters_and_releases_async_frame_handles() {
+    let source = r#"
+        async function forward(value: Promise<i32>): Promise<i32> {
+            return await value;
+        }
+
+        async function main(): Promise<void> {
+            const source: Promise<i32> = Promise.resolve(41);
+            const value: i32 = await forward(source);
+            console.log(value);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-promise-param-{}", std::process::id()));
+    compile(
+        &program,
+        "async_promise_param",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.param.retain"));
+    assert!(ir.contains("async.await.retain"));
+    assert!(ir.contains("__rsts_async_drop_forward"));
+    assert!(ir.contains("async.drop.dependency.present"));
+    assert!(ir.contains("async.drop.value.present"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn supports_defaulted_and_validated_copy_async_parameters() {
     let source = r#"
         async function load(@min(1) value: i32 = 41): Promise<i32> {
@@ -85,6 +119,38 @@ fn supports_defaulted_and_validated_copy_async_parameters() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.param.value"));
     assert!(ir.contains("@min(1)"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn clones_and_releases_optional_copy_async_parameters() {
+    let source = r#"
+        async function valueOrDefault(value?: i32): Promise<i32> {
+            return value ?? 41;
+        }
+
+        async function main(): Promise<void> {
+            const missing: i32 = await valueOrDefault();
+            const present: i32 = await valueOrDefault(42);
+            console.log(missing + present);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-optional-param-{}", std::process::id()));
+    compile(
+        &program,
+        "async_optional_param",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.param.optional.clone"));
+    assert!(ir.contains("async.drop.value.present"));
+    assert!(ir.contains("release.optional"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -352,15 +418,33 @@ fn emits_the_complete_native_promise_library_surface() {
 }
 
 #[test]
-fn rejects_non_copy_parameter_in_named_async_function() {
-    let error = compile_error(
-        r#"
-            async function load(value: string): Promise<void> {
-                console.log(value);
-            }
-        "#,
-    );
-    assert!(error.contains("async parameter `value` must use a Copy type"));
+fn clones_and_releases_owned_string_async_parameters() {
+    let source = r#"
+        async function load(value: string): Promise<void> {
+            console.log(value);
+        }
+
+        async function main(): Promise<void> {
+            await load("owned");
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-string-param-{}", std::process::id()));
+    compile(
+        &program,
+        "async_string_param",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.param.string.clone"));
+    assert!(ir.contains("async.drop.value.present"));
+    assert!(ir.contains("release.string"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
 }
 
 #[test]

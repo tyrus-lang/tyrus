@@ -20,11 +20,12 @@ rsts ofrece funciones `async` ejecutables, expresiones `await`, valores nativos 
 - La generación de código admite funciones async nombradas que retornan `Promise<void>` o `Promise<T>` cuando `T` es un tipo de valor compatible, incluidos retornos explícitos con valor y delegación con `return await`.
 - Una `async function main(): Promise<void>` sin parámetros puede suspenderse y reanudarse en múltiples expresiones `await` de nivel superior, con instrucciones comunes antes, entre y después de ellas.
 - Un binding de nivel superior como `const value: T = await operation` transfiere el payload resuelto al frame async y lo deja disponible después de la reanudación.
-- Los parámetros de tipos de valor con default y validación se procesan antes de la primera suspensión.
+- Los parámetros obligatorios Copy, strings owned, handles nativos `Promise<T>`, parámetros opcionales Copy y parámetros Copy con default o validación se conservan de forma segura en el frame asíncrono antes de la primera suspensión.
 - Los bindings locales con tipos de valor compatibles, incluidos números y booleanos, pueden atravesar suspensiones posteriores y conservar asignaciones. Los literales string inmutables también pueden atravesar suspensiones.
 - Los payloads de Promise se transfieren una sola vez mediante `await`; las strings y arrays con ownership compatibles tienen cleanup de runtime cuando se descartan sin consumo.
 - Una Promise no puede descartarse como expresión aislada: `async-unused-promise` exige que el llamador espere, retorne o conserve la Promise para un `await` posterior explícito, evitando que el trabajo async sobreviva silenciosamente al límite del programa.
-- Los locals dinámicos con ownership que deben permanecer vivos durante una suspensión, los puntos de suspensión anidados y algunas closures async todavía producen errores explícitos de generación de código no soportado.
+- Los frames asíncronos se inicializan con cero y usan callbacks de cleanup generados para dependencias retenidas, handles Promise, parámetros string owned y almacenamiento opcional Copy.
+- Los locals dinámicos con ownership que deben permanecer vivos durante una suspensión y las closures async con captura todavía producen errores explícitos de generación de código no soportado. Las posiciones de suspensión anidadas o en control de flujo y las formas de parámetro no soportadas se rechazan antes mediante diagnósticos estables del analyzer, con rangos precisos y ayuda accionable.
 
 ## Fundamentos de Promise <Badge type="tip" text="Completada" />
 
@@ -63,4 +64,4 @@ La biblioteca pública nativa incluye `Promise.resolve`, `Promise.reject`, `Prom
 
 ## Status de Runtime
 
-Async y await continúan experimentales en v0.1.0. La liquidación de Promises está dirigida por callbacks, sin busy-wait. Las operaciones agregadas conservan el orden de entrada, retienen las entradas perdedoras hasta su liquidación, aplican límites de asignación verificados y usan la primera liquidación observada en carreras. Los callbacks de continuación se programan en lugar de ejecutarse inline, las Promises retornadas se aplanan y la biblioteca Promise completa de v0.1.0 es ejecutable.
+Async y await continúan experimentales hasta que la IR de continuaciones, el cleanup general de locals owned, las closures async con captura y las formas de parámetro restantes superen los gates de lanzamiento de v0.1.0. La liquidación de Promises está dirigida por callbacks, sin busy-wait. Las operaciones agregadas conservan el orden de entrada, retienen las entradas perdedoras hasta su liquidación, aplican límites de asignación verificados y usan la primera liquidación observada en carreras. Los callbacks de continuación se programan en lugar de ejecutarse inline, las Promises retornadas se aplanan y la biblioteca Promise completa de v0.1.0 es ejecutable.

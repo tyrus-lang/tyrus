@@ -1304,6 +1304,28 @@ fn await_non_promise_diagnostic_points_at_await_with_related_expression() {
 }
 
 #[test]
+fn unsupported_await_position_points_at_the_exact_suspension_with_help() {
+    let source = "async function ready(): Promise<boolean> { return true; }\nasync function run(): Promise<void> { await ready(); while (await ready()) { break; } }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-await-position-unsupported")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let await_start = source.rfind("await").unwrap();
+    let annotation_start = source.rfind("Promise<void>").unwrap();
+    assert_eq!(diagnostic.range, await_start..await_start + "await".len());
+    assert!(diagnostic.related.iter().any(|related| {
+        related.range == (annotation_start..annotation_start + "Promise<void>".len())
+            && related.message.contains("resumable state machine")
+    }));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("const value = await promise")));
+}
+
+#[test]
 fn external_thenable_diagnostic_points_at_awaited_value_with_help() {
     let source = "interface Thenable { then: (value: i32) => void; } async function load(value: Thenable): Promise<void> { await value; }\n";
     let analysis = analyze(source);
