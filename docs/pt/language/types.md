@@ -94,6 +94,8 @@ const maybe: char? = 55296 as char?;
 const letters: char[] = "héllo".chars();
 ```
 
+As aspas não têm significado — quem faz o valor ser um `char` é a anotação —, mas o `rsts fmt` escreve um `char` com aspas simples e uma `string` com o estilo de aspas configurado, então os dois se distinguem à primeira vista.
+
 O `char` oferece `toUpperCase`, `toLowerCase`, `isDigit`, `isAlphabetic`, `isAlphanumeric`, `isWhitespace` e `toString`. Caixa e classificação seguem as regras do Unicode, não as do ASCII, então `'ç'.toUpperCase()` é `'Ç'`. Converter um inteiro em `char` é checado: um valor que não é um caractere Unicode aborta, e `as char?` devolve ausência.
 
 ## Tipos opcionais

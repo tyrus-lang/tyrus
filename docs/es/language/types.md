@@ -94,6 +94,8 @@ const maybe: char? = 55296 as char?;
 const letters: char[] = "héllo".chars();
 ```
 
+Las comillas no tienen significado — lo que hace que un valor sea un `char` es la anotación —, pero `rsts fmt` escribe un `char` con comillas simples y un `string` con el estilo de comillas configurado, así que ambos se distinguen a simple vista.
+
 `char` ofrece `toUpperCase`, `toLowerCase`, `isDigit`, `isAlphabetic`, `isAlphanumeric`, `isWhitespace` y `toString`. Mayúsculas y clasificación siguen las reglas de Unicode, no las de ASCII, así que `'ç'.toUpperCase()` es `'Ç'`. Convertir un entero en `char` está comprobado: un valor que no es un carácter Unicode aborta, y `as char?` devuelve ausencia.
 
 ## Tipos opcionales

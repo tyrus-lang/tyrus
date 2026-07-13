@@ -94,6 +94,8 @@ const maybe: char? = 55296 as char?;
 const letters: char[] = "héllo".chars();
 ```
 
+The quotes carry no meaning — the annotation is what makes a value a `char` — but `rsts fmt` writes a `char` with single quotes and a `string` with the configured quote style, so the two read differently at a glance.
+
 `char` carries `toUpperCase`, `toLowerCase`, `isDigit`, `isAlphabetic`, `isAlphanumeric`, `isWhitespace` and `toString`. Case and classification follow Unicode's rules, not ASCII's, so `'ç'.toUpperCase()` is `'Ç'`. Converting an integer into a `char` is checked: a value that is not a Unicode character aborts, and `as char?` yields absence instead.
 
 ## Optional Types

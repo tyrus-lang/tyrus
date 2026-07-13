@@ -677,7 +677,9 @@ impl Printer {
             self.print_type_annotation(&param.ty);
             if let Some(default) = &param.default_value {
                 self.push(" = ");
-                self.print_expr(default);
+                if !self.print_char_literal(&param.ty, default) {
+                    self.print_expr(default);
+                }
             }
         }
     }
@@ -715,6 +717,12 @@ impl Printer {
                 // Deferred initialization (`let x: T;`) has no initializer.
                 if let Some(value) = value {
                     self.push(" =");
+                    if self.print_char_literal_after_space(ty, value) {
+                        if top_level {
+                            self.push(";");
+                        }
+                        return;
+                    }
                     if !Self::is_block_expr(value)
                         && self.will_exceed_width(1 + expr_inline_len(value) + 1)
                     {
@@ -1555,6 +1563,31 @@ impl Printer {
         }
     }
 
+    fn print_char_literal_after_space(&mut self, ty: &Type, value: &Expr) -> bool {
+        if !matches!(ty, Type::Char) || !matches!(value.kind(), ExprKind::StrLit(_)) {
+            return false;
+        }
+        self.push(" ");
+        self.print_char_literal(ty, value)
+    }
+
+    /// Prints a literal that an annotation types as `char`, if that is what this
+    /// is. A `char` is always written with single quotes and one character —
+    /// `const letter: char = 'A';` — regardless of the configured quote style,
+    /// which governs `string`s. The formatter can only do this where the type is
+    /// written next to the value (a declaration, a parameter default); nothing in
+    /// the formatter knows types beyond that. Returns whether it printed.
+    fn print_char_literal(&mut self, ty: &Type, value: &Expr) -> bool {
+        if !matches!(ty, Type::Char) {
+            return false;
+        }
+        let ExprKind::StrLit(text) = value.kind() else {
+            return false;
+        };
+        self.push(&encode_string(text, '\''));
+        true
+    }
+
     fn print_str_lit(&mut self, s: &str) {
         let quote = match self.config.quote_style {
             crate::config::QuoteStyle::Single => '\'',
@@ -2288,14 +2321,21 @@ mod tests {
     }
 
     #[test]
-    fn formats_the_char_type() {
-        // The literal keeps whatever quote style the formatter is configured to
-        // use — the quotes carry no meaning, the `char` annotation does.
-        let result = fmt("const main=():void=>{const letter:char='A';};");
+    fn formats_the_char_type_with_single_quotes() {
+        // A `char` is written with single quotes even under the default double
+        // quote style, which governs `string`s. The annotation sits right next to
+        // the literal, so the formatter can tell the two apart.
+        let result = fmt("const main=():void=>{const letter:char=\"A\";const text:string='A';};");
         assert_eq!(
             result,
-            "const main = (): void => {\n    const letter: char = \"A\";\n};\n"
+            "const main = (): void => {\n    const letter: char = \'A\';\n    const text: string = \"A\";\n};\n"
         );
+    }
+
+    #[test]
+    fn formats_a_char_parameter_default_with_single_quotes() {
+        let result = fmt("const pad=(fill:char=\"-\"):void=>{};");
+        assert_eq!(result, "const pad = (fill: char = \'-\'): void => {};\n");
     }
 
     #[test]

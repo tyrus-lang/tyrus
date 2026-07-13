@@ -704,6 +704,8 @@ const maybe: char? = 55296 as char?;          // absent — a surrogate is not a
 const letters: char[] = "héllo".chars();      // 5 characters, not 6 bytes
 ```
 
+The quotes carry no meaning — the annotation is what makes a value a `char` — but `rsts fmt` writes a `char` with single quotes and a `string` with the configured quote style, so the two read differently at a glance.
+
 `char` also carries `toLowerCase`, `isDigit`, `isAlphanumeric`, `isWhitespace` and `toString`. The case and classification methods answer with Unicode's rules, not ASCII's, so `'ç'.toUpperCase()` is `'Ç'`. Converting an integer into a `char` is checked: a value that is not a Unicode scalar aborts, and `as char?` yields absence instead.
 
 An integer literal must fit the type it is written against. `const byte: u8 = 300;` is a compile error (`E0706`) pointing at the literal, not a value that silently wraps; the editor offers a quick fix that widens the annotation to the narrowest type holding the value.
