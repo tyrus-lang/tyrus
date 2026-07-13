@@ -29,13 +29,39 @@ impl<'ctx> Codegen<'ctx> {
             .get(name)
             .cloned()
             .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
-        let value =
-            self.emit_object_literal_with_fields(&Type::Named(name.to_string()), &fields, values)?;
-        self.emit_named_object_validator_call(name, value)?;
-        Ok(value)
+        // The validation is emitted inside `emit_object_literal_with_fields`,
+        // within the collection that construction owns.
+        self.emit_object_literal_with_fields(&Type::Named(name.to_string()), &fields, values)
     }
 
     pub(super) fn emit_object_literal_with_fields(
+        &mut self,
+        ty: &Type,
+        fields: &[Field],
+        values: &[(String, Expr)],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        // The outermost validated construction owns the issue collection, and it
+        // has to open before the fields are evaluated: a nested object literal
+        // is emitted *while* they are, and its issues belong to this operation.
+        // They used to belong to an operation of their own, which threw as soon
+        // as the nested object failed — so an outer field that also failed was
+        // never even checked, and the promise that one operation reports every
+        // rule it broke held only until the first nesting.
+        let owns_collection = self.validation_depth == 0 && self.type_has_validators(ty);
+        if owns_collection {
+            self.emit_validation_issues_begin();
+        }
+        self.validation_depth += 1;
+        let result = self.emit_object_literal_fields(ty, fields, values);
+        self.validation_depth -= 1;
+        let result = result?;
+        if owns_collection {
+            self.emit_validation_issues_finish();
+        }
+        Ok(result)
+    }
+
+    fn emit_object_literal_fields(
         &mut self,
         ty: &Type,
         fields: &[Field],
@@ -56,16 +82,51 @@ impl<'ctx> Codegen<'ctx> {
             } else {
                 self.emit_zero(&storage_type)?
             };
+            // Each field is checked as soon as it is built, so the issues come
+            // out in the order the fields are written. Checking them all at the
+            // end instead put a nested object's issues — raised while its field
+            // was being built — ahead of the fields declared before it.
+            if !field.decorators.is_empty() {
+                self.emit_validator_checks(value, &storage_type, &field.decorators, &field.name)?;
+            }
             result = self
                 .builder
                 .build_insert_value(result, value, index as u32, &field.name)
                 .map_err(|error| error.to_string())?
                 .into_struct_value();
         }
-        if matches!(transparent_codegen_type(ty), Type::Object(_)) {
-            self.emit_object_value_validator_checks(result, fields)?;
-        }
         Ok(result.into())
+    }
+
+    /// Whether building a value of this type can raise a validation issue,
+    /// looking through the fields it holds. A decorator anywhere inside it means
+    /// the construction needs an issue collection around it.
+    pub(super) fn type_has_validators(&self, ty: &Type) -> bool {
+        let mut seen = HashSet::new();
+        self.type_has_validators_inner(ty, &mut seen)
+    }
+
+    fn type_has_validators_inner(&self, ty: &Type, seen: &mut HashSet<String>) -> bool {
+        match transparent_codegen_type(&self.resolve_type(ty)) {
+            Type::Named(name) => {
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                self.interfaces.get(name.as_str()).is_some_and(|fields| {
+                    fields.iter().any(|field| {
+                        !field.decorators.is_empty()
+                            || self.type_has_validators_inner(&field_storage_type(field), seen)
+                    })
+                })
+            }
+            Type::Object(fields) => fields.iter().any(|field| {
+                !field.decorators.is_empty()
+                    || self.type_has_validators_inner(&field_storage_type(field), seen)
+            }),
+            Type::Array(element) => self.type_has_validators_inner(&element, seen),
+            Type::Optional(inner) => self.type_has_validators_inner(&inner, seen),
+            _ => false,
+        }
     }
 
     /// The element type of `new Set(initial)` inferred from an array-literal

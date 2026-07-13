@@ -10349,6 +10349,43 @@ fn stmt_always_returns(statement: &Stmt) -> bool {
         StmtKind::While { cond, body } => {
             matches!(cond.kind(), ExprKind::BoolLit(true)) && !block_has_loop_break(body)
         }
+        // Catching an error and returning a fallback is the idiom this language
+        // asks for — a decorated call has to be handled — so a `try` whose body
+        // and handler both return does return on every path. A `finally` that
+        // returns settles it on its own, because it runs whichever way the
+        // `try` went.
+        StmtKind::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            finally_body.as_deref().is_some_and(block_always_returns)
+                || (block_always_returns(try_body) && block_always_returns(catch_body))
+        }
+        // A `switch`/`match` falls through when a value matches no arm, so it
+        // only returns on every path if it has a default arm and every arm,
+        // default included, returns.
+        StmtKind::Switch { cases, default, .. } => {
+            default.as_deref().is_some_and(block_always_returns)
+                && cases.iter().all(|case| block_always_returns(&case.body))
+        }
+        StmtKind::Match { arms, default, .. } => {
+            // The catch-all may be a `default` clause, a `_` arm, or an
+            // unguarded binding arm — all three take whatever the others left.
+            // A guard makes an arm refutable, so it catches nothing on its own.
+            let catches_everything = default.is_some()
+                || arms.iter().any(|arm| {
+                    arm.guard.is_none()
+                        && matches!(
+                            arm.pattern,
+                            MatchPattern::Wildcard | MatchPattern::Binding(_)
+                        )
+                });
+            catches_everything
+                && default.as_deref().is_none_or(block_always_returns)
+                && arms.iter().all(|arm| block_always_returns(&arm.body))
+        }
         _ => false,
     }
 }

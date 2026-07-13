@@ -2,6 +2,102 @@ use std::fs;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// One validation operation reports every rule the value broke — including the
+/// rules broken inside the objects it contains.
+///
+/// A nested object literal used to be an operation of its own, and it threw as
+/// soon as it failed. The fields the outer object declared before it had been
+/// evaluated but never checked, so `{ title, members: [...] }` with a bad title
+/// *and* a bad zip code reported only the zip code, and the aggregation the
+/// README promises held just until the first nesting.
+#[test]
+fn one_operation_reports_every_rule_broken_inside_the_value() {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("rsts-validation-nested-{suffix}"));
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("rsts.json"),
+        r#"{
+  "project": {
+    "name": "validation-nested-test",
+    "version": "0.1.0",
+    "authors": [],
+    "description": "Aggregation across nested objects and arrays"
+  },
+  "dependencies": {}
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.rsts"),
+        r#"interface Address {
+    @minLength(5)
+    zipCode: string;
+}
+
+interface Profile {
+    @minLength(3)
+    name: string;
+    address: Address;
+}
+
+interface Team {
+    @minLength(4)
+    title: string;
+    members: Profile[];
+}
+
+const short = (): string => "a";
+
+const main = (): void => {
+    try {
+        const team: Team = {
+            title: short(),
+            members: [{ name: short(), address: { zipCode: short() } }],
+        };
+        console.log(team.title);
+    } catch (error: ValidationError) {
+        console.log("issues:", error.issues.length);
+        for (const issue of error.issues) {
+            console.log(issue.target);
+        }
+    }
+};
+"#,
+    )
+    .unwrap();
+
+    let build = Command::new(env!("CARGO_BIN_EXE_rsts"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let output = Command::new(root.join("target/validation-nested-test"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    // Three issues, in the order the fields are written: the outer field first,
+    // then the ones inside the array element.
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "issues: 3\ntitle\nmembers[0].name\nmembers[0].address.zipCode\n"
+    );
+    assert!(output.stderr.is_empty());
+
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn aggregates_parameter_and_object_validation_issues() {
     let suffix = SystemTime::now()

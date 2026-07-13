@@ -270,6 +270,7 @@ impl<'ctx> Codegen<'ctx> {
             enums: HashMap::new(),
             arrow_fn_count: 0,
             main_block: None,
+            validation_depth: 0,
             loop_stack: Vec::new(),
             finally_scopes: Vec::new(),
             validation_cleanup_scopes: Vec::new(),

@@ -90,7 +90,12 @@ impl<'ctx> Codegen<'ctx> {
         value: StructValue<'ctx>,
         fields: &[Field],
     ) -> Result<(), String> {
-        self.emit_validation_issues_begin();
+        // Inside an enclosing construction the checks join its collection; on
+        // their own — an object update, an `.env` startup — they open one.
+        let owns_collection = self.validation_depth == 0;
+        if owns_collection {
+            self.emit_validation_issues_begin();
+        }
         for (index, field) in fields.iter().enumerate() {
             if field.decorators.is_empty() {
                 continue;
@@ -102,7 +107,9 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| error.to_string())?;
             self.emit_validator_checks(field_value, &storage_type, &field.decorators, &field.name)?;
         }
-        self.emit_validation_issues_finish();
+        if owns_collection {
+            self.emit_validation_issues_finish();
+        }
         Ok(())
     }
 

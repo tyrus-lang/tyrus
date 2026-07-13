@@ -93,6 +93,12 @@ pub struct Codegen<'ctx> {
     env_validation_mode: bool,
     /// Logical field/index path while nested values are emitted.
     validation_target_path: Vec<String>,
+    /// How deep inside a validated construction the emission is. Only the
+    /// outermost one opens and closes the issue collection: a nested object
+    /// literal contributes its issues to the operation that contains it instead
+    /// of throwing on its own, which is what makes an object report every field
+    /// that failed and not just the first nested one.
+    validation_depth: usize,
     /// Pipeline topic values. The innermost value is used by `%`.
     topic_values: Vec<(BasicValueEnum<'ctx>, Type)>,
 }
