@@ -251,3 +251,83 @@ const main = (): void => {
 
     fs::remove_dir_all(root).unwrap();
 }
+
+/// A value nested under a generic type argument is still validated.
+///
+/// Accepting `Boxed<Inner> = { label, value: { n } }` — which the checker used
+/// to reject — must not accept it *unvalidated*: the literal filling `value: T`
+/// is an `Inner`, and `Inner` declares `@min(10)`. The guarantee is that the
+/// substitution changes what the checker allows, never what the program checks.
+#[test]
+fn a_value_nested_under_a_generic_type_argument_is_validated() {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("rsts-validation-generic-{suffix}"));
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("rsts.json"),
+        r#"{
+  "project": {
+    "name": "validation-generic-test",
+    "version": "0.1.0",
+    "authors": [],
+    "description": "Validation through a generic type argument"
+  },
+  "dependencies": {}
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.rsts"),
+        r#"interface Inner {
+    @min(10)
+    n: i32;
+}
+
+interface Boxed<T> {
+    label: string;
+    value: T;
+}
+
+const small = (): i32 => 1;
+
+const main = (): void => {
+    try {
+        const boxed: Boxed<Inner> = { label: "okay", value: { n: small() } };
+        console.log(boxed.value.n);
+    } catch (error: ValidationError) {
+        console.log("issues:", error.issues.length);
+        console.log(error.issues[0].target);
+    }
+};
+"#,
+    )
+    .unwrap();
+
+    let build = Command::new(env!("CARGO_BIN_EXE_rsts"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let output = Command::new(root.join("target/validation-generic-test"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "issues: 1\nvalue.n\n"
+    );
+    assert!(output.stderr.is_empty());
+
+    fs::remove_dir_all(root).unwrap();
+}

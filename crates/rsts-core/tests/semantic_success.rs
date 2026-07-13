@@ -1,6 +1,28 @@
 use rsts_core::parser::Parser;
 use rsts_core::type_checker::{CheckSeverity, TypeChecker};
 
+/// A generic application substitutes its argument into an inline object type,
+/// and an object literal filling it may itself hold a literal for a field whose
+/// type is an interface. Matching those two used to fall through to the check
+/// that cannot resolve interfaces, which rejected the whole literal as merely an
+/// `object` — a legitimate program refused.
+#[test]
+fn accepts_an_object_literal_nested_under_a_generic_type_argument() {
+    assert_well_typed(
+        r#"
+            interface Inner {
+                n: i32;
+            }
+            interface Boxed<T> {
+                label: string;
+                value: T;
+            }
+            const boxed: Boxed<Inner> = { label: "okay", value: { n: 1 } };
+            console.log(boxed.value.n);
+        "#,
+    );
+}
+
 fn assert_well_typed(source: &str) {
     let tokens = rsts_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();

@@ -962,3 +962,48 @@ fn type_assertion_rejects_building_an_enum_from_a_number() {
         vec!["E0605"]
     );
 }
+
+/// A name nothing declares must be reported, not crash the compiler.
+///
+/// Code generation assumes every named type it reaches was resolved to an
+/// interface, an enum or an alias, and panicked on one that was not: a typo in
+/// an annotation aborted the compiler with `unknown interface` and no span.
+#[test]
+fn unknown_type_names_are_reported() {
+    assert_eq!(
+        error_codes(r#"const identity = (value: Bogus): Bogus => value;"#),
+        vec!["E0412", "E0412"]
+    );
+    assert_eq!(
+        error_codes(r#"const missing: Bogus[] = [];"#),
+        vec!["E0412"]
+    );
+    assert_eq!(
+        error_codes(
+            r#"
+                interface Holder {
+                    value: Bogus;
+                }
+            "#
+        ),
+        vec!["E0412"]
+    );
+}
+
+/// `as` converts a value; it does not build one. An object literal has no type
+/// of its own to convert from, and asserting one used to escape the checker and
+/// fail inside code generation, with no span and no code frame.
+#[test]
+fn an_object_literal_cannot_be_built_with_an_assertion() {
+    assert_eq!(
+        error_codes(
+            r#"
+                interface User {
+                    age: i32;
+                }
+                const user = { age: 30 } as User;
+            "#
+        ),
+        vec!["E0605"]
+    );
+}

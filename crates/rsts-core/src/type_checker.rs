@@ -227,6 +227,10 @@ pub struct TypeChecker {
     /// parameter name, innermost scope last. Lets member access on a value typed
     /// as `T` resolve against the constraint's shape inside a generic body.
     type_param_constraints: Vec<HashMap<String, Type>>,
+    /// Every generic type-parameter name in scope, innermost last — including
+    /// the unconstrained ones, which `type_param_constraints` does not hold.
+    /// A `T` is a type that exists, so a name check must see it.
+    type_param_names: Vec<HashSet<String>>,
     enums: HashMap<String, ResolvedEnum>,
     fn_param_metadata: HashMap<String, Vec<Param>>,
     fn_body_metadata: HashMap<String, FunctionBodyMetadata>,
@@ -284,6 +288,7 @@ impl TypeChecker {
             type_aliases: HashMap::new(),
             generic_defs: crate::type_resolve::GenericDefs::default(),
             type_param_constraints: Vec::new(),
+            type_param_names: Vec::new(),
             enums: HashMap::new(),
             fn_param_metadata: HashMap::new(),
             fn_body_metadata: HashMap::new(),
@@ -879,7 +884,27 @@ impl TypeChecker {
 
     fn check_item(&mut self, item: &Item) {
         match item {
-            Item::InterfaceDecl { .. } => {}
+            Item::InterfaceDecl {
+                type_params,
+                extends,
+                fields,
+                span,
+                ..
+            } => {
+                self.push_type_param_constraints(type_params);
+                for supertype in extends {
+                    self.check_type_name(supertype, *span);
+                }
+                for field in fields {
+                    let anchor = if field.span.is_dummy() {
+                        *span
+                    } else {
+                        field.span
+                    };
+                    self.check_type_name(&field.ty, anchor);
+                }
+                self.pop_type_param_constraints();
+            }
             // Enums are resolved and validated during hoisting.
             Item::EnumDecl { .. } => {}
             Item::TypeAlias {
@@ -968,14 +993,17 @@ impl TypeChecker {
                     self.check_function(params, ret_type, body, *is_async);
                 }
                 self.current_throws.pop();
-                self.type_param_constraints.pop();
+                self.pop_type_param_constraints();
             }
             Item::Stmt(Stmt {
                 kind: StmtKind::VarDecl {
                     name, ty, value, ..
                 },
-                ..
+                span,
             }) => {
+                // A top-level declaration is checked here rather than by
+                // `check_stmt_kind`, so its annotation needs its own name check.
+                self.check_type_name(ty, *span);
                 if let Some(value) = value {
                     let expected_ty =
                         (!matches!(ty, Type::Infer)).then(|| self.resolve_type_annotation(ty));
@@ -1085,6 +1113,17 @@ impl TypeChecker {
             })
             .collect();
         self.type_param_constraints.push(scope);
+        self.type_param_names.push(
+            type_params
+                .iter()
+                .map(|param| param.name.clone())
+                .collect::<HashSet<_>>(),
+        );
+    }
+
+    fn pop_type_param_constraints(&mut self) {
+        self.type_param_constraints.pop();
+        self.type_param_names.pop();
     }
 
     /// The constraint bound to a generic type parameter `name`, if one is in
@@ -1097,6 +1136,13 @@ impl TypeChecker {
     }
 
     fn check_function(&mut self, params: &[Param], ret_type: &Type, body: &[Stmt], is_async: bool) {
+        for param in params {
+            self.check_type_name(&param.ty, param.span);
+        }
+        // A missing anchor costs the caret, never the diagnostic: an unknown name
+        // that goes unreported here reaches code generation and panics there.
+        let anchor = self.current_span().unwrap_or(Span::DUMMY);
+        self.check_type_name(ret_type, anchor);
         let ret_type = self.resolve_type_annotation(ret_type);
         let expected_return = if is_async {
             if matches!(&ret_type, Type::Infer) {
@@ -1271,6 +1317,8 @@ impl TypeChecker {
                 value,
             } => {
                 self.reject_bare_literal_annotation(ty, Some(name));
+                let anchor = self.current_span().unwrap_or(statement.span);
+                self.check_type_name(ty, anchor);
                 let Some(value) = value else {
                     // Deferred initialization (`let x: T;`): declare with the
                     // annotated type. The definite-assignment pass guarantees it
@@ -5808,9 +5856,28 @@ impl TypeChecker {
     /// only when it converts between numbers, or when it asserts a type the
     /// value already has (which changes no bits).
     fn check_type_assertion(&mut self, source: &ValueType, target: &Type, value: &Expr) {
+        self.check_type_name(target, value.span);
         if matches!(source, ValueType::Error | ValueType::Unknown)
             || matches!(target, Type::Infer | Type::Generic(_))
         {
+            return;
+        }
+        // `as` converts a value that already exists; it does not build one. An
+        // object literal has no type of its own to convert *from*, so asserting
+        // one used to reach code generation and fail there, with no span. The
+        // literal takes its type from what it is assigned to, so that is what
+        // the fix says: annotate the declaration.
+        if matches!(source, ValueType::Object(_))
+            && matches!(transparent_type(target), Type::Named(_) | Type::Object(_))
+        {
+            let target_display = target.to_string();
+            self.error_at(
+                "E0605",
+                format!(
+                    "cannot build a `{target_display}` with `as`: an object literal takes its type from the declaration it initializes, and `as` converts a value rather than building one"
+                ),
+                value.span,
+            );
             return;
         }
         // An enum *is* its representation, so it converts as that primitive:
@@ -5858,6 +5925,95 @@ impl TypeChecker {
             format!("cannot convert `{source_display}` to `{target_display}` with `as`: {reason}"),
             value.span,
         );
+    }
+
+    /// Reports an annotation that names a type nothing declares.
+    ///
+    /// Code generation assumes every `Type::Named` it reaches was resolved to an
+    /// interface, an enum or an alias, so an undeclared name used to reach it
+    /// and panic — a compiler crash, with no span, where a typo should have
+    /// produced an error. The name is checked here, at the declaration that
+    /// writes it.
+    fn check_type_name(&mut self, ty: &Type, span: Span) {
+        let mut missing = Vec::new();
+        self.collect_unknown_type_names(ty, &mut missing);
+        for name in missing {
+            self.error_at(
+                "E0412",
+                format!("cannot find type `{name}` in this scope"),
+                span,
+            );
+        }
+    }
+
+    fn collect_unknown_type_names(&self, ty: &Type, missing: &mut Vec<String>) {
+        match ty {
+            Type::Named(name) | Type::Generic(name) => {
+                if !self.type_name_exists(name) {
+                    missing.push(name.clone());
+                }
+            }
+            Type::Apply { name, args } => {
+                if !self.type_name_exists(name) {
+                    missing.push(name.clone());
+                }
+                for arg in args {
+                    self.collect_unknown_type_names(arg, missing);
+                }
+            }
+            Type::Array(inner)
+            | Type::Optional(inner)
+            | Type::Readonly(inner)
+            | Type::Ref(inner)
+            | Type::MutRef(inner)
+            | Type::KeyOf(inner) => self.collect_unknown_type_names(inner, missing),
+            Type::Tuple(items) | Type::Union(items) => {
+                for item in items {
+                    self.collect_unknown_type_names(item, missing);
+                }
+            }
+            Type::Function { params, ret } => {
+                for param in params {
+                    self.collect_unknown_type_names(param, missing);
+                }
+                self.collect_unknown_type_names(ret, missing);
+            }
+            Type::GenericFunction { params, ret, .. } => {
+                for param in params {
+                    self.collect_unknown_type_names(param, missing);
+                }
+                self.collect_unknown_type_names(ret, missing);
+            }
+            Type::Object(fields) => {
+                for field in fields {
+                    self.collect_unknown_type_names(&field.ty, missing);
+                }
+            }
+            Type::Conditional {
+                check,
+                bound,
+                then,
+                otherwise,
+            } => {
+                self.collect_unknown_type_names(check, missing);
+                self.collect_unknown_type_names(bound, missing);
+                self.collect_unknown_type_names(then, missing);
+                self.collect_unknown_type_names(otherwise, missing);
+            }
+            _ => {}
+        }
+    }
+
+    fn type_name_exists(&self, name: &str) -> bool {
+        self.interfaces.contains_key(name)
+            || self.enums.contains_key(name)
+            || self.type_aliases.contains_key(name)
+            || self.generic_defs.is_defined(name)
+            || self
+                .type_param_names
+                .iter()
+                .any(|scope| scope.contains(name))
+            || is_builtin_type_name(name)
     }
 
     /// The primitive an enum value is represented by, if the value is an enum.
@@ -5981,6 +6137,13 @@ impl TypeChecker {
                         object_type_fields_assignable(expected_fields, actual_fields)
                     })
                 }
+                // An object literal against an inline object type — which is what
+                // a generic application substitutes `Boxed<Inner>` into. This has
+                // to resolve interfaces, because a field of the expected type may
+                // well be one (`value: Inner`) while the literal that fills it is
+                // structural (`{ n: 1 }`). The free function below cannot do that,
+                // and used to reject the whole literal as merely an `object`.
+                ValueType::Object(values) => self.object_fields_assignable(expected_fields, values),
                 _ => is_assignable(expected, actual),
             };
         }
@@ -9120,6 +9283,16 @@ fn binop_display_name(op: &BinOp) -> &'static str {
 
 fn is_numeric_type(ty: &Type) -> bool {
     is_integer_type(ty) || is_float_type(ty)
+}
+
+/// Named types the compiler provides rather than the program declaring them.
+/// They are not in `interfaces`/`enums`/`type_aliases`, so a name check has to
+/// know them by name or it would reject `Promise<T>` as undeclared.
+fn is_builtin_type_name(name: &str) -> bool {
+    matches!(
+        name,
+        "Promise" | "Error" | "AggregateError" | "HttpRouter" | "HttpReply" | "__HttpReplyStatus"
+    )
 }
 
 /// Whether a value can take part in an `as` numeric conversion, including the
