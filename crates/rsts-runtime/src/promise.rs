@@ -41,8 +41,30 @@ struct PromiseData {
     state: PromiseState,
     value: *mut c_void,
     drop_value: RstsPromiseDrop,
-    error: Option<CString>,
+    error: Option<PromiseError>,
     waiters: Vec<(unsafe extern "C" fn(*mut c_void), *mut c_void)>,
+}
+
+#[derive(Clone)]
+struct PromiseError {
+    message: CString,
+    errors: Vec<CString>,
+}
+
+impl PromiseError {
+    fn single(message: impl Into<String>) -> Self {
+        Self {
+            message: cstring_lossy(message),
+            errors: Vec::new(),
+        }
+    }
+
+    fn aggregate(messages: Vec<String>) -> Self {
+        Self {
+            message: cstring_lossy("All promises were rejected"),
+            errors: messages.into_iter().map(cstring_lossy).collect(),
+        }
+    }
 }
 
 // Payloads and waiter contexts cross threads only through the runtime ABI. The
@@ -83,7 +105,7 @@ impl RstsPromise {
                 state: PromiseState::Rejected,
                 value: ptr::null_mut(),
                 drop_value: None,
-                error: Some(cstring_lossy(message)),
+                error: Some(PromiseError::single(message)),
                 waiters: Vec::new(),
             }),
             settled: Condvar::new(),
@@ -96,7 +118,7 @@ impl RstsPromise {
                 state: PromiseState::Cancelled,
                 value: ptr::null_mut(),
                 drop_value: None,
-                error: Some(cstring_lossy(message)),
+                error: Some(PromiseError::single(message)),
                 waiters: Vec::new(),
             }),
             settled: Condvar::new(),
@@ -261,7 +283,7 @@ pub unsafe extern "C" fn rsts_promise_reject_pending(
             return 0;
         }
         data.state = PromiseState::Rejected;
-        data.error = Some(cstring_lossy(message_from_ptr(
+        data.error = Some(PromiseError::single(message_from_ptr(
             message,
             "rsts promise rejected",
         )));
@@ -289,7 +311,7 @@ pub unsafe extern "C" fn rsts_promise_cancel_pending(
             return 0;
         }
         data.state = PromiseState::Cancelled;
-        data.error = Some(cstring_lossy(message_from_ptr(
+        data.error = Some(PromiseError::single(message_from_ptr(
             message,
             "rsts promise cancelled",
         )));
@@ -354,6 +376,59 @@ pub unsafe extern "C" fn rsts_promise_value_ptr(promise: *const RstsPromise) -> 
     }
 }
 
+/// Transfer the fulfilled payload out of a Promise exactly once.
+///
+/// The caller becomes responsible for the allocation returned by this function.
+/// A second take, or a take from a non-fulfilled Promise, returns null.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_promise_take_value(promise: *mut RstsPromise) -> *mut c_void {
+    rsts_promise_take_payload(promise).0
+}
+
+pub(crate) unsafe fn rsts_promise_take_payload(
+    promise: *mut RstsPromise,
+) -> (*mut c_void, RstsPromiseDrop) {
+    let mut data = promise_data(promise_ref(promise));
+    if data.state != PromiseState::Fulfilled || data.value.is_null() {
+        return (ptr::null_mut(), None);
+    }
+    let drop_value = data.drop_value.take();
+    (
+        std::mem::replace(&mut data.value, ptr::null_mut()),
+        drop_value,
+    )
+}
+
+pub(crate) unsafe fn promise_error_string(promise: *const RstsPromise) -> String {
+    let data = promise_data(promise_ref(promise));
+    data.error
+        .as_ref()
+        .map(|error| error.message.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Promise rejected without an error message".to_string())
+}
+
+pub(crate) unsafe fn promise_error_parts(promise: *const RstsPromise) -> (String, Vec<String>) {
+    let data = promise_data(promise_ref(promise));
+    data.error
+        .as_ref()
+        .map(|error| {
+            (
+                error.message.to_string_lossy().into_owned(),
+                error
+                    .errors
+                    .iter()
+                    .map(|message| message.to_string_lossy().into_owned())
+                    .collect(),
+            )
+        })
+        .unwrap_or_else(|| {
+            (
+                "Promise rejected without an error message".to_string(),
+                Vec::new(),
+            )
+        })
+}
+
 /// Return the rejection/cancellation message or null.
 ///
 /// # Safety
@@ -364,8 +439,40 @@ pub unsafe extern "C" fn rsts_promise_error_message(promise: *const RstsPromise)
     promise_data(promise_ref(promise))
         .error
         .as_ref()
+        .map(|error| error.message.as_ptr())
+        .unwrap_or(ptr::null())
+}
+
+/// Return the number of ordered child errors carried by an AggregateError.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_promise_aggregate_error_count(promise: *const RstsPromise) -> usize {
+    promise_data(promise_ref(promise))
+        .error
+        .as_ref()
+        .map(|error| error.errors.len())
+        .unwrap_or(0)
+}
+
+/// Return one ordered AggregateError child message, or null when out of bounds.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_promise_aggregate_error_at(
+    promise: *const RstsPromise,
+    index: usize,
+) -> *const c_char {
+    promise_data(promise_ref(promise))
+        .error
+        .as_ref()
+        .and_then(|error| error.errors.get(index))
         .map(|message| message.as_ptr())
         .unwrap_or(ptr::null())
+}
+
+pub(crate) fn rejected_aggregate(messages: Vec<String>) -> *mut RstsPromise {
+    let mut promise = RstsPromise::pending();
+    let data = promise.data.get_mut().unwrap();
+    data.state = PromiseState::Rejected;
+    data.error = Some(PromiseError::aggregate(messages));
+    Arc::into_raw(Arc::new(promise)).cast_mut()
 }
 
 /// Copy a rejected or cancelled state from `source` into pending `target`.
@@ -374,17 +481,26 @@ pub unsafe extern "C" fn rsts_promise_propagate_failure(
     source: *const RstsPromise,
     target: *mut RstsPromise,
 ) -> i32 {
-    let source = promise_data(promise_ref(source));
-    let message = source
-        .error
-        .as_ref()
-        .map(|message| message.as_ptr())
-        .unwrap_or(ptr::null());
-    match source.state {
-        PromiseState::Rejected => rsts_promise_reject_pending(target, message),
-        PromiseState::Cancelled => rsts_promise_cancel_pending(target, message),
-        PromiseState::Pending | PromiseState::Fulfilled => 0,
+    let (state, error) = {
+        let source = promise_data(promise_ref(source));
+        (source.state, source.error.clone())
+    };
+    if !matches!(state, PromiseState::Rejected | PromiseState::Cancelled) {
+        return 0;
     }
+    let target_ref = promise_ref(target);
+    let waiters = {
+        let mut target = promise_data(target_ref);
+        if target.state != PromiseState::Pending {
+            return 0;
+        }
+        target.state = state;
+        target.error = error;
+        std::mem::take(&mut target.waiters)
+    };
+    target_ref.settled.notify_all();
+    wake_all(waiters);
+    1
 }
 
 /// Return the fulfilled payload pointer or abort on stderr for pending/rejected/cancelled promises.
@@ -405,7 +521,7 @@ pub unsafe extern "C" fn rsts_promise_await(promise: *mut RstsPromise) -> *mut c
             let message = data
                 .error
                 .as_ref()
-                .map(|message| message.as_ptr())
+                .map(|error| error.message.as_ptr())
                 .unwrap_or(ptr::null());
             crate::panic::abort_with(message, "rsts promise rejected")
         }
@@ -413,7 +529,7 @@ pub unsafe extern "C" fn rsts_promise_await(promise: *mut RstsPromise) -> *mut c
             let message = data
                 .error
                 .as_ref()
-                .map(|message| message.as_ptr())
+                .map(|error| error.message.as_ptr())
                 .unwrap_or(ptr::null());
             crate::panic::abort_with(message, "rsts promise cancelled")
         }
@@ -464,6 +580,21 @@ mod tests {
             rsts_promise_free(promise);
         }
         assert_eq!(DROPS.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn fulfilled_payload_can_be_taken_exactly_once() {
+        DROPS.store(0, Ordering::SeqCst);
+        let value = Box::into_raw(Box::new(42_i32)) as *mut c_void;
+        let promise = rsts_promise_resolve(value, Some(count_drop));
+        unsafe {
+            let taken = rsts_promise_take_value(promise);
+            assert_eq!(*(taken as *const i32), 42);
+            assert!(rsts_promise_take_value(promise).is_null());
+            rsts_promise_free(promise);
+            assert_eq!(DROPS.load(Ordering::SeqCst), 0);
+            drop(Box::from_raw(taken as *mut i32));
+        }
     }
 
     #[test]
@@ -557,6 +688,32 @@ mod tests {
     }
 
     #[test]
+    fn settling_once_wakes_every_registered_waiter_once() {
+        let first = Box::into_raw(Box::new(AtomicUsize::new(0)));
+        let second = Box::into_raw(Box::new(AtomicUsize::new(0)));
+        let promise = rsts_promise_pending();
+        unsafe {
+            assert_eq!(
+                rsts_promise_on_settle(promise, Some(count_wake), first.cast()),
+                1
+            );
+            assert_eq!(
+                rsts_promise_on_settle(promise, Some(count_wake), second.cast()),
+                1
+            );
+            assert_eq!(rsts_promise_fulfill(promise, ptr::null_mut(), None), 1);
+            assert_eq!((*first).load(Ordering::SeqCst), 1);
+            assert_eq!((*second).load(Ordering::SeqCst), 1);
+            assert_eq!(rsts_promise_fulfill(promise, ptr::null_mut(), None), 0);
+            assert_eq!((*first).load(Ordering::SeqCst), 1);
+            assert_eq!((*second).load(Ordering::SeqCst), 1);
+            rsts_promise_free(promise);
+            drop(Box::from_raw(first));
+            drop(Box::from_raw(second));
+        }
+    }
+
+    #[test]
     fn rejected_and_cancelled_states_propagate_without_aborting() {
         unsafe {
             let rejected = rsts_promise_reject(c"boom".as_ptr());
@@ -574,6 +731,35 @@ mod tests {
             rsts_promise_free(rejected_target);
             rsts_promise_free(cancelled);
             rsts_promise_free(cancelled_target);
+        }
+    }
+
+    #[test]
+    fn aggregate_error_preserves_input_order_and_stable_message() {
+        let promise = rejected_aggregate(vec!["first".to_string(), "second".to_string()]);
+        unsafe {
+            assert_eq!(rsts_promise_state(promise), RSTS_PROMISE_REJECTED);
+            assert_eq!(
+                CStr::from_ptr(rsts_promise_error_message(promise))
+                    .to_str()
+                    .unwrap(),
+                "All promises were rejected"
+            );
+            assert_eq!(rsts_promise_aggregate_error_count(promise), 2);
+            assert_eq!(
+                CStr::from_ptr(rsts_promise_aggregate_error_at(promise, 0))
+                    .to_str()
+                    .unwrap(),
+                "first"
+            );
+            assert_eq!(
+                CStr::from_ptr(rsts_promise_aggregate_error_at(promise, 1))
+                    .to_str()
+                    .unwrap(),
+                "second"
+            );
+            assert!(rsts_promise_aggregate_error_at(promise, 2).is_null());
+            rsts_promise_free(promise);
         }
     }
 }

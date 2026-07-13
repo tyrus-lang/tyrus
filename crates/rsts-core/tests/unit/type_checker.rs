@@ -1106,6 +1106,15 @@ fn rejects_user_declared_promise_type_name() {
 }
 
 #[test]
+fn reserves_native_async_error_type_names() {
+    assert_error(
+        "interface Error { message: string; }",
+        "async-error-native-shadow",
+    );
+    assert_error("type AggregateError = string;", "async-error-native-shadow");
+}
+
+#[test]
 fn rejects_imported_promise_alias() {
     assert_error(
         "import { LocalPromise as Promise } from \"./promise\";\n",
@@ -1135,6 +1144,37 @@ fn rejects_await_on_non_promise_value() {
         "async function load(value: i32): Promise<i32> { return await value; }",
         "async-await-non-promise",
     );
+}
+
+#[test]
+fn rejects_external_thenables_with_a_dedicated_diagnostic() {
+    assert_error(
+        "interface Thenable { then: (value: i32) => void; } async function load(value: Thenable): Promise<void> { await value; }",
+        "async-external-thenable",
+    );
+}
+
+#[test]
+fn types_native_promise_static_and_instance_methods() {
+    let source = r#"
+        async function ready(): Promise<i32> { return 21; }
+        async function main(): Promise<void> {
+            const direct = Promise.resolve(21);
+            const doubled = direct.then((value: i32): i32 => value * 2);
+            const recovered = doubled.catch((error: Error): i32 => 0);
+            const finalized = recovered.finally((): void => {});
+            const combined = Promise.all([ready(), ready()]);
+            const settled = Promise.allSettled([ready(), ready()]);
+            const fastest = Promise.race([ready(), ready()]);
+            const first = Promise.any([ready(), ready()]);
+            await finalized;
+            await combined;
+            await settled;
+            await fastest;
+            await first;
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
 }
 
 #[test]
@@ -1172,10 +1212,19 @@ fn rejects_a_discarded_async_function_promise() {
 }
 
 #[test]
-fn rejects_async_try_until_rejection_propagation_exists() {
-    assert_error(
-        "async function load(): Promise<void> { try { return; } catch (error: string) { console.log(error); } }",
-        "async-try-not-supported",
+fn accepts_async_try_with_rejection_propagation() {
+    assert_eq!(
+        diagnostics("async function load(): Promise<void> { try { return; } catch (error: Error) { console.log(error.message); } }"),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn promise_reject_requires_a_native_error_reason() {
+    assert_error("const rejected = Promise.reject(42);", "E0308");
+    assert_eq!(
+        diagnostics("const failure: Error = { message: \"boom\" }; const rejected = Promise.reject(failure);"),
+        Vec::<CheckDiagnostic>::new()
     );
 }
 

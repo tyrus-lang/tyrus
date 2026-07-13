@@ -248,6 +248,7 @@ impl<'ctx> Codegen<'ctx> {
         for interface in rsts_core::cli::option_interfaces() {
             interfaces.insert(interface.name.to_string(), interface.fields);
         }
+        interfaces.extend(rsts_core::async_types::error_interfaces());
         Self {
             context,
             module,
@@ -1808,9 +1809,9 @@ impl<'ctx> Codegen<'ctx> {
                     .to_string(),
             );
         }
-        if !matches!(payload_type, Type::Void) && !payload_type.is_copy() {
+        if !async_payload_supported(&payload_type) {
             return Err(format!(
-                "error: async return payload `{payload_type}` must use a Copy type until owned async payload cleanup is implemented"
+                "error: async return payload `{payload_type}` does not have an ownership-safe cleanup implementation yet"
             ));
         }
         let mut frame_params = Vec::new();
@@ -1850,22 +1851,69 @@ impl<'ctx> Codegen<'ctx> {
         self.return_types.push(payload_type.clone());
         let async_result = poll.get_nth_param(1).unwrap().into_pointer_value();
         self.async_results.push(async_result);
-        let await_sites: Vec<(usize, bool)> = body
+        let await_sites: Vec<AsyncAwaitSite> = body
             .iter()
             .enumerate()
-            .filter_map(|(index, stmt)| match stmt.kind() {
-                StmtKind::Expr(expr) if matches!(expr.kind(), ExprKind::Await(_)) => {
-                    Some((index, false))
-                }
-                StmtKind::Return(Some(expr)) if matches!(expr.kind(), ExprKind::Await(_)) => {
-                    Some((index, true))
+            .filter_map(|(outer_index, stmt)| match stmt.kind() {
+                StmtKind::Expr(expr) => match expr.kind() {
+                    ExprKind::Await(dependency) => Some(AsyncAwaitSite {
+                        outer_index,
+                        dependency: dependency.as_ref().clone(),
+                        kind: AsyncAwaitKind::Direct { returns: false },
+                    }),
+                    _ => None,
+                },
+                StmtKind::Return(Some(expr)) => match expr.kind() {
+                    ExprKind::Await(dependency) => Some(AsyncAwaitSite {
+                        outer_index,
+                        dependency: dependency.as_ref().clone(),
+                        kind: AsyncAwaitKind::Direct { returns: true },
+                    }),
+                    _ => None,
+                },
+                StmtKind::TryCatch {
+                    try_body,
+                    catch_binding,
+                    catch_type,
+                    catch_body,
+                    finally_body,
+                } => {
+                    let sites = try_body
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, statement)| match statement.kind() {
+                            StmtKind::Expr(expression) => match expression.kind() {
+                                ExprKind::Await(dependency) => {
+                                    Some((index, dependency.as_ref().clone()))
+                                }
+                                _ => None,
+                            },
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    if sites.len() != 1 {
+                        return None;
+                    }
+                    let (await_index, dependency) = sites[0].clone();
+                    Some(AsyncAwaitSite {
+                        outer_index,
+                        dependency,
+                        kind: AsyncAwaitKind::Try {
+                            before: try_body[..await_index].to_vec(),
+                            after: try_body[await_index + 1..].to_vec(),
+                            catch_binding: catch_binding.clone(),
+                            catch_type: catch_type.clone(),
+                            catch_body: catch_body.clone(),
+                            finally_body: finally_body.clone().unwrap_or_default(),
+                        },
+                    })
                 }
                 _ => None,
             })
             .collect();
         let mut frame_locals = Vec::new();
-        if let Some((last_await, _)) = await_sites.last().copied() {
-            for stmt in &body[..last_await] {
+        if let Some(last_await) = await_sites.last() {
+            for stmt in &body[..last_await.outer_index] {
                 if let StmtKind::VarDecl {
                     mutable,
                     name,
@@ -1975,6 +2023,7 @@ impl<'ctx> Codegen<'ctx> {
             for segment_index in 0..segments.len() {
                 self.builder.position_at_end(segments[segment_index]);
                 if segment_index > 0 {
+                    let await_site = &await_sites[segment_index - 1];
                     let dependency_pointer = self
                         .builder
                         .build_struct_gep(frame_type, frame, 1, "async.frame.dependency")
@@ -2014,29 +2063,90 @@ impl<'ctx> Codegen<'ctx> {
                         .build_conditional_branch(is_fulfilled, fulfilled, failed)
                         .unwrap();
                     self.builder.position_at_end(failed);
-                    let propagate = self.declare_libc_fn(
-                        "rsts_promise_propagate_failure",
-                        &[pointer.into(), pointer.into()],
-                        Some(self.context.i32_type().into()),
-                    );
-                    self.builder
-                        .build_call(
-                            propagate,
-                            &[dependency.into(), async_result.into()],
-                            "async.await.propagate",
-                        )
-                        .unwrap();
                     let promise_free =
                         self.declare_libc_fn("rsts_promise_free", &[pointer.into()], None);
-                    self.builder
-                        .build_call(promise_free, &[dependency.into()], "")
-                        .unwrap();
-                    self.builder
-                        .build_return(Some(&self.context.i32_type().const_int(1, false)))
-                        .unwrap();
+                    let recovered = match &await_site.kind {
+                        AsyncAwaitKind::Try {
+                            catch_binding,
+                            catch_type,
+                            catch_body,
+                            finally_body,
+                            ..
+                        } => {
+                            if !finally_body.is_empty() {
+                                self.finally_scopes.push(FinallyScope {
+                                    body: finally_body.clone(),
+                                    catches_throw: true,
+                                    loop_depth: self.loop_stack.len(),
+                                });
+                            }
+                            self.push_scope();
+                            let error_cleanup = self.emit_async_error_binding(
+                                dependency,
+                                catch_binding,
+                                catch_type,
+                            )?;
+                            self.builder
+                                .build_call(promise_free, &[dependency.into()], "")
+                                .unwrap();
+                            for statement in catch_body {
+                                if matches!(statement.kind(), StmtKind::Return(_)) {
+                                    self.emit_async_error_cleanup(&error_cleanup);
+                                }
+                                self.emit_stmt(statement, poll)?;
+                            }
+                            if !self.current_block_terminated() {
+                                self.emit_async_error_cleanup(&error_cleanup);
+                            }
+                            self.pop_scope();
+                            if !finally_body.is_empty() {
+                                self.finally_scopes.pop();
+                            }
+                            if !self.current_block_terminated() {
+                                for statement in finally_body {
+                                    self.emit_stmt(statement, poll)?;
+                                }
+                            }
+                            if self.current_block_terminated() {
+                                None
+                            } else {
+                                let recovered =
+                                    self.context.append_basic_block(poll, "async.try.recovered");
+                                self.builder.build_unconditional_branch(recovered).unwrap();
+                                Some(recovered)
+                            }
+                        }
+                        AsyncAwaitKind::Direct { .. } => {
+                            let propagate = self.declare_libc_fn(
+                                "rsts_promise_propagate_failure",
+                                &[pointer.into(), pointer.into()],
+                                Some(self.context.i32_type().into()),
+                            );
+                            self.builder
+                                .build_call(
+                                    propagate,
+                                    &[dependency.into(), async_result.into()],
+                                    "async.await.propagate",
+                                )
+                                .unwrap();
+                            self.builder
+                                .build_call(promise_free, &[dependency.into()], "")
+                                .unwrap();
+                            self.builder
+                                .build_return(Some(&self.context.i32_type().const_int(1, false)))
+                                .unwrap();
+                            None
+                        }
+                    };
                     self.builder.position_at_end(fulfilled);
+                    let returns_awaited =
+                        matches!(await_site.kind, AsyncAwaitKind::Direct { returns: true });
                     let await_ready = self.declare_libc_fn(
-                        "rsts_promise_await",
+                        if returns_awaited && !matches!(payload_type, Type::Void) {
+                            "rsts_promise_take_value"
+                        } else {
+                            "rsts_promise_await"
+                        },
                         &[pointer.into()],
                         Some(pointer.into()),
                     );
@@ -2048,7 +2158,6 @@ impl<'ctx> Codegen<'ctx> {
                         .basic()
                         .unwrap()
                         .into_pointer_value();
-                    let returns_awaited = await_sites[segment_index - 1].1;
                     if returns_awaited {
                         if matches!(payload_type, Type::Void) {
                             self.builder
@@ -2067,7 +2176,15 @@ impl<'ctx> Codegen<'ctx> {
                             self.builder
                                 .build_call(promise_free, &[dependency.into()], "")
                                 .unwrap();
-                            self.emit_async_value_ready(async_result, value, &payload_type);
+                            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                            self.builder
+                                .build_call(free, &[awaited_payload.into()], "")
+                                .unwrap();
+                            self.emit_async_transferred_value_ready(
+                                async_result,
+                                value,
+                                &payload_type,
+                            );
                         }
                         continue;
                     } else {
@@ -2075,16 +2192,47 @@ impl<'ctx> Codegen<'ctx> {
                             .build_call(promise_free, &[dependency.into()], "")
                             .unwrap();
                     }
+                    if let AsyncAwaitKind::Try {
+                        after,
+                        finally_body,
+                        ..
+                    } = &await_site.kind
+                    {
+                        if !finally_body.is_empty() {
+                            self.finally_scopes.push(FinallyScope {
+                                body: finally_body.clone(),
+                                catches_throw: true,
+                                loop_depth: self.loop_stack.len(),
+                            });
+                        }
+                        for statement in after {
+                            self.emit_stmt(statement, poll)?;
+                        }
+                        if !finally_body.is_empty() {
+                            self.finally_scopes.pop();
+                        }
+                        if !self.current_block_terminated() {
+                            for statement in finally_body {
+                                self.emit_stmt(statement, poll)?;
+                            }
+                        }
+                        if let Some(recovered) = recovered {
+                            if !self.current_block_terminated() {
+                                self.builder.build_unconditional_branch(recovered).unwrap();
+                            }
+                            self.builder.position_at_end(recovered);
+                        }
+                    }
                 }
 
                 let start = if segment_index == 0 {
                     0
                 } else {
-                    await_sites[segment_index - 1].0 + 1
+                    await_sites[segment_index - 1].outer_index + 1
                 };
                 let end = await_sites
                     .get(segment_index)
-                    .map(|site| site.0)
+                    .map(|site| site.outer_index)
                     .unwrap_or(body.len());
                 for stmt in &body[start..end] {
                     self.emit_stmt(stmt, poll)?;
@@ -2093,15 +2241,31 @@ impl<'ctx> Codegen<'ctx> {
                     continue;
                 }
 
-                let await_expr = match body[await_sites[segment_index].0].kind() {
-                    StmtKind::Expr(expr) => expr,
-                    StmtKind::Return(Some(expr)) => expr,
-                    _ => unreachable!(),
-                };
-                let ExprKind::Await(dependency_expr) = await_expr.kind() else {
-                    unreachable!()
-                };
-                let dependency = self.emit_expr(dependency_expr)?.into_pointer_value();
+                let await_site = &await_sites[segment_index];
+                if let AsyncAwaitKind::Try {
+                    before,
+                    finally_body,
+                    ..
+                } = &await_site.kind
+                {
+                    if !finally_body.is_empty() {
+                        self.finally_scopes.push(FinallyScope {
+                            body: finally_body.clone(),
+                            catches_throw: true,
+                            loop_depth: self.loop_stack.len(),
+                        });
+                    }
+                    for statement in before {
+                        self.emit_stmt(statement, poll)?;
+                    }
+                    if !finally_body.is_empty() {
+                        self.finally_scopes.pop();
+                    }
+                    if self.current_block_terminated() {
+                        continue;
+                    }
+                }
+                let dependency = self.emit_expr(&await_site.dependency)?.into_pointer_value();
                 let dependency_pointer = self
                     .builder
                     .build_struct_gep(frame_type, frame, 1, "async.frame.dependency")
@@ -2305,13 +2469,164 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         value_type: &Type,
     ) {
+        self.emit_async_value_ready_with_ownership(result, value, value_type, false);
+    }
+
+    fn emit_async_transferred_value_ready(
+        &mut self,
+        result: PointerValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        value_type: &Type,
+    ) {
+        self.emit_async_value_ready_with_ownership(result, value, value_type, true);
+    }
+
+    fn emit_async_error_binding(
+        &mut self,
+        dependency: PointerValue<'ctx>,
+        binding: &str,
+        binding_type: &Type,
+    ) -> Result<AsyncErrorCleanup<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let resolved = self.resolve_type(binding_type);
+        if matches!(&resolved, Type::Named(name) if name == "AggregateError") {
+            let clone = self.declare_libc_fn(
+                "rsts_promise_clone_aggregate_error",
+                &[pointer.into()],
+                Some(pointer.into()),
+            );
+            let aggregate = self
+                .builder
+                .build_call(clone, &[dependency.into()], "async.aggregate.error.clone")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value();
+            let value = self
+                .builder
+                .build_load(
+                    self.llvm_type(&resolved),
+                    aggregate,
+                    "async.aggregate.error",
+                )
+                .unwrap();
+            let slot = self
+                .builder
+                .build_alloca(self.llvm_type(&resolved), binding)
+                .unwrap();
+            self.builder.build_store(slot, value).unwrap();
+            self.store_var(binding, slot, resolved);
+            return Ok(AsyncErrorCleanup {
+                pointer: aggregate,
+                aggregate: true,
+            });
+        }
+        let error_message = self.declare_libc_fn(
+            "rsts_promise_error_message",
+            &[pointer.into()],
+            Some(pointer.into()),
+        );
+        let message = self
+            .builder
+            .build_call(error_message, &[dependency.into()], "async.error.message")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let strdup = self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
+        let owned_message = self
+            .builder
+            .build_call(strdup, &[message.into()], "async.error.message.clone")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let value: BasicValueEnum<'ctx> = match &resolved {
+            Type::Named(name) if name == "Error" => self
+                .builder
+                .build_insert_value(
+                    self.llvm_type(&resolved).into_struct_type().const_zero(),
+                    owned_message,
+                    0,
+                    "async.error",
+                )
+                .map_err(|error| {
+                    format!("error: failed to construct async `Error` binding: {error}")
+                })?
+                .into_struct_value()
+                .into(),
+            Type::Str => owned_message.into(),
+            _ => {
+                return Err(format!(
+                    "error: async catch binding `{binding}` must use `Error` until aggregate materialization is available"
+                ));
+            }
+        };
+        let slot = self
+            .builder
+            .build_alloca(self.llvm_type(&resolved), binding)
+            .unwrap();
+        self.builder.build_store(slot, value).unwrap();
+        self.store_var(binding, slot, resolved);
+        Ok(AsyncErrorCleanup {
+            pointer: owned_message,
+            aggregate: false,
+        })
+    }
+
+    fn emit_async_error_cleanup(&mut self, cleanup: &AsyncErrorCleanup<'ctx>) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let free = self.declare_libc_fn(
+            if cleanup.aggregate {
+                "rsts_drop_async_aggregate_error"
+            } else {
+                "free"
+            },
+            &[pointer.into()],
+            None,
+        );
+        self.builder
+            .build_call(free, &[cleanup.pointer.into()], "")
+            .unwrap();
+    }
+
+    fn emit_async_value_ready_with_ownership(
+        &mut self,
+        result: PointerValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        value_type: &Type,
+        transferred: bool,
+    ) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let value = if !transferred && matches!(transparent_codegen_type(value_type), Type::Str) {
+            let strdup = self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
+            self.builder
+                .build_call(
+                    strdup,
+                    &[value.into_pointer_value().into()],
+                    "async.payload.string.clone",
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+        } else {
+            value
+        };
         let payload = self
             .builder
             .build_malloc(self.llvm_type(value_type), "async.payload")
             .unwrap();
         self.builder.build_store(payload, value).unwrap();
-        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        let drop_symbol = match transparent_codegen_type(value_type) {
+            Type::Str => "rsts_drop_async_string",
+            Type::Array(element) if element.is_copy() => "rsts_drop_async_copy_array",
+            _ => "rsts_drop_async_box",
+        };
+        let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
         let fulfill = self.declare_libc_fn(
             "rsts_promise_fulfill",
             &[pointer.into(), pointer.into(), pointer.into()],
@@ -2323,7 +2638,7 @@ impl<'ctx> Codegen<'ctx> {
                 &[
                     result.into(),
                     payload.into(),
-                    free.as_global_value().as_pointer_value().into(),
+                    drop_payload.as_global_value().as_pointer_value().into(),
                 ],
                 "async.fulfill.value",
             )
@@ -2969,5 +3284,40 @@ fn promise_payload_type(ty: &Type) -> Option<&Type> {
     match ty {
         Type::Apply { name, args } if name == "Promise" && args.len() == 1 => args.first(),
         _ => None,
+    }
+}
+
+#[derive(Clone)]
+enum AsyncAwaitKind {
+    Direct {
+        returns: bool,
+    },
+    Try {
+        before: Vec<Stmt>,
+        after: Vec<Stmt>,
+        catch_binding: String,
+        catch_type: Type,
+        catch_body: Vec<Stmt>,
+        finally_body: Vec<Stmt>,
+    },
+}
+
+struct AsyncErrorCleanup<'ctx> {
+    pointer: PointerValue<'ctx>,
+    aggregate: bool,
+}
+
+#[derive(Clone)]
+struct AsyncAwaitSite {
+    outer_index: usize,
+    dependency: Expr,
+    kind: AsyncAwaitKind,
+}
+
+fn async_payload_supported(ty: &Type) -> bool {
+    match transparent_codegen_type(ty) {
+        Type::Void | Type::Str => true,
+        Type::Array(element) => element.is_copy(),
+        ty => ty.is_copy(),
     }
 }

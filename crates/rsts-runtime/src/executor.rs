@@ -33,6 +33,16 @@ fn executor() -> &'static Runtime {
     })
 }
 
+pub(crate) fn schedule_runtime_callback(
+    callback: unsafe extern "C" fn(*mut c_void),
+    context: *mut c_void,
+) {
+    let context = context as usize;
+    executor().spawn(async move {
+        unsafe { callback(context as *mut c_void) };
+    });
+}
+
 #[repr(C)]
 pub struct RstsAsyncTask {
     poll: RstsAsyncPoll,

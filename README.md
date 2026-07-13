@@ -2423,14 +2423,22 @@ async function load(): Promise<void> {
 async function main(): Promise<void> {
     await load();
     console.log("done");
+    try {
+        const failure: Error = { message: "async failure" };
+        await Promise.reject(failure);
+    } catch (error: Error) {
+        console.log(error.message);
+    } finally {
+        console.log("cleanup");
+    }
 }
 ```
 
-`return await expr` is allowed, and `rsts lint` reports `no-unnecessary-await` when it can be removed safely and offers a Quick Fix in the LSP. The LSP also offers a deterministic Quick Fix to add `async` to an enclosing non-async function when `await` is used inside that function, a native hover for `Promise<T>`, and planned completions for `Promise.resolve`, `Promise.reject`, `Promise.all`, `Promise.allSettled`, `Promise.any`, `Promise.race`, `Promise.withResolvers`, `then`, `catch`, and `finally`. The executable subset supports named async functions returning `Promise<void>` or supported value-type payloads, required value-type parameters, top-level suspension points, explicit value returns, `return await`, supported value-type locals, and immutable string literals preserved across suspensions. A Promise cannot be discarded as a bare expression: `async-unused-promise` requires callers to await it, return it, or keep it for an explicit later await. Dynamic strings, arrays, objects, and other owned locals or Promise payloads, nested suspension points, async closures, and optional/default/rest/decorated async parameters remain explicit unsupported-codegen errors.
+`return await expr` is allowed, and `rsts lint` reports `no-unnecessary-await` when it can be removed safely and offers a Quick Fix in the LSP. Rejections use the native `Error` type with a readonly `message`; arbitrary rejection values are rejected. `AggregateError` adds a stable message and an ordered readonly `errors: Error[]` list. Supported async `try`/`catch`/`finally` paths recover rejected awaits and execute `finally` once. The LSP provides native hover, completion, and signature metadata for these types and the Promise method surface. The executable subset supports named async functions returning `Promise<void>` or supported payloads, required value-type parameters, top-level suspension points, explicit value returns, `return await`, supported locals, and immutable string literals preserved across suspensions. A Promise cannot be discarded as a bare expression: `async-unused-promise` requires callers to await it, return it, or keep it for an explicit later await. Dynamic owned locals that must cross suspension, nested suspension points, some async closures, and optional/default/rest/decorated async parameters remain explicit unsupported-codegen errors.
 
 The borrow checker treats `await` as a suspension point. Stored references and reference parameters that are still live across `await` are rejected with `async-borrow-across-await`; owned values and `Copy` values may cross a supported suspension point.
 
-Promise operations can settle across threads, and supported `await` expressions suspend without busy-wait until the awaited operation completes. Discarded Promises are rejected so asynchronous work cannot silently outlive the program boundary. User-facing Promise construction, error propagation, cancellation APIs, nested suspension points, and Promise method execution remain pending.
+Promise operations can settle across threads, and supported `await` expressions suspend without busy-wait until the awaited operation completes. Payload ownership transfers once, and supported owned payloads receive deep cleanup when discarded without consumption. Aggregate runtime operations preserve input order, retain losing inputs until settlement, enforce checked allocation limits, and select the first observed settlement for races. Continuation callbacks are scheduled instead of running inline, and returned Promises are flattened. The complete public Promise method surface remains gated by the Promise-library phase.
 
 The native `rsts:tasks` module provides `sleep(ms: u64): Promise<void>` as the first standalone asynchronous operation. `await sleep(ms)` suspends the current async function without blocking an executor thread; the blocking global `sleep` form is intentionally not supported.
 

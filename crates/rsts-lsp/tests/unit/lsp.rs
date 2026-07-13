@@ -817,6 +817,24 @@ fn await_non_promise_diagnostic_exposes_await_range_and_related_expression() {
 }
 
 #[test]
+fn external_thenable_diagnostic_is_shared_with_the_lsp() {
+    let source = "interface Thenable { then: (value: i32) => void; } async function load(value: Thenable): Promise<void> { await value; }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-external-thenable")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let value = source.rfind("value").unwrap();
+    assert_eq!(
+        lsp.range,
+        byte_range_to_lsp(source, value..value + "value".len())
+    );
+}
+
+#[test]
 fn async_return_diagnostics_publish_precise_ranges_and_related_information() {
     let source = "async function load(): Promise<i32> { return \"wrong\"; }\n";
     let analysis = analyze(source);
@@ -863,25 +881,14 @@ fn unused_promise_diagnostic_publishes_the_discarded_call_range() {
 }
 
 #[test]
-fn async_try_diagnostic_is_published_without_an_unsafe_quick_fix() {
-    let source = "async function load(): Promise<void> { try { return; } catch (error: string) { console.log(error); } }\n";
+fn async_try_is_accepted_by_the_lsp_analysis() {
+    let source = "async function load(): Promise<void> { try { return; } catch (error: Error) { console.log(error.message); } }\n";
     let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "async-try-not-supported")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let uri = Url::parse("file:///test.rsts").unwrap();
-    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
-    assert_eq!(
-        lsp.range.start,
-        byte_range_to_lsp(
-            source,
-            source.find("try").unwrap()..source.find("try").unwrap() + 3
-        )
-        .start
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:#?}",
+        analysis.diagnostics
     );
-    assert!(diagnostic.help.iter().any(|help| help.contains("outside")));
 }
 
 #[test]
@@ -1500,6 +1507,8 @@ fn completes_keywords_literals_and_types() {
         "never",
         "Array",
         "Promise",
+        "Error",
+        "AggregateError",
         "HttpRouter",
         "User",
         "Result",
@@ -1518,12 +1527,23 @@ fn native_promise_hover_describes_current_support() {
     let (range, markdown) = crate::server::native_promise_hover_at(source, offset).unwrap();
     assert_eq!(range, offset..offset + "Promise".len());
     assert!(markdown.contains("Promise<T>"));
-    assert!(markdown.contains("type-checked today"));
-    assert!(markdown.contains("still pending"));
+    assert!(markdown.contains("native asynchronous result type"));
+    assert!(markdown.contains("failure propagation"));
 }
 
 #[test]
-fn promise_static_completion_lists_planned_javascript_methods() {
+fn native_async_error_hovers_show_public_fields() {
+    let source = "type Failure = Error | AggregateError;\n";
+    let error_offset = source.find("Error").unwrap();
+    let (_, error) = crate::server::native_promise_hover_at(source, error_offset).unwrap();
+    assert!(error.contains("readonly message: string"));
+    let aggregate_offset = source.find("AggregateError").unwrap();
+    let (_, aggregate) = crate::server::native_promise_hover_at(source, aggregate_offset).unwrap();
+    assert!(aggregate.contains("readonly errors: Error[]"));
+}
+
+#[test]
+fn promise_static_completion_lists_native_methods() {
     let source = "const value = Promise.";
     let analysis = analyze(source);
     let items = member_completion_items(source, source.len(), &analysis).unwrap();
@@ -1549,7 +1569,7 @@ fn promise_static_completion_lists_planned_javascript_methods() {
 }
 
 #[test]
-fn promise_instance_completion_lists_planned_javascript_methods() {
+fn promise_instance_completion_lists_native_methods() {
     let source = "const task: Promise<i32> = getTask();\ntask.";
     let analysis = analyze(source);
     let items = member_completion_items(source, source.len(), &analysis).unwrap();
@@ -1564,6 +1584,24 @@ fn promise_instance_completion_lists_planned_javascript_methods() {
         .detail
         .as_deref()
         .is_some_and(|detail| detail.contains("value: i32")));
+}
+
+#[test]
+fn promise_calls_expose_native_signature_help_metadata() {
+    let source = "const failure: Error = { message: \"boom\" }; Promise.reject(failure);";
+    let analysis = analyze(source);
+    let call = analysis
+        .call_sites
+        .iter()
+        .find(|call| call.callee == "Promise.reject")
+        .unwrap();
+    assert_eq!(call.arguments.len(), 1);
+    let signature = crate::backend::native_promise_call_signature(&call.callee).unwrap();
+    assert_eq!(signature.parameters, vec!["reason"]);
+    assert!(signature.detail.unwrap().contains("reason: Error"));
+    let then = crate::backend::native_promise_call_signature("then").unwrap();
+    assert_eq!(then.parameters, vec!["onFulfilled"]);
+    assert!(then.detail.unwrap().contains("Promise<U>"));
 }
 
 #[test]

@@ -13,6 +13,7 @@ use std::time::Duration;
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, ExposeHeaders};
 
 mod arrays;
+mod async_payload;
 mod cli;
 mod cors;
 mod env;
@@ -23,6 +24,9 @@ mod json;
 mod map;
 mod panic;
 mod promise;
+mod promise_capability;
+mod promise_chains;
+mod promise_combinators;
 mod set;
 mod strings;
 mod style;

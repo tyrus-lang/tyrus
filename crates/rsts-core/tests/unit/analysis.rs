@@ -1304,6 +1304,23 @@ fn await_non_promise_diagnostic_points_at_await_with_related_expression() {
 }
 
 #[test]
+fn external_thenable_diagnostic_points_at_awaited_value_with_help() {
+    let source = "interface Thenable { then: (value: i32) => void; } async function load(value: Thenable): Promise<void> { await value; }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-external-thenable")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let value = source.rfind("value").unwrap();
+    assert_eq!(diagnostic.range, value..value + "value".len());
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("native `Promise<T>`")));
+}
+
+#[test]
 fn async_return_mismatch_points_at_value_with_declared_payload_and_help() {
     let source =
         "async function load(): Promise<i32> { return \"wrong\"; }\nconst later: i32 = 1;\n";
@@ -1372,22 +1389,14 @@ fn unused_promise_points_at_the_discarded_call_with_shutdown_help() {
 }
 
 #[test]
-fn async_try_diagnostic_points_at_the_error_handling_statement() {
-    let source = "async function load(): Promise<void> { try { return; } catch (error: string) { console.log(error); } }\n";
+fn async_try_is_accepted_by_shared_analysis() {
+    let source = "async function load(): Promise<void> { try { return; } catch (error: Error) { console.log(error.message); } }\n";
     let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "async-try-not-supported")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let start = source.find("try").unwrap();
-    assert_eq!(diagnostic.range.start, start);
-    assert!(source[diagnostic.range.clone()].starts_with("try"));
-    assert!(source[diagnostic.range.clone()].ends_with('}'));
-    assert!(diagnostic
-        .help
-        .iter()
-        .any(|help| help.contains("outside the async function")));
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:#?}",
+        analysis.diagnostics
+    );
 }
 
 #[test]

@@ -32,5 +32,15 @@ async function main(): Promise<void> {
     console.log("assert:", 2);
     console.log(label);
     console.log("assert:", "awaits completed");
+    try {
+        const failure: Error = { message: "async failure" };
+        await Promise.reject(failure);
+    } catch (error: Error) {
+        console.log(error.message);
+        console.log("assert:", "async failure");
+    } finally {
+        console.log("async cleanup");
+        console.log("assert:", "async cleanup");
+    }
 }
 ```

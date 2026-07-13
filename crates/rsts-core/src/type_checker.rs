@@ -269,6 +269,7 @@ impl Default for TypeChecker {
 
 impl TypeChecker {
     pub fn new() -> Self {
+        let interfaces = crate::async_types::error_interfaces();
         Self {
             item_span: None,
             span_stack: Vec::new(),
@@ -279,7 +280,7 @@ impl TypeChecker {
             inferred_returns: Vec::new(),
             expressions: Vec::new(),
             contextual_parameters: Vec::new(),
-            interfaces: HashMap::new(),
+            interfaces,
             type_aliases: HashMap::new(),
             generic_defs: crate::type_resolve::GenericDefs::default(),
             type_param_constraints: Vec::new(),
@@ -832,6 +833,16 @@ impl TypeChecker {
                         Some("Promise"),
                     );
                 }
+                if matches!(specifier.local.as_str(), "Error" | "AggregateError") {
+                    self.error_on_declaration(
+                        "async-error-native-shadow",
+                        format!(
+                            "`{}` is a native asynchronous error type and cannot be imported or aliased by user code",
+                            specifier.local
+                        ),
+                        Some(&specifier.local),
+                    );
+                }
             }
         }
         for item in &program.items {
@@ -852,6 +863,15 @@ impl TypeChecker {
                     "promise-native-shadow",
                     "`Promise<T>` is a native async result type and cannot be redeclared by user code".to_string(),
                     Some("Promise"),
+                );
+            }
+            if let Some(name @ ("Error" | "AggregateError")) = name.map(String::as_str) {
+                self.error_on_declaration(
+                    "async-error-native-shadow",
+                    format!(
+                        "`{name}` is a native asynchronous error type and cannot be redeclared by user code"
+                    ),
+                    Some(name),
                 );
             }
         }
@@ -2102,19 +2122,6 @@ impl TypeChecker {
                 catch_body,
                 finally_body,
             } => {
-                if self
-                    .async_function_stack
-                    .last()
-                    .copied()
-                    .unwrap_or(false)
-                {
-                    self.error_at(
-                        "async-try-not-supported",
-                        "async `try`/`catch`/`finally` requires asynchronous error propagation, which is not implemented yet"
-                            .to_string(),
-                        statement.span,
-                    );
-                }
                 self.branch_depth += 1;
                 self.try_catch_type.push(catch_type.clone());
                 self.check_block(try_body);
@@ -3235,11 +3242,20 @@ impl TypeChecker {
                     ValueType::Known(ty) => match promise_payload(&ty) {
                         Some(payload) => ValueType::Known(payload.clone()),
                         None => {
-                            self.error(
-                                "async-await-non-promise",
-                                format!("`await` expects `Promise<T>`, found `{ty}`"),
-                                expression_subject(inner),
-                            );
+                            if is_external_thenable(&ty, &self.interfaces) {
+                                self.error(
+                                    "async-external-thenable",
+                                    "external thenables are not supported; `await` accepts only the native `Promise<T>` type"
+                                        .to_string(),
+                                    expression_subject(inner),
+                                );
+                            } else {
+                                self.error(
+                                    "async-await-non-promise",
+                                    format!("`await` expects `Promise<T>`, found `{ty}`"),
+                                    expression_subject(inner),
+                                );
+                            }
                             ValueType::Error
                         }
                     },
@@ -3915,6 +3931,206 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
+    fn check_promise_static_method(&mut self, method: &str, args: &[Expr]) -> ValueType {
+        match method {
+            "resolve" => {
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`Promise.resolve` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                let payload = args
+                    .first()
+                    .and_then(|argument| value_type_to_type(&self.check_expr(argument)))
+                    .unwrap_or(Type::Unknown);
+                ValueType::Known(promise_of(
+                    promise_payload(&payload).cloned().unwrap_or(payload),
+                ))
+            }
+            "reject" => {
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`Promise.reject` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                let reason = Type::Union(vec![
+                    Type::Named("Error".to_string()),
+                    Type::Named("AggregateError".to_string()),
+                ]);
+                for argument in args {
+                    let actual = self.check_expr_as(argument, &reason);
+                    self.require_assignable(&reason, &actual, "Promise.reject reason", "E0308");
+                }
+                ValueType::Known(promise_of(Type::Unknown))
+            }
+            "all" | "race" | "allSettled" | "any" => {
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`Promise.{method}` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                let payload = args
+                    .first()
+                    .map(|argument| self.check_expr(argument))
+                    .and_then(|value| match value {
+                        ValueType::Known(Type::Array(element)) => {
+                            promise_payload(&element).cloned()
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(Type::Unknown);
+                let result = match method {
+                    "all" => Type::Array(Box::new(payload)),
+                    "allSettled" => Type::Array(Box::new(promise_settled_result(payload))),
+                    "race" | "any" => payload,
+                    _ => unreachable!(),
+                };
+                ValueType::Known(promise_of(result))
+            }
+            "withResolvers" => {
+                if !args.is_empty() {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`Promise.withResolvers` expects 0 arguments, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                let payload = Type::Unknown;
+                ValueType::Known(Type::Object(vec![
+                    native_field("promise", promise_of(payload.clone())),
+                    native_field(
+                        "resolve",
+                        Type::Function {
+                            params: vec![payload],
+                            ret: Box::new(Type::Void),
+                        },
+                    ),
+                    native_field(
+                        "reject",
+                        Type::Function {
+                            params: vec![Type::Named("Error".to_string())],
+                            ret: Box::new(Type::Void),
+                        },
+                    ),
+                ]))
+            }
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no static Promise method named `{method}`"),
+                    Some(method),
+                );
+                for argument in args {
+                    self.check_expr(argument);
+                }
+                ValueType::Error
+            }
+        }
+    }
+
+    fn check_promise_instance_method(
+        &mut self,
+        payload: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        if args.len() != 1 {
+            self.error(
+                "E0061",
+                format!(
+                    "`Promise.{method}` expects 1 argument, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "then" => {
+                let callback_return = args
+                    .first()
+                    .map(|callback| {
+                        self.check_expr_as(
+                            callback,
+                            &Type::Function {
+                                params: vec![payload.clone()],
+                                ret: Box::new(Type::Infer),
+                            },
+                        )
+                    })
+                    .and_then(function_return_type)
+                    .unwrap_or(Type::Unknown);
+                ValueType::Known(promise_of(
+                    promise_payload(&callback_return)
+                        .cloned()
+                        .unwrap_or(callback_return),
+                ))
+            }
+            "catch" => {
+                let callback_return = args
+                    .first()
+                    .map(|callback| {
+                        self.check_expr_as(
+                            callback,
+                            &Type::Function {
+                                params: vec![Type::Named("Error".to_string())],
+                                ret: Box::new(Type::Infer),
+                            },
+                        )
+                    })
+                    .and_then(function_return_type)
+                    .unwrap_or(Type::Unknown);
+                let callback_payload = promise_payload(&callback_return)
+                    .cloned()
+                    .unwrap_or(callback_return);
+                ValueType::Known(promise_of(Type::Union(vec![
+                    payload.clone(),
+                    callback_payload,
+                ])))
+            }
+            "finally" => {
+                for callback in args {
+                    self.check_expr_as(
+                        callback,
+                        &Type::Function {
+                            params: Vec::new(),
+                            ret: Box::new(Type::Infer),
+                        },
+                    );
+                }
+                ValueType::Known(promise_of(payload.clone()))
+            }
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `Promise<{payload}>`"),
+                    Some(method),
+                );
+                for argument in args {
+                    self.check_expr(argument);
+                }
+                ValueType::Error
+            }
+        }
+    }
+
     fn check_method_call(
         &mut self,
         object: &Expr,
@@ -3927,6 +4143,12 @@ impl TypeChecker {
             && !self.has_symbol("Array")
         {
             return self.check_array_static_method(method, args);
+        }
+        if !optional
+            && matches!(object.kind(), ExprKind::Ident(name) if name == "Promise")
+            && !self.has_symbol("Promise")
+        {
+            return self.check_promise_static_method(method, args);
         }
         if !optional
             && matches!(object.kind(), ExprKind::Ident(name) if name == "HttpError")
@@ -4027,6 +4249,12 @@ impl TypeChecker {
         } else {
             (object_ty, false)
         };
+        if let ValueType::Known(ty) = &object_ty {
+            if let Some(payload) = promise_payload(ty) {
+                let result = self.check_promise_instance_method(payload, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+        }
         // `x.toString()` on any primitive scalar produces a string.
         if method == "toString" && is_stringifiable_scalar(&object_ty) {
             if !args.is_empty() {
@@ -7585,11 +7813,62 @@ fn promise_payload(ty: &Type) -> Option<&Type> {
     }
 }
 
+fn is_external_thenable(ty: &Type, interfaces: &HashMap<String, Vec<Field>>) -> bool {
+    match transparent_type(ty) {
+        Type::Object(fields) => fields.iter().any(|field| field.name == "then"),
+        Type::Named(name) => interfaces
+            .get(name)
+            .is_some_and(|fields| fields.iter().any(|field| field.name == "then")),
+        _ => false,
+    }
+}
+
 fn promise_of(payload: Type) -> Type {
     Type::Apply {
         name: "Promise".to_string(),
         args: vec![payload],
     }
+}
+
+fn function_return_type(value: ValueType) -> Option<Type> {
+    match value {
+        ValueType::Known(Type::Function { ret, .. }) => Some(*ret),
+        _ => None,
+    }
+}
+
+fn native_field(name: &str, ty: Type) -> Field {
+    Field {
+        name: name.to_string(),
+        ty,
+        readonly: true,
+        optional: false,
+        decorators: Vec::new(),
+        span: Span::DUMMY,
+    }
+}
+
+fn promise_settled_result(payload: Type) -> Type {
+    Type::Union(vec![
+        Type::Object(vec![
+            native_field(
+                "status",
+                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                    "fulfilled".to_string(),
+                )))),
+            ),
+            native_field("value", payload),
+        ]),
+        Type::Object(vec![
+            native_field(
+                "status",
+                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                    "rejected".to_string(),
+                )))),
+            ),
+            native_field("reason", Type::Named("Error".to_string())),
+        ]),
+    ])
 }
 
 fn readonly_array_element(ty: &Type) -> Option<(&Box<Type>, bool)> {

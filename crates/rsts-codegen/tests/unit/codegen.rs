@@ -111,6 +111,60 @@ fn emits_named_async_await_and_return_await_payload() {
 }
 
 #[test]
+fn emits_async_try_catch_finally_for_rejected_await() {
+    let source = r#"
+        async function main(): Promise<void> {
+            try {
+                const failure: Error = { message: "boom" };
+                console.log("before");
+                await Promise.reject(failure);
+                console.log("unreachable");
+            } catch (error: Error) {
+                console.log(error.message);
+            } finally {
+                console.log("cleanup");
+            }
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-try-{}", std::process::id()));
+    compile(&program, "async_try", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("promise.reject"));
+    assert!(ir.contains("async.error.message.clone"));
+    assert!(ir.contains("async.try.recovered"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn emits_ordered_aggregate_error_binding_for_promise_any() {
+    let source = r#"
+        async function main(): Promise<void> {
+            try {
+                const first: Error = { message: "first" };
+                const second: Error = { message: "second" };
+                await Promise.any([Promise.reject(first), Promise.reject(second)]);
+            } catch (error: AggregateError) {
+                console.log(error.message);
+                console.log(error.errors.length);
+            }
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-aggregate-error-{}", std::process::id()));
+    compile(&program, "aggregate_error", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("rsts_promise_any"));
+    assert!(ir.contains("rsts_promise_clone_aggregate_error"));
+    assert!(ir.contains("rsts_drop_async_aggregate_error"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_a_noncapturing_async_closure() {
     let source = r#"
         function setup(): void {
@@ -152,15 +206,44 @@ fn rejects_async_closure_capture_explicitly() {
 }
 
 #[test]
-fn rejects_owned_async_return_payload_until_frame_cleanup_is_defined() {
-    let error = compile_error(
-        r#"
+fn emits_owned_string_payload_with_clone_and_deep_cleanup() {
+    let source = r#"
             async function load(): Promise<string> {
                 return "value";
             }
-        "#,
-    );
-    assert!(error.contains("async return payload `string` must use a Copy type"));
+        "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-string-{}", std::process::id()));
+    compile(&program, "async_string", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.payload.string.clone"));
+    assert!(ir.contains("rsts_drop_async_string"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn emits_owned_copy_array_payload_and_transfers_it_through_return_await() {
+    let source = r#"
+        async function values(): Promise<i32[]> {
+            return [1, 2, 3];
+        }
+
+        async function delegated(): Promise<i32[]> {
+            return await values();
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-array-{}", std::process::id()));
+    compile(&program, "async_array", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("rsts_drop_async_copy_array"));
+    assert!(ir.contains("rsts_promise_take_value"));
+    assert!(ir.contains("async.await.payload"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
 }
 
 #[test]

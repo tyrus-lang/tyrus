@@ -5,7 +5,7 @@ description: Current language-level status of async functions, await expressions
 
 # Async and Await
 
-rsts supports parsing and type checking for `async`, `await`, and `Promise<T>`.
+rsts supports executable `async` functions, `await` expressions, native `Promise<T>` values, and structured rejection handling.
 
 ## Status
 
@@ -13,13 +13,16 @@ rsts supports parsing and type checking for `async`, `await`, and `Promise<T>`.
 - `await value` requires `value` to be `Promise<T>` and produces `T`.
 - `Promise` is reserved for the native async result type; user imports, aliases, or declarations named `Promise` are rejected with `promise-native-shadow`.
 - The Language Server offers Quick Fixes for redundant `return await` and for adding `async` to an enclosing non-async function when the edit is deterministic.
-- The Language Server shows native hover for `Promise<T>` and planned completions for Promise static and instance methods.
+- `Error` is the stable public rejection reason and exposes a readonly `message`; arbitrary rejection values are rejected by the checker.
+- `AggregateError` exposes a stable `message` and an ordered readonly `errors: Error[]` list for aggregate failures.
+- Async `try`/`catch`/`finally` handles rejected awaits and runs `finally` once on the supported paths.
+- The Language Server shows native hover, completion, and signature metadata for `Promise<T>`, `Error`, `AggregateError`, Promise combinators, and scheduled continuations.
 - Code generation supports named async functions returning `Promise<void>` or `Promise<T>` when `T` is a supported value type, including explicit value returns and `return await` delegation.
 - A parameterless `async function main(): Promise<void>` can suspend and resume at multiple top-level `await` expression statements, with ordinary statements before, between, and after them.
 - Local bindings with supported value types, including numbers and booleans, can cross later suspension points and preserve assignments. Immutable string literals can also cross suspensions.
-- Dynamic strings, arrays, objects, and other owned local values before a later suspension point are not supported yet and produce an explicit error.
+- Promise payloads are transferred once through `await`; supported owned strings and arrays have runtime cleanup when discarded without consumption.
 - A Promise cannot be discarded as a bare expression: `async-unused-promise` requires callers to await it, return it, or keep it for an explicit later await so asynchronous work cannot silently outlive the program boundary.
-- Owned Promise payloads, nested suspension points, and async closures still produce explicit unsupported-codegen errors.
+- Dynamic owned locals that must remain live across a suspension, nested suspension points, and some async closures still produce explicit unsupported-codegen errors.
 
 ## Example
 
@@ -27,4 +30,4 @@ rsts supports parsing and type checking for `async`, `await`, and `Promise<T>`.
 
 ## Runtime Status
 
-Async and await remain experimental in v0.1.0. The executable subset supports named functions with required value-type parameters, `Promise<void>` and supported value-type payloads, top-level suspension points, explicit value returns, `return await`, supported value-type locals, and immutable string literals preserved across suspensions.
+Async and await remain experimental in v0.1.0. Promise settlement is callback-driven without busy-wait. Aggregate operations preserve input order, retain losing inputs until settlement, apply checked allocation limits, and use the first settlement observed for races. Continuation callbacks are scheduled rather than invoked inline, and returned Promises are flattened. The full public method surface remains gated by the Promise-library phase even though these runtime foundations and editor signatures are available.

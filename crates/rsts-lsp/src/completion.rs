@@ -396,7 +396,7 @@ pub(super) fn promise_static_completion_items() -> Vec<CompletionItem> {
         ),
         (
             "reject",
-            "<T>(reason: string) => Promise<T>",
+            "<T>(reason: Error) => Promise<T>",
             "reject(${1:reason})",
         ),
         (
@@ -429,9 +429,9 @@ pub(super) fn promise_static_completion_items() -> Vec<CompletionItem> {
     .map(|(label, detail, insert_text)| CompletionItem {
         label: label.to_string(),
         kind: Some(CompletionItemKind::METHOD),
-        detail: Some(format!("planned {detail}")),
+        detail: Some(detail.to_string()),
         documentation: Some(Documentation::String(
-            "Planned native Promise API; runtime/codegen support is not implemented yet."
+            "Native Promise API. Availability is gated by the documented language subset."
                 .to_string(),
         )),
         insert_text: Some(insert_text.to_string()),
@@ -487,7 +487,7 @@ pub(super) fn promise_completion_items(payload: &Type) -> Vec<CompletionItem> {
         ),
         (
             "catch",
-            "catch(onRejected: (reason: string) => T) => Promise<T>".to_string(),
+            "catch(onRejected: (reason: Error) => T) => Promise<T>".to_string(),
             "catch(${1:onRejected})",
         ),
         (
@@ -500,9 +500,9 @@ pub(super) fn promise_completion_items(payload: &Type) -> Vec<CompletionItem> {
     .map(|(label, detail, insert_text)| CompletionItem {
         label: label.to_string(),
         kind: Some(CompletionItemKind::METHOD),
-        detail: Some(format!("planned {detail}")),
+        detail: Some(detail),
         documentation: Some(Documentation::String(
-            "Planned native Promise API; runtime/codegen support is not implemented yet."
+            "Native Promise continuation. The callback is scheduled and never runs inline during settlement."
                 .to_string(),
         )),
         insert_text: Some(insert_text.to_string()),
@@ -807,6 +807,11 @@ pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
         ("never", "bottom type"),
         ("Array", "generic array type"),
         ("Promise", "native async result type"),
+        ("Error", "native asynchronous error type"),
+        (
+            "AggregateError",
+            "ordered asynchronous aggregate error type",
+        ),
         ("HttpRouter", "native HTTP router type"),
         ("CorsOptions", "native CORS options type"),
     ]

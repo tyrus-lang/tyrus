@@ -1161,8 +1161,26 @@ pub(super) fn native_promise_hover_at(
     let token = tokens.iter().find(|token| {
         token.range.start <= offset
             && offset <= token.range.end
-            && matches!(&token.token, rsts_core::lexer::Token::Ident(name) if name == "Promise")
+            && matches!(&token.token, rsts_core::lexer::Token::Ident(name) if matches!(name.as_str(), "Promise" | "Error" | "AggregateError"))
     })?;
+    let name = match &token.token {
+        rsts_core::lexer::Token::Ident(name) => name.as_str(),
+        _ => unreachable!(),
+    };
+    if name == "Error" {
+        return Some((
+            token.range.clone(),
+            "Native asynchronous error type.\n\n```rsts\ninterface Error {\n    readonly message: string;\n}\n```"
+                .to_string(),
+        ));
+    }
+    if name == "AggregateError" {
+        return Some((
+            token.range.clone(),
+            "Ordered asynchronous aggregate error used when every input Promise is rejected.\n\n```rsts\ninterface AggregateError {\n    readonly message: string;\n    readonly errors: Error[];\n}\n```"
+                .to_string(),
+        ));
+    }
     Some((
         token.range.clone(),
         [
@@ -1172,7 +1190,7 @@ pub(super) fn native_promise_hover_at(
             "Promise<T>",
             "```",
             "",
-            "`Promise<T>` is parsed and type-checked today. Native async lowering, executor integration, and Promise method codegen are still pending.",
+            "`Promise<T>` is the native asynchronous result type. Async lowering, suspension, failure propagation, task scheduling, and ownership-aware runtime primitives are available; the public Promise method surface is enabled only as each method completes its runtime and codegen gates.",
         ]
         .join("\n"),
     ))

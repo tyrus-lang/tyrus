@@ -1228,6 +1228,17 @@ impl BorrowChecker {
                     || (matches!(method.as_str(), "isArray" | "of" | "from")
                         && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "Array")
                         && self.lookup("Array").is_none())
+                    || (matches!(
+                        method.as_str(),
+                        "resolve"
+                            | "reject"
+                            | "all"
+                            | "allSettled"
+                            | "any"
+                            | "race"
+                            | "withResolvers"
+                    ) && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "Promise")
+                        && self.lookup("Promise").is_none())
                     || (method == "exit"
                         && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "process")
                         && self.lookup("process").is_none());

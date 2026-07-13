@@ -1343,9 +1343,24 @@ impl<'a> NodeSpanCollector<'a> {
             } => {
                 start = self.expression(object).start;
                 self.seek(|token| matches!(token, Token::Ident(name) if name == method));
+                let callee = if matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "Promise")
+                {
+                    format!("Promise.{method}")
+                } else {
+                    method.clone()
+                };
+                let mut arguments = Vec::with_capacity(args.len());
                 for arg in args {
-                    self.expression(arg);
+                    arguments.push(self.expression(arg));
                 }
+                self.seek(|token| matches!(token, Token::RParen));
+                self.calls.push(CallSite {
+                    callee,
+                    arguments,
+                    arg_offset: 0,
+                    piped_value: None,
+                    range: start..self.last_end(),
+                });
             }
             ExprKind::ArrowFn { params, body, .. } => {
                 for param in params {
@@ -1920,13 +1935,13 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
             "await the promise, return it from the async function, or store it for an explicit later await"
                 .to_string(),
         ),
-        "async-try-not-supported" => Some(
-            "move the error-handling block outside the async function until asynchronous rejection propagation is available"
-                .to_string(),
-        ),
         "async-await-non-promise" => {
             Some("remove `await` or change the expression to return `Promise<T>`".to_string())
         }
+        "async-external-thenable" => Some(
+            "return a native `Promise<T>` from an async rsts function instead of exposing a thenable object"
+                .to_string(),
+        ),
         "http-invalid-error-code" => {
             let suggested = subject.and_then(http_error_code_suggestion);
             Some(match suggested {

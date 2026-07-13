@@ -791,6 +791,9 @@ impl Backend {
         analysis: &DocumentAnalysis,
         callee: &str,
     ) -> Option<CallSignature> {
+        if let Some(signature) = native_promise_call_signature(callee) {
+            return Some(signature);
+        }
         let Some(symbol) = analysis.symbol_named(callee) else {
             return None;
         };
@@ -830,6 +833,37 @@ impl Backend {
                 detail: Some(target.ty.clone()),
             })
     }
+}
+
+pub(super) fn native_promise_call_signature(callee: &str) -> Option<CallSignature> {
+    let (parameters, detail) = match callee {
+        "Promise.resolve" => (vec!["value"], "(value: T) => Promise<T>"),
+        "Promise.reject" => (vec!["reason"], "(reason: Error) => Promise<unknown>"),
+        "Promise.all" => (vec!["values"], "(values: Promise<T>[]) => Promise<T[]>"),
+        "Promise.allSettled" => (
+            vec!["values"],
+            "(values: Promise<T>[]) => Promise<PromiseSettledResult<T>[]>",
+        ),
+        "Promise.any" | "Promise.race" => (vec!["values"], "(values: Promise<T>[]) => Promise<T>"),
+        "Promise.withResolvers" => (Vec::new(), "() => PromiseWithResolvers<T>"),
+        "then" => (
+            vec!["onFulfilled"],
+            "(onFulfilled: (value: T) => U | Promise<U>) => Promise<U>",
+        ),
+        "catch" => (
+            vec!["onRejected"],
+            "(onRejected: (reason: Error) => T | Promise<T>) => Promise<T>",
+        ),
+        "finally" => (
+            vec!["onFinally"],
+            "(onFinally: () => void | Promise<void>) => Promise<T>",
+        ),
+        _ => return None,
+    };
+    Some(CallSignature {
+        parameters: parameters.into_iter().map(str::to_string).collect(),
+        detail: Some(detail.to_string()),
+    })
 }
 
 fn parameter_names(symbol: &Symbol) -> Vec<String> {
