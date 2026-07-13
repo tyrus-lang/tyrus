@@ -285,6 +285,57 @@ const CASES: &[Case] = &[
         accepted: "[1, 2]",
         rejected: "[1, 1]",
     },
+    // ── Unicode ──────────────────────────────────────────────────────────────
+    //
+    // The string rules are the ones a sampled table is weakest at: an ASCII-only
+    // corpus agrees under almost any implementation, so it would not notice one
+    // side counting bytes or testing case character by character. These are the
+    // values where a wrong implementation gives a different answer.
+    //
+    // `"ção"` is three characters and five bytes: a length measured in bytes
+    // would make `@maxLength(3)` reject it.
+    Case {
+        decorator: "@maxLength(3)",
+        ty: "string",
+        accepted: "\"ção\"",
+        rejected: "\"ções\"",
+    },
+    Case {
+        decorator: "@length(3)",
+        ty: "string",
+        accepted: "\"ção\"",
+        rejected: "\"ções\"",
+    },
+    // `ß` is lowercase, and it uppercases to `SS` — so it is not uppercase,
+    // although it has no uppercase form of its own.
+    Case {
+        decorator: "@isLowercase()",
+        ty: "string",
+        accepted: "\"ß\"",
+        rejected: "\"İ\"",
+    },
+    // The Turkish dotted `İ` is uppercase; lowercasing it yields two code
+    // points, which is why the rule is a round trip and not a per-character test.
+    Case {
+        decorator: "@isUppercase()",
+        ty: "string",
+        accepted: "\"İ\"",
+        rejected: "\"ß\"",
+    },
+    // A non-breaking space is whitespace, so a string made of one is blank and
+    // a string ending in one is not trimmed.
+    Case {
+        decorator: "@notBlank()",
+        ty: "string",
+        accepted: "\"á\"",
+        rejected: "\"\u{00a0}\"",
+    },
+    Case {
+        decorator: "@isTrimmed()",
+        ty: "string",
+        accepted: "\"á\"",
+        rejected: "\"á\u{00a0}\"",
+    },
     // ── Values ───────────────────────────────────────────────────────────────
     Case {
         decorator: "@in([1, 2])",

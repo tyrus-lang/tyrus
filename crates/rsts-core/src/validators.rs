@@ -593,11 +593,11 @@ pub fn validate_literal_value(
         "length" => string_len(value)
             .zip(integer_arg_value(&decorator.args, 0))
             .map(|(actual, exact)| actual == exact),
-        "notEmpty" => string_value(value).map(|actual| !actual.is_empty()),
-        "notBlank" => string_value(value).map(|actual| !actual.trim().is_empty()),
-        "isTrimmed" => string_value(value).map(|actual| actual.trim() == actual),
-        "isLowercase" => string_value(value).map(|actual| actual.to_lowercase() == actual),
-        "isUppercase" => string_value(value).map(|actual| actual.to_uppercase() == actual),
+        "notEmpty" => string_value(value).map(rsts_validators::is_not_empty),
+        "notBlank" => string_value(value).map(rsts_validators::is_not_blank),
+        "isTrimmed" => string_value(value).map(rsts_validators::is_trimmed),
+        "isLowercase" => string_value(value).map(rsts_validators::is_lowercase),
+        "isUppercase" => string_value(value).map(rsts_validators::is_uppercase),
         "startsWith" => string_value(value)
             .zip(string_arg_value(&decorator.args, 0))
             .map(|(actual, prefix)| actual.starts_with(prefix)),
@@ -1548,7 +1548,7 @@ fn string_value(expr: &Expr) -> Option<&str> {
 }
 
 fn string_len(expr: &Expr) -> Option<i64> {
-    string_value(expr).map(|value| value.chars().count() as i64)
+    string_value(expr).map(|value| rsts_validators::char_count(value) as i64)
 }
 
 fn array_len(expr: &Expr) -> Option<i64> {

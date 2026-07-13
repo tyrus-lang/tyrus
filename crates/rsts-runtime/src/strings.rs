@@ -582,7 +582,7 @@ pub unsafe extern "C" fn rsts_string_len(s: *const c_char) -> i64 {
     let Ok(text) = text(s) else {
         return -1;
     };
-    text.chars().count() as i64
+    rsts_validators::char_count(&text) as i64
 }
 
 #[no_mangle]
@@ -590,7 +590,7 @@ pub unsafe extern "C" fn rsts_string_not_blank(s: *const c_char) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
-    i64::from(!text.trim().is_empty())
+    i64::from(rsts_validators::is_not_blank(&text))
 }
 
 #[no_mangle]
@@ -598,7 +598,7 @@ pub unsafe extern "C" fn rsts_string_is_trimmed(s: *const c_char) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
-    i64::from(text.trim() == text)
+    i64::from(rsts_validators::is_trimmed(&text))
 }
 
 #[no_mangle]
@@ -606,7 +606,7 @@ pub unsafe extern "C" fn rsts_string_is_lowercase(s: *const c_char) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
-    i64::from(text.to_lowercase() == text)
+    i64::from(rsts_validators::is_lowercase(&text))
 }
 
 #[no_mangle]
@@ -614,7 +614,7 @@ pub unsafe extern "C" fn rsts_string_is_uppercase(s: *const c_char) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
-    i64::from(text.to_uppercase() == text)
+    i64::from(rsts_validators::is_uppercase(&text))
 }
 
 #[no_mangle]

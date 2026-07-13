@@ -378,9 +378,104 @@ fn env_resolve_one(
     resolved
 }
 
+// ── String rules ──────────────────────────────────────────────────────────────
+//
+// The rules behind `@minLength`, `@notBlank`, `@isLowercase` and their kin.
+// Each one used to be written twice — once in the compiler, to decide a literal,
+// and once in the runtime, to decide a dynamic value — and the two copies agreed
+// only by coincidence. These are the single source both call, so they cannot
+// drift apart.
+//
+// Only rules live here. `startsWith`, `endsWith` and `includes` are `String`
+// methods of the language that both sides take straight from the standard
+// library; there is no rsts rule in them to diverge on, and moving them into a
+// validators crate would file them under the wrong heading.
+
+/// The length of a string as rsts counts it: in characters, not bytes.
+///
+/// This is the definition `.length` and `@minLength` share. Counting bytes on
+/// one side would make `@maxLength(3)` accept `"ção"` for one and reject it for
+/// the other.
+pub fn char_count(value: &str) -> usize {
+    value.chars().count()
+}
+
+pub fn is_not_empty(value: &str) -> bool {
+    !value.is_empty()
+}
+
+pub fn is_not_blank(value: &str) -> bool {
+    !value.trim().is_empty()
+}
+
+pub fn is_trimmed(value: &str) -> bool {
+    value.trim() == value
+}
+
+/// Whether lowercasing the string would leave it unchanged.
+///
+/// Stated as a round trip rather than "every character is lowercase" because
+/// case in Unicode is not a property of single characters: `ß` uppercases to
+/// `SS`, and the Turkish dotted `İ` lowercases to two code points.
+pub fn is_lowercase(value: &str) -> bool {
+    value.to_lowercase() == value
+}
+
+pub fn is_uppercase(value: &str) -> bool {
+    value.to_uppercase() == value
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_string_is_measured_in_characters_and_not_bytes() {
+        assert_eq!(char_count("ção"), 3);
+        assert_eq!("ção".len(), 5, "the byte length is the wrong answer");
+        assert_eq!(char_count(""), 0);
+    }
+
+    #[test]
+    fn blankness_is_about_whitespace_and_emptiness_is_about_length() {
+        assert!(is_not_empty(" "), "a space is a character");
+        assert!(!is_not_blank(" "), "but it is still blank");
+        assert!(!is_not_empty(""));
+        assert!(!is_not_blank(""));
+        assert!(is_not_blank("a"));
+        // Whitespace rsts must recognize beyond the ASCII space.
+        assert!(!is_not_blank("\u{00a0}\t\n"));
+    }
+
+    #[test]
+    fn trimming_looks_at_unicode_whitespace() {
+        assert!(is_trimmed("a b"));
+        assert!(!is_trimmed(" a"));
+        assert!(!is_trimmed("a\u{00a0}"));
+    }
+
+    #[test]
+    fn case_is_a_round_trip_and_not_a_property_of_each_character() {
+        assert!(is_lowercase("abc"));
+        assert!(!is_lowercase("Abc"));
+        assert!(is_uppercase("ABC"));
+        assert!(!is_uppercase("Abc"));
+
+        // `ß` is already lowercase, and uppercasing it yields `SS` — so it is
+        // not uppercase, even though it has no uppercase form of its own.
+        assert!(is_lowercase("ß"));
+        assert!(!is_uppercase("ß"));
+        assert!(is_uppercase("SS"));
+
+        // The Turkish dotted `İ` lowercases into two code points, so it is not
+        // lowercase; it is already uppercase.
+        assert!(!is_lowercase("İ"));
+        assert!(is_uppercase("İ"));
+
+        // A string with no cased characters is both.
+        assert!(is_lowercase("123"));
+        assert!(is_uppercase("123"));
+    }
 
     #[test]
     fn validates_email_addresses() {
