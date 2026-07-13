@@ -863,6 +863,28 @@ fn unused_promise_diagnostic_publishes_the_discarded_call_range() {
 }
 
 #[test]
+fn async_try_diagnostic_is_published_without_an_unsafe_quick_fix() {
+    let source = "async function load(): Promise<void> { try { return; } catch (error: string) { console.log(error); } }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-try-not-supported")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    assert_eq!(
+        lsp.range.start,
+        byte_range_to_lsp(
+            source,
+            source.find("try").unwrap()..source.find("try").unwrap() + 3
+        )
+        .start
+    );
+    assert!(diagnostic.help.iter().any(|help| help.contains("outside")));
+}
+
+#[test]
 fn await_missing_expression_diagnostic_exposes_await_range() {
     let source = "async function load(): Promise<void> { await; }\n";
     let analysis = analyze(source);
@@ -1542,6 +1564,22 @@ fn promise_instance_completion_lists_planned_javascript_methods() {
         .detail
         .as_deref()
         .is_some_and(|detail| detail.contains("value: i32")));
+}
+
+#[test]
+fn tasks_sleep_native_metadata_exposes_promise_signature() {
+    assert_eq!(
+        crate::native::native_import_detail("rsts:tasks", "sleep"),
+        Some("(ms: u64) => Promise<void>")
+    );
+    assert_eq!(
+        crate::native::native_parameter_names("rsts:tasks", "sleep"),
+        Some(vec!["ms".to_string()])
+    );
+    assert_eq!(
+        crate::native::native_import_example("rsts:tasks", "sleep", "delay"),
+        Some("await delay(500);".to_string())
+    );
 }
 
 #[test]

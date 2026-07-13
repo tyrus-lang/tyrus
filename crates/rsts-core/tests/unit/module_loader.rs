@@ -56,6 +56,14 @@ fn resolves_local_and_native_named_imports() {
 }
 
 #[test]
+fn exposes_tasks_sleep_as_a_native_promise_function() {
+    let (ty, fields, alias) = native_export_info("rsts:tasks", "sleep").unwrap();
+    assert_eq!(ty, crate::tasks::sleep_type());
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+}
+
+#[test]
 fn resolves_native_http_router_import() {
     let root = std::env::temp_dir().join(format!("rsts-http-module-test-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

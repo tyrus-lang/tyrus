@@ -935,6 +935,28 @@ impl<'ctx> Codegen<'ctx> {
                 match callee.as_str() {
                     "__rsts_fs_readFileSync" => return self.emit_read_file_sync(args),
                     "__rsts_fs_writeFileSync" => return self.emit_write_file_sync(args),
+                    "__rsts_tasks_sleep" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `sleep` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let milliseconds = self.emit_expr_as(&args[0], &Type::U64)?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let sleep = self.declare_libc_fn(
+                            "rsts_tasks_sleep",
+                            &[self.context.i64_type().into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(sleep, &[milliseconds.into()], "tasks.sleep")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
                     "__rsts_http_serve" => return self.emit_http_serve(args),
                     "__rsts_http_createRouter" => return self.emit_http_router_new(args),
                     _ => {}
@@ -1188,13 +1210,20 @@ impl<'ctx> Codegen<'ctx> {
             Expr {
                 kind:
                     ExprKind::ArrowFn {
+                        is_async,
                         params,
                         ret_type,
                         body,
                         ..
                     },
                 ..
-            } => self.emit_arrow_fn(params, ret_type, body, true),
+            } => {
+                if *is_async {
+                    self.emit_async_arrow_fn(params, ret_type, body)
+                } else {
+                    self.emit_arrow_fn(params, ret_type, body, true)
+                }
+            }
             Expr {
                 kind: ExprKind::TypeAssert { value, ty },
                 ..
@@ -1462,6 +1491,7 @@ impl<'ctx> Codegen<'ctx> {
                 Expr {
                     kind:
                         ExprKind::ArrowFn {
+                            is_async,
                             params,
                             ret_type,
                             body,
@@ -1479,6 +1509,7 @@ impl<'ctx> Codegen<'ctx> {
                 body,
                 expected_params,
                 expected_return,
+                *is_async,
                 true,
             ),
             (
@@ -2802,6 +2833,43 @@ impl<'ctx> Codegen<'ctx> {
         Ok(closure.into())
     }
 
+    fn emit_async_arrow_fn(
+        &mut self,
+        params: &[Param],
+        ret_type: &Type,
+        body: &[Stmt],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if params
+            .iter()
+            .any(|parameter| matches!(parameter.ty, Type::Infer))
+            || matches!(ret_type, Type::Infer)
+        {
+            return Err(
+                "error: async closure requires explicit parameter and return types during code generation"
+                    .to_string(),
+            );
+        }
+        let captures = closure_captures(params, body);
+        if !captures.is_empty() {
+            let mut captures = captures.into_iter().collect::<Vec<_>>();
+            captures.sort();
+            return Err(format!(
+                "error: async closure capture is not implemented yet; captured `{}`",
+                captures.join("`, `")
+            ));
+        }
+        let symbol = format!("__rsts_async_arrow_{}", self.arrow_fn_count);
+        self.arrow_fn_count += 1;
+        let outer_block = self.builder.get_insert_block();
+        self.forward_declare_fn(&symbol, params, ret_type);
+        self.emit_async_function(&symbol, params, ret_type, body)?;
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        self.materialize_function_value(&symbol)
+            .ok_or_else(|| "internal: async closure was not registered".to_string())?
+    }
+
     pub(super) fn emit_contextual_arrow_fn(
         &mut self,
         params: &[Param],
@@ -2809,6 +2877,7 @@ impl<'ctx> Codegen<'ctx> {
         body: &[Stmt],
         expected_params: &[Type],
         expected_return: &Type,
+        is_async: bool,
         is_escaping: bool,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let params = params
@@ -2841,7 +2910,11 @@ impl<'ctx> Codegen<'ctx> {
                 "error: cannot infer callback return type during code generation".to_string(),
             );
         }
-        self.emit_arrow_fn(&params, &return_type, body, is_escaping)
+        if is_async {
+            self.emit_async_arrow_fn(&params, &return_type, body)
+        } else {
+            self.emit_arrow_fn(&params, &return_type, body, is_escaping)
+        }
     }
 
     pub(super) fn emit_closure_call(

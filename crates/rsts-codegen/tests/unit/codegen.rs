@@ -110,6 +110,47 @@ fn emits_named_async_await_and_return_await_payload() {
 }
 
 #[test]
+fn emits_a_noncapturing_async_closure() {
+    let source = r#"
+        function setup(): void {
+            const task = async (value: i32): Promise<i32> => {
+                return value + 1;
+            };
+        }
+
+        async function main(): Promise<void> {
+            setup();
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-closure-{}", std::process::id()));
+    compile(&program, "async_closure", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("__rsts_async_arrow_"));
+    assert!(ir.contains("__rsts_async_poll___rsts_async_arrow_"));
+    assert!(ir.contains("__rsts_fnval___rsts_async_arrow_"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn rejects_async_closure_capture_explicitly() {
+    let error = compile_error(
+        r#"
+            function setup(): void {
+                const captured: i32 = 41;
+                const task = async (): Promise<i32> => {
+                    return captured + 1;
+                };
+            }
+        "#,
+    );
+    assert!(error.contains("async closure capture is not implemented yet"));
+    assert!(error.contains("captured `captured`"));
+}
+
+#[test]
 fn rejects_owned_async_return_payload_until_frame_cleanup_is_defined() {
     let error = compile_error(
         r#"
@@ -154,6 +195,24 @@ fn emits_multiple_top_level_await_states_in_async_main() {
     assert!(ir.contains("async.state.1"));
     assert!(ir.contains("async.state.2"));
     assert!(ir.contains("async.is_state.2"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn emits_nonblocking_tasks_sleep_as_an_awaitable_promise() {
+    let source = r#"
+        async function main(): Promise<void> {
+            await __rsts_tasks_sleep(1);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-tasks-sleep-{}", std::process::id()));
+    compile(&program, "tasks_sleep", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("call ptr @rsts_tasks_sleep(i64 1)"));
+    assert!(ir.contains("rsts_promise_on_settle"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }

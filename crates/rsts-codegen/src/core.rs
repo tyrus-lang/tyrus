@@ -1791,7 +1791,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn emit_async_function(
+    pub(super) fn emit_async_function(
         &mut self,
         name: &str,
         params: &[Param],
@@ -2689,16 +2689,15 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
             body,
             ..
         } => {
-            if *is_async {
-                return Err("error: async function codegen is not implemented yet".to_string());
-            }
             for param in params {
                 validate_codegen_type(&param.ty)?;
                 if let Some(default_value) = &param.default_value {
                     validate_codegen_expr(default_value)?;
                 }
             }
-            validate_codegen_type(ret_type)?;
+            if !*is_async {
+                validate_codegen_type(ret_type)?;
+            }
             validate_codegen_stmts(body)?;
         }
         ExprKind::ObjectLit(fields) => {

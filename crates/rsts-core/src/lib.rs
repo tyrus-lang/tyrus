@@ -37,6 +37,7 @@ pub mod parser;
 pub mod project;
 pub mod span;
 pub mod style_text;
+pub mod tasks;
 pub mod type_checker;
 pub mod type_resolve;
 pub mod validators;

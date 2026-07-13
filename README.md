@@ -2432,6 +2432,8 @@ The borrow checker treats `await` as a suspension point. Stored references and r
 
 Promise operations can settle across threads, and supported `await` expressions suspend without busy-wait until the awaited operation completes. Discarded Promises are rejected so asynchronous work cannot silently outlive the program boundary. User-facing Promise construction, error propagation, cancellation APIs, nested suspension points, and Promise method execution remain pending.
 
+The native `rsts:tasks` module provides `sleep(ms: u64): Promise<void>` as the first standalone asynchronous operation. `await sleep(ms)` suspends the current async function without blocking an executor thread; the blocking global `sleep` form is intentionally not supported.
+
 ### Modules
 
 Local modules use named imports and declaration exports. Relative imports may include the `.rsts` extension or omit it:

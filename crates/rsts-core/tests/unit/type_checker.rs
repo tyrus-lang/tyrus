@@ -1172,6 +1172,14 @@ fn rejects_a_discarded_async_function_promise() {
 }
 
 #[test]
+fn rejects_async_try_until_rejection_propagation_exists() {
+    assert_error(
+        "async function load(): Promise<void> { try { return; } catch (error: string) { console.log(error); } }",
+        "async-try-not-supported",
+    );
+}
+
+#[test]
 fn rejects_undeclared_identifier() {
     assert_error("missing();", "E0425");
 }

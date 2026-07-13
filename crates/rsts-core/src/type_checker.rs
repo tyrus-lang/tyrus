@@ -2102,6 +2102,19 @@ impl TypeChecker {
                 catch_body,
                 finally_body,
             } => {
+                if self
+                    .async_function_stack
+                    .last()
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    self.error_at(
+                        "async-try-not-supported",
+                        "async `try`/`catch`/`finally` requires asynchronous error propagation, which is not implemented yet"
+                            .to_string(),
+                        statement.span,
+                    );
+                }
                 self.branch_depth += 1;
                 self.try_catch_type.push(catch_type.clone());
                 self.check_block(try_body);

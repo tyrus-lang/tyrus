@@ -1,0 +1,14 @@
+---
+title: Tasks
+description: Suspende funciones async de rsts sin bloquear threads del executor.
+---
+
+# Tasks
+
+Importa utilidades de tareas async desde `rsts:tasks`.
+
+## `sleep`
+
+`sleep(ms: u64): Promise<void>` se resuelve después de la cantidad solicitada de milisegundos sin bloquear una thread del executor. La Promise debe consumirse con `await`, retornarse o almacenarse para un await posterior explícito.
+
+<!-- @include: ../../../.fragments/modules/tasks/sleep.md -->

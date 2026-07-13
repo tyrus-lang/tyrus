@@ -187,6 +187,23 @@ pub unsafe extern "C" fn rsts_async_block_on(promise: *mut RstsPromise) -> i32 {
     }
 }
 
+/// Return a Promise that settles after `milliseconds` without blocking an executor thread.
+#[no_mangle]
+pub extern "C" fn rsts_tasks_sleep(milliseconds: u64) -> *mut RstsPromise {
+    let promise = crate::rsts_promise_pending();
+    unsafe { crate::rsts_promise_retain(promise) };
+    let promise_address = promise as usize;
+    executor().spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(milliseconds)).await;
+        let promise = promise_address as *mut RstsPromise;
+        unsafe {
+            crate::rsts_promise_fulfill(promise, std::ptr::null_mut(), None);
+            crate::rsts_promise_free(promise);
+        }
+    });
+    promise
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,6 +298,22 @@ mod tests {
             rsts_async_task_free(task);
             rsts_promise_free(result);
             rsts_promise_free(dependency);
+        }
+    }
+
+    #[test]
+    fn task_sleep_is_pending_before_settling_without_blocking_the_caller() {
+        let started = std::time::Instant::now();
+        let promise = rsts_tasks_sleep(20);
+        assert!(started.elapsed() < std::time::Duration::from_millis(15));
+        unsafe {
+            assert_eq!(
+                crate::rsts_promise_state(promise),
+                crate::RSTS_PROMISE_PENDING
+            );
+            assert_eq!(rsts_async_block_on(promise), 0);
+            assert!(started.elapsed() >= std::time::Duration::from_millis(15));
+            crate::rsts_promise_free(promise);
         }
     }
 }

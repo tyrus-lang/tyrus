@@ -1920,6 +1920,10 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
             "await the promise, return it from the async function, or store it for an explicit later await"
                 .to_string(),
         ),
+        "async-try-not-supported" => Some(
+            "move the error-handling block outside the async function until asynchronous rejection propagation is available"
+                .to_string(),
+        ),
         "async-await-non-promise" => {
             Some("remove `await` or change the expression to return `Promise<T>`".to_string())
         }

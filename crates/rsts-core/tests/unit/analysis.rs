@@ -1372,6 +1372,25 @@ fn unused_promise_points_at_the_discarded_call_with_shutdown_help() {
 }
 
 #[test]
+fn async_try_diagnostic_points_at_the_error_handling_statement() {
+    let source = "async function load(): Promise<void> { try { return; } catch (error: string) { console.log(error); } }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-try-not-supported")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let start = source.find("try").unwrap();
+    assert_eq!(diagnostic.range.start, start);
+    assert!(source[diagnostic.range.clone()].starts_with("try"));
+    assert!(source[diagnostic.range.clone()].ends_with('}'));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("outside the async function")));
+}
+
+#[test]
 fn await_missing_expression_diagnostic_points_at_await_keyword() {
     let source = "async function load(): Promise<void> { await; }\n";
     let analysis = analyze(source);

@@ -220,6 +220,7 @@ impl<'ctx> Codegen<'ctx> {
         // by pointer rather than moved.  Stored function values are emitted as-is.
         let closure = match callback.kind() {
             ExprKind::ArrowFn {
+                is_async,
                 params: fn_params,
                 ret_type,
                 body,
@@ -230,6 +231,7 @@ impl<'ctx> Codegen<'ctx> {
                 body,
                 &params,
                 return_type,
+                *is_async,
                 false,
             )?,
             _ => self.emit_expr_as(callback, &callback_type)?,
