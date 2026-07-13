@@ -1051,6 +1051,43 @@ fn accepts_async_function_returning_promise_payload() {
 }
 
 #[test]
+fn accepts_non_async_promise_delegation_and_rejects_a_non_promise_value() {
+    assert_eq!(
+        diagnostics(
+            r#"
+                function forward(value: Promise<i32>): Promise<i32> {
+                    return value;
+                }
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    assert_error("function invalid(): Promise<i32> { return 1; }", "E0308");
+}
+
+#[test]
+fn narrows_optional_and_union_payloads_after_await() {
+    let source = r#"
+        async function inspectOptional(value: Promise<string?>): Promise<void> {
+            const result = await value;
+            if (result) {
+                console.log(result.length);
+            }
+        }
+
+        async function inspectUnion(value: Promise<string | i32>): Promise<void> {
+            const result = await value;
+            if (typeof result === "string") {
+                console.log(result.length);
+            } else {
+                console.log(result + 1);
+            }
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn rejects_promise_with_wrong_arity() {
     assert_error(
         "const value: Promise<i32, string> = 1;",
