@@ -2786,6 +2786,7 @@ impl TypeChecker {
                     let expected = value_type_to_type(&object_fields[index].1);
                     if let Some(expected) = expected {
                         self.require_assignable(&expected, &actual, name, "E0308");
+                        self.require_integer_literal_fits(&expected, value);
                     }
                     object_fields[index].1 = actual;
                 }
@@ -3803,6 +3804,8 @@ impl TypeChecker {
                         expression_subject(arg).or(Some(callee)),
                     );
                 }
+                let expected = expected.clone();
+                self.require_integer_literal_fits(&expected, arg);
             }
         }
         self.validate_decorated_call_arguments(callee, args);
@@ -5456,6 +5459,25 @@ impl TypeChecker {
     /// the binding that holds it.
     fn require_integer_literal_fits(&mut self, expected: &Type, value: &Expr) {
         let expected = transparent_type(expected).clone();
+        // An object literal carries its own literals: `{ red: 300 }` against a
+        // `{ red: u8 }` is the same error, one level down.
+        if let ExprKind::ObjectLit(fields) = value.kind() {
+            let declared = match &expected {
+                Type::Object(fields) => Some(fields.clone()),
+                Type::Named(name) => self.interfaces.get(name).cloned(),
+                _ => None,
+            };
+            if let Some(declared) = declared {
+                for (name, field_value) in fields {
+                    let Some(field) = declared.iter().find(|field| &field.name == name) else {
+                        continue;
+                    };
+                    let field_ty = field.ty.clone();
+                    self.require_integer_literal_fits(&field_ty, field_value);
+                }
+            }
+            return;
+        }
         let Some((min, max)) = integer_type_bounds(&expected) else {
             return;
         };

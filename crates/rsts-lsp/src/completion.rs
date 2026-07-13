@@ -617,9 +617,13 @@ fn parse_completion_type(source: &str) -> Option<Type> {
         return parse_completion_type(inner).map(|ty| Type::Optional(Box::new(ty)));
     }
     Some(match source {
+        "i8" => Type::I8,
+        "i16" => Type::I16,
         "i32" => Type::I32,
         "i64" => Type::I64,
         "i128" => Type::I128,
+        "u8" => Type::U8,
+        "u16" => Type::U16,
         "u32" => Type::U32,
         "u64" => Type::U64,
         "u128" => Type::U128,
@@ -791,9 +795,13 @@ fn function_completion_item(label: &str, detail: &str, insert_text: &str) -> Com
 
 pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
     let mut items = [
+        ("i8", "8-bit signed integer"),
+        ("i16", "16-bit signed integer"),
         ("i32", "32-bit signed integer"),
         ("i64", "64-bit signed integer"),
         ("i128", "128-bit signed integer"),
+        ("u8", "8-bit unsigned integer"),
+        ("u16", "16-bit unsigned integer"),
         ("u32", "32-bit unsigned integer"),
         ("u64", "64-bit unsigned integer"),
         ("u128", "128-bit unsigned integer"),

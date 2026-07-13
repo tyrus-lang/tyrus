@@ -16,10 +16,14 @@ rsts uses TypeScript-shaped type annotations with native semantics enforced by t
 | Type | Use it for | Example |
 |------|------------|---------|
 | `boolean` | Truth values and branch conditions. | `const enabled: boolean = true;` |
+| `i8` | Bytes and small signed values, one byte wide. | `const delta: i8 = -8;` |
+| `i16` | Small signed values, two bytes wide. | `const offset: i16 = -1024;` |
 | `i32` | Default signed integer for counters, IDs, and most arithmetic. | `const count: i32 = 42;` |
 | `i64` | Large signed integers, timestamps, and persisted identifiers. | `const micros: i64 = 1720000000000;` |
 | `i128` | Very large signed integer calculations. | `const ledger: i128 = 9000000000000000000;` |
 | `isize` | Pointer-sized signed indexes and native-size values. | `const offset: isize = -1;` |
+| `u8` | Bytes, protocol codes, and color channels. | `const red: u8 = 255;` |
+| `u16` | Ports, code points, and two-byte protocol fields. | `const port: u16 = 8080;` |
 | `u32` | Unsigned counters and sizes that fit in 32 bits. | `const size: u32 = 4096;` |
 | `u64` | Large unsigned counters and identifiers. | `const sequence: u64 = 10000000000;` |
 | `u128` | Very large unsigned integer calculations. | `const mask: u128 = 340282366920938463463374607431768211455;` |
@@ -40,7 +44,7 @@ Use signed integers (`i*`) when values can be negative. Use unsigned integers (`
 const inferredInteger = 42;
 const inferredFloat = 3.14;
 const explicitId: i64 = 42;
-const byte: u32 = 255;
+const byte: u8 = 255;
 const price: f64 = 19.99;
 ```
 
@@ -70,6 +74,10 @@ const largestFloat: f128 = f128.MAX;
 
 Unsigned integer `MIN` is always zero. `isize` and `usize` are as wide as a pointer on the machine the program is built for, so their bounds are not fixed by the language: they expose no `MIN` or `MAX`, and a fixed-width type should be used when the limit itself matters.
 
+
+::: warning An integer literal must fit its type
+`const byte: u8 = 300;` is a compile error (`E0706`) anchored on the literal, never a value that wraps silently. The editor offers a quick fix that widens the type to the narrowest one holding the value.
+:::
 ## Optional Types
 
 `T?` represents a value that may be absent. rsts has no `undefined` and no `null` value: absence is not a value, it is the state of a `T?` that has no value.

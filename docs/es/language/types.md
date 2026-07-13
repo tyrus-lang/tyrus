@@ -16,10 +16,14 @@ rsts usa anotaciones de tipo con forma TypeScript y semántica nativa aplicada p
 | Tipo | Úsalo para | Ejemplo |
 |------|------------|---------|
 | `boolean` | Valores de verdad y condiciones de branch. | `const enabled: boolean = true;` |
+| `i8` | Bytes y valores con signo pequeños, de un byte de ancho. | `const delta: i8 = -8;` |
+| `i16` | Valores con signo pequeños, de dos bytes de ancho. | `const offset: i16 = -1024;` |
 | `i32` | Entero con signo default para contadores, IDs y la mayoría de la aritmética. | `const count: i32 = 42;` |
 | `i64` | Enteros con signo grandes, timestamps e identificadores persistidos. | `const micros: i64 = 1720000000000;` |
 | `i128` | Cálculos enteros con signo muy grandes. | `const ledger: i128 = 9000000000000000000;` |
 | `isize` | Índices con signo pointer-sized y valores de tamaño nativo. | `const offset: isize = -1;` |
+| `u8` | Bytes, códigos de protocolo y canales de color. | `const red: u8 = 255;` |
+| `u16` | Puertos, code points y campos de protocolo de dos bytes. | `const port: u16 = 8080;` |
 | `u32` | Contadores y tamaños unsigned que caben en 32 bits. | `const size: u32 = 4096;` |
 | `u64` | Contadores e identificadores unsigned grandes. | `const sequence: u64 = 10000000000;` |
 | `u128` | Cálculos enteros unsigned muy grandes. | `const mask: u128 = 340282366920938463463374607431768211455;` |
@@ -40,7 +44,7 @@ Usa enteros con signo (`i*`) cuando los valores pueden ser negativos. Usa entero
 const inferredInteger = 42;
 const inferredFloat = 3.14;
 const explicitId: i64 = 42;
-const byte: u32 = 255;
+const byte: u8 = 255;
 const price: f64 = 19.99;
 ```
 
@@ -70,6 +74,10 @@ const largestFloat: f128 = f128.MAX;
 
 `MIN` de entero unsigned siempre es cero. `isize` y `usize` tienen el ancho de un puntero en la máquina para la que se compila el programa, así que sus límites no los fija el lenguaje: no exponen `MIN` ni `MAX`, y conviene usar un tipo de ancho fijo cuando el límite en sí importa.
 
+
+::: warning Un literal entero debe caber en su tipo
+`const byte: u8 = 300;` es un error de compilación (`E0706`) anclado en el literal, nunca un valor que da la vuelta en silencio. El editor ofrece un quick fix que ensancha el tipo al más estrecho que sostiene el valor.
+:::
 ## Tipos opcionales
 
 `T?` representa un valor que puede estar ausente. rsts no tiene `undefined` ni valor `null`: la ausencia no es un valor, sino el estado de un `T?` que no tiene valor.

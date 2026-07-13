@@ -760,6 +760,34 @@ fn emits_narrow_and_unsigned_maximums_without_a_bogus_range_check() {
 }
 
 #[test]
+fn emits_narrow_integer_conversions_parsing_and_arrays() {
+    let source = r#"
+        const main = (): void => {
+            const wide: i32 = 200;
+            const byte: u8 = wide as u8;
+            const maybe: u8? = 300 as u8?;
+            const parsed: u8? = parseInt("42");
+            const text: string = byte.toString();
+            const bytes: u8[] = [1, 2, 255];
+            console.log(byte, maybe, parsed, text, bytes);
+        };
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-narrow-conv-{}", std::process::id()));
+    compile(&program, "narrow_conv", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    // A checked conversion into a narrower type, and the fallible one that
+    // yields absence instead of aborting.
+    assert!(ir.contains("cast.range.error"));
+    assert!(ir.contains("rsts_parse_u8"));
+    // A `u8[]` stores one byte per element, not four.
+    assert!(ir.contains("i8"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_enum_members_as_native_constants() {
     let source = r#"
         enum Status { Success, Error, Pending }

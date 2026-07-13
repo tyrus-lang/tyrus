@@ -2025,7 +2025,7 @@ fn integer_literal_out_of_range_points_at_the_literal_and_suggests_a_wider_type(
     // The suggestion keeps the signedness the code asked for: `u8` widens to
     // `u16`, never to `i16`.
     assert!(diagnostic.help.iter().any(|help| {
-        help == "annotate the value with `u16`, the narrowest type that holds it, or change the value to fit"
+        help == "the narrowest type that holds this value is `u16`; widen the type or change the value to fit"
     }));
 }
 
@@ -2046,7 +2046,7 @@ fn integer_literal_out_of_range_is_reported_for_the_wider_types_too() {
     assert!(diagnostic
         .help
         .iter()
-        .any(|help| help.contains("annotate the value with `i64`")));
+        .any(|help| help.contains("the narrowest type that holds this value is `i64`")));
 }
 
 #[test]

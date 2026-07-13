@@ -1027,7 +1027,7 @@ pub(super) fn push_widen_integer_annotation_code_action(
 }
 
 fn suggested_integer_type_help(help: &str) -> Option<String> {
-    help.strip_prefix("annotate the value with `")?
+    help.strip_prefix("the narrowest type that holds this value is `")?
         .split('`')
         .next()
         .map(ToString::to_string)

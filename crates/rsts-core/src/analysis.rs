@@ -743,6 +743,15 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 range = precise;
             }
         }
+        // A numeric mismatch has one concrete fix, so the help names the target
+        // type instead of the generic `value as <type>`.
+        if diagnostic.code == "E0308" {
+            if let Some((expected, found)) = numeric_mismatch_types(&message) {
+                help.push(format!(
+                    "`{found}` does not convert to `{expected}` on its own; write the conversion explicitly with `as {expected}`"
+                ));
+            }
+        }
         // A concrete `help:` for the most common errors, when a more specific
         // enrichment above has not already supplied one.
         if help.is_empty() {
@@ -1892,6 +1901,21 @@ fn checker_help(
     Vec::new()
 }
 
+/// The `expected`/`found` pair of a type mismatch, when both sides are numeric
+/// scalars — the case where `as <type>` is the whole fix.
+fn numeric_mismatch_types(message: &str) -> Option<(String, String)> {
+    const NUMERIC: [&str; 15] = [
+        "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
+        "f32", "f64", "f128",
+    ];
+    let (_, tail) = message.split_once("expected `")?;
+    let (expected, tail) = tail.split_once('`')?;
+    let (_, tail) = tail.split_once("found `")?;
+    let (found, _) = tail.split_once('`')?;
+    (NUMERIC.contains(&expected) && NUMERIC.contains(&found) && expected != found)
+        .then(|| (expected.to_string(), found.to_string()))
+}
+
 /// A concrete `help:` for the most common type-checker errors.
 fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
     match code {
@@ -1911,9 +1935,9 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
         // and is empty when no type does.
         "E0706" => Some(match subject.filter(|name| !name.is_empty()) {
             Some(name) => {
-                format!("annotate the value with `{name}`, the narrowest type that holds it, or change the value to fit")
+                format!("the narrowest type that holds this value is `{name}`; widen the type or change the value to fit")
             }
-            None => "change the value so it fits the annotated type".to_string(),
+            None => "change the value so it fits the expected type".to_string(),
         }),
         "E0707" => Some(
             "use a fixed-width type when the limit itself matters, such as `u64.MAX` or `i64.MIN`"

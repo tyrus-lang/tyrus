@@ -16,10 +16,14 @@ rsts usa anotações de tipo com forma TypeScript e semântica nativa aplicada p
 | Tipo | Use para | Exemplo |
 |------|----------|---------|
 | `boolean` | Valores de verdade e condições de branch. | `const enabled: boolean = true;` |
+| `i8` | Bytes e valores assinados pequenos, com um byte de largura. | `const delta: i8 = -8;` |
+| `i16` | Valores assinados pequenos, com dois bytes de largura. | `const offset: i16 = -1024;` |
 | `i32` | Inteiro assinado default para contadores, IDs e a maioria da aritmética. | `const count: i32 = 42;` |
 | `i64` | Inteiros assinados grandes, timestamps e identificadores persistidos. | `const micros: i64 = 1720000000000;` |
 | `i128` | Cálculos inteiros assinados muito grandes. | `const ledger: i128 = 9000000000000000000;` |
 | `isize` | Índices assinados pointer-sized e valores de tamanho nativo. | `const offset: isize = -1;` |
+| `u8` | Bytes, códigos de protocolo e canais de cor. | `const red: u8 = 255;` |
+| `u16` | Portas, code points e campos de protocolo de dois bytes. | `const port: u16 = 8080;` |
 | `u32` | Contadores e tamanhos unsigned que cabem em 32 bits. | `const size: u32 = 4096;` |
 | `u64` | Contadores e identificadores unsigned grandes. | `const sequence: u64 = 10000000000;` |
 | `u128` | Cálculos inteiros unsigned muito grandes. | `const mask: u128 = 340282366920938463463374607431768211455;` |
@@ -40,7 +44,7 @@ Use inteiros assinados (`i*`) quando valores podem ser negativos. Use inteiros u
 const inferredInteger = 42;
 const inferredFloat = 3.14;
 const explicitId: i64 = 42;
-const byte: u32 = 255;
+const byte: u8 = 255;
 const price: f64 = 19.99;
 ```
 
@@ -70,6 +74,10 @@ const largestFloat: f128 = f128.MAX;
 
 `MIN` de inteiro unsigned é sempre zero. `isize` e `usize` têm a largura de um ponteiro na máquina para a qual o programa é compilado, então seus limites não são fixados pela linguagem: eles não expõem `MIN` nem `MAX`, e um tipo de largura fixa deve ser usado quando o limite em si importa.
 
+
+::: warning Um literal inteiro precisa caber no seu tipo
+`const byte: u8 = 300;` é erro de compilação (`E0706`) ancorado no literal, nunca um valor que dá a volta silenciosamente. O editor oferece um quick fix que alarga o tipo para o menor que comporta o valor.
+:::
 ## Tipos opcionais
 
 `T?` representa um valor que pode estar ausente. rsts não tem `undefined` nem valor `null`: ausência não é um valor, e sim o estado de um `T?` que não tem valor.

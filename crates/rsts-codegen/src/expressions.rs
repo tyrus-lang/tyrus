@@ -5860,10 +5860,14 @@ fn http_reply_schema_for_status(reply: &Type, status: u16) -> Option<Type> {
 /// the caller falls back to the default `i64?` / `f64?` entry points.
 fn parse_runtime_fn(callee: &str, target: &Type) -> Option<&'static str> {
     Some(match (callee, transparent_codegen_type(target)) {
+        ("parseInt", Type::I8) => "rsts_parse_i8",
+        ("parseInt", Type::I16) => "rsts_parse_i16",
         ("parseInt", Type::I32) => "rsts_parse_i32",
         ("parseInt", Type::I64) => "rsts_parse_i64",
         ("parseInt", Type::I128) => "rsts_parse_i128",
         ("parseInt", Type::Isize) => "rsts_parse_isize",
+        ("parseInt", Type::U8) => "rsts_parse_u8",
+        ("parseInt", Type::U16) => "rsts_parse_u16",
         ("parseInt", Type::U32) => "rsts_parse_u32",
         ("parseInt", Type::U64) => "rsts_parse_u64",
         ("parseInt", Type::U128) => "rsts_parse_u128",

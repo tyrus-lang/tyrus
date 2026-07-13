@@ -1340,6 +1340,18 @@ fn accepts_integer_literals_at_the_bounds_of_the_narrow_types() {
 }
 
 #[test]
+fn rejects_out_of_range_literal_in_argument_and_object_field() {
+    assert_error(
+        "const take = (byte: u8): void => {};\nconst main = (): void => { take(300); };",
+        "E0706",
+    );
+    assert_error(
+        "interface Pixel { red: u8; }\nconst p: Pixel = { red: 300 };",
+        "E0706",
+    );
+}
+
+#[test]
 fn rejects_min_and_max_on_pointer_sized_types() {
     assert_error("const limit: usize = usize.MAX;", "E0707");
     assert_error("const low: isize = isize.MIN;", "E0707");

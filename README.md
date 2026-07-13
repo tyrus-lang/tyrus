@@ -658,10 +658,14 @@ The Language Server is written in Rust and reuses the compiler analysis. The VS 
 
 | Type | Description | Copy? |
 |------|-------------|-------|
+| `i8` | 8-bit signed integer | ✅ |
+| `i16` | 16-bit signed integer | ✅ |
 | `i32` | 32-bit signed integer | ✅ |
 | `i64` | 64-bit signed integer | ✅ |
 | `i128` | 128-bit signed integer | ✅ |
 | `isize` | pointer-sized signed integer | ✅ |
+| `u8` | 8-bit unsigned integer | ✅ |
+| `u16` | 16-bit unsigned integer | ✅ |
 | `u32` | 32-bit unsigned integer | ✅ |
 | `u64` | 64-bit unsigned integer | ✅ |
 | `u128` | 128-bit unsigned integer | ✅ |
@@ -675,13 +679,18 @@ The Language Server is written in Rust and reuses the compiler analysis. The VS 
 | `never` | bottom type — no value can inhabit this type | ✅ |
 | `void` | no value (function return) | — |
 
-Numeric types expose `MIN` and `MAX` constants through type-name property syntax:
+Fixed-width numeric types expose `MIN` and `MAX` constants through type-name property syntax:
 
 ```typescript
 const lower: i64 = i64.MIN;
+const byte: u8 = u8.MAX;
 const upper: u128 = u128.MAX;
 const largestFloat: f128 = f128.MAX;
 ```
+
+`isize` and `usize` are as wide as a pointer on the machine the program is built for, so their bounds are not fixed by the language and they expose no `MIN` or `MAX`; use a fixed-width type when the limit itself matters.
+
+An integer literal must fit the type it is written against. `const byte: u8 = 300;` is a compile error (`E0706`) pointing at the literal, not a value that silently wraps; the editor offers a quick fix that widens the annotation to the narrowest type holding the value.
 
 Integer operations on unsigned types use LLVM wrapping semantics. Signed debug builds keep the existing runtime overflow checks for checked operations, while release builds emit the native LLVM arithmetic directly.
 
@@ -1965,7 +1974,7 @@ enum FeatureFlag {
 }
 ```
 
-The representation can also be declared explicitly. The allowed types are `i32`, `i64`, `i128`, `string`, and `boolean` (floats are not allowed):
+The representation can also be declared explicitly. The allowed types are any fixed-width integer (`i8` to `i128`, `u8` to `u128`), `string`, and `boolean`; floats are not allowed, and neither are `isize`/`usize`, whose width would change with the target machine. A protocol code can therefore live in a single byte with `enum Opcode: u8`:
 
 ```typescript
 enum Permission: i64 {
@@ -1980,7 +1989,7 @@ Enums are validated for safety:
 - Members must be homogeneous — mixing integers, strings, and booleans is an error (`E0702`).
 - A primitive enum cannot mix automatic and valued members (`E0703`).
 - Float values are rejected (`E0701`).
-- An inferred `i32` value that does not fit suggests `i64` or `i128` (`E0705`).
+- A member value that does not fit the enum's representation is rejected (`E0705`): an inferred `i32` value suggests `i64` or `i128`, and a declared representation reports its own bounds.
 - There is no implicit conversion from an enum to its underlying primitive. An enum is **not** assignable to its representation type, so `const s: string =   Role.Admin;` is an error — unwrap it with an explicit `as` cast   (`const s: string = Role.Admin as string;`).
 
 `console.log` prints an enum directly by its underlying value, just like TypeScript, so no cast is needed for output:

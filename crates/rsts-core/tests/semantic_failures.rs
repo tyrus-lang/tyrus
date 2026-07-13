@@ -439,6 +439,12 @@ fn rejects_semantically_invalid_programs() {
         ("enum F { A = 1.5 }", "E0701"),
         // Enums: an unannotated value that overflows i32 suggests a wider type.
         ("enum Big { A = 9999999999 }", "E0705"),
+        // Enums: a member that does not fit the declared representation.
+        ("enum Opcode: u8 { Over = 256 }", "E0705"),
+        ("enum Signed: i8 { Under = -129 }", "E0705"),
+        // Enums: pointer-sized types cannot back an enum — the same declaration
+        // would mean different things on two machines.
+        ("enum Pointer: usize { A = 1 }", "E0701"),
         // Enums: accessing a non-existent member is an error.
         ("enum Status { Success } const x: i32 = Status.Nope as i32;", "E0609"),
         // Enums: no implicit conversion to the underlying primitive.

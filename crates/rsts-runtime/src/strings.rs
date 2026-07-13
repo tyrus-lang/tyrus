@@ -157,9 +157,13 @@ macro_rules! parse_int_at_width {
     };
 }
 
+parse_int_at_width!(rsts_parse_i8, i8);
+parse_int_at_width!(rsts_parse_i16, i16);
 parse_int_at_width!(rsts_parse_i32, i32);
 parse_int_at_width!(rsts_parse_i128, i128);
 parse_int_at_width!(rsts_parse_isize, isize);
+parse_int_at_width!(rsts_parse_u8, u8);
+parse_int_at_width!(rsts_parse_u16, u16);
 parse_int_at_width!(rsts_parse_u32, u32);
 parse_int_at_width!(rsts_parse_u64, u64);
 parse_int_at_width!(rsts_parse_u128, u128);

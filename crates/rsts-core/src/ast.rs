@@ -1200,11 +1200,50 @@ fn classify_enum_value(expr: &Expr) -> EnumLit {
 
 fn enum_kind_name(repr: &Type) -> &'static str {
     match repr {
-        Type::I32 | Type::I64 | Type::I128 => "integer",
+        repr if is_enum_integer_repr(repr) => "integer",
         Type::Str => "string",
         Type::Bool => "boolean",
         _ => "value",
     }
+}
+
+/// Whether `repr` may back an integer enum. Every fixed-width integer type may,
+/// so a protocol code can live in a single byte (`enum Opcode: u8`). `isize` and
+/// `usize` may not: their width is the target machine's, so the same enum would
+/// not mean the same thing on two machines.
+fn is_enum_integer_repr(repr: &Type) -> bool {
+    matches!(
+        repr,
+        Type::I8
+            | Type::I16
+            | Type::I32
+            | Type::I64
+            | Type::I128
+            | Type::U8
+            | Type::U16
+            | Type::U32
+            | Type::U64
+            | Type::U128
+    )
+}
+
+/// The inclusive bounds of an integer enum representation. `u128` has no upper
+/// bound here: it reaches past `i128::MAX`, which is the widest value a member
+/// literal can carry.
+fn enum_repr_bounds(repr: &Type) -> Option<(i128, Option<i128>)> {
+    Some(match repr {
+        Type::I8 => (i128::from(i8::MIN), Some(i128::from(i8::MAX))),
+        Type::I16 => (i128::from(i16::MIN), Some(i128::from(i16::MAX))),
+        Type::I32 => (i128::from(i32::MIN), Some(i128::from(i32::MAX))),
+        Type::I64 => (i128::from(i64::MIN), Some(i128::from(i64::MAX))),
+        Type::I128 => (i128::MIN, Some(i128::MAX)),
+        Type::U8 => (0, Some(i128::from(u8::MAX))),
+        Type::U16 => (0, Some(i128::from(u16::MAX))),
+        Type::U32 => (0, Some(i128::from(u32::MAX))),
+        Type::U64 => (0, Some(i128::from(u64::MAX))),
+        Type::U128 => (0, None),
+        _ => return None,
+    })
 }
 
 /// Infer and validate an enum declaration. Returns the resolved enum (always
@@ -1216,12 +1255,13 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
     // Validate a declared representation, if any.
     let declared = match repr {
         Type::Void => None,
-        Type::I32 | Type::I64 | Type::I128 | Type::Str | Type::Bool => Some(repr.clone()),
+        Type::Str | Type::Bool => Some(repr.clone()),
+        repr if is_enum_integer_repr(repr) => Some(repr.clone()),
         other => {
             diagnostics.push(EnumDiagnostic {
                 code: "E0701",
                 message: format!(
-                    "enum representation `{other}` is not allowed; use i32, i64, i128, string or boolean"
+                    "enum representation `{other}` is not allowed; use a fixed-width integer type (`i8` to `i128`, `u8` to `u128`), `string` or `boolean`"
                 ),
                 member: None,
             });
@@ -1288,7 +1328,7 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
         };
         let kind = classify_enum_value(value);
         let matches_repr = match (&repr_ty, &kind) {
-            (Type::I32 | Type::I64 | Type::I128, EnumLit::Int(_)) => true,
+            (repr, EnumLit::Int(_)) if is_enum_integer_repr(repr) => true,
             (Type::Str, EnumLit::Str) => true,
             (Type::Bool, EnumLit::Bool) => true,
             _ => false,
@@ -1312,19 +1352,28 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
                 ),
                 member: Some(member.name.clone()),
             });
-        } else if matches!(repr_ty, Type::I32) {
-            // i32 inference: a value that does not fit suggests a wider type.
-            if let EnumLit::Int(n) = kind {
-                if n < i128::from(i32::MIN) || n > i128::from(i32::MAX) {
-                    diagnostics.push(EnumDiagnostic {
-                        code: "E0705",
-                        message: format!(
-                            "enum member `{}` value {n} does not fit in i32; annotate the enum with `: i64` or `: i128`",
-                            member.name
-                        ),
-                        member: Some(member.name.clone()),
-                    });
-                }
+        } else if let (EnumLit::Int(n), Some((min, max))) = (&kind, enum_repr_bounds(&repr_ty)) {
+            // The member value must fit the representation the enum runs on —
+            // inferred `i32` as much as a declared `u8`.
+            let n = *n;
+            if n < min || max.is_some_and(|max| n > max) {
+                let advice = if matches!(repr_ty, Type::I32) && declared.is_none() {
+                    "; annotate the enum with a wider representation, such as `: i64` or `: i128`"
+                        .to_string()
+                } else {
+                    match max {
+                        Some(max) => format!("; `{repr_ty}` holds values from {min} to {max}"),
+                        None => format!("; `{repr_ty}` holds values from {min} up"),
+                    }
+                };
+                diagnostics.push(EnumDiagnostic {
+                    code: "E0705",
+                    message: format!(
+                        "enum member `{}` value {n} does not fit in `{repr_ty}`{advice}",
+                        member.name
+                    ),
+                    member: Some(member.name.clone()),
+                });
             }
         }
         resolved_members.push((member.name.clone(), value.clone()));
