@@ -353,10 +353,14 @@ pub(super) fn infer_codegen_generics(
 pub(super) fn mangle_type(ty: &Type) -> String {
     match ty {
         Type::Infer => "inferred".to_string(),
+        Type::I8 => "i8".to_string(),
+        Type::I16 => "i16".to_string(),
         Type::I32 => "i32".to_string(),
         Type::I64 => "i64".to_string(),
         Type::I128 => "i128".to_string(),
         Type::Isize => "isize".to_string(),
+        Type::U8 => "u8".to_string(),
+        Type::U16 => "u16".to_string(),
         Type::U32 => "u32".to_string(),
         Type::U64 => "u64".to_string(),
         Type::U128 => "u128".to_string(),
@@ -443,10 +447,14 @@ pub(super) fn field_storage_type(field: &Field) -> Type {
 pub(super) fn is_integer_type(ty: &Type) -> bool {
     matches!(
         transparent_codegen_type(ty),
-        Type::I32
+        Type::I8
+            | Type::I16
+            | Type::I32
             | Type::I64
             | Type::I128
             | Type::Isize
+            | Type::U8
+            | Type::U16
             | Type::U32
             | Type::U64
             | Type::U128
@@ -457,7 +465,7 @@ pub(super) fn is_integer_type(ty: &Type) -> bool {
 pub(super) fn is_unsigned_int_type(ty: &Type) -> bool {
     matches!(
         transparent_codegen_type(ty),
-        Type::U32 | Type::U64 | Type::U128 | Type::Usize
+        Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128 | Type::Usize
     )
 }
 

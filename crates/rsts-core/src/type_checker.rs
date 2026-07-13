@@ -5161,7 +5161,7 @@ impl TypeChecker {
             | (ValueType::NegativeIntegerLiteral, ValueType::Known(ty))
                 if matches!(
                     transparent_type(ty),
-                    Type::I32 | Type::I64 | Type::I128 | Type::Isize
+                    Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::I128 | Type::Isize
                 ) =>
             {
                 ValueType::Known(transparent_type(ty).clone())
@@ -8902,7 +8902,7 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
             !matches!(literal_target_type(expected), Type::Lit(_))
                 && matches!(
                     literal_target_type(expected),
-                    Type::I32 | Type::I64 | Type::I128 | Type::Isize
+                    Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::I128 | Type::Isize
                 )
         }
         ValueType::UnsignedIntegerLiteral => {
@@ -9311,10 +9311,14 @@ fn value_type_is_numeric(value: &ValueType) -> bool {
 fn is_integer_type(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::I32
+        Type::I8
+            | Type::I16
+            | Type::I32
             | Type::I64
             | Type::I128
             | Type::Isize
+            | Type::U8
+            | Type::U16
             | Type::U32
             | Type::U64
             | Type::U128
@@ -9323,7 +9327,10 @@ fn is_integer_type(ty: &Type) -> bool {
 }
 
 fn is_unsigned_integer_type(ty: &Type) -> bool {
-    matches!(ty, Type::U32 | Type::U64 | Type::U128 | Type::Usize)
+    matches!(
+        ty,
+        Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128 | Type::Usize
+    )
 }
 
 fn is_float_type(ty: &Type) -> bool {
@@ -10480,7 +10487,16 @@ fn match_variant_literal(variant: &Type, literal: &Expr) -> bool {
         Type::Str => matches!(literal.kind(), ExprKind::StrLit(_)),
         Type::Regex => matches!(literal.kind(), ExprKind::RegexLit { .. }),
         Type::Bool => matches!(literal.kind(), ExprKind::BoolLit(_)),
-        Type::I32 | Type::I64 | Type::I128 | Type::Isize | Type::U32 | Type::U64 => {
+        Type::I8
+        | Type::I16
+        | Type::I32
+        | Type::I64
+        | Type::I128
+        | Type::Isize
+        | Type::U8
+        | Type::U16
+        | Type::U32
+        | Type::U64 => {
             matches!(literal.kind(), ExprKind::IntLit(_))
         }
         Type::U128 | Type::Usize => {
@@ -10562,10 +10578,14 @@ fn type_matches_typeof_name(ty: &Type, type_name: &str) -> bool {
         Type::Str => type_name == "string",
         Type::Regex => type_name == "object",
         Type::Bool => type_name == "boolean",
+        Type::I8 => type_name == "i8",
+        Type::I16 => type_name == "i16",
         Type::I32 => type_name == "i32",
         Type::I64 => type_name == "i64",
         Type::I128 => type_name == "i128",
         Type::Isize => type_name == "isize",
+        Type::U8 => type_name == "u8",
+        Type::U16 => type_name == "u16",
         Type::U32 => type_name == "u32",
         Type::U64 => type_name == "u64",
         Type::U128 => type_name == "u128",

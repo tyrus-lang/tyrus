@@ -158,10 +158,14 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::As => "as",
         Token::Extends => "extends",
         Token::Null => "null",
+        Token::TyI8 => "i8",
+        Token::TyI16 => "i16",
         Token::TyI32 => "i32",
         Token::TyI64 => "i64",
         Token::TyI128 => "i128",
         Token::TyIsize => "isize",
+        Token::TyU8 => "u8",
+        Token::TyU16 => "u16",
         Token::TyU32 => "u32",
         Token::TyU64 => "u64",
         Token::TyU128 => "u128",
@@ -387,10 +391,14 @@ impl Parser {
                 | Token::LBracket
                 | Token::LParen
                 | Token::Ident(_)
+                | Token::TyI8
+                | Token::TyI16
                 | Token::TyI32
                 | Token::TyI64
                 | Token::TyI128
                 | Token::TyIsize
+                | Token::TyU8
+                | Token::TyU16
                 | Token::TyU32
                 | Token::TyU64
                 | Token::TyU128
@@ -813,10 +821,14 @@ impl Parser {
     fn parse_base_type(&mut self) -> Result<Type, String> {
         let __start = self.start_span();
         match self.advance() {
+            Some(Token::TyI8) => Ok(Type::I8),
+            Some(Token::TyI16) => Ok(Type::I16),
             Some(Token::TyI32) => Ok(Type::I32),
             Some(Token::TyI64) => Ok(Type::I64),
             Some(Token::TyI128) => Ok(Type::I128),
             Some(Token::TyIsize) => Ok(Type::Isize),
+            Some(Token::TyU8) => Ok(Type::U8),
+            Some(Token::TyU16) => Ok(Type::U16),
             Some(Token::TyU32) => Ok(Type::U32),
             Some(Token::TyU64) => Ok(Type::U64),
             Some(Token::TyU128) => Ok(Type::U128),
@@ -2610,10 +2622,14 @@ impl Parser {
                 self.parse_expr_from_ident(name)
             }
             Some(
-                Token::TyI32
+                Token::TyI8
+                | Token::TyI16
+                | Token::TyI32
                 | Token::TyI64
                 | Token::TyI128
                 | Token::TyIsize
+                | Token::TyU8
+                | Token::TyU16
                 | Token::TyU32
                 | Token::TyU64
                 | Token::TyU128
@@ -2623,10 +2639,14 @@ impl Parser {
                 | Token::TyF128,
             ) => {
                 let name = match self.advance() {
+                    Some(Token::TyI8) => "i8",
+                    Some(Token::TyI16) => "i16",
                     Some(Token::TyI32) => "i32",
                     Some(Token::TyI64) => "i64",
                     Some(Token::TyI128) => "i128",
                     Some(Token::TyIsize) => "isize",
+                    Some(Token::TyU8) => "u8",
+                    Some(Token::TyU16) => "u16",
                     Some(Token::TyU32) => "u32",
                     Some(Token::TyU64) => "u64",
                     Some(Token::TyU128) => "u128",

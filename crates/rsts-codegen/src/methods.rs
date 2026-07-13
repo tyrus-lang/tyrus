@@ -759,12 +759,9 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             self.emit_printf_to("%s", &[text.into()], "print.bool", output);
         } else if val.is_int_value() {
-            let int_val = val.into_int_value();
+            let is_unsigned = is_unsigned_int_type(hint);
+            let int_val = self.promote_int_for_printf(val.into_int_value(), is_unsigned);
             let bits = int_val.get_type().get_bit_width();
-            let is_unsigned = matches!(
-                transparent_codegen_type(hint),
-                Type::U32 | Type::U64 | Type::U128 | Type::Usize
-            );
             let (fmt_str, display_val): (&str, BasicValueEnum<'ctx>) = match (bits, is_unsigned) {
                 (32, true) => ("%u", int_val.into()),
                 (64, true) => ("%llu", int_val.into()),
@@ -1253,9 +1250,9 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_print_array_to(val.into_struct_value(), element, false, output);
             }
             hint if val.is_int_value() => {
-                let int_val = val.into_int_value();
-                let bits = int_val.get_type().get_bit_width();
                 let unsigned = is_unsigned_int_type(hint);
+                let int_val = self.promote_int_for_printf(val.into_int_value(), unsigned);
+                let bits = int_val.get_type().get_bit_width();
                 let fmt = match (bits, unsigned) {
                     (128, true) => {
                         let print = self.declare_print_u128(output);
@@ -1286,6 +1283,25 @@ impl<'ctx> Codegen<'ctx> {
                 printf_str("\"%s\"", val.into(), "obj.fmt.str");
             }
             _ => {}
+        }
+    }
+
+    /// C varargs promote anything narrower than `int` to `int`, so an `i8`/`i16`
+    /// value must be widened before it reaches `printf` — extended with its sign
+    /// when the source type is signed, with zeroes when it is unsigned.
+    fn promote_int_for_printf(&self, value: IntValue<'ctx>, unsigned: bool) -> IntValue<'ctx> {
+        let i32_type = self.context.i32_type();
+        if value.get_type().get_bit_width() >= i32_type.get_bit_width() {
+            return value;
+        }
+        if unsigned {
+            self.builder
+                .build_int_z_extend(value, i32_type, "print.zext")
+                .unwrap()
+        } else {
+            self.builder
+                .build_int_s_extend(value, i32_type, "print.sext")
+                .unwrap()
         }
     }
 

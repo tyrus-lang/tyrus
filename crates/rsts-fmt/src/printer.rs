@@ -403,10 +403,14 @@ impl Printer {
     fn print_type(&mut self, ty: &Type) {
         match ty {
             Type::Infer => {}
+            Type::I8 => self.push("i8"),
+            Type::I16 => self.push("i16"),
             Type::I32 => self.push("i32"),
             Type::I64 => self.push("i64"),
             Type::I128 => self.push("i128"),
             Type::Isize => self.push("isize"),
+            Type::U8 => self.push("u8"),
+            Type::U16 => self.push("u16"),
             Type::U32 => self.push("u32"),
             Type::U64 => self.push("u64"),
             Type::U128 => self.push("u128"),
@@ -2152,10 +2156,14 @@ fn inline_expr_list_len(args: &[Expr]) -> usize {
 fn type_inline_len(ty: &Type) -> usize {
     match ty {
         Type::Infer => 10,
+        Type::I8 => 2,
+        Type::I16 => 3,
         Type::I32 => 3,
         Type::I64 => 3,
         Type::I128 => 4,
         Type::Isize => 5,
+        Type::U8 => 2,
+        Type::U16 => 3,
         Type::U32 => 3,
         Type::U64 => 3,
         Type::U128 => 4,
@@ -2275,6 +2283,16 @@ mod tests {
         let mut p = Printer::new(config);
         p.print_program(&program);
         p.into_string()
+    }
+
+    #[test]
+    fn formats_narrow_integer_types() {
+        let result =
+            fmt("const main=():void=>{const a:i8=1;const b:i16=2;const c:u8=3;const d:u16=4;};");
+        assert_eq!(
+            result,
+            "const main = (): void => {\n    const a: i8 = 1;\n    const b: i16 = 2;\n    const c: u8 = 3;\n    const d: u16 = 4;\n};\n"
+        );
     }
 
     #[test]

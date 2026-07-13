@@ -52,8 +52,10 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
     "from",
     "function",
     "i128",
+    "i16",
     "i32",
     "i64",
+    "i8",
     "if",
     "import",
     "in",
@@ -76,8 +78,10 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
     "type",
     "typeof",
     "u128",
+    "u16",
     "u32",
     "u64",
+    "u8",
     "unknown",
     "usize",
     "void",
@@ -89,8 +93,8 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
 /// editor artifacts can color types differently from control keywords. Kept in
 /// alphabetical order; a test checks it is a subset of `ACTIVE_KEYWORDS`.
 pub const PRIMITIVE_TYPES: &[&str] = &[
-    "boolean", "f128", "f32", "f64", "i128", "i32", "i64", "isize", "never", "string", "u128",
-    "u32", "u64", "unknown", "usize", "void",
+    "boolean", "f128", "f32", "f64", "i128", "i16", "i32", "i64", "i8", "isize", "never", "string",
+    "u128", "u16", "u32", "u64", "u8", "unknown", "usize", "void",
 ];
 
 /// The active keywords that are value literals rather than control keywords or

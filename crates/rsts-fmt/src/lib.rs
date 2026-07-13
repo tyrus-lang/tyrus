@@ -518,10 +518,14 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         Type::InferVar(_)
         | Type::Generic(_)
         | Type::Infer
+        | Type::I8
+        | Type::I16
         | Type::I32
         | Type::I64
         | Type::I128
         | Type::Isize
+        | Type::U8
+        | Type::U16
         | Type::U32
         | Type::U64
         | Type::U128

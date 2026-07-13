@@ -566,10 +566,14 @@ impl<'ctx> Codegen<'ctx> {
             Type::Str => "string",
             Type::Regex => "object",
             Type::Bool => "boolean",
+            Type::I8 => "i8",
+            Type::I16 => "i16",
             Type::I32 => "i32",
             Type::I64 => "i64",
             Type::I128 => "i128",
             Type::Isize => "isize",
+            Type::U8 => "u8",
+            Type::U16 => "u16",
             Type::U32 => "u32",
             Type::U64 => "u64",
             Type::U128 => "u128",
@@ -702,10 +706,14 @@ impl<'ctx> Codegen<'ctx> {
         }
         match ty {
             Type::Infer => unreachable!("contextual type reached LLVM code generation"),
+            Type::I8 => self.context.i8_type().into(),
+            Type::I16 => self.context.i16_type().into(),
             Type::I32 => self.context.i32_type().into(),
             Type::I64 => self.context.i64_type().into(),
             Type::I128 => self.context.i128_type().into(),
             Type::Isize => self.usize_type().into(),
+            Type::U8 => self.context.i8_type().into(),
+            Type::U16 => self.context.i16_type().into(),
             Type::U32 => self.context.i32_type().into(),
             Type::U64 => self.context.i64_type().into(),
             Type::U128 => self.context.i128_type().into(),
@@ -817,10 +825,14 @@ impl<'ctx> Codegen<'ctx> {
 
     pub(super) fn emit_zero(&self, ty: &Type) -> Result<BasicValueEnum<'ctx>, String> {
         Ok(match ty {
-            Type::I32
+            Type::I8
+            | Type::I16
+            | Type::I32
             | Type::I64
             | Type::I128
             | Type::Isize
+            | Type::U8
+            | Type::U16
             | Type::U32
             | Type::U64
             | Type::U128
@@ -851,6 +863,8 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn type_layout(&self, ty: &Type) -> (usize, usize) {
         match transparent_codegen_type(&self.resolve_type(ty)) {
             Type::Bool => (1, 1),
+            Type::I8 | Type::U8 => (1, 1),
+            Type::I16 | Type::U16 => (2, 2),
             Type::I32 | Type::U32 | Type::F32 => (4, 4),
             Type::I64
             | Type::Isize
@@ -3438,10 +3452,14 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         }
         Type::Set(value) => validate_codegen_type(value),
         Type::Infer
+        | Type::I8
+        | Type::I16
         | Type::I32
         | Type::I64
         | Type::I128
         | Type::Isize
+        | Type::U8
+        | Type::U16
         | Type::U32
         | Type::U64
         | Type::U128

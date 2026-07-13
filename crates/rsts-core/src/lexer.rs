@@ -362,6 +362,12 @@ pub enum Token {
     Null,
 
     // ── Types ────────────────────────────────────────────────────────────────
+    #[token("i8")]
+    TyI8,
+
+    #[token("i16")]
+    TyI16,
+
     #[token("i32")]
     TyI32,
 
@@ -373,6 +379,12 @@ pub enum Token {
 
     #[token("isize")]
     TyIsize,
+
+    #[token("u8")]
+    TyU8,
+
+    #[token("u16")]
+    TyU16,
 
     #[token("u32")]
     TyU32,

@@ -335,6 +335,24 @@ fn parses_full_numeric_types_and_numeric_constants() {
 }
 
 #[test]
+fn parses_narrow_integer_types() {
+    let program = parse(
+        "const main = (): void => { const a: i8 = 1; const b: i16 = 2; const c: u8 = 3; const d: u16 = 4; };",
+    );
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    let types = body
+        .iter()
+        .map(|stmt| match stmt.kind() {
+            StmtKind::VarDecl { ty, .. } => ty.clone(),
+            other => panic!("expected variable declaration, got {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(types, vec![Type::I8, Type::I16, Type::U8, Type::U16]);
+}
+
+#[test]
 fn parses_optional_object_fields_and_object_update() {
     let program = parse(
         r#"

@@ -63,9 +63,13 @@ fn promise_settled_codegen_type(payload: Type) -> Type {
 /// representable in the 128-bit comparison the cast uses.
 fn int_type_bounds(ty: &Type) -> Option<(i128, Option<i128>)> {
     Some(match transparent_codegen_type(ty) {
+        Type::I8 => (i128::from(i8::MIN), Some(i128::from(i8::MAX))),
+        Type::I16 => (i128::from(i16::MIN), Some(i128::from(i16::MAX))),
         Type::I32 => (i128::from(i32::MIN), Some(i128::from(i32::MAX))),
         Type::I64 | Type::Isize => (i128::from(i64::MIN), Some(i128::from(i64::MAX))),
         Type::I128 => (i128::MIN, Some(i128::MAX)),
+        Type::U8 => (0, Some(i128::from(u8::MAX))),
+        Type::U16 => (0, Some(i128::from(u16::MAX))),
         Type::U32 => (0, Some(i128::from(u32::MAX))),
         Type::U64 | Type::Usize => (0, Some(i128::from(u64::MAX))),
         Type::U128 => (0, None),
@@ -75,6 +79,8 @@ fn int_type_bounds(ty: &Type) -> Option<(i128, Option<i128>)> {
 
 fn int_type_bits(ty: &Type) -> Option<u32> {
     Some(match transparent_codegen_type(ty) {
+        Type::I8 | Type::U8 => 8,
+        Type::I16 | Type::U16 => 16,
         Type::I32 | Type::U32 => 32,
         Type::I64 | Type::Isize | Type::U64 | Type::Usize => 64,
         Type::I128 | Type::U128 => 128,
@@ -255,6 +261,8 @@ impl<'ctx> Codegen<'ctx> {
             // With no type hint the width of the value is all there is to go on,
             // so it is read as a signed integer of that width.
             _ => match value.get_type().get_bit_width() {
+                8 => Type::I8,
+                16 => Type::I16,
                 32 => Type::I32,
                 64 => Type::I64,
                 128 => Type::I128,

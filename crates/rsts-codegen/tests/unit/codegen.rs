@@ -686,6 +686,46 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
 }
 
 #[test]
+fn emits_narrow_integer_types_at_their_own_width() {
+    let source = r#"
+        const main = (): void => {
+            const tiny: i8 = -128;
+            const small: i16 = -30_000;
+            const byte: u8 = 255;
+            const word: u16 = 65_535;
+            console.log(tiny);
+            console.log(small);
+            console.log(byte);
+            console.log(word);
+        };
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("rsts-narrow-int-{}", std::process::id()));
+    compile(&program, "narrow_int", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("alloca i8"), "expected an 8-bit slot");
+    assert!(ir.contains("alloca i16"), "expected a 16-bit slot");
+    // printf takes varargs, so anything narrower than `int` reaches it widened:
+    // signed values with their sign, unsigned values with zeroes.
+    assert!(ir.contains("sext i8"), "expected i8 printed with its sign");
+    assert!(
+        ir.contains("sext i16"),
+        "expected i16 printed with its sign"
+    );
+    assert!(ir.contains("zext i8"), "expected u8 printed without a sign");
+    assert!(
+        ir.contains("zext i16"),
+        "expected u16 printed without a sign"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_enum_members_as_native_constants() {
     let source = r#"
         enum Status { Success, Error, Pending }

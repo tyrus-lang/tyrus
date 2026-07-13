@@ -4,10 +4,14 @@ use crate::span::Span;
 pub enum Type {
     /// Internal placeholder for a type that must be resolved contextually.
     Infer,
+    I8,
+    I16,
     I32,
     I64,
     I128,
     Isize,
+    U8,
+    U16,
     U32,
     U64,
     U128,
@@ -99,10 +103,14 @@ impl std::fmt::Display for Type {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Type::Infer => write!(f, "<inferred>"),
+            Type::I8 => write!(f, "i8"),
+            Type::I16 => write!(f, "i16"),
             Type::I32 => write!(f, "i32"),
             Type::I64 => write!(f, "i64"),
             Type::I128 => write!(f, "i128"),
             Type::Isize => write!(f, "isize"),
+            Type::U8 => write!(f, "u8"),
+            Type::U16 => write!(f, "u16"),
             Type::U32 => write!(f, "u32"),
             Type::U64 => write!(f, "u64"),
             Type::U128 => write!(f, "u128"),
@@ -491,9 +499,13 @@ impl Type {
     /// Primitive types are Copy — they are duplicated on assignment, not moved.
     pub fn is_copy(&self) -> bool {
         match self {
-            Type::I32
+            Type::I8
+            | Type::I16
+            | Type::I32
             | Type::I64
             | Type::I128
+            | Type::U8
+            | Type::U16
             | Type::U32
             | Type::U64
             | Type::U128

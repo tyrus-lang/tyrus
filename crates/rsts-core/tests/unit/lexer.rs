@@ -69,16 +69,20 @@ fn tokenizes_array_delimiters() {
 
 #[test]
 fn tokenizes_full_numeric_type_set() {
-    let tokens = Token::lexer("i32 i64 i128 isize u32 u64 u128 usize f32 f64 f128")
+    let tokens = Token::lexer("i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 f128")
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     assert_eq!(
         tokens,
         vec![
+            Token::TyI8,
+            Token::TyI16,
             Token::TyI32,
             Token::TyI64,
             Token::TyI128,
             Token::TyIsize,
+            Token::TyU8,
+            Token::TyU16,
             Token::TyU32,
             Token::TyU64,
             Token::TyU128,
