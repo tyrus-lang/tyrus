@@ -296,6 +296,23 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             StmtKind::Return(expr) => {
+                if let (Some(result), Some(value)) =
+                    (self.async_results.last().copied(), expr.as_ref())
+                {
+                    let expected = self
+                        .return_types
+                        .last()
+                        .cloned()
+                        .ok_or("internal: async return payload type is missing")?;
+                    let emitted = self.emit_expr_as(value, &expected)?;
+                    self.emit_pending_finally(fn_val, false, None)?;
+                    if self.current_block_terminated() {
+                        return Ok(());
+                    }
+                    self.emit_pending_validation_cleanups(None);
+                    self.emit_async_value_ready(result, emitted, &expected);
+                    return Ok(());
+                }
                 if expr.is_none() {
                     if let Some(result) = self.async_results.last().copied() {
                         self.emit_pending_finally(fn_val, false, None)?;

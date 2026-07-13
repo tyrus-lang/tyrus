@@ -6,12 +6,21 @@ async function load(step: i32): Promise<void> {
     console.log("assert:", 2);
 }
 
+async function calculate(): Promise<i32> {
+    return 42;
+}
+
+async function delegateCalculation(): Promise<i32> {
+    return await calculate();
+}
+
 async function main(): Promise<void> {
     let completed: i32 = 0;
     const label: string = "awaits completed";
     console.log("before awaits");
     console.log("assert:", "before awaits");
     await load(2);
+    await delegateCalculation();
     completed += 1;
     console.log("between awaits");
     console.log("assert:", "between awaits");

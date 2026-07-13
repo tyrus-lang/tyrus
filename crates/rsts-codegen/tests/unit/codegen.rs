@@ -60,15 +60,65 @@ fn stores_copy_parameters_in_named_async_frames() {
 }
 
 #[test]
-fn rejects_async_function_with_non_void_payload_before_its_codegen_slice() {
+fn emits_copy_payload_for_named_async_function() {
+    let source = r#"
+        async function load(): Promise<i32> {
+            return 41;
+        }
+
+        async function main(): Promise<void> {
+            await load();
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-payload-{}", std::process::id()));
+    compile(&program, "async_payload", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.payload"));
+    assert!(ir.contains("async.fulfill.value"));
+    assert!(ir.contains("call i32 @rsts_promise_fulfill"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn emits_named_async_await_and_return_await_payload() {
+    let source = r#"
+        async function source(): Promise<i32> {
+            return 41;
+        }
+
+        async function delegated(): Promise<i32> {
+            return await source();
+        }
+
+        async function main(): Promise<void> {
+            await delegated();
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-return-await-{}", std::process::id()));
+    compile(&program, "return_await", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("__rsts_async_poll_delegated"));
+    assert!(ir.contains("async.await.payload"));
+    assert!(ir.contains("async.fulfill.value"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn rejects_owned_async_return_payload_until_frame_cleanup_is_defined() {
     let error = compile_error(
         r#"
-            async function load(): Promise<i32> {
-                return 1;
+            async function load(): Promise<string> {
+                return "value";
             }
         "#,
     );
-    assert!(error.contains("named async functions returning `Promise<void>`"));
+    assert!(error.contains("async return payload `string` must use a Copy type"));
 }
 
 #[test]

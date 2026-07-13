@@ -2024,7 +2024,15 @@ impl TypeChecker {
                     let narrow = null_narrowing(left);
                     self.check_expr_narrowed(right, narrow.as_ref(), matches!(op, BinOp::And));
                 } else {
-                    self.check_expr(expr);
+                    let value = self.check_expr(expr);
+                    if matches!(value, ValueType::Known(ref ty) if promise_payload(ty).is_some()) {
+                        self.error_at(
+                            "async-unused-promise",
+                            "unused `Promise<T>` may let asynchronous work outlive the program boundary"
+                                .to_string(),
+                            expr.span,
+                        );
+                    }
                 }
             }
             StmtKind::Switch {

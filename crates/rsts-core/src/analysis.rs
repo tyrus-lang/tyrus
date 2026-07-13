@@ -1916,6 +1916,10 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
             .or_else(|| Some("return a value matching the declared promise payload type".to_string())),
         "async-missing-return" => subject
             .map(|ty| format!("return a value assignable to `{ty}` on every path")),
+        "async-unused-promise" => Some(
+            "await the promise, return it from the async function, or store it for an explicit later await"
+                .to_string(),
+        ),
         "async-await-non-promise" => {
             Some("remove `await` or change the expression to return `Promise<T>`".to_string())
         }

@@ -1798,8 +1798,20 @@ impl<'ctx> Codegen<'ctx> {
         ret_type: &Type,
         body: &[Stmt],
     ) -> Result<(), String> {
-        if !is_promise_void(ret_type) || (name == "main" && !params.is_empty()) {
-            return Err("error: the current async codegen slice supports `async main` without parameters and named async functions returning `Promise<void>`".to_string());
+        let Some(payload_type) = promise_payload_type(ret_type) else {
+            return Err("error: async codegen requires a `Promise<T>` return type".to_string());
+        };
+        let payload_type = self.resolve_type(payload_type);
+        if name == "main" && (!params.is_empty() || !matches!(payload_type, Type::Void)) {
+            return Err(
+                "error: `async main` must have no parameters and return `Promise<void>`"
+                    .to_string(),
+            );
+        }
+        if !matches!(payload_type, Type::Void) && !payload_type.is_copy() {
+            return Err(format!(
+                "error: async return payload `{payload_type}` must use a Copy type until owned async payload cleanup is implemented"
+            ));
         }
         let mut frame_params = Vec::new();
         for param in params {
@@ -1835,25 +1847,24 @@ impl<'ctx> Codegen<'ctx> {
         let poll_entry = self.context.append_basic_block(poll, "entry");
         self.builder.position_at_end(poll_entry);
         self.push_scope();
-        self.return_types.push(Type::Void);
+        self.return_types.push(payload_type.clone());
         let async_result = poll.get_nth_param(1).unwrap().into_pointer_value();
         self.async_results.push(async_result);
-        let await_indices: Vec<usize> = body
+        let await_sites: Vec<(usize, bool)> = body
             .iter()
             .enumerate()
-            .filter_map(|(index, stmt)| {
-                matches!(stmt.kind(), StmtKind::Expr(expr) if matches!(expr.kind(), ExprKind::Await(_)))
-                    .then_some(index)
+            .filter_map(|(index, stmt)| match stmt.kind() {
+                StmtKind::Expr(expr) if matches!(expr.kind(), ExprKind::Await(_)) => {
+                    Some((index, false))
+                }
+                StmtKind::Return(Some(expr)) if matches!(expr.kind(), ExprKind::Await(_)) => {
+                    Some((index, true))
+                }
+                _ => None,
             })
             .collect();
-        if !await_indices.is_empty() && name != "main" {
-            return Err(
-                "error: the current async codegen slice supports `await` only in `async main`"
-                    .to_string(),
-            );
-        }
         let mut frame_locals = Vec::new();
-        if let Some(last_await) = await_indices.last().copied() {
+        if let Some((last_await, _)) = await_sites.last().copied() {
             for stmt in &body[..last_await] {
                 if let StmtKind::VarDecl {
                     mutable,
@@ -1878,7 +1889,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
-        let frame_type = (!await_indices.is_empty() || !frame_params.is_empty()).then(|| {
+        let frame_type = (!await_sites.is_empty() || !frame_params.is_empty()).then(|| {
             let mut fields: Vec<BasicTypeEnum<'ctx>> =
                 vec![self.context.i32_type().into(), pointer.into()];
             fields.extend(frame_params.iter().map(|(_, ty)| self.llvm_type(ty)));
@@ -1926,18 +1937,18 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .unwrap()
                 .into_int_value();
-            let segments: Vec<_> = (0..=await_indices.len())
+            let segments: Vec<_> = (0..=await_sites.len())
                 .map(|index| {
                     self.context
                         .append_basic_block(poll, &format!("async.state.{index}"))
                 })
                 .collect();
-            if await_indices.is_empty() {
+            if await_sites.is_empty() {
                 self.builder
                     .build_unconditional_branch(segments[0])
                     .unwrap();
             }
-            for next_state in 1..=await_indices.len() {
+            for next_state in 1..=await_sites.len() {
                 let matches_state = self
                     .builder
                     .build_int_compare(
@@ -1947,7 +1958,7 @@ impl<'ctx> Codegen<'ctx> {
                         &format!("async.is_state.{next_state}"),
                     )
                     .unwrap();
-                let fallback = if next_state == await_indices.len() {
+                let fallback = if next_state == await_sites.len() {
                     segments[0]
                 } else {
                     self.context
@@ -1956,7 +1967,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_conditional_branch(matches_state, segments[next_state], fallback)
                     .unwrap();
-                if next_state != await_indices.len() {
+                if next_state != await_sites.len() {
                     self.builder.position_at_end(fallback);
                 }
             }
@@ -1978,34 +1989,65 @@ impl<'ctx> Codegen<'ctx> {
                         &[pointer.into()],
                         Some(pointer.into()),
                     );
-                    self.builder
+                    let awaited_payload = self
+                        .builder
                         .build_call(await_ready, &[dependency.into()], "async.await.ready")
-                        .unwrap();
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap()
+                        .into_pointer_value();
                     let promise_free =
                         self.declare_libc_fn("rsts_promise_free", &[pointer.into()], None);
-                    self.builder
-                        .build_call(promise_free, &[dependency.into()], "")
-                        .unwrap();
+                    let returns_awaited = await_sites[segment_index - 1].1;
+                    if returns_awaited {
+                        if matches!(payload_type, Type::Void) {
+                            self.builder
+                                .build_call(promise_free, &[dependency.into()], "")
+                                .unwrap();
+                            self.emit_async_void_ready(async_result);
+                        } else {
+                            let value = self
+                                .builder
+                                .build_load(
+                                    self.llvm_type(&payload_type),
+                                    awaited_payload,
+                                    "async.await.payload",
+                                )
+                                .unwrap();
+                            self.builder
+                                .build_call(promise_free, &[dependency.into()], "")
+                                .unwrap();
+                            self.emit_async_value_ready(async_result, value, &payload_type);
+                        }
+                        continue;
+                    } else {
+                        self.builder
+                            .build_call(promise_free, &[dependency.into()], "")
+                            .unwrap();
+                    }
                 }
 
                 let start = if segment_index == 0 {
                     0
                 } else {
-                    await_indices[segment_index - 1] + 1
+                    await_sites[segment_index - 1].0 + 1
                 };
-                let end = await_indices
+                let end = await_sites
                     .get(segment_index)
-                    .copied()
+                    .map(|site| site.0)
                     .unwrap_or(body.len());
                 for stmt in &body[start..end] {
                     self.emit_stmt(stmt, poll)?;
                 }
-                if self.current_block_terminated() || segment_index == await_indices.len() {
+                if self.current_block_terminated() || segment_index == await_sites.len() {
                     continue;
                 }
 
-                let StmtKind::Expr(await_expr) = body[await_indices[segment_index]].kind() else {
-                    unreachable!()
+                let await_expr = match body[await_sites[segment_index].0].kind() {
+                    StmtKind::Expr(expr) => expr,
+                    StmtKind::Return(Some(expr)) => expr,
+                    _ => unreachable!(),
                 };
                 let ExprKind::Await(dependency_expr) = await_expr.kind() else {
                     unreachable!()
@@ -2061,7 +2103,11 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         if !self.current_block_terminated() {
-            self.emit_async_void_ready(async_result);
+            if matches!(payload_type, Type::Void) {
+                self.emit_async_void_ready(async_result);
+            } else {
+                self.builder.build_unreachable().unwrap();
+            }
         }
         self.async_frame_slots.pop();
         self.async_results.pop();
@@ -2197,6 +2243,40 @@ impl<'ctx> Codegen<'ctx> {
                     pointer.const_null().into(),
                 ],
                 "async.fulfill.void",
+            )
+            .unwrap();
+        self.builder
+            .build_return(Some(&self.context.i32_type().const_int(1, false)))
+            .unwrap();
+    }
+
+    pub(super) fn emit_async_value_ready(
+        &mut self,
+        result: PointerValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        value_type: &Type,
+    ) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let payload = self
+            .builder
+            .build_malloc(self.llvm_type(value_type), "async.payload")
+            .unwrap();
+        self.builder.build_store(payload, value).unwrap();
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        let fulfill = self.declare_libc_fn(
+            "rsts_promise_fulfill",
+            &[pointer.into(), pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        self.builder
+            .build_call(
+                fulfill,
+                &[
+                    result.into(),
+                    payload.into(),
+                    free.as_global_value().as_pointer_value().into(),
+                ],
+                "async.fulfill.value",
             )
             .unwrap();
         self.builder
@@ -2450,8 +2530,16 @@ fn validate_codegen_item(item: &Item) -> Result<(), String> {
             ..
         } => {
             if *is_async {
-                if !is_promise_void(ret_type) || (name == "main" && !params.is_empty()) {
-                    return Err("error: the current async codegen slice supports `async main` without parameters and named async functions returning `Promise<void>`".to_string());
+                let Some(payload) = promise_payload_type(ret_type) else {
+                    return Err(
+                        "error: async codegen requires a `Promise<T>` return type".to_string()
+                    );
+                };
+                if name == "main" && (!params.is_empty() || !matches!(payload, Type::Void)) {
+                    return Err(
+                        "error: `async main` must have no parameters and return `Promise<void>`"
+                            .to_string(),
+                    );
                 }
             }
             for param in params {
@@ -2485,8 +2573,13 @@ fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
                 validate_codegen_expr(value)?;
             }
         }
-        StmtKind::Assign { value, .. } | StmtKind::Return(Some(value)) | StmtKind::Throw(value) => {
-            validate_codegen_expr(value)?
+        StmtKind::Assign { value, .. } | StmtKind::Throw(value) => validate_codegen_expr(value)?,
+        StmtKind::Return(Some(value)) => {
+            if let ExprKind::Await(inner) = value.kind() {
+                validate_codegen_expr(inner)?;
+            } else {
+                validate_codegen_expr(value)?;
+            }
         }
         StmtKind::IndexAssign { index, value, .. } => {
             validate_codegen_expr(index)?;
@@ -2824,10 +2917,9 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
     }
 }
 
-fn is_promise_void(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Apply { name, args }
-            if name == "Promise" && args.as_slice() == [Type::Void]
-    )
+fn promise_payload_type(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Apply { name, args } if name == "Promise" && args.len() == 1 => args.first(),
+        _ => None,
+    }
 }

@@ -1355,6 +1355,23 @@ fn async_missing_return_points_at_annotation_with_fallthrough_and_help() {
 }
 
 #[test]
+fn unused_promise_points_at_the_discarded_call_with_shutdown_help() {
+    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> { load(); }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-unused-promise")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call_start = source.rfind("load()").unwrap();
+    assert_eq!(diagnostic.range, call_start..call_start + "load()".len());
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("await the promise")));
+}
+
+#[test]
 fn await_missing_expression_diagnostic_points_at_await_keyword() {
     let source = "async function load(): Promise<void> { await; }\n";
     let analysis = analyze(source);

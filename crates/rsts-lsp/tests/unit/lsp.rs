@@ -845,6 +845,24 @@ fn async_return_diagnostics_publish_precise_ranges_and_related_information() {
 }
 
 #[test]
+fn unused_promise_diagnostic_publishes_the_discarded_call_range() {
+    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> { load(); }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-unused-promise")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let call_start = source.rfind("load()").unwrap();
+    assert_eq!(
+        lsp.range,
+        byte_range_to_lsp(source, call_start..call_start + "load()".len())
+    );
+}
+
+#[test]
 fn await_missing_expression_diagnostic_exposes_await_range() {
     let source = "async function load(): Promise<void> { await; }\n";
     let analysis = analyze(source);

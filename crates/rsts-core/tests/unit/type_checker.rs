@@ -1158,6 +1158,20 @@ fn keeps_sync_return_diagnostics_inside_async_functions() {
 }
 
 #[test]
+fn rejects_a_discarded_async_function_promise() {
+    assert_error(
+        "async function load(): Promise<void> {} async function main(): Promise<void> { load(); }",
+        "async-unused-promise",
+    );
+    assert_eq!(
+        diagnostics(
+            "async function load(): Promise<void> {} async function main(): Promise<void> { await load(); }"
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
 fn rejects_undeclared_identifier() {
     assert_error("missing();", "E0425");
 }
