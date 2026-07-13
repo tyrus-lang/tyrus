@@ -1064,25 +1064,34 @@ fn accepts_async_function_returning_promise_payload() {
 }
 
 #[test]
-fn reports_async_parameter_forms_that_need_owned_frame_lowering() {
+fn accepts_supported_async_parameter_frames_and_rejects_owned_array_fields() {
     let source = r#"
         async function optional(value?: i32): Promise<void> {}
         async function rest(...values: i32[]): Promise<void> {}
         async function destructured([value]: i32[]): Promise<void> {}
+        async function nativeSize(value: usize): Promise<usize> { return value; }
+        interface Point { x: i32; y: i32; }
+        async function object({ x, y }: Point): Promise<void> {}
         interface User { name: string; }
         async function owned(value: User): Promise<void> {}
+        async function ownedPattern({ name }: User): Promise<void> {}
+        interface OwnedList { values: string[]; }
+        async function unsupported(value: OwnedList): Promise<void> {}
     "#;
     let diagnostics = diagnostics(source);
-    assert_eq!(
-        diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.code == "async-parameter-frame-unsupported")
-            .count(),
-        2
-    );
+    assert!(!diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "async-parameter-frame-unsupported"));
     assert!(diagnostics
         .iter()
         .any(|diagnostic| diagnostic.code == "async-owned-parameter-unsupported"));
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "async-owned-parameter-unsupported")
+            .count(),
+        1
+    );
 }
 
 #[test]

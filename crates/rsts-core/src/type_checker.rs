@@ -1328,10 +1328,15 @@ impl TypeChecker {
                 .copied()
                 .unwrap_or("parameter");
             let ty = self.resolve_type_annotation(&param.ty);
-            let unsupported_form = !matches!(param.pattern, ParamPattern::Name(_))
-                || param.rest
-                || (param.optional && param.default_value.is_none() && !ty.is_copy());
-            if unsupported_form {
+            let supported_form = match &param.pattern {
+                ParamPattern::Name(_) if param.rest => async_copy_array(&ty),
+                ParamPattern::Name(_) => {
+                    !(param.optional && param.default_value.is_none() && !ty.is_copy())
+                }
+                ParamPattern::Array(_) => async_copy_array(&ty),
+                ParamPattern::Object(_) => self.async_frame_object(&ty),
+            };
+            if !supported_form {
                 self.error_at_with_subject(
                     "async-parameter-frame-unsupported",
                     format!(
@@ -1340,7 +1345,12 @@ impl TypeChecker {
                     param.span,
                     name.to_string(),
                 );
-            } else if !ty.is_copy() && !async_promise_handle(&ty) && !matches!(ty, Type::Str) {
+            } else if !ty.is_copy()
+                && !async_promise_handle(&ty)
+                && !matches!(ty, Type::Str)
+                && !async_copy_array(&ty)
+                && !self.async_frame_object(&ty)
+            {
                 self.error_at_with_subject(
                     "async-owned-parameter-unsupported",
                     format!(
@@ -1364,6 +1374,20 @@ impl TypeChecker {
                 );
             }
         }
+    }
+
+    fn async_frame_object(&mut self, ty: &Type) -> bool {
+        let fields = match ty {
+            Type::Named(name) => self.interfaces.get(name).cloned(),
+            Type::Object(fields) => Some(fields.clone()),
+            _ => None,
+        };
+        fields.is_some_and(|fields| {
+            fields.iter().all(|field| {
+                let field_type = self.resolve_type_annotation(&field_value_type(field));
+                field_type.is_copy() || matches!(field_type, Type::Str)
+            })
+        })
     }
 
     fn check_stmt(&mut self, statement: &Stmt) {
@@ -8289,6 +8313,10 @@ fn async_codegen_payload_supported(ty: &Type) -> bool {
 
 fn async_promise_handle(ty: &Type) -> bool {
     matches!(ty, Type::Apply { name, args } if name == "Promise" && args.len() == 1)
+}
+
+fn async_copy_array(ty: &Type) -> bool {
+    matches!(ty, Type::Array(element) if element.is_copy())
 }
 
 fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {

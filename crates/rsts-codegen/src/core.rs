@@ -1856,34 +1856,42 @@ impl<'ctx> Codegen<'ctx> {
             ));
         }
         let mut frame_params = Vec::new();
-        for param in params {
-            let ParamPattern::Name(param_name) = &param.pattern else {
-                return Err(
-                    "error: destructured async parameters are not implemented yet".to_string(),
-                );
-            };
-            if param.rest {
-                return Err(
-                    "error: rest async parameters require owned argument-frame lowering"
-                        .to_string(),
-                );
-            }
+        for (index, param) in params.iter().enumerate() {
             let declared_type = self.resolve_type(&param.ty);
             let param_type = if param.optional && param.default_value.is_none() {
                 Type::Optional(Box::new(declared_type))
             } else {
                 declared_type
             };
-            if !param_type.is_copy()
-                && !async_promise_handle(&param_type)
-                && !matches!(transparent_codegen_type(&param_type), Type::Str)
-                && !async_optional_copy(&param_type)
-            {
+            let storage_name = match &param.pattern {
+                ParamPattern::Name(name) => name.clone(),
+                ParamPattern::Array(_) | ParamPattern::Object(_) => {
+                    format!("__rsts_async_param_{index}")
+                }
+            };
+            let supported = match &param.pattern {
+                ParamPattern::Array(_) => async_copy_array(&param_type),
+                ParamPattern::Object(_) => self.async_frame_object(&param_type),
+                ParamPattern::Name(_) => {
+                    param_type.is_copy()
+                        || async_promise_handle(&param_type)
+                        || matches!(transparent_codegen_type(&param_type), Type::Str)
+                        || async_optional_copy(&param_type)
+                        || async_copy_array(&param_type)
+                        || self.async_frame_object(&param_type)
+                }
+            };
+            if !supported {
                 return Err(format!(
-                    "error: async parameter `{param_name}` must use a Copy type in the current codegen slice"
+                    "error: async parameter `{storage_name}` requires ownership-safe frame storage"
                 ));
             }
-            frame_params.push((param_name.clone(), param_type));
+            frame_params.push(AsyncFrameParam {
+                storage_name,
+                ty: param_type,
+                pattern: param.pattern.clone(),
+                rest: param.rest,
+            });
         }
 
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -2021,23 +2029,27 @@ impl<'ctx> Codegen<'ctx> {
         let frame_type = (!await_sites.is_empty() || !frame_params.is_empty()).then(|| {
             let mut fields: Vec<BasicTypeEnum<'ctx>> =
                 vec![self.context.i32_type().into(), pointer.into()];
-            fields.extend(frame_params.iter().map(|(_, ty)| self.llvm_type(ty)));
+            fields.extend(
+                frame_params
+                    .iter()
+                    .map(|parameter| self.llvm_type(&parameter.ty)),
+            );
             fields.extend(frame_locals.iter().map(|(_, ty)| self.llvm_type(ty)));
             self.context.struct_type(&fields, false)
         });
         if let Some(frame_type) = frame_type {
             let frame = poll.get_nth_param(0).unwrap().into_pointer_value();
-            for (index, (param_name, param_type)) in frame_params.iter().enumerate() {
+            for (index, parameter) in frame_params.iter().enumerate() {
                 let slot = self
                     .builder
                     .build_struct_gep(
                         frame_type,
                         frame,
                         (index + 2) as u32,
-                        &format!("async.frame.param.{param_name}"),
+                        &format!("async.frame.param.{}", parameter.storage_name),
                     )
                     .unwrap();
-                self.store_var(param_name, slot, param_type.clone());
+                self.bind_async_frame_parameter(parameter, slot)?;
             }
             let mut frame_slots = HashMap::new();
             for (index, (local_name, local_type)) in frame_locals.iter().enumerate() {
@@ -2574,7 +2586,7 @@ impl<'ctx> Codegen<'ctx> {
             self.builder
                 .build_store(state_pointer, self.context.i32_type().const_zero())
                 .unwrap();
-            for (index, (_, param_type)) in frame_params.iter().enumerate() {
+            for (index, parameter) in frame_params.iter().enumerate() {
                 let slot = self
                     .builder
                     .build_struct_gep(
@@ -2584,74 +2596,8 @@ impl<'ctx> Codegen<'ctx> {
                         "async.frame.param.store",
                     )
                     .unwrap();
-                let mut value = function.get_nth_param(index as u32).unwrap();
-                if let Type::Optional(inner) = transparent_codegen_type(param_type) {
-                    if inner.is_copy() {
-                        let source = value.into_pointer_value();
-                        let origin = self.builder.get_insert_block().unwrap();
-                        let clone_block = self
-                            .context
-                            .append_basic_block(function, "async.param.optional.clone");
-                        let merge = self
-                            .context
-                            .append_basic_block(function, "async.param.optional.merge");
-                        let present = self
-                            .builder
-                            .build_is_not_null(source, "async.param.optional.present")
-                            .unwrap();
-                        self.builder
-                            .build_conditional_branch(present, clone_block, merge)
-                            .unwrap();
-                        self.builder.position_at_end(clone_block);
-                        let cloned = self
-                            .heap_alloc(self.llvm_type(inner), "async.param.optional.value")
-                            .unwrap();
-                        let loaded = self
-                            .builder
-                            .build_load(self.llvm_type(inner), source, "async.param.optional.load")
-                            .unwrap();
-                        self.builder.build_store(cloned, loaded).unwrap();
-                        self.builder.build_unconditional_branch(merge).unwrap();
-                        self.builder.position_at_end(merge);
-                        let phi = self
-                            .builder
-                            .build_phi(pointer, "async.param.optional")
-                            .unwrap();
-                        phi.add_incoming(&[
-                            (&pointer.const_null(), origin),
-                            (&cloned, clone_block),
-                        ]);
-                        value = phi.as_basic_value();
-                    }
-                } else if async_promise_handle(param_type) {
-                    let retain = self.declare_libc_fn(
-                        "rsts_promise_retain",
-                        &[pointer.into()],
-                        Some(pointer.into()),
-                    );
-                    self.builder
-                        .build_call(
-                            retain,
-                            &[value.into_pointer_value().into()],
-                            "async.frame.param.retain",
-                        )
-                        .unwrap();
-                } else if matches!(transparent_codegen_type(param_type), Type::Str) {
-                    let strdup =
-                        self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
-                    value = self
-                        .builder
-                        .build_call(
-                            strdup,
-                            &[value.into_pointer_value().into()],
-                            "async.frame.param.string.clone",
-                        )
-                        .unwrap()
-                        .try_as_basic_value()
-                        .basic()
-                        .unwrap();
-                }
-                self.builder.build_store(slot, value).unwrap();
+                let value = function.get_nth_param(index as u32).unwrap();
+                self.store_async_frame_parameter(function, parameter, slot, value)?;
             }
             frame
         } else {
@@ -2714,11 +2660,269 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    fn store_async_frame_parameter(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        parameter: &AsyncFrameParam,
+        slot: PointerValue<'ctx>,
+        mut value: BasicValueEnum<'ctx>,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        if let Type::Optional(inner) = transparent_codegen_type(&parameter.ty) {
+            if inner.is_copy() {
+                let source = value.into_pointer_value();
+                let origin = self.builder.get_insert_block().unwrap();
+                let clone_block = self
+                    .context
+                    .append_basic_block(function, "async.param.optional.clone");
+                let merge = self
+                    .context
+                    .append_basic_block(function, "async.param.optional.merge");
+                let present = self
+                    .builder
+                    .build_is_not_null(source, "async.param.optional.present")
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(present, clone_block, merge)
+                    .unwrap();
+                self.builder.position_at_end(clone_block);
+                let cloned = self
+                    .heap_alloc(self.llvm_type(inner), "async.param.optional.value")
+                    .unwrap();
+                let loaded = self
+                    .builder
+                    .build_load(self.llvm_type(inner), source, "async.param.optional.load")
+                    .unwrap();
+                self.builder.build_store(cloned, loaded).unwrap();
+                self.builder.build_unconditional_branch(merge).unwrap();
+                self.builder.position_at_end(merge);
+                let phi = self
+                    .builder
+                    .build_phi(pointer, "async.param.optional")
+                    .unwrap();
+                phi.add_incoming(&[(&pointer.const_null(), origin), (&cloned, clone_block)]);
+                value = phi.as_basic_value();
+            }
+        } else if async_promise_handle(&parameter.ty) {
+            let retain = self.declare_libc_fn(
+                "rsts_promise_retain",
+                &[pointer.into()],
+                Some(pointer.into()),
+            );
+            self.builder
+                .build_call(
+                    retain,
+                    &[value.into_pointer_value().into()],
+                    "async.frame.param.retain",
+                )
+                .unwrap();
+        } else if matches!(transparent_codegen_type(&parameter.ty), Type::Str) {
+            let strdup = self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
+            value = self
+                .builder
+                .build_call(
+                    strdup,
+                    &[value.into_pointer_value().into()],
+                    "async.frame.param.string.clone",
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap();
+        } else if let Type::Array(element) = transparent_codegen_type(&parameter.ty) {
+            if parameter.rest {
+                self.builder.build_store(slot, value).unwrap();
+                return Ok(());
+            }
+            let array_type = self.llvm_type(&parameter.ty);
+            let source = self
+                .builder
+                .build_alloca(array_type, "async.param.array.source")
+                .unwrap();
+            self.builder.build_store(source, value).unwrap();
+            let array = value.into_struct_value();
+            let length = self
+                .builder
+                .build_extract_value(array, 1, "async.param.array.length")
+                .unwrap()
+                .into_int_value();
+            let element_size = self
+                .llvm_type(element)
+                .size_of()
+                .ok_or_else(|| "error: async array parameter element must be sized".to_string())?;
+            let clone = self.declare_libc_fn(
+                "rsts_array_slice",
+                &[
+                    pointer.into(),
+                    self.context.i64_type().into(),
+                    self.context.i64_type().into(),
+                    self.context.i64_type().into(),
+                    pointer.into(),
+                ],
+                Some(self.context.i32_type().into()),
+            );
+            let status = self
+                .builder
+                .build_call(
+                    clone,
+                    &[
+                        source.into(),
+                        self.context.i64_type().const_zero().into(),
+                        length.into(),
+                        element_size.into(),
+                        slot.into(),
+                    ],
+                    "async.param.array.clone",
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_int_value();
+            self.emit_abort_if_negative(status, "async parameter", "async.param.array")?;
+            return Ok(());
+        } else if let Some(fields) = self.async_object_fields(&parameter.ty) {
+            self.builder.build_store(slot, value).unwrap();
+            let object_type = self.llvm_type(&parameter.ty).into_struct_type();
+            for (index, field) in fields.iter().enumerate() {
+                let field_type = self.resolve_type(&field_storage_type(field));
+                if !matches!(transparent_codegen_type(&field_type), Type::Str) {
+                    continue;
+                }
+                let field_slot = self
+                    .builder
+                    .build_struct_gep(
+                        object_type,
+                        slot,
+                        index as u32,
+                        &format!("async.param.object.{}.slot", field.name),
+                    )
+                    .map_err(|error| error.to_string())?;
+                let source = self
+                    .builder
+                    .build_load(pointer, field_slot, "async.param.object.string")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let strdup =
+                    self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
+                let cloned = self
+                    .builder
+                    .build_call(
+                        strdup,
+                        &[source.into()],
+                        &format!("async.param.object.{}.clone", field.name),
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(field_slot, cloned).unwrap();
+            }
+            return Ok(());
+        }
+        self.builder.build_store(slot, value).unwrap();
+        Ok(())
+    }
+
+    fn bind_async_frame_parameter(
+        &mut self,
+        parameter: &AsyncFrameParam,
+        slot: PointerValue<'ctx>,
+    ) -> Result<(), String> {
+        match &parameter.pattern {
+            ParamPattern::Name(name) => {
+                self.store_var(name, slot, parameter.ty.clone());
+            }
+            ParamPattern::Array(names) => {
+                let Type::Array(element) = transparent_codegen_type(&parameter.ty) else {
+                    return Err(
+                        "error: async array destructure parameter must have array type".to_string(),
+                    );
+                };
+                let array_type = self.llvm_type(&parameter.ty);
+                let array = self
+                    .builder
+                    .build_load(array_type, slot, "async.param.array")
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value();
+                let data = self
+                    .builder
+                    .build_extract_value(array, 0, "async.param.array.data")
+                    .unwrap()
+                    .into_pointer_value();
+                let length = self
+                    .builder
+                    .build_extract_value(array, 1, "async.param.array.length")
+                    .unwrap()
+                    .into_int_value();
+                let element_type = self.resolve_type(element);
+                let llvm_element = self.llvm_type(&element_type);
+                for (index, name) in names.iter().enumerate() {
+                    let index = self.context.i64_type().const_int(index as u64, false);
+                    self.emit_array_bounds_check(index, length)?;
+                    let binding = unsafe {
+                        self.builder
+                            .build_gep(llvm_element, data, &[index], name)
+                            .unwrap()
+                    };
+                    self.store_var(name, binding, element_type.clone());
+                }
+            }
+            ParamPattern::Object(names) => {
+                let (fields, type_name) =
+                    match transparent_codegen_type(&parameter.ty) {
+                        Type::Named(name) => (
+                            self.interfaces.get(name).cloned().unwrap_or_default(),
+                            name.clone(),
+                        ),
+                        Type::Object(fields) => (fields.clone(), "{ ... }".to_string()),
+                        _ => return Err(
+                            "error: async object destructure parameter must have an object type"
+                                .to_string(),
+                        ),
+                    };
+                let object_type = self.llvm_type(&parameter.ty).into_struct_type();
+                for name in names {
+                    let index = fields
+                        .iter()
+                        .position(|field| field.name == *name)
+                        .ok_or_else(|| {
+                            format!("error: type `{type_name}` has no field `{name}`")
+                        })?;
+                    let field_type = self.resolve_type(&field_storage_type(&fields[index]));
+                    let binding = self
+                        .builder
+                        .build_struct_gep(object_type, slot, index as u32, name)
+                        .map_err(|error| error.to_string())?;
+                    self.store_var(name, binding, field_type);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn async_object_fields(&self, ty: &Type) -> Option<Vec<Field>> {
+        match transparent_codegen_type(ty) {
+            Type::Named(name) => self.interfaces.get(name).cloned(),
+            Type::Object(fields) => Some(fields.clone()),
+            _ => None,
+        }
+    }
+
+    fn async_frame_object(&self, ty: &Type) -> bool {
+        self.async_object_fields(ty).is_some_and(|fields| {
+            fields.iter().all(|field| {
+                let field_type = self.resolve_type(&field_storage_type(field));
+                field_type.is_copy() || matches!(transparent_codegen_type(&field_type), Type::Str)
+            })
+        })
+    }
+
     fn emit_async_frame_drop(
         &mut self,
         name: &str,
         frame_type: inkwell::types::StructType<'ctx>,
-        frame_params: &[(String, Type)],
+        frame_params: &[AsyncFrameParam],
         frame_locals: &[(String, Type)],
     ) -> FunctionValue<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -2735,8 +2939,8 @@ impl<'ctx> Codegen<'ctx> {
             frame_params
                 .iter()
                 .enumerate()
-                .filter(|(_, (_, ty))| async_promise_handle(ty))
-                .map(|(index, (field, _))| (index + 2, field.as_str())),
+                .filter(|(_, parameter)| async_promise_handle(&parameter.ty))
+                .map(|(index, parameter)| (index + 2, parameter.storage_name.as_str())),
         );
         promise_fields.extend(
             frame_locals
@@ -2777,11 +2981,12 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_unconditional_branch(next).unwrap();
             self.builder.position_at_end(next);
         }
-        for (index, (field_name, _)) in frame_params
+        for (index, parameter) in frame_params
             .iter()
             .enumerate()
-            .filter(|(_, (_, ty))| matches!(transparent_codegen_type(ty), Type::Str))
+            .filter(|(_, parameter)| matches!(transparent_codegen_type(&parameter.ty), Type::Str))
         {
+            let field_name = &parameter.storage_name;
             let slot = self
                 .builder
                 .build_struct_gep(
@@ -2811,11 +3016,12 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_unconditional_branch(next).unwrap();
             self.builder.position_at_end(next);
         }
-        for (index, (field_name, _)) in frame_params
+        for (index, parameter) in frame_params
             .iter()
             .enumerate()
-            .filter(|(_, (_, ty))| async_optional_copy(ty))
+            .filter(|(_, parameter)| async_optional_copy(&parameter.ty))
         {
+            let field_name = &parameter.storage_name;
             let slot = self
                 .builder
                 .build_struct_gep(
@@ -2844,6 +3050,111 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_call(free, &[value.into()], "").unwrap();
             self.builder.build_unconditional_branch(next).unwrap();
             self.builder.position_at_end(next);
+        }
+        for (index, parameter) in frame_params
+            .iter()
+            .enumerate()
+            .filter(|(_, parameter)| async_copy_array(&parameter.ty))
+        {
+            let field_name = &parameter.storage_name;
+            let slot = self
+                .builder
+                .build_struct_gep(
+                    frame_type,
+                    frame,
+                    (index + 2) as u32,
+                    &format!("async.drop.{field_name}.slot"),
+                )
+                .unwrap();
+            let array = self
+                .builder
+                .build_load(
+                    self.llvm_type(&parameter.ty),
+                    slot,
+                    &format!("async.drop.{field_name}"),
+                )
+                .unwrap()
+                .into_struct_value();
+            let data = self
+                .builder
+                .build_extract_value(array, 0, &format!("async.drop.{field_name}.data"))
+                .unwrap()
+                .into_pointer_value();
+            let release = self.context.append_basic_block(drop, "release.array");
+            let next = self.context.append_basic_block(drop, "next.array");
+            let present = self
+                .builder
+                .build_is_not_null(data, &format!("async.drop.{field_name}.present"))
+                .unwrap();
+            self.builder
+                .build_conditional_branch(present, release, next)
+                .unwrap();
+            self.builder.position_at_end(release);
+            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+            self.builder.build_call(free, &[data.into()], "").unwrap();
+            self.builder.build_unconditional_branch(next).unwrap();
+            self.builder.position_at_end(next);
+        }
+        for (parameter_index, parameter) in frame_params.iter().enumerate() {
+            let Some(fields) = self.async_object_fields(&parameter.ty) else {
+                continue;
+            };
+            let object_slot = self
+                .builder
+                .build_struct_gep(
+                    frame_type,
+                    frame,
+                    (parameter_index + 2) as u32,
+                    &format!("async.drop.{}.slot", parameter.storage_name),
+                )
+                .unwrap();
+            let object_type = self.llvm_type(&parameter.ty).into_struct_type();
+            for (field_index, field) in fields.iter().enumerate() {
+                let field_type = self.resolve_type(&field_storage_type(field));
+                if !matches!(transparent_codegen_type(&field_type), Type::Str) {
+                    continue;
+                }
+                let field_slot = self
+                    .builder
+                    .build_struct_gep(
+                        object_type,
+                        object_slot,
+                        field_index as u32,
+                        &format!("async.drop.{}.{}.slot", parameter.storage_name, field.name),
+                    )
+                    .unwrap();
+                let value = self
+                    .builder
+                    .build_load(
+                        pointer,
+                        field_slot,
+                        &format!("async.drop.{}.{}", parameter.storage_name, field.name),
+                    )
+                    .unwrap()
+                    .into_pointer_value();
+                let release = self
+                    .context
+                    .append_basic_block(drop, "release.object.string");
+                let next = self.context.append_basic_block(drop, "next.object.string");
+                let present = self
+                    .builder
+                    .build_is_not_null(
+                        value,
+                        &format!(
+                            "async.drop.{}.{}.present",
+                            parameter.storage_name, field.name
+                        ),
+                    )
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(present, release, next)
+                    .unwrap();
+                self.builder.position_at_end(release);
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+                self.builder.build_unconditional_branch(next).unwrap();
+                self.builder.position_at_end(next);
+            }
         }
         let free = self.declare_libc_fn("free", &[pointer.into()], None);
         self.builder.build_call(free, &[frame.into()], "").unwrap();
@@ -3780,6 +4091,14 @@ enum AsyncAwaitKind {
     },
 }
 
+#[derive(Clone)]
+struct AsyncFrameParam {
+    storage_name: String,
+    ty: Type,
+    pattern: ParamPattern,
+    rest: bool,
+}
+
 struct AsyncErrorCleanup<'ctx> {
     pointer: PointerValue<'ctx>,
     aggregate: bool,
@@ -3806,4 +4125,8 @@ fn async_promise_handle(ty: &Type) -> bool {
 
 fn async_optional_copy(ty: &Type) -> bool {
     matches!(transparent_codegen_type(ty), Type::Optional(inner) if inner.is_copy())
+}
+
+fn async_copy_array(ty: &Type) -> bool {
+    matches!(transparent_codegen_type(ty), Type::Array(element) if element.is_copy())
 }

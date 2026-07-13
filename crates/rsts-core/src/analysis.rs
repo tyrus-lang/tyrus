@@ -683,7 +683,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         }
         if diagnostic.code == "async-parameter-frame-unsupported" {
             help.push(
-                "use a required named parameter until owned optional, rest, and destructured async parameter frames are supported"
+                "use Copy array elements or an object whose stored fields are Copy or string; other owned parameter patterns require deep frame cleanup"
                     .to_string(),
             );
         }

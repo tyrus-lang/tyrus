@@ -156,6 +156,95 @@ fn clones_and_releases_optional_copy_async_parameters() {
 }
 
 #[test]
+fn persists_copy_array_rest_and_destructured_async_parameters() {
+    let source = r#"
+        interface Pair { left: i32; right: i32; }
+
+        async function fromArray([left, right]: i32[]): Promise<i32> {
+            await Promise.resolve();
+            return left + right;
+        }
+
+        async function fromObject({ left, right }: Pair): Promise<i32> {
+            await Promise.resolve();
+            return left + right;
+        }
+
+        async function fromRest(...values: i32[]): Promise<i32> {
+            await Promise.resolve();
+            return values[0] + values[1];
+        }
+
+        async function main(): Promise<void> {
+            const arrayValue: i32 = await fromArray([20, 22]);
+            const objectValue: i32 = await fromObject({ left: 20, right: 22 });
+            const restValue: i32 = await fromRest(20, 22);
+            console.log(arrayValue + objectValue + restValue);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-pattern-param-{}", std::process::id()));
+    compile(
+        &program,
+        "async_pattern_param",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.param.array.clone"));
+    assert!(ir.contains("async.param.array.data"));
+    assert!(ir.contains("async.drop.__rsts_async_param_0.data"));
+    assert!(ir.contains("__rsts_async_poll_fromObject"));
+    assert!(ir.contains("__rsts_async_poll_fromRest"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn clones_and_releases_string_fields_in_async_object_parameters() {
+    let source = r#"
+        interface User { name: string; age: usize; }
+
+        async function fromObject(value: User): Promise<usize> {
+            await Promise.resolve();
+            return value.name.length + value.age;
+        }
+
+        async function fromPattern({ name, age }: User): Promise<usize> {
+            await Promise.resolve();
+            return name.length + age;
+        }
+
+        async function main(): Promise<void> {
+            const direct: usize = await fromObject({ name: "Ada", age: 39 });
+            const destructured: usize = await fromPattern({ name: "Ada", age: 39 });
+            console.log(direct + destructured);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-object-param-{}", std::process::id()));
+    compile(
+        &program,
+        "async_object_param",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.param.object.name.clone"));
+    assert!(ir.contains("async.drop.value.name.present"));
+    assert!(ir.contains("async.drop.__rsts_async_param_0.name.present"));
+    assert!(ir.contains("release.object.string"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_copy_payload_for_named_async_function() {
     let source = r#"
         async function load(): Promise<i32> {
