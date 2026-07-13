@@ -255,6 +255,10 @@ pub struct TypeChecker {
     /// Nesting of async function bodies. `await` is only legal while this is
     /// non-zero.
     async_depth: usize,
+    /// Whether each currently checked function is async, innermost last.
+    /// Unlike `async_depth`, this distinguishes a synchronous nested function
+    /// declared inside an async function.
+    async_function_stack: Vec<bool>,
 }
 
 impl Default for TypeChecker {
@@ -291,6 +295,7 @@ impl TypeChecker {
             env_fields: None,
             topic_stack: Vec::new(),
             async_depth: 0,
+            async_function_stack: Vec::new(),
         }
     }
 
@@ -1093,6 +1098,7 @@ impl TypeChecker {
         let previous_return = self.expected_return.replace(expected_return.clone());
         self.push_scope();
         self.fn_depth += 1;
+        self.async_function_stack.push(is_async);
         if is_async {
             self.async_depth += 1;
         }
@@ -1204,15 +1210,27 @@ impl TypeChecker {
             self.check_stmt(statement);
         }
         if !matches!(expected_return, Type::Void | Type::Infer) && !block_always_returns(body) {
-            self.error(
-                "E0310",
-                format!("function with return type `{ret_type}` does not return on every path"),
-                None,
-            );
+            if is_async {
+                let payload = expected_return.to_string();
+                self.error(
+                    "async-missing-return",
+                    format!(
+                        "async function returning `{ret_type}` does not return a value assignable to `{payload}` on every path"
+                    ),
+                    Some(&payload),
+                );
+            } else {
+                self.error(
+                    "E0310",
+                    format!("function with return type `{ret_type}` does not return on every path"),
+                    None,
+                );
+            }
         }
         if is_async {
             self.async_depth -= 1;
         }
+        self.async_function_stack.pop();
         self.fn_depth -= 1;
         self.pop_scope();
         self.expected_return = previous_return;
@@ -1760,18 +1778,58 @@ impl TypeChecker {
                         // to it (e.g. `return false` to a `false` literal member of
                         // a union), matching how variable annotations coerce.
                         let actual = self.check_expr_as(expr, &expected);
-                        self.require_assignable(&expected, &actual, "return", "E0308");
+                        let code = if self
+                            .async_function_stack
+                            .last()
+                            .copied()
+                            .unwrap_or(false)
+                        {
+                            "async-return-type-mismatch"
+                        } else {
+                            "E0308"
+                        };
+                        self.span_stack.push(expr.span);
+                        if code == "async-return-type-mismatch"
+                            && !self.is_assignable(&expected, &actual)
+                        {
+                            let expected_subject = expected.to_string();
+                            self.error(
+                                code,
+                                format!(
+                                    "async return type mismatch: expected `{expected}`, found `{}`",
+                                    actual.display()
+                                ),
+                                Some(&expected_subject),
+                            );
+                        } else {
+                            self.require_assignable(&expected, &actual, "return", code);
+                        }
+                        self.span_stack.pop();
                     }
                     (Some(expected), None) => {
                         // A bare `return;` in a function whose return type is
                         // optional yields the absent value — rsts has no `null`
                         // literal, so this is how absence is produced explicitly.
                         if !matches!(transparent_type(&expected), Type::Optional(_)) {
-                            self.error(
-                                "E0069",
-                                format!("expected return value of type `{expected}`"),
-                                None,
-                            );
+                            let is_async = self
+                                .async_function_stack
+                                .last()
+                                .copied()
+                                .unwrap_or(false);
+                            let code = if is_async {
+                                "async-return-type-mismatch"
+                            } else {
+                                "E0069"
+                            };
+                            let message = if is_async {
+                                format!(
+                                    "async return type mismatch: expected `{expected}`, found `void`"
+                                )
+                            } else {
+                                format!("expected return value of type `{expected}`")
+                            };
+                            let expected_subject = expected.to_string();
+                            self.error(code, message, is_async.then_some(expected_subject.as_str()));
                         }
                     }
                 }

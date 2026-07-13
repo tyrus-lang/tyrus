@@ -1304,6 +1304,57 @@ fn await_non_promise_diagnostic_points_at_await_with_related_expression() {
 }
 
 #[test]
+fn async_return_mismatch_points_at_value_with_declared_payload_and_help() {
+    let source =
+        "async function load(): Promise<i32> { return \"wrong\"; }\nconst later: i32 = 1;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-return-type-mismatch")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let value_start = source.find("\"wrong\"").unwrap();
+    let annotation_start = source.find("Promise<i32>").unwrap();
+    assert_eq!(
+        diagnostic.range,
+        value_start..value_start + "\"wrong\"".len()
+    );
+    assert!(diagnostic.related.iter().any(|related| {
+        related.range == (annotation_start..annotation_start + "Promise<i32>".len())
+            && related.message.contains("declared here")
+    }));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "return a value assignable to `i32`"));
+}
+
+#[test]
+fn async_missing_return_points_at_annotation_with_fallthrough_and_help() {
+    let source = "async function load(flag: boolean): Promise<i32> { if (flag) { return 42; } }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-missing-return")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let annotation_start = source.find("Promise<i32>").unwrap();
+    let closing_brace = source.rfind('}').unwrap();
+    assert_eq!(
+        diagnostic.range,
+        annotation_start..annotation_start + "Promise<i32>".len()
+    );
+    assert!(diagnostic.related.iter().any(|related| {
+        related.range == (closing_brace..closing_brace + 1)
+            && related.message.contains("reach the end")
+    }));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "return a value assignable to `i32` on every path"));
+}
+
+#[test]
 fn await_missing_expression_diagnostic_points_at_await_keyword() {
     let source = "async function load(): Promise<void> { await; }\n";
     let analysis = analyze(source);

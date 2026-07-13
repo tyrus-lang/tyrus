@@ -1138,6 +1138,26 @@ fn rejects_await_on_non_promise_value() {
 }
 
 #[test]
+fn reports_async_specific_return_diagnostics() {
+    assert_error(
+        "async function load(): Promise<i32> { return \"wrong\"; }",
+        "async-return-type-mismatch",
+    );
+    assert_error(
+        "async function load(flag: boolean): Promise<i32> { if (flag) { return 42; } }",
+        "async-missing-return",
+    );
+}
+
+#[test]
+fn keeps_sync_return_diagnostics_inside_async_functions() {
+    assert_error(
+        "async function load(): Promise<void> { const nested = (): i32 => { return \"wrong\"; }; }",
+        "E0308",
+    );
+}
+
+#[test]
 fn rejects_undeclared_identifier() {
     assert_error("missing();", "E0425");
 }

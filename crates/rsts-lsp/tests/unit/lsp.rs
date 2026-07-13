@@ -817,6 +817,34 @@ fn await_non_promise_diagnostic_exposes_await_range_and_related_expression() {
 }
 
 #[test]
+fn async_return_diagnostics_publish_precise_ranges_and_related_information() {
+    let source = "async function load(): Promise<i32> { return \"wrong\"; }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-return-type-mismatch")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.rsts").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let value_start = source.find("\"wrong\"").unwrap();
+    let annotation_start = source.find("Promise<i32>").unwrap();
+    assert_eq!(
+        lsp.range,
+        byte_range_to_lsp(source, value_start..value_start + "\"wrong\"".len())
+    );
+    let related = lsp.related_information.unwrap();
+    assert!(related.iter().any(|information| {
+        information.location.range
+            == byte_range_to_lsp(
+                source,
+                annotation_start..annotation_start + "Promise<i32>".len(),
+            )
+            && information.message.contains("declared here")
+    }));
+}
+
+#[test]
 fn await_missing_expression_diagnostic_exposes_await_range() {
     let source = "async function load(): Promise<void> { await; }\n";
     let analysis = analyze(source);

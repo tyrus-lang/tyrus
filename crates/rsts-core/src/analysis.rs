@@ -626,6 +626,27 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 range = precise;
             }
         }
+        if diagnostic.code == "async-return-type-mismatch" {
+            if let Some(annotation) = locate_async_return_annotation_before(&tokens, range.start) {
+                related.push(AnalysisRelatedInformation {
+                    range: annotation,
+                    message: "async return payload type is declared here".to_string(),
+                });
+            }
+        }
+        if diagnostic.code == "async-missing-return" {
+            if let Some(annotation) =
+                locate_async_return_annotation(&tokens, &mut async_return_sites_used)
+            {
+                if let Some(fallthrough) = locate_async_fallthrough(&tokens, &annotation) {
+                    related.push(AnalysisRelatedInformation {
+                        range: fallthrough,
+                        message: "control can reach the end of this async function".to_string(),
+                    });
+                }
+                range = annotation;
+            }
+        }
         if diagnostic.code == "async-await-outside-async" {
             if let Some(precise) = locate_token(Token::Await, &tokens, &mut await_sites_used) {
                 range = precise;
@@ -1890,6 +1911,11 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
         "async-missing-promise-return" => subject
             .filter(|ty| !ty.starts_with("Promise<"))
             .map(|ty| format!("change the return type to `Promise<{ty}>`")),
+        "async-return-type-mismatch" => subject
+            .map(|ty| format!("return a value assignable to `{ty}`"))
+            .or_else(|| Some("return a value matching the declared promise payload type".to_string())),
+        "async-missing-return" => subject
+            .map(|ty| format!("return a value assignable to `{ty}` on every path")),
         "async-await-non-promise" => {
             Some("remove `await` or change the expression to return `Promise<T>`".to_string())
         }
@@ -2008,6 +2034,31 @@ fn locate_async_return_annotation(
         return Some(range);
     }
     None
+}
+
+fn locate_async_return_annotation_before(
+    tokens: &[SpannedToken],
+    before: usize,
+) -> Option<Range<usize>> {
+    let mut used = Vec::new();
+    let mut closest = None;
+    while let Some(range) = locate_async_return_annotation(tokens, &mut used) {
+        if range.end <= before {
+            closest = Some(range);
+        }
+    }
+    closest
+}
+
+fn locate_async_fallthrough(
+    tokens: &[SpannedToken],
+    annotation: &Range<usize>,
+) -> Option<Range<usize>> {
+    let body_start = tokens
+        .iter()
+        .position(|token| token.range.start >= annotation.end && token.token == Token::LBrace)?;
+    let body_end = matching_token(tokens, body_start, Token::LBrace, Token::RBrace)?;
+    Some(tokens[body_end].range.clone())
 }
 
 fn locate_token(
