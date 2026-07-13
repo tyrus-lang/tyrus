@@ -1621,6 +1621,22 @@ fn tasks_sleep_native_metadata_exposes_promise_signature() {
 }
 
 #[test]
+fn tasks_cancel_native_metadata_exposes_generic_promise_signature() {
+    assert_eq!(
+        crate::native::native_import_detail("rsts:tasks", "cancel"),
+        Some("<T>(promise: Promise<T>, reason: string) => boolean")
+    );
+    assert_eq!(
+        crate::native::native_parameter_names("rsts:tasks", "cancel"),
+        Some(vec!["promise".to_string(), "reason".to_string()])
+    );
+    assert_eq!(
+        crate::native::native_import_example("rsts:tasks", "cancel", "stop"),
+        Some("const cancelled: boolean = stop(operation, \"Cancelled by caller\");".to_string())
+    );
+}
+
+#[test]
 fn rejects_empty_or_synthetic_inlay_argument_ranges() {
     let source = "const main = (): void => {\n    formatMessage(message);\n};";
     let valid = source.find("message").unwrap()..source.find("message").unwrap() + "message".len();

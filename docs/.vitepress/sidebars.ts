@@ -247,6 +247,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/tasks/') },
+            { text: 'cancel', link: withLocale('/modules/tasks/#cancel') },
             { text: 'sleep', link: withLocale('/modules/tasks/#sleep') }
           ]
         }

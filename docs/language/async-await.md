@@ -19,6 +19,8 @@ rsts supports executable `async` functions, `await` expressions, native `Promise
 - The Language Server shows native hover, completion, and signature metadata for `Promise<T>`, `Error`, `AggregateError`, Promise combinators, and scheduled continuations.
 - Code generation supports named async functions returning `Promise<void>` or `Promise<T>` when `T` is a supported value type, including explicit value returns and `return await` delegation.
 - A parameterless `async function main(): Promise<void>` can suspend and resume at multiple top-level `await` expression statements, with ordinary statements before, between, and after them.
+- A top-level binding such as `const value: T = await operation` transfers the fulfilled payload into the async frame and makes it available after resumption.
+- Defaulted and validated value-type parameters run before the first suspension.
 - Local bindings with supported value types, including numbers and booleans, can cross later suspension points and preserve assignments. Immutable string literals can also cross suspensions.
 - Promise payloads are transferred once through `await`; supported owned strings and arrays have runtime cleanup when discarded without consumption.
 - A Promise cannot be discarded as a bare expression: `async-unused-promise` requires callers to await it, return it, or keep it for an explicit later await so asynchronous work cannot silently outlive the program boundary.
@@ -56,7 +58,7 @@ The native public library includes `Promise.resolve`, `Promise.reject`, `Promise
 - Only native `Promise<T>` values are awaitable; external thenables are rejected with `async-external-thenable`.
 - Rejections use `Error` or `AggregateError` instead of arbitrary values.
 - Continuations are scheduled asynchronously, but rsts does not claim JavaScript microtask ordering.
-- Public cancellation, top-level `await`, and Node.js interoperability are not part of v0.1.0.
+- Cooperative cancellation is available through `cancel<T>(promise, reason)` from `rsts:tasks`; top-level `await` and Node.js interoperability are not part of v0.1.0.
 - Native code generation currently accepts the async payload categories listed in the status section; unsupported owned payloads produce an explicit code-generation error instead of unsafe lowering.
 
 ## Runtime Status

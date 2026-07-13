@@ -1849,6 +1849,42 @@ impl<'ctx> Codegen<'ctx> {
                 match callee.as_str() {
                     "__rsts_fs_readFileSync" => return self.emit_read_file_sync(args),
                     "__rsts_fs_writeFileSync" => return self.emit_write_file_sync(args),
+                    "__rsts_tasks_cancel" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `cancel` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let promise = self.emit_expr(&args[0])?.into_pointer_value();
+                        let reason = self
+                            .emit_expr_as(&args[1], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let cancel = self.declare_libc_fn(
+                            "rsts_tasks_cancel",
+                            &[pointer.into(), pointer.into()],
+                            Some(self.context.i32_type().into()),
+                        );
+                        let cancelled = self
+                            .builder
+                            .build_call(cancel, &[promise.into(), reason.into()], "tasks.cancel")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap()
+                            .into_int_value();
+                        return Ok(self
+                            .builder
+                            .build_int_compare(
+                                inkwell::IntPredicate::NE,
+                                cancelled,
+                                self.context.i32_type().const_zero(),
+                                "tasks.cancelled",
+                            )
+                            .unwrap()
+                            .into());
+                    }
                     "__rsts_tasks_sleep" => {
                         if args.len() != 1 {
                             return Err(format!(

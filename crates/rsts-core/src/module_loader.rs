@@ -205,17 +205,30 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
         "rsts:http" => Some(http_builtins()),
         "rsts:utils" => Some(utils_builtins()),
         "rsts:cli" => Some(cli_builtins()),
-        "rsts:tasks" => Some(HashMap::from([(
-            "sleep".to_string(),
-            ExportInfo {
-                target: crate::tasks::SLEEP_TARGET.to_string(),
-                ty: crate::tasks::sleep_type(),
-                interface_fields: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: Vec::new(),
-            },
-        )])),
+        "rsts:tasks" => Some(HashMap::from([
+            (
+                "cancel".to_string(),
+                ExportInfo {
+                    target: crate::tasks::CANCEL_TARGET.to_string(),
+                    ty: crate::tasks::cancel_type(),
+                    interface_fields: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
+            (
+                "sleep".to_string(),
+                ExportInfo {
+                    target: crate::tasks::SLEEP_TARGET.to_string(),
+                    ty: crate::tasks::sleep_type(),
+                    interface_fields: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
+        ])),
         _ => None,
     }
 }

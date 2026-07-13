@@ -19,6 +19,8 @@ rsts ofrece funciones `async` ejecutables, expresiones `await`, valores nativos 
 - El Language Server muestra hover, completion y metadatos de signature para `Promise<T>`, `Error`, `AggregateError`, combinadores de Promise y continuaciones programadas.
 - La generación de código admite funciones async nombradas que retornan `Promise<void>` o `Promise<T>` cuando `T` es un tipo de valor compatible, incluidos retornos explícitos con valor y delegación con `return await`.
 - Una `async function main(): Promise<void>` sin parámetros puede suspenderse y reanudarse en múltiples expresiones `await` de nivel superior, con instrucciones comunes antes, entre y después de ellas.
+- Un binding de nivel superior como `const value: T = await operation` transfiere el payload resuelto al frame async y lo deja disponible después de la reanudación.
+- Los parámetros de tipos de valor con default y validación se procesan antes de la primera suspensión.
 - Los bindings locales con tipos de valor compatibles, incluidos números y booleanos, pueden atravesar suspensiones posteriores y conservar asignaciones. Los literales string inmutables también pueden atravesar suspensiones.
 - Los payloads de Promise se transfieren una sola vez mediante `await`; las strings y arrays con ownership compatibles tienen cleanup de runtime cuando se descartan sin consumo.
 - Una Promise no puede descartarse como expresión aislada: `async-unused-promise` exige que el llamador espere, retorne o conserve la Promise para un `await` posterior explícito, evitando que el trabajo async sobreviva silenciosamente al límite del programa.
@@ -56,7 +58,7 @@ La biblioteca pública nativa incluye `Promise.resolve`, `Promise.reject`, `Prom
 - Solo los valores nativos `Promise<T>` pueden esperarse; los thenables externos se rechazan con `async-external-thenable`.
 - Los rechazos usan `Error` o `AggregateError` en lugar de valores arbitrarios.
 - Las continuaciones se programan de forma asíncrona, pero rsts no afirma el mismo orden de microtasks de JavaScript.
-- La cancelación pública, `await` de nivel superior y la interoperabilidad con Node.js no forman parte de v0.1.0.
+- La cancelación cooperativa está disponible mediante `cancel<T>(promise, reason)` de `rsts:tasks`; `await` de nivel superior y la interoperabilidad con Node.js no forman parte de v0.1.0.
 - La generación de código nativo acepta actualmente las categorías de payload async enumeradas en la sección de estado; los payloads con ownership no compatibles producen un error explícito de generación de código en lugar de un lowering inseguro.
 
 ## Status de Runtime

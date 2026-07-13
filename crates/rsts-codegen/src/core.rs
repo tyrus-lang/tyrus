@@ -1842,12 +1842,8 @@ impl<'ctx> Codegen<'ctx> {
                     "error: destructured async parameters are not implemented yet".to_string(),
                 );
             };
-            if param.optional
-                || param.default_value.is_some()
-                || param.rest
-                || !param.decorators.is_empty()
-            {
-                return Err("error: optional, defaulted, rest, and decorated async parameters are not implemented yet".to_string());
+            if (param.optional && param.default_value.is_none()) || param.rest {
+                return Err("error: optional parameters without defaults and rest async parameters require owned argument-frame lowering".to_string());
             }
             let param_type = self.resolve_type(&param.ty);
             if !param_type.is_copy() {
@@ -1881,6 +1877,34 @@ impl<'ctx> Codegen<'ctx> {
                         outer_index,
                         dependency: dependency.as_ref().clone(),
                         kind: AsyncAwaitKind::Direct { returns: false },
+                    }),
+                    _ => None,
+                },
+                StmtKind::VarDecl {
+                    name,
+                    ty,
+                    value: Some(value),
+                    ..
+                } => match value.kind() {
+                    ExprKind::Await(dependency) => Some(AsyncAwaitSite {
+                        outer_index,
+                        dependency: dependency.as_ref().clone(),
+                        kind: AsyncAwaitKind::Binding {
+                            name: name.clone(),
+                            ty: self.resolve_binding_type(ty, Some(value)).ok()?,
+                        },
+                    }),
+                    _ => None,
+                },
+                StmtKind::Assign {
+                    name,
+                    op: AssignOp::Assign,
+                    value,
+                } => match value.kind() {
+                    ExprKind::Await(dependency) => Some(AsyncAwaitSite {
+                        outer_index,
+                        dependency: dependency.as_ref().clone(),
+                        kind: AsyncAwaitKind::Assignment { name: name.clone() },
                     }),
                     _ => None,
                 },
@@ -1934,7 +1958,7 @@ impl<'ctx> Codegen<'ctx> {
             .collect();
         let mut frame_locals = Vec::new();
         if let Some(last_await) = await_sites.last() {
-            for stmt in &body[..last_await.outer_index] {
+            for stmt in &body[..=last_await.outer_index] {
                 if let StmtKind::VarDecl {
                     mutable,
                     name,
@@ -1948,7 +1972,11 @@ impl<'ctx> Codegen<'ctx> {
                         && value
                             .as_ref()
                             .is_some_and(|value| matches!(value.kind(), ExprKind::StrLit(_)));
-                    if !resolved.is_copy() && !static_string {
+                    let promise_handle = matches!(
+                        transparent_codegen_type(&resolved),
+                        Type::Apply { name, args } if name == "Promise" && args.len() == 1
+                    );
+                    if !resolved.is_copy() && !static_string && !promise_handle {
                         return Err(format!(
                             "error: async frame storage for non-Copy local `{name}` of type `{}` is not implemented yet",
                             resolved
@@ -2043,6 +2071,38 @@ impl<'ctx> Codegen<'ctx> {
 
             for segment_index in 0..segments.len() {
                 self.builder.position_at_end(segments[segment_index]);
+                if segment_index == 0 {
+                    let collects_parameter_issues =
+                        params.iter().any(|param| !param.decorators.is_empty());
+                    if collects_parameter_issues {
+                        self.emit_validation_issues_begin();
+                    }
+                    for param in params {
+                        let ParamPattern::Name(param_name) = &param.pattern else {
+                            continue;
+                        };
+                        if param.decorators.is_empty() {
+                            continue;
+                        }
+                        let (slot, storage_type) = self.load_var(param_name).ok_or_else(|| {
+                            format!("internal: async parameter `{param_name}` is missing")
+                        })?;
+                        let value = self
+                            .builder
+                            .build_load(self.llvm_type(&storage_type), slot, param_name)
+                            .unwrap();
+                        self.emit_parameter_validator_call(
+                            name,
+                            param_name,
+                            value,
+                            &storage_type,
+                            &param.decorators,
+                        )?;
+                    }
+                    if collects_parameter_issues {
+                        self.emit_validation_issues_finish();
+                    }
+                }
                 if segment_index > 0 {
                     let await_site = &await_sites[segment_index - 1];
                     let dependency_pointer = self
@@ -2137,7 +2197,9 @@ impl<'ctx> Codegen<'ctx> {
                                 Some(recovered)
                             }
                         }
-                        AsyncAwaitKind::Direct { .. } => {
+                        AsyncAwaitKind::Direct { .. }
+                        | AsyncAwaitKind::Binding { .. }
+                        | AsyncAwaitKind::Assignment { .. } => {
                             let propagate = self.declare_libc_fn(
                                 "rsts_promise_propagate_failure",
                                 &[pointer.into(), pointer.into()],
@@ -2162,8 +2224,17 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder.position_at_end(fulfilled);
                     let returns_awaited =
                         matches!(await_site.kind, AsyncAwaitKind::Direct { returns: true });
+                    let binding_type = match &await_site.kind {
+                        AsyncAwaitKind::Binding { ty, .. } => Some(self.resolve_type(ty)),
+                        AsyncAwaitKind::Assignment { name } => self
+                            .async_frame_slot(name)
+                            .map(|(_, ty)| self.resolve_type(&ty)),
+                        _ => None,
+                    };
                     let await_ready = self.declare_libc_fn(
-                        if returns_awaited && !matches!(payload_type, Type::Void) {
+                        if (returns_awaited && !matches!(payload_type, Type::Void))
+                            || binding_type.is_some()
+                        {
                             "rsts_promise_take_value"
                         } else {
                             "rsts_promise_await"
@@ -2179,7 +2250,33 @@ impl<'ctx> Codegen<'ctx> {
                         .basic()
                         .unwrap()
                         .into_pointer_value();
-                    if returns_awaited {
+                    if let Some(binding_type) = binding_type {
+                        let value = self
+                            .builder
+                            .build_load(
+                                self.llvm_type(&binding_type),
+                                awaited_payload,
+                                "async.await.binding.payload",
+                            )
+                            .unwrap();
+                        self.builder
+                            .build_call(promise_free, &[dependency.into()], "")
+                            .unwrap();
+                        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                        self.builder
+                            .build_call(free, &[awaited_payload.into()], "")
+                            .unwrap();
+                        let name = match &await_site.kind {
+                            AsyncAwaitKind::Binding { name, .. }
+                            | AsyncAwaitKind::Assignment { name } => name,
+                            _ => unreachable!(),
+                        };
+                        let (slot, _) = self.async_frame_slot(name).ok_or_else(|| {
+                            format!("internal: async binding `{name}` has no frame slot")
+                        })?;
+                        self.builder.build_store(slot, value).unwrap();
+                        self.store_var(name, slot, binding_type);
+                    } else if returns_awaited {
                         if matches!(payload_type, Type::Void) {
                             self.builder
                                 .build_call(promise_free, &[dependency.into()], "")
@@ -2932,7 +3029,11 @@ fn validate_codegen_item(item: &Item) -> Result<(), String> {
             if !*is_async {
                 validate_codegen_type(ret_type)?;
             }
-            validate_codegen_stmts(body)?;
+            if *is_async {
+                validate_async_codegen_stmts(body)?;
+            } else {
+                validate_codegen_stmts(body)?;
+            }
         }
         Item::Stmt(stmt) => validate_codegen_stmt(stmt)?,
     }
@@ -2946,6 +3047,26 @@ fn validate_codegen_stmts(stmts: &[Stmt]) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_async_codegen_stmts(stmts: &[Stmt]) -> Result<(), String> {
+    for stmt in stmts {
+        match stmt.kind() {
+            StmtKind::VarDecl {
+                value: Some(value), ..
+            }
+            | StmtKind::Assign { value, .. }
+                if matches!(value.kind(), ExprKind::Await(_)) =>
+            {
+                let ExprKind::Await(inner) = value.kind() else {
+                    unreachable!();
+                };
+                validate_codegen_expr(inner)?;
+            }
+            _ => validate_codegen_stmt(stmt)?,
+        }
+    }
+    Ok(())
+}
+
 fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
     match stmt.kind() {
         StmtKind::VarDecl { ty, value, .. } => {
@@ -2954,7 +3075,14 @@ fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
                 validate_codegen_expr(value)?;
             }
         }
-        StmtKind::Assign { value, .. } | StmtKind::Throw(value) => validate_codegen_expr(value)?,
+        StmtKind::Assign { value, .. } => {
+            if let ExprKind::Await(inner) = value.kind() {
+                validate_codegen_expr(inner)?;
+            } else {
+                validate_codegen_expr(value)?;
+            }
+        }
+        StmtKind::Throw(value) => validate_codegen_expr(value)?,
         StmtKind::Return(Some(value)) => {
             if let ExprKind::Await(inner) = value.kind() {
                 validate_codegen_expr(inner)?;
@@ -3308,6 +3436,13 @@ fn promise_payload_type(ty: &Type) -> Option<&Type> {
 enum AsyncAwaitKind {
     Direct {
         returns: bool,
+    },
+    Binding {
+        name: String,
+        ty: Type,
+    },
+    Assignment {
+        name: String,
     },
     Try {
         before: Vec<Stmt>,

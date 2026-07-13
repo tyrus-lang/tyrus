@@ -220,6 +220,21 @@ pub extern "C" fn rsts_tasks_sleep(milliseconds: u64) -> *mut RstsPromise {
     promise
 }
 
+/// Cooperatively cancel a pending Promise with a stable UTF-8 reason.
+///
+/// Returns 1 only when this call performs the pending-to-cancelled transition.
+///
+/// # Safety
+///
+/// `promise` must be a valid Promise handle and `reason` must be a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_tasks_cancel(
+    promise: *mut RstsPromise,
+    reason: *const std::ffi::c_char,
+) -> i32 {
+    crate::rsts_promise_cancel_pending(promise, reason)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,6 +344,29 @@ mod tests {
             );
             assert_eq!(rsts_async_block_on(promise), 0);
             assert!(started.elapsed() >= std::time::Duration::from_millis(15));
+            crate::rsts_promise_free(promise);
+        }
+    }
+
+    #[test]
+    fn public_task_cancellation_settles_once_and_preserves_the_reason() {
+        let promise = rsts_promise_pending();
+        unsafe {
+            assert_eq!(
+                rsts_tasks_cancel(promise, c"Cancelled by caller".as_ptr()),
+                1
+            );
+            assert_eq!(rsts_tasks_cancel(promise, c"Ignored".as_ptr()), 0);
+            assert_eq!(
+                crate::rsts_promise_state(promise),
+                crate::RSTS_PROMISE_CANCELLED
+            );
+            assert_eq!(
+                std::ffi::CStr::from_ptr(crate::rsts_promise_error_message(promise))
+                    .to_str()
+                    .unwrap(),
+                "Cancelled by caller"
+            );
             crate::rsts_promise_free(promise);
         }
     }

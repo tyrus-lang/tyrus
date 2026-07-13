@@ -64,6 +64,14 @@ fn exposes_tasks_sleep_as_a_native_promise_function() {
 }
 
 #[test]
+fn exposes_tasks_cancel_as_a_generic_native_function() {
+    let (ty, fields, alias) = native_export_info("rsts:tasks", "cancel").unwrap();
+    assert_eq!(ty, crate::tasks::cancel_type());
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+}
+
+#[test]
 fn resolves_native_http_router_import() {
     let root = std::env::temp_dir().join(format!("rsts-http-module-test-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

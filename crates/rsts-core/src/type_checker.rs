@@ -8889,6 +8889,20 @@ fn infer_generic_types(
                 infer_generic_types(expected, &ValueType::Known(actual.clone()), substitutions);
             }
         }
+        (
+            Type::Apply {
+                name: expected_name,
+                args: expected_args,
+            },
+            Some(Type::Apply {
+                name: actual_name,
+                args: actual_args,
+            }),
+        ) if expected_name == &actual_name && expected_args.len() == actual_args.len() => {
+            for (expected, actual) in expected_args.iter().zip(actual_args) {
+                infer_generic_types(expected, &ValueType::Known(actual), substitutions);
+            }
+        }
         _ => {}
     }
 }
@@ -8917,6 +8931,13 @@ fn substitute_generics(ty: &Type, substitutions: &HashMap<String, Type>) -> Type
                 .map(|param| substitute_generics(param, substitutions))
                 .collect(),
             ret: Box::new(substitute_generics(ret, substitutions)),
+        },
+        Type::Apply { name, args } => Type::Apply {
+            name: name.clone(),
+            args: args
+                .iter()
+                .map(|argument| substitute_generics(argument, substitutions))
+                .collect(),
         },
         _ => ty.clone(),
     }

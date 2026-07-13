@@ -19,6 +19,8 @@ rsts oferece funções `async` executáveis, expressões `await`, valores nativo
 - O Language Server exibe hover, completion e metadados de signature para `Promise<T>`, `Error`, `AggregateError`, combinadores de Promise e continuações agendadas.
 - A geração de código aceita funções assíncronas nomeadas que retornam `Promise<void>` ou `Promise<T>` quando `T` é um tipo de valor suportado, incluindo retornos explícitos com valor e delegação com `return await`.
 - Uma `async function main(): Promise<void>` sem parâmetros pode suspender e retomar em múltiplas expressões `await` no nível superior, com instruções comuns antes, entre e depois delas.
+- Um binding no nível superior como `const value: T = await operation` transfere o payload resolvido para o frame assíncrono e o disponibiliza após a retomada.
+- Parâmetros de tipos de valor com default e validação são processados antes da primeira suspensão.
 - Bindings locais com tipos de valor suportados, incluindo números e booleanos, podem atravessar suspensões posteriores e preservar atribuições. Literais string imutáveis também podem atravessar suspensões.
 - Payloads de Promise são transferidos uma única vez através de `await`; strings e arrays com ownership suportados possuem cleanup de runtime quando descartados sem consumo.
 - Uma Promise não pode ser descartada como expressão isolada: `async-unused-promise` exige que o chamador aguarde, retorne ou preserve a Promise para um `await` posterior explícito, impedindo que trabalho assíncrono sobreviva silenciosamente ao limite do programa.
@@ -56,7 +58,7 @@ A biblioteca pública nativa inclui `Promise.resolve`, `Promise.reject`, `Promis
 - Apenas valores nativos `Promise<T>` podem ser aguardados; thenables externos são rejeitados com `async-external-thenable`.
 - Rejeições usam `Error` ou `AggregateError` em vez de valores arbitrários.
 - Continuações são agendadas de forma assíncrona, mas o rsts não declara a mesma ordem de microtasks do JavaScript.
-- Cancelamento público, `await` no nível superior e interoperabilidade com Node.js não fazem parte da v0.1.0.
+- Cancelamento cooperativo está disponível por `cancel<T>(promise, reason)` de `rsts:tasks`; `await` no nível superior e interoperabilidade com Node.js não fazem parte da v0.1.0.
 - A geração de código nativo aceita atualmente as categorias de payload assíncrono listadas na seção de status; payloads com ownership não suportados produzem um erro explícito de geração de código em vez de lowering inseguro.
 
 ## Status de Runtime

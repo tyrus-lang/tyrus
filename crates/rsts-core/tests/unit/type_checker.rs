@@ -26,6 +26,19 @@ fn accepts_well_typed_program() {
 }
 
 #[test]
+fn infers_generic_arguments_nested_inside_promise() {
+    let source = r#"
+        function cancel<T>(promise: Promise<T>, reason: string): boolean {
+            console.log(reason);
+            return true;
+        }
+        const operation: Promise<void> = Promise.resolve();
+        const cancelled: boolean = cancel(operation, "Cancelled by caller");
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn requires_decorated_call_to_be_caught_or_propagated() {
     let source = r#"
         const acceptAge = (@min(18) age: i32): void => {};

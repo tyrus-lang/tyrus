@@ -7,6 +7,12 @@ description: Suspend asynchronous rsts functions without blocking executor threa
 
 Import asynchronous task utilities from `rsts:tasks`.
 
+## `cancel`
+
+`cancel<T>(promise: Promise<T>, reason: string): boolean` cooperatively changes a pending Promise to the cancelled state. It returns `true` only for the call that performs the transition; awaiting the cancelled Promise propagates `reason` through the normal asynchronous error path.
+
+<!-- @include: ../../.fragments/modules/tasks/cancel.md -->
+
 ## `sleep`
 
 `sleep(ms: u64): Promise<void>` settles after the requested number of milliseconds without blocking an executor thread. It must be consumed with `await`, returned, or stored for an explicit later await.

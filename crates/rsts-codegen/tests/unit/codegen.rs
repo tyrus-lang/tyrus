@@ -60,6 +60,36 @@ fn stores_copy_parameters_in_named_async_frames() {
 }
 
 #[test]
+fn supports_defaulted_and_validated_copy_async_parameters() {
+    let source = r#"
+        async function load(@min(1) value: i32 = 41): Promise<i32> {
+            return value;
+        }
+
+        async function main(): Promise<void> {
+            const value: i32 = await load();
+            console.log(value);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-default-param-{}", std::process::id()));
+    compile(
+        &program,
+        "async_default_param",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.param.value"));
+    assert!(ir.contains("@min(1)"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_copy_payload_for_named_async_function() {
     let source = r#"
         async function load(): Promise<i32> {
@@ -106,6 +136,29 @@ fn emits_named_async_await_and_return_await_payload() {
     assert!(ir.contains("async.await.payload"));
     assert!(ir.contains("async.fulfill.value"));
     assert!(ir.contains("rsts_promise_propagate_failure"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn stores_awaited_payload_in_an_async_binding() {
+    let source = r#"
+        async function source(): Promise<i32> {
+            return 41;
+        }
+
+        async function main(): Promise<void> {
+            const value: i32 = await source();
+            console.log(value);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-await-binding-{}", std::process::id()));
+    compile(&program, "await_binding", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.await.binding.payload"));
+    assert!(ir.contains("async.frame.local.value"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -349,6 +402,31 @@ fn emits_nonblocking_tasks_sleep_as_an_awaitable_promise() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("call ptr @rsts_tasks_sleep(i64 1)"));
     assert!(ir.contains("rsts_promise_on_settle"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn emits_public_cooperative_task_cancellation() {
+    let source = r#"
+        async function main(): Promise<void> {
+            const operation: Promise<void> = __rsts_tasks_sleep(1000);
+            const cancelled: boolean = __rsts_tasks_cancel(operation, "Cancelled by caller");
+            console.log(cancelled);
+            try {
+                await operation;
+            } catch (error: Error) {
+                console.log(error.message);
+            }
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-tasks-cancel-{}", std::process::id()));
+    compile(&program, "tasks_cancel", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("call i32 @rsts_tasks_cancel"));
+    assert!(ir.contains("async.error.message.clone"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }

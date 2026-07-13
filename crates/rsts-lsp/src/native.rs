@@ -33,6 +33,7 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             .iter()
             .find(|builtin| builtin.name == name)
             .map(rsts_core::cli::prompt_type),
+        ("rsts:tasks", "cancel") => Some(rsts_core::tasks::cancel_type()),
         ("rsts:tasks", "sleep") => Some(rsts_core::tasks::sleep_type()),
         _ => None,
     }
@@ -63,6 +64,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("rsts:cli", "multiselect") => Some("(options: MultiSelectOptions) => string[]"),
         ("rsts:cli", "number") => Some("(options: NumberOptions) => f64"),
         ("rsts:cli", "integer") => Some("(options: IntegerOptions) => i64"),
+        ("rsts:tasks", "cancel") => Some("<T>(promise: Promise<T>, reason: string) => boolean"),
         ("rsts:tasks", "sleep") => Some("(ms: u64) => Promise<void>"),
         _ => None,
     }
@@ -82,6 +84,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "rsts:cli",
             "input" | "password" | "confirm" | "select" | "multiselect" | "number" | "integer",
         ) => &["options"][..],
+        ("rsts:tasks", "cancel") => &["promise", "reason"][..],
         ("rsts:tasks", "sleep") => &["ms"][..],
         _ => return None,
     };
@@ -119,6 +122,7 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("rsts:cli", "confirm") => Some(format!(
             "const ok: boolean = {local}({{ message: \"Continue?\", default: true, yes: \"Yes\", no: \"No\" }});"
         )),
+        ("rsts:tasks", "cancel") => Some(format!("const cancelled: boolean = {local}(operation, \"Cancelled by caller\");")),
         ("rsts:tasks", "sleep") => Some(format!("await {local}(500);")),
         ("rsts:cli", "select") => Some(format!(
             "const target: string = {local}({{ message: \"Target?\", choices: [\"script\", \"cli\"] }});"
@@ -317,6 +321,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("rsts:cli", "multiselect"),
         ("rsts:cli", "number"),
         ("rsts:cli", "integer"),
+        ("rsts:tasks", "cancel"),
         ("rsts:tasks", "sleep"),
     ]
     .into_iter()
