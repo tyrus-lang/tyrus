@@ -759,6 +759,12 @@ const firstPort: i32 = config.ports[0];
 
 Const assertions are compile-time-only. They can be applied to primitive literals, array literals, and object literals. Array literals become `readonly T[]`; mutating methods such as `push`, `reverse`, and `fill` are rejected on readonly arrays.
 
+### Type assertions
+
+`value as T` is a **conversion**, never a reinterpretation of the bits a value already holds. It is allowed between numbers — infallibly with `as T` (which aborts when the value does not fit) or fallibly with `as T?` (which yields absence instead) — and to read an enum back as the primitive it is represented by (`HttpStatus.Ok as i64`). Asserting a type the value already has is redundant but harmless. Everything else is rejected with `E0605`: a string is not a number, and one interface is not another even when their fields line up, because interfaces are nominal.
+
+This is what keeps a validated type honest. A `User` whose `age` is declared `@min(18)` is guaranteed to satisfy that rule, and it is exactly that guarantee that lets the rest of the program skip re-checking it. A conversion into `User` that did not run its validators would make the guarantee false, so it is an error: build the value — and handle the `ValidationError` its construction may throw.
+
 ### Variables
 
 ```typescript

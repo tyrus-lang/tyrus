@@ -1968,3 +1968,33 @@ fn parse_builtins_adopt_the_annotated_numeric_width() {
         "#,
     );
 }
+
+/// The conversions `as` is *for*: numbers to numbers, infallibly (`as T`, which
+/// aborts when the value does not fit) or falliby (`as T?`, which yields
+/// absence instead), plus an enum read back as the primitive it is represented
+/// by. Tightening `as` to reject reinterpretation must not cost these.
+#[test]
+fn accepts_the_numeric_and_enum_type_assertions() {
+    assert_well_typed(
+        r#"
+            enum Code {
+                Ok = 200,
+                NotFound = 404,
+            }
+            const value: i32 = 300;
+            const widened: f64 = value as f64;
+            const wrapped: u32 = value as u32;
+            const wide: i64 = 5_000_000_000;
+            const narrowed = wide as i32?;
+            const truncated = parseFloat("2.9") as i32?;
+            const status: i64 = Code.NotFound as i64;
+            const same: i32 = value as i32;
+            console.log(widened);
+            console.log(wrapped);
+            console.log(narrowed ?? -1);
+            console.log(truncated ?? -1);
+            console.log(status);
+            console.log(same);
+        "#,
+    );
+}

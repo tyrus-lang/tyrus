@@ -898,3 +898,67 @@ fn parse_builtins_reject_a_non_numeric_annotation() {
         vec!["E0308"]
     );
 }
+
+/// `as` converts; it does not reinterpret.
+///
+/// Code generation can only build the target value for a numeric conversion.
+/// Every other pair used to fall through it and hand the source bits to code
+/// that reads them as the target type, so `1 as string` compiled to a
+/// dereference of the address `0x1` and segfaulted, and `"text" as i32`
+/// printed the string's pointer. The checker is what keeps those bits apart.
+#[test]
+fn type_assertion_rejects_unrelated_types() {
+    assert_eq!(error_codes(r#"const wrong = 1 as string;"#), vec!["E0605"]);
+    assert_eq!(
+        error_codes(r#"const wrong = "text" as i32;"#),
+        vec!["E0605"]
+    );
+    assert_eq!(error_codes(r#"const wrong = true as i32;"#), vec!["E0605"]);
+    assert_eq!(error_codes(r#"const wrong = 1 as boolean;"#), vec!["E0605"]);
+}
+
+/// An interface is nominal, so a plain assignment between two interfaces with
+/// the same fields is already an error. `as` used to permit exactly what that
+/// rule forbids — and when the target's fields carry validators, the value it
+/// produced had never been checked against them: an `age` of `1` inhabiting a
+/// type whose contract says `@min(18)`. The guarantee that a validated value is
+/// valid holds only while this conversion stays an error.
+#[test]
+fn type_assertion_cannot_launder_a_value_into_a_validated_interface() {
+    assert_eq!(
+        error_codes(
+            r#"
+                interface Loose {
+                    age: i32;
+                }
+                interface User {
+                    @min(18)
+                    age: i32;
+                }
+                const read = (): i32 => 1;
+                const loose: Loose = { age: read() };
+                const user: User = loose as User;
+            "#
+        ),
+        vec!["E0605"]
+    );
+}
+
+/// An enum is its representation, so it reads back as that primitive. Inventing
+/// an enum *from* an arbitrary number is not a conversion — the number need not
+/// be any member — so only this direction is allowed.
+#[test]
+fn type_assertion_rejects_building_an_enum_from_a_number() {
+    assert_eq!(
+        error_codes(
+            r#"
+                enum Code {
+                    Ok = 200,
+                    NotFound = 404,
+                }
+                const wrong: Code = 999 as Code;
+            "#
+        ),
+        vec!["E0605"]
+    );
+}

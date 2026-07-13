@@ -1911,6 +1911,10 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
             "check the member name and the receiver type; hover the value to see its type"
                 .to_string(),
         ),
+        "E0605" => Some(
+            "build the target value from the source instead of asserting it, or annotate the value with the target type where it is created"
+                .to_string(),
+        ),
         "http-missing-response" => Some(
             "call `reply.status(HttpStatus.X).send(value)` before the handler returns on each success path"
                 .to_string(),

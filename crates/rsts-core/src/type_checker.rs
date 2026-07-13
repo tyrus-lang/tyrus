@@ -3215,7 +3215,8 @@ impl TypeChecker {
                 ValueType::Known(Type::Void)
             }
             ExprKind::TypeAssert { value, ty } => {
-                self.check_expr(value);
+                let source = self.check_expr(value);
+                self.check_type_assertion(&source, ty, value);
                 ValueType::Known(ty.clone())
             }
             ExprKind::ConstAssert(value) => {
@@ -5795,6 +5796,77 @@ impl TypeChecker {
             Some(name),
         );
         ValueType::Error
+    }
+
+    /// `as` converts; it does not reinterpret.
+    ///
+    /// The backend can only build the target value for a numeric conversion —
+    /// every other pair falls through code generation and hands the source bits
+    /// to code that reads them as the target type. That turned `1 as string`
+    /// into a dereference of the address `0x1`, and let a value be laundered
+    /// into an interface whose validators never ran. So an assertion is allowed
+    /// only when it converts between numbers, or when it asserts a type the
+    /// value already has (which changes no bits).
+    fn check_type_assertion(&mut self, source: &ValueType, target: &Type, value: &Expr) {
+        if matches!(source, ValueType::Error | ValueType::Unknown)
+            || matches!(target, Type::Infer | Type::Generic(_))
+        {
+            return;
+        }
+        // An enum *is* its representation, so it converts as that primitive:
+        // `HttpStatus as i64` reads the discriminant the value already holds.
+        // The reverse is not a conversion but a fabrication — an arbitrary
+        // integer is not necessarily a member — so it stays an error.
+        let converted = self.enum_repr_of(source).unwrap_or_else(|| source.clone());
+        // Asserting a type the value already has moves no bits, so it is safe
+        // even when it is redundant. Everything else must be a conversion the
+        // backend can actually perform, which today means number to number —
+        // either infallibly (`i64 as i32`, which aborts when the value does not
+        // fit) or falliby (`i64 as i32?`, which yields absence instead).
+        let numeric_source = value_type_is_numeric(&converted);
+        let numeric_target = is_numeric_type(transparent_type(target));
+        let fallible_target = match transparent_type(target) {
+            Type::Optional(inner) => is_numeric_type(transparent_type(inner)),
+            _ => false,
+        };
+        // A number that may be absent stays fallible: `parseFloat(s) as i32?`
+        // carries the absence through. It may not become a plain number, which
+        // would have to invent a value for the absent case.
+        let optional_numeric_source = match &converted {
+            ValueType::Known(ty) => match transparent_type(ty) {
+                Type::Optional(inner) => is_numeric_type(transparent_type(inner)),
+                _ => false,
+            },
+            _ => false,
+        };
+        if self.is_assignable(target, source)
+            || self.is_assignable(target, &converted)
+            || (numeric_source && (numeric_target || fallible_target))
+            || (optional_numeric_source && fallible_target)
+        {
+            return;
+        }
+        let target_display = target.to_string();
+        let source_display = source.display();
+        let reason = if numeric_source || numeric_target {
+            format!("`as` converts between numbers, and `{source_display}` and `{target_display}` are not both numeric")
+        } else {
+            format!("`as` converts, it does not reinterpret: a `{source_display}` value is not a `{target_display}`")
+        };
+        self.error_at(
+            "E0605",
+            format!("cannot convert `{source_display}` to `{target_display}` with `as`: {reason}"),
+            value.span,
+        );
+    }
+
+    /// The primitive an enum value is represented by, if the value is an enum.
+    fn enum_repr_of(&self, value: &ValueType) -> Option<ValueType> {
+        let ValueType::Known(Type::Named(name)) = value else {
+            return None;
+        };
+        let resolved = self.enums.get(name)?;
+        Some(ValueType::Known(resolved.repr.clone()))
     }
 
     fn is_assignable(&self, expected: &Type, actual: &ValueType) -> bool {
@@ -9048,6 +9120,19 @@ fn binop_display_name(op: &BinOp) -> &'static str {
 
 fn is_numeric_type(ty: &Type) -> bool {
     is_integer_type(ty) || is_float_type(ty)
+}
+
+/// Whether a value can take part in an `as` numeric conversion, including the
+/// literals that have not yet been given a concrete numeric type.
+fn value_type_is_numeric(value: &ValueType) -> bool {
+    match value {
+        ValueType::Known(ty) => is_numeric_type(transparent_type(ty)),
+        ValueType::IntegerLiteral
+        | ValueType::NegativeIntegerLiteral
+        | ValueType::UnsignedIntegerLiteral
+        | ValueType::FloatLiteral => true,
+        _ => false,
+    }
 }
 
 fn is_integer_type(ty: &Type) -> bool {

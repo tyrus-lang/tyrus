@@ -117,3 +117,21 @@ const fits = 7 as i32?;                         // 7
 const truncated = parseFloat("2.9") as i32?;    // 2
 const unbounded = parseFloat("1e30") as i32?;   // empty
 ```
+
+O `as` converte entre números; ele nunca reinterpreta um valor como um tipo sem relação. Um enum é lido de volta como o primitivo que o representa, mas nada além disso atravessa: uma string não é um número, e uma interface não é outra nem quando os campos coincidem. Um valor do tipo alvo precisa ser *construído*, e afirmá-lo no lugar disso é um erro.
+
+```rsts
+interface Loose {
+    age: i32;
+}
+
+interface User {
+    @min(18)
+    age: i32;
+}
+
+const loose: Loose = { age: 1 };
+const user: User = loose as User;   // [!code error]
+```
+
+Isto importa sobretudo onde o tipo carrega validators. Um `User` tem a garantia de satisfazer `@min(18)`, e é essa garantia que permite ao resto do programa dispensar a checagem. Uma conversão que produzisse um `User` sem rodar os validators dele tornaria a garantia uma mentira, então ela é rejeitada: construa o `User` — e trate o `ValidationError` que ele pode lançar.
