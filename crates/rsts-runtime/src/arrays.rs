@@ -1,10 +1,16 @@
 //! Native array storage and C ABI operations.
 
 use super::*;
+use std::collections::HashSet;
 
 extern "C" {
     fn realloc(pointer: *mut c_void, size: usize) -> *mut c_void;
 }
+
+/// The element kind generated code passes when the array holds `string`: the
+/// slot holds a pointer, so equality is about the text it points at and not
+/// about the address. Every other kind compares its raw bytes.
+const STRING_ELEMENT: i32 = 1;
 
 unsafe fn validate_array(array: *const RstsArray, element_size: usize) -> Result<(), ()> {
     let array = array.as_ref().ok_or(())?;
@@ -86,7 +92,7 @@ fn normalize_index(index: i64, length: usize) -> usize {
 }
 
 unsafe fn array_values_equal(left: *const u8, right: *const u8, size: usize, kind: i32) -> bool {
-    if kind == 1 {
+    if kind == STRING_ELEMENT {
         let left = *(left.cast::<*const c_char>());
         let right = *(right.cast::<*const c_char>());
         return !left.is_null()
@@ -129,6 +135,15 @@ pub unsafe extern "C" fn rsts_array_index_of(
     -1
 }
 
+/// Whether every element of the array is distinct.
+///
+/// One pass with a hash set, not a comparison of every pair: `@unique` on ten
+/// thousand elements used to cost about fifty million comparisons, and the cost
+/// grew with the square of the length.
+///
+/// The key is exactly the bytes that decided equality before — the raw bytes of
+/// a scalar element, the contents of a `string` element — so the notion of
+/// "equal" is unchanged and only the cost of finding it out is different.
 #[no_mangle]
 pub unsafe extern "C" fn rsts_array_unique(
     array: *const RstsArray,
@@ -142,16 +157,22 @@ pub unsafe extern "C" fn rsts_array_unique(
     if validate_array(array, element_size).is_err() {
         return 0;
     }
-    for left in 0..length {
-        for right in left + 1..length {
-            if array_values_equal(
-                array.data.add(left * element_size),
-                array.data.add(right * element_size),
-                element_size,
-                kind,
-            ) {
-                return 0;
+    let mut seen: HashSet<&[u8]> = HashSet::with_capacity(length);
+    for index in 0..length {
+        let element = array.data.add(index * element_size);
+        let key: &[u8] = if kind == STRING_ELEMENT {
+            let text = *(element.cast::<*const c_char>());
+            // A null string was equal to nothing, not even to another null, so
+            // it can never make the array non-unique. Skipping it keeps that.
+            if text.is_null() {
+                continue;
             }
+            CStr::from_ptr(text).to_bytes()
+        } else {
+            std::slice::from_raw_parts(element, element_size)
+        };
+        if !seen.insert(key) {
+            return 0;
         }
     }
     1
@@ -442,6 +463,63 @@ pub unsafe extern "C" fn rsts_array_join(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two equal strings live at different addresses, so `@unique` has to look
+    /// at what they hold. Hashing the pointer instead of the text would call
+    /// them distinct.
+    #[test]
+    fn string_elements_are_compared_by_their_text_and_not_their_address() {
+        let first = CString::new("ada").unwrap();
+        let second = CString::new("ada").unwrap();
+        let third = CString::new("grace").unwrap();
+        assert_ne!(first.as_ptr(), second.as_ptr(), "two distinct allocations");
+
+        let duplicate = vec![first.as_ptr(), second.as_ptr()];
+        let distinct = vec![first.as_ptr(), third.as_ptr()];
+        let size = std::mem::size_of::<*const c_char>();
+        let array = |values: &Vec<*const c_char>| RstsArray {
+            data: values.as_ptr() as *mut u8,
+            length: values.len(),
+            capacity: values.len(),
+        };
+        unsafe {
+            assert_eq!(
+                rsts_array_unique(&array(&duplicate), size, STRING_ELEMENT),
+                0
+            );
+            assert_eq!(
+                rsts_array_unique(&array(&distinct), size, STRING_ELEMENT),
+                1
+            );
+        }
+    }
+
+    /// The guard on the cost, not on the answer: comparing every pair of a
+    /// hundred thousand elements is five billion comparisons, and this test
+    /// would never finish. It passing is the proof that `@unique` no longer
+    /// grows with the square of the length.
+    #[test]
+    fn a_large_array_is_checked_in_one_pass() {
+        let values: Vec<i64> = (0..100_000).collect();
+        let unique = RstsArray {
+            data: values.as_ptr() as *mut u8,
+            length: values.len(),
+            capacity: values.len(),
+        };
+        let mut with_duplicate = values.clone();
+        // The duplicate is the last element, so a correct check reads them all.
+        with_duplicate.push(0);
+        let duplicate = RstsArray {
+            data: with_duplicate.as_ptr() as *mut u8,
+            length: with_duplicate.len(),
+            capacity: with_duplicate.len(),
+        };
+        let size = std::mem::size_of::<i64>();
+        unsafe {
+            assert_eq!(rsts_array_unique(&unique, size, 0), 1);
+            assert_eq!(rsts_array_unique(&duplicate, size, 0), 0);
+        }
+    }
 
     #[test]
     fn validates_unique_numeric_arrays() {

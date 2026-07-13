@@ -327,6 +327,57 @@ fn signature_return_type_parser_keeps_promise_payload() {
     );
 }
 
+/// The quick fix acts on the range the analyzer publishes, so a new diagnostic
+/// only inherits it if it anchors on the decorator. Both diagnostics added with
+/// the integer-only targets and the `@unique` element rule claim to, and this
+/// is the proof rather than the assumption.
+#[test]
+fn the_new_invalid_target_diagnostics_can_be_fixed_by_removing_the_decorator() {
+    for (source, fixed) in [
+        (
+            "interface Conf { @port() value: f64; }\n",
+            "interface Conf { value: f64; }\n",
+        ),
+        (
+            "interface Conf { @powerOfTwo() value: f64; }\n",
+            "interface Conf { value: f64; }\n",
+        ),
+        (
+            "interface Conf { @statusCode() value: f64; }\n",
+            "interface Conf { value: f64; }\n",
+        ),
+        (
+            "interface Grid { @unique() rows: i32[][]; }\n",
+            "interface Grid { rows: i32[][]; }\n",
+        ),
+    ] {
+        let analysis = rsts_core::analysis::analyze(source);
+        let diagnostic = analysis
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "validator-decorations-invalid-target")
+            .unwrap_or_else(|| panic!("expected an invalid-target diagnostic for `{source}`"));
+
+        let range = Range::new(
+            byte_offset_to_position(source, diagnostic.range.start),
+            byte_offset_to_position(source, diagnostic.range.end),
+        );
+        let edit = crate::server::remove_validator_decorator_edit(source, range)
+            .unwrap_or_else(|| panic!("expected a removal edit for `{source}`"));
+
+        let mut applied = source.to_string();
+        let start = position_to_byte_offset(source, edit.range.start);
+        let end = position_to_byte_offset(source, edit.range.end);
+        applied.replace_range(start..end, &edit.new_text);
+        assert_eq!(applied, fixed);
+        // The fix has to actually fix it, not just delete text.
+        assert!(rsts_core::analysis::analyze(&applied)
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "validator-decorations-invalid-target"));
+    }
+}
+
 #[test]
 fn validator_quick_fix_removes_full_decorator() {
     let source = "interface User { @email() @email(\"invalid e-mail\") email: string; }\n";
