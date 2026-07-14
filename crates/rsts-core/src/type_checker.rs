@@ -1422,7 +1422,9 @@ impl TypeChecker {
                     || async_string_array(&ty) && self.async_owned_string_array_initializer(value)
             }) && (!*mutable
                 || async_copy_array(&ty)
-                    && self.async_mutable_copy_array_assignments_supported(body, name));
+                    && self.async_mutable_copy_array_assignments_supported(body, name)
+                || async_string_array(&ty)
+                    && self.async_mutable_string_array_assignments_supported(body, name));
             if !ty.is_copy()
                 && !static_string
                 && !async_promise_handle(&ty)
@@ -1620,6 +1622,117 @@ impl TypeChecker {
             }
             _ => true,
         })
+    }
+
+    fn async_mutable_string_array_assignments_supported(&self, body: &[Stmt], name: &str) -> bool {
+        body.iter().all(|statement| match statement.kind() {
+            StmtKind::Assign {
+                name: target,
+                op,
+                value,
+            } if target == name => {
+                matches!(op, AssignOp::Assign) && self.async_owned_string_array_initializer(value)
+            }
+            StmtKind::IndexAssign { name: target, .. } if target == name => false,
+            StmtKind::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                self.async_mutable_string_array_assignments_supported(try_body, name)
+                    && self.async_mutable_string_array_assignments_supported(catch_body, name)
+                    && finally_body.as_ref().is_none_or(|body| {
+                        self.async_mutable_string_array_assignments_supported(body, name)
+                    })
+            }
+            StmtKind::While { cond, body } | StmtKind::DoWhile { body, cond } => {
+                self.async_expression_preserves_string_array_ownership(cond, name)
+                    && self.async_mutable_string_array_assignments_supported(body, name)
+            }
+            StmtKind::ForOf { iterable, body, .. } => {
+                self.async_expression_preserves_string_array_ownership(iterable, name)
+                    && self.async_mutable_string_array_assignments_supported(body, name)
+            }
+            StmtKind::ForIn { object, body, .. } => {
+                self.async_expression_preserves_string_array_ownership(object, name)
+                    && self.async_mutable_string_array_assignments_supported(body, name)
+            }
+            StmtKind::For {
+                init,
+                cond,
+                update,
+                body,
+            } => {
+                self.async_mutable_string_array_assignments_supported(
+                    std::slice::from_ref(init.as_ref()),
+                    name,
+                ) && self.async_expression_preserves_string_array_ownership(cond, name)
+                    && self.async_mutable_string_array_assignments_supported(
+                        std::slice::from_ref(update.as_ref()),
+                        name,
+                    )
+                    && self.async_mutable_string_array_assignments_supported(body, name)
+            }
+            StmtKind::Switch {
+                expr,
+                cases,
+                default,
+            } => {
+                self.async_expression_preserves_string_array_ownership(expr, name)
+                    && cases.iter().all(|case| {
+                        self.async_mutable_string_array_assignments_supported(&case.body, name)
+                    })
+                    && default.as_ref().is_none_or(|body| {
+                        self.async_mutable_string_array_assignments_supported(body, name)
+                    })
+            }
+            StmtKind::Match {
+                expr,
+                arms,
+                default,
+            } => {
+                self.async_expression_preserves_string_array_ownership(expr, name)
+                    && arms.iter().all(|arm| {
+                        arm.guard.as_ref().is_none_or(|guard| {
+                            self.async_expression_preserves_string_array_ownership(guard, name)
+                        }) && self.async_mutable_string_array_assignments_supported(&arm.body, name)
+                    })
+                    && default.as_ref().is_none_or(|body| {
+                        self.async_mutable_string_array_assignments_supported(body, name)
+                    })
+            }
+            StmtKind::Expr(Expr {
+                kind:
+                    ExprKind::If {
+                        cond,
+                        then_block,
+                        else_block,
+                    },
+                ..
+            }) => {
+                self.async_expression_preserves_string_array_ownership(cond, name)
+                    && self.async_mutable_string_array_assignments_supported(then_block, name)
+                    && else_block.as_ref().is_none_or(|body| {
+                        self.async_mutable_string_array_assignments_supported(body, name)
+                    })
+            }
+            _ => {
+                let mut mutations = HashSet::new();
+                walk_stmt_mutations(statement, &mut mutations);
+                !mutations.contains(name)
+            }
+        })
+    }
+
+    fn async_expression_preserves_string_array_ownership(
+        &self,
+        expression: &Expr,
+        name: &str,
+    ) -> bool {
+        let mut mutations = HashSet::new();
+        walk_expr_mutations(expression, &mut mutations);
+        !mutations.contains(name)
     }
 
     fn async_frame_object(&mut self, ty: &Type) -> bool {

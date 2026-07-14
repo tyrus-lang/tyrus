@@ -1201,6 +1201,62 @@ fn rejects_mutable_copy_array_assignment_without_proven_ownership() {
 }
 
 #[test]
+fn accepts_mutable_string_array_async_locals_with_tracked_ownership() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let labels: string[] = ["static", "array"];
+            await load();
+            labels = "owned,array".split(",");
+            await load();
+            labels = ["final", "static"];
+            console.log(labels[0]);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_mutable_string_array_assignment_without_element_ownership() {
+    let source = r#"
+        function labels(): string[] { return ["dynamic"]; }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let current: string[] = ["static"];
+            await load();
+            current = labels();
+            console.log(current[0]);
+        }
+    "#;
+    assert_error(source, "async-owned-local-unsupported");
+}
+
+#[test]
+fn rejects_element_and_in_place_mutation_of_async_string_array_locals() {
+    let indexed = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let labels: string[] = ["static"];
+            await load();
+            labels[0] = "changed";
+            console.log(labels[0]);
+        }
+    "#;
+    assert_error(indexed, "async-owned-local-unsupported");
+
+    let pushed = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let labels: string[] = ["static"];
+            await load();
+            labels.push("changed");
+            console.log(labels[0]);
+        }
+    "#;
+    assert_error(pushed, "async-owned-local-unsupported");
+}
+
+#[test]
 fn accepts_supported_async_parameter_frames_and_rejects_owned_array_fields() {
     let source = r#"
         async function optional(value?: i32): Promise<void> {}

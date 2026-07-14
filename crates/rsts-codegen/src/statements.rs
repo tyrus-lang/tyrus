@@ -114,6 +114,16 @@ impl<'ctx> Codegen<'ctx> {
                             )
                             .unwrap();
                     }
+                    if let Some(ownership) = self.async_frame_string_array_ownership(name) {
+                        let mode = self.async_string_array_ownership_mode(value).ok_or_else(|| {
+                            format!(
+                                "error: mutable async string-array local `{name}` requires an initializer with known element ownership"
+                            )
+                        })?;
+                        self.builder
+                            .build_store(ownership, self.context.i8_type().const_int(mode, false))
+                            .unwrap();
+                    }
                     self.store_var(name, alloca, ty);
                 }
                 Ok(())
@@ -122,6 +132,7 @@ impl<'ctx> Codegen<'ctx> {
             StmtKind::Assign { name, op, value } => {
                 let string_ownership = self.async_frame_string_ownership(name);
                 let tracked_copy_array = self.async_frame_tracks_copy_array(name);
+                let string_array_ownership = self.async_frame_string_array_ownership(name);
                 if string_ownership.is_some() && !matches!(op, AssignOp::Assign) {
                     return Err(format!(
                         "error: compound assignment for mutable async string local `{name}` does not have ownership-safe lowering yet"
@@ -130,6 +141,11 @@ impl<'ctx> Codegen<'ctx> {
                 if tracked_copy_array && !matches!(op, AssignOp::Assign) {
                     return Err(format!(
                         "error: compound assignment for mutable async array local `{name}` does not have ownership-safe lowering yet"
+                    ));
+                }
+                if string_array_ownership.is_some() && !matches!(op, AssignOp::Assign) {
+                    return Err(format!(
+                        "error: compound assignment for mutable async string-array local `{name}` does not have ownership-safe lowering yet"
                     ));
                 }
                 if matches!(
@@ -260,6 +276,20 @@ impl<'ctx> Codegen<'ctx> {
                         ));
                     }
                     self.replace_async_copy_array_local(fn_val, name, ptr, val.into_struct_value());
+                } else if let Some(ownership) = string_array_ownership {
+                    let new_mode = self.async_string_array_ownership_mode(value).ok_or_else(|| {
+                        format!(
+                            "error: assignment to mutable async string-array local `{name}` requires known element ownership"
+                        )
+                    })?;
+                    self.replace_async_string_array_local(
+                        fn_val,
+                        name,
+                        ptr,
+                        ownership,
+                        val.into_struct_value(),
+                        new_mode,
+                    );
                 } else {
                     self.builder.build_store(ptr, val).unwrap();
                 }
@@ -267,6 +297,11 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             StmtKind::IndexAssign { name, index, value } => {
+                if self.async_frame_string_array_ownership(name).is_some() {
+                    return Err(format!(
+                        "error: indexed assignment to mutable async string-array local `{name}` cannot preserve element ownership"
+                    ));
+                }
                 let (array_slot, array_type) = self
                     .load_var(name)
                     .ok_or_else(|| format!("internal: `{name}` not found in codegen"))?;
@@ -882,6 +917,96 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_unconditional_branch(store).unwrap();
         self.builder.position_at_end(store);
         self.builder.build_store(slot, value).unwrap();
+    }
+
+    fn replace_async_string_array_local(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        name: &str,
+        slot: PointerValue<'ctx>,
+        ownership: PointerValue<'ctx>,
+        value: StructValue<'ctx>,
+        new_mode: u64,
+    ) {
+        let old_mode = self
+            .builder
+            .build_load(
+                self.context.i8_type(),
+                ownership,
+                &format!("async.local.{name}.array.old.ownership"),
+            )
+            .unwrap()
+            .into_int_value();
+        let release_deep = self
+            .context
+            .append_basic_block(function, "release.reassigned.async.string.array.deep");
+        let check_shallow = self
+            .context
+            .append_basic_block(function, "check.reassigned.async.string.array.shallow");
+        let release_shallow = self
+            .context
+            .append_basic_block(function, "release.reassigned.async.string.array.shallow");
+        let store = self
+            .context
+            .append_basic_block(function, "store.reassigned.async.string.array");
+        let deep = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                old_mode,
+                self.context.i8_type().const_int(2, false),
+                &format!("async.local.{name}.array.old.deep"),
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(deep, release_deep, check_shallow)
+            .unwrap();
+        self.builder.position_at_end(release_deep);
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let drop_owned =
+            self.declare_libc_fn("rsts_array_drop_string_contents", &[pointer.into()], None);
+        self.builder
+            .build_call(drop_owned, &[slot.into()], "")
+            .unwrap();
+        self.builder.build_unconditional_branch(store).unwrap();
+        self.builder.position_at_end(check_shallow);
+        let shallow = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                old_mode,
+                self.context.i8_type().const_int(1, false),
+                &format!("async.local.{name}.array.old.shallow"),
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(shallow, release_shallow, store)
+            .unwrap();
+        self.builder.position_at_end(release_shallow);
+        let old_value = self
+            .builder
+            .build_load(
+                value.get_type(),
+                slot,
+                &format!("async.local.{name}.array.old"),
+            )
+            .unwrap()
+            .into_struct_value();
+        let old_data = self
+            .builder
+            .build_extract_value(old_value, 0, &format!("async.local.{name}.array.old.data"))
+            .unwrap()
+            .into_pointer_value();
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[old_data.into()], "")
+            .unwrap();
+        self.builder.build_unconditional_branch(store).unwrap();
+        self.builder.position_at_end(store);
+        self.builder.build_store(slot, value).unwrap();
+        self.builder
+            .build_store(ownership, self.context.i8_type().const_int(new_mode, false))
+            .unwrap();
     }
 
     pub(super) fn emit_logical_assignment(

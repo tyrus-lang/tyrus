@@ -17,6 +17,7 @@ enum AsyncLocalStorage {
     StaticStringArray,
     OwnedStringArray,
     TrackedCopyArray,
+    TrackedStringArray,
 }
 
 impl<'ctx> Codegen<'ctx> {
@@ -281,6 +282,7 @@ impl<'ctx> Codegen<'ctx> {
             async_frame_slots: Vec::new(),
             async_frame_string_ownership: Vec::new(),
             async_frame_tracked_copy_arrays: Vec::new(),
+            async_frame_string_array_ownership: Vec::new(),
             type_aliases: HashMap::new(),
             interfaces,
             enums: HashMap::new(),
@@ -395,6 +397,16 @@ impl<'ctx> Codegen<'ctx> {
             .is_some_and(|arrays| arrays.contains(name))
     }
 
+    pub(super) fn async_frame_string_array_ownership(
+        &self,
+        name: &str,
+    ) -> Option<PointerValue<'ctx>> {
+        self.async_frame_string_array_ownership
+            .last()
+            .and_then(|slots| slots.get(name))
+            .copied()
+    }
+
     pub(super) fn async_owned_string_expression(&self, expression: &Expr) -> bool {
         let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
             return false;
@@ -422,6 +434,20 @@ impl<'ctx> Codegen<'ctx> {
                         matches!(transparent_codegen_type(&ty), Type::Str | Type::Regex)
                     })
         )
+    }
+
+    pub(super) fn async_string_array_ownership_mode(&self, expression: &Expr) -> Option<u64> {
+        if matches!(
+            expression.kind(),
+            ExprKind::ArrayLit(values)
+                if values.iter().all(|value| matches!(value.kind(), ExprKind::StrLit(_)))
+        ) {
+            Some(1)
+        } else if self.async_owned_string_array_expression(expression) {
+            Some(2)
+        } else {
+            None
+        }
     }
 
     pub(super) fn store_concrete_type(&mut self, name: &str, concrete: Type) {
@@ -2096,24 +2122,16 @@ impl<'ctx> Codegen<'ctx> {
                         } else {
                             AsyncLocalStorage::CopyArray
                         }
-                    } else if !*mutable
-                        && async_string_array(&resolved)
-                        && value.as_ref().is_some_and(|value| {
-                            matches!(
-                                value.kind(),
-                                ExprKind::ArrayLit(values)
-                                    if values.iter().all(|value| matches!(value.kind(), ExprKind::StrLit(_)))
-                            )
-                        })
-                    {
-                        AsyncLocalStorage::StaticStringArray
-                    } else if !*mutable
-                        && async_string_array(&resolved)
-                        && value
+                    } else if async_string_array(&resolved) {
+                        match value
                             .as_ref()
-                            .is_some_and(|value| self.async_owned_string_array_expression(value))
-                    {
-                        AsyncLocalStorage::OwnedStringArray
+                            .and_then(|value| self.async_string_array_ownership_mode(value))
+                        {
+                            Some(_) if *mutable => AsyncLocalStorage::TrackedStringArray,
+                            Some(1) => AsyncLocalStorage::StaticStringArray,
+                            Some(2) => AsyncLocalStorage::OwnedStringArray,
+                            _ => AsyncLocalStorage::None,
+                        }
                     } else {
                         AsyncLocalStorage::None
                     };
@@ -2128,6 +2146,7 @@ impl<'ctx> Codegen<'ctx> {
                             | AsyncLocalStorage::TrackedCopyArray
                             | AsyncLocalStorage::StaticStringArray
                             | AsyncLocalStorage::OwnedStringArray
+                            | AsyncLocalStorage::TrackedStringArray
                     );
                     if !resolved.is_copy()
                         && !promise_handle
@@ -2173,6 +2192,13 @@ impl<'ctx> Codegen<'ctx> {
                     "error: awaited assignment to mutable async array local `{name}` does not have ownership-safe lowering yet"
                 ));
             }
+            if frame_locals.iter().any(|(local_name, _, storage)| {
+                local_name == name && matches!(storage, AsyncLocalStorage::TrackedStringArray)
+            }) {
+                return Err(format!(
+                    "error: awaited assignment to mutable async string-array local `{name}` does not have ownership-safe lowering yet"
+                ));
+            }
         }
         let frame_type = (!await_sites.is_empty() || !frame_params.is_empty()).then(|| {
             let mut fields: Vec<BasicTypeEnum<'ctx>> =
@@ -2188,6 +2214,14 @@ impl<'ctx> Codegen<'ctx> {
                     .iter()
                     .filter(|(_, _, storage)| matches!(storage, AsyncLocalStorage::TrackedString))
                     .map(|_| BasicTypeEnum::IntType(self.context.bool_type())),
+            );
+            fields.extend(
+                frame_locals
+                    .iter()
+                    .filter(|(_, _, storage)| {
+                        matches!(storage, AsyncLocalStorage::TrackedStringArray)
+                    })
+                    .map(|_| BasicTypeEnum::IntType(self.context.i8_type())),
             );
             self.context.struct_type(&fields, false)
         });
@@ -2238,6 +2272,25 @@ impl<'ctx> Codegen<'ctx> {
                 ownership_index += 1;
             }
             self.async_frame_string_ownership.push(string_ownership);
+            let mut string_array_ownership = HashMap::new();
+            for (local_name, _, storage) in &frame_locals {
+                if !matches!(storage, AsyncLocalStorage::TrackedStringArray) {
+                    continue;
+                }
+                let slot = self
+                    .builder
+                    .build_struct_gep(
+                        frame_type,
+                        frame,
+                        ownership_index as u32,
+                        &format!("async.frame.local.{local_name}.array.ownership"),
+                    )
+                    .unwrap();
+                string_array_ownership.insert(local_name.clone(), slot);
+                ownership_index += 1;
+            }
+            self.async_frame_string_array_ownership
+                .push(string_array_ownership);
             self.async_frame_tracked_copy_arrays.push(
                 frame_locals
                     .iter()
@@ -2686,6 +2739,7 @@ impl<'ctx> Codegen<'ctx> {
             self.async_frame_slots.push(HashMap::new());
             self.async_frame_string_ownership.push(HashMap::new());
             self.async_frame_tracked_copy_arrays.push(HashSet::new());
+            self.async_frame_string_array_ownership.push(HashMap::new());
             for stmt in body {
                 self.emit_stmt(stmt, poll)?;
             }
@@ -2700,6 +2754,7 @@ impl<'ctx> Codegen<'ctx> {
         self.async_frame_slots.pop();
         self.async_frame_string_ownership.pop();
         self.async_frame_tracked_copy_arrays.pop();
+        self.async_frame_string_array_ownership.pop();
         self.async_results.pop();
         self.return_types.pop();
         self.pop_scope();
@@ -3426,6 +3481,100 @@ impl<'ctx> Codegen<'ctx> {
             self.builder
                 .build_call(drop_owned_string_array, &[slot.into()], "")
                 .unwrap();
+        }
+        for (index, (local_name, local_type, storage)) in frame_locals.iter().enumerate() {
+            if !matches!(storage, AsyncLocalStorage::TrackedStringArray) {
+                continue;
+            }
+            let slot = self
+                .builder
+                .build_struct_gep(
+                    frame_type,
+                    frame,
+                    (index + frame_params.len() + 2) as u32,
+                    &format!("async.drop.{local_name}.slot"),
+                )
+                .unwrap();
+            let mode_slot = self
+                .builder
+                .build_struct_gep(
+                    frame_type,
+                    frame,
+                    ownership_index as u32,
+                    &format!("async.drop.{local_name}.array.ownership.slot"),
+                )
+                .unwrap();
+            ownership_index += 1;
+            let mode = self
+                .builder
+                .build_load(
+                    self.context.i8_type(),
+                    mode_slot,
+                    &format!("async.drop.{local_name}.array.ownership"),
+                )
+                .unwrap()
+                .into_int_value();
+            let release_deep = self
+                .context
+                .append_basic_block(drop, "release.tracked.local.string.array.deep");
+            let check_shallow = self
+                .context
+                .append_basic_block(drop, "check.tracked.local.string.array.shallow");
+            let release_shallow = self
+                .context
+                .append_basic_block(drop, "release.tracked.local.string.array.shallow");
+            let next = self
+                .context
+                .append_basic_block(drop, "next.tracked.local.string.array");
+            let deep = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    mode,
+                    self.context.i8_type().const_int(2, false),
+                    &format!("async.drop.{local_name}.array.deep"),
+                )
+                .unwrap();
+            self.builder
+                .build_conditional_branch(deep, release_deep, check_shallow)
+                .unwrap();
+            self.builder.position_at_end(release_deep);
+            self.builder
+                .build_call(drop_owned_string_array, &[slot.into()], "")
+                .unwrap();
+            self.builder.build_unconditional_branch(next).unwrap();
+            self.builder.position_at_end(check_shallow);
+            let shallow = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    mode,
+                    self.context.i8_type().const_int(1, false),
+                    &format!("async.drop.{local_name}.array.shallow"),
+                )
+                .unwrap();
+            self.builder
+                .build_conditional_branch(shallow, release_shallow, next)
+                .unwrap();
+            self.builder.position_at_end(release_shallow);
+            let array = self
+                .builder
+                .build_load(
+                    self.llvm_type(local_type),
+                    slot,
+                    &format!("async.drop.{local_name}"),
+                )
+                .unwrap()
+                .into_struct_value();
+            let data = self
+                .builder
+                .build_extract_value(array, 0, &format!("async.drop.{local_name}.data"))
+                .unwrap()
+                .into_pointer_value();
+            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+            self.builder.build_call(free, &[data.into()], "").unwrap();
+            self.builder.build_unconditional_branch(next).unwrap();
+            self.builder.position_at_end(next);
         }
         for (index, parameter) in frame_params
             .iter()

@@ -912,6 +912,44 @@ fn replaces_and_releases_mutable_copy_array_locals_across_awaits() {
 }
 
 #[test]
+fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let labels: string[] = ["static", "array"];
+            await load();
+            labels = "owned,array".split(",");
+            await load();
+            labels = ["final", "static"];
+            await load();
+            console.log(labels[0]);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-mutable-string-array-local-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_mutable_string_array_local",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.local.labels.array.ownership"));
+    assert!(ir.contains("release.reassigned.async.string.array.deep"));
+    assert!(ir.contains("release.reassigned.async.string.array.shallow"));
+    assert!(ir.contains("release.tracked.local.string.array.deep"));
+    assert!(ir.contains("release.tracked.local.string.array.shallow"));
+    assert!(ir.contains("@rsts_array_drop_string_contents"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_async_main_for_the_tokio_runtime() {
     let source = r#"
         async function main(): Promise<void> {
