@@ -12,7 +12,7 @@ rsts ofrece funciones `async` ejecutables, expresiones `await`, valores nativos 
 - `async function f(): Promise<T>` es aceptado por el parser y el checker.
 - `await value` exige que `value` sea `Promise<T>` y produce `T`.
 - `Promise` está reservado para el tipo nativo de resultado async; imports, aliases o declaraciones de usuario llamadas `Promise` se rechazan con `promise-native-shadow`.
-- El Language Server ofrece Quick Fixes para `return await` redundante y para agregar `async` a la función non-async que contiene `await` cuando la edición es determinística.
+- `return await promise` es actualmente necesario para desempaquetar `Promise<T>` en el payload `T` esperado por un retorno asíncrono. El lint reservado `no-unnecessary-await` y su Quick Fix permanecen deshabilitados hasta que la adopción directa de Promise se implemente sin cambiar el tipo ni el comportamiento de runtime. El Language Server todavía ofrece un Quick Fix para agregar `async` a la función non-async que contiene `await` cuando la edición es determinística.
 - `Error` es el motivo público estable de rechazo y expone una `message` readonly; el checker rechaza valores arbitrarios como motivos.
 - `AggregateError` expone una `message` estable y una lista ordenada readonly `errors: Error[]` para fallos agregados.
 - `try`/`catch`/`finally` async maneja awaits rechazados y ejecuta `finally` una vez en los caminos compatibles.

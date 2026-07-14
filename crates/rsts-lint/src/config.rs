@@ -250,9 +250,9 @@ pub static RULES: &[RuleMeta] = &[
         name: "no-unnecessary-await",
         default: Severity::Warn,
         category: Category::Style,
-        fixable: true,
-        implemented: true,
-        description: "Warns when `await` does not change the observable result and can be removed.",
+        fixable: false,
+        implemented: false,
+        description: "Reserved until async returns can adopt a Promise without changing the declared payload type.",
     },
     RuleMeta {
         name: "no-unnecessary-allocation",

@@ -1122,35 +1122,15 @@ fn lint_diagnostics_publish_warning_severity() {
 }
 
 #[test]
-fn unnecessary_await_quick_fix_removes_await_and_trailing_space() {
+fn return_await_does_not_publish_an_invalid_quick_fix() {
     let source = "async function load(value: Promise<i32>): Promise<i32> { return await value; }\n";
     let diagnostics = rsts_lint::lint_source(source, &rsts_lint::LintConfig::default());
-    let diagnostic = diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "no-unnecessary-await")
-        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
-    let lsp_diagnostic = lint_diagnostic_to_lsp(source, diagnostic);
-    let uri = Url::parse("file:///test.rsts").unwrap();
-    let mut actions = Vec::new();
-    crate::server::push_remove_unnecessary_await_code_action(
-        &mut actions,
-        &uri,
-        source,
-        &lsp_diagnostic,
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "no-unnecessary-await"),
+        "diagnostics: {diagnostics:#?}"
     );
-    let [CodeActionOrCommand::CodeAction(action)] = actions.as_slice() else {
-        panic!("expected one code action");
-    };
-    assert_eq!(action.title, "Remove unnecessary `await`");
-    let edit = action
-        .edit
-        .as_ref()
-        .and_then(|edit| edit.changes.as_ref())
-        .and_then(|changes| changes.get(&uri))
-        .and_then(|edits| edits.first())
-        .expect("expected edit");
-    assert_eq!(edit.new_text, "");
-    assert_eq!(edit.range, byte_range_to_lsp(source, 64..70));
 }
 
 #[test]

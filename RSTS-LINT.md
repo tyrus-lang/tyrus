@@ -506,13 +506,13 @@ console.log(message);
 
 ## `no-unnecessary-await`
 
-Warns when `await` does not change the observable result and can be removed. Returning a promise directly preserves fulfillment, rejection and cancellation without adding an unnecessary suspension point.
+Reserved for a future direct-Promise return contract. It is currently disabled because `return await promise` unwraps `Promise<T>` into the payload `T` required by an async function, while removing `await` changes the expression type and fails semantic analysis.
 
 | Default | Category | Autofix |
 |---------|----------|---------|
-| `warn` | style | yes |
+| `warn` | style | no |
 
-**Bad**:
+**Required today**:
 
 ```rsts
 const load = async (): Promise<i32> => {
@@ -520,13 +520,15 @@ const load = async (): Promise<i32> => {
 };
 ```
 
-**Good**:
+**Invalid today**:
 
 ```rsts
 const load = async (): Promise<i32> => {
     return fetchValue();
 };
 ```
+
+The rule will only be enabled when direct Promise adoption preserves fulfillment, rejection, cancellation, payload typing, and generated cleanup.
 
 ---
 

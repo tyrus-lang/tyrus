@@ -610,17 +610,14 @@ const main = (): void => {
 }
 
 #[test]
-fn no_unnecessary_await_reports_return_await_with_fix() {
+fn return_await_is_not_reported_while_it_is_required_to_unwrap_the_payload() {
     let source = "async function load(value: Promise<i32>): Promise<i32> { return await value; }";
     let diagnostics = lint_source(source, &LintConfig::default());
     let await_diagnostics = codes(&diagnostics, "no-unnecessary-await");
-    assert_eq!(await_diagnostics.len(), 1);
-    let fix = await_diagnostics[0]
-        .fix
-        .as_ref()
-        .expect("expected quick fix");
-    assert_eq!(&source[fix.range.clone()], "await ");
-    assert_eq!(fix.replacement, "");
+    assert!(
+        await_diagnostics.is_empty(),
+        "diagnostics: {diagnostics:#?}"
+    );
 }
 
 fn codes<'a>(
