@@ -1741,6 +1741,30 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(result) = self.materialize_function_value(name) {
                         return result;
                     }
+                    // Crypto namespace identifiers are resolved by name.
+                    // Create a dummy global on first use (program.imports is
+                    // empty in the codegen, so they're not registered there).
+                    if let Some(ty) = match name.as_str() {
+                        "digest" => Some(Type::Named("DigestNamespace".to_string())),
+                        "hmac" => Some(Type::Named("HmacNamespace".to_string())),
+                        "cipher" => Some(Type::Named("CipherNamespace".to_string())),
+                        "rand" => Some(Type::Named("RandNamespace".to_string())),
+                        "argon2" => Some(Type::Named("Argon2Namespace".to_string())),
+                        "jwt" => Some(Type::Named("JwtNamespace".to_string())),
+                        _ => None,
+                    } {
+                        let llvm_ty = self.llvm_type(&ty);
+                        let global =
+                            self.module
+                                .add_global(llvm_ty, None, &format!("__rsts_ns_{name}"));
+                        global.set_initializer(&llvm_ty.const_zero());
+                        self.store_var(name, global.as_pointer_value(), ty);
+                        let val = self
+                            .builder
+                            .build_load(llvm_ty, global.as_pointer_value(), name)
+                            .unwrap();
+                        return Ok(val);
+                    }
                     return Err(format!("internal: `{name}` not in codegen scope"));
                 };
                 let resolved_ty = transparent_codegen_type(&ty);
@@ -2020,6 +2044,11 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     "__rsts_http_serve" => return self.emit_http_serve(args),
                     "__rsts_http_createRouter" => return self.emit_http_router_new(args),
+                    rsts_core::crypto::TIMING_SAFE_EQUAL_TARGET
+                    | rsts_core::crypto::ENCODE_UTF8_TARGET
+                    | rsts_core::crypto::DECODE_UTF8_TARGET => {
+                        return self.emit_crypto_runtime_call(callee, args);
+                    }
                     _ => {}
                 }
                 if let Some(result) = self.emit_cli_prompt(callee, args) {
@@ -5342,6 +5371,18 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 })
                 .or_else(|| self.async_prescan_types.get(name).cloned())
+                .or_else(|| {
+                    // Crypto namespace identifiers are resolved by name.
+                    match name.as_str() {
+                        "digest" => Some(Type::Named("DigestNamespace".to_string())),
+                        "hmac" => Some(Type::Named("HmacNamespace".to_string())),
+                        "cipher" => Some(Type::Named("CipherNamespace".to_string())),
+                        "rand" => Some(Type::Named("RandNamespace".to_string())),
+                        "argon2" => Some(Type::Named("Argon2Namespace".to_string())),
+                        "jwt" => Some(Type::Named("JwtNamespace".to_string())),
+                        _ => None,
+                    }
+                })
                 .or_else(|| {
                     // A named function used as a value has its declared type.
                     self.fn_signatures

@@ -22,6 +22,16 @@ sha2.workspace = true
 tokio = { workspace = true, features = ["net"] }
 tower-http.workspace = true
 zeroize.workspace = true
+argon2.workspace = true
+jsonwebtoken.workspace = true
+md-5.workspace = true
+hmac.workspace = true
+rand.workspace = true
+uuid.workspace = true
+ulid.workspace = true
+subtle.workspace = true
+getrandom.workspace = true
+aes-gcm.workspace = true
 
 [dev-dependencies]
 tower.workspace = true

@@ -27,6 +27,7 @@ pub mod async_shapes;
 pub mod async_types;
 pub mod borrow_checker;
 pub mod cli;
+pub mod crypto;
 pub mod definite_assignment;
 pub mod doc_comments;
 pub mod env;

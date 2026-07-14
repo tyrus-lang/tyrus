@@ -35,6 +35,27 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             .map(rsts_core::cli::prompt_type),
         ("rsts:tasks", "cancel") => Some(rsts_core::tasks::cancel_type()),
         ("rsts:tasks", "sleep") => Some(rsts_core::tasks::sleep_type()),
+        ("rsts:crypto", "timingSafeEqual") => Some(Type::Function {
+            params: vec![
+                Type::Union(vec![Type::Str, Type::Array(Box::new(Type::U8))]),
+                Type::Union(vec![Type::Str, Type::Array(Box::new(Type::U8))]),
+            ],
+            ret: Box::new(Type::Bool),
+        }),
+        ("rsts:crypto", "encodeUtf8") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Array(Box::new(Type::U8))),
+        }),
+        ("rsts:crypto", "decodeUtf8") => Some(Type::Function {
+            params: vec![Type::Array(Box::new(Type::U8))],
+            ret: Box::new(Type::Str),
+        }),
+        ("rsts:crypto", "digest") => Some(Type::Named("DigestNamespace".to_string())),
+        ("rsts:crypto", "hmac") => Some(Type::Named("HmacNamespace".to_string())),
+        ("rsts:crypto", "cipher") => Some(Type::Named("CipherNamespace".to_string())),
+        ("rsts:crypto", "rand") => Some(Type::Named("RandNamespace".to_string())),
+        ("rsts:crypto", "argon2") => Some(Type::Named("Argon2Namespace".to_string())),
+        ("rsts:crypto", "jwt") => Some(Type::Named("JwtNamespace".to_string())),
         _ => None,
     }
 }
@@ -66,6 +87,15 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("rsts:cli", "integer") => Some("(options: IntegerOptions) => i64"),
         ("rsts:tasks", "cancel") => Some("<T>(promise: Promise<T>, reason: string) => boolean"),
         ("rsts:tasks", "sleep") => Some("(ms: u64) => Promise<void>"),
+        ("rsts:crypto", "timingSafeEqual") => Some("(a: string | u8[], b: string | u8[]) => boolean"),
+        ("rsts:crypto", "encodeUtf8") => Some("(s: string) => u8[]"),
+        ("rsts:crypto", "decodeUtf8") => Some("(bytes: u8[]) => string"),
+        ("rsts:crypto", "digest") => Some("namespace — create, sha256, sha384, sha512, md5"),
+        ("rsts:crypto", "hmac") => Some("namespace — sha256, sha384, sha512"),
+        ("rsts:crypto", "cipher") => Some("namespace — aes (encrypt, decrypt)"),
+        ("rsts:crypto", "rand") => Some("namespace — uuidv7, uuidv4, ulid, randomBytes, randomInt, randomFloat"),
+        ("rsts:crypto", "argon2") => Some("namespace — hash, verify"),
+        ("rsts:crypto", "jwt") => Some("namespace — sign, verify, decode"),
         _ => None,
     }
 }
@@ -86,6 +116,10 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ) => &["options"][..],
         ("rsts:tasks", "cancel") => &["promise", "reason"][..],
         ("rsts:tasks", "sleep") => &["ms"][..],
+        ("rsts:crypto", "timingSafeEqual") => &["a", "b"][..],
+        ("rsts:crypto", "encodeUtf8") => &["s"][..],
+        ("rsts:crypto", "decodeUtf8") => &["bytes"][..],
+        ("rsts:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => &[][..],
         _ => return None,
     };
     Some(
@@ -124,6 +158,15 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("rsts:tasks", "cancel") => Some(format!("const cancelled: boolean = {local}(operation, \"Cancelled by caller\");")),
         ("rsts:tasks", "sleep") => Some(format!("await {local}(500);")),
+        ("rsts:crypto", "timingSafeEqual") => Some(format!("const equal: boolean = {local}(a, b);")),
+        ("rsts:crypto", "encodeUtf8") => Some(format!("const bytes: u8[] = {local}(\"hello\");")),
+        ("rsts:crypto", "decodeUtf8") => Some(format!("const text: string = {local}(bytes);")),
+        ("rsts:crypto", "digest") => Some(format!("const hash: u8[] = {local}.sha256(\"data\");")),
+        ("rsts:crypto", "hmac") => Some(format!("const mac: u8[] = {local}.sha256(\"data\", \"key\");")),
+        ("rsts:crypto", "cipher") => Some(format!("const enc: u8[] = {local}.aes.encrypt(\"text\", key);")),
+        ("rsts:crypto", "rand") => Some(format!("const id: string = {local}.uuidv7();")),
+        ("rsts:crypto", "argon2") => Some(format!("const hash: string = await {local}.hash(\"password\");")),
+        ("rsts:crypto", "jwt") => Some(format!("const token: string = {local}.sign(payload, \"secret\");")),
         ("rsts:cli", "select") => Some(format!(
             "const target: string = {local}({{ message: \"Target?\", choices: [\"script\", \"cli\"] }});"
         )),
@@ -170,6 +213,48 @@ pub(super) fn native_static_member_names(
                 "custom",
                 "(status: HttpStatus, errorCode: string, message: string) => HttpError",
             ),
+        ]),
+        ("rsts:crypto", "digest") => Some(vec![
+            ("create", "(algorithm: string) => DigestStream"),
+            ("sha256", "(data: string | u8[]) => u8[]"),
+            ("sha384", "(data: string | u8[]) => u8[]"),
+            ("sha512", "(data: string | u8[]) => u8[]"),
+            ("md5", "(data: string | u8[]) => u8[]"),
+        ]),
+        ("rsts:crypto", "hmac") => Some(vec![
+            (
+                "sha256",
+                "(data: string | u8[], key: string | u8[]) => u8[]",
+            ),
+            (
+                "sha384",
+                "(data: string | u8[], key: string | u8[]) => u8[]",
+            ),
+            (
+                "sha512",
+                "(data: string | u8[], key: string | u8[]) => u8[]",
+            ),
+        ]),
+        ("rsts:crypto", "cipher") => Some(vec![("aes", "namespace — encrypt, decrypt")]),
+        ("rsts:crypto", "rand") => Some(vec![
+            ("uuidv7", "() => string"),
+            ("uuidv4", "() => string"),
+            ("ulid", "() => string"),
+            ("randomBytes", "(length: u32) => u8[]"),
+            ("randomInt", "(min: i64, max: i64) => i64"),
+            ("randomFloat", "() => f64"),
+        ]),
+        ("rsts:crypto", "argon2") => Some(vec![
+            ("hash", "(password: string) => Promise<string>"),
+            (
+                "verify",
+                "(hash: string, password: string) => Promise<boolean>",
+            ),
+        ]),
+        ("rsts:crypto", "jwt") => Some(vec![
+            ("sign", "(payload: string, secret: string) => string"),
+            ("verify", "(token: string, secret: string) => string"),
+            ("decode", "(token: string) => string"),
         ]),
         _ => None,
     }
@@ -328,12 +413,24 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("rsts:cli", "integer"),
         ("rsts:tasks", "cancel"),
         ("rsts:tasks", "sleep"),
+        ("rsts:crypto", "timingSafeEqual"),
+        ("rsts:crypto", "encodeUtf8"),
+        ("rsts:crypto", "decodeUtf8"),
+        ("rsts:crypto", "digest"),
+        ("rsts:crypto", "hmac"),
+        ("rsts:crypto", "cipher"),
+        ("rsts:crypto", "rand"),
+        ("rsts:crypto", "argon2"),
+        ("rsts:crypto", "jwt"),
     ]
     .into_iter()
     .map(|(module, name)| {
         let kind = match (module, name) {
             ("rsts:http", "HttpStatus") => SymbolKind::Enum,
             ("rsts:http", "HttpReply") | ("rsts:http", "HttpError") => SymbolKind::TypeAlias,
+            ("rsts:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
+                SymbolKind::TypeAlias
+            }
             _ => SymbolKind::Function,
         };
         IndexedExport {

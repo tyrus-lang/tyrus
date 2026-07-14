@@ -590,6 +590,13 @@ impl TypeChecker {
                 },
             ],
         );
+        self.interfaces.insert(
+            "DigestStream".to_string(),
+            crate::crypto::digest_stream_methods(),
+        );
+        for (ns_name, fields) in crate::crypto::crypto_namespace_interface_fields() {
+            self.interfaces.entry(ns_name).or_insert(fields);
+        }
         for interface in crate::cli::option_interfaces() {
             self.interfaces
                 .insert(interface.name.to_string(), interface.fields);
@@ -10546,7 +10553,13 @@ fn is_numeric_type(ty: &Type) -> bool {
 fn is_builtin_type_name(name: &str) -> bool {
     matches!(
         name,
-        "Promise" | "Error" | "AggregateError" | "HttpRouter" | "HttpReply" | "__HttpReplyStatus"
+        "Promise"
+            | "Error"
+            | "AggregateError"
+            | "HttpRouter"
+            | "HttpReply"
+            | "__HttpReplyStatus"
+            | "DigestStream"
     )
 }
 

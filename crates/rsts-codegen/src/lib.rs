@@ -26,6 +26,7 @@ use std::path::Path;
 mod arrays;
 mod cli;
 mod core;
+mod crypto;
 mod env;
 mod expressions;
 mod filesystem;

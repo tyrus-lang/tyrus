@@ -229,6 +229,7 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
                 },
             ),
         ])),
+        "rsts:crypto" => Some(crate::crypto::crypto_builtins()),
         _ => None,
     }
 }
@@ -311,13 +312,13 @@ struct ModuleLoader<'a> {
 }
 
 #[derive(Debug, Clone)]
-struct ExportInfo {
-    target: String,
-    ty: Type,
-    interface_fields: Option<Vec<Field>>,
-    type_alias_ty: Option<Type>,
-    enum_info: Option<ResolvedEnum>,
-    throws: Vec<Type>,
+pub(crate) struct ExportInfo {
+    pub(crate) target: String,
+    pub(crate) ty: Type,
+    pub(crate) interface_fields: Option<Vec<Field>>,
+    pub(crate) type_alias_ty: Option<Type>,
+    pub(crate) enum_info: Option<ResolvedEnum>,
+    pub(crate) throws: Vec<Type>,
 }
 
 impl ModuleLoader<'_> {

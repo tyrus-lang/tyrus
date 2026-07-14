@@ -319,6 +319,7 @@ A static library written in Rust that provides the runtime services the generate
 - **File system** — `rsts:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
 - **Interactive prompts** — `rsts:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `rsts:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
+- **Cryptography prototype** — `rsts:crypto` is under development and is not part of the supported public runtime surface yet
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
 
@@ -1308,6 +1309,13 @@ The compiler and `rsts-lint` share the same resolved analysis before diagnostics
 API architecture lint rules are configured through `rsts-lint.json`. Implemented API rules include `route-no-business-logic`, `controller-no-try-catch`, `service-no-reply`, `repository-no-http-error`, `no-layer-skip`, `no-upward-imports`, `api-no-verb-in-path`, `api-prefer-resource-nouns`, `api-prefer-plural-resources`, and `http-no-raw-status-code`. Database-specific repository rules are intentionally deferred until the native database API is defined.
 
 OpenAPI, Swagger UI, Redis, and cache integrations are not part of this HTTP phase. They remain separate roadmap items so the public HTTP contract can stabilize first.
+
+### Cryptography (`rsts:crypto`)
+
+> [!WARNING]
+> `rsts:crypto` is an internal prototype under active development. Its current imports, signatures, ABI, ownership rules, error behavior, security properties, and performance characteristics are unstable and must not be used as a supported public API.
+
+The implementation will be documented here only after its byte ABI and cleanup rules are sound, every advertised input type works through native code generation, cryptographic failures are explicit, resource limits and secret handling are defined, security vectors and end-to-end tests pass, and the public examples compile with the workspace compiler.
 
 ### Interfaces, types, and objects
 

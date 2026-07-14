@@ -272,6 +272,12 @@ impl<'ctx> Codegen<'ctx> {
             interfaces.insert(interface.name.to_string(), interface.fields);
         }
         interfaces.extend(rsts_core::async_types::error_interfaces());
+        for (ns_name, fields) in rsts_core::crypto::crypto_namespace_interface_fields() {
+            interfaces.entry(ns_name).or_insert(fields);
+        }
+        interfaces
+            .entry("DigestStream".to_string())
+            .or_insert_with(rsts_core::crypto::digest_stream_methods);
         Self {
             context,
             module,
@@ -1095,7 +1101,7 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .into(),
             Type::Named(name) => {
-                if name == "HttpRouter" {
+                if name == "HttpRouter" || name == "DigestStream" {
                     return self
                         .context
                         .ptr_type(inkwell::AddressSpace::default())
@@ -1235,7 +1241,7 @@ impl<'ctx> Codegen<'ctx> {
                     .iter(),
             ),
             Type::Named(name) => {
-                if name == "HttpRouter" {
+                if name == "HttpRouter" || name == "DigestStream" {
                     return (8, 8);
                 }
                 let Some(fields) = self.interfaces.get(name) else {
@@ -1451,6 +1457,27 @@ impl<'ctx> Codegen<'ctx> {
                     let fields = merged_union_fields(variants);
                     if !fields.is_empty() {
                         self.interfaces.insert(name.clone(), fields);
+                    }
+                }
+            }
+        }
+        // Register imported native namespace values so expr_type_hint can
+        // resolve their types for method dispatch (e.g., digest.sha256()).
+        for import in &program.imports {
+            if import.source == "rsts:crypto" {
+                for spec in &import.specifiers {
+                    if let Some((ty, _, _)) =
+                        rsts_core::module_loader::native_export_info(&import.source, &spec.imported)
+                    {
+                        // Create a dummy global to hold the namespace value.
+                        let llvm_ty = self.llvm_type(&ty);
+                        let global = self.module.add_global(
+                            llvm_ty,
+                            None,
+                            &format!("__rsts_ns_{}", spec.local),
+                        );
+                        global.set_initializer(&llvm_ty.const_zero());
+                        self.store_var(&spec.local, global.as_pointer_value(), ty);
                     }
                 }
             }

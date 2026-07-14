@@ -243,6 +243,13 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
+          text: 'rsts:crypto',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/crypto/') }
+          ]
+        },
+        {
           text: 'rsts:tasks',
           collapsed: true,
           items: [

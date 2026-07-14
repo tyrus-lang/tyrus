@@ -15,6 +15,7 @@ Los módulos nativos exponen funcionalidades de runtime mediante rutas de import
 | [`rsts:http`](./http/) | Servidor HTTP, rutas, respuesta, status y helpers orientados a API. |
 | [`rsts:cli`](./cli/) | Helpers interactivos de prompt de terminal. |
 | [`rsts:utils`](./utils/) | Helpers nativos de texto como estilo ANSI y banners FIGlet. |
+| [`rsts:crypto`](./crypto/) | Primitivas criptográficas: digest, HMAC, AES-256-GCM, Argon2, JWT y aleatorio seguro. |
 
 ## Estilo de import
 
@@ -23,6 +24,7 @@ import { readFileSync } from "rsts:fs";
 import { HttpStatus } from "rsts:http";
 import { input } from "rsts:cli";
 import { styleText } from "rsts:utils";
+import { sha256, hmacSha256, cipher, jwt } from "rsts:crypto";
 ```
 
 Imports `rsts:*` son resueltos por el compilador. No son paquetes npm y no dependen de Node.js.

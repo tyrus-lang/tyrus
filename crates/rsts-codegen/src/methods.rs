@@ -579,6 +579,11 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_regex_method(object, method, args);
         }
 
+        // Crypto namespace method calls (e.g., `digest.sha256(data)`, `cipher.aes.encrypt(...)`).
+        if let Some(result) = self.emit_crypto_namespace_method(object, method, args) {
+            return result;
+        }
+
         // A function-typed field is callable directly (`obj.onClick(x)`): load
         // the field's function value and call it indirectly.
         if let Some((params, ret)) = self.method_field_signature(object, method) {
@@ -610,6 +615,69 @@ impl<'ctx> Codegen<'ctx> {
             Type::Function { params, ret } => Some((params.clone(), (**ret).clone())),
             _ => None,
         }
+    }
+
+    /// Handle crypto namespace method calls (e.g., `digest.sha256(data)`).
+    /// Returns `Some(result)` if the object is a crypto namespace type.
+    fn emit_crypto_namespace_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        // Case 1: Direct namespace call — `digest.sha256(data)`
+        // The object is an Ident whose type is a crypto namespace.
+        let obj_ty = self.expr_type_hint(object)?;
+        let ty_name = match &obj_ty {
+            Type::Named(name) => name.clone(),
+            _ => return None,
+        };
+
+        if rsts_core::crypto::is_crypto_namespace(&ty_name) {
+            let import_name =
+                rsts_core::crypto::crypto_type_to_import_name(&ty_name).unwrap_or(&ty_name);
+            if let Some(target) = rsts_core::crypto::crypto_method_target(import_name, method) {
+                return Some(self.emit_crypto_runtime_call(target, args));
+            }
+        }
+
+        // Case 1b: DigestStream instance method — `stream.update(data)`, `stream.digest()`, `stream.reset()`
+        if ty_name == "DigestStream" {
+            if let Some(target) = rsts_core::crypto::digest_stream_method_target(method) {
+                // Prepend the object (self) to the args for the runtime call.
+                let mut full_args = vec![object.clone()];
+                full_args.extend(args.iter().cloned());
+                return Some(self.emit_crypto_runtime_call(target, &full_args));
+            }
+        }
+
+        // Case 2: Nested namespace — `cipher.aes.encrypt(data, key)`
+        // The object is a FieldAccess { object: "cipher", field: "aes" }.
+        // Resolve the inner type (e.g., "CipherAesNamespace") and look up the method.
+        if let ExprKind::FieldAccess {
+            object: inner_obj,
+            field: inner_field,
+        } = object.kind()
+        {
+            let inner_ty_name = self.expr_type_hint(inner_obj).and_then(|ty| match ty {
+                Type::Named(name) => Some(name),
+                _ => None,
+            })?;
+            if rsts_core::crypto::is_crypto_namespace(&inner_ty_name) {
+                // Resolve inner namespace type name (e.g., CipherNamespace + "aes" → CipherAesNamespace)
+                if let Some(inner_ns_name) =
+                    rsts_core::crypto::nested_crypto_inner_type_name(&inner_ty_name, inner_field)
+                {
+                    if let Some(target) =
+                        rsts_core::crypto::nested_crypto_method_target(inner_ns_name, method)
+                    {
+                        return Some(self.emit_crypto_runtime_call(target, args));
+                    }
+                }
+            }
+        }
+
+        None
     }
 
     pub(super) fn emit_console_log(

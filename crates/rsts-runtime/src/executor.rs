@@ -23,7 +23,7 @@ pub type RstsAsyncDropFrame = Option<unsafe extern "C" fn(*mut c_void)>;
 
 static EXECUTOR: OnceLock<Runtime> = OnceLock::new();
 
-fn executor() -> &'static Runtime {
+pub(crate) fn executor() -> &'static Runtime {
     EXECUTOR.get_or_init(|| {
         Builder::new_multi_thread()
             .enable_all()
