@@ -786,6 +786,10 @@ impl<'ctx> Codegen<'ctx> {
         let previous_block = self.builder.get_insert_block();
         let global_scope = self.vars.first().cloned().unwrap_or_default();
         let previous_vars = std::mem::replace(&mut self.vars, vec![global_scope]);
+        let previous_owned_closures =
+            std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::new()]);
+        let previous_owned_closure_drops =
+            std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::new()]);
         let previous_concrete =
             std::mem::replace(&mut self.var_concrete_types, vec![HashMap::new()]);
         let previous_non_zero = std::mem::replace(&mut self.non_zero_vars, vec![HashSet::new()]);
@@ -834,6 +838,8 @@ impl<'ctx> Codegen<'ctx> {
         })();
 
         self.vars = previous_vars;
+        self.owned_closure_vars = previous_owned_closures;
+        self.owned_closure_drop_fns = previous_owned_closure_drops;
         self.var_concrete_types = previous_concrete;
         self.non_zero_vars = previous_non_zero;
         if let Some(block) = previous_block {

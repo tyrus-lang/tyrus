@@ -1087,9 +1087,9 @@ fn accepts_owned_string_arrays_and_nested_objects_as_async_payloads() {
 fn reports_async_closure_captures_before_codegen() {
     let source = r#"
         function setup(): void {
-            const offset: i32 = 2;
-            const calculate = async (value: i32): Promise<i32> => value + offset;
-            console.log(offset);
+            const values: Set<i32> = new Set<i32>();
+            const calculate = async (): Promise<i32> => values.size;
+            console.log(values.size);
         }
     "#;
     let diagnostics = diagnostics(source);
@@ -1097,8 +1097,8 @@ fn reports_async_closure_captures_before_codegen() {
         .iter()
         .find(|diagnostic| diagnostic.code == "async-unsupported-capture")
         .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
-    assert!(diagnostic.message.contains("`offset`"));
-    assert_eq!(diagnostic.subject.as_deref(), Some("offset"));
+    assert!(diagnostic.message.contains("`values`"));
+    assert_eq!(diagnostic.subject.as_deref(), Some("values"));
 }
 
 #[test]
@@ -1301,7 +1301,7 @@ fn accepts_static_object_literals_across_async_suspensions() {
 }
 
 #[test]
-fn rejects_dynamic_or_optional_object_locals_across_async_suspensions() {
+fn accepts_recursive_owned_object_locals_across_async_suspensions() {
     let dynamic = r#"
         interface Snapshot { label: string; }
         async function load(): Promise<void> {}
@@ -1311,7 +1311,7 @@ fn rejects_dynamic_or_optional_object_locals_across_async_suspensions() {
             console.log(snapshot.label);
         }
     "#;
-    assert_error(dynamic, "async-owned-local-unsupported");
+    assert_eq!(diagnostics(dynamic), Vec::<CheckDiagnostic>::new());
 
     let optional = r#"
         interface Snapshot { count?: i32; }
@@ -1322,11 +1322,72 @@ fn rejects_dynamic_or_optional_object_locals_across_async_suspensions() {
             console.log(snapshot.count ?? 0);
         }
     "#;
-    assert_error(optional, "async-owned-local-unsupported");
+    assert_eq!(diagnostics(optional), Vec::<CheckDiagnostic>::new());
 }
 
 #[test]
-fn accepts_supported_async_parameter_frames_and_rejects_owned_array_fields() {
+fn accepts_copy_awaits_nested_in_async_expressions() {
+    let source = r#"
+        async function value(): Promise<i32> { return 20; }
+        function add(left: i32, right: i32): i32 { return left + right; }
+        async function total(): Promise<i32> {
+            const doubled: i32 = (await value()) * 2;
+            console.log(add(doubled, await value()));
+            return add(await value(), 2);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_a_direct_await_inside_an_if_branch() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function run(enabled: boolean): Promise<void> {
+            if (enabled) {
+                console.log("before");
+                await pause();
+                console.log("after");
+            } else {
+                console.log("disabled");
+            }
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_a_direct_await_inside_a_while_body() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function run(): Promise<void> {
+            let count: i32 = 0;
+            while (count < 3) {
+                await pause();
+                count += 1;
+            }
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_a_direct_await_inside_a_copy_array_for_of_body() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function run(): Promise<void> {
+            const values: i32[] = [1, 2, 3];
+            for (const value of values) {
+                await pause();
+                console.log(value);
+            }
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_recursive_owned_async_parameter_frames() {
     let source = r#"
         async function optional(value?: i32): Promise<void> {}
         async function rest(...values: i32[]): Promise<void> {}
@@ -1343,22 +1404,19 @@ fn accepts_supported_async_parameter_frames_and_rejects_owned_array_fields() {
         interface OwnedList { values: string[]; }
         async function ownedList(value: OwnedList): Promise<void> {}
         interface OwnedGroup { users: User[]; }
-        async function unsupported(value: OwnedGroup): Promise<void> {}
+        async function ownedGroup(value: OwnedGroup): Promise<void> {}
+        async function optionalOwned(value?: User): Promise<void> {}
     "#;
     let diagnostics = diagnostics(source);
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-parameter-frame-unsupported"),
+        "{diagnostics:#?}"
+    );
     assert!(!diagnostics
         .iter()
-        .any(|diagnostic| diagnostic.code == "async-parameter-frame-unsupported"));
-    assert!(diagnostics
-        .iter()
         .any(|diagnostic| diagnostic.code == "async-owned-parameter-unsupported"));
-    assert_eq!(
-        diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.code == "async-owned-parameter-unsupported")
-            .count(),
-        1
-    );
 }
 
 #[test]
@@ -1396,10 +1454,7 @@ fn narrows_optional_and_union_payloads_before_the_owned_local_codegen_boundary()
         }
     "#;
     let diagnostics = diagnostics(source);
-    assert_eq!(diagnostics.len(), 2, "diagnostics: {diagnostics:#?}");
-    assert!(diagnostics
-        .iter()
-        .all(|diagnostic| diagnostic.code == "async-owned-local-unsupported"));
+    assert_eq!(diagnostics, Vec::<CheckDiagnostic>::new());
 }
 
 #[test]

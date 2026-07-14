@@ -869,7 +869,9 @@ fn await_non_promise_diagnostic_exposes_await_range_and_related_expression() {
 
 #[test]
 fn unsupported_await_position_is_published_with_precise_range_and_related_function() {
-    let source = "async function ready(): Promise<boolean> { return true; }\nasync function run(): Promise<void> { while (await ready()) { break; } }\n";
+    // A suspension in a loop condition lowers now, so the position that still
+    // needs continuation lowering is a suspension inside a `throw`.
+    let source = "async function loadMessage(): Promise<string> { return \"boom\"; }\nasync function run(): Promise<void> { throw await loadMessage(); }\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -1021,7 +1023,7 @@ fn async_borrow_across_await_diagnostic_exposes_related_await() {
 
 #[test]
 fn async_closure_capture_diagnostic_exposes_precise_reference_and_declaration() {
-    let source = "function setup(): void {\nconst offset: i32 = 2;\nconst calculate = async (value: i32): Promise<i32> => value + offset;\nconsole.log(offset);\n}\n";
+    let source = "function setup(): void {\nconst values: Set<i32> = new Set<i32>();\nconst calculate = async (): Promise<i32> => values.size;\nconsole.log(values.size);\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -1031,19 +1033,19 @@ fn async_closure_capture_diagnostic_exposes_precise_reference_and_declaration() 
     let uri = Url::parse("file:///test.rsts").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
     let closure_start = source.find("async").unwrap();
-    let captured_start = source[closure_start..].find("offset").unwrap() + closure_start;
+    let captured_start = source[closure_start..].find("values").unwrap() + closure_start;
     assert_eq!(
         lsp.range,
-        byte_range_to_lsp(source, captured_start..captured_start + "offset".len())
+        byte_range_to_lsp(source, captured_start..captured_start + "values".len())
     );
     let related = lsp.related_information.unwrap();
     assert_eq!(related.len(), 1);
-    let declaration_start = source.find("offset").unwrap();
+    let declaration_start = source.find("values").unwrap();
     assert_eq!(
         related[0].location.range,
         byte_range_to_lsp(
             source,
-            declaration_start..declaration_start + "offset".len()
+            declaration_start..declaration_start + "values".len()
         )
     );
     assert!(related[0].message.contains("declared here"));

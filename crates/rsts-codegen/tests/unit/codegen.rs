@@ -148,9 +148,10 @@ fn clones_and_releases_optional_copy_async_parameters() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("async.param.optional.clone"));
+    assert!(ir.contains("async.optional.clone"));
     assert!(ir.contains("async.drop.value.present"));
     assert!(ir.contains("release.optional"));
+    assert!(ir.contains("async.argument.optional.release"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -330,6 +331,7 @@ fn deeply_clones_and_releases_nested_async_object_parameters() {
     assert!(ir.contains("async.payload.drop.profile.slot"));
     assert!(ir.contains("async.payload.drop.name.slot"));
     assert!(ir.contains("async.payload.drop.aliases.slot"));
+    assert!(ir.contains("async.return.source.array.data"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -409,6 +411,39 @@ fn stores_awaited_payload_in_an_async_binding() {
 }
 
 #[test]
+fn transfers_owned_awaited_bindings_and_assignments_into_the_async_frame() {
+    let source = r#"
+        async function source(value: string): Promise<string> {
+            return value;
+        }
+
+        async function main(): Promise<void> {
+            let value: string = await source("first");
+            value = await source("second");
+            console.log(value);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-owned-await-binding-assignment-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "owned_await_binding_assignment",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.await.binding.payload"));
+    assert!(ir.contains("async.payload.drop.string"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_async_try_catch_finally_for_rejected_await() {
     let source = r#"
         async function main(): Promise<void> {
@@ -432,6 +467,46 @@ fn emits_async_try_catch_finally_for_rejected_await() {
     assert!(ir.contains("promise.reject"));
     assert!(ir.contains("async.error.message.clone"));
     assert!(ir.contains("async.try.recovered"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_multiple_suspensions_inside_one_async_try() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+
+        async function main(): Promise<void> {
+            try {
+                await pause();
+                console.log("between");
+                await pause();
+                console.log("after");
+            } catch (error: Error) {
+                console.error(error.message);
+            } finally {
+                console.log("cleanup");
+            }
+            console.log("joined");
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-multiple-try-awaits-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_multiple_try_awaits",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.state.2"));
+    assert!(ir.contains("async.try.recovered"));
+    assert!(ir.matches("async.await.state").count() >= 2);
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -486,25 +561,60 @@ fn emits_a_noncapturing_async_closure() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("__rsts_async_arrow_"));
     assert!(ir.contains("__rsts_async_poll___rsts_async_arrow_"));
-    assert!(ir.contains("__rsts_fnval___rsts_async_arrow_"));
+    assert!(ir.contains("__rsts_async_arrow_0_closure"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
 
 #[test]
-fn rejects_async_closure_capture_explicitly() {
-    let error = compile_error(
-        r#"
+fn emits_copy_capture_for_async_closure() {
+    let source = r#"
             function setup(): void {
                 const captured: i32 = 41;
                 const task = async (): Promise<i32> => {
                     return captured + 1;
                 };
             }
-        "#,
-    );
-    assert!(error.contains("async closure capture is not implemented yet"));
-    assert!(error.contains("captured `captured`"));
+        "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-capture-{}", std::process::id()));
+    compile(&program, "async_capture", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.closure.environment"));
+    assert!(ir.contains("async.closure.capture.value"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn clones_and_drops_owned_capture_for_async_closure() {
+    let source = r#"
+        function setup(): void {
+            const captured: string = "ready";
+            const task = async (): Promise<string> => {
+                return captured;
+            };
+            task();
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-owned-capture-{}", std::process::id()));
+    compile(
+        &program,
+        "async_owned_capture",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.payload.string.clone"));
+    assert!(ir.contains("_environment_drop"));
+    assert!(ir.contains("async.closure.capture.drop"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
 }
 
 #[test]
@@ -571,6 +681,7 @@ fn clones_and_drops_owned_string_array_async_payloads() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.payload.string.array.clone"));
     assert!(ir.contains("rsts_drop_async_string_array"));
+    assert!(ir.contains("async.return.source.array.data"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -611,6 +722,614 @@ fn clones_and_drops_nested_object_async_payloads() {
     assert!(ir.contains("async.payload.aliases.value"));
     assert!(ir.contains("__rsts_drop_async_payload_"));
     assert!(ir.contains("rsts_array_drop_string_contents"));
+    assert!(ir.contains("async.return.source.aliases"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn clones_and_drops_arrays_of_owned_objects_in_async_payloads_and_parameters() {
+    let source = r#"
+        interface User {
+            name: string;
+        }
+
+        async function users(values: User[]): Promise<User[]> {
+            return [{ name: "Ada" }, { name: "Grace" }];
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-owned-object-array-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_owned_object_array",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("rsts_array_clone_owned"));
+    assert!(ir.contains("rsts_array_drop_owned_contents"));
+    assert!(ir.contains("__rsts_clone_async_element_"));
+    assert!(ir.contains("__rsts_drop_async_element_"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn clones_and_drops_owned_optional_async_payloads_and_parameters() {
+    let source = r#"
+        interface User {
+            name: string;
+        }
+
+        async function optionalUser(value?: User): Promise<User?> {
+            return value;
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-owned-optional-{}", std::process::id()));
+    compile(
+        &program,
+        "async_owned_optional",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.optional.clone"));
+    assert!(ir.contains("async.payload.drop.optional"));
+    assert!(ir.contains("async.frame.param.store"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn persists_and_drops_recursive_owned_locals_across_awaits() {
+    let source = r#"
+        interface User {
+            name: string;
+        }
+
+        async function pause(): Promise<void> {}
+
+        async function main(): Promise<void> {
+            const users: User[] = [{ name: "Ada" }, { name: "Grace" }];
+            await pause();
+            console.log(users.length);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-owned-local-{}", std::process::id()));
+    compile(
+        &program,
+        "async_owned_local",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.local.users"));
+    assert!(ir.contains("rsts_array_clone_owned"));
+    assert!(ir.contains("rsts_array_drop_owned_contents"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_copy_awaits_inside_initializers_arguments_and_returns() {
+    let source = r#"
+        async function value(): Promise<i32> {
+            return 20;
+        }
+
+        function add(left: i32, right: i32): i32 {
+            return left + right;
+        }
+
+        async function total(): Promise<i32> {
+            const doubled: i32 = (await value()) * 2;
+            console.log(add(doubled, await value()));
+            return add(await value(), 2);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-expression-await-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_expression_await",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.await.value"));
+    assert!(ir.contains("async.continuation.value"));
+    assert!(ir.contains("async.state.3"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_multiple_copy_awaits_in_one_linear_expression() {
+    let source = r#"
+        async function value(input: i32): Promise<i32> {
+            return input;
+        }
+
+        async function nested(input: i32): Promise<i32> {
+            return input;
+        }
+
+        async function main(): Promise<void> {
+            const total: i32 = (await value(20)) + (await value(22));
+            const result: i32 = await nested(await value(total));
+            console.log(result);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-multiple-expression-awaits-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_multiple_expression_awaits",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.state.4"));
+    assert!(ir.matches("async.frame.await.value").count() >= 4);
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn preserves_short_circuit_and_ternary_guards_around_await() {
+    let source = r#"
+        async function flag(): Promise<boolean> { return true; }
+        async function value(): Promise<i32> { return 42; }
+        async function fallback(input?: i32): Promise<i32> {
+            return input ?? await value();
+        }
+
+        async function main(): Promise<void> {
+            const andValue: boolean = false && await flag();
+            const orValue: boolean = true || await flag();
+            const thenValue: i32 = true ? await value() : 0;
+            const elseValue: i32 = true ? 0 : await value();
+            const fallbackValue: i32 = await fallback();
+            const presentValue: i32 = await fallback(7);
+            console.log(andValue, orValue, thenValue, elseValue, fallbackValue, presentValue);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-expression-guards-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_expression_guards",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.expression.guard.schedule"));
+    assert!(ir.contains("async.expression.guard.bypass"));
+    assert!(ir.contains("async.expression.guard.after"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_a_copy_await_in_an_async_condition() {
+    let source = r#"
+        async function enabled(): Promise<boolean> {
+            return true;
+        }
+
+        async function main(): Promise<void> {
+            if (await enabled()) {
+                console.log("enabled");
+            } else {
+                console.log("disabled");
+            }
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-condition-await-{}", std::process::id()));
+    compile(
+        &program,
+        "async_condition_await",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.await.value"));
+    assert!(ir.contains("label %then"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_repeated_awaits_in_a_while_condition_with_break_and_continue_targets() {
+    let source = r#"
+        async function belowLimit(value: i32): Promise<boolean> {
+            return value < 3;
+        }
+
+        async function main(): Promise<void> {
+            let count: i32 = 0;
+            while (await belowLimit(count)) {
+                count += 1;
+                if (count === 1) {
+                    continue;
+                }
+                if (count > 10) {
+                    break;
+                }
+            }
+            console.log(count);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-while-await-{}", std::process::id()));
+    compile(
+        &program,
+        "async_while_await",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.while.body"));
+    assert!(ir.contains("async.while.schedule"));
+    assert!(ir.contains("async.while.after"));
+    assert!(ir.contains("call ptr @belowLimit"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_repeated_awaits_in_a_do_while_condition_after_the_first_body() {
+    let source = r#"
+        async function belowLimit(value: i32): Promise<boolean> {
+            return value < 3;
+        }
+
+        async function main(): Promise<void> {
+            let count: i32 = 0;
+            do {
+                count += 1;
+                if (count === 1) {
+                    continue;
+                }
+                if (count > 10) {
+                    break;
+                }
+            } while (await belowLimit(count));
+            console.log(count);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-do-while-await-{}", std::process::id()));
+    compile(
+        &program,
+        "async_do_while_await",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.do_while.body"));
+    assert!(ir.contains("async.do_while.schedule"));
+    assert!(ir.contains("async.do_while.after"));
+    assert!(ir.contains("call ptr @belowLimit"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_repeated_awaits_in_a_for_condition_with_ordered_update() {
+    let source = r#"
+        async function belowLimit(value: i32): Promise<boolean> {
+            return value < 3;
+        }
+
+        async function main(): Promise<void> {
+            let total: i32 = 0;
+            for (let index: i32 = 0; await belowLimit(index); index += 1) {
+                if (index === 0) {
+                    continue;
+                }
+                total += index;
+                if (total > 10) {
+                    break;
+                }
+            }
+            console.log(total);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-for-await-{}", std::process::id()));
+    compile(&program, "async_for_await", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.for.body"));
+    assert!(ir.contains("async.for.update"));
+    assert!(ir.contains("async.for.schedule"));
+    assert!(ir.contains("async.for.after"));
+    assert!(ir.contains("async.frame.local.index"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_a_direct_await_inside_the_selected_if_branch() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function label(): Promise<string> { return "ready"; }
+
+        async function main(): Promise<void> {
+            const enabled: boolean = true;
+            if (enabled) {
+                const nested: string = "nested".toUpperCase();
+                console.log("before");
+                await pause();
+                console.log(nested);
+                const resumedLabel: string = await label();
+                console.log(resumedLabel);
+                console.log("after");
+            } else {
+                console.log("disabled");
+            }
+            console.log("joined");
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-if-branch-await-{}", std::process::id()));
+    compile(
+        &program,
+        "async_if_branch_await",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.if.selected"));
+    assert!(ir.contains("async.if.alternative"));
+    assert!(ir.contains("async.if.after"));
+    assert!(ir.contains("async.frame.local.nested"));
+    assert!(ir.contains("async.frame.local.resumedLabel"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_multiple_awaits_inside_the_selected_if_branch() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+
+        async function main(): Promise<void> {
+            const enabled: boolean = true;
+            if (enabled) {
+                console.log("before");
+                await pause();
+                console.log("between");
+                await pause();
+                console.log("after");
+            } else {
+                console.log("disabled");
+            }
+            console.log("joined");
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-if-branch-multiple-awaits-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_if_branch_multiple_awaits",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("i32 2"));
+    assert!(ir.contains("async.if.after"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_a_repeated_await_inside_a_while_body() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function step(): Promise<i32> { return 1; }
+
+        async function main(): Promise<void> {
+            let count: i32 = 0;
+            while (count < 4) {
+                const iterationLabel: string = "loop".toUpperCase();
+                await pause();
+                const increment: i32 = await step();
+                count += increment;
+                await pause();
+                console.log(iterationLabel);
+                if (count === 2) {
+                    continue;
+                }
+                if (count === 3) {
+                    break;
+                }
+            }
+            console.log(count);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-while-body-await-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_while_body_await",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.while_body.condition"));
+    assert!(ir.contains("async.while_body.selected"));
+    assert!(ir.contains("async.while_body.after"));
+    assert!(ir.contains("async.local.previous.string"));
+    assert!(ir.contains("async.frame.local.increment"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_a_repeated_await_inside_a_do_while_body() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+
+        async function main(): Promise<void> {
+            let count: i32 = 0;
+            do {
+                await pause();
+                count += 1;
+                await pause();
+            } while (count < 3);
+            console.log(count);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-do-while-body-await-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_do_while_body_await",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.do_while_body.selected"));
+    assert!(ir.contains("async.do_while_body.condition"));
+    assert!(ir.contains("async.do_while_body.after"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_a_repeated_await_inside_a_for_body() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+
+        async function main(): Promise<void> {
+            let total: i32 = 0;
+            for (let index: i32 = 0; index < 4; index += 1) {
+                await pause();
+                if (index === 1) {
+                    continue;
+                }
+                await pause();
+                total += index;
+                if (total > 2) {
+                    break;
+                }
+            }
+            console.log(total);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-for-body-await-{}", std::process::id()));
+    compile(
+        &program,
+        "async_for_body_await",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.for_body.selected"));
+    assert!(ir.contains("async.for_body.update"));
+    assert!(ir.contains("async.for_body.condition"));
+    assert!(ir.contains("async.for_body.after"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_a_repeated_await_inside_a_for_of_body() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+
+        async function main(): Promise<void> {
+            const values: i32[] = [1, 2, 3];
+            let total: i32 = 0;
+            for (const value of values) {
+                await pause();
+                total += value;
+                await pause();
+            }
+            console.log(total);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-for-of-body-await-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_for_of_body_await",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.for_of.condition"));
+    assert!(ir.contains("async.for_of.selected"));
+    assert!(ir.contains("async.for_of.update"));
+    assert!(ir.contains("async.for_of.after"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -2758,8 +3477,8 @@ fn preserves_the_environment_of_a_stored_callback() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("closure_environment"));
     assert!(
-        !ir.contains("call void @free"),
-        "a synchronous method must not release an environment owned by a stored closure"
+        ir.contains("callback_environment_release"),
+        "a stored closure must keep its environment through every call and release it at scope exit"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -3888,6 +4607,41 @@ fn emits_wide_numeric_union_payload_without_truncating_storage() {
 }
 
 #[test]
+fn persists_a_copy_union_binding_across_another_await() {
+    let source = r#"
+        async function source(): Promise<boolean | i32> { return 42; }
+        async function pause(): Promise<void> {}
+        async function main(): Promise<void> {
+            const result: boolean | i32 = await source();
+            await pause();
+            if (typeof result === "boolean") {
+                console.log(result);
+            } else {
+                console.log(result + 1);
+            }
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-copy-union-local-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_copy_union_local",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.local.result"));
+    assert!(ir.contains("async.state.2"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn try_catch_emits_setjmp_and_context() {
     let source = r#"
         const main = (): void => {
@@ -4080,6 +4834,22 @@ fn env_startup_runs_before_user_code_in_generated_main() {
     assert!(ir.contains("rsts_panic_validation"));
     // Both declared variables are required at startup.
     assert_eq!(ir.matches("call void @rsts_env_require").count(), 2);
+}
+
+#[test]
+fn env_startup_releases_owned_strings_used_only_for_validation() {
+    let ir = compile_with_env_to_ir(
+        "env_string_cleanup",
+        "@type(string)\n@minLength(1)\nRSTS_ENV=development\n",
+        "console.log(\"ready\");",
+    );
+    let getter = ir
+        .find("call ptr @rsts_env_get_str")
+        .expect("string getter");
+    let release = ir[getter..]
+        .find("call void @free")
+        .expect("validation string release");
+    assert!(release > 0);
 }
 
 #[test]

@@ -1334,11 +1334,18 @@ impl TypeChecker {
                 .unwrap_or("parameter");
             let ty = self.resolve_type_annotation(&param.ty);
             let supported_form = match &param.pattern {
-                ParamPattern::Name(_) if param.rest => async_frame_array(&ty),
-                ParamPattern::Name(_) => {
-                    !(param.optional && param.default_value.is_none() && !ty.is_copy())
+                ParamPattern::Name(_) if param.rest => {
+                    matches!(&ty, Type::Array(element) if element.is_copy() || self.async_owned_value_supported(element))
                 }
-                ParamPattern::Array(_) => async_frame_array(&ty),
+                ParamPattern::Name(_) => {
+                    !(param.optional
+                        && param.default_value.is_none()
+                        && !ty.is_copy()
+                        && !self.async_owned_value_supported(&ty))
+                }
+                ParamPattern::Array(_) => {
+                    matches!(&ty, Type::Array(element) if element.is_copy() || self.async_owned_value_supported(element))
+                }
                 ParamPattern::Object(_) => self.async_frame_object(&ty),
             };
             if !supported_form {
@@ -1352,9 +1359,7 @@ impl TypeChecker {
                 );
             } else if !ty.is_copy()
                 && !async_promise_handle(&ty)
-                && !matches!(ty, Type::Str)
-                && !async_frame_array(&ty)
-                && !self.async_frame_object(&ty)
+                && !self.async_owned_value_supported(&ty)
             {
                 self.error_at_with_subject(
                     "async-owned-parameter-unsupported",
@@ -1368,6 +1373,12 @@ impl TypeChecker {
         }
         for statement in body {
             if async_statement_await_is_lowerable(statement) {
+                continue;
+            }
+            if self.async_for_of_await_is_lowerable(statement) {
+                continue;
+            }
+            if self.async_nested_copy_await_is_lowerable(statement) {
                 continue;
             }
             if let Some(span) = first_await_in_statement(statement) {
@@ -1416,10 +1427,13 @@ impl TypeChecker {
                 && value.as_ref().is_none_or(|value| {
                     matches!(value.kind(), ExprKind::StrLit(_))
                         || self.async_owned_string_initializer(value)
+                        || matches!(value.kind(), ExprKind::Await(_))
                 })
                 && self.async_mutable_string_assignments_supported(body, name);
             let owned_array = value.as_ref().is_some_and(|value| {
-                async_copy_array(&ty) && self.async_owned_copy_array_initializer(value)
+                matches!(value.kind(), ExprKind::Await(_))
+                    && (async_copy_array(&ty) || async_string_array(&ty))
+                    || async_copy_array(&ty) && self.async_owned_copy_array_initializer(value)
                     || async_string_array(&ty) && self.async_owned_string_array_initializer(value)
             }) && (!*mutable
                 || async_copy_array(&ty)
@@ -1430,6 +1444,12 @@ impl TypeChecker {
                 && value
                     .as_ref()
                     .is_some_and(|value| self.async_static_object_initializer(&ty, value));
+            let owned_value = !*mutable
+                && value.as_ref().is_some_and(|value| {
+                    self.async_owned_local_initializer(&ty, value)
+                        || first_await_in_expr(value).is_some()
+                            && self.async_owned_value_supported(&ty)
+                });
             if !ty.is_copy()
                 && !static_string
                 && !async_promise_handle(&ty)
@@ -1437,6 +1457,7 @@ impl TypeChecker {
                 && !tracked_string
                 && !owned_array
                 && !static_object
+                && !owned_value
             {
                 let local_kind = if matches!(ty, Type::Object(_))
                     || matches!(&ty, Type::Named(type_name) if self.interfaces.contains_key(type_name))
@@ -1455,6 +1476,57 @@ impl TypeChecker {
                 );
             }
         }
+    }
+
+    fn async_nested_copy_await_is_lowerable(&mut self, statement: &Stmt) -> bool {
+        let dependency = match statement.kind() {
+            StmtKind::VarDecl { value, .. } => {
+                value.as_ref().and_then(first_await_dependency_in_expr)
+            }
+            StmtKind::Assign { value, .. }
+            | StmtKind::Throw(value)
+            | StmtKind::Expr(value)
+            | StmtKind::ArrayDestructure { value, .. }
+            | StmtKind::ObjectDestructure { value, .. } => first_await_dependency_in_expr(value),
+            StmtKind::IndexAssign { index, value, .. } => first_await_dependency_in_expr(index)
+                .or_else(|| first_await_dependency_in_expr(value)),
+            StmtKind::Return(value) => value.as_ref().and_then(first_await_dependency_in_expr),
+            _ => None,
+        };
+        let Some(dependency) = dependency else {
+            return false;
+        };
+        let ValueType::Known(Type::Apply { name, args }) = self.check_expr(dependency) else {
+            return false;
+        };
+        if name != "Promise" || args.len() != 1 {
+            return false;
+        }
+        args[0].is_copy()
+            || matches!(
+                statement.kind(),
+                StmtKind::VarDecl { .. }
+                    | StmtKind::Assign {
+                        op: AssignOp::Assign,
+                        ..
+                    }
+                    | StmtKind::Expr(_)
+            ) && self.async_owned_value_supported(&args[0])
+    }
+
+    fn async_for_of_await_is_lowerable(&mut self, statement: &Stmt) -> bool {
+        let StmtKind::ForOf { iterable, body, .. } = statement.kind() else {
+            return false;
+        };
+        let ExprKind::Ident(name) = iterable.kind() else {
+            return false;
+        };
+        let copy_array = self.lookup(name).is_some_and(|symbol| {
+            matches!(&symbol.ty, ValueType::Known(Type::Array(element)) if element.is_copy())
+        });
+        copy_array
+            && first_await_in_expr(iterable).is_none()
+            && async_direct_void_await_block_is_lowerable(body)
     }
 
     fn async_owned_string_initializer(&self, expression: &Expr) -> bool {
@@ -1500,6 +1572,20 @@ impl TypeChecker {
         })
     }
 
+    fn async_owned_local_initializer(&mut self, ty: &Type, expression: &Expr) -> bool {
+        if !self.async_owned_value_supported(ty) {
+            return false;
+        }
+        match (ty, expression.kind()) {
+            (Type::Array(element), ExprKind::ArrayLit(values)) if !element.is_copy() => values
+                .iter()
+                .all(|value| !matches!(value.kind(), ExprKind::Spread(_))),
+            (Type::Optional(_), _) => true,
+            (Type::Named(_) | Type::Object(_), ExprKind::ObjectLit(_)) => true,
+            _ => false,
+        }
+    }
+
     fn async_owned_copy_array_initializer(&self, expression: &Expr) -> bool {
         match expression.kind() {
             ExprKind::ArrayLit(values) => values
@@ -1529,7 +1615,8 @@ impl TypeChecker {
             } if target == name => {
                 matches!(op, AssignOp::Assign)
                     && (matches!(value.kind(), ExprKind::StrLit(_))
-                        || self.async_owned_string_initializer(value))
+                        || self.async_owned_string_initializer(value)
+                        || matches!(value.kind(), ExprKind::Await(_)))
             }
             StmtKind::TryCatch {
                 try_body,
@@ -1600,7 +1687,9 @@ impl TypeChecker {
                 op,
                 value,
             } if target == name => {
-                matches!(op, AssignOp::Assign) && self.async_owned_copy_array_initializer(value)
+                matches!(op, AssignOp::Assign)
+                    && (self.async_owned_copy_array_initializer(value)
+                        || matches!(value.kind(), ExprKind::Await(_)))
             }
             StmtKind::TryCatch {
                 try_body,
@@ -1670,7 +1759,9 @@ impl TypeChecker {
                 op,
                 value,
             } if target == name => {
-                matches!(op, AssignOp::Assign) && self.async_owned_string_array_initializer(value)
+                matches!(op, AssignOp::Assign)
+                    && (self.async_owned_string_array_initializer(value)
+                        || matches!(value.kind(), ExprKind::Await(_)))
             }
             StmtKind::IndexAssign { name: target, .. } if target == name => false,
             StmtKind::TryCatch {
@@ -1783,12 +1874,20 @@ impl TypeChecker {
         fields.is_some_and(|fields| {
             fields.iter().all(|field| {
                 let field_type = self.resolve_type_annotation(&field_value_type(field));
-                field_type.is_copy()
-                    || matches!(field_type, Type::Str)
-                    || async_string_array(&field_type)
-                    || self.async_frame_object(&field_type)
+                field_type.is_copy() || self.async_owned_value_supported(&field_type)
             })
         })
+    }
+
+    fn async_owned_value_supported(&mut self, ty: &Type) -> bool {
+        let ty = self.resolve_type_annotation(ty);
+        match &ty {
+            Type::Str => true,
+            Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),
+            Type::Optional(inner) => inner.is_copy() || self.async_owned_value_supported(inner),
+            Type::Named(_) | Type::Object(_) => self.async_frame_object(&ty),
+            _ => false,
+        }
     }
 
     fn async_codegen_payload_supported(&mut self, ty: &Type) -> bool {
@@ -1797,8 +1896,9 @@ impl TypeChecker {
             return true;
         }
         match &ty {
-            Type::Array(element) => element.is_copy() || matches!(element.as_ref(), Type::Str),
-            Type::Named(_) | Type::Object(_) => self.async_frame_object(&ty),
+            Type::Array(_) | Type::Optional(_) | Type::Named(_) | Type::Object(_) => {
+                self.async_owned_value_supported(&ty)
+            }
             _ => false,
         }
     }
@@ -3099,18 +3199,23 @@ impl TypeChecker {
         if is_async {
             let mut captures = closure_capture_names(params, body)
                 .into_iter()
-                .filter(|name| {
-                    self.lookup(name).is_some_and(|symbol| {
+                .filter_map(|name| {
+                    self.lookup(&name).and_then(|symbol| {
                         matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Parameter)
+                            .then(|| (name, symbol.ty.clone()))
                     })
                 })
                 .collect::<Vec<_>>();
-            captures.sort();
-            for name in captures {
+            captures.sort_by(|left, right| left.0.cmp(&right.0));
+            for (name, ty) in captures {
+                let ownership_safe = matches!(ty, ValueType::Known(ref ty) if ty.is_copy() || self.async_owned_value_supported(ty));
+                if ownership_safe {
+                    continue;
+                }
                 self.error_at_with_subject(
                     "async-unsupported-capture",
                     format!(
-                        "async closure capture `{name}` requires an owned environment frame that is not implemented yet"
+                        "async closure capture `{name}` cannot be copied safely into the owned environment frame"
                     ),
                     closure_span,
                     name,
@@ -8751,14 +8856,45 @@ fn async_string_array(ty: &Type) -> bool {
     matches!(ty, Type::Array(element) if matches!(element.as_ref(), Type::Str))
 }
 
-fn async_frame_array(ty: &Type) -> bool {
-    async_copy_array(ty) || async_string_array(ty)
-}
-
 fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
     match statement.kind() {
+        StmtKind::While { cond, body } => {
+            matches!(cond.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
+                && first_await_in_block(body).is_none()
+                || first_await_in_expr(cond).is_none()
+                    && async_direct_void_await_block_is_lowerable(body)
+        }
+        StmtKind::DoWhile { body, cond } => {
+            matches!(cond.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
+                && first_await_in_block(body).is_none()
+                || first_await_in_expr(cond).is_none()
+                    && async_direct_void_await_block_is_lowerable(body)
+        }
+        StmtKind::For {
+            init,
+            cond,
+            update,
+            body,
+        } => {
+            first_await_in_statement(init).is_none()
+                && matches!(cond.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
+                && first_await_in_statement(update).is_none()
+                && first_await_in_block(body).is_none()
+                || first_await_in_statement(init).is_none()
+                    && first_await_in_expr(cond).is_none()
+                    && first_await_in_statement(update).is_none()
+                    && async_direct_void_await_block_is_lowerable(body)
+        }
         StmtKind::Expr(expression) => match expression.kind() {
             ExprKind::Await(dependency) => first_await_in_expr(dependency).is_none(),
+            ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                first_await_in_expr(cond).is_none()
+                    && async_if_branch_await_is_lowerable(then_block, else_block.as_deref())
+            }
             _ => first_await_in_expr(expression).is_none(),
         },
         StmtKind::VarDecl {
@@ -8791,7 +8927,7 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
                     matches!(statement.kind(), StmtKind::Expr(expression) if matches!(expression.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none()))
                 })
                 .count();
-            direct_awaits == 1
+            direct_awaits >= 1
                 && try_body.iter().all(|statement| {
                     matches!(statement.kind(), StmtKind::Expr(expression) if matches!(expression.kind(), ExprKind::Await(_)))
                         || first_await_in_statement(statement).is_none()
@@ -8803,6 +8939,85 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
         }
         _ => first_await_in_statement(statement).is_none(),
     }
+}
+
+fn async_if_branch_await_is_lowerable(then_block: &[Stmt], else_block: Option<&[Stmt]>) -> bool {
+    let bodies = [then_block, else_block.unwrap_or_default()];
+    let mut body_awaits = [0usize; 2];
+    for (body_index, body) in bodies.into_iter().enumerate() {
+        for statement in body {
+            match statement.kind() {
+                StmtKind::Expr(expression) => match expression.kind() {
+                    ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none() => {
+                        body_awaits[body_index] += 1;
+                    }
+                    _ if first_await_in_statement(statement).is_some() => return false,
+                    _ => {}
+                },
+                StmtKind::VarDecl {
+                    value: Some(value), ..
+                } => match value.kind() {
+                    ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none() => {
+                        body_awaits[body_index] += 1;
+                    }
+                    _ if first_await_in_statement(statement).is_some() => return false,
+                    _ => {}
+                },
+                StmtKind::Assign {
+                    op: AssignOp::Assign,
+                    value,
+                    ..
+                } => match value.kind() {
+                    ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none() => {
+                        body_awaits[body_index] += 1;
+                    }
+                    _ if first_await_in_statement(statement).is_some() => return false,
+                    _ => {}
+                },
+                _ if first_await_in_statement(statement).is_some() => return false,
+                _ => {}
+            }
+        }
+    }
+    (body_awaits[0] > 0) != (body_awaits[1] > 0)
+}
+
+fn async_direct_void_await_block_is_lowerable(body: &[Stmt]) -> bool {
+    let mut direct_awaits = 0usize;
+    for statement in body {
+        match statement.kind() {
+            StmtKind::Expr(expression) => match expression.kind() {
+                ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none() => {
+                    direct_awaits += 1;
+                }
+                _ if first_await_in_statement(statement).is_some() => return false,
+                _ => {}
+            },
+            StmtKind::VarDecl {
+                value: Some(value), ..
+            } => match value.kind() {
+                ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none() => {
+                    direct_awaits += 1;
+                }
+                _ if first_await_in_statement(statement).is_some() => return false,
+                _ => {}
+            },
+            StmtKind::Assign {
+                op: AssignOp::Assign,
+                value,
+                ..
+            } => match value.kind() {
+                ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none() => {
+                    direct_awaits += 1;
+                }
+                _ if first_await_in_statement(statement).is_some() => return false,
+                _ => {}
+            },
+            _ if first_await_in_statement(statement).is_some() => return false,
+            _ => {}
+        }
+    }
+    direct_awaits >= 1
 }
 
 fn first_await_in_statement(statement: &Stmt) -> Option<Span> {
@@ -8944,6 +9159,81 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         } => first_await_in_expr(cond)
             .or_else(|| first_await_in_block(then_block))
             .or_else(|| else_block.as_deref().and_then(first_await_in_block)),
+        ExprKind::ArrowFn { .. }
+        | ExprKind::StrLit(_)
+        | ExprKind::RegexLit { .. }
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null
+        | ExprKind::Ident(_)
+        | ExprKind::Topic
+        | ExprKind::Borrow { .. } => None,
+    }
+}
+
+fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
+    match expression.kind() {
+        ExprKind::Await(dependency) => Some(dependency),
+        ExprKind::NewRegex { pattern, flags } => first_await_dependency_in_expr(pattern)
+            .or_else(|| flags.as_deref().and_then(first_await_dependency_in_expr)),
+        ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
+            initial.as_deref().and_then(first_await_dependency_in_expr)
+        }
+        ExprKind::TemplateLit(parts) => parts.iter().find_map(|part| match part {
+            crate::ast::TemplatePart::Text(_) => None,
+            crate::ast::TemplatePart::Expr(expression) => {
+                first_await_dependency_in_expr(expression)
+            }
+        }),
+        ExprKind::ObjectLit(fields) => fields
+            .iter()
+            .find_map(|(_, value)| first_await_dependency_in_expr(value)),
+        ExprKind::ObjectUpdate { base, fields } => {
+            first_await_dependency_in_expr(base).or_else(|| {
+                fields
+                    .iter()
+                    .find_map(|(_, value)| first_await_dependency_in_expr(value))
+            })
+        }
+        ExprKind::ArrayLit(values) => values.iter().find_map(first_await_dependency_in_expr),
+        ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
+            first_await_dependency_in_expr(object)
+        }
+        ExprKind::IndexAccess { object, index } => {
+            first_await_dependency_in_expr(object).or_else(|| first_await_dependency_in_expr(index))
+        }
+        ExprKind::BinOp { left, right, .. }
+        | ExprKind::Pipeline { left, right }
+        | ExprKind::In {
+            key: left,
+            object: right,
+        } => first_await_dependency_in_expr(left).or_else(|| first_await_dependency_in_expr(right)),
+        ExprKind::Not(inner)
+        | ExprKind::Neg(inner)
+        | ExprKind::BitNot(inner)
+        | ExprKind::PrefixIncr(inner)
+        | ExprKind::PrefixDecr(inner)
+        | ExprKind::PostfixIncr(inner)
+        | ExprKind::PostfixDecr(inner)
+        | ExprKind::Unwrap(inner)
+        | ExprKind::Typeof(inner)
+        | ExprKind::Spread(inner)
+        | ExprKind::TypeAssert { value: inner, .. }
+        | ExprKind::ConstAssert(inner) => first_await_dependency_in_expr(inner),
+        ExprKind::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => first_await_dependency_in_expr(cond)
+            .or_else(|| first_await_dependency_in_expr(then_expr))
+            .or_else(|| first_await_dependency_in_expr(else_expr)),
+        ExprKind::OptionalMethodCall { object, args, .. }
+        | ExprKind::MethodCall { object, args, .. } => first_await_dependency_in_expr(object)
+            .or_else(|| args.iter().find_map(first_await_dependency_in_expr)),
+        ExprKind::FnCall { args, .. } => args.iter().find_map(first_await_dependency_in_expr),
+        ExprKind::If { cond, .. } => first_await_dependency_in_expr(cond),
         ExprKind::ArrowFn { .. }
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }

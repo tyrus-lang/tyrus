@@ -524,7 +524,7 @@ impl Type {
             | Type::Never => true,
             // A tuple is Copy when all of its elements are Copy, mirroring Rust:
             // `(i32, bool)` is Copy, but `(i32, string)` moves.
-            Type::Tuple(elements) => elements.iter().all(Type::is_copy),
+            Type::Tuple(elements) | Type::Union(elements) => elements.iter().all(Type::is_copy),
             _ => false,
         }
     }

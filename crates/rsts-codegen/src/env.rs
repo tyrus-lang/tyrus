@@ -134,6 +134,10 @@ impl<'ctx> Codegen<'ctx> {
             }
             let value = self.emit_env_get(&var.name, &var.ty)?;
             self.emit_validator_checks(value, &var.ty, &var.decorators, &var.name)?;
+            if matches!(self.resolve_type(&var.ty), Type::Str) {
+                let free = self.declare_libc_fn("free", &[ptr_type.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
         }
         self.env_validation_mode = false;
         Ok(())

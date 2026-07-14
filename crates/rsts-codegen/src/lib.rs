@@ -56,9 +56,16 @@ pub struct Codegen<'ctx> {
     var_concrete_types: Vec<HashMap<String, Type>>,
     /// Variables known to be non-zero from validator facts in the current scope.
     non_zero_vars: Vec<HashSet<String>>,
+    /// Heap closure environments owned by bindings in each lexical scope.
+    owned_closure_vars: Vec<HashSet<String>>,
+    /// Typed environment destructors for closures with recursively-owned captures.
+    owned_closure_drop_fns: Vec<HashMap<String, FunctionValue<'ctx>>>,
+    /// Destructor emitted together with the most recent closure expression.
+    pending_closure_drop_fn: Option<FunctionValue<'ctx>>,
     /// Declared functions.
     fns: HashMap<String, FunctionValue<'ctx>>,
     fn_signatures: HashMap<String, (Vec<Type>, Type)>,
+    async_functions: HashSet<String>,
     fn_param_metadata: HashMap<String, Vec<Param>>,
     generic_fns: HashMap<String, GenericFunctionDefinition>,
     generic_specializations: HashMap<String, FunctionValue<'ctx>>,
@@ -74,6 +81,12 @@ pub struct Codegen<'ctx> {
     async_frame_tracked_copy_arrays: Vec<HashSet<String>>,
     /// Cleanup modes paired with mutable string-array locals in async frames.
     async_frame_string_array_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
+    /// Immutable recursively-owned locals whose frame slot uses generated clone/drop glue.
+    async_frame_owned_values: Vec<HashSet<String>>,
+    /// Storage strategy for each local persisted in the active async frame.
+    async_frame_local_storage: Vec<HashMap<String, core::AsyncLocalStorage>>,
+    /// Await expressions replaced by resumed payload slots while emitting a continuation.
+    async_await_values: Vec<HashMap<rsts_core::span::Span, (PointerValue<'ctx>, Type)>>,
     type_aliases: HashMap<String, Type>,
     interfaces: HashMap<String, Vec<Field>>,
     /// Resolved enums, keyed by name, for member lowering and repr resolution.

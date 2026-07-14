@@ -1082,7 +1082,7 @@ fn validator_diagnostics_point_at_decorator() {
 
 #[test]
 fn async_closure_capture_points_at_the_captured_reference() {
-    let source = "function setup(): void {\nconst offset: i32 = 2;\nconst calculate = async (value: i32): Promise<i32> => value + offset;\nconsole.log(offset);\n}\n";
+    let source = "function setup(): void {\nconst values: Set<i32> = new Set<i32>();\nconst calculate = async (): Promise<i32> => values.size;\nconsole.log(values.size);\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -1090,13 +1090,13 @@ fn async_closure_capture_points_at_the_captured_reference() {
         .find(|diagnostic| diagnostic.code == "async-unsupported-capture")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let closure_start = source.find("async").unwrap();
-    let captured_start = source[closure_start..].find("offset").unwrap() + closure_start;
+    let captured_start = source[closure_start..].find("values").unwrap() + closure_start;
     assert_eq!(
         diagnostic.range,
-        captured_start..captured_start + "offset".len()
+        captured_start..captured_start + "values".len()
     );
     assert_eq!(diagnostic.related.len(), 1);
-    assert_eq!(&source[diagnostic.related[0].range.clone()], "offset");
+    assert_eq!(&source[diagnostic.related[0].range.clone()], "values");
     assert!(diagnostic.related[0].message.contains("declared here"));
     assert!(diagnostic
         .help
@@ -1144,25 +1144,14 @@ fn dynamic_array_async_local_explains_the_supported_literal_form() {
 }
 
 #[test]
-fn dynamic_object_async_local_explains_the_supported_static_form() {
+fn dynamic_object_async_local_uses_owned_frame_storage() {
     let source = "interface Snapshot { label: string; }\nasync function load(): Promise<void> {}\nasync function main(): Promise<void> {\nconst snapshot: Snapshot = { label: \"ready\".toUpperCase() };\nawait load();\nconsole.log(snapshot.label);\n}\n";
     let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "async-owned-local-unsupported")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let declaration = source.find("snapshot").unwrap();
-    assert_eq!(
-        diagnostic.range,
-        declaration..declaration + "snapshot".len()
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:#?}",
+        analysis.diagnostics
     );
-    assert_eq!(diagnostic.related.len(), 1);
-    assert_eq!(&source[diagnostic.related[0].range.clone()], "await");
-    assert!(diagnostic
-        .help
-        .iter()
-        .any(|help| help.contains("required fields are Copy values")));
 }
 
 #[test]
@@ -1390,7 +1379,9 @@ fn await_non_promise_diagnostic_points_at_await_with_related_expression() {
 
 #[test]
 fn unsupported_await_position_points_at_the_exact_suspension_with_help() {
-    let source = "async function ready(): Promise<boolean> { return true; }\nasync function run(): Promise<void> { await ready(); while (await ready()) { break; } }\n";
+    // An `await` inside an `if` block lowers now, so the position that still
+    // needs continuation lowering is a suspension inside a `throw`.
+    let source = "async function loadMessage(): Promise<string> { return \"boom\"; }\nasync function run(): Promise<void> { throw await loadMessage(); }\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics

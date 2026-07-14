@@ -103,8 +103,14 @@ impl<'ctx> Codegen<'ctx> {
                         .async_frame_slot(name)
                         .map(|(slot, _)| slot)
                         .unwrap_or_else(|| self.builder.build_alloca(llvm_ty, name).unwrap());
+                    self.clear_async_frame_local_before_store(fn_val, name, alloca, &ty)?;
                     let val = self.emit_expr_as(value, &ty)?;
-                    self.builder.build_store(alloca, val).unwrap();
+                    if self.async_frame_owns_value(name) {
+                        self.emit_async_clone_value_into(alloca, val, &ty)?;
+                        self.emit_async_cleanup_source_expression(val, &ty, value)?;
+                    } else {
+                        self.builder.build_store(alloca, val).unwrap();
+                    }
                     if let Some(ownership) = self.async_frame_string_ownership(name) {
                         let owned = self.async_owned_string_expression(value);
                         self.builder
@@ -125,6 +131,9 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap();
                     }
                     self.store_var(name, alloca, ty);
+                    if matches!(value.kind(), ExprKind::ArrowFn { .. }) {
+                        self.mark_owned_closure(name);
+                    }
                 }
                 Ok(())
             }
@@ -379,6 +388,16 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             StmtKind::Return(expr) => {
+                let transferred_closure = expr.as_ref().and_then(|expression| {
+                    let ExprKind::Ident(name) = expression.kind() else {
+                        return None;
+                    };
+                    self.load_var(name)
+                        .is_some_and(|(_, ty)| {
+                            matches!(transparent_codegen_type(&ty), Type::Function { .. })
+                        })
+                        .then_some(name.as_str())
+                });
                 if let (Some(result), Some(value)) =
                     (self.async_results.last().copied(), expr.as_ref())
                 {
@@ -393,7 +412,8 @@ impl<'ctx> Codegen<'ctx> {
                         return Ok(());
                     }
                     self.emit_pending_validation_cleanups(None);
-                    self.emit_async_value_ready(result, emitted, &expected);
+                    self.emit_owned_closure_cleanups(transferred_closure)?;
+                    self.emit_async_value_ready(result, emitted, &expected, value);
                     return Ok(());
                 }
                 if expr.is_none() {
@@ -403,6 +423,7 @@ impl<'ctx> Codegen<'ctx> {
                             return Ok(());
                         }
                         self.emit_pending_validation_cleanups(None);
+                        self.emit_owned_closure_cleanups(None)?;
                         self.emit_async_void_ready(result);
                         return Ok(());
                     }
@@ -416,6 +437,7 @@ impl<'ctx> Codegen<'ctx> {
                                 return Ok(());
                             }
                             self.emit_pending_validation_cleanups(None);
+                            self.emit_owned_closure_cleanups(None)?;
                             self.builder.build_return(None).unwrap();
                             return Ok(());
                         }
@@ -429,6 +451,7 @@ impl<'ctx> Codegen<'ctx> {
                             return Ok(());
                         }
                         self.emit_pending_validation_cleanups(None);
+                        self.emit_owned_closure_cleanups(transferred_closure)?;
                         self.builder.build_return(Some(&val)).unwrap();
                     }
                     None => {
@@ -437,6 +460,7 @@ impl<'ctx> Codegen<'ctx> {
                             return Ok(());
                         }
                         self.emit_pending_validation_cleanups(None);
+                        self.emit_owned_closure_cleanups(None)?;
                         let returns_optional = matches!(
                             self.return_types.last(),
                             Some(ty) if matches!(transparent_codegen_type(ty), Type::Optional(_))
@@ -828,7 +852,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn replace_async_string_local(
+    pub(super) fn replace_async_string_local(
         &mut self,
         function: FunctionValue<'ctx>,
         name: &str,
@@ -877,7 +901,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
     }
 
-    fn replace_async_copy_array_local(
+    pub(super) fn replace_async_copy_array_local(
         &mut self,
         function: FunctionValue<'ctx>,
         name: &str,
@@ -919,7 +943,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_store(slot, value).unwrap();
     }
 
-    fn replace_async_string_array_local(
+    pub(super) fn replace_async_string_array_local(
         &mut self,
         function: FunctionValue<'ctx>,
         name: &str,

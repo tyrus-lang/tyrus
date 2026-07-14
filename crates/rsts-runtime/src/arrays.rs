@@ -4,6 +4,7 @@ use super::*;
 use std::collections::HashSet;
 
 extern "C" {
+    fn malloc(size: usize) -> *mut c_void;
     fn realloc(pointer: *mut c_void, size: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
     fn strdup(value: *const c_char) -> *mut c_char;
@@ -86,6 +87,74 @@ pub unsafe extern "C" fn rsts_array_drop_string_contents(array: *mut RstsArray) 
     if let Some(array) = array.as_mut() {
         drop_string_elements(array);
     }
+}
+
+pub type RstsArrayCloneElement = Option<unsafe extern "C" fn(*mut c_void, *const c_void)>;
+pub type RstsArrayDropElement = Option<unsafe extern "C" fn(*mut c_void)>;
+
+/// Deep-clone an array whose element lifecycle is supplied by generated code.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_array_clone_owned(
+    source: *const RstsArray,
+    output: *mut RstsArray,
+    element_size: usize,
+    clone_element: RstsArrayCloneElement,
+) -> i32 {
+    let (Some(source), Some(output), Some(clone_element)) =
+        (source.as_ref(), output.as_mut(), clone_element)
+    else {
+        return -1;
+    };
+    *output = RstsArray {
+        data: std::ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    if element_size == 0 || validate_array(source, element_size).is_err() {
+        return -1;
+    }
+    let Some(byte_len) = source.length.checked_mul(element_size) else {
+        return -1;
+    };
+    let data = if byte_len == 0 {
+        std::ptr::null_mut()
+    } else {
+        malloc(byte_len)
+    };
+    if byte_len != 0 && data.is_null() {
+        return -1;
+    }
+    for index in 0..source.length {
+        clone_element(
+            data.cast::<u8>().add(index * element_size).cast(),
+            source.data.cast::<u8>().add(index * element_size).cast(),
+        );
+    }
+    output.data = data.cast();
+    output.length = source.length;
+    output.capacity = source.length;
+    0
+}
+
+/// Drop every owned element and release an array buffer without freeing the array struct itself.
+#[no_mangle]
+pub unsafe extern "C" fn rsts_array_drop_owned_contents(
+    array: *mut RstsArray,
+    element_size: usize,
+    drop_element: RstsArrayDropElement,
+) {
+    let (Some(array), Some(drop_element)) = (array.as_mut(), drop_element) else {
+        return;
+    };
+    if !array.data.is_null() {
+        for index in 0..array.length {
+            drop_element(array.data.cast::<u8>().add(index * element_size).cast());
+        }
+        free(array.data.cast());
+    }
+    array.data = std::ptr::null_mut();
+    array.length = 0;
+    array.capacity = 0;
 }
 
 /// How generated code says two elements of an array should be compared.

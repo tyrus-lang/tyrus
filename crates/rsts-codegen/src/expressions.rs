@@ -855,12 +855,42 @@ impl<'ctx> Codegen<'ctx> {
                     };
                     let combinator =
                         self.declare_libc_fn(symbol, &param_types, Some(pointer.into()));
-                    self.builder
+                    let result = self
+                        .builder
                         .build_call(combinator, &call_args, &format!("promise.{method}"))
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap()
+                        .unwrap();
+                    if let ExprKind::ArrayLit(elements) = values.kind() {
+                        let promise_free =
+                            self.declare_libc_fn("rsts_promise_free", &[pointer.into()], None);
+                        for (index, element) in elements.iter().enumerate() {
+                            if !self.owned_promise_expression(element) {
+                                continue;
+                            }
+                            let element_pointer = unsafe {
+                                self.builder
+                                    .build_gep(
+                                        pointer,
+                                        data.into_pointer_value(),
+                                        &[self.usize_type().const_int(index as u64, false)],
+                                        "promise.input.owned",
+                                    )
+                                    .unwrap()
+                            };
+                            let promise = self
+                                .builder
+                                .build_load(pointer, element_pointer, "promise.input.release")
+                                .unwrap();
+                            self.builder
+                                .build_call(promise_free, &[promise.into()], "")
+                                .unwrap();
+                        }
+                        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                        self.builder.build_call(free, &[data.into()], "").unwrap();
+                    }
+                    result
                 }
                 "withResolvers" => {
                     let payload = type_args.first().cloned().ok_or_else(|| {
@@ -1341,7 +1371,7 @@ impl<'ctx> Codegen<'ctx> {
             );
             let drop_context =
                 self.declare_libc_fn("rsts_drop_promise_closure_context", &[pointer.into()], None);
-            Ok(self
+            let result = self
                 .builder
                 .build_call(
                     runtime,
@@ -1356,11 +1386,39 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap()
                 .try_as_basic_value()
                 .basic()
-                .unwrap())
+                .unwrap();
+            if self.owned_promise_expression(object) {
+                let free = self.declare_libc_fn("rsts_promise_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[source.into()], "").unwrap();
+            }
+            Ok(result)
         })())
     }
 
+    pub(super) fn owned_promise_expression(&self, expression: &Expr) -> bool {
+        matches!(
+            expression.kind(),
+            ExprKind::FnCall { .. } | ExprKind::MethodCall { .. }
+        ) && self.expr_type_hint(expression).is_some_and(|ty| {
+            matches!(
+                self.resolve_type(&ty),
+                Type::Apply { name, args } if name == "Promise" && args.len() == 1
+            )
+        })
+    }
+
     pub(super) fn emit_expr(&mut self, expr: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
+        if let Some((slot, ty)) = self
+            .async_await_values
+            .last()
+            .and_then(|values| values.get(&expr.span))
+            .cloned()
+        {
+            return self
+                .builder
+                .build_load(self.llvm_type(&ty), slot, "async.continuation.value")
+                .map_err(|error| error.to_string());
+        }
         // `styleText(...)` in any of its syntaxes lowers to `rsts_style(open,
         // text, close)` with the ANSI sequences resolved at compile time.
         if let Some(styled) = self.emit_style_text(expr) {
@@ -1833,8 +1891,27 @@ impl<'ctx> Codegen<'ctx> {
 
             Expr {
                 kind: ExprKind::Await(_),
-                ..
-            } => Err("await codegen is not implemented yet".to_string()),
+                span,
+            } => {
+                let (slot, ty) = self
+                    .async_await_values
+                    .last()
+                    .and_then(|values| values.get(span))
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!(
+                            "await codegen is not implemented for continuation value at {}..{} in block {:?}",
+                            span.start,
+                            span.end,
+                            self.builder
+                                .get_insert_block()
+                                .and_then(|block| block.get_name().to_str().ok().map(str::to_string))
+                        )
+                    })?;
+                self.builder
+                    .build_load(self.llvm_type(&ty), slot, "async.await.value")
+                    .map_err(|error| error.to_string())
+            }
 
             Expr {
                 kind: ExprKind::Unwrap(inner),
@@ -1986,6 +2063,8 @@ impl<'ctx> Codegen<'ctx> {
                     .is_some_and(|p| p.rest);
                 let mut compiled_args =
                     Vec::with_capacity(expected_params.as_ref().map_or(args.len(), |p| p.len()));
+                let mut async_argument_cleanups = Vec::new();
+                let async_callee = self.async_functions.contains(callee);
                 if let Some(expected) = &expected_params {
                     let fixed_count = if has_rest {
                         expected.len().saturating_sub(1)
@@ -2038,6 +2117,15 @@ impl<'ctx> Codegen<'ctx> {
                                 &Type::Optional(Box::new(param_type.clone())),
                             )?
                         };
+                        if async_callee {
+                            if let Some(argument) = args.get(index) {
+                                async_argument_cleanups.push((
+                                    value,
+                                    param_type.clone(),
+                                    argument.clone(),
+                                ));
+                            }
+                        }
                         compiled_args.push(value.into());
                     }
                     if has_rest {
@@ -2116,6 +2204,10 @@ impl<'ctx> Codegen<'ctx> {
                         )
                         .unwrap()
                 };
+
+                for (value, ty, expression) in async_argument_cleanups {
+                    self.emit_async_cleanup_source_expression(value, &ty, &expression)?;
+                }
 
                 Ok(call
                     .try_as_basic_value()
@@ -3766,6 +3858,10 @@ impl<'ctx> Codegen<'ctx> {
 
         let outer_block = self.builder.get_insert_block();
         let outer_vars = std::mem::replace(&mut self.vars, vec![HashMap::new()]);
+        let outer_owned_closures =
+            std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::new()]);
+        let outer_owned_closure_drops =
+            std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::new()]);
         let outer_async_results = std::mem::take(&mut self.async_results);
         self.return_types.push(ret_type.clone());
         self.builder.position_at_end(entry);
@@ -3942,6 +4038,7 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             if !self.current_block_terminated() {
+                self.emit_owned_closure_cleanups(None)?;
                 if matches!(ret_type, Type::Void) {
                     self.builder.build_return(None).unwrap();
                 } else {
@@ -3952,6 +4049,8 @@ impl<'ctx> Codegen<'ctx> {
         })();
 
         self.vars = outer_vars;
+        self.owned_closure_vars = outer_owned_closures;
+        self.owned_closure_drop_fns = outer_owned_closure_drops;
         self.async_results = outer_async_results;
         self.return_types.pop();
         if let Some(block) = outer_block {
@@ -4000,28 +4099,202 @@ impl<'ctx> Codegen<'ctx> {
                     .to_string(),
             );
         }
-        let captures = closure_captures(params, body)
+        let mut captures = closure_captures(params, body)
             .into_iter()
-            .filter(|name| self.load_var(name).is_some())
-            .collect::<HashSet<_>>();
-        if !captures.is_empty() {
-            let mut captures = captures.into_iter().collect::<Vec<_>>();
-            captures.sort();
+            .filter_map(|name| self.load_var(&name).map(|(slot, ty)| (name, slot, ty)))
+            .collect::<Vec<_>>();
+        captures.sort_by(|left, right| left.0.cmp(&right.0));
+        let unsupported = captures
+            .iter()
+            .filter(|(_, _, ty)| !ty.is_copy() && !self.async_owned_value_supported(ty))
+            .map(|(name, _, _)| name.as_str())
+            .collect::<Vec<_>>();
+        if !unsupported.is_empty() {
             return Err(format!(
-                "error: async closure capture is not implemented yet; captured `{}`",
-                captures.join("`, `")
+                "error: async closure captures require a recursively owned representation; captured `{}`",
+                unsupported.join("`, `")
             ));
         }
         let symbol = format!("__rsts_async_arrow_{}", self.arrow_fn_count);
         self.arrow_fn_count += 1;
         let outer_block = self.builder.get_insert_block();
-        self.forward_declare_fn(&symbol, params, ret_type);
-        self.emit_async_function(&symbol, params, ret_type, body)?;
+        let capture_params = captures.iter().map(|(name, _, ty)| Param {
+            decorators: Vec::new(),
+            pattern: ParamPattern::Name(name.clone()),
+            ty: ty.clone(),
+            mutable: false,
+            optional: false,
+            default_value: None,
+            rest: false,
+            span: rsts_core::span::Span::DUMMY,
+        });
+        let all_params = capture_params
+            .chain(params.iter().cloned())
+            .collect::<Vec<_>>();
+        self.forward_declare_fn(&symbol, &all_params, ret_type);
+        self.emit_async_function(&symbol, &all_params, ret_type, body)?;
         if let Some(block) = outer_block {
             self.builder.position_at_end(block);
         }
-        self.materialize_function_value(&symbol)
-            .ok_or_else(|| "internal: async closure was not registered".to_string())?
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let environment_type = self.context.struct_type(
+            &captures
+                .iter()
+                .map(|(_, _, ty)| self.llvm_type(ty))
+                .collect::<Vec<_>>(),
+            false,
+        );
+        let environment_drop = if captures.is_empty() {
+            None
+        } else {
+            let drop = self.module.add_function(
+                &format!("{symbol}_environment_drop"),
+                self.context.void_type().fn_type(&[pointer.into()], false),
+                None,
+            );
+            let entry = self.context.append_basic_block(drop, "entry");
+            self.builder.position_at_end(entry);
+            let environment = drop.get_first_param().unwrap().into_pointer_value();
+            for (index, (_, _, ty)) in captures.iter().enumerate() {
+                if ty.is_copy() {
+                    continue;
+                }
+                let field = self
+                    .builder
+                    .build_struct_gep(
+                        environment_type,
+                        environment,
+                        index as u32,
+                        "async.closure.capture.drop",
+                    )
+                    .unwrap();
+                self.emit_async_drop_value_in_place(drop, field, ty)?;
+            }
+            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+            self.builder
+                .build_call(free, &[environment.into()], "")
+                .unwrap();
+            self.builder.build_return(None).unwrap();
+            if let Some(block) = outer_block {
+                self.builder.position_at_end(block);
+            }
+            Some(drop)
+        };
+        let environment = if captures.is_empty() {
+            pointer.const_null()
+        } else {
+            let malloc = self.declare_libc_fn(
+                "malloc",
+                &[self.context.i64_type().into()],
+                Some(pointer.into()),
+            );
+            let environment = self
+                .builder
+                .build_call(
+                    malloc,
+                    &[environment_type.size_of().unwrap().into()],
+                    "async.closure.environment",
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value();
+            for (index, (_, slot, ty)) in captures.iter().enumerate() {
+                let field = self
+                    .builder
+                    .build_struct_gep(
+                        environment_type,
+                        environment,
+                        index as u32,
+                        "async.closure.capture",
+                    )
+                    .unwrap();
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(ty), *slot, "async.closure.capture.value")
+                    .unwrap();
+                if ty.is_copy() {
+                    self.builder.build_store(field, value).unwrap();
+                } else {
+                    self.emit_async_clone_value_into(field, value, ty)?;
+                }
+            }
+            environment
+        };
+        let param_types = params
+            .iter()
+            .map(|parameter| {
+                if parameter.optional && parameter.default_value.is_none() && !parameter.rest {
+                    Type::Optional(Box::new(parameter.ty.clone()))
+                } else {
+                    parameter.ty.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        let thunk = self.module.add_function(
+            &format!("{symbol}_closure"),
+            self.llvm_closure_fn_type(&param_types, ret_type),
+            None,
+        );
+        let entry = self.context.append_basic_block(thunk, "entry");
+        self.builder.position_at_end(entry);
+        let env = thunk.get_first_param().unwrap().into_pointer_value();
+        let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = Vec::with_capacity(all_params.len());
+        for (index, (_, _, ty)) in captures.iter().enumerate() {
+            let field = self
+                .builder
+                .build_struct_gep(environment_type, env, index as u32, "async.closure.capture")
+                .unwrap();
+            arguments.push(
+                self.builder
+                    .build_load(self.llvm_type(ty), field, "async.closure.capture.value")
+                    .unwrap()
+                    .into(),
+            );
+        }
+        arguments.extend((0..params.len()).map(|index| {
+            BasicMetadataValueEnum::from(thunk.get_nth_param(index as u32 + 1).unwrap())
+        }));
+        let function = *self
+            .fns
+            .get(&symbol)
+            .ok_or_else(|| "internal: async closure wrapper was not registered".to_string())?;
+        let promise = self
+            .builder
+            .build_call(function, &arguments, "async.closure.call")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| "internal: async closure wrapper lost its Promise".to_string())?;
+        self.builder.build_return(Some(&promise)).unwrap();
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        let closure_type = self
+            .llvm_type(&Type::Function {
+                params: param_types,
+                ret: Box::new(ret_type.clone()),
+            })
+            .into_struct_type();
+        let mut closure = closure_type.get_undef();
+        closure = self
+            .builder
+            .build_insert_value(
+                closure,
+                thunk.as_global_value().as_pointer_value(),
+                0,
+                "async.closure.function",
+            )
+            .unwrap()
+            .into_struct_value();
+        closure = self
+            .builder
+            .build_insert_value(closure, environment, 1, "async.closure.env")
+            .unwrap()
+            .into_struct_value();
+        self.pending_closure_drop_fn = environment_drop;
+        Ok(closure.into())
     }
 
     pub(super) fn emit_contextual_arrow_fn(
@@ -5411,7 +5684,15 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::TypeAssert { ty, .. } => Some(ty.clone()),
             ExprKind::ConstAssert(inner) => self.expr_type_hint(inner),
             ExprKind::Spread(inner) => self.expr_type_hint(inner),
-            ExprKind::Await(inner) => self.expr_type_hint(inner),
+            ExprKind::Await(inner) => {
+                let promise = self.expr_type_hint(inner)?;
+                match transparent_codegen_type(&promise) {
+                    Type::Apply { name, args } if name == "Promise" && args.len() == 1 => {
+                        args.first().cloned()
+                    }
+                    _ => None,
+                }
+            }
             ExprKind::In { .. } => Some(Type::Bool),
         }
     }
