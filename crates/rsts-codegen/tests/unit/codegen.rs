@@ -5758,3 +5758,83 @@ fn lowers_an_await_binding_inside_a_try_block() {
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
+
+#[test]
+fn rejects_the_promise_when_an_async_function_throws() {
+    // A `throw` is lowered as a jump to a catch context kept in thread-local storage.
+    // A poll function has none installed, so a throw that no `catch` of the async
+    // function itself handles used to abort the process instead of failing the
+    // Promise the caller is awaiting.
+    let source = r#"
+        async function failing(): Promise<void> throws Error {
+            const boom: Error = { message: "boom" };
+            throw boom;
+        }
+
+        async function main(): Promise<void> {
+            try {
+                await failing();
+            } catch (error: Error) {
+                console.log("caught:", error.message);
+            }
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-throw-{}", std::process::id()));
+    compile(&program, "async_throw", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let poll = ir
+        .split("define i32 @__rsts_async_poll_failing")
+        .nth(1)
+        .expect("the async function must have a poll function")
+        .split("\n}")
+        .next()
+        .unwrap();
+    assert!(
+        poll.contains("rsts_promise_reject_pending"),
+        "the throw did not reject the Promise:\n{poll}"
+    );
+    assert!(
+        !poll.contains("uncaught exception"),
+        "the throw still aborts the process:\n{poll}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_an_await_nested_in_a_loop_condition() {
+    // `while (await ready())` lowered, but `while ((await next(i)) < limit)` did not:
+    // the condition is not the suspension, it *reads* it. The whole condition is
+    // emitted again on every resumption, with the `await` replaced by its payload.
+    let source = r#"
+        async function next(value: i32): Promise<i32> {
+            return value + 1;
+        }
+
+        async function main(): Promise<void> {
+            let index: i32 = 0;
+            while ((await next(index)) < 4) {
+                index = index + 1;
+            }
+            console.log("index:", index);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-loop-condition-{}", std::process::id()));
+    compile(
+        &program,
+        "async_loop_condition",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.condition.payload"));
+    assert!(ir.contains("async.while.body"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}

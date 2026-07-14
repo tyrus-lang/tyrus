@@ -3,6 +3,11 @@
 use super::*;
 use rsts_core::ast::ExprKind;
 use rsts_core::ast::StmtKind;
+use rsts_core::async_shapes::{
+    async_expression_children, async_prefix_requires_storage, collect_await_expressions,
+    collect_prefixes_before_await, expression_contains_await_span, first_await_expression,
+    nested_condition_await,
+};
 use rsts_core::async_types::{
     owned_copy_array_frame_method, owned_string_array_frame_method, owned_string_frame_method,
     static_string_array_frame_literal,
@@ -2185,6 +2190,78 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// The suspension of a loop condition that awaits inside a larger expression,
+    /// with the payload type the condition reads back. Restricted to Copy payloads:
+    /// the value is consumed by the condition on every iteration and has no owner to
+    /// release it.
+    /// The `i1` a resumed loop condition tests. When the `await` was nested inside a
+    /// larger condition, the payload goes into a slot the re-emitted condition reads
+    /// through the `await` it replaces.
+    fn emit_async_loop_condition(
+        &mut self,
+        condition: Option<&AsyncConditionExpr>,
+        value: BasicValueEnum<'ctx>,
+    ) -> Result<inkwell::values::IntValue<'ctx>, String> {
+        let Some(condition) = condition else {
+            return Ok(value.into_int_value());
+        };
+        let slot = self
+            .builder
+            .build_alloca(
+                self.llvm_type(&condition.payload),
+                "async.condition.payload",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(slot, value)
+            .map_err(|error| error.to_string())?;
+        self.async_await_values
+            .last_mut()
+            .ok_or_else(|| "internal: async condition emitted outside an async frame".to_string())?
+            .insert(condition.span, (slot, condition.payload.clone()));
+        let tested = self.emit_expr(&condition.expression);
+        if let Some(values) = self.async_await_values.last_mut() {
+            values.remove(&condition.span);
+        }
+        Ok(tested?.into_int_value())
+    }
+
+    fn async_nested_condition(
+        &mut self,
+        cond: &Expr,
+        outer_index: usize,
+    ) -> Option<(Expr, AsyncConditionExpr)> {
+        let awaited = nested_condition_await(cond)?;
+        let ExprKind::Await(dependency) = awaited.kind() else {
+            return None;
+        };
+        let promise = self.expr_type_hint(dependency)?;
+        let payload = promise_payload_type(transparent_codegen_type(&promise))?;
+        let payload = self.resolve_type(payload);
+        if !payload.is_copy() {
+            return None;
+        }
+        // The re-emitted condition reads its payload from a slot keyed by the span of
+        // the `await` it replaces, so that span has to identify one node and no other.
+        // Source spans do not always: a program parsed without token ranges carries
+        // `Span::DUMMY` everywhere, and every node would answer to the same key. The
+        // copy therefore gets synthetic ids, exactly as a continuation template does.
+        let mut expression = cond.clone();
+        let mut id = 0usize;
+        assign_async_expression_ids(&mut expression, outer_index, &mut id);
+        let mut awaits = Vec::new();
+        collect_await_expressions(&expression, &mut awaits);
+        let span = awaits.first()?.span;
+        Some((
+            dependency.as_ref().clone(),
+            AsyncConditionExpr {
+                expression,
+                span,
+                payload,
+            },
+        ))
+    }
+
     fn async_expression_await_sites(
         &mut self,
         statement: &Stmt,
@@ -2583,8 +2660,29 @@ impl<'ctx> Codegen<'ctx> {
                         vec![AsyncAwaitSite {
                             outer_index,
                             dependency: dependency.as_ref().clone(),
-                            kind: AsyncAwaitKind::WhileCondition { body: body.clone() },
+                            kind: AsyncAwaitKind::WhileCondition {
+                                body: body.clone(),
+                                condition: None,
+                            },
                         }]
+                    }
+                    _ if first_await_expression(cond).is_some()
+                        && body.iter().all(|statement| {
+                            first_await_in_simple_async_statement(statement).is_none()
+                        }) =>
+                    {
+                        self.async_nested_condition(cond, outer_index)
+                            .map(|(dependency, condition)| {
+                                vec![AsyncAwaitSite {
+                                    outer_index,
+                                    dependency,
+                                    kind: AsyncAwaitKind::WhileCondition {
+                                        body: body.clone(),
+                                        condition: Some(condition),
+                                    },
+                                }]
+                            })
+                            .unwrap_or_default()
                     }
                     _ if first_await_expression(cond).is_none() => direct_awaits_in_block(body)
                         .map(|sites| {
@@ -2626,8 +2724,29 @@ impl<'ctx> Codegen<'ctx> {
                         vec![AsyncAwaitSite {
                             outer_index,
                             dependency: dependency.as_ref().clone(),
-                            kind: AsyncAwaitKind::DoWhileCondition { body: body.clone() },
+                            kind: AsyncAwaitKind::DoWhileCondition {
+                                body: body.clone(),
+                                condition: None,
+                            },
                         }]
+                    }
+                    _ if first_await_expression(cond).is_some()
+                        && body.iter().all(|statement| {
+                            first_await_in_simple_async_statement(statement).is_none()
+                        }) =>
+                    {
+                        self.async_nested_condition(cond, outer_index)
+                            .map(|(dependency, condition)| {
+                                vec![AsyncAwaitSite {
+                                    outer_index,
+                                    dependency,
+                                    kind: AsyncAwaitKind::DoWhileCondition {
+                                        body: body.clone(),
+                                        condition: Some(condition),
+                                    },
+                                }]
+                            })
+                            .unwrap_or_default()
                     }
                     _ if first_await_expression(cond).is_none() => direct_awaits_in_block(body)
                         .map(|sites| {
@@ -2680,8 +2799,31 @@ impl<'ctx> Codegen<'ctx> {
                                 init: init.clone(),
                                 update: update.clone(),
                                 body: body.clone(),
+                                condition: None,
                             },
                         }]
+                    }
+                    _ if first_await_expression(cond).is_some()
+                        && first_await_in_simple_async_statement(init).is_none()
+                        && first_await_in_simple_async_statement(update).is_none()
+                        && body.iter().all(|statement| {
+                            first_await_in_simple_async_statement(statement).is_none()
+                        }) =>
+                    {
+                        self.async_nested_condition(cond, outer_index)
+                            .map(|(dependency, condition)| {
+                                vec![AsyncAwaitSite {
+                                    outer_index,
+                                    dependency,
+                                    kind: AsyncAwaitKind::ForCondition {
+                                        init: init.clone(),
+                                        update: update.clone(),
+                                        body: body.clone(),
+                                        condition: Some(condition),
+                                    },
+                                }]
+                            })
+                            .unwrap_or_default()
                     }
                     _ if first_await_in_simple_async_statement(init).is_none()
                         && first_await_expression(cond).is_none()
@@ -3458,9 +3600,17 @@ impl<'ctx> Codegen<'ctx> {
                             .async_frame_slot(name)
                             .map(|(_, ty)| self.resolve_type(&ty)),
                         AsyncAwaitKind::Expression { ty, .. } => Some(self.resolve_type(ty)),
-                        AsyncAwaitKind::WhileCondition { .. } => Some(Type::Bool),
-                        AsyncAwaitKind::DoWhileCondition { .. } => Some(Type::Bool),
-                        AsyncAwaitKind::ForCondition { .. } => Some(Type::Bool),
+                        // A condition that *is* the `await` resumes with the boolean it
+                        // tests; one that awaits inside a larger expression resumes with
+                        // the payload that expression reads.
+                        AsyncAwaitKind::WhileCondition { condition, .. }
+                        | AsyncAwaitKind::DoWhileCondition { condition, .. }
+                        | AsyncAwaitKind::ForCondition { condition, .. } => Some(
+                            condition
+                                .as_ref()
+                                .map(|condition| condition.payload.clone())
+                                .unwrap_or(Type::Bool),
+                        ),
                         AsyncAwaitKind::WhileBody { action, .. }
                         | AsyncAwaitKind::DoWhileBody { action, .. }
                         | AsyncAwaitKind::ForBody { action, .. }
@@ -3624,8 +3774,9 @@ impl<'ctx> Codegen<'ctx> {
                                 }
                                 self.store_var(name, slot, binding_type);
                             }
-                            AsyncAwaitKind::WhileCondition { body } => {
-                                let condition = value.into_int_value();
+                            AsyncAwaitKind::WhileCondition { body, condition } => {
+                                let condition =
+                                    self.emit_async_loop_condition(condition.as_ref(), value)?;
                                 let loop_body =
                                     self.context.append_basic_block(poll, "async.while.body");
                                 let schedule = self
@@ -3659,8 +3810,9 @@ impl<'ctx> Codegen<'ctx> {
                                 )?;
                                 self.builder.position_at_end(after);
                             }
-                            AsyncAwaitKind::DoWhileCondition { .. } => {
-                                let condition = value.into_int_value();
+                            AsyncAwaitKind::DoWhileCondition { condition, .. } => {
+                                let condition =
+                                    self.emit_async_loop_condition(condition.as_ref(), value)?;
                                 let (loop_body, _, after) = async_loop_blocks
                                     .get(&(segment_index - 1))
                                     .copied()
@@ -3673,8 +3825,14 @@ impl<'ctx> Codegen<'ctx> {
                                     .unwrap();
                                 self.builder.position_at_end(after);
                             }
-                            AsyncAwaitKind::ForCondition { update, body, .. } => {
-                                let condition = value.into_int_value();
+                            AsyncAwaitKind::ForCondition {
+                                update,
+                                body,
+                                condition,
+                                ..
+                            } => {
+                                let condition =
+                                    self.emit_async_loop_condition(condition.as_ref(), value)?;
                                 let (loop_body, update_block, schedule, after) = async_for_blocks
                                     .get(&(segment_index - 1))
                                     .copied()
@@ -4438,7 +4596,7 @@ impl<'ctx> Codegen<'ctx> {
                     if self.current_block_terminated() {
                         continue;
                     }
-                } else if let AsyncAwaitKind::DoWhileCondition { body } = &await_site.kind {
+                } else if let AsyncAwaitKind::DoWhileCondition { body, .. } = &await_site.kind {
                     let loop_body = self.context.append_basic_block(poll, "async.do_while.body");
                     let schedule = self
                         .context
@@ -7347,6 +7505,16 @@ fn direct_awaits_in_block(body: &[Stmt]) -> Option<Vec<(usize, Expr, AsyncNested
     }
 }
 
+/// A loop condition that contains a suspension, together with the span of the
+/// `await` inside it and the type it settles with. The whole condition is emitted
+/// again after every resumption, reading the payload from a slot keyed by `span`.
+#[derive(Clone)]
+struct AsyncConditionExpr {
+    expression: Expr,
+    span: rsts_core::span::Span,
+    payload: Type,
+}
+
 #[derive(Clone)]
 enum AsyncNestedAwaitAction {
     Discard,
@@ -7371,236 +7539,6 @@ fn async_await_kind_name(kind: &AsyncAwaitKind) -> &'static str {
         AsyncAwaitKind::Expression { .. } => "await expression",
         AsyncAwaitKind::Try { .. } => "try body",
     }
-}
-
-fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a Expr>) {
-    match expression.kind() {
-        ExprKind::Await(dependency) => {
-            collect_await_expressions(dependency, awaits);
-            awaits.push(expression);
-        }
-        ExprKind::NewRegex { pattern, flags } => {
-            collect_await_expressions(pattern, awaits);
-            if let Some(flags) = flags {
-                collect_await_expressions(flags, awaits);
-            }
-        }
-        ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
-            if let Some(initial) = initial {
-                collect_await_expressions(initial, awaits);
-            }
-        }
-        ExprKind::TemplateLit(parts) => {
-            for part in parts {
-                if let TemplatePart::Expr(expression) = part {
-                    collect_await_expressions(expression, awaits);
-                }
-            }
-        }
-        ExprKind::ObjectLit(fields) => {
-            for (_, value) in fields {
-                collect_await_expressions(value, awaits);
-            }
-        }
-        ExprKind::ObjectUpdate { base, fields } => {
-            collect_await_expressions(base, awaits);
-            for (_, value) in fields {
-                collect_await_expressions(value, awaits);
-            }
-        }
-        ExprKind::ArrayLit(values) => {
-            for value in values {
-                collect_await_expressions(value, awaits);
-            }
-        }
-        ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-            collect_await_expressions(object, awaits);
-        }
-        ExprKind::IndexAccess { object, index } => {
-            collect_await_expressions(object, awaits);
-            collect_await_expressions(index, awaits);
-        }
-        ExprKind::BinOp { left, right, .. }
-        | ExprKind::Pipeline { left, right }
-        | ExprKind::In {
-            key: left,
-            object: right,
-        } => {
-            collect_await_expressions(left, awaits);
-            collect_await_expressions(right, awaits);
-        }
-        ExprKind::Not(inner)
-        | ExprKind::Neg(inner)
-        | ExprKind::BitNot(inner)
-        | ExprKind::PrefixIncr(inner)
-        | ExprKind::PrefixDecr(inner)
-        | ExprKind::PostfixIncr(inner)
-        | ExprKind::PostfixDecr(inner)
-        | ExprKind::Unwrap(inner)
-        | ExprKind::Typeof(inner)
-        | ExprKind::Spread(inner)
-        | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => collect_await_expressions(inner, awaits),
-        ExprKind::Ternary {
-            cond,
-            then_expr,
-            else_expr,
-        } => {
-            collect_await_expressions(cond, awaits);
-            collect_await_expressions(then_expr, awaits);
-            collect_await_expressions(else_expr, awaits);
-        }
-        ExprKind::OptionalMethodCall { object, args, .. }
-        | ExprKind::MethodCall { object, args, .. } => {
-            collect_await_expressions(object, awaits);
-            for argument in args {
-                collect_await_expressions(argument, awaits);
-            }
-        }
-        ExprKind::FnCall { args, .. } => {
-            for argument in args {
-                collect_await_expressions(argument, awaits);
-            }
-        }
-        ExprKind::If { cond, .. } => collect_await_expressions(cond, awaits),
-        ExprKind::ArrowFn { .. }
-        | ExprKind::StrLit(_)
-        | ExprKind::RegexLit { .. }
-        | ExprKind::IntLit(_)
-        | ExprKind::UIntLit(_)
-        | ExprKind::FloatLit(_)
-        | ExprKind::BoolLit(_)
-        | ExprKind::Null
-        | ExprKind::Ident(_)
-        | ExprKind::Topic
-        | ExprKind::Borrow { .. } => {}
-    }
-}
-
-fn async_expression_children(expression: &Expr) -> Vec<&Expr> {
-    match expression.kind() {
-        ExprKind::Await(dependency) => vec![dependency],
-        ExprKind::NewRegex { pattern, flags } => {
-            let mut children = vec![pattern.as_ref()];
-            children.extend(flags.as_deref());
-            children
-        }
-        ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
-            initial.as_deref().into_iter().collect()
-        }
-        ExprKind::TemplateLit(parts) => parts
-            .iter()
-            .filter_map(|part| match part {
-                TemplatePart::Text(_) => None,
-                TemplatePart::Expr(expression) => Some(expression),
-            })
-            .collect(),
-        ExprKind::ObjectLit(fields) => fields.iter().map(|(_, value)| value).collect(),
-        ExprKind::ObjectUpdate { base, fields } => std::iter::once(base.as_ref())
-            .chain(fields.iter().map(|(_, value)| value))
-            .collect(),
-        ExprKind::ArrayLit(values) => values.iter().collect(),
-        ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-            vec![object]
-        }
-        ExprKind::IndexAccess { object, index } => vec![object, index],
-        ExprKind::BinOp { left, right, .. }
-        | ExprKind::Pipeline { left, right }
-        | ExprKind::In {
-            key: left,
-            object: right,
-        } => vec![left, right],
-        ExprKind::Not(inner)
-        | ExprKind::Neg(inner)
-        | ExprKind::BitNot(inner)
-        | ExprKind::PrefixIncr(inner)
-        | ExprKind::PrefixDecr(inner)
-        | ExprKind::PostfixIncr(inner)
-        | ExprKind::PostfixDecr(inner)
-        | ExprKind::Unwrap(inner)
-        | ExprKind::Typeof(inner)
-        | ExprKind::Spread(inner)
-        | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => vec![inner],
-        ExprKind::Ternary {
-            cond,
-            then_expr,
-            else_expr,
-        } => vec![cond, then_expr, else_expr],
-        ExprKind::OptionalMethodCall { object, args, .. }
-        | ExprKind::MethodCall { object, args, .. } => std::iter::once(object.as_ref())
-            .chain(args.iter())
-            .collect(),
-        ExprKind::FnCall { args, .. } => args.iter().collect(),
-        ExprKind::If { cond, .. } => vec![cond],
-        ExprKind::ArrowFn { .. }
-        | ExprKind::StrLit(_)
-        | ExprKind::RegexLit { .. }
-        | ExprKind::IntLit(_)
-        | ExprKind::UIntLit(_)
-        | ExprKind::FloatLit(_)
-        | ExprKind::BoolLit(_)
-        | ExprKind::Null
-        | ExprKind::Ident(_)
-        | ExprKind::Topic
-        | ExprKind::Borrow { .. } => Vec::new(),
-    }
-}
-
-fn expression_contains_await_span(expression: &Expr, target: Span) -> bool {
-    if expression.span == target && matches!(expression.kind(), ExprKind::Await(_)) {
-        return true;
-    }
-    async_expression_children(expression)
-        .into_iter()
-        .any(|child| expression_contains_await_span(child, target))
-}
-
-fn collect_prefixes_before_await<'a>(
-    expression: &'a Expr,
-    target: Span,
-    prefixes: &mut Vec<&'a Expr>,
-) -> bool {
-    if expression.span == target && matches!(expression.kind(), ExprKind::Await(_)) {
-        return true;
-    }
-    if let ExprKind::Ternary {
-        cond,
-        then_expr,
-        else_expr,
-    } = expression.kind()
-    {
-        if expression_contains_await_span(then_expr, target) {
-            prefixes.push(cond);
-            return collect_prefixes_before_await(then_expr, target, prefixes);
-        }
-        if expression_contains_await_span(else_expr, target) {
-            prefixes.push(cond);
-            return collect_prefixes_before_await(else_expr, target, prefixes);
-        }
-    }
-    for child in async_expression_children(expression) {
-        if expression_contains_await_span(child, target) {
-            return collect_prefixes_before_await(child, target, prefixes);
-        }
-        prefixes.push(child);
-    }
-    false
-}
-
-fn async_prefix_requires_storage(expression: &Expr) -> bool {
-    !matches!(
-        expression.kind(),
-        ExprKind::StrLit(_)
-            | ExprKind::RegexLit { .. }
-            | ExprKind::IntLit(_)
-            | ExprKind::UIntLit(_)
-            | ExprKind::FloatLit(_)
-            | ExprKind::BoolLit(_)
-            | ExprKind::Null
-            | ExprKind::Ident(_)
-            | ExprKind::Topic
-    )
 }
 
 fn conditional_guard_for_await(expression: &Expr, target: Span) -> Option<AsyncExpressionGuard> {
@@ -7669,78 +7607,6 @@ fn conditional_guard_for_await(expression: &Expr, target: Span) -> Option<AsyncE
     }
 }
 
-fn first_await_expression(expression: &Expr) -> Option<&Expr> {
-    match expression.kind() {
-        ExprKind::Await(_) => Some(expression),
-        ExprKind::NewRegex { pattern, flags } => first_await_expression(pattern)
-            .or_else(|| flags.as_deref().and_then(first_await_expression)),
-        ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
-            initial.as_deref().and_then(first_await_expression)
-        }
-        ExprKind::TemplateLit(parts) => parts.iter().find_map(|part| match part {
-            TemplatePart::Text(_) => None,
-            TemplatePart::Expr(expression) => first_await_expression(expression),
-        }),
-        ExprKind::ObjectLit(fields) => fields
-            .iter()
-            .find_map(|(_, value)| first_await_expression(value)),
-        ExprKind::ObjectUpdate { base, fields } => first_await_expression(base).or_else(|| {
-            fields
-                .iter()
-                .find_map(|(_, value)| first_await_expression(value))
-        }),
-        ExprKind::ArrayLit(values) => values.iter().find_map(first_await_expression),
-        ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-            first_await_expression(object)
-        }
-        ExprKind::IndexAccess { object, index } => {
-            first_await_expression(object).or_else(|| first_await_expression(index))
-        }
-        ExprKind::BinOp { left, right, .. }
-        | ExprKind::Pipeline { left, right }
-        | ExprKind::In {
-            key: left,
-            object: right,
-        } => first_await_expression(left).or_else(|| first_await_expression(right)),
-        ExprKind::Not(inner)
-        | ExprKind::Neg(inner)
-        | ExprKind::BitNot(inner)
-        | ExprKind::PrefixIncr(inner)
-        | ExprKind::PrefixDecr(inner)
-        | ExprKind::PostfixIncr(inner)
-        | ExprKind::PostfixDecr(inner)
-        | ExprKind::Unwrap(inner)
-        | ExprKind::Typeof(inner)
-        | ExprKind::Spread(inner)
-        | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => first_await_expression(inner),
-        ExprKind::Ternary {
-            cond,
-            then_expr,
-            else_expr,
-        } => first_await_expression(cond)
-            .or_else(|| first_await_expression(then_expr))
-            .or_else(|| first_await_expression(else_expr)),
-        ExprKind::OptionalMethodCall { object, args, .. }
-        | ExprKind::MethodCall { object, args, .. } => {
-            first_await_expression(object).or_else(|| args.iter().find_map(first_await_expression))
-        }
-        ExprKind::FnCall { args, .. } => args.iter().find_map(first_await_expression),
-        ExprKind::If { cond, .. } => first_await_expression(cond),
-        ExprKind::ArrowFn { .. } => None,
-        ExprKind::StrLit(_)
-        | ExprKind::RegexLit { .. }
-        | ExprKind::IntLit(_)
-        | ExprKind::UIntLit(_)
-        | ExprKind::FloatLit(_)
-        | ExprKind::BoolLit(_)
-        | ExprKind::Null
-        | ExprKind::Ident(_)
-        | ExprKind::Topic
-        | ExprKind::Borrow { .. } => None,
-    }
-}
-
 #[derive(Clone)]
 enum AsyncAwaitKind {
     Direct {
@@ -7755,6 +7621,11 @@ enum AsyncAwaitKind {
     },
     WhileCondition {
         body: Vec<Stmt>,
+        /// The condition, when the `await` is nested inside it (`while ((await
+        /// next()) < limit)`). It is re-evaluated on every resumption with the
+        /// suspension replaced by the payload it settled with. `None` when the
+        /// condition *is* the `await`, and the payload is the condition itself.
+        condition: Option<AsyncConditionExpr>,
     },
     WhileBody {
         cond: Expr,
@@ -7766,6 +7637,7 @@ enum AsyncAwaitKind {
     },
     DoWhileCondition {
         body: Vec<Stmt>,
+        condition: Option<AsyncConditionExpr>,
     },
     DoWhileBody {
         cond: Expr,
@@ -7779,6 +7651,7 @@ enum AsyncAwaitKind {
         init: Box<Stmt>,
         update: Box<Stmt>,
         body: Vec<Stmt>,
+        condition: Option<AsyncConditionExpr>,
     },
     ForBody {
         init: Box<Stmt>,

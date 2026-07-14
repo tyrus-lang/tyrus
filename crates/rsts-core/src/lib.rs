@@ -23,6 +23,7 @@
 
 pub mod analysis;
 pub mod ast;
+pub mod async_shapes;
 pub mod async_types;
 pub mod borrow_checker;
 pub mod cli;

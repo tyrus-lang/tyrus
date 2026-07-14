@@ -869,9 +869,9 @@ fn await_non_promise_diagnostic_exposes_await_range_and_related_expression() {
 
 #[test]
 fn unsupported_await_position_is_published_with_precise_range_and_related_function() {
-    // A suspension in a loop condition lowers now, so the position that still
-    // needs continuation lowering is a suspension inside a `throw`.
-    let source = "async function loadMessage(): Promise<string> { return \"boom\"; }\nasync function run(): Promise<void> { throw await loadMessage(); }\n";
+    // `throw await` and a suspension in a loop condition lower now, so the position
+    // that still needs continuation lowering is a suspension inside a `catch`.
+    let source = "async function loadMessage(): Promise<string> { return \"boom\"; }\nasync function run(): Promise<void> { try { console.log(\"work\"); } catch (error: Error) { const message = await loadMessage(); console.log(message); } }\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics

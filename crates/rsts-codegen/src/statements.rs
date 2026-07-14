@@ -2354,7 +2354,35 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
         self.emit_pending_validation_cleanups_for_throw(expr);
-        self.emit_throw_value(value, thrown, fn_val)
+        let async_throw = self.async_throw_rejection(expr, value, thrown)?;
+        self.emit_throw_value_in_async(value, thrown, fn_val, async_throw)
+    }
+
+    /// The Promise to reject and the message to reject it with, when this throw is
+    /// emitted inside an async poll and the thrown value carries a message the
+    /// rejection contract can transport. A rejection is textual, so a thrown
+    /// `Error` contributes its `message` and a thrown `string` contributes itself.
+    fn async_throw_rejection(
+        &mut self,
+        expr: &Expr,
+        value: BasicValueEnum<'ctx>,
+        thrown: ThrownValue,
+    ) -> Result<Option<(PointerValue<'ctx>, BasicValueEnum<'ctx>)>, String> {
+        let Some(async_result) = self.async_results.last().copied() else {
+            return Ok(None);
+        };
+        let message: BasicValueEnum<'ctx> = match thrown {
+            ThrownValue::Str => value,
+            ThrownValue::Other if matches!(self.expr_type_hint(expr), Some(Type::Named(ref name)) if name == "Error") => {
+                self.builder
+                    .build_extract_value(value.into_struct_value(), 0, "async.throw.message")
+                    .map_err(|error| {
+                        format!("error: failed to read the message of a thrown `Error`: {error}")
+                    })?
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some((async_result, message)))
     }
 
     pub(super) fn emit_throw_value(
@@ -2362,6 +2390,18 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         thrown: ThrownValue,
         fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        self.emit_throw_value_in_async(value, thrown, fn_val, None)
+    }
+
+    /// `async_throw` carries the Promise this poll settles and the message to
+    /// reject it with, when the throw happens inside an async frame.
+    pub(super) fn emit_throw_value_in_async(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        thrown: ThrownValue,
+        fn_val: FunctionValue<'ctx>,
+        async_throw: Option<(PointerValue<'ctx>, BasicValueEnum<'ctx>)>,
     ) -> Result<(), String> {
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_ty = self.context.i32_type();
@@ -2414,8 +2454,31 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         self.builder.build_unreachable().unwrap();
 
-        // ── Uncaught: print to stderr and exit ───────────────────────────────
+        // ── Uncaught here: inside an async function it rejects the Promise ───
+        //
+        // A `throw` that no `catch` of this function handles is how an async
+        // function fails: it settles the Promise the poll owns as rejected, and
+        // the caller observes it through `await`. Only a throw outside any async
+        // frame reaches the abort below.
         self.builder.position_at_end(uncaught_bb);
+        if let Some((async_result, message)) = async_throw {
+            let reject = self.declare_libc_fn(
+                "rsts_promise_reject_pending",
+                &[ptr_ty.into(), ptr_ty.into()],
+                Some(i32_ty.into()),
+            );
+            self.builder
+                .build_call(
+                    reject,
+                    &[async_result.into(), message.into()],
+                    "async.throw.reject",
+                )
+                .unwrap();
+            self.builder
+                .build_return(Some(&i32_ty.const_int(1, false)))
+                .unwrap();
+            return Ok(());
+        }
         let dprintf = self.declare_dprintf();
         let fmt_str = self
             .builder

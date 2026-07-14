@@ -1379,9 +1379,9 @@ fn await_non_promise_diagnostic_points_at_await_with_related_expression() {
 
 #[test]
 fn unsupported_await_position_points_at_the_exact_suspension_with_help() {
-    // An `await` inside an `if` block lowers now, so the position that still
-    // needs continuation lowering is a suspension inside a `throw`.
-    let source = "async function loadMessage(): Promise<string> { return \"boom\"; }\nasync function run(): Promise<void> { throw await loadMessage(); }\n";
+    // `throw await` and a suspension nested in a loop condition lower now, so the
+    // position that still needs continuation lowering is a suspension in a `catch`.
+    let source = "async function loadMessage(): Promise<string> { return \"boom\"; }\nasync function run(): Promise<void> { try { console.log(\"work\"); } catch (error: Error) { const message = await loadMessage(); console.log(message); } }\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics

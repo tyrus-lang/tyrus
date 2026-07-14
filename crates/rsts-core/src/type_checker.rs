@@ -1381,6 +1381,9 @@ impl TypeChecker {
             if self.async_nested_copy_await_is_lowerable(statement) {
                 continue;
             }
+            if self.async_loop_condition_await_is_lowerable(statement) {
+                continue;
+            }
             if let Some(span) = first_await_in_statement(statement) {
                 self.error_at(
                     "async-await-position-unsupported",
@@ -1478,6 +1481,55 @@ impl TypeChecker {
         }
     }
 
+    /// Whether a loop suspends through an `await` nested inside its condition, in a
+    /// shape code generation lowers: the suspension is the first thing the condition
+    /// evaluates, and the payload it resumes with is Copy, because the condition
+    /// consumes it on every iteration and no binding owns it. The shape itself comes
+    /// from `async_shapes`, so the analyzer and code generation cannot disagree.
+    fn async_loop_condition_await_is_lowerable(&mut self, statement: &Stmt) -> bool {
+        let (condition, body) = match statement.kind() {
+            StmtKind::While { cond, body } | StmtKind::DoWhile { body, cond } => (cond, body),
+            StmtKind::For {
+                init,
+                cond,
+                update,
+                body,
+            } => {
+                if first_await_in_statement(init).is_some()
+                    || first_await_in_statement(update).is_some()
+                {
+                    return false;
+                }
+                (cond, body)
+            }
+            _ => return false,
+        };
+        if first_await_in_block(body).is_some() {
+            return false;
+        }
+        let Some(awaited) = crate::async_shapes::nested_condition_await(condition) else {
+            return false;
+        };
+        let ExprKind::Await(dependency) = awaited.kind() else {
+            return false;
+        };
+        let ValueType::Known(Type::Apply { name, args }) = self.probe_expr(dependency) else {
+            return false;
+        };
+        name == "Promise" && args.len() == 1 && args[0].is_copy()
+    }
+
+    /// The type of an expression, asked outside the scope that declares its names —
+    /// a loop condition is inspected here after the loop scope is gone, and the
+    /// `for` binding it mentions no longer resolves. The question is a query, not a
+    /// check, so whatever it complained about is discarded.
+    fn probe_expr(&mut self, expr: &Expr) -> ValueType {
+        let reported = self.diagnostics.len();
+        let ty = self.check_expr(expr);
+        self.diagnostics.truncate(reported);
+        ty
+    }
+
     fn async_nested_copy_await_is_lowerable(&mut self, statement: &Stmt) -> bool {
         let dependency = match statement.kind() {
             StmtKind::VarDecl { value, .. } => {
@@ -1511,6 +1563,7 @@ impl TypeChecker {
                         ..
                     }
                     | StmtKind::Expr(_)
+                    | StmtKind::Throw(_)
             ) && self.async_owned_value_supported(&args[0])
     }
 
