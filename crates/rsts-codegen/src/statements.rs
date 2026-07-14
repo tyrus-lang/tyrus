@@ -105,12 +105,27 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap_or_else(|| self.builder.build_alloca(llvm_ty, name).unwrap());
                     let val = self.emit_expr_as(value, &ty)?;
                     self.builder.build_store(alloca, val).unwrap();
+                    if let Some(ownership) = self.async_frame_string_ownership(name) {
+                        let owned = self.async_owned_string_expression(value);
+                        self.builder
+                            .build_store(
+                                ownership,
+                                self.context.bool_type().const_int(owned as u64, false),
+                            )
+                            .unwrap();
+                    }
                     self.store_var(name, alloca, ty);
                 }
                 Ok(())
             }
 
             StmtKind::Assign { name, op, value } => {
+                let string_ownership = self.async_frame_string_ownership(name);
+                if string_ownership.is_some() && !matches!(op, AssignOp::Assign) {
+                    return Err(format!(
+                        "error: compound assignment for mutable async string local `{name}` does not have ownership-safe lowering yet"
+                    ));
+                }
                 if matches!(
                     op,
                     AssignOp::AndAssign | AssignOp::OrAssign | AssignOp::NullCoalesceAssign
@@ -214,7 +229,27 @@ impl<'ctx> Codegen<'ctx> {
                         unreachable!()
                     }
                 };
-                self.builder.build_store(ptr, val).unwrap();
+                if let Some(ownership) = string_ownership {
+                    let new_owned = if matches!(value.kind(), ExprKind::StrLit(_)) {
+                        false
+                    } else if self.async_owned_string_expression(value) {
+                        true
+                    } else {
+                        return Err(format!(
+                            "error: assignment to mutable async string local `{name}` requires a value with known ownership"
+                        ));
+                    };
+                    self.replace_async_string_local(
+                        fn_val,
+                        name,
+                        ptr,
+                        ownership,
+                        val.into_pointer_value(),
+                        new_owned,
+                    );
+                } else {
+                    self.builder.build_store(ptr, val).unwrap();
+                }
                 Ok(())
             }
 
@@ -743,6 +778,55 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
         }
+    }
+
+    fn replace_async_string_local(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        name: &str,
+        slot: PointerValue<'ctx>,
+        ownership: PointerValue<'ctx>,
+        value: PointerValue<'ctx>,
+        new_owned: bool,
+    ) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let old_owned = self
+            .builder
+            .build_load(
+                self.context.bool_type(),
+                ownership,
+                &format!("async.local.{name}.old.owned"),
+            )
+            .unwrap()
+            .into_int_value();
+        let release = self
+            .context
+            .append_basic_block(function, "release.reassigned.async.string");
+        let store = self
+            .context
+            .append_basic_block(function, "store.reassigned.async.string");
+        self.builder
+            .build_conditional_branch(old_owned, release, store)
+            .unwrap();
+        self.builder.position_at_end(release);
+        let old_value = self
+            .builder
+            .build_load(pointer, slot, &format!("async.local.{name}.old"))
+            .unwrap()
+            .into_pointer_value();
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[old_value.into()], "")
+            .unwrap();
+        self.builder.build_unconditional_branch(store).unwrap();
+        self.builder.position_at_end(store);
+        self.builder.build_store(slot, value).unwrap();
+        self.builder
+            .build_store(
+                ownership,
+                self.context.bool_type().const_int(new_owned as u64, false),
+            )
+            .unwrap();
     }
 
     pub(super) fn emit_logical_assignment(

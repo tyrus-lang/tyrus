@@ -1082,23 +1082,34 @@ fn reports_async_closure_captures_before_codegen() {
 }
 
 #[test]
-fn reports_owned_async_locals_before_codegen() {
+fn accepts_mutable_owned_async_string_locals() {
     let source = r#"
         async function load(): Promise<void> {}
         async function main(): Promise<void> {
             let message: string = "before".toUpperCase();
             await load();
+            message = "static";
+            message = "after".toUpperCase();
+            await load();
             console.log(message);
         }
     "#;
-    let diagnostics = diagnostics(source);
-    let diagnostic = diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "async-owned-local-unsupported")
-        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
-    assert!(diagnostic.message.contains("`message`"));
-    assert!(diagnostic.message.contains("`string`"));
-    assert_eq!(diagnostic.subject.as_deref(), Some("message"));
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_mutable_async_string_assignment_without_proven_ownership() {
+    let source = r#"
+        function message(): string { return "static"; }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let value: string = "before";
+            await load();
+            value = message();
+            console.log(value);
+        }
+    "#;
+    assert_error(source, "async-owned-local-unsupported");
 }
 
 #[test]

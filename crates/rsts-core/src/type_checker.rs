@@ -1408,7 +1408,19 @@ impl TypeChecker {
                 && value
                     .as_ref()
                     .is_some_and(|value| self.async_owned_string_initializer(value));
-            if !ty.is_copy() && !static_string && !async_promise_handle(&ty) && !owned_string {
+            let tracked_string = *mutable
+                && matches!(ty, Type::Str)
+                && value.as_ref().is_none_or(|value| {
+                    matches!(value.kind(), ExprKind::StrLit(_))
+                        || self.async_owned_string_initializer(value)
+                })
+                && self.async_mutable_string_assignments_supported(body, name);
+            if !ty.is_copy()
+                && !static_string
+                && !async_promise_handle(&ty)
+                && !owned_string
+                && !tracked_string
+            {
                 self.error_at_with_subject(
                     "async-owned-local-unsupported",
                     format!(
@@ -1436,6 +1448,79 @@ impl TypeChecker {
             ExprKind::MethodCall { .. } => self.async_owned_string_initializer(object),
             _ => false,
         }
+    }
+
+    fn async_mutable_string_assignments_supported(&self, body: &[Stmt], name: &str) -> bool {
+        body.iter().all(|statement| match statement.kind() {
+            StmtKind::Assign {
+                name: target,
+                op,
+                value,
+            } if target == name => {
+                matches!(op, AssignOp::Assign)
+                    && (matches!(value.kind(), ExprKind::StrLit(_))
+                        || self.async_owned_string_initializer(value))
+            }
+            StmtKind::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                self.async_mutable_string_assignments_supported(try_body, name)
+                    && self.async_mutable_string_assignments_supported(catch_body, name)
+                    && finally_body.as_ref().is_none_or(|body| {
+                        self.async_mutable_string_assignments_supported(body, name)
+                    })
+            }
+            StmtKind::While { body, .. }
+            | StmtKind::DoWhile { body, .. }
+            | StmtKind::ForOf { body, .. }
+            | StmtKind::ForIn { body, .. } => {
+                self.async_mutable_string_assignments_supported(body, name)
+            }
+            StmtKind::For {
+                init, update, body, ..
+            } => {
+                self.async_mutable_string_assignments_supported(
+                    std::slice::from_ref(init.as_ref()),
+                    name,
+                ) && self.async_mutable_string_assignments_supported(
+                    std::slice::from_ref(update.as_ref()),
+                    name,
+                ) && self.async_mutable_string_assignments_supported(body, name)
+            }
+            StmtKind::Switch { cases, default, .. } => {
+                cases
+                    .iter()
+                    .all(|case| self.async_mutable_string_assignments_supported(&case.body, name))
+                    && default.as_ref().is_none_or(|body| {
+                        self.async_mutable_string_assignments_supported(body, name)
+                    })
+            }
+            StmtKind::Match { arms, default, .. } => {
+                arms.iter()
+                    .all(|arm| self.async_mutable_string_assignments_supported(&arm.body, name))
+                    && default.as_ref().is_none_or(|body| {
+                        self.async_mutable_string_assignments_supported(body, name)
+                    })
+            }
+            StmtKind::Expr(Expr {
+                kind:
+                    ExprKind::If {
+                        then_block,
+                        else_block,
+                        ..
+                    },
+                ..
+            }) => {
+                self.async_mutable_string_assignments_supported(then_block, name)
+                    && else_block.as_ref().is_none_or(|body| {
+                        self.async_mutable_string_assignments_supported(body, name)
+                    })
+            }
+            _ => true,
+        })
     }
 
     fn async_frame_object(&mut self, ty: &Type) -> bool {

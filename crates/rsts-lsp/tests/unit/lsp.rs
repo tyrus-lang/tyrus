@@ -1051,7 +1051,7 @@ fn async_closure_capture_diagnostic_exposes_precise_reference_and_declaration() 
 
 #[test]
 fn owned_async_local_diagnostic_exposes_declaration_and_related_await() {
-    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet message: string = \"before\".toUpperCase();\nawait load();\nconsole.log(message);\n}\n";
+    let source = "function message(): string { return \"static\"; }\nasync function load(): Promise<void> {}\nasync function main(): Promise<void> {\nconst value: string = message();\nawait load();\nconsole.log(value);\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -1060,10 +1060,10 @@ fn owned_async_local_diagnostic_exposes_declaration_and_related_await() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.rsts").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
-    let declaration = source.find("message").unwrap();
+    let declaration = source.find("value").unwrap();
     assert_eq!(
         lsp.range,
-        byte_range_to_lsp(source, declaration..declaration + "message".len())
+        byte_range_to_lsp(source, declaration..declaration + "value".len())
     );
     let related = lsp.related_information.unwrap();
     assert_eq!(related.len(), 1);

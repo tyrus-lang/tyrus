@@ -742,7 +742,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                     });
                 }
                 help.push(format!(
-                    "declare `{name}` as `const` if it is not reassigned, move its declaration after the suspension, or use a Copy value until mutable owned local cleanup is supported"
+                    "initialize and reassign `{name}` only with string literals or string methods that produce owned storage, move its declaration after the suspension, or use a Copy value"
                 ));
             }
         }

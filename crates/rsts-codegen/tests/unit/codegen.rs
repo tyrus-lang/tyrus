@@ -715,18 +715,54 @@ fn stores_and_releases_owned_const_string_locals_across_awaits() {
 }
 
 #[test]
-fn rejects_non_copy_local_before_a_later_await() {
+fn tracks_and_releases_mutable_string_locals_across_awaits_and_reassignments() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let message: string = "before".toUpperCase();
+            await load();
+            message = "static";
+            message = "after".toUpperCase();
+            await load();
+            console.log(message);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-mutable-string-local-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_mutable_string_local",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.local.message.owned"));
+    assert!(ir.contains("release.reassigned.async.string"));
+    assert!(ir.contains("release.tracked.local.string"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn rejects_mutable_async_string_reassignment_without_proven_ownership() {
     let error = compile_error(
         r#"
+            function message(): string { return "static"; }
             async function load(): Promise<void> {}
             async function main(): Promise<void> {
-                let message: string = "before".toUpperCase();
+                let value: string = "before";
                 await load();
-                console.log(message);
+                value = message();
+                console.log(value);
             }
         "#,
     );
-    assert!(error.contains("async frame storage for non-Copy local `message`"));
+    assert!(error.contains("requires a value with known ownership"));
 }
 
 #[test]

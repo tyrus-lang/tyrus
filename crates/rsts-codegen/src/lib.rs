@@ -68,6 +68,8 @@ pub struct Codegen<'ctx> {
     async_results: Vec<PointerValue<'ctx>>,
     /// Heap-frame slots reserved for locals that cross an async suspension.
     async_frame_slots: Vec<HashMap<String, (PointerValue<'ctx>, Type)>>,
+    /// Ownership bits paired with mutable string locals stored in async frames.
+    async_frame_string_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
     type_aliases: HashMap<String, Type>,
     interfaces: HashMap<String, Vec<Field>>,
     /// Resolved enums, keyed by name, for member lowering and repr resolution.
