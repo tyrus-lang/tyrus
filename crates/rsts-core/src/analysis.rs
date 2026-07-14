@@ -742,7 +742,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                     });
                 }
                 help.push(format!(
-                    "move the declaration of `{name}` after the suspension, or use a Copy value until owned local frame cleanup is supported"
+                    "declare `{name}` as `const` if it is not reassigned, move its declaration after the suspension, or use a Copy value until mutable owned local cleanup is supported"
                 ));
             }
         }

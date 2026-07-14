@@ -5,6 +5,7 @@ use crate::ast::{
     MatchPattern, Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type,
     ValidatorDecorator,
 };
+use crate::async_types::owned_string_frame_method;
 use crate::borrow_checker::closure_capture_names;
 use crate::span::Span;
 use crate::validators::{
@@ -1402,7 +1403,12 @@ impl TypeChecker {
                 && value
                     .as_ref()
                     .is_some_and(|value| matches!(value.kind(), ExprKind::StrLit(_)));
-            if !ty.is_copy() && !static_string && !async_promise_handle(&ty) {
+            let owned_string = !*mutable
+                && matches!(ty, Type::Str)
+                && value
+                    .as_ref()
+                    .is_some_and(|value| self.async_owned_string_initializer(value));
+            if !ty.is_copy() && !static_string && !async_promise_handle(&ty) && !owned_string {
                 self.error_at_with_subject(
                     "async-owned-local-unsupported",
                     format!(
@@ -1412,6 +1418,23 @@ impl TypeChecker {
                     name.clone(),
                 );
             }
+        }
+    }
+
+    fn async_owned_string_initializer(&self, expression: &Expr) -> bool {
+        let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
+            return false;
+        };
+        if !owned_string_frame_method(method) {
+            return false;
+        }
+        match object.kind() {
+            ExprKind::StrLit(_) => true,
+            ExprKind::Ident(name) => self
+                .lookup(name)
+                .is_some_and(|symbol| matches!(&symbol.ty, ValueType::Known(Type::Str))),
+            ExprKind::MethodCall { .. } => self.async_owned_string_initializer(object),
+            _ => false,
         }
     }
 

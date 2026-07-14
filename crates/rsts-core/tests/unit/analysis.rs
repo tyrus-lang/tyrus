@@ -1106,7 +1106,7 @@ fn async_closure_capture_points_at_the_captured_reference() {
 
 #[test]
 fn owned_async_local_points_at_the_declaration_and_related_await() {
-    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nconst message: string = \"before\".toUpperCase();\nawait load();\nconsole.log(message);\n}\n";
+    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet message: string = \"before\".toUpperCase();\nawait load();\nconsole.log(message);\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -1121,7 +1121,7 @@ fn owned_async_local_points_at_the_declaration_and_related_await() {
     assert!(diagnostic
         .help
         .iter()
-        .any(|help| help.contains("move the declaration of `message`")));
+        .any(|help| help.contains("declare `message` as `const`")));
 }
 
 #[test]

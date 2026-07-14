@@ -1051,7 +1051,7 @@ fn async_closure_capture_diagnostic_exposes_precise_reference_and_declaration() 
 
 #[test]
 fn owned_async_local_diagnostic_exposes_declaration_and_related_await() {
-    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nconst message: string = \"before\".toUpperCase();\nawait load();\nconsole.log(message);\n}\n";
+    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet message: string = \"before\".toUpperCase();\nawait load();\nconsole.log(message);\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics

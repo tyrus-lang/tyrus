@@ -1086,7 +1086,7 @@ fn reports_owned_async_locals_before_codegen() {
     let source = r#"
         async function load(): Promise<void> {}
         async function main(): Promise<void> {
-            const message: string = "before".toUpperCase();
+            let message: string = "before".toUpperCase();
             await load();
             console.log(message);
         }
@@ -1099,6 +1099,33 @@ fn reports_owned_async_locals_before_codegen() {
     assert!(diagnostic.message.contains("`message`"));
     assert!(diagnostic.message.contains("`string`"));
     assert_eq!(diagnostic.subject.as_deref(), Some("message"));
+}
+
+#[test]
+fn accepts_owned_const_string_async_locals() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const message: string = "before".toUpperCase();
+            await load();
+            console.log(message);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_const_string_async_locals_without_proven_owned_storage() {
+    let source = r#"
+        function message(): string { return "static"; }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const value: string = message();
+            await load();
+            console.log(value);
+        }
+    "#;
+    assert_error(source, "async-owned-local-unsupported");
 }
 
 #[test]

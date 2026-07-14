@@ -683,18 +683,66 @@ fn stores_copy_locals_in_the_async_frame_across_awaits() {
 }
 
 #[test]
+fn stores_and_releases_owned_const_string_locals_across_awaits() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const message: string = "before".toUpperCase();
+            await load();
+            console.log(message);
+            console.log("assert:", "BEFORE");
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-owned-string-local-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_owned_string_local",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.local.message"));
+    assert!(ir.contains("async.drop.message.present"));
+    assert!(ir.contains("release.local.string"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn rejects_non_copy_local_before_a_later_await() {
     let error = compile_error(
         r#"
             async function load(): Promise<void> {}
             async function main(): Promise<void> {
-                const message: string = "before".toUpperCase();
+                let message: string = "before".toUpperCase();
                 await load();
                 console.log(message);
             }
         "#,
     );
     assert!(error.contains("async frame storage for non-Copy local `message`"));
+}
+
+#[test]
+fn rejects_const_string_locals_without_proven_owned_storage() {
+    let error = compile_error(
+        r#"
+            function message(): string { return "static"; }
+            async function load(): Promise<void> {}
+            async function main(): Promise<void> {
+                const value: string = message();
+                await load();
+                console.log(value);
+            }
+        "#,
+    );
+    assert!(error.contains("async frame storage for non-Copy local `value`"));
 }
 
 #[test]

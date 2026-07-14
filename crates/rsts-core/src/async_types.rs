@@ -30,3 +30,25 @@ pub fn error_interfaces() -> HashMap<String, Vec<Field>> {
         ),
     ])
 }
+
+/// Whether a string initializer is lowered by a runtime operation that always
+/// returns a newly allocated buffer. Async frame cleanup may only take ownership
+/// when this proof is syntactic; arbitrary string-returning functions can still
+/// return static or borrowed storage.
+pub fn owned_string_frame_method(method: &str) -> bool {
+    matches!(
+        method,
+        "slice"
+            | "substring"
+            | "trim"
+            | "trimStart"
+            | "trimEnd"
+            | "toLowerCase"
+            | "toUpperCase"
+            | "concat"
+            | "replace"
+            | "repeat"
+            | "padStart"
+            | "padEnd"
+    )
+}

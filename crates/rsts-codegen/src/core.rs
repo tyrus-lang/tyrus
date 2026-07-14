@@ -3,6 +3,7 @@
 use super::*;
 use rsts_core::ast::ExprKind;
 use rsts_core::ast::StmtKind;
+use rsts_core::async_types::owned_string_frame_method;
 use rsts_core::span::Span;
 
 impl<'ctx> Codegen<'ctx> {
@@ -2016,13 +2017,27 @@ impl<'ctx> Codegen<'ctx> {
                         transparent_codegen_type(&resolved),
                         Type::Apply { name, args } if name == "Promise" && args.len() == 1
                     );
-                    if !resolved.is_copy() && !static_string && !promise_handle {
+                    let owned_string = !*mutable
+                        && matches!(transparent_codegen_type(&resolved), Type::Str)
+                        && !static_string;
+                    let owned_string = owned_string
+                        && value.as_ref().is_some_and(|value| {
+                            matches!(
+                                value.kind(),
+                                ExprKind::MethodCall { object, method, .. }
+                                    if owned_string_frame_method(method)
+                                        && self.expr_type_hint(object).is_some_and(|ty| {
+                                            matches!(transparent_codegen_type(&ty), Type::Str)
+                                        })
+                            )
+                        });
+                    if !resolved.is_copy() && !static_string && !promise_handle && !owned_string {
                         return Err(format!(
                             "error: async frame storage for non-Copy local `{name}` of type `{}` is not implemented yet",
                             resolved
                         ));
                     }
-                    frame_locals.push((name.clone(), resolved));
+                    frame_locals.push((name.clone(), resolved, owned_string));
                 }
             }
         }
@@ -2034,7 +2049,7 @@ impl<'ctx> Codegen<'ctx> {
                     .iter()
                     .map(|parameter| self.llvm_type(&parameter.ty)),
             );
-            fields.extend(frame_locals.iter().map(|(_, ty)| self.llvm_type(ty)));
+            fields.extend(frame_locals.iter().map(|(_, ty, _)| self.llvm_type(ty)));
             self.context.struct_type(&fields, false)
         });
         if let Some(frame_type) = frame_type {
@@ -2052,7 +2067,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.bind_async_frame_parameter(parameter, slot)?;
             }
             let mut frame_slots = HashMap::new();
-            for (index, (local_name, local_type)) in frame_locals.iter().enumerate() {
+            for (index, (local_name, local_type, _)) in frame_locals.iter().enumerate() {
                 let slot = self
                     .builder
                     .build_struct_gep(
@@ -2989,7 +3004,7 @@ impl<'ctx> Codegen<'ctx> {
         name: &str,
         frame_type: inkwell::types::StructType<'ctx>,
         frame_params: &[AsyncFrameParam],
-        frame_locals: &[(String, Type)],
+        frame_locals: &[(String, Type, bool)],
     ) -> FunctionValue<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let drop = self.module.add_function(
@@ -3012,8 +3027,8 @@ impl<'ctx> Codegen<'ctx> {
             frame_locals
                 .iter()
                 .enumerate()
-                .filter(|(_, (_, ty))| async_promise_handle(ty))
-                .map(|(index, (field, _))| (index + frame_params.len() + 2, field.as_str())),
+                .filter(|(_, (_, ty, _))| async_promise_handle(ty))
+                .map(|(index, (field, _, _))| (index + frame_params.len() + 2, field.as_str())),
         );
         let promise_free = self.declare_libc_fn("rsts_promise_free", &[pointer.into()], None);
         for (index, field_name) in promise_fields {
@@ -3072,6 +3087,45 @@ impl<'ctx> Codegen<'ctx> {
             let present = self
                 .builder
                 .build_is_not_null(value, &format!("async.drop.{field_name}.present"))
+                .unwrap();
+            self.builder
+                .build_conditional_branch(present, release, next)
+                .unwrap();
+            self.builder.position_at_end(release);
+            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+            self.builder.build_call(free, &[value.into()], "").unwrap();
+            self.builder.build_unconditional_branch(next).unwrap();
+            self.builder.position_at_end(next);
+        }
+        for (index, (local_name, _, _)) in
+            frame_locals
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, ty, owns_storage))| {
+                    *owns_storage && matches!(transparent_codegen_type(ty), Type::Str)
+                })
+        {
+            let slot = self
+                .builder
+                .build_struct_gep(
+                    frame_type,
+                    frame,
+                    (index + frame_params.len() + 2) as u32,
+                    &format!("async.drop.{local_name}.slot"),
+                )
+                .unwrap();
+            let value = self
+                .builder
+                .build_load(pointer, slot, &format!("async.drop.{local_name}"))
+                .unwrap()
+                .into_pointer_value();
+            let release = self
+                .context
+                .append_basic_block(drop, "release.local.string");
+            let next = self.context.append_basic_block(drop, "next.local.string");
+            let present = self
+                .builder
+                .build_is_not_null(value, &format!("async.drop.{local_name}.present"))
                 .unwrap();
             self.builder
                 .build_conditional_branch(present, release, next)
