@@ -293,6 +293,7 @@ impl<'ctx> Codegen<'ctx> {
             async_frame_owned_values: Vec::new(),
             async_frame_local_storage: Vec::new(),
             async_await_values: Vec::new(),
+            async_prescan_types: HashMap::new(),
             type_aliases: HashMap::new(),
             interfaces,
             enums: HashMap::new(),
@@ -2367,6 +2368,56 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    /// Record the type of every local an async body declares, in declaration order,
+    /// so that the suspension scan can type an `await` whose operand is one of them.
+    fn prescan_async_local_types(&mut self, body: &[Stmt]) {
+        for statement in body {
+            match statement.kind() {
+                StmtKind::VarDecl {
+                    name, ty, value, ..
+                } => {
+                    if let Ok(resolved) = self.resolve_binding_type(ty, value.as_ref()) {
+                        self.async_prescan_types.insert(name.clone(), resolved);
+                    }
+                }
+                StmtKind::Expr(expr) => {
+                    if let ExprKind::If {
+                        then_block,
+                        else_block,
+                        ..
+                    } = expr.kind()
+                    {
+                        self.prescan_async_local_types(then_block);
+                        if let Some(else_block) = else_block {
+                            self.prescan_async_local_types(else_block);
+                        }
+                    }
+                }
+                StmtKind::While { body, .. }
+                | StmtKind::DoWhile { body, .. }
+                | StmtKind::ForOf { body, .. }
+                | StmtKind::ForIn { body, .. } => self.prescan_async_local_types(body),
+                StmtKind::For { init, body, .. } => {
+                    self.prescan_async_local_types(std::slice::from_ref(init));
+                    self.prescan_async_local_types(body);
+                }
+                StmtKind::TryCatch {
+                    try_body,
+                    catch_body,
+                    finally_body,
+                    ..
+                } => {
+                    self.prescan_async_local_types(try_body);
+                    self.prescan_async_local_types(catch_body);
+                    if let Some(finally_body) = finally_body {
+                        self.prescan_async_local_types(finally_body);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub(super) fn emit_async_function(
         &mut self,
         name: &str,
@@ -2442,6 +2493,15 @@ impl<'ctx> Codegen<'ctx> {
         let async_result = poll.get_nth_param(1).unwrap().into_pointer_value();
         self.async_results.push(async_result);
         self.async_await_values.push(HashMap::new());
+        // The scan below runs before a single statement is emitted, so no local has
+        // a slot yet: without these types an `await` on a local declared earlier in
+        // the body would go unrecognized and reach `emit_expr` as a bare `Await`.
+        let previous_prescan = std::mem::take(&mut self.async_prescan_types);
+        for parameter in &frame_params {
+            self.async_prescan_types
+                .insert(parameter.storage_name.clone(), parameter.ty.clone());
+        }
+        self.prescan_async_local_types(body);
         let await_sites: Vec<AsyncAwaitSite> = body
             .iter()
             .enumerate()
@@ -2528,21 +2588,31 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     _ if first_await_expression(cond).is_none() => direct_awaits_in_block(body)
                         .map(|sites| {
-                            sites.iter().enumerate().map(|(site_index, (await_index, dependency, action))| {
-                                let start = site_index.checked_sub(1).map(|previous| sites[previous].0 + 1).unwrap_or(0);
-                                let final_in_body = site_index + 1 == sites.len();
-                                AsyncAwaitSite {
-                                outer_index,
-                                dependency: dependency.clone(),
-                                kind: AsyncAwaitKind::WhileBody {
-                                    cond: cond.clone(),
-                                    before: body[start..*await_index].to_vec(),
-                                    after: final_in_body.then(|| body[await_index + 1..].to_vec()).unwrap_or_default(),
-                                    action: action.clone(),
-                                    first_in_body: site_index == 0,
-                                    final_in_body,
-                                },
-                            }}).collect()
+                            sites
+                                .iter()
+                                .enumerate()
+                                .map(|(site_index, (await_index, dependency, action))| {
+                                    let start = site_index
+                                        .checked_sub(1)
+                                        .map(|previous| sites[previous].0 + 1)
+                                        .unwrap_or(0);
+                                    let final_in_body = site_index + 1 == sites.len();
+                                    AsyncAwaitSite {
+                                        outer_index,
+                                        dependency: dependency.clone(),
+                                        kind: AsyncAwaitKind::WhileBody {
+                                            cond: cond.clone(),
+                                            before: body[start..*await_index].to_vec(),
+                                            after: final_in_body
+                                                .then(|| body[await_index + 1..].to_vec())
+                                                .unwrap_or_default(),
+                                            action: action.clone(),
+                                            first_in_body: site_index == 0,
+                                            final_in_body,
+                                        },
+                                    }
+                                })
+                                .collect()
                         })
                         .unwrap_or_default(),
                     _ => Vec::new(),
@@ -2561,21 +2631,31 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     _ if first_await_expression(cond).is_none() => direct_awaits_in_block(body)
                         .map(|sites| {
-                            sites.iter().enumerate().map(|(site_index, (await_index, dependency, action))| {
-                                let start = site_index.checked_sub(1).map(|previous| sites[previous].0 + 1).unwrap_or(0);
-                                let final_in_body = site_index + 1 == sites.len();
-                                AsyncAwaitSite {
-                                outer_index,
-                                dependency: dependency.clone(),
-                                kind: AsyncAwaitKind::DoWhileBody {
-                                    cond: cond.clone(),
-                                    before: body[start..*await_index].to_vec(),
-                                    after: final_in_body.then(|| body[await_index + 1..].to_vec()).unwrap_or_default(),
-                                    action: action.clone(),
-                                    first_in_body: site_index == 0,
-                                    final_in_body,
-                                },
-                            }}).collect()
+                            sites
+                                .iter()
+                                .enumerate()
+                                .map(|(site_index, (await_index, dependency, action))| {
+                                    let start = site_index
+                                        .checked_sub(1)
+                                        .map(|previous| sites[previous].0 + 1)
+                                        .unwrap_or(0);
+                                    let final_in_body = site_index + 1 == sites.len();
+                                    AsyncAwaitSite {
+                                        outer_index,
+                                        dependency: dependency.clone(),
+                                        kind: AsyncAwaitKind::DoWhileBody {
+                                            cond: cond.clone(),
+                                            before: body[start..*await_index].to_vec(),
+                                            after: final_in_body
+                                                .then(|| body[await_index + 1..].to_vec())
+                                                .unwrap_or_default(),
+                                            action: action.clone(),
+                                            first_in_body: site_index == 0,
+                                            final_in_body,
+                                        },
+                                    }
+                                })
+                                .collect()
                         })
                         .unwrap_or_default(),
                     _ => Vec::new(),
@@ -2609,23 +2689,33 @@ impl<'ctx> Codegen<'ctx> {
                     {
                         direct_awaits_in_block(body)
                             .map(|sites| {
-                                sites.iter().enumerate().map(|(site_index, (await_index, dependency, action))| {
-                                    let start = site_index.checked_sub(1).map(|previous| sites[previous].0 + 1).unwrap_or(0);
-                                    let final_in_body = site_index + 1 == sites.len();
-                                    AsyncAwaitSite {
-                                    outer_index,
-                                    dependency: dependency.clone(),
-                                    kind: AsyncAwaitKind::ForBody {
-                                        init: init.clone(),
-                                        cond: cond.clone(),
-                                        update: update.clone(),
-                                        before: body[start..*await_index].to_vec(),
-                                        after: final_in_body.then(|| body[await_index + 1..].to_vec()).unwrap_or_default(),
-                                        action: action.clone(),
-                                        first_in_body: site_index == 0,
-                                        final_in_body,
-                                    },
-                                }}).collect()
+                                sites
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(site_index, (await_index, dependency, action))| {
+                                        let start = site_index
+                                            .checked_sub(1)
+                                            .map(|previous| sites[previous].0 + 1)
+                                            .unwrap_or(0);
+                                        let final_in_body = site_index + 1 == sites.len();
+                                        AsyncAwaitSite {
+                                            outer_index,
+                                            dependency: dependency.clone(),
+                                            kind: AsyncAwaitKind::ForBody {
+                                                init: init.clone(),
+                                                cond: cond.clone(),
+                                                update: update.clone(),
+                                                before: body[start..*await_index].to_vec(),
+                                                after: final_in_body
+                                                    .then(|| body[await_index + 1..].to_vec())
+                                                    .unwrap_or_default(),
+                                                action: action.clone(),
+                                                first_in_body: site_index == 0,
+                                                final_in_body,
+                                            },
+                                        }
+                                    })
+                                    .collect()
                             })
                             .unwrap_or_default()
                     }
@@ -2655,36 +2745,44 @@ impl<'ctx> Codegen<'ctx> {
                                 .flatten()
                         })
                     });
-                    let element_type = iterable_type.and_then(|ty| {
-                        match transparent_codegen_type(&ty) {
+                    let element_type =
+                        iterable_type.and_then(|ty| match transparent_codegen_type(&ty) {
                             Type::Array(element) if element.is_copy() => {
                                 Some(self.resolve_type(element))
                             }
                             _ => None,
-                        }
-                    });
+                        });
                     element_type
                         .and_then(|element_type| {
-                            direct_awaits_in_block(loop_body)
-                                .map(|sites| {
-                                    sites.iter().enumerate().map(|(site_index, (await_index, dependency, action))| {
-                                        let start = site_index.checked_sub(1).map(|previous| sites[previous].0 + 1).unwrap_or(0);
+                            direct_awaits_in_block(loop_body).map(|sites| {
+                                sites
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(site_index, (await_index, dependency, action))| {
+                                        let start = site_index
+                                            .checked_sub(1)
+                                            .map(|previous| sites[previous].0 + 1)
+                                            .unwrap_or(0);
                                         let final_in_body = site_index + 1 == sites.len();
                                         AsyncAwaitSite {
-                                        outer_index,
-                                        dependency: dependency.clone(),
-                                        kind: AsyncAwaitKind::ForOfBody {
-                                            name: name.clone(),
-                                            iterable: iterable.clone(),
-                                            element_type: element_type.clone(),
-                                            before: loop_body[start..*await_index].to_vec(),
-                                            after: final_in_body.then(|| loop_body[await_index + 1..].to_vec()).unwrap_or_default(),
-                                            action: action.clone(),
-                                            first_in_body: site_index == 0,
-                                            final_in_body,
-                                        },
-                                    }}).collect()
-                                })
+                                            outer_index,
+                                            dependency: dependency.clone(),
+                                            kind: AsyncAwaitKind::ForOfBody {
+                                                name: name.clone(),
+                                                iterable: iterable.clone(),
+                                                element_type: element_type.clone(),
+                                                before: loop_body[start..*await_index].to_vec(),
+                                                after: final_in_body
+                                                    .then(|| loop_body[await_index + 1..].to_vec())
+                                                    .unwrap_or_default(),
+                                                action: action.clone(),
+                                                first_in_body: site_index == 0,
+                                                final_in_body,
+                                            },
+                                        }
+                                    })
+                                    .collect()
+                            })
                         })
                         .unwrap_or_default()
                 }
@@ -2695,31 +2793,20 @@ impl<'ctx> Codegen<'ctx> {
                     catch_body,
                     finally_body,
                 } => {
-                    let sites = try_body
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(index, statement)| match statement.kind() {
-                            StmtKind::Expr(expression) => match expression.kind() {
-                                ExprKind::Await(dependency) => {
-                                    Some((index, dependency.as_ref().clone()))
-                                }
-                                _ => None,
-                            },
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>();
-                    if sites.is_empty()
-                        || try_body.iter().any(|statement| {
-                            !matches!(statement.kind(), StmtKind::Expr(expression) if matches!(expression.kind(), ExprKind::Await(_)))
-                                && first_await_in_simple_async_statement(statement).is_some()
-                        })
-                    {
+                    // Each suspension in the try body carries what to do with the value
+                    // it resumes with: discard it, bind it (`const value = await p;`) or
+                    // assign it. A suspension anywhere else in the statement — nested in
+                    // an expression, say — has no lowering, and the analyzer reports it.
+                    let Some(sites) = direct_awaits_in_block(try_body) else {
+                        return Vec::new();
+                    };
+                    if sites.is_empty() {
                         return Vec::new();
                     }
                     sites
                         .iter()
                         .enumerate()
-                        .map(|(site_index, (await_index, dependency))| {
+                        .map(|(site_index, (await_index, dependency, action))| {
                             let start = site_index
                                 .checked_sub(1)
                                 .map(|previous| sites[previous].0 + 1)
@@ -2737,6 +2824,7 @@ impl<'ctx> Codegen<'ctx> {
                                     catch_type: catch_type.clone(),
                                     catch_body: catch_body.clone(),
                                     finally_body: finally_body.clone().unwrap_or_default(),
+                                    action: action.clone(),
                                     final_in_try,
                                 },
                             }
@@ -2955,6 +3043,7 @@ impl<'ctx> Codegen<'ctx> {
                 for_of_awaits.push(site.outer_index);
             }
         }
+        self.async_prescan_types = previous_prescan;
         let frame_type = (!await_sites.is_empty() || !frame_params.is_empty()).then(|| {
             let mut fields: Vec<BasicTypeEnum<'ctx>> =
                 vec![self.context.i32_type().into(), pointer.into()];
@@ -3376,7 +3465,8 @@ impl<'ctx> Codegen<'ctx> {
                         | AsyncAwaitKind::DoWhileBody { action, .. }
                         | AsyncAwaitKind::ForBody { action, .. }
                         | AsyncAwaitKind::ForOfBody { action, .. }
-                        | AsyncAwaitKind::IfBranch { action, .. } => match action {
+                        | AsyncAwaitKind::IfBranch { action, .. }
+                        | AsyncAwaitKind::Try { action, .. } => match action {
                             AsyncNestedAwaitAction::Discard => None,
                             AsyncNestedAwaitAction::Binding { ty, .. }
                                 if !matches!(ty, Type::Infer) =>
@@ -3416,14 +3506,58 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .into_pointer_value();
                     if let Some(binding_type) = binding_type {
+                        // The promise box holds a `T`, which is not always the type of
+                        // the binding that receives it: `const s: string? = await p;`
+                        // widens `string` into an optional. Reading the box with the
+                        // binding's layout would reinterpret the bytes.
+                        let payload_type = self
+                            .expr_type_hint(&await_site.dependency)
+                            .and_then(|promise| {
+                                promise_payload_type(transparent_codegen_type(&promise)).cloned()
+                            })
+                            .map(|ty| self.resolve_type(&ty))
+                            .unwrap_or_else(|| binding_type.clone());
                         let value = self
                             .builder
                             .build_load(
-                                self.llvm_type(&binding_type),
+                                self.llvm_type(&payload_type),
                                 awaited_payload,
                                 "async.await.binding.payload",
                             )
                             .unwrap();
+                        let optional_inner = match transparent_codegen_type(&binding_type) {
+                            Type::Optional(inner)
+                                if !matches!(
+                                    transparent_codegen_type(&payload_type),
+                                    Type::Optional(_)
+                                ) =>
+                            {
+                                Some(self.resolve_type(inner))
+                            }
+                            _ => None,
+                        };
+                        let value = if let Some(inner) = optional_inner {
+                            let converted = if inner == payload_type {
+                                value
+                            } else {
+                                self.coerce_value_with_source(
+                                    &await_site.dependency,
+                                    value,
+                                    Some(&payload_type),
+                                    &inner,
+                                )?
+                            };
+                            self.emit_optional_box(converted, &inner)?.into()
+                        } else if payload_type == binding_type {
+                            value
+                        } else {
+                            self.coerce_value_with_source(
+                                &await_site.dependency,
+                                value,
+                                Some(&payload_type),
+                                &binding_type,
+                            )?
+                        };
                         self.builder
                             .build_call(promise_free, &[dependency.into()], "")
                             .unwrap();
@@ -3439,7 +3573,8 @@ impl<'ctx> Codegen<'ctx> {
                             | AsyncAwaitKind::DoWhileBody { action, .. }
                             | AsyncAwaitKind::ForBody { action, .. }
                             | AsyncAwaitKind::ForOfBody { action, .. }
-                            | AsyncAwaitKind::IfBranch { action, .. } => Some(action.clone()),
+                            | AsyncAwaitKind::IfBranch { action, .. }
+                            | AsyncAwaitKind::Try { action, .. } => Some(action.clone()),
                             _ => None,
                         };
                         if let Some(action) = nested_action.as_ref() {
@@ -3638,12 +3773,19 @@ impl<'ctx> Codegen<'ctx> {
                                     }
                                 }
                             }
+                            // The resumed value was already stored by the action above.
                             AsyncAwaitKind::WhileBody { .. }
                             | AsyncAwaitKind::DoWhileBody { .. }
                             | AsyncAwaitKind::ForBody { .. }
                             | AsyncAwaitKind::ForOfBody { .. }
-                            | AsyncAwaitKind::IfBranch { .. } => {}
-                            _ => unreachable!(),
+                            | AsyncAwaitKind::IfBranch { .. }
+                            | AsyncAwaitKind::Try { .. } => {}
+                            kind => {
+                                return Err(format!(
+                                    "internal: async continuation for `{}` reached the nested-action path",
+                                    async_await_kind_name(kind)
+                                ))
+                            }
                         }
                     } else if returns_awaited {
                         if matches!(payload_type, Type::Void) {
@@ -3714,7 +3856,15 @@ impl<'ctx> Codegen<'ctx> {
                                     self.emit_stmt(statement, poll)?;
                                 }
                             }
-                            if let Some(recovered) = recovered {
+                            // The merge block exists as soon as the try has a suspension,
+                            // so the success path always joins it — including when the
+                            // catch ends in `return` and nothing else branches there.
+                            // Skipping it would leave the block empty and unterminated.
+                            if let Some(recovered) = async_try_blocks
+                                .get(&await_site.outer_index)
+                                .copied()
+                                .or(recovered)
+                            {
                                 if !self.current_block_terminated() {
                                     self.builder.build_unconditional_branch(recovered).unwrap();
                                 }
@@ -6914,7 +7064,7 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
     }
 }
 
-fn promise_payload_type(ty: &Type) -> Option<&Type> {
+pub(crate) fn promise_payload_type(ty: &Type) -> Option<&Type> {
     match ty {
         Type::Apply { name, args } if name == "Promise" && args.len() == 1 => args.first(),
         _ => None,
@@ -7202,6 +7352,25 @@ enum AsyncNestedAwaitAction {
     Discard,
     Binding { name: String, ty: Type },
     Assignment { name: String },
+}
+
+/// The shape of a suspension, for internal diagnostics.
+fn async_await_kind_name(kind: &AsyncAwaitKind) -> &'static str {
+    match kind {
+        AsyncAwaitKind::Direct { .. } => "await",
+        AsyncAwaitKind::Binding { .. } => "await binding",
+        AsyncAwaitKind::Assignment { .. } => "await assignment",
+        AsyncAwaitKind::WhileCondition { .. } => "while condition",
+        AsyncAwaitKind::WhileBody { .. } => "while body",
+        AsyncAwaitKind::DoWhileCondition { .. } => "do-while condition",
+        AsyncAwaitKind::DoWhileBody { .. } => "do-while body",
+        AsyncAwaitKind::ForCondition { .. } => "for condition",
+        AsyncAwaitKind::ForBody { .. } => "for body",
+        AsyncAwaitKind::ForOfBody { .. } => "for-of body",
+        AsyncAwaitKind::IfBranch { .. } => "if branch",
+        AsyncAwaitKind::Expression { .. } => "await expression",
+        AsyncAwaitKind::Try { .. } => "try body",
+    }
 }
 
 fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a Expr>) {
@@ -7656,6 +7825,7 @@ enum AsyncAwaitKind {
         catch_type: Type,
         catch_body: Vec<Stmt>,
         finally_body: Vec<Stmt>,
+        action: AsyncNestedAwaitAction,
         final_in_try: bool,
     },
 }

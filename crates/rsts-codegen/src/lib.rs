@@ -87,6 +87,11 @@ pub struct Codegen<'ctx> {
     async_frame_local_storage: Vec<HashMap<String, core::AsyncLocalStorage>>,
     /// Await expressions replaced by resumed payload slots while emitting a continuation.
     async_await_values: Vec<HashMap<rsts_core::span::Span, (PointerValue<'ctx>, Type)>>,
+    /// Types of the parameters and locals of an async body, resolved before any of
+    /// them has a slot. The suspension scan runs ahead of emission, so `load_var`
+    /// still answers `None` for a local the body declares later on; without these
+    /// types an `await` on such a local would not be recognized as a suspension.
+    async_prescan_types: HashMap<String, Type>,
     type_aliases: HashMap<String, Type>,
     interfaces: HashMap<String, Vec<Field>>,
     /// Resolved enums, keyed by name, for member lowering and repr resolution.

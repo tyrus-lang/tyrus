@@ -444,6 +444,39 @@ impl Parser {
         self.tokens.get(self.pos + 1)
     }
 
+    /// Whether the `(` or `<` that follows the `=` of a binding opens an arrow
+    /// signature rather than a parenthesized value. Both start the same way, and
+    /// only the token after the matching `)` tells them apart: `=>`, or the `:` of
+    /// a return type. Deciding by attempting the parse instead would either reject
+    /// `const v = (1 + 2);` or, on backtracking, discard the diagnostics a real
+    /// arrow body produced.
+    fn arrow_signature_follows_eq(&self) -> bool {
+        let mut index = self.pos + 1;
+        match self.tokens.get(index) {
+            Some(Token::Lt) => return true,
+            Some(Token::LParen) => {}
+            _ => return false,
+        }
+        let mut depth = 0usize;
+        while let Some(token) = self.tokens.get(index) {
+            match token {
+                Token::LParen => depth += 1,
+                Token::RParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return matches!(
+                            self.tokens.get(index + 1),
+                            Some(Token::Arrow) | Some(Token::Colon)
+                        );
+                    }
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        false
+    }
+
     fn advance(&mut self) -> Option<&Token> {
         let t = self.tokens.get(self.pos);
         self.pos += 1;
@@ -1249,9 +1282,7 @@ impl Parser {
             let name = self.expect_binding_ident(BindingKind::Variable)?;
 
             // const name = (params): RetType => { ... }  — arrow function
-            if matches!(self.peek(), Some(Token::Eq))
-                && matches!(self.peek2(), Some(Token::LParen) | Some(Token::Lt))
-            {
+            if matches!(self.peek(), Some(Token::Eq)) && self.arrow_signature_follows_eq() {
                 self.advance(); // consume =
                 let (type_params, params, ret_type, throws, body) = self.parse_arrow_fn_parts()?;
                 self.skip_semicolon();
@@ -1554,9 +1585,7 @@ impl Parser {
                 let name = self.expect_binding_ident(BindingKind::Variable)?;
 
                 // const name = (params): RetType => { ... }  — function
-                if matches!(self.peek(), Some(Token::Eq))
-                    && matches!(self.peek2(), Some(Token::LParen) | Some(Token::Lt))
-                {
+                if matches!(self.peek(), Some(Token::Eq)) && self.arrow_signature_follows_eq() {
                     self.advance(); // consume =
                     let (type_params, params, ret_type, throws, body) =
                         self.parse_arrow_fn_parts()?;

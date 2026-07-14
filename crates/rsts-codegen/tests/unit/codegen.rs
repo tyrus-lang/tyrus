@@ -5515,3 +5515,246 @@ fn validators_on_an_optional_target_guard_on_presence() {
     assert!(ir.contains("validator.payload"), "missing payload load");
     let _ = std::fs::remove_file(output.with_extension("ll"));
 }
+
+#[test]
+fn lowers_await_of_a_promise_held_in_a_local() {
+    // The suspension scan runs before any local has a slot, so `pending` has no type
+    // to read off the codegen scope. Missing it made this a bare `Await` expression
+    // in the entry block, which no continuation had lowered.
+    let source = r#"
+        async function load(): Promise<i32> {
+            return 21;
+        }
+
+        async function main(): Promise<void> {
+            const pending = load();
+            const value = await pending;
+            console.log("value:", value);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-deferred-{}", std::process::id()));
+    compile(&program, "async_deferred", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // The await became a real suspension: the frame parks the promise and resumes.
+    assert!(ir.contains("rsts_promise_on_settle"));
+    assert!(ir.contains("async.await.binding.payload"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_await_inside_an_async_closure_stored_in_a_local() {
+    let source = r#"
+        async function load(value: i32): Promise<i32> {
+            return value * 2;
+        }
+
+        async function main(): Promise<void> {
+            const factor: i32 = 20;
+            const task = async (): Promise<i32> => {
+                const doubled = await load(factor);
+                return doubled + 1;
+            };
+            const value = await task();
+            console.log("value:", value);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-closure-await-{}", std::process::id()));
+    compile(
+        &program,
+        "async_closure_await",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("__rsts_async_poll___rsts_async_arrow_0"));
+    assert!(ir.contains("async.closure.capture.value"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn async_closures_do_not_clean_up_locals_of_the_enclosing_frame() {
+    // The closure body is emitted as its own poll function. With the caller's scopes
+    // still in place it emitted a cleanup for `one` — a slot in *main's* frame —
+    // inside the poll of `two`, which is a cross-function reference and invalid IR.
+    // `compile` verifies the module, so a regression fails right here.
+    let source = r#"
+        async function main(): Promise<void> {
+            const one = async (): Promise<i32> => {
+                return 1;
+            };
+            const two = async (): Promise<i32> => {
+                return 2;
+            };
+            const first = await one();
+            const second = await two();
+            console.log("sum:", first + second);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-two-closures-{}", std::process::id()));
+    compile(
+        &program,
+        "async_two_closures",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let closure_poll = ir
+        .split("define i32 @__rsts_async_poll___rsts_async_arrow_1")
+        .nth(1)
+        .expect("second closure must have a poll function");
+    let closure_poll = closure_poll.split("\n}").next().unwrap();
+    assert!(
+        !closure_poll.contains("async.frame.local.one"),
+        "closure poll reached into the caller's frame:\n{closure_poll}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn boxes_an_awaited_payload_into_an_optional_binding() {
+    // `Promise<string>` settles with a bare string, while `string?` is a pointer to
+    // the payload. Storing the payload straight into the optional slot made `??`
+    // dereference the characters of the string as if they were a pointer.
+    let source = r#"
+        async function load(): Promise<string> {
+            return "value";
+        }
+
+        async function main(): Promise<void> {
+            const text: string? = await load();
+            console.log("text:", text ?? "none");
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-optional-{}", std::process::id()));
+    compile(&program, "async_optional", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("optional_storage"),
+        "awaited payload was stored without boxing it into the optional"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn infers_the_payload_of_promise_all_from_its_arguments() {
+    // Without a type argument the payload used to resolve to `unknown[]`, which has
+    // no frame storage, so the binding failed to compile even though it type-checks.
+    let source = r#"
+        async function load(value: i32): Promise<i32> {
+            return value * 2;
+        }
+
+        async function main(): Promise<void> {
+            const values = await Promise.all([load(1), load(2)]);
+            console.log("second:", values[1]);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-promise-all-{}", std::process::id()));
+    compile(
+        &program,
+        "async_promise_all",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn joins_the_try_continuation_when_the_catch_returns() {
+    // The merge block of a try with a suspension is created up front. When the catch
+    // ended in `return`, nothing branched into it and nothing terminated it, so the
+    // module carried an empty block without a terminator. `compile` verifies the
+    // module, so a regression fails right here.
+    let source = r#"
+        async function verify(): Promise<void> {
+            try {
+                const failure: Error = { message: "failure" };
+                await Promise.reject(failure);
+            } catch (error: Error) {
+                console.log(error.message);
+                return;
+            } finally {
+                console.log("cleanup");
+            }
+        }
+
+        async function main(): Promise<void> {
+            await verify();
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-try-return-{}", std::process::id()));
+    compile(
+        &program,
+        "async_try_return",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_an_await_binding_inside_a_try_block() {
+    // A try body lowers the same suspensions a loop body does: bare `await`, binding
+    // and assignment. Only the bare form used to be recognized, so `const value =
+    // await promise;` inside a `try` was rejected as an unsupported position.
+    let source = r#"
+        async function load(value: i32): Promise<i32> {
+            return value * 2;
+        }
+
+        async function main(): Promise<void> {
+            let total: i32 = 0;
+            try {
+                const doubled = await load(21);
+                total = await load(doubled);
+                console.log("total:", total);
+            } catch (error: Error) {
+                console.log("failed:", error.message);
+            } finally {
+                console.log("done");
+            }
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-try-binding-{}", std::process::id()));
+    compile(
+        &program,
+        "async_try_binding",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // Both suspensions park the frame and resume into the try body.
+    assert_eq!(ir.matches("call i32 @rsts_promise_on_settle").count(), 2);
+    assert!(ir.contains("async.try.recovered"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}

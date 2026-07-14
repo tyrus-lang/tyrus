@@ -4132,7 +4132,20 @@ impl<'ctx> Codegen<'ctx> {
             .chain(params.iter().cloned())
             .collect::<Vec<_>>();
         self.forward_declare_fn(&symbol, &all_params, ret_type);
-        self.emit_async_function(&symbol, &all_params, ret_type, body)?;
+        // The closure body is a function of its own: it sees the captures as
+        // parameters and nothing else. Leaving the enclosing scopes in place would
+        // make the poll function emit cleanups for locals that live in the *caller's*
+        // frame, which is a cross-function reference and invalid IR.
+        let outer_vars = std::mem::replace(&mut self.vars, vec![HashMap::new()]);
+        let outer_owned_closures =
+            std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::new()]);
+        let outer_owned_closure_drops =
+            std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::new()]);
+        let emitted = self.emit_async_function(&symbol, &all_params, ret_type, body);
+        self.vars = outer_vars;
+        self.owned_closure_vars = outer_owned_closures;
+        self.owned_closure_drop_fns = outer_owned_closure_drops;
+        emitted?;
         if let Some(block) = outer_block {
             self.builder.position_at_end(block);
         }
@@ -5180,14 +5193,22 @@ impl<'ctx> Codegen<'ctx> {
                         });
                     }
                     "all" => {
-                        let payload = type_args.first().cloned().unwrap_or(Type::Unknown);
+                        let payload = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| self.promise_combinator_payload(args))
+                            .unwrap_or(Type::Unknown);
                         return Some(Type::Apply {
                             name: "Promise".to_string(),
                             args: vec![Type::Array(Box::new(payload))],
                         });
                     }
                     "allSettled" => {
-                        let payload = type_args.first().cloned().unwrap_or(Type::Unknown);
+                        let payload = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| self.promise_combinator_payload(args))
+                            .unwrap_or(Type::Unknown);
                         return Some(Type::Apply {
                             name: "Promise".to_string(),
                             args: vec![Type::Array(Box::new(promise_settled_codegen_type(
@@ -5198,7 +5219,11 @@ impl<'ctx> Codegen<'ctx> {
                     "race" | "any" => {
                         return Some(Type::Apply {
                             name: "Promise".to_string(),
-                            args: vec![type_args.first().cloned().unwrap_or(Type::Unknown)],
+                            args: vec![type_args
+                                .first()
+                                .cloned()
+                                .or_else(|| self.promise_combinator_payload(args))
+                                .unwrap_or(Type::Unknown)],
                         })
                     }
                     "withResolvers" => {
@@ -5316,6 +5341,7 @@ impl<'ctx> Codegen<'ctx> {
                         ty
                     }
                 })
+                .or_else(|| self.async_prescan_types.get(name).cloned())
                 .or_else(|| {
                     // A named function used as a value has its declared type.
                     self.fn_signatures
@@ -5345,10 +5371,13 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::FnCall { callee, .. } => crate::cli::cli_prompt_return_type(callee)
                 .or_else(|| self.fn_signatures.get(callee).map(|(_, ret)| ret.clone()))
                 .or_else(|| {
-                    self.load_var(callee).and_then(|(_, ty)| match ty {
-                        Type::Function { ret, .. } => Some(*ret),
-                        _ => None,
-                    })
+                    self.load_var(callee)
+                        .map(|(_, ty)| ty)
+                        .or_else(|| self.async_prescan_types.get(callee).cloned())
+                        .and_then(|ty| match transparent_codegen_type(&ty) {
+                            Type::Function { ret, .. } => Some((**ret).clone()),
+                            _ => None,
+                        })
                 })
                 .or_else(|| {
                     // Built-in conversions (only when not shadowed by a user fn).
@@ -5741,6 +5770,16 @@ impl<'ctx> Codegen<'ctx> {
                 .map(field_storage_type),
             _ => None,
         }
+    }
+
+    /// The payload a `Promise` combinator settles with, read off the promises it is
+    /// given: `Promise.all([task()])` is a `Promise<T[]>` without anyone writing `T`.
+    fn promise_combinator_payload(&self, args: &[Expr]) -> Option<Type> {
+        let iterable = args.first().and_then(|arg| self.expr_type_hint(arg))?;
+        let Type::Array(element) = transparent_codegen_type(&iterable) else {
+            return None;
+        };
+        crate::core::promise_payload_type(transparent_codegen_type(element)).cloned()
     }
 
     pub(super) fn infer_decl_type(&self, value: &Expr) -> Option<Type> {

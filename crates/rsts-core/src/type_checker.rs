@@ -8921,20 +8921,16 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
             finally_body,
             ..
         } => {
-            let direct_awaits = try_body
-                .iter()
-                .filter(|statement| {
-                    matches!(statement.kind(), StmtKind::Expr(expression) if matches!(expression.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none()))
-                })
-                .count();
-            direct_awaits >= 1
-                && try_body.iter().all(|statement| {
-                    matches!(statement.kind(), StmtKind::Expr(expression) if matches!(expression.kind(), ExprKind::Await(_)))
-                        || first_await_in_statement(statement).is_none()
-                })
-                && catch_body.iter().all(|statement| first_await_in_statement(statement).is_none())
+            // The try body lowers the same suspensions a loop body does: a bare
+            // `await`, a binding (`const value = await promise;`) or an assignment.
+            // The catch and finally blocks have no continuation lowering yet.
+            async_direct_void_await_block_is_lowerable(try_body)
+                && catch_body
+                    .iter()
+                    .all(|statement| first_await_in_statement(statement).is_none())
                 && finally_body.as_ref().is_none_or(|body| {
-                    body.iter().all(|statement| first_await_in_statement(statement).is_none())
+                    body.iter()
+                        .all(|statement| first_await_in_statement(statement).is_none())
                 })
         }
         _ => first_await_in_statement(statement).is_none(),

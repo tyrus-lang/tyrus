@@ -423,6 +423,45 @@ fn parses_arrow_function_as_a_typed_value() {
 }
 
 #[test]
+fn parses_a_parenthesized_initializer_that_is_not_an_arrow_function() {
+    // `= (` opens an arrow signature or a parenthesized value. Committing to the
+    // arrow parse rejected every value that merely starts with a parenthesis, which
+    // includes `(await promise)` and any grouped arithmetic.
+    let program = parse("const main = (): void => { const value = (1 + 2); console.log(value); };");
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    let StmtKind::VarDecl { value, .. } = body[0].kind() else {
+        panic!("expected variable declaration");
+    };
+    assert!(matches!(
+        value,
+        Some(Expr {
+            kind: ExprKind::BinOp { .. },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn parses_a_parenthesized_top_level_initializer() {
+    let program = parse("const value = (1 + 2);");
+    let Item::Stmt(statement) = &program.items[0] else {
+        panic!("expected a variable declaration, not a function");
+    };
+    let StmtKind::VarDecl { value, .. } = statement.kind() else {
+        panic!("expected variable declaration");
+    };
+    assert!(matches!(
+        value,
+        Some(Expr {
+            kind: ExprKind::BinOp { .. },
+            ..
+        })
+    ));
+}
+
+#[test]
 fn parses_template_literal_with_interpolation() {
     let program =
         parse("export const greet = (name: &string): void => { console.log(`Hello, ${name}`); };");
