@@ -741,9 +741,19 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                         ),
                     });
                 }
-                help.push(format!(
-                    "initialize and reassign `{name}` only with string literals or string methods that produce owned storage, move its declaration after the suspension, or use a Copy value"
-                ));
+                if message.contains("[]") {
+                    help.push(format!(
+                        "initialize `{name}` as a `const` array literal with Copy elements or string literals, move its declaration after the suspension, or wait for typed deep cleanup of dynamic array elements"
+                    ));
+                } else if message.contains("`string`") {
+                    help.push(format!(
+                        "initialize and reassign `{name}` only with string literals or string methods that produce owned storage, move its declaration after the suspension, or use a Copy value"
+                    ));
+                } else {
+                    help.push(format!(
+                        "move `{name}` after the suspension or use a value type with ownership-safe async frame cleanup"
+                    ));
+                }
             }
         }
         if diagnostic.code == "async-owned-payload-unsupported" {

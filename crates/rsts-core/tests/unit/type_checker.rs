@@ -1140,6 +1140,34 @@ fn rejects_const_string_async_locals_without_proven_owned_storage() {
 }
 
 #[test]
+fn accepts_const_array_literals_across_async_suspensions() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const numbers: i32[] = [20, 22];
+            const labels: string[] = ["twenty", "two"];
+            await load();
+            console.log(numbers[0] + numbers[1]);
+            console.log(labels[0]);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_dynamic_string_array_async_locals_without_element_ownership_proof() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const labels: string[] = "twenty,two".split(",");
+            await load();
+            console.log(labels[0]);
+        }
+    "#;
+    assert_error(source, "async-owned-local-unsupported");
+}
+
+#[test]
 fn accepts_supported_async_parameter_frames_and_rejects_owned_array_fields() {
     let source = r#"
         async function optional(value?: i32): Promise<void> {}

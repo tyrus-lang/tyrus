@@ -782,6 +782,54 @@ fn rejects_const_string_locals_without_proven_owned_storage() {
 }
 
 #[test]
+fn stores_and_releases_const_array_literals_across_awaits() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const numbers: i32[] = [20, 22];
+            const labels: string[] = ["twenty", "two"];
+            await load();
+            console.log(numbers[0] + numbers[1]);
+            console.log(labels[0]);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-array-locals-{}", std::process::id()));
+    compile(
+        &program,
+        "async_array_locals",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.local.numbers"));
+    assert!(ir.contains("async.frame.local.labels"));
+    assert!(ir.contains("async.drop.numbers.data"));
+    assert!(ir.contains("async.drop.labels.data"));
+    assert!(ir.contains("release.local.array"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn rejects_dynamic_string_array_locals_without_element_ownership_proof() {
+    let error = compile_error(
+        r#"
+            async function load(): Promise<void> {}
+            async function main(): Promise<void> {
+                const labels: string[] = "twenty,two".split(",");
+                await load();
+                console.log(labels[0]);
+            }
+        "#,
+    );
+    assert!(error.contains("async frame storage for non-Copy local `labels`"));
+}
+
+#[test]
 fn emits_async_main_for_the_tokio_runtime() {
     let source = r#"
         async function main(): Promise<void> {

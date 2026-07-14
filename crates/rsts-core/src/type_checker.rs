@@ -1415,11 +1415,22 @@ impl TypeChecker {
                         || self.async_owned_string_initializer(value)
                 })
                 && self.async_mutable_string_assignments_supported(body, name);
+            let owned_array = !*mutable
+                && value.as_ref().is_some_and(|value| match value.kind() {
+                    ExprKind::ArrayLit(values) if async_copy_array(&ty) => values
+                        .iter()
+                        .all(|value| !matches!(value.kind(), ExprKind::Spread(_))),
+                    ExprKind::ArrayLit(values) if async_string_array(&ty) => values
+                        .iter()
+                        .all(|value| matches!(value.kind(), ExprKind::StrLit(_))),
+                    _ => false,
+                });
             if !ty.is_copy()
                 && !static_string
                 && !async_promise_handle(&ty)
                 && !owned_string
                 && !tracked_string
+                && !owned_array
             {
                 self.error_at_with_subject(
                     "async-owned-local-unsupported",

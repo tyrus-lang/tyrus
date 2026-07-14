@@ -1125,6 +1125,25 @@ fn owned_async_local_points_at_the_declaration_and_related_await() {
 }
 
 #[test]
+fn dynamic_array_async_local_explains_the_supported_literal_form() {
+    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nconst labels: string[] = \"twenty,two\".split(\",\");\nawait load();\nconsole.log(labels[0]);\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-owned-local-unsupported")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let declaration = source.find("labels").unwrap();
+    assert_eq!(diagnostic.range, declaration..declaration + "labels".len());
+    assert_eq!(diagnostic.related.len(), 1);
+    assert_eq!(&source[diagnostic.related[0].range.clone()], "await");
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("`const` array literal")));
+}
+
+#[test]
 fn repeated_validator_warning_points_at_repeated_decorator() {
     let source = "interface UserInput { @email() @email(\"invalid e-mail\") email: string; }";
     let analysis = analyze(source);
