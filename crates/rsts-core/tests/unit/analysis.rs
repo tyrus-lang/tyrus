@@ -1144,6 +1144,28 @@ fn dynamic_array_async_local_explains_the_supported_literal_form() {
 }
 
 #[test]
+fn dynamic_object_async_local_explains_the_supported_static_form() {
+    let source = "interface Snapshot { label: string; }\nasync function load(): Promise<void> {}\nasync function main(): Promise<void> {\nconst snapshot: Snapshot = { label: \"ready\".toUpperCase() };\nawait load();\nconsole.log(snapshot.label);\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-owned-local-unsupported")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let declaration = source.find("snapshot").unwrap();
+    assert_eq!(
+        diagnostic.range,
+        declaration..declaration + "snapshot".len()
+    );
+    assert_eq!(diagnostic.related.len(), 1);
+    assert_eq!(&source[diagnostic.related[0].range.clone()], "await");
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("required fields are Copy values")));
+}
+
+#[test]
 fn repeated_validator_warning_points_at_repeated_decorator() {
     let source = "interface UserInput { @email() @email(\"invalid e-mail\") email: string; }";
     let analysis = analyze(source);

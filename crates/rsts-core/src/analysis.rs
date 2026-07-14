@@ -741,7 +741,11 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                         ),
                     });
                 }
-                if message.contains("[]") {
+                if message.contains("async object local") {
+                    help.push(format!(
+                        "initialize `{name}` as a `const` object literal whose required fields are Copy values, string literals, or string-literal arrays, or move its declaration after the suspension"
+                    ));
+                } else if message.contains("[]") {
                     help.push(format!(
                         "initialize `{name}` as an array literal with Copy elements or string literals, use a fresh Copy-element array method result or `string.split`, keep mutable Copy-array assignments on fresh owned forms and mutable string-array assignments on string literals or `string.split`, or move its declaration after the suspension"
                     ));

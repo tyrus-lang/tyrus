@@ -7,6 +7,7 @@ use crate::ast::{
 };
 use crate::async_types::{
     owned_copy_array_frame_method, owned_string_array_frame_method, owned_string_frame_method,
+    static_string_array_frame_literal,
 };
 use crate::borrow_checker::closure_capture_names;
 use crate::span::Span;
@@ -1425,17 +1426,29 @@ impl TypeChecker {
                     && self.async_mutable_copy_array_assignments_supported(body, name)
                 || async_string_array(&ty)
                     && self.async_mutable_string_array_assignments_supported(body, name));
+            let static_object = !*mutable
+                && value
+                    .as_ref()
+                    .is_some_and(|value| self.async_static_object_initializer(&ty, value));
             if !ty.is_copy()
                 && !static_string
                 && !async_promise_handle(&ty)
                 && !owned_string
                 && !tracked_string
                 && !owned_array
+                && !static_object
             {
+                let local_kind = if matches!(ty, Type::Object(_))
+                    || matches!(&ty, Type::Named(type_name) if self.interfaces.contains_key(type_name))
+                {
+                    "object local"
+                } else {
+                    "local"
+                };
                 self.error_at_with_subject(
                     "async-owned-local-unsupported",
                     format!(
-                        "async local `{name}` of type `{ty}` requires owned frame storage that is not implemented yet"
+                        "async {local_kind} `{name}` of type `{ty}` requires owned frame storage that is not implemented yet"
                     ),
                     statement.span,
                     name.clone(),
@@ -1459,6 +1472,32 @@ impl TypeChecker {
             ExprKind::MethodCall { .. } => self.async_owned_string_initializer(object),
             _ => false,
         }
+    }
+
+    fn async_static_object_initializer(&mut self, ty: &Type, expression: &Expr) -> bool {
+        let ExprKind::ObjectLit(values) = expression.kind() else {
+            return false;
+        };
+        let fields = match ty {
+            Type::Named(name) => self.interfaces.get(name).cloned(),
+            Type::Object(fields) => Some(fields.clone()),
+            _ => None,
+        };
+        fields.is_some_and(|fields| {
+            fields.iter().all(|field| {
+                if field.optional {
+                    return false;
+                }
+                let Some((_, value)) = values.iter().find(|(name, _)| name == &field.name) else {
+                    return false;
+                };
+                let field_type = self.resolve_type_annotation(&field_value_type(field));
+                field_type.is_copy()
+                    || matches!(field_type, Type::Str)
+                        && matches!(value.kind(), ExprKind::StrLit(_))
+                    || async_string_array(&field_type) && static_string_array_frame_literal(value)
+            })
+        })
     }
 
     fn async_owned_copy_array_initializer(&self, expression: &Expr) -> bool {

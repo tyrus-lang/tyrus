@@ -1257,6 +1257,55 @@ fn rejects_element_and_in_place_mutation_of_async_string_array_locals() {
 }
 
 #[test]
+fn accepts_static_object_literals_across_async_suspensions() {
+    let source = r#"
+        interface Snapshot {
+            count: i32;
+            label: string;
+            tags: string[];
+        }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const snapshot: Snapshot = {
+                count: 42,
+                label: "ready",
+                tags: ["async", "frame"],
+            };
+            await load();
+            console.log(snapshot.count);
+            console.log(snapshot.label);
+            console.log(snapshot.tags[0]);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_dynamic_or_optional_object_locals_across_async_suspensions() {
+    let dynamic = r#"
+        interface Snapshot { label: string; }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const snapshot: Snapshot = { label: "ready".toUpperCase() };
+            await load();
+            console.log(snapshot.label);
+        }
+    "#;
+    assert_error(dynamic, "async-owned-local-unsupported");
+
+    let optional = r#"
+        interface Snapshot { count?: i32; }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const snapshot: Snapshot = {};
+            await load();
+            console.log(snapshot.count ?? 0);
+        }
+    "#;
+    assert_error(optional, "async-owned-local-unsupported");
+}
+
+#[test]
 fn accepts_supported_async_parameter_frames_and_rejects_owned_array_fields() {
     let source = r#"
         async function optional(value?: i32): Promise<void> {}

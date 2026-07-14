@@ -1,6 +1,6 @@
 //! Public native types shared by async analysis, code generation, and editors.
 
-use crate::ast::{Field, Type};
+use crate::ast::{Expr, ExprKind, Field, Type};
 use crate::span::Span;
 use std::collections::HashMap;
 
@@ -77,4 +77,14 @@ pub fn owned_copy_array_frame_method(method: &str) -> bool {
 /// element are newly allocated and may therefore receive deep cleanup.
 pub fn owned_string_array_frame_method(method: &str) -> bool {
     method == "split"
+}
+
+/// Whether an array literal owns only its pointer buffer while every string
+/// element refers to static literal storage.
+pub fn static_string_array_frame_literal(expression: &Expr) -> bool {
+    matches!(
+        expression.kind(),
+        ExprKind::ArrayLit(values)
+            if values.iter().all(|value| matches!(value.kind(), ExprKind::StrLit(_)))
+    )
 }

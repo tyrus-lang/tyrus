@@ -5,6 +5,7 @@ use rsts_core::ast::ExprKind;
 use rsts_core::ast::StmtKind;
 use rsts_core::async_types::{
     owned_copy_array_frame_method, owned_string_array_frame_method, owned_string_frame_method,
+    static_string_array_frame_literal,
 };
 use rsts_core::span::Span;
 
@@ -18,6 +19,7 @@ enum AsyncLocalStorage {
     OwnedStringArray,
     TrackedCopyArray,
     TrackedStringArray,
+    StaticObject,
 }
 
 impl<'ctx> Codegen<'ctx> {
@@ -437,17 +439,34 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn async_string_array_ownership_mode(&self, expression: &Expr) -> Option<u64> {
-        if matches!(
-            expression.kind(),
-            ExprKind::ArrayLit(values)
-                if values.iter().all(|value| matches!(value.kind(), ExprKind::StrLit(_)))
-        ) {
+        if static_string_array_frame_literal(expression) {
             Some(1)
         } else if self.async_owned_string_array_expression(expression) {
             Some(2)
         } else {
             None
         }
+    }
+
+    fn async_static_object_expression(&self, ty: &Type, expression: &Expr) -> bool {
+        let ExprKind::ObjectLit(values) = expression.kind() else {
+            return false;
+        };
+        self.async_object_fields(ty).is_some_and(|fields| {
+            fields.iter().all(|field| {
+                if field.optional {
+                    return false;
+                }
+                let Some((_, value)) = values.iter().find(|(name, _)| name == &field.name) else {
+                    return false;
+                };
+                let field_type = self.resolve_type(&field_storage_type(field));
+                field_type.is_copy()
+                    || matches!(transparent_codegen_type(&field_type), Type::Str)
+                        && matches!(value.kind(), ExprKind::StrLit(_))
+                    || async_string_array(&field_type) && static_string_array_frame_literal(value)
+            })
+        })
     }
 
     pub(super) fn store_concrete_type(&mut self, name: &str, concrete: Type) {
@@ -2132,6 +2151,12 @@ impl<'ctx> Codegen<'ctx> {
                             Some(2) => AsyncLocalStorage::OwnedStringArray,
                             _ => AsyncLocalStorage::None,
                         }
+                    } else if !*mutable
+                        && value.as_ref().is_some_and(|value| {
+                            self.async_static_object_expression(&resolved, value)
+                        })
+                    {
+                        AsyncLocalStorage::StaticObject
                     } else {
                         AsyncLocalStorage::None
                     };
@@ -2148,10 +2173,12 @@ impl<'ctx> Codegen<'ctx> {
                             | AsyncLocalStorage::OwnedStringArray
                             | AsyncLocalStorage::TrackedStringArray
                     );
+                    let supported_object = matches!(local_storage, AsyncLocalStorage::StaticObject);
                     if !resolved.is_copy()
                         && !promise_handle
                         && !supported_string
                         && !supported_array
+                        && !supported_object
                     {
                         return Err(format!(
                             "error: async frame storage for non-Copy local `{name}` of type `{}` is not implemented yet",
@@ -3575,6 +3602,78 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_call(free, &[data.into()], "").unwrap();
             self.builder.build_unconditional_branch(next).unwrap();
             self.builder.position_at_end(next);
+        }
+        for (index, (local_name, local_type, storage)) in frame_locals.iter().enumerate() {
+            if !matches!(storage, AsyncLocalStorage::StaticObject) {
+                continue;
+            }
+            let Some(fields) = self.async_object_fields(local_type) else {
+                continue;
+            };
+            let object_type = self.llvm_type(local_type).into_struct_type();
+            let object_slot = self
+                .builder
+                .build_struct_gep(
+                    frame_type,
+                    frame,
+                    (index + frame_params.len() + 2) as u32,
+                    &format!("async.drop.{local_name}.slot"),
+                )
+                .unwrap();
+            for (field_index, field) in fields.iter().enumerate() {
+                let field_type = self.resolve_type(&field_storage_type(field));
+                if !async_string_array(&field_type) {
+                    continue;
+                }
+                let field_slot = self
+                    .builder
+                    .build_struct_gep(
+                        object_type,
+                        object_slot,
+                        field_index as u32,
+                        &format!("async.drop.{local_name}.{}.slot", field.name),
+                    )
+                    .unwrap();
+                let array = self
+                    .builder
+                    .build_load(
+                        self.llvm_type(&field_type),
+                        field_slot,
+                        &format!("async.drop.{local_name}.{}", field.name),
+                    )
+                    .unwrap()
+                    .into_struct_value();
+                let data = self
+                    .builder
+                    .build_extract_value(
+                        array,
+                        0,
+                        &format!("async.drop.{local_name}.{}.data", field.name),
+                    )
+                    .unwrap()
+                    .into_pointer_value();
+                let release = self
+                    .context
+                    .append_basic_block(drop, "release.static.object.string.array");
+                let next = self
+                    .context
+                    .append_basic_block(drop, "next.static.object.string.array");
+                let present = self
+                    .builder
+                    .build_is_not_null(
+                        data,
+                        &format!("async.drop.{local_name}.{}.present", field.name),
+                    )
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(present, release, next)
+                    .unwrap();
+                self.builder.position_at_end(release);
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder.build_call(free, &[data.into()], "").unwrap();
+                self.builder.build_unconditional_branch(next).unwrap();
+                self.builder.position_at_end(next);
+            }
         }
         for (index, parameter) in frame_params
             .iter()

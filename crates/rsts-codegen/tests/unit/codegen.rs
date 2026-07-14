@@ -950,6 +950,49 @@ fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits() {
 }
 
 #[test]
+fn stores_static_object_locals_and_releases_nested_array_buffers_across_awaits() {
+    let source = r#"
+        interface Snapshot {
+            count: i32;
+            label: string;
+            tags: string[];
+        }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const snapshot: Snapshot = {
+                count: 42,
+                label: "ready",
+                tags: ["async", "frame"],
+            };
+            await load();
+            console.log(snapshot.count);
+            console.log(snapshot.label);
+            console.log(snapshot.tags[0]);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-static-object-local-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_static_object_local",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.local.snapshot"));
+    assert!(ir.contains("async.drop.snapshot.tags.slot"));
+    assert!(ir.contains("async.drop.snapshot.tags.data"));
+    assert!(ir.contains("release.static.object.string.array"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_async_main_for_the_tokio_runtime() {
     let source = r#"
         async function main(): Promise<void> {
