@@ -52,3 +52,29 @@ pub fn owned_string_frame_method(method: &str) -> bool {
             | "padEnd"
     )
 }
+
+/// Whether an array-producing method returns a fresh element buffer. This is
+/// sufficient ownership proof for arrays whose elements are Copy values.
+pub fn owned_copy_array_frame_method(method: &str) -> bool {
+    matches!(
+        method,
+        "of" | "from"
+            | "map"
+            | "filter"
+            | "toSorted"
+            | "slice"
+            | "concat"
+            | "toReversed"
+            | "with"
+            | "values"
+            | "keys"
+            | "flat"
+            | "flatMap"
+    )
+}
+
+/// Whether a string method returns an array whose buffer and every string
+/// element are newly allocated and may therefore receive deep cleanup.
+pub fn owned_string_array_frame_method(method: &str) -> bool {
+    method == "split"
+}

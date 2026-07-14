@@ -815,18 +815,100 @@ fn stores_and_releases_const_array_literals_across_awaits() {
 }
 
 #[test]
-fn rejects_dynamic_string_array_locals_without_element_ownership_proof() {
-    let error = compile_error(
-        r#"
-            async function load(): Promise<void> {}
-            async function main(): Promise<void> {
-                const labels: string[] = "twenty,two".split(",");
-                await load();
-                console.log(labels[0]);
-            }
-        "#,
-    );
-    assert!(error.contains("async frame storage for non-Copy local `labels`"));
+fn deeply_releases_owned_string_array_locals_across_awaits() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const labels: string[] = "twenty,two".split(",");
+            await load();
+            console.log(labels[0]);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-owned-string-array-local-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_owned_string_array_local",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.local.labels"));
+    assert!(ir.contains("@rsts_array_drop_string_contents"));
+    assert!(ir.contains("async.drop.labels.slot"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn releases_fresh_copy_array_method_results_across_awaits() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const source: i32[] = [20, 22];
+            const reversed: i32[] = source.toReversed();
+            await load();
+            console.log(reversed[0] + reversed[1]);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-copy-array-method-local-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_copy_array_method_local",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.local.reversed"));
+    assert!(ir.contains("async.drop.reversed.data"));
+    assert!(ir.contains("release.local.array"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn replaces_and_releases_mutable_copy_array_locals_across_awaits() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let values: i32[] = [20, 22];
+            await load();
+            values = values.toReversed();
+            await load();
+            console.log(values[0]);
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-mutable-copy-array-local-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_mutable_copy_array_local",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.local.values"));
+    assert!(ir.contains("release.reassigned.async.array"));
+    assert!(ir.contains("async.local.values.old.data"));
+    assert!(ir.contains("async.drop.values.data"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
 }
 
 #[test]

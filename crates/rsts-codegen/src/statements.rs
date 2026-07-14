@@ -121,9 +121,15 @@ impl<'ctx> Codegen<'ctx> {
 
             StmtKind::Assign { name, op, value } => {
                 let string_ownership = self.async_frame_string_ownership(name);
+                let tracked_copy_array = self.async_frame_tracks_copy_array(name);
                 if string_ownership.is_some() && !matches!(op, AssignOp::Assign) {
                     return Err(format!(
                         "error: compound assignment for mutable async string local `{name}` does not have ownership-safe lowering yet"
+                    ));
+                }
+                if tracked_copy_array && !matches!(op, AssignOp::Assign) {
+                    return Err(format!(
+                        "error: compound assignment for mutable async array local `{name}` does not have ownership-safe lowering yet"
                     ));
                 }
                 if matches!(
@@ -247,6 +253,13 @@ impl<'ctx> Codegen<'ctx> {
                         val.into_pointer_value(),
                         new_owned,
                     );
+                } else if tracked_copy_array {
+                    if !self.async_owned_copy_array_expression(value) {
+                        return Err(format!(
+                            "error: assignment to mutable async array local `{name}` requires a fresh owned buffer"
+                        ));
+                    }
+                    self.replace_async_copy_array_local(fn_val, name, ptr, val.into_struct_value());
                 } else {
                     self.builder.build_store(ptr, val).unwrap();
                 }
@@ -827,6 +840,48 @@ impl<'ctx> Codegen<'ctx> {
                 self.context.bool_type().const_int(new_owned as u64, false),
             )
             .unwrap();
+    }
+
+    fn replace_async_copy_array_local(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        name: &str,
+        slot: PointerValue<'ctx>,
+        value: StructValue<'ctx>,
+    ) {
+        let array_type = value.get_type();
+        let old_value = self
+            .builder
+            .build_load(array_type, slot, &format!("async.local.{name}.old"))
+            .unwrap()
+            .into_struct_value();
+        let old_data = self
+            .builder
+            .build_extract_value(old_value, 0, &format!("async.local.{name}.old.data"))
+            .unwrap()
+            .into_pointer_value();
+        let release = self
+            .context
+            .append_basic_block(function, "release.reassigned.async.array");
+        let store = self
+            .context
+            .append_basic_block(function, "store.reassigned.async.array");
+        let present = self
+            .builder
+            .build_is_not_null(old_data, &format!("async.local.{name}.old.present"))
+            .unwrap();
+        self.builder
+            .build_conditional_branch(present, release, store)
+            .unwrap();
+        self.builder.position_at_end(release);
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[old_data.into()], "")
+            .unwrap();
+        self.builder.build_unconditional_branch(store).unwrap();
+        self.builder.position_at_end(store);
+        self.builder.build_store(slot, value).unwrap();
     }
 
     pub(super) fn emit_logical_assignment(

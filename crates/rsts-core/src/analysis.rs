@@ -743,7 +743,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 }
                 if message.contains("[]") {
                     help.push(format!(
-                        "initialize `{name}` as a `const` array literal with Copy elements or string literals, move its declaration after the suspension, or wait for typed deep cleanup of dynamic array elements"
+                        "initialize `{name}` as an array literal with Copy elements or string literals, use a fresh Copy-element array method result or `string.split`, keep mutable Copy-array assignments on those fresh owned forms, or move its declaration after the suspension"
                     ));
                 } else if message.contains("`string`") {
                     help.push(format!(

@@ -1155,13 +1155,46 @@ fn accepts_const_array_literals_across_async_suspensions() {
 }
 
 #[test]
-fn rejects_dynamic_string_array_async_locals_without_element_ownership_proof() {
+fn accepts_owned_dynamic_array_async_locals() {
     let source = r#"
         async function load(): Promise<void> {}
         async function main(): Promise<void> {
             const labels: string[] = "twenty,two".split(",");
+            const source: i32[] = [20, 22];
+            const reversed: i32[] = source.toReversed();
             await load();
             console.log(labels[0]);
+            console.log(reversed[0] + reversed[1]);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_mutable_owned_copy_array_async_locals() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let values: i32[] = [20, 22];
+            await load();
+            values = values.toReversed();
+            await load();
+            console.log(values[0]);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_mutable_copy_array_assignment_without_proven_ownership() {
+    let source = r#"
+        function values(): i32[] { return [20, 22]; }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let current: i32[] = [20, 22];
+            await load();
+            current = values();
+            console.log(current[0]);
         }
     "#;
     assert_error(source, "async-owned-local-unsupported");

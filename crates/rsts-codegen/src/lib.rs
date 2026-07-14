@@ -70,6 +70,8 @@ pub struct Codegen<'ctx> {
     async_frame_slots: Vec<HashMap<String, (PointerValue<'ctx>, Type)>>,
     /// Ownership bits paired with mutable string locals stored in async frames.
     async_frame_string_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
+    /// Mutable Copy-element arrays whose frame-owned buffer must be replaced safely.
+    async_frame_tracked_copy_arrays: Vec<HashSet<String>>,
     type_aliases: HashMap<String, Type>,
     interfaces: HashMap<String, Vec<Field>>,
     /// Resolved enums, keyed by name, for member lowering and repr resolution.

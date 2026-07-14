@@ -5,7 +5,9 @@ use crate::ast::{
     MatchPattern, Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type,
     ValidatorDecorator,
 };
-use crate::async_types::owned_string_frame_method;
+use crate::async_types::{
+    owned_copy_array_frame_method, owned_string_array_frame_method, owned_string_frame_method,
+};
 use crate::borrow_checker::closure_capture_names;
 use crate::span::Span;
 use crate::validators::{
@@ -1415,16 +1417,12 @@ impl TypeChecker {
                         || self.async_owned_string_initializer(value)
                 })
                 && self.async_mutable_string_assignments_supported(body, name);
-            let owned_array = !*mutable
-                && value.as_ref().is_some_and(|value| match value.kind() {
-                    ExprKind::ArrayLit(values) if async_copy_array(&ty) => values
-                        .iter()
-                        .all(|value| !matches!(value.kind(), ExprKind::Spread(_))),
-                    ExprKind::ArrayLit(values) if async_string_array(&ty) => values
-                        .iter()
-                        .all(|value| matches!(value.kind(), ExprKind::StrLit(_))),
-                    _ => false,
-                });
+            let owned_array = value.as_ref().is_some_and(|value| {
+                async_copy_array(&ty) && self.async_owned_copy_array_initializer(value)
+                    || async_string_array(&ty) && self.async_owned_string_array_initializer(value)
+            }) && (!*mutable
+                || async_copy_array(&ty)
+                    && self.async_mutable_copy_array_assignments_supported(body, name));
             if !ty.is_copy()
                 && !static_string
                 && !async_promise_handle(&ty)
@@ -1457,6 +1455,26 @@ impl TypeChecker {
                 .lookup(name)
                 .is_some_and(|symbol| matches!(&symbol.ty, ValueType::Known(Type::Str))),
             ExprKind::MethodCall { .. } => self.async_owned_string_initializer(object),
+            _ => false,
+        }
+    }
+
+    fn async_owned_copy_array_initializer(&self, expression: &Expr) -> bool {
+        match expression.kind() {
+            ExprKind::ArrayLit(values) => values
+                .iter()
+                .all(|value| !matches!(value.kind(), ExprKind::Spread(_))),
+            ExprKind::MethodCall { method, .. } => owned_copy_array_frame_method(method),
+            _ => false,
+        }
+    }
+
+    fn async_owned_string_array_initializer(&self, expression: &Expr) -> bool {
+        match expression.kind() {
+            ExprKind::ArrayLit(values) => values
+                .iter()
+                .all(|value| matches!(value.kind(), ExprKind::StrLit(_))),
+            ExprKind::MethodCall { method, .. } => owned_string_array_frame_method(method),
             _ => false,
         }
     }
@@ -1528,6 +1546,76 @@ impl TypeChecker {
                 self.async_mutable_string_assignments_supported(then_block, name)
                     && else_block.as_ref().is_none_or(|body| {
                         self.async_mutable_string_assignments_supported(body, name)
+                    })
+            }
+            _ => true,
+        })
+    }
+
+    fn async_mutable_copy_array_assignments_supported(&self, body: &[Stmt], name: &str) -> bool {
+        body.iter().all(|statement| match statement.kind() {
+            StmtKind::Assign {
+                name: target,
+                op,
+                value,
+            } if target == name => {
+                matches!(op, AssignOp::Assign) && self.async_owned_copy_array_initializer(value)
+            }
+            StmtKind::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                self.async_mutable_copy_array_assignments_supported(try_body, name)
+                    && self.async_mutable_copy_array_assignments_supported(catch_body, name)
+                    && finally_body.as_ref().is_none_or(|body| {
+                        self.async_mutable_copy_array_assignments_supported(body, name)
+                    })
+            }
+            StmtKind::While { body, .. }
+            | StmtKind::DoWhile { body, .. }
+            | StmtKind::ForOf { body, .. }
+            | StmtKind::ForIn { body, .. } => {
+                self.async_mutable_copy_array_assignments_supported(body, name)
+            }
+            StmtKind::For {
+                init, update, body, ..
+            } => {
+                self.async_mutable_copy_array_assignments_supported(
+                    std::slice::from_ref(init.as_ref()),
+                    name,
+                ) && self.async_mutable_copy_array_assignments_supported(
+                    std::slice::from_ref(update.as_ref()),
+                    name,
+                ) && self.async_mutable_copy_array_assignments_supported(body, name)
+            }
+            StmtKind::Switch { cases, default, .. } => {
+                cases.iter().all(|case| {
+                    self.async_mutable_copy_array_assignments_supported(&case.body, name)
+                }) && default.as_ref().is_none_or(|body| {
+                    self.async_mutable_copy_array_assignments_supported(body, name)
+                })
+            }
+            StmtKind::Match { arms, default, .. } => {
+                arms.iter()
+                    .all(|arm| self.async_mutable_copy_array_assignments_supported(&arm.body, name))
+                    && default.as_ref().is_none_or(|body| {
+                        self.async_mutable_copy_array_assignments_supported(body, name)
+                    })
+            }
+            StmtKind::Expr(Expr {
+                kind:
+                    ExprKind::If {
+                        then_block,
+                        else_block,
+                        ..
+                    },
+                ..
+            }) => {
+                self.async_mutable_copy_array_assignments_supported(then_block, name)
+                    && else_block.as_ref().is_none_or(|body| {
+                        self.async_mutable_copy_array_assignments_supported(body, name)
                     })
             }
             _ => true,
