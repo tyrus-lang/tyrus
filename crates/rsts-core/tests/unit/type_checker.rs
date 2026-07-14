@@ -1064,6 +1064,26 @@ fn accepts_async_function_returning_promise_payload() {
 }
 
 #[test]
+fn accepts_owned_string_arrays_and_nested_objects_as_async_payloads() {
+    let source = r#"
+        interface Metadata { label: string; aliases: string[]; }
+        interface Result { status: i32; metadata: Metadata; }
+
+        async function labels(): Promise<string[]> {
+            return ["ready", "done"];
+        }
+
+        async function result(): Promise<Result> {
+            return {
+                status: 200,
+                metadata: { label: "ready", aliases: ["ok"] },
+            };
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn reports_async_closure_captures_before_codegen() {
     let source = r#"
         function setup(): void {

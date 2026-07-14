@@ -1315,7 +1315,7 @@ impl TypeChecker {
     fn check_async_codegen_boundaries(&mut self, params: &[Param], ret_type: &Type, body: &[Stmt]) {
         if let Some(payload) = promise_payload(ret_type) {
             let payload = self.resolve_type_annotation(payload);
-            if !async_codegen_payload_supported(&payload) {
+            if !self.async_codegen_payload_supported(&payload) {
                 self.error(
                     "async-owned-payload-unsupported",
                     format!(
@@ -1786,8 +1786,21 @@ impl TypeChecker {
                 field_type.is_copy()
                     || matches!(field_type, Type::Str)
                     || async_string_array(&field_type)
+                    || self.async_frame_object(&field_type)
             })
         })
+    }
+
+    fn async_codegen_payload_supported(&mut self, ty: &Type) -> bool {
+        let ty = self.resolve_type_annotation(ty);
+        if matches!(ty, Type::Void | Type::Str) || ty.is_copy() {
+            return true;
+        }
+        match &ty {
+            Type::Array(element) => element.is_copy() || matches!(element.as_ref(), Type::Str),
+            Type::Named(_) | Type::Object(_) => self.async_frame_object(&ty),
+            _ => false,
+        }
     }
 
     fn check_stmt(&mut self, statement: &Stmt) {
@@ -8723,14 +8736,6 @@ impl TypeChecker {
             subject: subject.map(str::to_string),
             prefer_declaration: false,
         });
-    }
-}
-
-fn async_codegen_payload_supported(ty: &Type) -> bool {
-    match ty {
-        Type::Void | Type::Str => true,
-        Type::Array(element) => element.is_copy(),
-        ty => ty.is_copy(),
     }
 }
 

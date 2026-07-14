@@ -1953,7 +1953,7 @@ impl<'ctx> Codegen<'ctx> {
                     .to_string(),
             );
         }
-        if !async_payload_supported(&payload_type) {
+        if !self.async_payload_supported(&payload_type) {
             return Err(format!(
                 "error: async return payload `{payload_type}` does not have an ownership-safe cleanup implementation yet"
             ));
@@ -3077,79 +3077,8 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_call(free, &[data.into()], "").unwrap();
             }
             return Ok(());
-        } else if let Some(fields) = self.async_object_fields(&parameter.ty) {
-            let object_type = self.llvm_type(&parameter.ty).into_struct_type();
-            let source_object = self
-                .builder
-                .build_alloca(object_type, "async.param.object.source")
-                .unwrap();
-            self.builder.build_store(source_object, value).unwrap();
-            self.builder.build_store(slot, value).unwrap();
-            for (index, field) in fields.iter().enumerate() {
-                let field_type = self.resolve_type(&field_storage_type(field));
-                let field_slot = self
-                    .builder
-                    .build_struct_gep(
-                        object_type,
-                        slot,
-                        index as u32,
-                        &format!("async.param.object.{}.slot", field.name),
-                    )
-                    .map_err(|error| error.to_string())?;
-                let source_field = self
-                    .builder
-                    .build_struct_gep(
-                        object_type,
-                        source_object,
-                        index as u32,
-                        &format!("async.param.object.{}.source", field.name),
-                    )
-                    .map_err(|error| error.to_string())?;
-                if matches!(transparent_codegen_type(&field_type), Type::Str) {
-                    let source = self
-                        .builder
-                        .build_load(pointer, source_field, "async.param.object.string")
-                        .map_err(|error| error.to_string())?
-                        .into_pointer_value();
-                    let strdup =
-                        self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
-                    let cloned = self
-                        .builder
-                        .build_call(
-                            strdup,
-                            &[source.into()],
-                            &format!("async.param.object.{}.clone", field.name),
-                        )
-                        .unwrap()
-                        .try_as_basic_value()
-                        .basic()
-                        .unwrap();
-                    self.builder.build_store(field_slot, cloned).unwrap();
-                } else if async_string_array(&field_type) {
-                    let clone = self.declare_libc_fn(
-                        "rsts_array_clone_strings",
-                        &[pointer.into(), pointer.into()],
-                        Some(self.context.i32_type().into()),
-                    );
-                    let status = self
-                        .builder
-                        .build_call(
-                            clone,
-                            &[source_field.into(), field_slot.into()],
-                            &format!("async.param.object.{}.array.clone", field.name),
-                        )
-                        .unwrap()
-                        .try_as_basic_value()
-                        .basic()
-                        .unwrap()
-                        .into_int_value();
-                    self.emit_abort_if_negative(
-                        status,
-                        "async parameter",
-                        "async.param.object.array",
-                    )?;
-                }
-            }
+        } else if self.async_object_fields(&parameter.ty).is_some() {
+            self.emit_async_clone_value_into(slot, value, &parameter.ty)?;
             return Ok(());
         }
         self.builder.build_store(slot, value).unwrap();
@@ -3248,8 +3177,23 @@ impl<'ctx> Codegen<'ctx> {
                 field_type.is_copy()
                     || matches!(transparent_codegen_type(&field_type), Type::Str)
                     || async_string_array(&field_type)
+                    || self.async_frame_object(&field_type)
             })
         })
+    }
+
+    fn async_payload_supported(&self, ty: &Type) -> bool {
+        let ty = self.resolve_type(ty);
+        if matches!(transparent_codegen_type(&ty), Type::Void | Type::Str) || ty.is_copy() {
+            return true;
+        }
+        match transparent_codegen_type(&ty) {
+            Type::Array(element) => {
+                element.is_copy() || matches!(transparent_codegen_type(element), Type::Str)
+            }
+            Type::Named(_) | Type::Object(_) => self.async_frame_object(&ty),
+            _ => false,
+        }
     }
 
     fn emit_async_frame_drop(
@@ -3775,9 +3719,9 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
         }
         for (parameter_index, parameter) in frame_params.iter().enumerate() {
-            let Some(fields) = self.async_object_fields(&parameter.ty) else {
+            if self.async_object_fields(&parameter.ty).is_none() {
                 continue;
-            };
+            }
             let object_slot = self
                 .builder
                 .build_struct_gep(
@@ -3787,59 +3731,8 @@ impl<'ctx> Codegen<'ctx> {
                     &format!("async.drop.{}.slot", parameter.storage_name),
                 )
                 .unwrap();
-            let object_type = self.llvm_type(&parameter.ty).into_struct_type();
-            for (field_index, field) in fields.iter().enumerate() {
-                let field_type = self.resolve_type(&field_storage_type(field));
-                let field_slot = self
-                    .builder
-                    .build_struct_gep(
-                        object_type,
-                        object_slot,
-                        field_index as u32,
-                        &format!("async.drop.{}.{}.slot", parameter.storage_name, field.name),
-                    )
-                    .unwrap();
-                if async_string_array(&field_type) {
-                    self.builder
-                        .build_call(drop_string_array, &[field_slot.into()], "")
-                        .unwrap();
-                    continue;
-                }
-                if !matches!(transparent_codegen_type(&field_type), Type::Str) {
-                    continue;
-                }
-                let value = self
-                    .builder
-                    .build_load(
-                        pointer,
-                        field_slot,
-                        &format!("async.drop.{}.{}", parameter.storage_name, field.name),
-                    )
-                    .unwrap()
-                    .into_pointer_value();
-                let release = self
-                    .context
-                    .append_basic_block(drop, "release.object.string");
-                let next = self.context.append_basic_block(drop, "next.object.string");
-                let present = self
-                    .builder
-                    .build_is_not_null(
-                        value,
-                        &format!(
-                            "async.drop.{}.{}.present",
-                            parameter.storage_name, field.name
-                        ),
-                    )
-                    .unwrap();
-                self.builder
-                    .build_conditional_branch(present, release, next)
-                    .unwrap();
-                self.builder.position_at_end(release);
-                let free = self.declare_libc_fn("free", &[pointer.into()], None);
-                self.builder.build_call(free, &[value.into()], "").unwrap();
-                self.builder.build_unconditional_branch(next).unwrap();
-                self.builder.position_at_end(next);
-            }
+            self.emit_async_drop_value_in_place(drop, object_slot, &parameter.ty)
+                .unwrap();
         }
         let free = self.declare_libc_fn("free", &[pointer.into()], None);
         self.builder.build_call(free, &[frame.into()], "").unwrap();
@@ -4008,28 +3901,44 @@ impl<'ctx> Codegen<'ctx> {
         transferred: bool,
     ) {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let value = if !transferred && matches!(transparent_codegen_type(value_type), Type::Str) {
-            let strdup = self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
-            self.builder
-                .build_call(
-                    strdup,
-                    &[value.into_pointer_value().into()],
-                    "async.payload.string.clone",
-                )
-                .unwrap()
-                .try_as_basic_value()
-                .basic()
-                .unwrap()
-        } else {
-            value
-        };
         let payload = self
             .heap_alloc(self.llvm_type(value_type), "async.payload")
             .unwrap();
-        self.builder.build_store(payload, value).unwrap();
+        if transferred {
+            self.builder.build_store(payload, value).unwrap();
+        } else {
+            self.emit_async_clone_value_into(payload, value, value_type)
+                .unwrap();
+        }
         let drop_symbol = match transparent_codegen_type(value_type) {
             Type::Str => "rsts_drop_async_string",
             Type::Array(element) if element.is_copy() => "rsts_drop_async_copy_array",
+            Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str) => {
+                "rsts_drop_async_string_array"
+            }
+            Type::Named(_) | Type::Object(_) => {
+                let drop_payload = self.emit_async_object_payload_drop(value_type).unwrap();
+                let fulfill = self.declare_libc_fn(
+                    "rsts_promise_fulfill",
+                    &[pointer.into(), pointer.into(), pointer.into()],
+                    Some(self.context.i32_type().into()),
+                );
+                self.builder
+                    .build_call(
+                        fulfill,
+                        &[
+                            result.into(),
+                            payload.into(),
+                            drop_payload.as_global_value().as_pointer_value().into(),
+                        ],
+                        "async.fulfill.value",
+                    )
+                    .unwrap();
+                self.builder
+                    .build_return(Some(&self.context.i32_type().const_int(1, false)))
+                    .unwrap();
+                return;
+            }
             _ => "rsts_drop_async_box",
         };
         let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
@@ -4052,6 +3961,190 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_return(Some(&self.context.i32_type().const_int(1, false)))
             .unwrap();
+    }
+
+    fn emit_async_clone_value_into(
+        &mut self,
+        destination: PointerValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> Result<(), String> {
+        let ty = self.resolve_type(ty);
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        match transparent_codegen_type(&ty) {
+            Type::Str => {
+                let strdup =
+                    self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
+                let cloned = self
+                    .builder
+                    .build_call(
+                        strdup,
+                        &[value.into_pointer_value().into()],
+                        "async.payload.string.clone",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, cloned).unwrap();
+            }
+            Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str) => {
+                let source = self
+                    .builder
+                    .build_alloca(self.llvm_type(&ty), "async.payload.string.array.source")
+                    .unwrap();
+                self.builder.build_store(source, value).unwrap();
+                let clone = self.declare_libc_fn(
+                    "rsts_array_clone_strings",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.i32_type().into()),
+                );
+                let status = self
+                    .builder
+                    .build_call(
+                        clone,
+                        &[source.into(), destination.into()],
+                        "async.payload.string.array.clone",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                self.emit_abort_if_negative(status, "async payload", "async.payload.string.array")?;
+            }
+            Type::Named(_) | Type::Object(_) => {
+                let fields = self.async_object_fields(&ty).ok_or_else(|| {
+                    format!("internal: async object payload `{ty}` has no fields")
+                })?;
+                let object_type = self.llvm_type(&ty).into_struct_type();
+                let object = value.into_struct_value();
+                for (index, field) in fields.iter().enumerate() {
+                    let field_type = self.resolve_type(&field_storage_type(field));
+                    let field_value = self
+                        .builder
+                        .build_extract_value(
+                            object,
+                            index as u32,
+                            &format!("async.payload.{}.value", field.name),
+                        )
+                        .map_err(|error| error.to_string())?;
+                    let field_destination = self
+                        .builder
+                        .build_struct_gep(
+                            object_type,
+                            destination,
+                            index as u32,
+                            &format!("async.payload.{}.slot", field.name),
+                        )
+                        .map_err(|error| error.to_string())?;
+                    self.emit_async_clone_value_into(field_destination, field_value, &field_type)?;
+                }
+            }
+            _ => {
+                self.builder.build_store(destination, value).unwrap();
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_async_object_payload_drop(&mut self, ty: &Type) -> Result<FunctionValue<'ctx>, String> {
+        let symbol = format!(
+            "__rsts_drop_async_payload_{}",
+            mangle_type(&self.resolve_type(ty))
+        );
+        if let Some(function) = self.module.get_function(&symbol) {
+            return Ok(function);
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.module.add_function(
+            &symbol,
+            self.context.void_type().fn_type(&[pointer.into()], false),
+            None,
+        );
+        let entry = self.context.append_basic_block(function, "entry");
+        let outer_block = self.builder.get_insert_block();
+        self.builder.position_at_end(entry);
+        let payload = function.get_first_param().unwrap().into_pointer_value();
+        self.emit_async_drop_value_in_place(function, payload, ty)?;
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[payload.into()], "")
+            .unwrap();
+        self.builder.build_return(None).unwrap();
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        Ok(function)
+    }
+
+    fn emit_async_drop_value_in_place(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        slot: PointerValue<'ctx>,
+        ty: &Type,
+    ) -> Result<(), String> {
+        let ty = self.resolve_type(ty);
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        match transparent_codegen_type(&ty) {
+            Type::Str => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.string")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let release = self.context.append_basic_block(function, "drop.string");
+                let next = self
+                    .context
+                    .append_basic_block(function, "drop.string.next");
+                let present = self
+                    .builder
+                    .build_is_not_null(value, "async.payload.drop.string.present")
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(present, release, next)
+                    .unwrap();
+                self.builder.position_at_end(release);
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+                self.builder.build_unconditional_branch(next).unwrap();
+                self.builder.position_at_end(next);
+            }
+            Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str) => {
+                let drop_array = self.declare_libc_fn(
+                    "rsts_array_drop_string_contents",
+                    &[pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(drop_array, &[slot.into()], "")
+                    .unwrap();
+            }
+            Type::Named(_) | Type::Object(_) => {
+                let fields = self.async_object_fields(&ty).ok_or_else(|| {
+                    format!("internal: async object payload `{ty}` has no fields")
+                })?;
+                let object_type = self.llvm_type(&ty).into_struct_type();
+                for (index, field) in fields.iter().enumerate() {
+                    let field_type = self.resolve_type(&field_storage_type(field));
+                    if field_type.is_copy() {
+                        continue;
+                    }
+                    let field_slot = self
+                        .builder
+                        .build_struct_gep(
+                            object_type,
+                            slot,
+                            index as u32,
+                            &format!("async.payload.drop.{}.slot", field.name),
+                        )
+                        .map_err(|error| error.to_string())?;
+                    self.emit_async_drop_value_in_place(function, field_slot, &field_type)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     pub(super) fn ensure_main_and_emit(&mut self, stmt: &Stmt) -> Result<(), String> {
@@ -4794,14 +4887,6 @@ struct AsyncAwaitSite {
     outer_index: usize,
     dependency: Expr,
     kind: AsyncAwaitKind,
-}
-
-fn async_payload_supported(ty: &Type) -> bool {
-    match transparent_codegen_type(ty) {
-        Type::Void | Type::Str => true,
-        Type::Array(element) => element.is_copy(),
-        ty => ty.is_copy(),
-    }
 }
 
 fn async_promise_handle(ty: &Type) -> bool {

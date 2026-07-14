@@ -283,11 +283,53 @@ fn clones_and_releases_string_fields_in_async_object_parameters() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("async.param.object.name.clone"));
-    assert!(ir.contains("async.param.object.aliases.array.clone"));
-    assert!(ir.contains("async.drop.value.name.present"));
-    assert!(ir.contains("async.drop.__rsts_async_param_0.name.present"));
-    assert!(ir.contains("release.object.string"));
+    assert!(ir.contains("async.payload.name.value"));
+    assert!(ir.contains("async.payload.aliases.value"));
+    assert!(ir.contains("async.payload.string.array.clone"));
+    assert!(ir.contains("async.payload.drop.name.slot"));
+    assert!(ir.contains("async.payload.drop.aliases.slot"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn deeply_clones_and_releases_nested_async_object_parameters() {
+    let source = r#"
+        interface Profile { name: string; aliases: string[]; }
+        interface User { id: i32; profile: Profile; }
+
+        async function userName(value: User): Promise<string> {
+            await Promise.resolve();
+            return value.profile.name;
+        }
+
+        async function main(): Promise<void> {
+            await userName({
+                id: 1,
+                profile: { name: "Ada", aliases: ["A"] },
+            });
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-nested-object-param-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_nested_object_param",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.payload.profile.value"));
+    assert!(ir.contains("async.payload.name.value"));
+    assert!(ir.contains("async.payload.aliases.value"));
+    assert!(ir.contains("async.payload.drop.profile.slot"));
+    assert!(ir.contains("async.payload.drop.name.slot"));
+    assert!(ir.contains("async.payload.drop.aliases.slot"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -502,6 +544,73 @@ fn emits_owned_copy_array_payload_and_transfers_it_through_return_await() {
     assert!(ir.contains("rsts_drop_async_copy_array"));
     assert!(ir.contains("rsts_promise_take_value"));
     assert!(ir.contains("async.await.payload"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn clones_and_drops_owned_string_array_async_payloads() {
+    let source = r#"
+        async function labels(): Promise<string[]> {
+            return ["ready", "done"];
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rsts-async-string-array-payload-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_string_array_payload",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.payload.string.array.clone"));
+    assert!(ir.contains("rsts_drop_async_string_array"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn clones_and_drops_nested_object_async_payloads() {
+    let source = r#"
+        interface Metadata {
+            label: string;
+            aliases: string[];
+        }
+
+        interface Result {
+            status: i32;
+            metadata: Metadata;
+        }
+
+        async function result(): Promise<Result> {
+            return {
+                status: 200,
+                metadata: { label: "ready", aliases: ["ok", "done"] },
+            };
+        }
+    "#;
+    let tokens = rsts_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-async-object-payload-{}", std::process::id()));
+    compile(
+        &program,
+        "async_object_payload",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.payload.label.value"));
+    assert!(ir.contains("async.payload.aliases.value"));
+    assert!(ir.contains("__rsts_drop_async_payload_"));
+    assert!(ir.contains("rsts_array_drop_string_contents"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
