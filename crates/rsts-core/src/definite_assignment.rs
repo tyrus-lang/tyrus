@@ -184,6 +184,12 @@ impl Analyzer {
                 self.reads(value, assigned, out);
                 false
             }
+            StmtKind::FieldAssign { object, value, .. } => {
+                // `obj.f = v` reads the receiver `obj`, which must already exist.
+                self.reads(object, assigned, out);
+                self.reads(value, assigned, out);
+                false
+            }
             StmtKind::ArrayDestructure { value, .. }
             | StmtKind::ObjectDestructure { value, .. } => {
                 self.reads(value, assigned, out);

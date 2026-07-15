@@ -2481,6 +2481,78 @@ impl TypeChecker {
                     ),
                 }
             }
+            StmtKind::FieldAssign {
+                object,
+                field,
+                op,
+                value,
+            } => {
+                // A `const` binding is deeply immutable, so mutating a field
+                // through it is rejected exactly like an indexed assignment.
+                if let Some(root) = crate::ast::place_root_ident(object) {
+                    match self.lookup(root) {
+                        None => {
+                            self.error(
+                                "E0425",
+                                format!("cannot assign to undeclared identifier `{root}`"),
+                                Some(root),
+                            );
+                            self.check_expr(value);
+                            return;
+                        }
+                        Some(sym) if !sym.mutable => {
+                            self.error(
+                                "E0384",
+                                format!("cannot assign through immutable `{root}`"),
+                                Some(root),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+
+                let object_ty = self.check_expr(object);
+
+                // The whole receiver is deeply readonly: no reachable field may
+                // be mutated through it.
+                if let ValueType::Known(Type::Readonly(_)) = &object_ty {
+                    self.error(
+                        "E2541",
+                        format!("cannot assign to `{field}` through a readonly value"),
+                        Some(field),
+                    );
+                    self.check_expr(value);
+                    return;
+                }
+
+                // The field itself is declared `readonly` on its interface, so it
+                // cannot be reassigned even when the receiver is mutable.
+                if self.field_is_readonly(&object_ty, field) {
+                    self.error(
+                        "E2542",
+                        format!("cannot assign to readonly property `{field}`"),
+                        Some(field),
+                    );
+                    self.check_expr(value);
+                    return;
+                }
+
+                // Ordinary field assignment: `check_field_on_value` resolves the
+                // field type and reports an unknown field, then the value must be
+                // assignable to it.
+                let field_ty = self.check_field_on_value(object_ty, field);
+                if let ValueType::Known(field_ty) = field_ty {
+                    let actual = self.check_expr(value);
+                    if matches!(op, crate::ast::AssignOp::Assign) {
+                        self.require_assignable(&field_ty, &actual, field, "E0308");
+                        self.require_integer_literal_fits(&field_ty, value);
+                    } else {
+                        self.check_compound_assignment(field, &field_ty, &actual, op);
+                    }
+                } else {
+                    self.check_expr(value);
+                }
+            }
             StmtKind::Return(value) => {
                 let expected = self.expected_return.clone();
                 match (expected, value) {
@@ -7045,6 +7117,20 @@ impl TypeChecker {
     /// The type of `field` read off a receiver of type `object_ty`. Shared by
     /// `obj.field` and `obj?.field`, so both agree on member resolution and on
     /// the diagnostics they emit.
+    /// Whether `field` is declared `readonly` on the interface or object type
+    /// backing `object_ty`. Used to reject reassignment of a readonly property.
+    fn field_is_readonly(&self, object_ty: &ValueType, field: &str) -> bool {
+        let fields = match object_ty {
+            ValueType::Known(Type::Named(name)) => self.interfaces.get(name),
+            ValueType::Known(Type::Object(fields)) => Some(fields),
+            _ => None,
+        };
+        fields
+            .and_then(|fields| fields.iter().find(|candidate| candidate.name == field))
+            .map(|candidate| candidate.readonly)
+            .unwrap_or(false)
+    }
+
     fn check_field_on_value(&mut self, object_ty: ValueType, field: &str) -> ValueType {
         // A value typed as a generic parameter `T` exposes the members of its
         // constraint (`<T extends Named>` → `x.name`).
@@ -9142,6 +9228,9 @@ fn first_await_in_statement(statement: &Stmt) -> Option<Span> {
         StmtKind::IndexAssign { index, value, .. } => {
             first_await_in_expr(index).or_else(|| first_await_in_expr(value))
         }
+        StmtKind::FieldAssign { object, value, .. } => {
+            first_await_in_expr(object).or_else(|| first_await_in_expr(value))
+        }
         StmtKind::Return(value) => value.as_ref().and_then(first_await_in_expr),
         StmtKind::TryCatch {
             try_body,
@@ -9818,7 +9907,8 @@ fn http_reply_send_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
         | StmtKind::ArrayDestructure { .. }
         | StmtKind::ObjectDestructure { .. }
         | StmtKind::Assign { .. }
-        | StmtKind::IndexAssign { .. } => 0,
+        | StmtKind::IndexAssign { .. }
+        | StmtKind::FieldAssign { .. } => 0,
     }
 }
 
@@ -9909,7 +9999,8 @@ fn http_reply_status_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize 
         | StmtKind::ArrayDestructure { .. }
         | StmtKind::ObjectDestructure { .. }
         | StmtKind::Assign { .. }
-        | StmtKind::IndexAssign { .. } => 0,
+        | StmtKind::IndexAssign { .. }
+        | StmtKind::FieldAssign { .. } => 0,
     }
 }
 
@@ -11347,6 +11438,14 @@ fn walk_stmt_mutations(statement: &Stmt, names: &mut HashSet<String>) {
         } => {
             // `xs[i] = v` keeps the length; only its sub-expressions matter.
             walk_expr_mutations(index, names);
+            walk_expr_mutations(value, names);
+        }
+        Stmt {
+            kind: StmtKind::FieldAssign { object, value, .. },
+            ..
+        } => {
+            // `obj.f = v` mutates a field, not a binding's length.
+            walk_expr_mutations(object, names);
             walk_expr_mutations(value, names);
         }
         Stmt {

@@ -6386,6 +6386,118 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// The address of a place expression, walking field and index accesses down
+    /// to the storage slot so a field can be mutated in place. Structs store
+    /// their fields inline (nested objects GEP directly); arrays hold a heap
+    /// buffer that is loaded before indexing.
+    pub(super) fn emit_place_ptr(
+        &mut self,
+        expr: &Expr,
+    ) -> Result<(PointerValue<'ctx>, Type), String> {
+        match expr.kind() {
+            ExprKind::Ident(name) => self
+                .load_var(name)
+                .ok_or_else(|| format!("internal: `{name}` not in codegen scope")),
+            ExprKind::FieldAccess { object, field } => {
+                let (base_ptr, base_ty) = self.emit_place_ptr(object)?;
+                let resolved = transparent_codegen_type(&base_ty).clone();
+                let (index, field_ty) = match &resolved {
+                    Type::Named(name) => {
+                        let fields = self.interfaces.get(name).ok_or_else(|| {
+                            format!("error: unknown type `{name}` for field assignment")
+                        })?;
+                        let index = fields
+                            .iter()
+                            .position(|candidate| candidate.name == *field)
+                            .ok_or_else(|| {
+                                format!("error: interface `{name}` has no field `{field}`")
+                            })?;
+                        (index, field_storage_type(&fields[index]))
+                    }
+                    Type::Object(fields) => {
+                        let index = fields
+                            .iter()
+                            .position(|candidate| candidate.name == *field)
+                            .ok_or_else(|| format!("error: object has no field `{field}`"))?;
+                        (index, field_storage_type(&fields[index]))
+                    }
+                    other => {
+                        return Err(format!(
+                            "error: cannot assign to field `{field}` of `{other}`"
+                        ));
+                    }
+                };
+                let struct_ty = self.llvm_type(&resolved).into_struct_type();
+                let field_ptr = self
+                    .builder
+                    .build_struct_gep(struct_ty, base_ptr, index as u32, field)
+                    .unwrap();
+                Ok((field_ptr, field_ty))
+            }
+            ExprKind::IndexAccess { object, index } => {
+                let (base_ptr, base_ty) = self.emit_place_ptr(object)?;
+                let resolved = transparent_codegen_type(&base_ty).clone();
+                match &resolved {
+                    Type::Array(element) => {
+                        let element = element.as_ref().clone();
+                        let array = self
+                            .builder
+                            .build_load(self.llvm_type(&resolved), base_ptr, "array")
+                            .unwrap()
+                            .into_struct_value();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "array_data")
+                            .unwrap()
+                            .into_pointer_value();
+                        let length = self
+                            .builder
+                            .build_extract_value(array, 1, "array_length")
+                            .unwrap()
+                            .into_int_value();
+                        let index = self.emit_expr_as(index, &Type::Usize)?.into_int_value();
+                        self.emit_array_bounds_check(index, length)?;
+                        let element_ptr = unsafe {
+                            self.builder
+                                .build_gep(
+                                    self.llvm_type(&element),
+                                    data,
+                                    &[index],
+                                    "array_index_target",
+                                )
+                                .unwrap()
+                        };
+                        Ok((element_ptr, element))
+                    }
+                    Type::Tuple(elements) => {
+                        let ExprKind::IntLit(literal) = index.kind() else {
+                            return Err("error: tuple index must be an integer literal".to_string());
+                        };
+                        let position = usize::try_from(*literal)
+                            .map_err(|_| "error: tuple index out of bounds".to_string())?;
+                        let element = elements
+                            .get(position)
+                            .ok_or_else(|| "error: tuple index out of bounds".to_string())?
+                            .clone();
+                        let struct_ty = self.llvm_type(&resolved).into_struct_type();
+                        let element_ptr = self
+                            .builder
+                            .build_struct_gep(
+                                struct_ty,
+                                base_ptr,
+                                position as u32,
+                                "tuple_index_target",
+                            )
+                            .unwrap();
+                        Ok((element_ptr, element))
+                    }
+                    other => Err(format!("error: cannot index into type `{other}`")),
+                }
+            }
+            _ => Err("error: invalid assignment target".to_string()),
+        }
+    }
+
     fn numeric_one(&self, ty: BasicTypeEnum<'ctx>) -> BasicValueEnum<'ctx> {
         match ty {
             BasicTypeEnum::IntType(int_ty) => int_ty.const_int(1, false).into(),

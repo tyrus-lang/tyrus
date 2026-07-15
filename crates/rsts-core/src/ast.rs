@@ -335,6 +335,19 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
     }
 }
 
+/// The root identifier a place expression ultimately writes through, walking
+/// down field and index accesses (`users[0].address.city` → `users`). Returns
+/// `None` when the base is not a plain variable (e.g. a call result).
+pub fn place_root_ident(expr: &Expr) -> Option<&str> {
+    match expr.kind() {
+        ExprKind::Ident(name) => Some(name),
+        ExprKind::FieldAccess { object, .. } | ExprKind::IndexAccess { object, .. } => {
+            place_root_ident(object)
+        }
+        _ => None,
+    }
+}
+
 fn stmt_contains_outer_topic(stmt: &Stmt) -> bool {
     match stmt.kind() {
         StmtKind::VarDecl { value, .. } => value.as_ref().is_some_and(contains_outer_topic),
@@ -345,6 +358,9 @@ fn stmt_contains_outer_topic(stmt: &Stmt) -> bool {
         | StmtKind::Expr(value) => contains_outer_topic(value),
         StmtKind::IndexAssign { index, value, .. } => {
             contains_outer_topic(index) || contains_outer_topic(value)
+        }
+        StmtKind::FieldAssign { object, value, .. } => {
+            contains_outer_topic(object) || contains_outer_topic(value)
         }
         StmtKind::Return(value) => value.as_ref().is_some_and(contains_outer_topic),
         StmtKind::While { cond, body } | StmtKind::DoWhile { body, cond } => {
@@ -929,6 +945,17 @@ pub enum StmtKind {
     IndexAssign {
         name: String,
         index: Expr,
+        value: Expr,
+    },
+
+    /// place.field = expr;  /  place.field += expr;  etc.
+    /// `object` is the receiver expression (`Ident`, a field access, or an
+    /// index access), so nested places such as `user.address.city` and
+    /// `users[0].name` are supported.
+    FieldAssign {
+        object: Expr,
+        field: String,
+        op: AssignOp,
         value: Expr,
     },
 

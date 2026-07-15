@@ -398,6 +398,40 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
 
+            StmtKind::FieldAssign {
+                object,
+                field,
+                op,
+                value,
+            } => {
+                let target = Expr::synthetic(ExprKind::FieldAccess {
+                    object: Box::new(object.clone()),
+                    field: field.clone(),
+                });
+                let (field_ptr, field_ty) = self.emit_place_ptr(&target)?;
+                // In-place field mutation is lowered for Copy fields only; heap
+                // fields (strings, arrays, nested objects) would need ownership
+                // handling to release the previous value, which is not lowered yet.
+                if !transparent_codegen_type(&field_ty).is_copy() {
+                    return Err(format!(
+                        "error: assignment to non-Copy field `{field}` is not supported yet"
+                    ));
+                }
+                let stored = match op {
+                    AssignOp::Assign => self.emit_expr_as(value, &field_ty)?,
+                    _ => {
+                        let binop = assign_op_binop(op).ok_or_else(|| {
+                            format!(
+                                "error: compound assignment `{op:?}` is not supported for field `{field}`"
+                            )
+                        })?;
+                        self.emit_binop(&binop, &target, value)?
+                    }
+                };
+                self.builder.build_store(field_ptr, stored).unwrap();
+                Ok(())
+            }
+
             StmtKind::Return(expr) => {
                 let transferred_local = expr.as_ref().and_then(|expression| {
                     let ExprKind::Ident(name) = expression.kind() else {
@@ -2888,4 +2922,28 @@ fn can_codegen_assign_to_variant(expr: &Expr, source: &Type, variant: &Type) -> 
                 || (is_float_type(source) && (is_float_type(variant) || is_integer_type(variant)))
         }
     }
+}
+
+/// The binary operator implied by a compound assignment operator, or `None`
+/// for operators whose lowering is not a plain arithmetic/bitwise combine
+/// (`=`, `&&=`, `||=`, `??=`).
+fn assign_op_binop(op: &AssignOp) -> Option<BinOp> {
+    Some(match op {
+        AssignOp::AddAssign => BinOp::Add,
+        AssignOp::SubAssign => BinOp::Sub,
+        AssignOp::MulAssign => BinOp::Mul,
+        AssignOp::DivAssign => BinOp::Div,
+        AssignOp::ModAssign => BinOp::Mod,
+        AssignOp::PowAssign => BinOp::Pow,
+        AssignOp::BitAndAssign => BinOp::BitAnd,
+        AssignOp::BitOrAssign => BinOp::BitOr,
+        AssignOp::BitXorAssign => BinOp::BitXor,
+        AssignOp::ShlAssign => BinOp::Shl,
+        AssignOp::ShrAssign => BinOp::Shr,
+        AssignOp::UShrAssign => BinOp::UShr,
+        AssignOp::Assign
+        | AssignOp::AndAssign
+        | AssignOp::OrAssign
+        | AssignOp::NullCoalesceAssign => return None,
+    })
 }

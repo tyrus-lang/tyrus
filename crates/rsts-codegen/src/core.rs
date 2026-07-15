@@ -7120,6 +7120,10 @@ fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
             validate_codegen_expr(index)?;
             validate_codegen_expr(value)?;
         }
+        StmtKind::FieldAssign { object, value, .. } => {
+            validate_codegen_expr(object)?;
+            validate_codegen_expr(value)?;
+        }
         StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
         StmtKind::While { cond, body } => {
             validate_codegen_expr(cond)?;
@@ -7662,6 +7666,7 @@ fn collect_nested_async_statements<'a>(statement: &'a Stmt, statements: &mut Vec
         | StmtKind::ObjectDestructure { .. }
         | StmtKind::Assign { .. }
         | StmtKind::IndexAssign { .. }
+        | StmtKind::FieldAssign { .. }
         | StmtKind::Return(_)
         | StmtKind::Break
         | StmtKind::Continue

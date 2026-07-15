@@ -949,6 +949,10 @@ fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             normalize_expr(index, defs, diags);
             normalize_expr(value, defs, diags);
         }
+        StmtKind::FieldAssign { object, value, .. } => {
+            normalize_expr(object, defs, diags);
+            normalize_expr(value, defs, diags);
+        }
         StmtKind::Return(Some(expr)) | StmtKind::Throw(expr) | StmtKind::Expr(expr) => {
             normalize_expr(expr, defs, diags)
         }

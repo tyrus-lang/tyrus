@@ -1396,6 +1396,19 @@ const users: User[] = [
 
 Fields can be marked `readonly` to prevent reassignment after initialization or with `?` to make them optional. Reading an optional field produces `T?`, so the value must be handled with the same null-safety rules as any other optional value. Object literals are checked for missing, extra, and incorrectly typed fields, and `{ ...object, key: value }` creates an immutable update with the same interface layout as the source object. Field-level validation metadata is covered separately in [Validator Decorations](#validator-decorations).
 
+A field can be assigned in place with `object.field = value` (and the compound forms such as `+=`), including through nested receivers like `line.start.x = 42` and indexed elements like `points[0].x = 99`. In-place assignment requires a mutable binding: a `const` binding is deeply immutable, and a `readonly` field or a value of a `readonly` type rejects the write at compile time. In-place field mutation is currently lowered for `Copy`-typed fields (numbers, booleans, chars); to replace a heap field such as a `string`, an array, or a nested object, build a new value with `{ ...object, key: value }`.
+
+```typescript
+interface Point {
+    x: i64;
+    y: i64;
+}
+
+let point: Point = { x: 1, y: 2 };
+point.x = 10;   // in-place field assignment
+point.y += 5;   // compound assignment on a Copy field
+```
+
 A named object type can also be declared with a `type` alias. The two forms are equivalent — they produce the same native struct layout and nominal type — so use whichever reads better. The formatter preserves the form you write rather than rewriting one into the other:
 
 ```typescript

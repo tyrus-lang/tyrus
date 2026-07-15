@@ -136,6 +136,10 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                     expression(index, names);
                     expression(value, names);
                 }
+                StmtKind::FieldAssign { object, value, .. } => {
+                    expression(object, names);
+                    expression(value, names);
+                }
                 StmtKind::While { cond, body } => {
                     expression(cond, names);
                     statements(body, names);

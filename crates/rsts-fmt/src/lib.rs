@@ -211,6 +211,10 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
             collect_expr_names(index, used);
             collect_expr_names(value, used);
         }
+        StmtKind::FieldAssign { object, value, .. } => {
+            collect_expr_names(object, used);
+            collect_expr_names(value, used);
+        }
         StmtKind::Return(Some(expr)) | StmtKind::Expr(expr) => collect_expr_names(expr, used),
         StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
         StmtKind::While { cond, body } => {

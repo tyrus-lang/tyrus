@@ -1090,6 +1090,10 @@ impl<'a> NodeSpanCollector<'a> {
                 self.expression(index);
                 self.expression(value);
             }
+            StmtKind::FieldAssign { object, value, .. } => {
+                self.expression(object);
+                self.expression(value);
+            }
             StmtKind::Return(Some(expr)) => {
                 let explicit_return = self.tokens[self.cursor..]
                     .iter()
@@ -1655,6 +1659,10 @@ impl<'a> NodeSpanCollector<'a> {
             | StmtKind::Expr(value) => self.synthetic_expression(value, range),
             StmtKind::IndexAssign { index, value, .. } => {
                 self.synthetic_expression(index, range);
+                self.synthetic_expression(value, range);
+            }
+            StmtKind::FieldAssign { object, value, .. } => {
+                self.synthetic_expression(object, range);
                 self.synthetic_expression(value, range);
             }
             StmtKind::Return(None) => {}
@@ -3803,6 +3811,10 @@ fn collect_statement(
         }
         StmtKind::IndexAssign { index, value, .. } => {
             collect_expr(index, prototypes);
+            collect_expr(value, prototypes);
+        }
+        StmtKind::FieldAssign { object, value, .. } => {
+            collect_expr(object, prototypes);
             collect_expr(value, prototypes);
         }
         StmtKind::Return(None) => {}

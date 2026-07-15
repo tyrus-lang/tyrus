@@ -567,6 +567,49 @@ fn parses_array_types_literals_indexing_and_length() {
 }
 
 #[test]
+fn parses_member_and_nested_place_assignments() {
+    let program = parse("obj.field = 1; obj.inner.value += 2; items[0].count = 3;");
+
+    let Item::Stmt(Stmt {
+        kind: StmtKind::FieldAssign {
+            object, field, op, ..
+        },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected a field assignment");
+    };
+    assert_eq!(field, "field");
+    assert!(matches!(op, AssignOp::Assign));
+    assert!(matches!(object.kind, ExprKind::Ident(ref name) if name == "obj"));
+
+    // A compound assignment through a nested field keeps the receiver chain.
+    let Item::Stmt(Stmt {
+        kind: StmtKind::FieldAssign {
+            object, field, op, ..
+        },
+        ..
+    }) = &program.items[1]
+    else {
+        panic!("expected a nested field assignment");
+    };
+    assert_eq!(field, "value");
+    assert!(matches!(op, AssignOp::AddAssign));
+    assert!(matches!(object.kind, ExprKind::FieldAccess { .. }));
+
+    // Assigning to a field of an indexed element parses too.
+    let Item::Stmt(Stmt {
+        kind: StmtKind::FieldAssign { object, field, .. },
+        ..
+    }) = &program.items[2]
+    else {
+        panic!("expected a field assignment on an indexed element");
+    };
+    assert_eq!(field, "count");
+    assert!(matches!(object.kind, ExprKind::IndexAccess { .. }));
+}
+
+#[test]
 fn parses_typescript_style_generic_functions_and_calls() {
     let program =
         parse("const identity = <T>(value: T): T => value; const result: i32 = identity<i32>(42);");

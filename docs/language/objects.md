@@ -31,6 +31,23 @@ const renamed: User = {
 
 `readonly` prevents field reassignment. Optional fields read as `T?` and must be handled with narrowing or `??`. Object literals are checked for missing, extra and incorrectly typed fields. Object spread creates immutable updates with the same interface layout as the source object.
 
+## Field assignment
+
+A field can be assigned in place with `object.field = value`, including compound forms such as `+=`, through nested receivers, and on indexed elements.
+
+```rsts
+interface Point {
+    x: i64;
+    y: i64;
+}
+
+let point: Point = { x: 1, y: 2 };
+point.x = 10;
+point.y += 5;
+```
+
+In-place assignment requires a mutable binding: a `const` binding is deeply immutable, and a `readonly` field or a value of a `readonly` type rejects the write. In-place assignment currently works for number, boolean and char fields; to change a `string`, an array or a nested object field, build a new value with object spread.
+
 ## Interface Inheritance
 
 An interface can `extend` one or more other interfaces to inherit their fields. The child interface requires every inherited field plus its own, so a value of the child type must provide all of them. Inheritance only merges fields — it does not make the child assignable to the parent (see the nominal layout below).

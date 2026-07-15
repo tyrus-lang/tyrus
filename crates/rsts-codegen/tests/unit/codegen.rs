@@ -2892,6 +2892,42 @@ fn emits_readonly_non_copy_function_arguments_without_consuming_callers() {
 }
 
 #[test]
+fn emits_in_place_field_mutation() {
+    let source = r#"
+        interface Line {
+            length: i64;
+        }
+
+        interface Point {
+            x: i64;
+            y: i64;
+        }
+
+        const main = (): void => {
+            let p: Point = { x: 1, y: 2 };
+            p.x = 10;
+            p.y += 5;
+            console.log(p.x);
+
+            let points: Point[] = [{ x: 0, y: 0 }];
+            points[0].x = 99;
+            console.log(points[0].x);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+
+    let output = std::env::temp_dir().join(format!("rsts-field-assign-{}", std::process::id()));
+    compile(&program, "field_assign", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    // A field write lowers to a GEP into the struct slot followed by a store.
+    assert!(ir.contains("getelementptr"));
+    assert!(ir.contains("store"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_typescript_style_tuples() {
     let source = r#"
         const lengthSquared = (point: [f64, f64]): f64 => {

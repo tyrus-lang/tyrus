@@ -31,6 +31,23 @@ const renamed: User = {
 
 `readonly` impide reasignar el campo. Los campos opcionales se leen como `T?` y deben tratarse con narrowing o `??`. Los literales de objeto se comprueban para campos ausentes, extra y con tipo incorrecto. Object spread crea updates inmutables con el mismo layout de interface del objeto fuente.
 
+## Asignación de campo
+
+Un campo puede asignarse en el lugar con `object.field = value`, incluidas las formas compuestas como `+=`, a través de receptores anidados y en elementos indexados.
+
+```rsts
+interface Point {
+    x: i64;
+    y: i64;
+}
+
+let point: Point = { x: 1, y: 2 };
+point.x = 10;
+point.y += 5;
+```
+
+La asignación en el lugar exige un binding mutable: un binding `const` es profundamente inmutable, y un campo `readonly` o un valor de un tipo `readonly` rechaza la escritura. La asignación en el lugar hoy funciona para campos de número, booleano y char; para cambiar un campo `string`, un array o un objeto anidado, construye un nuevo valor con object spread.
+
 ## Herencia de Interface
 
 Una interface puede `extend` una o más interfaces para heredar sus campos. La interface hija exige todos los campos heredados más los propios, así que un valor del tipo hijo debe proporcionarlos todos. La herencia solo hace merge de campos — no hace que la hija sea asignable a la padre (ver el layout nominal abajo).

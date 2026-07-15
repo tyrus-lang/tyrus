@@ -768,6 +768,23 @@ impl Printer {
                     self.push(";");
                 }
             }
+            StmtKind::FieldAssign {
+                object,
+                field,
+                op,
+                value,
+            } => {
+                self.print_expr(object);
+                self.push(".");
+                self.push(field);
+                let op_str = Self::assign_op_str(op);
+                self.push(op_str.trim_end());
+                self.push(" ");
+                self.print_expr(value);
+                if top_level {
+                    self.push(";");
+                }
+            }
             StmtKind::Return(expr) => {
                 self.push("return");
                 if let Some(e) = expr {

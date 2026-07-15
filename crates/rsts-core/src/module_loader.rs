@@ -797,6 +797,10 @@ impl Renamer {
                 self.rename_expr(index);
                 self.rename_expr(value);
             }
+            StmtKind::FieldAssign { object, value, .. } => {
+                self.rename_expr(object);
+                self.rename_expr(value);
+            }
             StmtKind::Return(Some(expr)) | StmtKind::Expr(expr) => self.rename_expr(expr),
             StmtKind::Return(None) => {}
             StmtKind::Break | StmtKind::Continue => {}

@@ -1385,6 +1385,74 @@ impl Parser {
         Ok(stmts)
     }
 
+    /// Consume an assignment operator (`=`, `+=`, `??=`, …) if one is next,
+    /// returning the matching `AssignOp`.
+    fn parse_assign_op(&mut self) -> Option<AssignOp> {
+        let op = match self.peek()? {
+            Token::Eq => AssignOp::Assign,
+            Token::PlusEq => AssignOp::AddAssign,
+            Token::MinusEq => AssignOp::SubAssign,
+            Token::StarEq => AssignOp::MulAssign,
+            Token::SlashEq => AssignOp::DivAssign,
+            Token::PercentEq => AssignOp::ModAssign,
+            Token::PowerEq => AssignOp::PowAssign,
+            Token::AndEq => AssignOp::AndAssign,
+            Token::OrEq => AssignOp::OrAssign,
+            Token::AmpersandEq => AssignOp::BitAndAssign,
+            Token::PipeEq => AssignOp::BitOrAssign,
+            Token::CaretEq => AssignOp::BitXorAssign,
+            Token::ShlEq => AssignOp::ShlAssign,
+            Token::ShrEq => AssignOp::ShrAssign,
+            Token::UShrEq => AssignOp::UShrAssign,
+            Token::NullCoalesceEq => AssignOp::NullCoalesceAssign,
+            _ => return None,
+        };
+        self.advance();
+        Some(op)
+    }
+
+    /// Build an assignment statement from a parsed place expression on the left
+    /// of an assignment operator. Handles plain variables, index targets, and
+    /// field targets (including nested places such as `users[0].name`).
+    fn finish_place_assignment(
+        &mut self,
+        target: Expr,
+        op: AssignOp,
+        start: Span,
+    ) -> Result<Stmt, String> {
+        let value = self.parse_expr()?;
+        self.skip_semicolon();
+        let kind = match target.kind {
+            ExprKind::FieldAccess { object, field } => StmtKind::FieldAssign {
+                object: *object,
+                field,
+                op,
+                value,
+            },
+            ExprKind::IndexAccess { object, index } => match object.kind {
+                ExprKind::Ident(name) if matches!(op, AssignOp::Assign) => StmtKind::IndexAssign {
+                    name,
+                    index: *index,
+                    value,
+                },
+                ExprKind::Ident(_) => {
+                    return Err(
+                        "error: compound assignment to an indexed element is not supported"
+                            .to_string(),
+                    );
+                }
+                _ => {
+                    return Err(
+                        "error: assignment to this indexed target is not supported yet".to_string(),
+                    );
+                }
+            },
+            ExprKind::Ident(name) => StmtKind::Assign { name, op, value },
+            _ => return Err("error: invalid assignment target".to_string()),
+        };
+        Ok(kind.spanned(self.finish_span(start)))
+    }
+
     fn parse_stmt(&mut self) -> Result<Stmt, String> {
         let __stmt_start = self.start_span();
         let __start = self.start_span();
@@ -1692,73 +1760,7 @@ impl Parser {
                     self.reset(mark);
                 }
 
-                let assign_op = match self.peek() {
-                    Some(Token::Eq) => {
-                        self.advance();
-                        Some(AssignOp::Assign)
-                    }
-                    Some(Token::PlusEq) => {
-                        self.advance();
-                        Some(AssignOp::AddAssign)
-                    }
-                    Some(Token::MinusEq) => {
-                        self.advance();
-                        Some(AssignOp::SubAssign)
-                    }
-                    Some(Token::StarEq) => {
-                        self.advance();
-                        Some(AssignOp::MulAssign)
-                    }
-                    Some(Token::SlashEq) => {
-                        self.advance();
-                        Some(AssignOp::DivAssign)
-                    }
-                    Some(Token::PercentEq) => {
-                        self.advance();
-                        Some(AssignOp::ModAssign)
-                    }
-                    Some(Token::PowerEq) => {
-                        self.advance();
-                        Some(AssignOp::PowAssign)
-                    }
-                    Some(Token::AndEq) => {
-                        self.advance();
-                        Some(AssignOp::AndAssign)
-                    }
-                    Some(Token::OrEq) => {
-                        self.advance();
-                        Some(AssignOp::OrAssign)
-                    }
-                    Some(Token::AmpersandEq) => {
-                        self.advance();
-                        Some(AssignOp::BitAndAssign)
-                    }
-                    Some(Token::PipeEq) => {
-                        self.advance();
-                        Some(AssignOp::BitOrAssign)
-                    }
-                    Some(Token::CaretEq) => {
-                        self.advance();
-                        Some(AssignOp::BitXorAssign)
-                    }
-                    Some(Token::ShlEq) => {
-                        self.advance();
-                        Some(AssignOp::ShlAssign)
-                    }
-                    Some(Token::ShrEq) => {
-                        self.advance();
-                        Some(AssignOp::ShrAssign)
-                    }
-                    Some(Token::UShrEq) => {
-                        self.advance();
-                        Some(AssignOp::UShrAssign)
-                    }
-                    Some(Token::NullCoalesceEq) => {
-                        self.advance();
-                        Some(AssignOp::NullCoalesceAssign)
-                    }
-                    _ => None,
-                };
+                let assign_op = self.parse_assign_op();
 
                 if let Some(op) = assign_op {
                     let value = self.parse_expr()?;
@@ -1767,12 +1769,17 @@ impl Parser {
                         .spanned(self.finish_span(__stmt_start)));
                 }
 
-                // Not an assignment: reparse from the start as a full expression
-                // so an expression statement supports the complete operator
-                // grammar (e.g. `cond && effect();`, `x > 0 || abort();`), not
-                // just call/postfix chains.
+                // Not a bare-identifier assignment: reparse from the start as a
+                // full expression so an expression statement supports the
+                // complete operator grammar (e.g. `cond && effect();`,
+                // `x > 0 || abort();`), not just call/postfix chains.
                 self.reset(stmt_start);
                 let expr = self.parse_expr()?;
+                // A place expression followed by an assignment operator is a
+                // field or nested index assignment (`obj.f = v`, `a[i].f += v`).
+                if let Some(op) = self.parse_assign_op() {
+                    return self.finish_place_assignment(expr, op, __stmt_start);
+                }
                 self.skip_semicolon();
                 Ok(StmtKind::Expr(expr).spanned(self.finish_span(__stmt_start)))
             }

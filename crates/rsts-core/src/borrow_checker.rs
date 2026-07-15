@@ -823,6 +823,30 @@ impl BorrowChecker {
                 self.check_expr_read(value);
             }
 
+            StmtKind::FieldAssign {
+                object,
+                value,
+                field: _,
+                op: _,
+            } => {
+                if let Some(name) = crate::ast::place_root_ident(object) {
+                    match self.lookup(name) {
+                        None => self.error(format!(
+                            "error: cannot assign to undeclared variable `{name}`"
+                        )),
+                        Some(v) if !v.mutable => self.error(format!(
+                            "error: cannot assign through immutable `{name}` (declared with `const`)"
+                        )),
+                        Some(v) if v.borrow != BorrowState::None => self.error(format!(
+                            "error: cannot assign through `{name}` while it is borrowed"
+                        )),
+                        _ => {}
+                    }
+                }
+                self.check_expr_read(object);
+                self.check_expr_read(value);
+            }
+
             StmtKind::Return(expr) => {
                 if let Some(e) = expr {
                     self.check_expr_read(e);
@@ -1683,6 +1707,10 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
                 StmtKind::IndexAssign { name, index, value } => {
                     names.insert(name.clone());
                     expr_refs(index, names);
+                    expr_refs(value, names);
+                }
+                StmtKind::FieldAssign { object, value, .. } => {
+                    expr_refs(object, names);
                     expr_refs(value, names);
                 }
                 StmtKind::While { cond, body } => {

@@ -1854,6 +1854,78 @@ fn rejects_mutating_method_through_a_readonly_array_index() {
 }
 
 #[test]
+fn accepts_field_assignment_on_a_mutable_object() {
+    let source = r#"
+        interface Point {
+            x: i64;
+            y: i64;
+        }
+
+        let p: Point = { x: 1, y: 2 };
+        p.x = 10;
+        p.y += 5;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_assignment_to_a_readonly_property() {
+    let source = r#"
+        interface User {
+            readonly id: i64;
+            name: string;
+        }
+
+        let user: User = { id: 1, name: "Ada" };
+        user.id = 2;
+    "#;
+    assert_error(source, "E2542");
+}
+
+#[test]
+fn rejects_field_assignment_through_a_deeply_readonly_value() {
+    let source = r#"
+        interface User {
+            id: i64;
+        }
+
+        function build(): User {
+            return { id: 1 };
+        }
+
+        let user: readonly User = build();
+        user.id = 2;
+    "#;
+    assert_error(source, "E2541");
+}
+
+#[test]
+fn rejects_field_assignment_through_a_const_binding() {
+    let source = r#"
+        interface User {
+            id: i64;
+        }
+
+        const user: User = { id: 1 };
+        user.id = 2;
+    "#;
+    assert_error(source, "E0384");
+}
+
+#[test]
+fn rejects_field_assignment_with_a_mismatched_value() {
+    let source = r#"
+        interface User {
+            id: i64;
+        }
+
+        let user: User = { id: 1 };
+        user.id = "two";
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
 fn rejects_const_assertion_on_non_literal_expression() {
     let source = r#"
         const value: i32 = 42;
