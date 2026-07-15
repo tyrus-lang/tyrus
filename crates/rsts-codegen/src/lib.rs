@@ -14,8 +14,8 @@ use inkwell::types::{
     BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType, PointerType, StructType,
 };
 use inkwell::values::{
-    BasicMetadataValueEnum, BasicValueEnum, FloatValue, FunctionValue, GlobalValue, IntValue,
-    PointerValue, StructValue,
+    AsValueRef, BasicMetadataValueEnum, BasicValueEnum, FloatValue, FunctionValue, GlobalValue,
+    IntValue, PointerValue, StructValue,
 };
 use inkwell::IntPredicate;
 use rsts_core::ast::*;
@@ -61,6 +61,10 @@ pub struct Codegen<'ctx> {
     owned_closure_vars: Vec<HashSet<String>>,
     /// Typed environment destructors for closures with recursively-owned captures.
     owned_closure_drop_fns: Vec<HashMap<String, FunctionValue<'ctx>>>,
+    /// Synchronous locals that own C-allocated results returned by native crypto calls.
+    owned_native_vars: Vec<HashSet<String>>,
+    /// C-allocated native crypto temporaries awaiting transfer or end-of-expression cleanup.
+    pending_owned_native_results: Vec<(BasicValueEnum<'ctx>, Type)>,
     /// Destructor emitted together with the most recent closure expression.
     pending_closure_drop_fn: Option<FunctionValue<'ctx>>,
     /// Declared functions.

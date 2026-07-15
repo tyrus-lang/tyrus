@@ -319,7 +319,7 @@ A static library written in Rust that provides the runtime services the generate
 - **File system** — `rsts:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
 - **Interactive prompts** — `rsts:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `rsts:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
-- **Cryptography prototype** — `rsts:crypto` is under development and is not part of the supported public runtime surface yet
+- **Cryptography** — `rsts:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, and HS256 JWT operations
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
 
@@ -1312,10 +1312,13 @@ OpenAPI, Swagger UI, Redis, and cache integrations are not part of this HTTP pha
 
 ### Cryptography (`rsts:crypto`)
 
-> [!WARNING]
-> `rsts:crypto` is an internal prototype under active development. Its current imports, signatures, ABI, ownership rules, error behavior, security properties, and performance characteristics are unstable and must not be used as a supported public API.
+`rsts:crypto` exposes `encodeUtf8`, `decodeUtf8`, `timingSafeEqual`, `digest`, `hmac`, `rand`, `cipher`, `argon2`, and `jwt`. Digest and HMAC accept both strings and byte arrays; incremental digests must be released with `dispose()`. `timingSafeEqual` compares equal-length byte sequences without content-dependent early exit, but intentionally reveals whether lengths differ.
 
-The implementation will be documented here only after its byte ABI and cleanup rules are sound, every advertised input type works through native code generation, cryptographic failures are explicit, resource limits and secret handling are defined, security vectors and end-to-end tests pass, and the public examples compile with the workspace compiler.
+AES encryption uses 32-byte keys, a fresh CSPRNG nonce, authenticated optional AAD, and a versioned native envelope. Use `decryptText` only for UTF-8 plaintext and `decryptBytes` for arbitrary binary data. Authentication is completed before plaintext is returned. Inputs are limited to 64 MiB and `randomBytes` is limited to 16 MiB.
+
+Argon2id runs asynchronously on a bounded blocking pool with fixed parameters (`m=65536`, `t=3`, `p=4`, 32-byte output), limits passwords to 1,024 UTF-8 bytes and PHC strings to 4 KiB, and rejects excessive concurrency. JWT currently supports HS256 only, limits tokens and payloads to 1 MiB, requires secrets from 32 to 65,536 bytes, adds `iat` when absent, never invents `exp`, and validates `exp` when supplied. `decodeUnverified` does not authenticate a token and its result must never be trusted for authorization.
+
+Cryptographic runtime failures terminate the generated program with a non-zero status and an `ERR_CRYPTO_*` code on stderr; catchable crypto errors are not implemented yet. Secret-bearing temporary buffers are zeroized on a best-effort basis, but callers remain responsible for key lifecycle, rotation, access control, and choosing an appropriate protocol. MD5 exists only for legacy compatibility and must not be used for signatures, passwords, or security decisions.
 
 ### Interfaces, types, and objects
 

@@ -790,6 +790,9 @@ impl<'ctx> Codegen<'ctx> {
             std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::new()]);
         let previous_owned_closure_drops =
             std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::new()]);
+        let previous_owned_native =
+            std::mem::replace(&mut self.owned_native_vars, vec![HashSet::new()]);
+        let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
         let previous_concrete =
             std::mem::replace(&mut self.var_concrete_types, vec![HashMap::new()]);
         let previous_non_zero = std::mem::replace(&mut self.non_zero_vars, vec![HashSet::new()]);
@@ -840,6 +843,8 @@ impl<'ctx> Codegen<'ctx> {
         self.vars = previous_vars;
         self.owned_closure_vars = previous_owned_closures;
         self.owned_closure_drop_fns = previous_owned_closure_drops;
+        self.owned_native_vars = previous_owned_native;
+        self.pending_owned_native_results = previous_native_results;
         self.var_concrete_types = previous_concrete;
         self.non_zero_vars = previous_non_zero;
         if let Some(block) = previous_block {

@@ -111,6 +111,12 @@ impl<'ctx> Codegen<'ctx> {
                     } else {
                         self.builder.build_store(alloca, val).unwrap();
                     }
+                    self.transfer_owned_native_result(name, val);
+                    if matches!(value.kind(), ExprKind::ArrayLit(_))
+                        && matches!(transparent_codegen_type(&ty), Type::Array(element) if element.is_copy())
+                    {
+                        self.mark_owned_synchronous_value(name);
+                    }
                     if let Some(ownership) = self.async_frame_string_ownership(name) {
                         let owned = self.async_owned_string_expression(value);
                         self.builder
@@ -135,6 +141,7 @@ impl<'ctx> Codegen<'ctx> {
                         self.mark_owned_closure(name);
                     }
                 }
+                self.discard_owned_native_result();
                 Ok(())
             }
 
@@ -260,6 +267,9 @@ impl<'ctx> Codegen<'ctx> {
                         unreachable!()
                     }
                 };
+                if matches!(op, AssignOp::Assign) {
+                    self.prepare_owned_native_assignment(name, ptr, &target_ty, val);
+                }
                 if let Some(ownership) = string_ownership {
                     let new_owned = if matches!(value.kind(), ExprKind::StrLit(_)) {
                         false
@@ -302,6 +312,7 @@ impl<'ctx> Codegen<'ctx> {
                 } else {
                     self.builder.build_store(ptr, val).unwrap();
                 }
+                self.discard_owned_native_result();
                 Ok(())
             }
 
@@ -388,15 +399,11 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             StmtKind::Return(expr) => {
-                let transferred_closure = expr.as_ref().and_then(|expression| {
+                let transferred_local = expr.as_ref().and_then(|expression| {
                     let ExprKind::Ident(name) = expression.kind() else {
                         return None;
                     };
-                    self.load_var(name)
-                        .is_some_and(|(_, ty)| {
-                            matches!(transparent_codegen_type(&ty), Type::Function { .. })
-                        })
-                        .then_some(name.as_str())
+                    Some(name.as_str())
                 });
                 if let (Some(result), Some(value)) =
                     (self.async_results.last().copied(), expr.as_ref())
@@ -412,7 +419,8 @@ impl<'ctx> Codegen<'ctx> {
                         return Ok(());
                     }
                     self.emit_pending_validation_cleanups(None);
-                    self.emit_owned_closure_cleanups(transferred_closure)?;
+                    self.transfer_owned_native_return(emitted);
+                    self.emit_owned_closure_cleanups(transferred_local)?;
                     self.emit_async_value_ready(result, emitted, &expected, value);
                     return Ok(());
                 }
@@ -432,6 +440,7 @@ impl<'ctx> Codegen<'ctx> {
                     Some(e) => {
                         if matches!(self.return_types.last(), Some(Type::Void)) {
                             self.emit_expr(e)?;
+                            self.discard_owned_native_result();
                             self.emit_pending_finally(fn_val, false, None)?;
                             if self.current_block_terminated() {
                                 return Ok(());
@@ -451,7 +460,8 @@ impl<'ctx> Codegen<'ctx> {
                             return Ok(());
                         }
                         self.emit_pending_validation_cleanups(None);
-                        self.emit_owned_closure_cleanups(transferred_closure)?;
+                        self.transfer_owned_native_return(val);
+                        self.emit_owned_closure_cleanups(transferred_local)?;
                         self.builder.build_return(Some(&val)).unwrap();
                     }
                     None => {
@@ -665,6 +675,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             StmtKind::Expr(expr) => {
                 self.emit_expr_for_side_effects(expr, fn_val)?;
+                self.discard_owned_native_result();
                 Ok(())
             }
             StmtKind::Switch {

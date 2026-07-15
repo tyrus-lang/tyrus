@@ -72,6 +72,53 @@ fn exposes_tasks_cancel_as_a_generic_native_function() {
 }
 
 #[test]
+fn exposes_only_the_final_crypto_surface() {
+    for export in [
+        "timingSafeEqual",
+        "encodeUtf8",
+        "decodeUtf8",
+        "digest",
+        "hmac",
+        "cipher",
+        "rand",
+        "argon2",
+        "jwt",
+    ] {
+        assert!(
+            native_export_info("rsts:crypto", export).is_some(),
+            "missing crypto export `{export}`"
+        );
+    }
+    assert!(native_export_info("rsts:crypto", "sha256").is_none());
+    let (_, cipher_fields, _) = native_export_info("rsts:crypto", "cipher").unwrap();
+    let cipher_fields = cipher_fields.unwrap();
+    assert!(cipher_fields.iter().any(|field| field.name == "aes"));
+    let aes = crate::crypto::cipher_aes_namespace_fields();
+    for method in [
+        "encrypt",
+        "encryptWithAad",
+        "decryptText",
+        "decryptBytes",
+        "decryptTextWithAad",
+        "decryptBytesWithAad",
+    ] {
+        assert!(
+            aes.iter().any(|field| field.name == method),
+            "missing AES method `{method}`"
+        );
+    }
+    let jwt = crate::crypto::jwt_namespace_fields();
+    assert!(jwt.iter().any(|field| field.name == "decodeUnverified"));
+    assert!(!jwt.iter().any(|field| field.name == "decode"));
+    let argon2 = crate::crypto::argon2_namespace_fields();
+    let hash = argon2.iter().find(|field| field.name == "hash").unwrap();
+    let Type::Function { params, .. } = &hash.ty else {
+        panic!("argon2.hash must be a function");
+    };
+    assert_eq!(params, &[Type::Str]);
+}
+
+#[test]
 fn resolves_native_http_router_import() {
     let root = std::env::temp_dir().join(format!("rsts-http-module-test-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

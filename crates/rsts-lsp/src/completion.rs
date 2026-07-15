@@ -363,13 +363,13 @@ pub(super) fn member_completion_items(
 
 fn native_static_completion_items(
     receiver: &str,
-    members: Vec<(&'static str, &'static str)>,
+    members: Vec<(String, String)>,
 ) -> Vec<CompletionItem> {
     members
         .into_iter()
         .map(|(member, detail)| CompletionItem {
             detail: Some(format!("({receiver}) {detail}")),
-            label: member.to_string(),
+            label: member,
             kind: Some(CompletionItemKind::METHOD),
             ..CompletionItem::default()
         })

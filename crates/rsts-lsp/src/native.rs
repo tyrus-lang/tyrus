@@ -5,6 +5,9 @@ use rsts_core::ast::{expr_display, lit_display};
 use rsts_core::doc_comments::DocComment;
 
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
+    if module == "rsts:crypto" {
+        return rsts_core::module_loader::native_export_info(module, name).map(|(ty, _, _)| ty);
+    }
     match (module, name) {
         ("rsts:fs", "readFileSync") => Some(Type::Function {
             params: vec![Type::Str, Type::Str],
@@ -35,27 +38,6 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             .map(rsts_core::cli::prompt_type),
         ("rsts:tasks", "cancel") => Some(rsts_core::tasks::cancel_type()),
         ("rsts:tasks", "sleep") => Some(rsts_core::tasks::sleep_type()),
-        ("rsts:crypto", "timingSafeEqual") => Some(Type::Function {
-            params: vec![
-                Type::Union(vec![Type::Str, Type::Array(Box::new(Type::U8))]),
-                Type::Union(vec![Type::Str, Type::Array(Box::new(Type::U8))]),
-            ],
-            ret: Box::new(Type::Bool),
-        }),
-        ("rsts:crypto", "encodeUtf8") => Some(Type::Function {
-            params: vec![Type::Str],
-            ret: Box::new(Type::Array(Box::new(Type::U8))),
-        }),
-        ("rsts:crypto", "decodeUtf8") => Some(Type::Function {
-            params: vec![Type::Array(Box::new(Type::U8))],
-            ret: Box::new(Type::Str),
-        }),
-        ("rsts:crypto", "digest") => Some(Type::Named("DigestNamespace".to_string())),
-        ("rsts:crypto", "hmac") => Some(Type::Named("HmacNamespace".to_string())),
-        ("rsts:crypto", "cipher") => Some(Type::Named("CipherNamespace".to_string())),
-        ("rsts:crypto", "rand") => Some(Type::Named("RandNamespace".to_string())),
-        ("rsts:crypto", "argon2") => Some(Type::Named("Argon2Namespace".to_string())),
-        ("rsts:crypto", "jwt") => Some(Type::Named("JwtNamespace".to_string())),
         _ => None,
     }
 }
@@ -87,15 +69,15 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("rsts:cli", "integer") => Some("(options: IntegerOptions) => i64"),
         ("rsts:tasks", "cancel") => Some("<T>(promise: Promise<T>, reason: string) => boolean"),
         ("rsts:tasks", "sleep") => Some("(ms: u64) => Promise<void>"),
-        ("rsts:crypto", "timingSafeEqual") => Some("(a: string | u8[], b: string | u8[]) => boolean"),
+        ("rsts:crypto", "timingSafeEqual") => Some("(a: string | u8[], b: string | u8[]) => boolean — constant-time for equal lengths; length is not concealed"),
         ("rsts:crypto", "encodeUtf8") => Some("(s: string) => u8[]"),
         ("rsts:crypto", "decodeUtf8") => Some("(bytes: u8[]) => string"),
-        ("rsts:crypto", "digest") => Some("namespace — create, sha256, sha384, sha512, md5"),
+        ("rsts:crypto", "digest") => Some("namespace — create, sha256, sha384, sha512, md5 (legacy checksums only)"),
         ("rsts:crypto", "hmac") => Some("namespace — sha256, sha384, sha512"),
-        ("rsts:crypto", "cipher") => Some("namespace — aes (encrypt, decrypt)"),
+        ("rsts:crypto", "cipher") => Some("namespace — versioned AES-256-GCM envelopes, 32-byte keys, and optional authenticated AAD"),
         ("rsts:crypto", "rand") => Some("namespace — uuidv7, uuidv4, ulid, randomBytes, randomInt, randomFloat"),
-        ("rsts:crypto", "argon2") => Some("namespace — hash, verify"),
-        ("rsts:crypto", "jwt") => Some("namespace — sign, verify, decode"),
+        ("rsts:crypto", "argon2") => Some("namespace — bounded asynchronous Argon2id hash and verify"),
+        ("rsts:crypto", "jwt") => Some("namespace — HS256 sign and verify with 32-byte minimum secrets; decodeUnverified returns attacker-controlled claims"),
         _ => None,
     }
 }
@@ -166,7 +148,7 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("rsts:crypto", "cipher") => Some(format!("const enc: u8[] = {local}.aes.encrypt(\"text\", key);")),
         ("rsts:crypto", "rand") => Some(format!("const id: string = {local}.uuidv7();")),
         ("rsts:crypto", "argon2") => Some(format!("const hash: string = await {local}.hash(\"password\");")),
-        ("rsts:crypto", "jwt") => Some(format!("const token: string = {local}.sign(payload, \"secret\");")),
+        ("rsts:crypto", "jwt") => Some(format!("const token: string = {local}.sign(payload, \"0123456789abcdef0123456789abcdef\");")),
         ("rsts:cli", "select") => Some(format!(
             "const target: string = {local}({{ message: \"Target?\", choices: [\"script\", \"cli\"] }});"
         )),
@@ -199,62 +181,50 @@ pub(super) fn native_enum_member_names(module: &str, name: &str) -> Option<Vec<S
 pub(super) fn native_static_member_names(
     module: &str,
     name: &str,
-) -> Option<Vec<(&'static str, &'static str)>> {
+) -> Option<Vec<(String, String)>> {
+    if module == "rsts:crypto" {
+        let (_, fields, _) = rsts_core::module_loader::native_export_info(module, name)?;
+        return Some(
+            fields?
+                .into_iter()
+                .map(|field| (field.name, field.ty.to_string()))
+                .collect(),
+        );
+    }
     match (module, name) {
         ("rsts:http", "HttpError") => Some(vec![
-            ("BadRequest", "(message: string) => HttpError"),
-            ("Unauthorized", "(message: string) => HttpError"),
-            ("Forbidden", "(message: string) => HttpError"),
-            ("NotFound", "(message: string) => HttpError"),
-            ("Conflict", "(message: string) => HttpError"),
-            ("UnprocessableEntity", "(message: string) => HttpError"),
-            ("InternalServerError", "(message: string) => HttpError"),
             (
-                "custom",
-                "(status: HttpStatus, errorCode: string, message: string) => HttpError",
-            ),
-        ]),
-        ("rsts:crypto", "digest") => Some(vec![
-            ("create", "(algorithm: string) => DigestStream"),
-            ("sha256", "(data: string | u8[]) => u8[]"),
-            ("sha384", "(data: string | u8[]) => u8[]"),
-            ("sha512", "(data: string | u8[]) => u8[]"),
-            ("md5", "(data: string | u8[]) => u8[]"),
-        ]),
-        ("rsts:crypto", "hmac") => Some(vec![
-            (
-                "sha256",
-                "(data: string | u8[], key: string | u8[]) => u8[]",
+                "BadRequest".to_string(),
+                "(message: string) => HttpError".to_string(),
             ),
             (
-                "sha384",
-                "(data: string | u8[], key: string | u8[]) => u8[]",
+                "Unauthorized".to_string(),
+                "(message: string) => HttpError".to_string(),
             ),
             (
-                "sha512",
-                "(data: string | u8[], key: string | u8[]) => u8[]",
+                "Forbidden".to_string(),
+                "(message: string) => HttpError".to_string(),
             ),
-        ]),
-        ("rsts:crypto", "cipher") => Some(vec![("aes", "namespace — encrypt, decrypt")]),
-        ("rsts:crypto", "rand") => Some(vec![
-            ("uuidv7", "() => string"),
-            ("uuidv4", "() => string"),
-            ("ulid", "() => string"),
-            ("randomBytes", "(length: u32) => u8[]"),
-            ("randomInt", "(min: i64, max: i64) => i64"),
-            ("randomFloat", "() => f64"),
-        ]),
-        ("rsts:crypto", "argon2") => Some(vec![
-            ("hash", "(password: string) => Promise<string>"),
             (
-                "verify",
-                "(hash: string, password: string) => Promise<boolean>",
+                "NotFound".to_string(),
+                "(message: string) => HttpError".to_string(),
             ),
-        ]),
-        ("rsts:crypto", "jwt") => Some(vec![
-            ("sign", "(payload: string, secret: string) => string"),
-            ("verify", "(token: string, secret: string) => string"),
-            ("decode", "(token: string) => string"),
+            (
+                "Conflict".to_string(),
+                "(message: string) => HttpError".to_string(),
+            ),
+            (
+                "UnprocessableEntity".to_string(),
+                "(message: string) => HttpError".to_string(),
+            ),
+            (
+                "InternalServerError".to_string(),
+                "(message: string) => HttpError".to_string(),
+            ),
+            (
+                "custom".to_string(),
+                "(status: HttpStatus, errorCode: string, message: string) => HttpError".to_string(),
+            ),
         ]),
         _ => None,
     }

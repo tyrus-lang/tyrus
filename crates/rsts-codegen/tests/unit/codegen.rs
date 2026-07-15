@@ -12,6 +12,76 @@ fn compile_error(source: &str) -> String {
 }
 
 #[test]
+fn emits_crypto_byte_abi_for_strings_arrays_and_aes_envelopes() {
+    let source = r#"
+        import { digest, hmac, cipher, timingSafeEqual } from "rsts:crypto";
+        function main(): void {
+            const bytes: u8[] = [0, 1, 2, 0, 255];
+            const key: u8[] = [
+                0, 1, 2, 3, 4, 5, 6, 7,
+                8, 9, 10, 11, 12, 13, 14, 15,
+                16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31
+            ];
+            const textHash: u8[] = digest.sha256("abc");
+            const binaryHash: u8[] = digest.sha256(bytes);
+            const mac: u8[] = hmac.sha256(bytes, key);
+            const encrypted: u8[] = cipher.aes.encrypt(bytes, key);
+            const decrypted: u8[] = cipher.aes.decryptBytes(encrypted, key);
+            const equal: boolean = timingSafeEqual(bytes, decrypted);
+        }
+    "#;
+    let root = std::env::temp_dir().join(format!("rsts-crypto-source-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.rsts"), source).unwrap();
+    let program = rsts_core::module_loader::load_program(&root.join("main.rsts"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-crypto-abi-{}", std::process::id()));
+    compile(&program, "crypto_abi", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    for symbol in [
+        "rsts_crypto_digest_sha256",
+        "rsts_crypto_hmac_sha256",
+        "rsts_crypto_cipher_aes_encrypt",
+        "rsts_crypto_cipher_aes_decrypt_bytes",
+        "rsts_crypto_timing_safe_equal",
+    ] {
+        assert!(ir.contains(symbol), "missing `{symbol}` in generated IR");
+    }
+    assert!(ir.contains("crypto.string.length"));
+    assert!(ir.contains("crypto.digest.output"));
+    assert!(ir.contains("crypto.cipher.encrypt.output"));
+    assert!(ir.contains("native.cleanup.data"));
+    assert!(ir.contains("call void @free"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn releases_top_level_crypto_results_before_synthetic_main_returns() {
+    let source = r#"
+        import { digest } from "rsts:crypto";
+        const bytes: u8[] = [1, 2, 3];
+        const hash: u8[] = digest.sha256(bytes);
+    "#;
+    let root =
+        std::env::temp_dir().join(format!("rsts-crypto-global-source-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.rsts"), source).unwrap();
+    let program = rsts_core::module_loader::load_program(&root.join("main.rsts"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-crypto-global-{}", std::process::id()));
+    compile(&program, "crypto_global", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("native.cleanup.data"));
+    assert!(ir.contains("call void @free"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn emits_parameterless_named_async_void_function() {
     let source = r#"
         async function load(): Promise<void> {

@@ -3888,6 +3888,9 @@ impl<'ctx> Codegen<'ctx> {
             std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::new()]);
         let outer_owned_closure_drops =
             std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::new()]);
+        let outer_owned_native =
+            std::mem::replace(&mut self.owned_native_vars, vec![HashSet::new()]);
+        let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
         let outer_async_results = std::mem::take(&mut self.async_results);
         self.return_types.push(ret_type.clone());
         self.builder.position_at_end(entry);
@@ -4077,6 +4080,8 @@ impl<'ctx> Codegen<'ctx> {
         self.vars = outer_vars;
         self.owned_closure_vars = outer_owned_closures;
         self.owned_closure_drop_fns = outer_owned_closure_drops;
+        self.owned_native_vars = outer_owned_native;
+        self.pending_owned_native_results = outer_native_results;
         self.async_results = outer_async_results;
         self.return_types.pop();
         if let Some(block) = outer_block {
@@ -4167,10 +4172,15 @@ impl<'ctx> Codegen<'ctx> {
             std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::new()]);
         let outer_owned_closure_drops =
             std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::new()]);
+        let outer_owned_native =
+            std::mem::replace(&mut self.owned_native_vars, vec![HashSet::new()]);
+        let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
         let emitted = self.emit_async_function(&symbol, &all_params, ret_type, body);
         self.vars = outer_vars;
         self.owned_closure_vars = outer_owned_closures;
         self.owned_closure_drop_fns = outer_owned_closure_drops;
+        self.owned_native_vars = outer_owned_native;
+        self.pending_owned_native_results = outer_native_results;
         emitted?;
         if let Some(block) = outer_block {
             self.builder.position_at_end(block);
@@ -5427,6 +5437,11 @@ impl<'ctx> Codegen<'ctx> {
                         "String" => Some(Type::Str),
                         "parseInt" => Some(Type::Optional(Box::new(Type::I64))),
                         "parseFloat" | "Number" => Some(Type::Optional(Box::new(Type::F64))),
+                        rsts_core::crypto::TIMING_SAFE_EQUAL_TARGET => Some(Type::Bool),
+                        rsts_core::crypto::ENCODE_UTF8_TARGET => {
+                            Some(Type::Array(Box::new(Type::U8)))
+                        }
+                        rsts_core::crypto::DECODE_UTF8_TARGET => Some(Type::Str),
                         _ => None,
                     }
                 }),

@@ -1444,7 +1444,7 @@ impl<'ctx> Codegen<'ctx> {
         if value.get_type().get_bit_width() >= i32_type.get_bit_width() {
             return value;
         }
-        if unsigned {
+        if unsigned || value.get_type().get_bit_width() == 1 {
             self.builder
                 .build_int_z_extend(value, i32_type, "print.zext")
                 .unwrap()

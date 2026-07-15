@@ -3,17 +3,18 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Dereference a `*mut RstsArray` pointer into the `{ptr, len, cap}` struct.
-    /// Crypto C functions heap-allocate `RstsArray` and return a pointer; this
-    /// loads the struct value that the codegen expects for `u8[]` variables.
-    fn load_rsts_array_from_ptr(
-        &mut self,
-        ptr_val: inkwell::values::BasicValueEnum<'ctx>,
+    fn allocate_crypto_array_output(&self, name: &str) -> PointerValue<'ctx> {
+        let array_struct_type = self.llvm_type(&Type::Array(Box::new(Type::U8)));
+        self.builder.build_alloca(array_struct_type, name).unwrap()
+    }
+
+    fn load_crypto_array_output(
+        &self,
+        output: PointerValue<'ctx>,
     ) -> inkwell::values::BasicValueEnum<'ctx> {
-        let ptr = ptr_val.into_pointer_value();
         let array_struct_type = self.llvm_type(&Type::Array(Box::new(Type::U8)));
         self.builder
-            .build_load(array_struct_type, ptr, "crypto.array")
+            .build_load(array_struct_type, output, "crypto.array")
             .unwrap()
     }
 
@@ -24,7 +25,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
 
-        match target {
+        let result = match target {
             // timingSafeEqual(a_ptr, a_len, b_ptr, b_len) -> bool
             rsts_core::crypto::TIMING_SAFE_EQUAL_TARGET => {
                 if args.len() != 2 {
@@ -55,7 +56,7 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
-            // encodeUtf8(str_ptr) -> *mut RstsArray
+            // encodeUtf8(str_ptr, output) -> void
             rsts_core::crypto::ENCODE_UTF8_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `encodeUtf8` expects 1 argument".into());
@@ -65,40 +66,29 @@ impl<'ctx> Codegen<'ctx> {
                     .into_pointer_value();
                 let fn_val = self.declare_libc_fn(
                     "rsts_crypto_encode_utf8",
-                    &[pointer.into()],
-                    Some(pointer.into()),
+                    &[pointer.into(), pointer.into()],
+                    None,
                 );
-                let raw_ptr = self
-                    .builder
-                    .build_call(fn_val, &[s.into()], "crypto.encode_utf8")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
+                let output = self.allocate_crypto_array_output("crypto.encode_utf8.output");
+                self.builder
+                    .build_call(fn_val, &[s.into(), output.into()], "crypto.encode_utf8")
                     .unwrap();
-                Ok(self.load_rsts_array_from_ptr(raw_ptr))
+                Ok(self.load_crypto_array_output(output))
             }
             // decodeUtf8(arr_ptr) -> *mut c_char
             rsts_core::crypto::DECODE_UTF8_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `decodeUtf8` expects 1 argument".into());
                 }
-                let arr = self.emit_expr(&args[0])?.into_struct_value();
-                let arr_ptr = self
-                    .builder
-                    .build_alloca(
-                        self.llvm_type(&Type::Array(Box::new(Type::U8))),
-                        "crypto.decode_utf8.arr",
-                    )
-                    .unwrap();
-                self.builder.build_store(arr_ptr, arr).unwrap();
+                let (data, length) = self.emit_bytes_as_ptr_len(&args[0])?;
                 let fn_val = self.declare_libc_fn(
                     "rsts_crypto_decode_utf8",
-                    &[pointer.into()],
+                    &[pointer.into(), self.usize_type().into()],
                     Some(pointer.into()),
                 );
                 let result = self
                     .builder
-                    .build_call(fn_val, &[arr_ptr.into()], "crypto.decode_utf8")
+                    .build_call(fn_val, &[data.into(), length.into()], "crypto.decode_utf8")
                     .unwrap()
                     .try_as_basic_value()
                     .basic()
@@ -112,8 +102,8 @@ impl<'ctx> Codegen<'ctx> {
                 if args.len() != 2 {
                     return Err(format!("error: `{target}` expects 2 arguments"));
                 }
-                let data = self.emit_string_arg(&args[0])?;
-                let key = self.emit_string_arg(&args[1])?;
+                let data = self.emit_bytes_as_ptr_len(&args[0])?;
+                let key = self.emit_bytes_as_ptr_len(&args[1])?;
                 let c_fn_name = match target {
                     rsts_core::crypto::HMAC_SHA256_TARGET => "rsts_crypto_hmac_sha256",
                     rsts_core::crypto::HMAC_SHA384_TARGET => "rsts_crypto_hmac_sha384",
@@ -121,17 +111,30 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let fn_val = self.declare_libc_fn(
                     c_fn_name,
-                    &[pointer.into(), pointer.into()],
-                    Some(pointer.into()),
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                    ],
+                    None,
                 );
-                let raw_ptr = self
-                    .builder
-                    .build_call(fn_val, &[data.into(), key.into()], "crypto.hmac")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
+                let output = self.allocate_crypto_array_output("crypto.hmac.output");
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[
+                            data.0.into(),
+                            data.1.into(),
+                            key.0.into(),
+                            key.1.into(),
+                            output.into(),
+                        ],
+                        "crypto.hmac",
+                    )
                     .unwrap();
-                Ok(self.load_rsts_array_from_ptr(raw_ptr))
+                Ok(self.load_crypto_array_output(output))
             }
             // Digest one-shot: (data_str) -> *mut RstsArray
             rsts_core::crypto::DIGEST_SHA256_TARGET
@@ -141,23 +144,27 @@ impl<'ctx> Codegen<'ctx> {
                 if args.len() != 1 {
                     return Err(format!("error: `{target}` expects 1 argument"));
                 }
-                let data = self.emit_string_arg(&args[0])?;
+                let data = self.emit_bytes_as_ptr_len(&args[0])?;
                 let c_fn_name = match target {
                     rsts_core::crypto::DIGEST_SHA256_TARGET => "rsts_crypto_digest_sha256",
                     rsts_core::crypto::DIGEST_SHA384_TARGET => "rsts_crypto_digest_sha384",
                     rsts_core::crypto::DIGEST_SHA512_TARGET => "rsts_crypto_digest_sha512",
                     _ => "rsts_crypto_digest_md5",
                 };
-                let fn_val =
-                    self.declare_libc_fn(c_fn_name, &[pointer.into()], Some(pointer.into()));
-                let raw_ptr = self
-                    .builder
-                    .build_call(fn_val, &[data.into()], "crypto.digest")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
+                let fn_val = self.declare_libc_fn(
+                    c_fn_name,
+                    &[pointer.into(), self.usize_type().into(), pointer.into()],
+                    None,
+                );
+                let output = self.allocate_crypto_array_output("crypto.digest.output");
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[data.0.into(), data.1.into(), output.into()],
+                        "crypto.digest",
+                    )
                     .unwrap();
-                Ok(self.load_rsts_array_from_ptr(raw_ptr))
+                Ok(self.load_crypto_array_output(output))
             }
             // Rand: no-arg functions returning *mut c_char
             rsts_core::crypto::RAND_UUIDV7_TARGET
@@ -186,17 +193,14 @@ impl<'ctx> Codegen<'ctx> {
                 let len = self.emit_expr_as(&args[0], &Type::U32)?;
                 let fn_val = self.declare_libc_fn(
                     "rsts_crypto_rand_random_bytes",
-                    &[self.context.i32_type().into()],
-                    Some(pointer.into()),
+                    &[self.context.i32_type().into(), pointer.into()],
+                    None,
                 );
-                let raw_ptr = self
-                    .builder
-                    .build_call(fn_val, &[len.into()], "crypto.random_bytes")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
+                let output = self.allocate_crypto_array_output("crypto.random_bytes.output");
+                self.builder
+                    .build_call(fn_val, &[len.into(), output.into()], "crypto.random_bytes")
                     .unwrap();
-                Ok(self.load_rsts_array_from_ptr(raw_ptr))
+                Ok(self.load_crypto_array_output(output))
             }
             // rand.randomInt(min: i64, max: i64) -> i64
             rsts_core::crypto::RAND_RANDOM_INT_TARGET => {
@@ -238,47 +242,150 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
-            // cipher.aes.encrypt(data_str, key_arr) -> *mut RstsArray
+            // cipher.aes.encrypt(data, key) -> u8[]
             rsts_core::crypto::CIPHER_AES_ENCRYPT_TARGET => {
-                if args.len() != 2 {
-                    return Err("error: `cipher.aes.encrypt` expects 2 arguments".into());
+                if !(2..=3).contains(&args.len()) {
+                    return Err("error: AES encrypt expects 2 or 3 arguments".into());
                 }
-                let data = self.emit_string_arg(&args[0])?;
-                let key = self.emit_u8_array_ptr(&args[1])?;
+                let data = self.emit_bytes_as_ptr_len(&args[0])?;
+                let key = self.emit_bytes_as_ptr_len(&args[1])?;
+                let aad = args
+                    .get(2)
+                    .map(|value| self.emit_bytes_as_ptr_len(value))
+                    .transpose()?;
+                let aad_ptr = aad
+                    .map(|value| value.0)
+                    .unwrap_or_else(|| pointer.const_null());
+                let aad_len = aad
+                    .map(|value| value.1)
+                    .unwrap_or_else(|| self.usize_type().const_zero());
                 let fn_val = self.declare_libc_fn(
                     "rsts_crypto_cipher_aes_encrypt",
-                    &[pointer.into(), pointer.into()],
-                    Some(pointer.into()),
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                    ],
+                    None,
                 );
-                let raw_ptr = self
-                    .builder
-                    .build_call(fn_val, &[data.into(), key.into()], "crypto.cipher.encrypt")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
+                let output = self.allocate_crypto_array_output("crypto.cipher.encrypt.output");
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[
+                            data.0.into(),
+                            data.1.into(),
+                            key.0.into(),
+                            key.1.into(),
+                            aad_ptr.into(),
+                            aad_len.into(),
+                            output.into(),
+                        ],
+                        "crypto.cipher.encrypt",
+                    )
                     .unwrap();
-                Ok(self.load_rsts_array_from_ptr(raw_ptr))
+                Ok(self.load_crypto_array_output(output))
             }
-            // cipher.aes.decrypt: (u8[], u8[]) -> string
+            // cipher.aes.decryptText: (u8[], u8[]) -> string
             rsts_core::crypto::CIPHER_AES_DECRYPT_STR_TARGET => {
-                if args.len() != 2 {
-                    return Err("error: `cipher.aes.decrypt` expects 2 arguments".into());
+                if !(2..=3).contains(&args.len()) {
+                    return Err("error: AES decryptText expects 2 or 3 arguments".into());
                 }
-                let ct = self.emit_u8_array_ptr(&args[0])?;
-                let key = self.emit_u8_array_ptr(&args[1])?;
+                let ct = self.emit_bytes_as_ptr_len(&args[0])?;
+                let key = self.emit_bytes_as_ptr_len(&args[1])?;
+                let aad = args
+                    .get(2)
+                    .map(|value| self.emit_bytes_as_ptr_len(value))
+                    .transpose()?;
+                let aad_ptr = aad
+                    .map(|value| value.0)
+                    .unwrap_or_else(|| pointer.const_null());
+                let aad_len = aad
+                    .map(|value| value.1)
+                    .unwrap_or_else(|| self.usize_type().const_zero());
                 let fn_val = self.declare_libc_fn(
                     "rsts_crypto_cipher_aes_decrypt_str",
-                    &[pointer.into(), pointer.into()],
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                        self.usize_type().into(),
+                    ],
                     Some(pointer.into()),
                 );
                 let result = self
                     .builder
-                    .build_call(fn_val, &[ct.into(), key.into()], "crypto.cipher.decrypt")
+                    .build_call(
+                        fn_val,
+                        &[
+                            ct.0.into(),
+                            ct.1.into(),
+                            key.0.into(),
+                            key.1.into(),
+                            aad_ptr.into(),
+                            aad_len.into(),
+                        ],
+                        "crypto.cipher.decrypt_text",
+                    )
                     .unwrap()
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
                 Ok(result)
+            }
+            rsts_core::crypto::CIPHER_AES_DECRYPT_BYTES_TARGET => {
+                if !(2..=3).contains(&args.len()) {
+                    return Err("error: AES decryptBytes expects 2 or 3 arguments".into());
+                }
+                let ct = self.emit_bytes_as_ptr_len(&args[0])?;
+                let key = self.emit_bytes_as_ptr_len(&args[1])?;
+                let aad = args
+                    .get(2)
+                    .map(|value| self.emit_bytes_as_ptr_len(value))
+                    .transpose()?;
+                let aad_ptr = aad
+                    .map(|value| value.0)
+                    .unwrap_or_else(|| pointer.const_null());
+                let aad_len = aad
+                    .map(|value| value.1)
+                    .unwrap_or_else(|| self.usize_type().const_zero());
+                let fn_val = self.declare_libc_fn(
+                    "rsts_crypto_cipher_aes_decrypt_bytes",
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                    ],
+                    None,
+                );
+                let output =
+                    self.allocate_crypto_array_output("crypto.cipher.decrypt_bytes.output");
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[
+                            ct.0.into(),
+                            ct.1.into(),
+                            key.0.into(),
+                            key.1.into(),
+                            aad_ptr.into(),
+                            aad_len.into(),
+                            output.into(),
+                        ],
+                        "crypto.cipher.decrypt_bytes",
+                    )
+                    .unwrap();
+                Ok(self.load_crypto_array_output(output))
             }
             // argon2.hash(password) -> Promise<string>
             rsts_core::crypto::ARGON2_HASH_TARGET => {
@@ -363,14 +470,14 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
-            // jwt.decode(token) -> string
+            // jwt.decodeUnverified(token) -> string
             rsts_core::crypto::JWT_DECODE_TARGET => {
                 if args.len() != 1 {
-                    return Err("error: `jwt.decode` expects 1 argument".into());
+                    return Err("error: `jwt.decodeUnverified` expects 1 argument".into());
                 }
                 let token = self.emit_string_arg(&args[0])?;
                 let fn_val = self.declare_libc_fn(
-                    "rsts_crypto_jwt_decode",
+                    "rsts_crypto_jwt_decode_unverified",
                     &[pointer.into()],
                     Some(pointer.into()),
                 );
@@ -411,16 +518,16 @@ impl<'ctx> Codegen<'ctx> {
                     );
                 }
                 let stream = self.emit_expr(&args[0])?;
-                let data = self.emit_string_arg(&args[1])?;
+                let data = self.emit_bytes_as_ptr_len(&args[1])?;
                 let fn_val = self.declare_libc_fn(
                     "rsts_crypto_digest_stream_update",
-                    &[pointer.into(), pointer.into()],
+                    &[pointer.into(), pointer.into(), self.usize_type().into()],
                     None,
                 );
                 self.builder
                     .build_call(
                         fn_val,
-                        &[stream.into(), data.into()],
+                        &[stream.into(), data.0.into(), data.1.into()],
                         "crypto.digest.update",
                     )
                     .unwrap();
@@ -435,17 +542,18 @@ impl<'ctx> Codegen<'ctx> {
                 let stream = self.emit_expr(&args[0])?;
                 let fn_val = self.declare_libc_fn(
                     "rsts_crypto_digest_stream_digest",
-                    &[pointer.into()],
-                    Some(pointer.into()),
+                    &[pointer.into(), pointer.into()],
+                    None,
                 );
-                let raw_ptr = self
-                    .builder
-                    .build_call(fn_val, &[stream.into()], "crypto.digest.digest")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
+                let output = self.allocate_crypto_array_output("crypto.digest.stream.output");
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[stream.into(), output.into()],
+                        "crypto.digest.digest",
+                    )
                     .unwrap();
-                Ok(self.load_rsts_array_from_ptr(raw_ptr))
+                Ok(self.load_crypto_array_output(output))
             }
             // digestStream.reset() -> void
             rsts_core::crypto::DIGEST_STREAM_RESET_TARGET => {
@@ -463,8 +571,51 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(stream)
             }
+            rsts_core::crypto::DIGEST_STREAM_DISPOSE_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `DigestStream.dispose` expects 1 argument (self)".into());
+                }
+                let stream = self.emit_expr(&args[0])?;
+                let fn_val =
+                    self.declare_libc_fn("rsts_crypto_digest_stream_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(fn_val, &[stream.into()], "crypto.digest.dispose")
+                    .unwrap();
+                Ok(stream)
+            }
             _ => Err(format!("error: unknown crypto target `{target}`")),
+        };
+        if let Ok(value) = result {
+            let owned_type = match target {
+                rsts_core::crypto::ENCODE_UTF8_TARGET
+                | rsts_core::crypto::HMAC_SHA256_TARGET
+                | rsts_core::crypto::HMAC_SHA384_TARGET
+                | rsts_core::crypto::HMAC_SHA512_TARGET
+                | rsts_core::crypto::DIGEST_SHA256_TARGET
+                | rsts_core::crypto::DIGEST_SHA384_TARGET
+                | rsts_core::crypto::DIGEST_SHA512_TARGET
+                | rsts_core::crypto::DIGEST_MD5_TARGET
+                | rsts_core::crypto::RAND_RANDOM_BYTES_TARGET
+                | rsts_core::crypto::CIPHER_AES_ENCRYPT_TARGET
+                | rsts_core::crypto::CIPHER_AES_DECRYPT_BYTES_TARGET
+                | rsts_core::crypto::DIGEST_STREAM_DIGEST_TARGET => {
+                    Some(Type::Array(Box::new(Type::U8)))
+                }
+                rsts_core::crypto::DECODE_UTF8_TARGET
+                | rsts_core::crypto::RAND_UUIDV7_TARGET
+                | rsts_core::crypto::RAND_UUIDV4_TARGET
+                | rsts_core::crypto::RAND_ULID_TARGET
+                | rsts_core::crypto::CIPHER_AES_DECRYPT_STR_TARGET
+                | rsts_core::crypto::JWT_SIGN_TARGET
+                | rsts_core::crypto::JWT_VERIFY_TARGET
+                | rsts_core::crypto::JWT_DECODE_TARGET => Some(Type::Str),
+                _ => None,
+            };
+            if let Some(ty) = owned_type {
+                self.record_owned_native_result(value, ty);
+            }
         }
+        result
     }
 
     /// Emit a string argument, converting from the actual expression type.
@@ -473,21 +624,6 @@ impl<'ctx> Codegen<'ctx> {
         arg: &Expr,
     ) -> Result<inkwell::values::BasicValueEnum<'ctx>, String> {
         self.emit_expr_as(arg, &Type::Str)
-    }
-
-    /// Emit a `u8[]` argument and return just the data pointer.
-    fn emit_u8_array_ptr(
-        &mut self,
-        arg: &Expr,
-    ) -> Result<inkwell::values::BasicValueEnum<'ctx>, String> {
-        let arr = self.emit_expr(arg)?.into_struct_value();
-        // Extract the data pointer from the {ptr, len, cap} struct.
-        let data_ptr = self
-            .builder
-            .build_extract_value(arr, 0, "crypto.arr.ptr")
-            .unwrap()
-            .into_pointer_value();
-        Ok(data_ptr.into())
     }
 
     /// Emit a `u8[]` argument and return (data_ptr, length).
@@ -513,5 +649,56 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_int_value();
         Ok((data_ptr.into(), len.into()))
+    }
+
+    fn emit_bytes_as_ptr_len(
+        &mut self,
+        arg: &Expr,
+    ) -> Result<(PointerValue<'ctx>, IntValue<'ctx>), String> {
+        let ty = self
+            .expr_type_hint(arg)
+            .or_else(|| match arg.kind() {
+                ExprKind::FnCall { callee, .. }
+                    if callee == rsts_core::crypto::ENCODE_UTF8_TARGET =>
+                {
+                    Some(Type::Array(Box::new(Type::U8)))
+                }
+                _ => None,
+            })
+            .ok_or_else(|| {
+                format!(
+                    "error: cannot infer crypto byte input type for `{:?}`",
+                    arg.kind()
+                )
+            })?;
+        match transparent_codegen_type(&ty) {
+            Type::Str => {
+                let value = self.emit_expr_as(arg, &Type::Str)?.into_pointer_value();
+                let strlen = self.declare_libc_fn(
+                    "strlen",
+                    &[self
+                        .context
+                        .ptr_type(inkwell::AddressSpace::default())
+                        .into()],
+                    Some(self.usize_type().into()),
+                );
+                let length = self
+                    .builder
+                    .build_call(strlen, &[value.into()], "crypto.string.length")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                Ok((value, length))
+            }
+            Type::Array(element) if matches!(element.as_ref(), Type::U8) => {
+                let (pointer, length) = self.emit_u8_array_as_ptr_len(arg)?;
+                Ok((pointer.into_pointer_value(), length.into_int_value()))
+            }
+            other => Err(format!(
+                "error: crypto byte input must be `string` or `u8[]`, found `{other}`"
+            )),
+        }
     }
 }

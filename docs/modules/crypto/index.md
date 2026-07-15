@@ -1,94 +1,52 @@
 ---
 title: Crypto
-description: Cryptographic primitives backed by native Rust crates.
+description: Native cryptographic primitives with explicit limits and authenticated encryption.
 ---
 
 # Crypto
 
-Import cryptographic utilities from `rsts:crypto`.
+Import cryptographic utilities from `rsts:crypto`. Invalid input, authentication failure, resource-limit violations, and malformed cryptographic data are written to stderr and terminate the process with a non-zero status. Crypto errors are not catchable in the current API.
 
-## Digest
+## Bytes and limits
 
-One-shot hashing functions returning `u8[]`.
-
-`sha256(data: string): u8[]` computes a SHA-256 digest. `sha384` and `sha512` are also available. `md5` is legacy-only and must not be used for security purposes.
-
-## HMAC
-
-`hmacSha256(data: string, key: u8[]): u8[]` computes an HMAC-SHA256. `hmacSha384` and `hmacSha512` are also available.
-
-## timingSafeEqual
-
-`timingSafeEqual(a: u8[], b: u8[]): boolean` compares two byte arrays in constant time to prevent timing attacks. Returns `false` if lengths differ.
-
-## encodeUtf8 / decodeUtf8
-
-`encodeUtf8(s: string): u8[]` converts a string to UTF-8 bytes. `decodeUtf8(bytes: u8[]): string` converts UTF-8 bytes back to a string.
+`encodeUtf8(s: string): u8[]` converts text to UTF-8 bytes. `decodeUtf8(bytes: u8[]): string` rejects invalid UTF-8 with `ERR_CRYPTO_INVALID_UTF8`. General crypto inputs are limited to 64 MiB, and `rand.randomBytes` is limited to 16 MiB per call.
 
 <!-- @include: ../../.fragments/modules/crypto/basic-usage.md -->
 
-## Cipher
+## Digest and HMAC
 
-### `cipher.aes.encrypt`
+`digest.sha256`, `digest.sha384`, and `digest.sha512` accept `string | u8[]` and return raw digest bytes. `digest.md5` exists only for compatibility checksums; MD5 is collision-broken and must not protect passwords, signatures, certificates, or security-sensitive integrity.
 
-`cipher.aes.encrypt(data: string, key: u8[]): u8[]` encrypts plaintext using AES-256-GCM with a random 12-byte nonce prepended to the ciphertext. The key must be exactly 32 bytes.
+`hmac.sha256`, `hmac.sha384`, and `hmac.sha512` accept `string | u8[]` for both data and key. Temporary key copies controlled by the runtime are zeroized after use.
 
-### `cipher.aes.decrypt`
+`digest.create("sha256" | "sha384" | "sha512")` returns a `DigestStream`. Call `update(data)`, `digest()`, and `reset()` as needed, then call `dispose()` exactly once to release the native handle. Unknown algorithms are rejected with `ERR_CRYPTO_DIGEST_ALGORITHM`.
 
-`cipher.aes.decrypt(data: u8[], key: u8[]): string` decrypts AES-256-GCM ciphertext, extracting the nonce and verifying the authentication tag. Aborts with `ERR_CRYPTO_DECRYPTION_FAILED` on mismatch.
+## Constant-time comparison
+
+`timingSafeEqual(a: string | u8[], b: string | u8[]): boolean` compares equal-length data in constant time. Different lengths return `false` immediately; the function does not conceal data length.
+
+## Authenticated encryption
+
+`cipher.aes.encrypt(data: string | u8[], key: u8[]): u8[]` creates a versioned AES-256-GCM envelope. `decryptText` authenticates before decoding UTF-8, while `decryptBytes` authenticates before returning bytes. The key must contain exactly 32 bytes.
+
+`encryptWithAad`, `decryptTextWithAad`, and `decryptBytesWithAad` bind additional authenticated data to the envelope. Decryption must receive byte-for-byte identical AAD. The envelope authenticates its magic, version, algorithm identifier, nonce, ciphertext, tag, and supplied AAD.
 
 <!-- @include: ../../.fragments/modules/crypto/cipher-usage.md -->
 
-## Argon2
+## Password hashing
 
-### `argon2.hash`
+`argon2.hash(password: string): Promise<string>` uses Argon2id with a random 16-byte salt and the versioned profile `m=65536`, `t=3`, `p=4`, with a 32-byte output. Passwords are limited to 1,024 UTF-8 bytes. `argon2.verify(hash, password): Promise<boolean>` limits PHC strings to 4 KiB and rejects untrusted parameters above 256 MiB, 10 iterations, or 16 lanes before allocating the requested work.
 
-`argon2.hash(password: string): Promise<string>` hashes a password using Argon2id with OWASP-recommended parameters (m=65536, t=3, p=4). Returns a string containing the encoded hash with embedded salt.
-
-### `argon2.verify`
-
-`argon2.verify(hash: string, password: string): Promise<boolean>` verifies a password against an Argon2id hash string.
-
-Both functions run CPU-bound work on a blocking thread pool via `tokio::task::spawn_blocking`.
+At most four Argon2 operations run concurrently. Additional calls are rejected with `ERR_CRYPTO_ARGON2_BUSY` instead of building an unbounded CPU or memory queue.
 
 ## JWT
 
-### `jwt.sign`
+`jwt.sign(payloadJson: string, secret: string): string` and `jwt.verify(token, secret): string` support HS256 only. JWT payloads and tokens are limited to 1 MiB; secrets must contain 32 to 65,536 bytes. Signing adds `iat` when absent but never invents `exp`; applications that require expiration must include and validate an `exp` claim. Verification reports distinct codes for malformed tokens, invalid signatures, algorithms, claims, and expiration.
 
-`jwt.sign(payload: string, secret: string): string` signs a JSON payload string with HMAC-SHA256 and returns the compact JWT token. Automatically sets `exp` (24h) and `iat` if absent.
-
-### `jwt.verify`
-
-`jwt.verify(token: string, secret: string): string` verifies a JWT token signature and returns the claims as a JSON string. Returns an empty string on failure.
-
-### `jwt.decode`
-
-`jwt.decode(token: string): string` decodes a JWT without signature verification, returning the claims JSON string.
+`jwt.decodeUnverified(token): string` parses claims without authenticating them. Its result is attacker-controlled and must never authorize access, establish identity, or make a security decision.
 
 <!-- @include: ../../.fragments/modules/crypto/async-usage.md -->
 
-## Random
+## Secure random
 
-### `rand.uuidv7`
-
-`rand.uuidv7(): string` generates a UUIDv7 (RFC 9562), monotonic via sub-microsecond counter.
-
-### `rand.uuidv4`
-
-`rand.uuidv4(): string` generates a UUIDv4 (RFC 4122) with 122 bits of entropy.
-
-### `rand.ulid`
-
-`rand.ulid(): string` generates a ULID, lexicographically sortable with 48-bit millisecond timestamp + 80 random bits.
-
-### `rand.randomBytes`
-
-`rand.randomBytes(length: u32): u8[]` generates cryptographically secure random bytes via `OsRng`.
-
-### `rand.randomInt`
-
-`rand.randomInt(min: i64, max: i64): i64` returns a random integer in `[min, max]`.
-
-### `rand.randomFloat`
-
-`rand.randomFloat(): f64` returns a random float in `[0.0, 1.0)`.
+`rand.randomBytes(length)`, `rand.randomInt(min, max)`, and `rand.randomFloat()` use cryptographically secure randomness. `randomInt` is inclusive and rejects `min > max`. `rand.uuidv4()` creates random UUIDs, `rand.uuidv7()` creates time-ordered UUIDs, and `rand.ulid()` uses a process-wide synchronized generator to remain strictly monotonic for consecutive calls.

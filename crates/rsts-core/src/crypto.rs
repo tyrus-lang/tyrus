@@ -31,12 +31,11 @@ pub const ARGON2_VERIFY_TARGET: &str = "__rsts_crypto_argon2_verify";
 pub const JWT_SIGN_TARGET: &str = "__rsts_crypto_jwt_sign";
 pub const JWT_VERIFY_TARGET: &str = "__rsts_crypto_jwt_verify";
 pub const JWT_DECODE_TARGET: &str = "__rsts_crypto_jwt_decode";
-pub const JWT_FETCH_JWKS_TARGET: &str = "__rsts_crypto_jwt_fetch_jwks";
-pub const JWT_VERIFY_WITH_JWKS_TARGET: &str = "__rsts_crypto_jwt_verify_with_jwks";
 pub const DIGEST_CREATE_TARGET: &str = "__rsts_crypto_digest_create";
 pub const DIGEST_STREAM_UPDATE_TARGET: &str = "__rsts_crypto_digest_stream_update";
 pub const DIGEST_STREAM_DIGEST_TARGET: &str = "__rsts_crypto_digest_stream_digest";
 pub const DIGEST_STREAM_RESET_TARGET: &str = "__rsts_crypto_digest_stream_reset";
+pub const DIGEST_STREAM_DISPOSE_TARGET: &str = "__rsts_crypto_digest_stream_dispose";
 
 // ─── Helper: string → bytes conversion ───
 
@@ -91,6 +90,13 @@ pub fn digest_stream_methods() -> Vec<Field> {
                 ret: Box::new(Type::Named("DigestStream".to_string())),
             },
         ),
+        crypto_field(
+            "dispose",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Void),
+            },
+        ),
     ]
 }
 
@@ -100,6 +106,7 @@ pub fn digest_stream_method_target(method: &str) -> Option<&'static str> {
         "update" => Some(DIGEST_STREAM_UPDATE_TARGET),
         "digest" => Some(DIGEST_STREAM_DIGEST_TARGET),
         "reset" => Some(DIGEST_STREAM_RESET_TARGET),
+        "dispose" => Some(DIGEST_STREAM_DISPOSE_TARGET),
         _ => None,
     }
 }
@@ -255,10 +262,38 @@ pub fn cipher_aes_namespace_fields() -> Vec<Field> {
             },
         ),
         crypto_field(
-            "decrypt",
+            "encryptWithAad",
+            Type::Function {
+                params: vec![str_or_bytes_type(), u8_array_type(), u8_array_type()],
+                ret: Box::new(u8_array_type()),
+            },
+        ),
+        crypto_field(
+            "decryptText",
             Type::Function {
                 params: vec![u8_array_type(), u8_array_type()],
                 ret: Box::new(Type::Str),
+            },
+        ),
+        crypto_field(
+            "decryptBytes",
+            Type::Function {
+                params: vec![u8_array_type(), u8_array_type()],
+                ret: Box::new(u8_array_type()),
+            },
+        ),
+        crypto_field(
+            "decryptTextWithAad",
+            Type::Function {
+                params: vec![u8_array_type(), u8_array_type(), u8_array_type()],
+                ret: Box::new(Type::Str),
+            },
+        ),
+        crypto_field(
+            "decryptBytesWithAad",
+            Type::Function {
+                params: vec![u8_array_type(), u8_array_type(), u8_array_type()],
+                ret: Box::new(u8_array_type()),
             },
         ),
     ]
@@ -320,14 +355,14 @@ pub fn argon2_namespace_fields() -> Vec<Field> {
         crypto_field(
             "hash",
             Type::Function {
-                params: vec![str_or_bytes_type()],
+                params: vec![Type::Str],
                 ret: Box::new(promise_type(Type::Str)),
             },
         ),
         crypto_field(
             "verify",
             Type::Function {
-                params: vec![Type::Str, str_or_bytes_type()],
+                params: vec![Type::Str, Type::Str],
                 ret: Box::new(promise_type(Type::Bool)),
             },
         ),
@@ -353,7 +388,7 @@ pub fn jwt_namespace_fields() -> Vec<Field> {
             },
         ),
         crypto_field(
-            "decode",
+            "decodeUnverified",
             Type::Function {
                 params: vec![Type::Str],
                 ret: Box::new(Type::Str),
@@ -458,7 +493,7 @@ pub fn crypto_method_target(namespace: &str, method: &str) -> Option<&'static st
         ("argon2", "verify") => Some(ARGON2_VERIFY_TARGET),
         ("jwt", "sign") => Some(JWT_SIGN_TARGET),
         ("jwt", "verify") => Some(JWT_VERIFY_TARGET),
-        ("jwt", "decode") => Some(JWT_DECODE_TARGET),
+        ("jwt", "decodeUnverified") => Some(JWT_DECODE_TARGET),
         _ => None,
     }
 }
@@ -513,7 +548,11 @@ pub fn nested_crypto_inner_type_name(outer_type_name: &str, field: &str) -> Opti
 pub fn nested_crypto_method_target(namespace: &str, method: &str) -> Option<&'static str> {
     match (namespace, method) {
         ("CipherAesNamespace", "encrypt") => Some(CIPHER_AES_ENCRYPT_TARGET),
-        ("CipherAesNamespace", "decrypt") => Some(CIPHER_AES_DECRYPT_STR_TARGET),
+        ("CipherAesNamespace", "encryptWithAad") => Some(CIPHER_AES_ENCRYPT_TARGET),
+        ("CipherAesNamespace", "decryptText") => Some(CIPHER_AES_DECRYPT_STR_TARGET),
+        ("CipherAesNamespace", "decryptBytes") => Some(CIPHER_AES_DECRYPT_BYTES_TARGET),
+        ("CipherAesNamespace", "decryptTextWithAad") => Some(CIPHER_AES_DECRYPT_STR_TARGET),
+        ("CipherAesNamespace", "decryptBytesWithAad") => Some(CIPHER_AES_DECRYPT_BYTES_TARGET),
         _ => None,
     }
 }

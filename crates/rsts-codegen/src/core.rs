@@ -292,6 +292,8 @@ impl<'ctx> Codegen<'ctx> {
             non_zero_vars: vec![HashSet::new()],
             owned_closure_vars: vec![HashSet::new()],
             owned_closure_drop_fns: vec![HashMap::new()],
+            owned_native_vars: vec![HashSet::new()],
+            pending_owned_native_results: Vec::new(),
             pending_closure_drop_fn: None,
             fns: HashMap::new(),
             fn_signatures: HashMap::new(),
@@ -384,17 +386,20 @@ impl<'ctx> Codegen<'ctx> {
         self.non_zero_vars.push(HashSet::new());
         self.owned_closure_vars.push(HashSet::new());
         self.owned_closure_drop_fns.push(HashMap::new());
+        self.owned_native_vars.push(HashSet::new());
     }
     pub(super) fn pop_scope(&mut self) {
         if !self.current_block_terminated() {
             let _ =
                 self.emit_owned_closure_cleanups_in_scope(self.owned_closure_vars.len() - 1, None);
+            self.emit_owned_native_cleanups_in_scope(self.owned_native_vars.len() - 1, None);
         }
         self.vars.pop();
         self.var_concrete_types.pop();
         self.non_zero_vars.pop();
         self.owned_closure_vars.pop();
         self.owned_closure_drop_fns.pop();
+        self.owned_native_vars.pop();
     }
 
     pub(super) fn store_var(&mut self, name: &str, ptr: PointerValue<'ctx>, ty: Type) {
@@ -459,7 +464,128 @@ impl<'ctx> Codegen<'ctx> {
         for scope_index in (0..self.owned_closure_vars.len()).rev() {
             self.emit_owned_closure_cleanups_in_scope(scope_index, exclude)?;
         }
+        for scope_index in (0..self.owned_native_vars.len()).rev() {
+            self.emit_owned_native_cleanups_in_scope(scope_index, exclude);
+        }
         Ok(())
+    }
+
+    fn emit_owned_native_value_free(&self, value: BasicValueEnum<'ctx>, ty: &Type) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let allocation = match transparent_codegen_type(ty) {
+            Type::Str => value.into_pointer_value(),
+            Type::Array(element) if element.is_copy() => self
+                .builder
+                .build_extract_value(value.into_struct_value(), 0, "native.cleanup.data")
+                .unwrap()
+                .into_pointer_value(),
+            _ => return,
+        };
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[allocation.into()], "")
+            .unwrap();
+    }
+
+    fn emit_owned_native_cleanups_in_scope(&self, scope_index: usize, exclude: Option<&str>) {
+        let names = self.owned_native_vars[scope_index]
+            .iter()
+            .filter(|name| exclude != Some(name.as_str()))
+            .cloned()
+            .collect::<Vec<_>>();
+        for name in names {
+            let Some((slot, ty)) = self.vars[scope_index].get(&name).cloned() else {
+                continue;
+            };
+            let value = self
+                .builder
+                .build_load(self.llvm_type(&ty), slot, "native.cleanup")
+                .unwrap();
+            self.emit_owned_native_value_free(value, &ty);
+        }
+    }
+
+    pub(super) fn record_owned_native_result(&mut self, value: BasicValueEnum<'ctx>, ty: Type) {
+        if !self.async_results.is_empty() {
+            return;
+        }
+        self.pending_owned_native_results.push((value, ty));
+    }
+
+    pub(super) fn transfer_owned_native_result(&mut self, name: &str, value: BasicValueEnum<'ctx>) {
+        let Some(index) = self
+            .pending_owned_native_results
+            .iter()
+            .position(|(pending, _)| pending.as_value_ref() == value.as_value_ref())
+        else {
+            return;
+        };
+        if self.async_results.is_empty() {
+            self.pending_owned_native_results.remove(index);
+            if let Some(scope) = self.owned_native_vars.last_mut() {
+                scope.insert(name.to_string());
+            }
+        }
+    }
+
+    pub(super) fn mark_owned_synchronous_value(&mut self, name: &str) {
+        if self.async_results.is_empty() {
+            if let Some(scope) = self.owned_native_vars.last_mut() {
+                scope.insert(name.to_string());
+            }
+        }
+    }
+
+    pub(super) fn prepare_owned_native_assignment(
+        &mut self,
+        name: &str,
+        slot: PointerValue<'ctx>,
+        ty: &Type,
+        value: BasicValueEnum<'ctx>,
+    ) {
+        if !self.async_results.is_empty() {
+            return;
+        }
+        let owns_new_value = self
+            .pending_owned_native_results
+            .iter()
+            .position(|(pending, _)| pending.as_value_ref() == value.as_value_ref());
+        let Some(pending_index) = owns_new_value else {
+            return;
+        };
+        let scope_index = (0..self.vars.len())
+            .rev()
+            .find(|index| self.vars[*index].contains_key(name));
+        let Some(scope_index) = scope_index else {
+            return;
+        };
+        if self.owned_native_vars[scope_index].contains(name) {
+            let previous = self
+                .builder
+                .build_load(self.llvm_type(ty), slot, "native.replace.previous")
+                .unwrap();
+            self.emit_owned_native_value_free(previous, ty);
+        }
+        self.pending_owned_native_results.remove(pending_index);
+        self.owned_native_vars[scope_index].insert(name.to_string());
+    }
+
+    pub(super) fn discard_owned_native_result(&mut self) {
+        let pending = std::mem::take(&mut self.pending_owned_native_results);
+        for (value, ty) in pending {
+            self.emit_owned_native_value_free(value, &ty);
+        }
+    }
+
+    pub(super) fn transfer_owned_native_return(&mut self, value: BasicValueEnum<'ctx>) {
+        if let Some(index) = self
+            .pending_owned_native_results
+            .iter()
+            .position(|(pending, _)| pending.as_value_ref() == value.as_value_ref())
+        {
+            self.pending_owned_native_results.remove(index);
+        }
+        self.discard_owned_native_result();
     }
 
     pub(super) fn load_var(&self, name: &str) -> Option<(PointerValue<'ctx>, Type)> {
@@ -1799,6 +1925,9 @@ impl<'ctx> Codegen<'ctx> {
             std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::new()]);
         let previous_owned_closure_drops =
             std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::new()]);
+        let previous_owned_native =
+            std::mem::replace(&mut self.owned_native_vars, vec![HashSet::new()]);
+        let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
         let previous_non_zero_vars =
             std::mem::replace(&mut self.non_zero_vars, vec![HashSet::new()]);
         self.type_substitutions.push(substitutions);
@@ -1960,6 +2089,8 @@ impl<'ctx> Codegen<'ctx> {
         self.vars = previous_vars;
         self.owned_closure_vars = previous_owned_closures;
         self.owned_closure_drop_fns = previous_owned_closure_drops;
+        self.owned_native_vars = previous_owned_native;
+        self.pending_owned_native_results = previous_native_results;
         self.non_zero_vars = previous_non_zero_vars;
         if let Some(block) = previous_block {
             self.builder.position_at_end(block);
@@ -6669,10 +6800,17 @@ impl<'ctx> Codegen<'ctx> {
         // first assignment (guaranteed before any read by the checker).
         if let Some(value) = value {
             let resolved_ty = self.resolve_binding_type(ty, Some(value))?;
-            let value = self.emit_expr_as(value, &resolved_ty)?;
+            let emitted = self.emit_expr_as(value, &resolved_ty)?;
             self.builder
-                .build_store(global.as_pointer_value(), value)
+                .build_store(global.as_pointer_value(), emitted)
                 .unwrap();
+            self.transfer_owned_native_result(name, emitted);
+            if matches!(value.kind(), ExprKind::ArrayLit(_))
+                && matches!(transparent_codegen_type(&resolved_ty), Type::Array(element) if element.is_copy())
+            {
+                self.mark_owned_synchronous_value(name);
+            }
+            self.discard_owned_native_result();
         }
         self.remember_main_continuation();
         Ok(())
@@ -6696,6 +6834,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         if block.get_terminator().is_none() {
             self.builder.position_at_end(block);
+            self.emit_owned_native_cleanups_in_scope(0, None);
             self.builder
                 .build_return(Some(&self.context.i32_type().const_zero()))
                 .unwrap();
