@@ -794,6 +794,9 @@ impl Backend {
         if let Some(signature) = native_promise_call_signature(callee) {
             return Some(signature);
         }
+        if let Some(signature) = native_crypto_call_signature(analysis, callee) {
+            return Some(signature);
+        }
         let symbol = analysis.symbol_named(callee)?;
         if symbol.kind != SymbolKind::Import {
             return (symbol.kind == SymbolKind::Function).then(|| CallSignature {
@@ -827,6 +830,35 @@ impl Backend {
                 detail: Some(target.ty.clone()),
             })
     }
+}
+
+pub(super) fn native_crypto_call_signature(
+    analysis: &DocumentAnalysis,
+    callee: &str,
+) -> Option<CallSignature> {
+    let (receiver, rest) = callee.split_once('.')?;
+    let method = rest.rsplit_once('.').map_or(rest, |(_, method)| method);
+    let symbol = analysis.symbol_named(receiver).filter(|symbol| {
+        symbol.kind == SymbolKind::Import && symbol.import_source.as_deref() == Some("rsts:crypto")
+    })?;
+    let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+    let namespace = if callee.contains(".aes.") {
+        "cipher.aes"
+    } else {
+        imported
+    };
+    let fields = if namespace == "cipher.aes" {
+        Some(rsts_core::crypto::cipher_aes_namespace_fields())
+    } else {
+        rsts_core::module_loader::native_export_info("rsts:crypto", imported)
+            .and_then(|(_, fields, _)| fields)
+    }?;
+    let names = rsts_core::crypto::crypto_method_parameter_names(namespace, method)?;
+    let field = fields.into_iter().find(|field| field.name == method)?;
+    Some(CallSignature {
+        parameters: names.iter().map(|name| (*name).to_string()).collect(),
+        detail: Some(field.ty.to_string()),
+    })
 }
 
 pub(super) fn native_promise_call_signature(callee: &str) -> Option<CallSignature> {

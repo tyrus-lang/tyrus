@@ -60,7 +60,7 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["cors"] }
 zeroize = "1"
 argon2 = "0.5"
-jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs"] }
+jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 md-5 = "0.11"
 hmac = "0.13"
 rand = "0.10"
@@ -69,6 +69,8 @@ ulid = "2"
 subtle = "2"
 getrandom = "0.4"
 aes-gcm = "0.11"
+futures-util = "0.3"
+reqwest = { version = "0.13.4", default-features = false, features = ["rustls", "stream"] }
 
 [[bin]]
 name = "rsts"

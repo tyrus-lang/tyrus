@@ -5,7 +5,7 @@ description: Primitivas criptográficas nativas con límites explícitos y cifra
 
 # Crypto
 
-Importa utilidades criptográficas desde `rsts:crypto`. Entrada inválida, fallo de autenticación, violación de límites de recursos y datos criptográficos malformados se escriben en stderr y terminan el proceso con estado distinto de cero. Los errores de crypto no se pueden capturar en la API actual.
+Importa utilidades criptográficas desde `rsts:crypto`. Los fallos síncronos que pueden surgir de entradas no confiables lanzan un `Error` capturable cuyo `message` es un código `ERR_CRYPTO_*` estable; los fallos asíncronos rechazan su `Promise` con los mismos códigos. Un fallo no capturado se escribe en stderr y termina el proceso con estado distinto de cero.
 
 ## Bytes y límites
 
@@ -39,9 +39,15 @@ Importa utilidades criptográficas desde `rsts:crypto`. Entrada inválida, fallo
 
 Como máximo cuatro operaciones Argon2 se ejecutan simultáneamente. Las llamadas adicionales se rechazan con `ERR_CRYPTO_ARGON2_BUSY` en vez de formar una cola ilimitada de CPU o memoria.
 
+El perfil predeterminado midió 127,93–145,24 ms en una baseline Criterion optimizada sobre un Intel Core i5-10400F de seis núcleos. Esta es una referencia reproducible para ese host, no una promesa universal de latencia; mida el hardware de producción y reduzca la concurrencia cuando lo exija su presupuesto de memoria o latencia.
+
 ## JWT
 
-`jwt.sign(payloadJson: string, secret: string): string` y `jwt.verify(token, secret): string` solo soportan HS256. Los payloads y tokens JWT se limitan a 1 MiB; los secretos deben contener entre 32 y 65.536 bytes. La firma añade `iat` cuando falta, pero nunca inventa `exp`; las aplicaciones que requieran expiración deben incluir y validar un claim `exp`. La verificación informa códigos distintos para tokens malformados, firmas, algoritmos, claims y expiración inválidos.
+`jwt.sign(payloadJson: string, key: string, options?): string` admite HS256/384/512 con un secreto de 32 a 65.536 bytes y RS256/384/512, ES256/384 o EdDSA con una clave privada PEM. Las opciones seleccionan `algorithm`, `audience`, `expiresIn`, `issuer`, `jwtId`, `keyId`, `noTimestamp` y `subject`. La firma añade `iat` salvo que se deshabilite y añade `exp` solo cuando `expiresIn` está presente. Los payloads y tokens se limitan a 1 MiB.
+
+`jwt.verify(token, key, options?): string` acepta un secreto simétrico, una clave pública PEM o una JWK pública codificada como JSON. La lista permitida predeterminada contiene solo HS256; las aplicaciones que usan otro algoritmo deben pasar `algorithms`, y el algoritmo del token, la familia de la clave, `alg`, `use` y `key_ops` de la JWK deben coincidir. Las opciones de verificación también restringen `audience`, `issuer`, `subject`, `clockTolerance` y `maxAge`. Códigos de error distintos cubren tokens malformados, firmas, algoritmos, claves, claims y expiración inválidos. Actualmente los claims cruzan la API pública como cadenas JSON; los objetos de claims tipados sin parsing permanecen fuera de la superficie implementada del lenguaje.
+
+`jwt.fetchJwks(url, options?): Promise<string>` obtiene un documento JWKS limitado mediante HTTPS en el puerto 443. Rechaza credenciales, fragments, destinos por IP literal y no públicos, fija resultados DNS validados para impedir rebinding, deshabilita proxies y redirecciones, aplica timeouts de conexión y total, limita el cuerpo a 256 KiB y el conjunto a 64 claves de verificación con identificadores únicos, y usa una caché de diez minutos limitada a 32 entradas con coalescencia single-flight. Pase `{ forceRefresh: true }` después de una señal controlada de rotación de claves para omitir una entrada de caché aún válida. `jwt.verifyWithJwks(token, jwksJson, options?): string` exige exactamente una clave compatible que coincida con el `kid` del header.
 
 `jwt.decodeUnverified(token): string` analiza claims sin autenticarlos. Su resultado está controlado por el atacante y nunca debe autorizar acceso, establecer identidad ni tomar una decisión de seguridad.
 

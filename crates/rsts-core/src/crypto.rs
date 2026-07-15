@@ -32,6 +32,8 @@ pub const ARGON2_NEEDS_REHASH_TARGET: &str = "__rsts_crypto_argon2_needs_rehash"
 pub const JWT_SIGN_TARGET: &str = "__rsts_crypto_jwt_sign";
 pub const JWT_VERIFY_TARGET: &str = "__rsts_crypto_jwt_verify";
 pub const JWT_DECODE_TARGET: &str = "__rsts_crypto_jwt_decode";
+pub const JWT_FETCH_JWKS_TARGET: &str = "__rsts_crypto_jwt_fetch_jwks";
+pub const JWT_VERIFY_WITH_JWKS_TARGET: &str = "__rsts_crypto_jwt_verify_with_jwks";
 pub const DIGEST_CREATE_TARGET: &str = "__rsts_crypto_digest_create";
 pub const DIGEST_STREAM_UPDATE_TARGET: &str = "__rsts_crypto_digest_stream_update";
 pub const DIGEST_STREAM_DIGEST_TARGET: &str = "__rsts_crypto_digest_stream_digest";
@@ -90,6 +92,34 @@ pub fn argon2_hash_options_type() -> Type {
 
 pub fn argon2_verify_options_type() -> Type {
     Type::Object(vec![crypto_optional_field("secret", u8_array_type())])
+}
+
+pub fn jwt_sign_options_type() -> Type {
+    Type::Object(vec![
+        crypto_optional_field("algorithm", Type::Str),
+        crypto_optional_field("audience", Type::Str),
+        crypto_optional_field("expiresIn", Type::Str),
+        crypto_optional_field("issuer", Type::Str),
+        crypto_optional_field("jwtId", Type::Str),
+        crypto_optional_field("keyId", Type::Str),
+        crypto_optional_field("noTimestamp", Type::Bool),
+        crypto_optional_field("subject", Type::Str),
+    ])
+}
+
+pub fn jwt_verify_options_type() -> Type {
+    Type::Object(vec![
+        crypto_optional_field("algorithms", Type::Array(Box::new(Type::Str))),
+        crypto_optional_field("audience", Type::Str),
+        crypto_optional_field("clockTolerance", Type::U32),
+        crypto_optional_field("issuer", Type::Str),
+        crypto_optional_field("maxAge", Type::Str),
+        crypto_optional_field("subject", Type::Str),
+    ])
+}
+
+pub fn jwks_fetch_options_type() -> Type {
+    Type::Object(vec![crypto_optional_field("forceRefresh", Type::Bool)])
 }
 
 /// Returns the methods available on a `DigestStream` instance.
@@ -193,7 +223,7 @@ pub(crate) fn crypto_root_builtins() -> Vec<(String, ExportInfo)> {
                 interface_fields: None,
                 type_alias_ty: None,
                 enum_info: None,
-                throws: vec![],
+                throws: vec![Type::Named("Error".to_string())],
             },
         ),
     ]
@@ -378,6 +408,7 @@ pub fn rand_namespace_fields() -> Vec<Field> {
 
 pub fn argon2_namespace_fields() -> Vec<Field> {
     vec![
+        crypto_field("argon2id", Type::Str),
         crypto_field(
             "hash",
             Type::Function {
@@ -409,21 +440,86 @@ pub fn argon2_namespace_fields() -> Vec<Field> {
     ]
 }
 
+pub fn crypto_namespace_constant(namespace_type: &str, field: &str) -> Option<&'static str> {
+    match (namespace_type, field) {
+        ("Argon2Namespace", "argon2id") => Some("argon2id"),
+        _ => None,
+    }
+}
+
+pub fn crypto_method_parameter_names(
+    namespace: &str,
+    method: &str,
+) -> Option<&'static [&'static str]> {
+    match (namespace, method) {
+        ("digest", "create") => Some(&["algorithm"]),
+        ("digest", "sha256" | "sha384" | "sha512" | "md5") => Some(&["data"]),
+        ("hmac", "sha256" | "sha384" | "sha512") => Some(&["data", "key"]),
+        ("cipher.aes", "encrypt" | "decryptText" | "decryptBytes") => Some(&["data", "key"]),
+        ("cipher.aes", "encryptWithAad" | "decryptTextWithAad" | "decryptBytesWithAad") => {
+            Some(&["data", "key", "aad"])
+        }
+        ("rand", "uuidv7" | "uuidv4" | "ulid" | "randomFloat") => Some(&[]),
+        ("rand", "randomBytes") => Some(&["length"]),
+        ("rand", "randomInt") => Some(&["min", "max"]),
+        ("argon2", "hash") => Some(&["password", "options"]),
+        ("argon2", "verify") => Some(&["hash", "password", "options"]),
+        ("argon2", "needsRehash") => Some(&["hash"]),
+        ("jwt", "sign") => Some(&["payload", "key", "options"]),
+        ("jwt", "verify") => Some(&["token", "key", "options"]),
+        ("jwt", "decodeUnverified") => Some(&["token"]),
+        ("jwt", "fetchJwks") => Some(&["url", "options"]),
+        ("jwt", "verifyWithJwks") => Some(&["token", "jwks", "options"]),
+        ("DigestStream", "update") => Some(&["data"]),
+        ("DigestStream", "digest" | "reset" | "dispose") => Some(&[]),
+        _ => None,
+    }
+}
+
 // ─── jwt namespace ───
 
 pub fn jwt_namespace_fields() -> Vec<Field> {
     vec![
         crypto_field(
+            "fetchJwks",
+            Type::Function {
+                params: vec![
+                    Type::Str,
+                    Type::Optional(Box::new(jwks_fetch_options_type())),
+                ],
+                ret: Box::new(promise_type(Type::Str)),
+            },
+        ),
+        crypto_field(
             "sign",
             Type::Function {
-                params: vec![Type::Str, Type::Str],
+                params: vec![
+                    Type::Str,
+                    Type::Str,
+                    Type::Optional(Box::new(jwt_sign_options_type())),
+                ],
                 ret: Box::new(Type::Str),
             },
         ),
         crypto_field(
             "verify",
             Type::Function {
-                params: vec![Type::Str, Type::Str],
+                params: vec![
+                    Type::Str,
+                    Type::Str,
+                    Type::Optional(Box::new(jwt_verify_options_type())),
+                ],
+                ret: Box::new(Type::Str),
+            },
+        ),
+        crypto_field(
+            "verifyWithJwks",
+            Type::Function {
+                params: vec![
+                    Type::Str,
+                    Type::Str,
+                    Type::Optional(Box::new(jwt_verify_options_type())),
+                ],
                 ret: Box::new(Type::Str),
             },
         ),
@@ -535,6 +631,8 @@ pub fn crypto_method_target(namespace: &str, method: &str) -> Option<&'static st
         ("jwt", "sign") => Some(JWT_SIGN_TARGET),
         ("jwt", "verify") => Some(JWT_VERIFY_TARGET),
         ("jwt", "decodeUnverified") => Some(JWT_DECODE_TARGET),
+        ("jwt", "fetchJwks") => Some(JWT_FETCH_JWKS_TARGET),
+        ("jwt", "verifyWithJwks") => Some(JWT_VERIFY_WITH_JWKS_TARGET),
         _ => None,
     }
 }
@@ -595,6 +693,19 @@ pub fn nested_crypto_method_target(namespace: &str, method: &str) -> Option<&'st
         ("CipherAesNamespace", "decryptTextWithAad") => Some(CIPHER_AES_DECRYPT_STR_TARGET),
         ("CipherAesNamespace", "decryptBytesWithAad") => Some(CIPHER_AES_DECRYPT_BYTES_TARGET),
         _ => None,
+    }
+}
+
+/// Returns whether a synchronous native crypto method can raise a catchable `Error`.
+pub fn crypto_method_throws(namespace_type: &str, method: &str) -> bool {
+    match namespace_type {
+        "DigestNamespace" => method == "create",
+        "DigestStream" => matches!(method, "update" | "digest"),
+        "RandNamespace" => matches!(method, "ulid" | "randomBytes" | "randomInt"),
+        "CipherAesNamespace" => true,
+        "Argon2Namespace" => method == "needsRehash",
+        "JwtNamespace" => method != "fetchJwks",
+        _ => false,
     }
 }
 

@@ -36,6 +36,8 @@ ulid.workspace = true
 subtle.workspace = true
 getrandom.workspace = true
 aes-gcm.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
 
 [dev-dependencies]
 criterion = "0.8.2"

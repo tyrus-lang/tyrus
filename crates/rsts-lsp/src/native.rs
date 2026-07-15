@@ -77,7 +77,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("rsts:crypto", "cipher") => Some("namespace — versioned AES-256-GCM envelopes, 32-byte keys, and optional authenticated AAD"),
         ("rsts:crypto", "rand") => Some("namespace — uuidv7, uuidv4, ulid, randomBytes, randomInt, randomFloat"),
         ("rsts:crypto", "argon2") => Some("namespace — bounded asynchronous Argon2id hash/verify and work-factor migration checks"),
-        ("rsts:crypto", "jwt") => Some("namespace — HS256 sign and verify with 32-byte minimum secrets; decodeUnverified returns attacker-controlled claims"),
+        ("rsts:crypto", "jwt") => Some("namespace — allowlisted HMAC, RSA, ECDSA, and EdDSA signing/verification plus hardened JWK/JWKS verification; decodeUnverified returns attacker-controlled claims"),
         _ => None,
     }
 }
@@ -242,7 +242,9 @@ pub(super) fn native_crypto_member_documentation(
         ("argon2", "hash" | "verify") => Some("Argon2id runs on a bounded blocking pool with explicit password, pepper, PHC, parameter, memory, and concurrency limits. A peppered hash carries a non-secret marker, so verify rejects a missing `secret` instead of silently returning false. Pepper material must be stored separately from password hashes."),
         ("argon2", "needsRehash") => Some("Call only after successful password verification. This inexpensive check compares the stored PHC profile with the current Argon2id profile."),
         ("jwt", "decodeUnverified") => Some("Danger: this method does not authenticate the token. Its attacker-controlled claims must never be used for authorization or trusted decisions."),
-        ("jwt", "sign" | "verify") => Some("The current JWT surface is HS256-only and requires at least 32 bytes of secret material. Validate application-specific issuer, audience, and authorization policy separately."),
+        ("jwt", "sign" | "verify") => Some("Algorithms are allowlisted and must match the key family. HMAC secrets require at least 32 bytes; asymmetric signing uses a private PEM key, while verification accepts public PEM or JWK JSON. Always configure the expected algorithms and application claims."),
+        ("jwt", "fetchJwks") => Some("Fetches a bounded JWKS document over HTTPS with validated public DNS addresses, no proxy or redirects, pinned resolution, timeouts, a size/key limit, bounded caching, and single-flight request coalescing."),
+        ("jwt", "verifyWithJwks") => Some("Selects exactly one verification key by `kid`, rejects duplicate identifiers and incompatible key metadata, and enforces the configured algorithm allowlist and claims."),
         ("rand", "randomBytes") => Some("Returns operating-system-backed cryptographic random bytes and rejects requests above the configured resource limit."),
         _ => None,
     }

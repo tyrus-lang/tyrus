@@ -1,6 +1,8 @@
 //! Pure, bounded entry points used only by `cargo fuzz` harnesses.
 
-use crate::crypto::{argon2_hash_needs_rehash, bytes_from_raw, decrypt_aes_bytes};
+use crate::crypto::{
+    argon2_hash_needs_rehash, bytes_from_raw, decrypt_aes_bytes, validate_fetched_jwks,
+};
 
 pub fn phc(data: &[u8]) {
     if let Ok(value) = std::str::from_utf8(data) {
@@ -14,7 +16,12 @@ pub fn jwt_and_jwk(data: &[u8]) {
     }
     if let Ok(value) = std::str::from_utf8(data) {
         let _ = jsonwebtoken::dangerous::insecure_decode::<serde_json::Value>(value);
-        let _ = serde_json::from_str::<serde_json::Value>(value);
+        if let Ok(set) = serde_json::from_str::<jsonwebtoken::jwk::JwkSet>(value) {
+            for key in set.keys.iter().take(64) {
+                let _ = jsonwebtoken::DecodingKey::from_jwk(key);
+            }
+        }
+        let _ = validate_fetched_jwks(value);
     }
 }
 

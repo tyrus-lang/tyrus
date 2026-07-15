@@ -109,7 +109,23 @@ fn exposes_only_the_final_crypto_surface() {
     }
     let jwt = crate::crypto::jwt_namespace_fields();
     assert!(jwt.iter().any(|field| field.name == "decodeUnverified"));
+    assert!(jwt.iter().any(|field| field.name == "fetchJwks"));
+    assert!(jwt.iter().any(|field| field.name == "verifyWithJwks"));
     assert!(!jwt.iter().any(|field| field.name == "decode"));
+    for method in ["sign", "verify", "verifyWithJwks"] {
+        let field = jwt.iter().find(|field| field.name == method).unwrap();
+        let Type::Function { params, .. } = &field.ty else {
+            panic!("jwt.{method} must be a function");
+        };
+        assert_eq!(params.len(), 3);
+        assert!(matches!(params[2], Type::Optional(_)));
+    }
+    let fetch_jwks = jwt.iter().find(|field| field.name == "fetchJwks").unwrap();
+    let Type::Function { params, .. } = &fetch_jwks.ty else {
+        panic!("jwt.fetchJwks must be a function");
+    };
+    assert_eq!(params.len(), 2);
+    assert!(matches!(params[1], Type::Optional(_)));
     let argon2 = crate::crypto::argon2_namespace_fields();
     let hash = argon2.iter().find(|field| field.name == "hash").unwrap();
     let Type::Function { params, .. } = &hash.ty else {
@@ -133,6 +149,56 @@ fn exposes_only_the_final_crypto_surface() {
     };
     assert_eq!(params, &[Type::Str]);
     assert_eq!(ret.as_ref(), &Type::Bool);
+}
+
+#[test]
+fn resolves_crypto_aliases_and_requires_catchable_failures_to_be_handled() {
+    let root = std::env::temp_dir().join(format!("rsts-crypto-module-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.rsts"),
+        r#"
+            import { jwt as tokens } from "rsts:crypto";
+            const key: string = "0123456789abcdef0123456789abcdef";
+            const token: string = tokens.sign("{}", key);
+        "#,
+    )
+    .unwrap();
+    let error = load_program(&root.join("main.rsts"), None).unwrap_err();
+    assert!(
+        error.contains("unhandled-throw"),
+        "unexpected diagnostics: {error}"
+    );
+    fs::write(
+        root.join("main.rsts"),
+        r#"
+            import { sha256 } from "rsts:crypto";
+            console.log(sha256);
+        "#,
+    )
+    .unwrap();
+    let error = load_program(&root.join("main.rsts"), None).unwrap_err();
+    assert!(
+        error.contains("sha256") && error.contains("export"),
+        "unexpected diagnostics: {error}"
+    );
+    fs::write(
+        root.join("main.rsts"),
+        r#"
+            import { jwt as tokens } from "rsts:crypto";
+            const key: string = "0123456789abcdef0123456789abcdef";
+            try {
+                const token: string = tokens.sign("{}", key);
+                console.log(token);
+            } catch (error: Error) {
+                console.error(error.message);
+            }
+        "#,
+    )
+    .unwrap();
+    load_program(&root.join("main.rsts"), None).unwrap();
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

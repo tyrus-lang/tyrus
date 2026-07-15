@@ -5580,6 +5580,15 @@ impl TypeChecker {
                     self.require_assignable(expected, &actual, method, "E0308");
                 }
             }
+            if let ValueType::Known(Type::Named(namespace)) = &object_ty {
+                if crate::crypto::crypto_method_throws(namespace, method) {
+                    self.check_unhandled_effect(
+                        &Type::Named("Error".to_string()),
+                        &format!("call to `{method}`"),
+                        method_span.unwrap_or(object.span),
+                    );
+                }
+            }
             return optional_value_type(ValueType::Known(*ret), optional_receiver);
         }
         for arg in args {

@@ -2647,4 +2647,43 @@ fn crypto_argon2_completion_documents_pepper_storage_and_limits() {
     assert!(documentation.contains("bounded blocking pool"));
     assert!(documentation.contains("rejects a missing `secret`"));
     assert!(documentation.contains("stored separately"));
+    let algorithm = items.iter().find(|item| item.label == "argon2id").unwrap();
+    assert!(algorithm.detail.as_deref().unwrap().contains("string"));
+}
+
+#[test]
+fn crypto_jwt_completion_uses_compiler_metadata_for_jwks_methods() {
+    let source = "import { jwt as tokens } from \"rsts:crypto\";\ntokens.";
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+    for expected in ["fetchJwks", "sign", "verify", "verifyWithJwks"] {
+        assert!(
+            items.iter().any(|item| item.label == expected),
+            "missing `{expected}`"
+        );
+    }
+    let fetch = items.iter().find(|item| item.label == "fetchJwks").unwrap();
+    assert!(fetch.detail.as_deref().unwrap().contains("Promise<string>"));
+    let Some(Documentation::String(documentation)) = &fetch.documentation else {
+        panic!("expected JWKS fetch documentation");
+    };
+    assert!(documentation.contains("HTTPS"));
+    assert!(documentation.contains("DNS"));
+    assert!(documentation.contains("single-flight"));
+}
+
+#[test]
+fn crypto_method_signature_help_preserves_aliases_and_parameter_names() {
+    let source = r#"import { jwt as tokens } from "rsts:crypto";
+const key: string = "0123456789abcdef0123456789abcdef";
+const token: string = tokens.sign("{}", key);
+"#;
+    let analysis = analyze(source);
+    let sign = crate::backend::native_crypto_call_signature(&analysis, "tokens.sign").unwrap();
+    assert_eq!(sign.parameters, ["payload", "key", "options"]);
+    assert!(sign.detail.unwrap().contains("string"));
+    let fetch =
+        crate::backend::native_crypto_call_signature(&analysis, "tokens.fetchJwks").unwrap();
+    assert_eq!(fetch.parameters, ["url", "options"]);
+    assert!(fetch.detail.unwrap().contains("Promise<string>"));
 }

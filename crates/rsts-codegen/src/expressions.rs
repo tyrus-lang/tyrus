@@ -1535,6 +1535,18 @@ impl<'ctx> Codegen<'ctx> {
                         }
                     }
                 }
+                if let Some(Type::Named(namespace)) = self.expr_type_hint(object) {
+                    if let Some(value) =
+                        rsts_core::crypto::crypto_namespace_constant(&namespace, field)
+                    {
+                        return Ok(self
+                            .builder
+                            .build_global_string_ptr(value, "crypto.constant")
+                            .map_err(|error| error.to_string())?
+                            .as_pointer_value()
+                            .into());
+                    }
+                }
                 let object_type = self.expr_type_hint(object).ok_or_else(|| {
                     format!("error: cannot infer object type for field `{field}`")
                 })?;

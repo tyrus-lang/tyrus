@@ -16,20 +16,24 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     let source = r#"
         import { argon2, digest, hmac, cipher, timingSafeEqual } from "rsts:crypto";
         function main(): void {
-            const bytes: u8[] = [0, 1, 2, 0, 255];
-            const key: u8[] = [
-                0, 1, 2, 3, 4, 5, 6, 7,
-                8, 9, 10, 11, 12, 13, 14, 15,
-                16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31
-            ];
-            const textHash: u8[] = digest.sha256("abc");
-            const binaryHash: u8[] = digest.sha256(bytes);
-            const mac: u8[] = hmac.sha256(bytes, key);
-            const encrypted: u8[] = cipher.aes.encrypt(bytes, key);
-            const decrypted: u8[] = cipher.aes.decryptBytes(encrypted, key);
-            const equal: boolean = timingSafeEqual(bytes, decrypted);
-            const migrate: boolean = argon2.needsRehash("$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+            try {
+                const bytes: u8[] = [0, 1, 2, 0, 255];
+                const key: u8[] = [
+                    0, 1, 2, 3, 4, 5, 6, 7,
+                    8, 9, 10, 11, 12, 13, 14, 15,
+                    16, 17, 18, 19, 20, 21, 22, 23,
+                    24, 25, 26, 27, 28, 29, 30, 31
+                ];
+                const textHash: u8[] = digest.sha256("abc");
+                const binaryHash: u8[] = digest.sha256(bytes);
+                const mac: u8[] = hmac.sha256(bytes, key);
+                const encrypted: u8[] = cipher.aes.encrypt(bytes, key);
+                const decrypted: u8[] = cipher.aes.decryptBytes(encrypted, key);
+                const equal: boolean = timingSafeEqual(bytes, decrypted);
+                const migrate: boolean = argon2.needsRehash("$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+            } catch (error: Error) {
+                console.error(error.message);
+            }
         }
         async function passwordFlow(): Promise<void> {
             const pepper: u8[] = [1, 2, 3, 4];
@@ -76,6 +80,76 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
 }
 
 #[test]
+fn emits_jwt_options_jwks_and_catchable_error_abi() {
+    let source = r#"
+        import { jwt } from "rsts:crypto";
+
+        function tokenFlow(): void {
+            try {
+                const secret: string = "0123456789abcdef0123456789abcdef";
+                const token: string = jwt.sign("{\"sub\":\"user-42\"}", secret, {
+                    algorithm: "HS384",
+                    audience: "rsts-api",
+                    expiresIn: "2h",
+                    issuer: "https://issuer.example",
+                    keyId: "active-key",
+                    subject: "user-42",
+                });
+                const claims: string = jwt.verify(token, secret, {
+                    algorithms: ["HS384"],
+                    audience: "rsts-api",
+                    clockTolerance: 5,
+                    issuer: "https://issuer.example",
+                    maxAge: "2h",
+                    subject: "user-42",
+                });
+                console.log(claims);
+                try {
+                    jwt.verify(token, secret);
+                } catch (error: Error) {
+                    console.log(error.message);
+                }
+            } catch (error: Error) {
+                console.error(error.message);
+            }
+        }
+
+        function main(): void {
+            tokenFlow();
+        }
+
+        async function loadKeys(): Promise<void> {
+            const keys: string = await jwt.fetchJwks("https://issuer.example/.well-known/jwks.json", { forceRefresh: true });
+            console.log(keys);
+        }
+    "#;
+    let root = std::env::temp_dir().join(format!("rsts-jwt-source-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.rsts"), source).unwrap();
+    let program = rsts_core::module_loader::load_program(&root.join("main.rsts"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-jwt-abi-{}", std::process::id()));
+    compile(&program, "jwt_abi", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    for symbol in [
+        "rsts_crypto_jwt_sign",
+        "rsts_crypto_jwt_verify",
+        "rsts_crypto_jwt_fetch_jwks",
+        "rsts_crypto_clear_error",
+        "rsts_crypto_take_error",
+    ] {
+        assert!(ir.contains(symbol), "missing `{symbol}` in generated IR");
+    }
+    assert!(ir.contains("crypto.jwt.sign.options"));
+    assert!(ir.contains("crypto.jwt.verify.options"));
+    assert!(ir.contains("crypto.jwt.sign.options.algorithm"));
+    assert!(ir.contains("crypto.options.array.element"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn releases_top_level_crypto_results_before_synthetic_main_returns() {
     let source = r#"
         import { digest } from "rsts:crypto";
@@ -102,11 +176,11 @@ fn releases_top_level_crypto_results_before_synthetic_main_returns() {
 fn automatically_drops_digest_streams_and_disarms_explicit_dispose() {
     let source = r#"
         import { digest } from "rsts:crypto";
-        function automatic(): void {
+        function automatic(): void throws Error {
             const stream: DigestStream = digest.create("sha256");
             stream.update("data");
         }
-        function explicit(): void {
+        function explicit(): void throws Error {
             const stream: DigestStream = digest.create("sha256");
             stream.dispose();
         }
@@ -140,7 +214,7 @@ fn automatically_drops_digest_streams_stored_across_async_suspension() {
     let source = r#"
         import { argon2, digest } from "rsts:crypto";
 
-        async function hashWithStream(password: string): Promise<u8[]> {
+        async function hashWithStream(password: string): Promise<u8[]> throws Error {
             const stream: DigestStream = digest.create("sha256");
             stream.update("prefix");
             await argon2.hash(password);

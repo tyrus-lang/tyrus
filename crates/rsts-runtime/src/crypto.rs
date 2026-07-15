@@ -9,10 +9,15 @@
 //! pointer belongs to a live allocation.
 
 use super::*;
+use futures_util::StreamExt;
 use sha2::Digest;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ptr;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
 extern "C" {
@@ -36,6 +41,40 @@ const AES_KEY_LENGTH: usize = 32;
 const AES_NONCE_LENGTH: usize = 12;
 const AES_TAG_LENGTH: usize = 16;
 const AES_ENVELOPE_HEADER: &[u8; 6] = b"RSTS\x01\x01";
+
+thread_local! {
+    static LAST_CRYPTO_ERROR: Cell<Option<&'static CStr>> = const { Cell::new(None) };
+}
+
+fn set_crypto_error(error: &'static CStr) {
+    LAST_CRYPTO_ERROR.with(|slot| slot.set(Some(error)));
+}
+
+macro_rules! crypto_error {
+    ($error:expr, ()) => {{
+        set_crypto_error($error);
+        return;
+    }};
+    ($error:expr, $fallback:expr) => {{
+        set_crypto_error($error);
+        return $fallback;
+    }};
+}
+
+#[no_mangle]
+pub extern "C" fn rsts_crypto_clear_error() {
+    LAST_CRYPTO_ERROR.with(|slot| slot.set(None));
+}
+
+/// Consumes the current thread's error and returns immutable process-lifetime storage.
+/// The generated caller may retain the pointer as an `Error.message` but must not free it.
+#[no_mangle]
+pub extern "C" fn rsts_crypto_take_error() -> *mut c_char {
+    LAST_CRYPTO_ERROR.with(|slot| {
+        slot.take()
+            .map_or(ptr::null_mut(), |error| error.as_ptr().cast_mut())
+    })
+}
 
 // ─── Helpers ───
 
@@ -109,7 +148,7 @@ fn fill_system_random(destination: &mut [u8]) -> Result<(), ()> {
 
 unsafe fn write_array(output: *mut RstsArray, data: &[u8]) {
     let Some(output) = output.as_mut() else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_OUTPUT".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_OUTPUT", ());
     };
     if data.is_empty() {
         *output = RstsArray {
@@ -121,7 +160,7 @@ unsafe fn write_array(output: *mut RstsArray, data: &[u8]) {
     }
     let allocation = malloc(data.len()).cast::<u8>();
     if allocation.is_null() {
-        rsts_panic(c"ERR_CRYPTO_ALLOCATION_FAILED".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_ALLOCATION_FAILED", ());
     }
     ptr::copy_nonoverlapping(data.as_ptr(), allocation, data.len());
     *output = RstsArray {
@@ -134,13 +173,13 @@ unsafe fn write_array(output: *mut RstsArray, data: &[u8]) {
 fn string_to_cstr(s: String) -> *mut c_char {
     let value = match CString::new(s) {
         Ok(value) => value,
-        Err(_) => unsafe { rsts_panic(c"ERR_CRYPTO_INVALID_NUL".as_ptr()) },
+        Err(_) => crypto_error!(c"ERR_CRYPTO_INVALID_NUL", ptr::null_mut()),
     };
     let bytes = value.as_bytes_with_nul();
     unsafe {
         let allocation = malloc(bytes.len()).cast::<c_char>();
         if allocation.is_null() {
-            rsts_panic(c"ERR_CRYPTO_ALLOCATION_FAILED".as_ptr());
+            crypto_error!(c"ERR_CRYPTO_ALLOCATION_FAILED", ptr::null_mut());
         }
         ptr::copy_nonoverlapping(bytes.as_ptr().cast::<c_char>(), allocation, bytes.len());
         allocation
@@ -149,10 +188,18 @@ fn string_to_cstr(s: String) -> *mut c_char {
 
 unsafe fn fulfill_string(promise: *mut promise::RstsPromise, value: String) {
     let string = string_to_cstr(value);
+    if string.is_null() {
+        let error = LAST_CRYPTO_ERROR
+            .with(|slot| slot.take())
+            .unwrap_or(c"ERR_CRYPTO_ALLOCATION_FAILED");
+        crate::rsts_promise_reject_pending(promise, error.as_ptr());
+        return;
+    }
     let slot = malloc(std::mem::size_of::<*mut c_char>()).cast::<*mut c_char>();
     if slot.is_null() {
         free(string.cast());
-        rsts_panic(c"ERR_CRYPTO_ALLOCATION_FAILED".as_ptr());
+        reject_promise(promise, "ERR_CRYPTO_ALLOCATION_FAILED".to_string());
+        return;
     }
     slot.write(string);
     crate::rsts_promise_fulfill_owned(
@@ -165,7 +212,8 @@ unsafe fn fulfill_string(promise: *mut promise::RstsPromise, value: String) {
 unsafe fn fulfill_bool(promise: *mut promise::RstsPromise, value: bool) {
     let slot = malloc(1).cast::<u8>();
     if slot.is_null() {
-        rsts_panic(c"ERR_CRYPTO_ALLOCATION_FAILED".as_ptr());
+        reject_promise(promise, "ERR_CRYPTO_ALLOCATION_FAILED".to_string());
+        return;
     }
     slot.write(u8::from(value));
     crate::rsts_promise_fulfill_owned(
@@ -194,7 +242,7 @@ pub unsafe extern "C" fn rsts_crypto_timing_safe_equal(
         return false;
     }
     let (Ok(a), Ok(b)) = (bytes_from_raw(a_ptr, a_len), bytes_from_raw(b_ptr, b_len)) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_INPUT".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_INPUT", false);
     };
     use subtle::ConstantTimeEq;
     a.ct_eq(&b).into()
@@ -203,7 +251,7 @@ pub unsafe extern "C" fn rsts_crypto_timing_safe_equal(
 #[no_mangle]
 pub unsafe extern "C" fn rsts_crypto_encode_utf8(str_ptr: *const c_char, output: *mut RstsArray) {
     let Ok(value) = cstr_to_string(str_ptr) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_UTF8".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_UTF8", ());
     };
     write_array(output, value.as_bytes());
 }
@@ -211,11 +259,11 @@ pub unsafe extern "C" fn rsts_crypto_encode_utf8(str_ptr: *const c_char, output:
 #[no_mangle]
 pub unsafe extern "C" fn rsts_crypto_decode_utf8(data: *const u8, length: usize) -> *mut c_char {
     let Ok(bytes) = bytes_from_raw(data, length) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_INPUT".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_INPUT", ptr::null_mut());
     };
     match decode_utf8(&bytes) {
         Ok(s) => string_to_cstr(s.to_owned()),
-        Err(_) => rsts_panic(c"ERR_CRYPTO_INVALID_UTF8".as_ptr()),
+        Err(_) => crypto_error!(c"ERR_CRYPTO_INVALID_UTF8", ptr::null_mut()),
     }
 }
 
@@ -233,13 +281,13 @@ pub unsafe extern "C" fn rsts_crypto_hmac_sha256(
         bytes_from_raw(data_ptr, data_len),
         bytes_from_raw(key_ptr, key_len),
     ) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_INPUT".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_INPUT", ());
     };
     let key = Zeroizing::new(key.to_vec());
     use hmac::{Hmac, KeyInit, Mac};
     type H = Hmac<sha2::Sha256>;
     let Ok(mut mac) = H::new_from_slice(&key) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_KEY".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_KEY", ());
     };
     mac.update(&data);
     write_array(output, &mac.finalize().into_bytes());
@@ -257,13 +305,13 @@ pub unsafe extern "C" fn rsts_crypto_hmac_sha384(
         bytes_from_raw(data_ptr, data_len),
         bytes_from_raw(key_ptr, key_len),
     ) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_INPUT".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_INPUT", ());
     };
     let key = Zeroizing::new(key.to_vec());
     use hmac::{Hmac, KeyInit, Mac};
     type H = Hmac<sha2::Sha384>;
     let Ok(mut mac) = H::new_from_slice(&key) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_KEY".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_KEY", ());
     };
     mac.update(&data);
     write_array(output, &mac.finalize().into_bytes());
@@ -281,13 +329,13 @@ pub unsafe extern "C" fn rsts_crypto_hmac_sha512(
         bytes_from_raw(data_ptr, data_len),
         bytes_from_raw(key_ptr, key_len),
     ) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_INPUT".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_INPUT", ());
     };
     let key = Zeroizing::new(key.to_vec());
     use hmac::{Hmac, KeyInit, Mac};
     type H = Hmac<sha2::Sha512>;
     let Ok(mut mac) = H::new_from_slice(&key) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_KEY".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_KEY", ());
     };
     mac.update(&data);
     write_array(output, &mac.finalize().into_bytes());
@@ -303,7 +351,7 @@ pub unsafe extern "C" fn rsts_crypto_digest_sha256(
 ) {
     use sha2::{Digest, Sha256};
     let Ok(data) = bytes_from_raw(data_ptr, data_len) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_INPUT".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_INPUT", ());
     };
     let mut h = Sha256::new();
     h.update(data);
@@ -318,7 +366,7 @@ pub unsafe extern "C" fn rsts_crypto_digest_sha384(
 ) {
     use sha2::{Digest, Sha384};
     let Ok(data) = bytes_from_raw(data_ptr, data_len) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_INPUT".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_INPUT", ());
     };
     let mut h = Sha384::new();
     h.update(data);
@@ -333,7 +381,7 @@ pub unsafe extern "C" fn rsts_crypto_digest_sha512(
 ) {
     use sha2::{Digest, Sha512};
     let Ok(data) = bytes_from_raw(data_ptr, data_len) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_INPUT".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_INPUT", ());
     };
     let mut h = Sha512::new();
     h.update(data);
@@ -348,7 +396,7 @@ pub unsafe extern "C" fn rsts_crypto_digest_md5(
 ) {
     use md5::{Digest, Md5};
     let Ok(data) = bytes_from_raw(data_ptr, data_len) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_INPUT".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_INPUT", ());
     };
     let mut h = Md5::new();
     h.update(data);
@@ -390,11 +438,11 @@ pub extern "C" fn rsts_crypto_rand_ulid() -> *mut c_char {
         .get_or_init(|| Mutex::new(ulid::Generator::new()))
         .lock()
     else {
-        unsafe { rsts_panic(c"ERR_CRYPTO_RANDOM_FAILED".as_ptr()) };
+        crypto_error!(c"ERR_CRYPTO_RANDOM_FAILED", ptr::null_mut());
     };
     match generator.generate() {
         Ok(value) => string_to_cstr(value.to_string()),
-        Err(_) => unsafe { rsts_panic(c"ERR_CRYPTO_RANDOM_FAILED".as_ptr()) },
+        Err(_) => crypto_error!(c"ERR_CRYPTO_RANDOM_FAILED", ptr::null_mut()),
     }
 }
 
@@ -402,11 +450,11 @@ pub extern "C" fn rsts_crypto_rand_ulid() -> *mut c_char {
 pub unsafe extern "C" fn rsts_crypto_rand_random_bytes(length: u32, output: *mut RstsArray) {
     let length = length as usize;
     if validate_random_bytes_length(length).is_err() {
-        rsts_panic(c"ERR_CRYPTO_RANDOM_LIMIT".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_RANDOM_LIMIT", ());
     }
     let mut buf = Zeroizing::new(vec![0u8; length]);
     if fill_system_random(&mut buf).is_err() {
-        rsts_panic(c"ERR_CRYPTO_RANDOM_FAILED".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_RANDOM_FAILED", ());
     }
     write_array(output, &buf);
 }
@@ -414,7 +462,7 @@ pub unsafe extern "C" fn rsts_crypto_rand_random_bytes(length: u32, output: *mut
 #[no_mangle]
 pub extern "C" fn rsts_crypto_rand_random_int(min: i64, max: i64) -> i64 {
     if validate_random_int_range(min, max).is_err() {
-        unsafe { rsts_panic(c"ERR_CRYPTO_INVALID_RANGE".as_ptr()) };
+        crypto_error!(c"ERR_CRYPTO_INVALID_RANGE", 0);
     }
     rand::random_range(min..=max)
 }
@@ -445,18 +493,18 @@ pub unsafe extern "C" fn rsts_crypto_cipher_aes_encrypt(
         bytes_from_raw(key_ptr, key_len),
         bytes_from_raw(aad_ptr, aad_len),
     ) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_INPUT".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_INPUT", ());
     };
     if key.len() != AES_KEY_LENGTH {
-        rsts_panic(c"ERR_CRYPTO_INVALID_KEY_SIZE".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_KEY_SIZE", ());
     }
     let key = Zeroizing::new(key.to_vec());
     let Ok(cipher) = Aes256Gcm::new_from_slice(&key) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_KEY_SIZE".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_KEY_SIZE", ());
     };
     let mut nonce_bytes = Zeroizing::new([0u8; AES_NONCE_LENGTH]);
     if fill_system_random(&mut *nonce_bytes).is_err() {
-        rsts_panic(c"ERR_CRYPTO_RANDOM_FAILED".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_RANDOM_FAILED", ());
     }
     let nonce = Nonce::<Aes256Gcm>::from(*nonce_bytes);
     let mut authenticated_data = Vec::with_capacity(AES_ENVELOPE_HEADER.len() + aad.len());
@@ -477,7 +525,7 @@ pub unsafe extern "C" fn rsts_crypto_cipher_aes_encrypt(
             result.append(&mut ct);
             write_array(output, &result);
         }
-        Err(_) => rsts_panic(c"ERR_CRYPTO_ENCRYPTION_FAILED".as_ptr()),
+        Err(_) => crypto_error!(c"ERR_CRYPTO_ENCRYPTION_FAILED", ()),
     }
 }
 
@@ -526,15 +574,15 @@ unsafe fn decrypt_aes(
     key_len: usize,
     aad_ptr: *const u8,
     aad_len: usize,
-) -> Zeroizing<Vec<u8>> {
+) -> Result<Zeroizing<Vec<u8>>, &'static CStr> {
     let (Ok(envelope), Ok(key), Ok(aad)) = (
         bytes_from_raw(envelope_ptr, envelope_len),
         bytes_from_raw(key_ptr, key_len),
         bytes_from_raw(aad_ptr, aad_len),
     ) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_INPUT".as_ptr());
+        return Err(c"ERR_CRYPTO_INVALID_INPUT");
     };
-    decrypt_aes_bytes(&envelope, &key, &aad).unwrap_or_else(|error| rsts_panic(error.as_ptr()))
+    decrypt_aes_bytes(&envelope, &key, &aad)
 }
 
 #[no_mangle]
@@ -546,16 +594,19 @@ pub unsafe extern "C" fn rsts_crypto_cipher_aes_decrypt_str(
     aad_ptr: *const u8,
     aad_len: usize,
 ) -> *mut c_char {
-    let plaintext = decrypt_aes(
+    let plaintext = match decrypt_aes(
         envelope_ptr,
         envelope_len,
         key_ptr,
         key_len,
         aad_ptr,
         aad_len,
-    );
+    ) {
+        Ok(plaintext) => plaintext,
+        Err(error) => crypto_error!(error, ptr::null_mut()),
+    };
     let Ok(text) = std::str::from_utf8(&plaintext) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_UTF8".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_UTF8", ptr::null_mut());
     };
     string_to_cstr(text.to_owned())
 }
@@ -570,14 +621,17 @@ pub unsafe extern "C" fn rsts_crypto_cipher_aes_decrypt_bytes(
     aad_len: usize,
     output: *mut RstsArray,
 ) {
-    let plaintext = decrypt_aes(
+    let plaintext = match decrypt_aes(
         envelope_ptr,
         envelope_len,
         key_ptr,
         key_len,
         aad_ptr,
         aad_len,
-    );
+    ) {
+        Ok(plaintext) => plaintext,
+        Err(error) => crypto_error!(error, ()),
+    };
     write_array(output, &plaintext);
 }
 
@@ -910,15 +964,233 @@ pub(crate) fn argon2_hash_needs_rehash(hash: &str) -> Result<bool, ()> {
 
 #[no_mangle]
 pub unsafe extern "C" fn rsts_crypto_argon2_needs_rehash(hash_ptr: *const c_char) -> bool {
-    let hash = cstr_to_string(hash_ptr)
+    let Some(hash) = cstr_to_string(hash_ptr)
         .ok()
         .filter(|hash| hash.len() <= MAX_PHC_BYTES)
-        .unwrap_or_else(|| rsts_panic(c"ERR_CRYPTO_ARGON2_INVALID_HASH".as_ptr()));
-    argon2_hash_needs_rehash(&hash)
-        .unwrap_or_else(|_| rsts_panic(c"ERR_CRYPTO_ARGON2_INVALID_HASH".as_ptr()))
+    else {
+        crypto_error!(c"ERR_CRYPTO_ARGON2_INVALID_HASH", false);
+    };
+    match argon2_hash_needs_rehash(&hash) {
+        Ok(result) => result,
+        Err(()) => crypto_error!(c"ERR_CRYPTO_ARGON2_INVALID_HASH", false),
+    }
 }
 
 // ─── JWT ───
+
+const MAX_JWKS_BYTES: usize = 256 * 1024;
+const MAX_JWKS_KEYS: usize = 64;
+const MAX_JWKS_CACHE_ENTRIES: usize = 32;
+const JWKS_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+
+#[repr(C)]
+pub struct RstsJwtSignOptions {
+    algorithm: *const *const c_char,
+    audience: *const *const c_char,
+    expires_in: *const *const c_char,
+    issuer: *const *const c_char,
+    jwt_id: *const *const c_char,
+    key_id: *const *const c_char,
+    no_timestamp: *const bool,
+    subject: *const *const c_char,
+}
+
+#[repr(C)]
+pub struct RstsJwtVerifyOptions {
+    algorithms: *const RstsArray,
+    audience: *const *const c_char,
+    clock_tolerance: *const u32,
+    issuer: *const *const c_char,
+    max_age: *const *const c_char,
+    subject: *const *const c_char,
+}
+
+#[repr(C)]
+pub struct RstsJwksFetchOptions {
+    force_refresh: *const bool,
+}
+
+#[derive(Default)]
+struct JwtSignOptions {
+    algorithm: Option<jsonwebtoken::Algorithm>,
+    audience: Option<String>,
+    expires_in: Option<u64>,
+    issuer: Option<String>,
+    jwt_id: Option<String>,
+    key_id: Option<String>,
+    no_timestamp: bool,
+    subject: Option<String>,
+}
+
+struct JwtVerifyOptions {
+    algorithms: Vec<jsonwebtoken::Algorithm>,
+    audience: Option<String>,
+    clock_tolerance: u64,
+    issuer: Option<String>,
+    max_age: Option<u64>,
+    subject: Option<String>,
+}
+
+impl Default for JwtVerifyOptions {
+    fn default() -> Self {
+        Self {
+            algorithms: vec![jsonwebtoken::Algorithm::HS256],
+            audience: None,
+            clock_tolerance: 0,
+            issuer: None,
+            max_age: None,
+            subject: None,
+        }
+    }
+}
+
+fn parse_jwt_algorithm(value: &str) -> Result<jsonwebtoken::Algorithm, &'static CStr> {
+    use jsonwebtoken::Algorithm;
+    match value {
+        "HS256" => Ok(Algorithm::HS256),
+        "HS384" => Ok(Algorithm::HS384),
+        "HS512" => Ok(Algorithm::HS512),
+        "RS256" => Ok(Algorithm::RS256),
+        "RS384" => Ok(Algorithm::RS384),
+        "RS512" => Ok(Algorithm::RS512),
+        "ES256" => Ok(Algorithm::ES256),
+        "ES384" => Ok(Algorithm::ES384),
+        "EdDSA" => Ok(Algorithm::EdDSA),
+        _ => Err(c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"),
+    }
+}
+
+fn parse_jwt_duration(value: &str) -> Result<u64, &'static CStr> {
+    let (digits, multiplier) = match value.as_bytes().last().copied() {
+        Some(b's') => (&value[..value.len() - 1], 1),
+        Some(b'm') => (&value[..value.len() - 1], 60),
+        Some(b'h') => (&value[..value.len() - 1], 60 * 60),
+        Some(b'd') => (&value[..value.len() - 1], 24 * 60 * 60),
+        _ => (value, 1),
+    };
+    let amount = digits
+        .parse::<u64>()
+        .ok()
+        .filter(|amount| *amount > 0)
+        .ok_or(c"ERR_CRYPTO_JWT_INVALID_CLAIMS")?;
+    amount
+        .checked_mul(multiplier)
+        .filter(|seconds| *seconds <= 365 * 24 * 60 * 60)
+        .ok_or(c"ERR_CRYPTO_JWT_INVALID_CLAIMS")
+}
+
+unsafe fn optional_ffi_string(
+    value: *const *const c_char,
+) -> Result<Option<String>, &'static CStr> {
+    let Some(value) = value.as_ref() else {
+        return Ok(None);
+    };
+    cstr_to_string(*value)
+        .map(Some)
+        .map_err(|_| c"ERR_CRYPTO_JWT_INVALID_OPTION")
+}
+
+unsafe fn ffi_string_array(value: *const RstsArray) -> Result<Vec<String>, &'static CStr> {
+    let Some(value) = value.as_ref() else {
+        return Ok(Vec::new());
+    };
+    if value.length == 0 || value.length > 16 || value.data.is_null() {
+        return Err(c"ERR_CRYPTO_JWT_INVALID_OPTION");
+    }
+    let pointers = std::slice::from_raw_parts(value.data.cast::<*const c_char>(), value.length);
+    pointers
+        .iter()
+        .map(|pointer| cstr_to_string(*pointer).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_OPTION"))
+        .collect()
+}
+
+unsafe fn read_jwt_sign_options(
+    options: *const RstsJwtSignOptions,
+) -> Result<JwtSignOptions, &'static CStr> {
+    let Some(options) = options.as_ref() else {
+        return Ok(JwtSignOptions::default());
+    };
+    let options = JwtSignOptions {
+        algorithm: optional_ffi_string(options.algorithm)?
+            .as_deref()
+            .map(parse_jwt_algorithm)
+            .transpose()?,
+        audience: optional_ffi_string(options.audience)?,
+        expires_in: optional_ffi_string(options.expires_in)?
+            .as_deref()
+            .map(parse_jwt_duration)
+            .transpose()?,
+        issuer: optional_ffi_string(options.issuer)?,
+        jwt_id: optional_ffi_string(options.jwt_id)?,
+        key_id: optional_ffi_string(options.key_id)?,
+        no_timestamp: options.no_timestamp.as_ref().copied().unwrap_or(false),
+        subject: optional_ffi_string(options.subject)?,
+    };
+    for value in [
+        options.audience.as_deref(),
+        options.issuer.as_deref(),
+        options.jwt_id.as_deref(),
+        options.subject.as_deref(),
+    ] {
+        if value.is_some_and(|value| value.is_empty() || value.len() > 4096) {
+            return Err(c"ERR_CRYPTO_JWT_INVALID_OPTION");
+        }
+    }
+    if options
+        .key_id
+        .as_deref()
+        .is_some_and(|value| value.is_empty() || value.len() > 256)
+    {
+        return Err(c"ERR_CRYPTO_JWT_INVALID_OPTION");
+    }
+    Ok(options)
+}
+
+unsafe fn read_jwt_verify_options(
+    options: *const RstsJwtVerifyOptions,
+) -> Result<JwtVerifyOptions, &'static CStr> {
+    let Some(options) = options.as_ref() else {
+        return Ok(JwtVerifyOptions::default());
+    };
+    let algorithms = ffi_string_array(options.algorithms)?;
+    let algorithms = if algorithms.is_empty() {
+        vec![jsonwebtoken::Algorithm::HS256]
+    } else {
+        algorithms
+            .iter()
+            .map(|algorithm| parse_jwt_algorithm(algorithm))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let options = JwtVerifyOptions {
+        algorithms,
+        audience: optional_ffi_string(options.audience)?,
+        clock_tolerance: options
+            .clock_tolerance
+            .as_ref()
+            .copied()
+            .unwrap_or(0)
+            .into(),
+        issuer: optional_ffi_string(options.issuer)?,
+        max_age: optional_ffi_string(options.max_age)?
+            .as_deref()
+            .map(parse_jwt_duration)
+            .transpose()?,
+        subject: optional_ffi_string(options.subject)?,
+    };
+    for value in [
+        options.audience.as_deref(),
+        options.issuer.as_deref(),
+        options.subject.as_deref(),
+    ] {
+        if value.is_some_and(|value| value.is_empty() || value.len() > 4096) {
+            return Err(c"ERR_CRYPTO_JWT_INVALID_OPTION");
+        }
+    }
+    if options.clock_tolerance > 24 * 60 * 60 {
+        return Err(c"ERR_CRYPTO_JWT_INVALID_OPTION");
+    }
+    Ok(options)
+}
 
 fn validate_jwt_secret(secret: &[u8]) -> Result<(), &'static CStr> {
     if secret.len() < 32 {
@@ -930,8 +1202,107 @@ fn validate_jwt_secret(secret: &[u8]) -> Result<(), &'static CStr> {
     }
 }
 
-fn sign_jwt_hs256(payload: &str, secret: &[u8], issued_at: u64) -> Result<String, &'static CStr> {
-    validate_jwt_secret(secret)?;
+fn jwt_encoding_key(
+    algorithm: jsonwebtoken::Algorithm,
+    key: &[u8],
+) -> Result<jsonwebtoken::EncodingKey, &'static CStr> {
+    if key.len() > MAX_JWT_SECRET_BYTES {
+        return Err(c"ERR_CRYPTO_JWT_INPUT_TOO_LARGE");
+    }
+    use jsonwebtoken::Algorithm;
+    match algorithm {
+        Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512 => {
+            validate_jwt_secret(key)?;
+            Ok(jsonwebtoken::EncodingKey::from_secret(key))
+        }
+        Algorithm::RS256 | Algorithm::RS384 | Algorithm::RS512 => {
+            jsonwebtoken::EncodingKey::from_rsa_pem(key).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_KEY")
+        }
+        Algorithm::ES256 | Algorithm::ES384 => {
+            jsonwebtoken::EncodingKey::from_ec_pem(key).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_KEY")
+        }
+        Algorithm::EdDSA => {
+            jsonwebtoken::EncodingKey::from_ed_pem(key).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_KEY")
+        }
+        _ => Err(c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"),
+    }
+}
+
+fn validate_jwk_for_verification(
+    jwk: &jsonwebtoken::jwk::Jwk,
+    algorithm: jsonwebtoken::Algorithm,
+) -> Result<(), &'static CStr> {
+    use jsonwebtoken::jwk::{KeyOperations, PublicKeyUse};
+    if jwk.common.public_key_use.is_some() && jwk.common.key_operations.is_some() {
+        return Err(c"ERR_CRYPTO_JWT_INVALID_KEY");
+    }
+    if !matches!(
+        jwk.common.public_key_use,
+        None | Some(PublicKeyUse::Signature)
+    ) {
+        return Err(c"ERR_CRYPTO_JWT_INVALID_KEY");
+    }
+    if jwk
+        .common
+        .key_operations
+        .as_ref()
+        .is_some_and(|operations| !operations.contains(&KeyOperations::Verify))
+    {
+        return Err(c"ERR_CRYPTO_JWT_INVALID_KEY");
+    }
+    if jwk
+        .common
+        .key_algorithm
+        .is_some_and(|declared| declared.to_string() != format!("{algorithm:?}"))
+    {
+        return Err(c"ERR_CRYPTO_JWT_INVALID_ALGORITHM");
+    }
+    Ok(())
+}
+
+fn jwt_decoding_key(
+    algorithm: jsonwebtoken::Algorithm,
+    key: &[u8],
+) -> Result<jsonwebtoken::DecodingKey, &'static CStr> {
+    if key.len() > MAX_JWT_SECRET_BYTES {
+        return Err(c"ERR_CRYPTO_JWT_INPUT_TOO_LARGE");
+    }
+    use jsonwebtoken::Algorithm;
+    if key.first() == Some(&b'{') {
+        let jwk: jsonwebtoken::jwk::Jwk =
+            serde_json::from_slice(key).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_KEY")?;
+        validate_jwk_for_verification(&jwk, algorithm)?;
+        let decoding =
+            jsonwebtoken::DecodingKey::from_jwk(&jwk).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_KEY")?;
+        if decoding.family() != algorithm.family() {
+            return Err(c"ERR_CRYPTO_JWT_INVALID_ALGORITHM");
+        }
+        return Ok(decoding);
+    }
+    match algorithm {
+        Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512 => {
+            validate_jwt_secret(key)?;
+            Ok(jsonwebtoken::DecodingKey::from_secret(key))
+        }
+        Algorithm::RS256 | Algorithm::RS384 | Algorithm::RS512 => {
+            jsonwebtoken::DecodingKey::from_rsa_pem(key).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_KEY")
+        }
+        Algorithm::ES256 | Algorithm::ES384 => {
+            jsonwebtoken::DecodingKey::from_ec_pem(key).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_KEY")
+        }
+        Algorithm::EdDSA => {
+            jsonwebtoken::DecodingKey::from_ed_pem(key).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_KEY")
+        }
+        _ => Err(c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"),
+    }
+}
+
+fn sign_jwt(
+    payload: &str,
+    key: &[u8],
+    issued_at: u64,
+    options: &JwtSignOptions,
+) -> Result<String, &'static CStr> {
     if payload.len() > MAX_JWT_BYTES {
         return Err(c"ERR_CRYPTO_JWT_INPUT_TOO_LARGE");
     }
@@ -940,52 +1311,408 @@ fn sign_jwt_hs256(payload: &str, secret: &[u8], issued_at: u64) -> Result<String
     if !claims.is_object() {
         return Err(c"ERR_CRYPTO_JWT_INVALID_PAYLOAD");
     }
-    if claims.get("iat").is_none() {
+    if !options.no_timestamp && claims.get("iat").is_none() {
         claims["iat"] = serde_json::Value::Number(issued_at.into());
     }
-    let header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
-    jsonwebtoken::encode(
-        &header,
-        &claims,
-        &jsonwebtoken::EncodingKey::from_secret(secret),
-    )
-    .map_err(|_| c"ERR_CRYPTO_JWT_SIGN_FAILED")
-}
-
-fn verify_jwt_hs256(token: &str, secret: &[u8]) -> Result<String, &'static CStr> {
-    validate_jwt_secret(secret)?;
+    if options.no_timestamp {
+        if let Some(claims) = claims.as_object_mut() {
+            claims.remove("iat");
+        }
+    }
+    if let Some(expires_in) = options.expires_in {
+        let expiration = issued_at
+            .checked_add(expires_in)
+            .ok_or(c"ERR_CRYPTO_JWT_INVALID_CLAIMS")?;
+        claims["exp"] = serde_json::Value::Number(expiration.into());
+    }
+    for (name, value) in [
+        ("aud", options.audience.as_ref()),
+        ("iss", options.issuer.as_ref()),
+        ("jti", options.jwt_id.as_ref()),
+        ("sub", options.subject.as_ref()),
+    ] {
+        if let Some(value) = value {
+            claims[name] = serde_json::Value::String(value.clone());
+        }
+    }
+    let algorithm = options.algorithm.unwrap_or(jsonwebtoken::Algorithm::HS256);
+    let mut header = jsonwebtoken::Header::new(algorithm);
+    header.kid.clone_from(&options.key_id);
+    let encoding = jwt_encoding_key(algorithm, key)?;
+    let token = jsonwebtoken::encode(&header, &claims, &encoding)
+        .map_err(|_| c"ERR_CRYPTO_JWT_SIGN_FAILED")?;
     if token.len() > MAX_JWT_BYTES {
         return Err(c"ERR_CRYPTO_JWT_INPUT_TOO_LARGE");
     }
-    let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
+    Ok(token)
+}
+
+fn jwt_validation(options: &JwtVerifyOptions) -> jsonwebtoken::Validation {
+    let mut validation = jsonwebtoken::Validation::new(options.algorithms[0]);
+    validation.algorithms.clone_from(&options.algorithms);
     validation.required_spec_claims.clear();
-    match jsonwebtoken::decode::<serde_json::Value>(
-        token,
-        &jsonwebtoken::DecodingKey::from_secret(secret),
-        &validation,
-    ) {
+    validation.leeway = options.clock_tolerance;
+    if let Some(audience) = &options.audience {
+        validation.set_audience(&[audience]);
+    } else {
+        validation.validate_aud = false;
+    }
+    if let Some(issuer) = &options.issuer {
+        validation.set_issuer(&[issuer]);
+    }
+    validation.sub.clone_from(&options.subject);
+    validation
+}
+
+fn map_jwt_decode_error(error: &jsonwebtoken::errors::Error) -> &'static CStr {
+    use jsonwebtoken::errors::ErrorKind;
+    match error.kind() {
+        ErrorKind::InvalidSignature => c"ERR_CRYPTO_JWT_INVALID_SIGNATURE",
+        ErrorKind::ExpiredSignature => c"ERR_CRYPTO_JWT_EXPIRED",
+        ErrorKind::InvalidAlgorithm | ErrorKind::MissingAlgorithm => {
+            c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"
+        }
+        ErrorKind::MissingRequiredClaim(_)
+        | ErrorKind::InvalidClaimFormat(_)
+        | ErrorKind::InvalidIssuer
+        | ErrorKind::InvalidAudience
+        | ErrorKind::InvalidSubject
+        | ErrorKind::ImmatureSignature => c"ERR_CRYPTO_JWT_INVALID_CLAIMS",
+        _ => c"ERR_CRYPTO_JWT_MALFORMED",
+    }
+}
+
+fn validate_jwt_max_age(
+    claims: &serde_json::Value,
+    options: &JwtVerifyOptions,
+    now: u64,
+) -> Result<(), &'static CStr> {
+    let Some(max_age) = options.max_age else {
+        return Ok(());
+    };
+    let issued_at = claims
+        .get("iat")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or(c"ERR_CRYPTO_JWT_INVALID_CLAIMS")?;
+    if issued_at > now.saturating_add(options.clock_tolerance)
+        || now.saturating_sub(issued_at) > max_age.saturating_add(options.clock_tolerance)
+    {
+        return Err(c"ERR_CRYPTO_JWT_INVALID_CLAIMS");
+    }
+    Ok(())
+}
+
+fn verify_jwt(
+    token: &str,
+    key: &[u8],
+    options: &JwtVerifyOptions,
+) -> Result<String, &'static CStr> {
+    if token.len() > MAX_JWT_BYTES {
+        return Err(c"ERR_CRYPTO_JWT_INPUT_TOO_LARGE");
+    }
+    let header = jsonwebtoken::decode_header(token).map_err(|_| c"ERR_CRYPTO_JWT_MALFORMED")?;
+    if !options.algorithms.contains(&header.alg) {
+        return Err(c"ERR_CRYPTO_JWT_INVALID_ALGORITHM");
+    }
+    let decoding = jwt_decoding_key(header.alg, key)?;
+    let validation = jwt_validation(options);
+    match jsonwebtoken::decode::<serde_json::Value>(token, &decoding, &validation) {
         Ok(data) if data.claims.is_object() => {
+            validate_jwt_max_age(&data.claims, options, jsonwebtoken::get_current_timestamp())?;
             serde_json::to_string(&data.claims).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_CLAIMS")
         }
         Ok(_) => Err(c"ERR_CRYPTO_JWT_INVALID_CLAIMS"),
-        Err(error) => {
-            use jsonwebtoken::errors::ErrorKind;
-            Err(match error.kind() {
-                ErrorKind::InvalidSignature => c"ERR_CRYPTO_JWT_INVALID_SIGNATURE",
-                ErrorKind::ExpiredSignature => c"ERR_CRYPTO_JWT_EXPIRED",
-                ErrorKind::InvalidAlgorithm | ErrorKind::MissingAlgorithm => {
-                    c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"
-                }
-                ErrorKind::MissingRequiredClaim(_)
-                | ErrorKind::InvalidClaimFormat(_)
-                | ErrorKind::InvalidIssuer
-                | ErrorKind::InvalidAudience
-                | ErrorKind::InvalidSubject
-                | ErrorKind::ImmatureSignature => c"ERR_CRYPTO_JWT_INVALID_CLAIMS",
-                _ => c"ERR_CRYPTO_JWT_MALFORMED",
-            })
+        Err(error) => Err(map_jwt_decode_error(&error)),
+    }
+}
+
+fn verify_jwt_with_jwks(
+    token: &str,
+    jwks_json: &str,
+    options: &JwtVerifyOptions,
+) -> Result<String, &'static CStr> {
+    if jwks_json.len() > MAX_JWKS_BYTES {
+        return Err(c"ERR_CRYPTO_JWKS_INVALID");
+    }
+    let header = jsonwebtoken::decode_header(token).map_err(|_| c"ERR_CRYPTO_JWT_MALFORMED")?;
+    if !options.algorithms.contains(&header.alg) {
+        return Err(c"ERR_CRYPTO_JWT_INVALID_ALGORITHM");
+    }
+    let kid = header
+        .kid
+        .filter(|kid| !kid.is_empty() && kid.len() <= 256)
+        .ok_or(c"ERR_CRYPTO_JWT_MISSING_KID")?;
+    let set: jsonwebtoken::jwk::JwkSet =
+        serde_json::from_str(jwks_json).map_err(|_| c"ERR_CRYPTO_JWKS_INVALID")?;
+    if set.keys.is_empty() || set.keys.len() > MAX_JWKS_KEYS {
+        return Err(c"ERR_CRYPTO_JWKS_INVALID");
+    }
+    let mut matches = set
+        .keys
+        .iter()
+        .filter(|jwk| jwk.common.key_id.as_deref() == Some(kid.as_str()));
+    let jwk = matches.next().ok_or(c"ERR_CRYPTO_JWKS_KEY_NOT_FOUND")?;
+    if matches.next().is_some() {
+        return Err(c"ERR_CRYPTO_JWKS_DUPLICATE_KID");
+    }
+    validate_jwk_for_verification(jwk, header.alg)?;
+    let decoding =
+        jsonwebtoken::DecodingKey::from_jwk(jwk).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_KEY")?;
+    if decoding.family() != header.alg.family() {
+        return Err(c"ERR_CRYPTO_JWT_INVALID_ALGORITHM");
+    }
+    let validation = jwt_validation(options);
+    match jsonwebtoken::decode::<serde_json::Value>(token, &decoding, &validation) {
+        Ok(data) if data.claims.is_object() => {
+            validate_jwt_max_age(&data.claims, options, jsonwebtoken::get_current_timestamp())?;
+            serde_json::to_string(&data.claims).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_CLAIMS")
+        }
+        Ok(_) => Err(c"ERR_CRYPTO_JWT_INVALID_CLAIMS"),
+        Err(error) => Err(map_jwt_decode_error(&error)),
+    }
+}
+
+type JwksFetchLocks = HashMap<String, (Instant, Arc<tokio::sync::Mutex<()>>)>;
+
+fn jwks_fetch_locks() -> &'static Mutex<JwksFetchLocks> {
+    static LOCKS: OnceLock<Mutex<JwksFetchLocks>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn jwks_url_lock(url: &str) -> Result<Arc<tokio::sync::Mutex<()>>, String> {
+    let mut locks = jwks_fetch_locks()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((used, lock)) = locks.get_mut(url) {
+        *used = Instant::now();
+        return Ok(lock.clone());
+    }
+    if locks.len() >= MAX_JWKS_CACHE_ENTRIES {
+        let idle = locks
+            .iter()
+            .filter(|(_, (_, lock))| Arc::strong_count(lock) == 1)
+            .min_by_key(|(_, (used, _))| *used)
+            .map(|(url, _)| url.clone())
+            .ok_or_else(|| "ERR_CRYPTO_JWKS_BUSY".to_string())?;
+        locks.remove(&idle);
+    }
+    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    locks.insert(url.to_string(), (Instant::now(), lock.clone()));
+    Ok(lock)
+}
+
+fn jwks_cache() -> &'static Mutex<HashMap<String, (Instant, String)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, String)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cached_jwks(url: &str, force_refresh: bool) -> Option<String> {
+    if force_refresh {
+        return None;
+    }
+    jwks_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(url)
+        .filter(|(created, _)| created.elapsed() < JWKS_CACHE_TTL)
+        .map(|(_, value)| value.clone())
+}
+
+fn refreshed_jwks_since(url: &str, request_started: Instant) -> Option<String> {
+    jwks_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(url)
+        .filter(|(created, _)| *created >= request_started)
+        .map(|(_, value)| value.clone())
+}
+
+fn is_forbidden_ipv4(address: Ipv4Addr) -> bool {
+    let [a, b, c, _] = address.octets();
+    address.is_private()
+        || address.is_loopback()
+        || address.is_link_local()
+        || address.is_multicast()
+        || address.is_broadcast()
+        || address.is_unspecified()
+        || address.is_documentation()
+        || a == 0
+        || a >= 240
+        || (a == 100 && (64..=127).contains(&b))
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 192 && b == 88 && c == 99)
+        || (a == 198 && (b == 18 || b == 19))
+}
+
+fn is_forbidden_ipv6(address: Ipv6Addr) -> bool {
+    let segments = address.segments();
+    address.is_loopback()
+        || address.is_unspecified()
+        || address.is_multicast()
+        || (segments[0] & 0xfe00) == 0xfc00
+        || (segments[0] & 0xffc0) == 0xfe80
+        || (segments[0] == 0x2001 && segments[1] == 0x0db8)
+        || address.to_ipv4_mapped().is_some_and(is_forbidden_ipv4)
+}
+
+fn is_forbidden_ip(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => is_forbidden_ipv4(address),
+        IpAddr::V6(address) => is_forbidden_ipv6(address),
+    }
+}
+
+pub(crate) fn validate_fetched_jwks(value: &str) -> Result<(), String> {
+    use jsonwebtoken::jwk::{KeyOperations, PublicKeyUse};
+    let set: jsonwebtoken::jwk::JwkSet =
+        serde_json::from_str(value).map_err(|_| "ERR_CRYPTO_JWKS_INVALID".to_string())?;
+    if set.keys.is_empty() || set.keys.len() > MAX_JWKS_KEYS {
+        return Err("ERR_CRYPTO_JWKS_INVALID".to_string());
+    }
+    let mut key_ids = HashSet::with_capacity(set.keys.len());
+    for key in &set.keys {
+        if key.common.public_key_use.is_some() && key.common.key_operations.is_some() {
+            return Err("ERR_CRYPTO_JWKS_INVALID".to_string());
+        }
+        if !matches!(
+            key.common.public_key_use,
+            None | Some(PublicKeyUse::Signature)
+        ) || key
+            .common
+            .key_operations
+            .as_ref()
+            .is_some_and(|operations| !operations.contains(&KeyOperations::Verify))
+        {
+            return Err("ERR_CRYPTO_JWKS_INVALID".to_string());
+        }
+        let key_id = key
+            .common
+            .key_id
+            .as_deref()
+            .filter(|key_id| !key_id.is_empty() && key_id.len() <= 256)
+            .ok_or_else(|| "ERR_CRYPTO_JWKS_INVALID".to_string())?;
+        if !key_ids.insert(key_id) {
+            return Err("ERR_CRYPTO_JWKS_DUPLICATE_KID".to_string());
         }
     }
+    Ok(())
+}
+
+async fn fetch_jwks(url: String, force_refresh: bool) -> Result<String, String> {
+    let parsed =
+        reqwest::Url::parse(&url).map_err(|_| "ERR_CRYPTO_JWKS_INVALID_URL".to_string())?;
+    if parsed.scheme() != "https"
+        || parsed.port_or_known_default() != Some(443)
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err("ERR_CRYPTO_JWKS_INVALID_URL".to_string());
+    }
+    let host = parsed
+        .host_str()
+        .filter(|host| !host.eq_ignore_ascii_case("localhost"))
+        .ok_or_else(|| "ERR_CRYPTO_JWKS_INVALID_URL".to_string())?
+        .to_ascii_lowercase();
+    if host.parse::<IpAddr>().is_ok() {
+        return Err("ERR_CRYPTO_JWKS_FORBIDDEN_ADDRESS".to_string());
+    }
+
+    let request_started = Instant::now();
+    let url_lock = jwks_url_lock(&url)?;
+    let _single_flight = url_lock.lock().await;
+    if force_refresh {
+        if let Some(value) = refreshed_jwks_since(&url, request_started) {
+            return Ok(value);
+        }
+    }
+    if let Some(value) = cached_jwks(&url, force_refresh) {
+        return Ok(value);
+    }
+
+    let addresses = tokio::time::timeout(
+        Duration::from_secs(3),
+        tokio::net::lookup_host((host.as_str(), 443)),
+    )
+    .await
+    .map_err(|_| "ERR_CRYPTO_JWKS_TIMEOUT".to_string())?
+    .map_err(|_| "ERR_CRYPTO_JWKS_DNS_FAILED".to_string())?
+    .collect::<Vec<_>>();
+    if addresses.is_empty()
+        || addresses
+            .iter()
+            .any(|address| is_forbidden_ip(address.ip()))
+    {
+        return Err("ERR_CRYPTO_JWKS_FORBIDDEN_ADDRESS".to_string());
+    }
+    let client = reqwest::Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(8))
+        .resolve_to_addrs(&host, &addresses)
+        .build()
+        .map_err(|_| "ERR_CRYPTO_JWKS_FETCH_FAILED".to_string())?;
+    let response = client.get(parsed).send().await.map_err(|error| {
+        if error.is_timeout() {
+            "ERR_CRYPTO_JWKS_TIMEOUT".to_string()
+        } else {
+            "ERR_CRYPTO_JWKS_FETCH_FAILED".to_string()
+        }
+    })?;
+    if !response.status().is_success() {
+        return Err("ERR_CRYPTO_JWKS_HTTP_STATUS".to_string());
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_JWKS_BYTES as u64)
+    {
+        return Err("ERR_CRYPTO_JWKS_TOO_LARGE".to_string());
+    }
+    let mut body = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| "ERR_CRYPTO_JWKS_FETCH_FAILED".to_string())?;
+        if body.len().saturating_add(chunk.len()) > MAX_JWKS_BYTES {
+            return Err("ERR_CRYPTO_JWKS_TOO_LARGE".to_string());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let value = String::from_utf8(body).map_err(|_| "ERR_CRYPTO_JWKS_INVALID".to_string())?;
+    validate_fetched_jwks(&value)?;
+
+    let mut cache = jwks_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache.retain(|_, (created, _)| created.elapsed() < JWKS_CACHE_TTL);
+    if cache.len() >= MAX_JWKS_CACHE_ENTRIES {
+        if let Some(oldest) = cache
+            .iter()
+            .min_by_key(|(_, (created, _))| *created)
+            .map(|(key, _)| key.clone())
+        {
+            cache.remove(&oldest);
+        }
+    }
+    cache.insert(url, (Instant::now(), value.clone()));
+    Ok(value)
+}
+
+fn start_jwks_fetch(url: String, force_refresh: bool) -> *mut promise::RstsPromise {
+    let promise = crate::rsts_promise_pending();
+    unsafe { crate::rsts_promise_retain(promise) };
+    let address = promise as usize;
+    executor().spawn(async move {
+        let result = fetch_jwks(url, force_refresh).await;
+        let promise = address as *mut promise::RstsPromise;
+        match result {
+            Ok(value) => unsafe { fulfill_string(promise, value) },
+            Err(error) => unsafe { reject_promise(promise, error) },
+        }
+        unsafe { crate::rsts_promise_free(promise) };
+    });
+    promise
 }
 
 fn decode_jwt_unverified(token: &str) -> Result<String, &'static CStr> {
@@ -1004,46 +1731,107 @@ fn decode_jwt_unverified(token: &str) -> Result<String, &'static CStr> {
 #[no_mangle]
 pub unsafe extern "C" fn rsts_crypto_jwt_sign(
     payload_ptr: *const c_char,
-    secret_ptr: *const c_char,
+    key_ptr: *const c_char,
+    options_ptr: *const RstsJwtSignOptions,
 ) -> *mut c_char {
-    let payload_str = cstr_to_string(payload_ptr)
-        .unwrap_or_else(|_| rsts_panic(c"ERR_CRYPTO_JWT_INVALID_PAYLOAD".as_ptr()));
-    let secret = Zeroizing::new(
-        cstr_to_string(secret_ptr)
-            .unwrap_or_else(|_| rsts_panic(c"ERR_CRYPTO_JWT_INVALID_KEY".as_ptr())),
-    );
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_else(|_| rsts_panic(c"ERR_CRYPTO_CLOCK_FAILED".as_ptr()))
-        .as_secs();
-    let token = sign_jwt_hs256(&payload_str, secret.as_bytes(), now)
-        .unwrap_or_else(|error| rsts_panic(error.as_ptr()));
+    let Ok(payload_str) = cstr_to_string(payload_ptr) else {
+        crypto_error!(c"ERR_CRYPTO_JWT_INVALID_PAYLOAD", ptr::null_mut());
+    };
+    let Ok(key) = cstr_to_string(key_ptr) else {
+        crypto_error!(c"ERR_CRYPTO_JWT_INVALID_KEY", ptr::null_mut());
+    };
+    let key = Zeroizing::new(key);
+    let options = match read_jwt_sign_options(options_ptr) {
+        Ok(options) => options,
+        Err(error) => crypto_error!(error, ptr::null_mut()),
+    };
+    let Ok(elapsed) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        crypto_error!(c"ERR_CRYPTO_CLOCK_FAILED", ptr::null_mut());
+    };
+    let token = match sign_jwt(&payload_str, key.as_bytes(), elapsed.as_secs(), &options) {
+        Ok(token) => token,
+        Err(error) => crypto_error!(error, ptr::null_mut()),
+    };
     string_to_cstr(token)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rsts_crypto_jwt_verify(
     token_ptr: *const c_char,
-    secret_ptr: *const c_char,
+    key_ptr: *const c_char,
+    options_ptr: *const RstsJwtVerifyOptions,
 ) -> *mut c_char {
-    let token = cstr_to_string(token_ptr)
-        .unwrap_or_else(|_| rsts_panic(c"ERR_CRYPTO_JWT_MALFORMED".as_ptr()));
-    let secret = Zeroizing::new(
-        cstr_to_string(secret_ptr)
-            .unwrap_or_else(|_| rsts_panic(c"ERR_CRYPTO_JWT_INVALID_KEY".as_ptr())),
-    );
-    let result = verify_jwt_hs256(&token, secret.as_bytes())
-        .unwrap_or_else(|error| rsts_panic(error.as_ptr()));
+    let Ok(token) = cstr_to_string(token_ptr) else {
+        crypto_error!(c"ERR_CRYPTO_JWT_MALFORMED", ptr::null_mut());
+    };
+    let Ok(key) = cstr_to_string(key_ptr) else {
+        crypto_error!(c"ERR_CRYPTO_JWT_INVALID_KEY", ptr::null_mut());
+    };
+    let key = Zeroizing::new(key);
+    let options = match read_jwt_verify_options(options_ptr) {
+        Ok(options) => options,
+        Err(error) => crypto_error!(error, ptr::null_mut()),
+    };
+    let result = match verify_jwt(&token, key.as_bytes(), &options) {
+        Ok(result) => result,
+        Err(error) => crypto_error!(error, ptr::null_mut()),
+    };
     string_to_cstr(result)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_crypto_jwt_verify_with_jwks(
+    token_ptr: *const c_char,
+    jwks_ptr: *const c_char,
+    options_ptr: *const RstsJwtVerifyOptions,
+) -> *mut c_char {
+    let Ok(token) = cstr_to_string(token_ptr) else {
+        crypto_error!(c"ERR_CRYPTO_JWT_MALFORMED", ptr::null_mut());
+    };
+    let Ok(jwks) = cstr_to_string(jwks_ptr) else {
+        crypto_error!(c"ERR_CRYPTO_JWKS_INVALID", ptr::null_mut());
+    };
+    let options = match read_jwt_verify_options(options_ptr) {
+        Ok(options) => options,
+        Err(error) => crypto_error!(error, ptr::null_mut()),
+    };
+    let result = match verify_jwt_with_jwks(&token, &jwks, &options) {
+        Ok(result) => result,
+        Err(error) => crypto_error!(error, ptr::null_mut()),
+    };
+    string_to_cstr(result)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_crypto_jwt_fetch_jwks(
+    url_ptr: *const c_char,
+    options_ptr: *const RstsJwksFetchOptions,
+) -> *mut promise::RstsPromise {
+    let Ok(url) = cstr_to_string(url_ptr) else {
+        return rsts_promise_reject(c"ERR_CRYPTO_JWKS_INVALID_URL".as_ptr());
+    };
+    if url.len() > 2048 {
+        return rsts_promise_reject(c"ERR_CRYPTO_JWKS_INVALID_URL".as_ptr());
+    }
+    let force_refresh = options_ptr
+        .as_ref()
+        .and_then(|options| options.force_refresh.as_ref())
+        .copied()
+        .unwrap_or(false);
+    start_jwks_fetch(url, force_refresh)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rsts_crypto_jwt_decode_unverified(
     token_ptr: *const c_char,
 ) -> *mut c_char {
-    let token = cstr_to_string(token_ptr)
-        .unwrap_or_else(|_| rsts_panic(c"ERR_CRYPTO_JWT_MALFORMED".as_ptr()));
-    let result = decode_jwt_unverified(&token).unwrap_or_else(|error| rsts_panic(error.as_ptr()));
+    let Ok(token) = cstr_to_string(token_ptr) else {
+        crypto_error!(c"ERR_CRYPTO_JWT_MALFORMED", ptr::null_mut());
+    };
+    let result = match decode_jwt_unverified(&token) {
+        Ok(result) => result,
+        Err(error) => crypto_error!(error, ptr::null_mut()),
+    };
     string_to_cstr(result)
 }
 
@@ -1063,13 +1851,14 @@ pub struct DigestStream {
 pub unsafe extern "C" fn rsts_crypto_digest_create(
     algorithm_ptr: *const c_char,
 ) -> *mut DigestStream {
-    let alg = cstr_to_string(algorithm_ptr)
-        .unwrap_or_else(|_| rsts_panic(c"ERR_CRYPTO_DIGEST_ALGORITHM".as_ptr()));
+    let Ok(alg) = cstr_to_string(algorithm_ptr) else {
+        crypto_error!(c"ERR_CRYPTO_DIGEST_ALGORITHM", ptr::null_mut());
+    };
     let inner = match alg.to_lowercase().as_str() {
         "sha256" => DigestStreamInner::Sha256(sha2::Sha256::new()),
         "sha384" => DigestStreamInner::Sha384(sha2::Sha384::new()),
         "sha512" => DigestStreamInner::Sha512(sha2::Sha512::new()),
-        _ => rsts_panic(c"ERR_CRYPTO_DIGEST_ALGORITHM".as_ptr()),
+        _ => crypto_error!(c"ERR_CRYPTO_DIGEST_ALGORITHM", ptr::null_mut()),
     };
     Box::into_raw(Box::new(DigestStream { inner }))
 }
@@ -1081,10 +1870,10 @@ pub unsafe extern "C" fn rsts_crypto_digest_stream_update(
     data_len: usize,
 ) {
     if stream.is_null() {
-        rsts_panic(c"ERR_CRYPTO_INVALID_STREAM".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_STREAM", ());
     }
     let Ok(data) = bytes_from_raw(data_ptr, data_len) else {
-        rsts_panic(c"ERR_CRYPTO_INVALID_INPUT".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_INPUT", ());
     };
     let s = &mut *stream;
     match &mut s.inner {
@@ -1100,7 +1889,7 @@ pub unsafe extern "C" fn rsts_crypto_digest_stream_digest(
     output: *mut RstsArray,
 ) {
     if stream.is_null() {
-        rsts_panic(c"ERR_CRYPTO_INVALID_STREAM".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_STREAM", ());
     }
     let s = &mut *stream;
     let hash = match &s.inner {
@@ -1114,7 +1903,7 @@ pub unsafe extern "C" fn rsts_crypto_digest_stream_digest(
 #[no_mangle]
 pub unsafe extern "C" fn rsts_crypto_digest_stream_reset(stream: *mut DigestStream) {
     if stream.is_null() {
-        rsts_panic(c"ERR_CRYPTO_INVALID_STREAM".as_ptr());
+        crypto_error!(c"ERR_CRYPTO_INVALID_STREAM", ());
     }
     let s = &mut *stream;
     match &mut s.inner {
@@ -1381,6 +2170,14 @@ mod tests {
             verify_argon2_password(&hash, password, Some(b"wrong-pepper")),
             Ok(false)
         );
+        let unicode = "contraseña-🔐".as_bytes();
+        let unicode_hash =
+            hash_argon2id_with_salt(unicode, None, b"fedcba9876543210", Argon2Profile::default())
+                .unwrap();
+        assert_eq!(
+            verify_argon2_password(&unicode_hash, unicode, None),
+            Ok(true)
+        );
     }
 
     #[test]
@@ -1500,6 +2297,69 @@ mod tests {
     }
 
     #[test]
+    fn aes_random_nonces_do_not_repeat_in_a_large_process_local_batch() {
+        let key = [9u8; AES_KEY_LENGTH];
+        let mut nonces = HashSet::new();
+        for _ in 0..1024 {
+            let mut encrypted = RstsArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            unsafe {
+                rsts_crypto_cipher_aes_encrypt(
+                    b"payload".as_ptr(),
+                    7,
+                    key.as_ptr(),
+                    key.len(),
+                    ptr::null(),
+                    0,
+                    &mut encrypted,
+                );
+                let envelope = take_array(encrypted);
+                let nonce_start = AES_ENVELOPE_HEADER.len();
+                assert!(
+                    nonces.insert(envelope[nonce_start..nonce_start + AES_NONCE_LENGTH].to_vec())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn aes_text_decryption_rejects_authenticated_non_utf8_plaintext() {
+        let key = [11u8; AES_KEY_LENGTH];
+        let mut encrypted = RstsArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        unsafe {
+            rsts_crypto_clear_error();
+            rsts_crypto_cipher_aes_encrypt(
+                [0xff, 0xfe].as_ptr(),
+                2,
+                key.as_ptr(),
+                key.len(),
+                ptr::null(),
+                0,
+                &mut encrypted,
+            );
+            let text = rsts_crypto_cipher_aes_decrypt_str(
+                encrypted.data,
+                encrypted.length,
+                key.as_ptr(),
+                key.len(),
+                ptr::null(),
+                0,
+            );
+            assert!(text.is_null());
+            let error = rsts_crypto_take_error();
+            assert_eq!(CStr::from_ptr(error), c"ERR_CRYPTO_INVALID_UTF8");
+            free(encrypted.data.cast());
+        }
+    }
+
+    #[test]
     fn aes256_gcm_matches_nist_empty_plaintext_vector() {
         use aes_gcm::{
             aead::{Aead, Nonce, Payload},
@@ -1555,8 +2415,8 @@ mod tests {
         let payload = CString::new(r#"{"sub":"user-42"}"#).unwrap();
         let secret = CString::new("0123456789abcdef0123456789abcdef").unwrap();
         unsafe {
-            let token = rsts_crypto_jwt_sign(payload.as_ptr(), secret.as_ptr());
-            let verified = rsts_crypto_jwt_verify(token, secret.as_ptr());
+            let token = rsts_crypto_jwt_sign(payload.as_ptr(), secret.as_ptr(), ptr::null());
+            let verified = rsts_crypto_jwt_verify(token, secret.as_ptr(), ptr::null());
             let decoded = rsts_crypto_jwt_decode_unverified(token);
             assert!(take_string(verified).contains(r#""sub":"user-42""#));
             assert!(take_string(decoded).contains(r#""sub":"user-42""#));
@@ -1570,11 +2430,11 @@ mod tests {
         let wrong_secret = b"fedcba9876543210fedcba9876543210";
 
         assert_eq!(
-            sign_jwt_hs256("{}", b"short", 1).unwrap_err(),
+            sign_jwt("{}", b"short", 1, &JwtSignOptions::default()).unwrap_err(),
             c"ERR_CRYPTO_JWT_WEAK_KEY"
         );
         assert_eq!(
-            sign_jwt_hs256("[]", secret, 1).unwrap_err(),
+            sign_jwt("[]", secret, 1, &JwtSignOptions::default()).unwrap_err(),
             c"ERR_CRYPTO_JWT_INVALID_PAYLOAD"
         );
         assert_eq!(
@@ -1582,18 +2442,24 @@ mod tests {
             c"ERR_CRYPTO_JWT_MALFORMED"
         );
 
-        let token = sign_jwt_hs256(r#"{"sub":"user-42"}"#, secret, 123).unwrap();
+        let token = sign_jwt(
+            r#"{"sub":"user-42"}"#,
+            secret,
+            123,
+            &JwtSignOptions::default(),
+        )
+        .unwrap();
         assert_eq!(
-            verify_jwt_hs256(&token, wrong_secret).unwrap_err(),
+            verify_jwt(&token, wrong_secret, &JwtVerifyOptions::default()).unwrap_err(),
             c"ERR_CRYPTO_JWT_INVALID_SIGNATURE"
         );
-        assert!(verify_jwt_hs256(&token, secret)
+        assert!(verify_jwt(&token, secret, &JwtVerifyOptions::default())
             .unwrap()
             .contains(r#""iat":123"#));
 
-        let expired = sign_jwt_hs256(r#"{"exp":1}"#, secret, 1).unwrap();
+        let expired = sign_jwt(r#"{"exp":1}"#, secret, 1, &JwtSignOptions::default()).unwrap();
         assert_eq!(
-            verify_jwt_hs256(&expired, secret).unwrap_err(),
+            verify_jwt(&expired, secret, &JwtVerifyOptions::default()).unwrap_err(),
             c"ERR_CRYPTO_JWT_EXPIRED"
         );
     }
@@ -1602,7 +2468,12 @@ mod tests {
     fn jwt_hs256_verification_rejects_algorithm_confusion() {
         let secret = b"0123456789abcdef0123456789abcdef";
         assert!(matches!(
-            verify_jwt_hs256("eyJhbGciOiJub25lIn0.e30.", secret).unwrap_err(),
+            verify_jwt(
+                "eyJhbGciOiJub25lIn0.e30.",
+                secret,
+                &JwtVerifyOptions::default(),
+            )
+            .unwrap_err(),
             error if error == c"ERR_CRYPTO_JWT_INVALID_ALGORITHM" || error == c"ERR_CRYPTO_JWT_MALFORMED"
         ));
         let token = jsonwebtoken::encode(
@@ -1612,9 +2483,148 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            verify_jwt_hs256(&token, secret).unwrap_err(),
+            verify_jwt(&token, secret, &JwtVerifyOptions::default()).unwrap_err(),
             c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"
         );
+    }
+
+    #[test]
+    fn jwt_rejects_unsupported_algorithms_durations_and_oversized_keys() {
+        assert_eq!(
+            parse_jwt_algorithm("none").unwrap_err(),
+            c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"
+        );
+        assert_eq!(
+            parse_jwt_algorithm("ES512").unwrap_err(),
+            c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"
+        );
+        assert!(parse_jwt_duration("0s").is_err());
+        assert!(parse_jwt_duration("366d").is_err());
+        let oversized = vec![b'x'; MAX_JWT_SECRET_BYTES + 1];
+        assert_eq!(
+            jwt_encoding_key(jsonwebtoken::Algorithm::RS256, &oversized).unwrap_err(),
+            c"ERR_CRYPTO_JWT_INPUT_TOO_LARGE"
+        );
+    }
+
+    #[test]
+    fn jwt_supports_allowlisted_hmac_algorithms_and_claim_constraints() {
+        let secret = b"0123456789abcdef0123456789abcdef";
+        let sign_options = JwtSignOptions {
+            algorithm: Some(jsonwebtoken::Algorithm::HS384),
+            audience: Some("rsts-api".to_string()),
+            issuer: Some("https://issuer.example".to_string()),
+            subject: Some("user-42".to_string()),
+            expires_in: Some(60),
+            ..JwtSignOptions::default()
+        };
+        let now = jsonwebtoken::get_current_timestamp();
+        let token = sign_jwt("{}", secret, now, &sign_options).unwrap();
+        let verify_options = JwtVerifyOptions {
+            algorithms: vec![jsonwebtoken::Algorithm::HS384],
+            audience: Some("rsts-api".to_string()),
+            issuer: Some("https://issuer.example".to_string()),
+            subject: Some("user-42".to_string()),
+            ..JwtVerifyOptions::default()
+        };
+        assert!(verify_jwt(&token, secret, &verify_options)
+            .unwrap()
+            .contains(r#""sub":"user-42""#));
+        assert_eq!(
+            verify_jwt(&token, secret, &JwtVerifyOptions::default()).unwrap_err(),
+            c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"
+        );
+    }
+
+    #[test]
+    fn jwks_verification_requires_one_compatible_key_for_the_header_kid() {
+        let secret = b"0123456789abcdef0123456789abcdef";
+        let options = JwtSignOptions {
+            key_id: Some("active-key".to_string()),
+            ..JwtSignOptions::default()
+        };
+        let token = sign_jwt(
+            "{}",
+            secret,
+            jsonwebtoken::get_current_timestamp(),
+            &options,
+        )
+        .unwrap();
+        let jwks = r#"{"keys":[{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","alg":"HS256","use":"sig","kid":"active-key"}]}"#;
+        assert!(verify_jwt_with_jwks(&token, jwks, &JwtVerifyOptions::default()).is_ok());
+        let duplicate = r#"{"keys":[{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","alg":"HS256","kid":"active-key"},{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","alg":"HS256","kid":"active-key"}]}"#;
+        assert_eq!(
+            verify_jwt_with_jwks(&token, duplicate, &JwtVerifyOptions::default()).unwrap_err(),
+            c"ERR_CRYPTO_JWKS_DUPLICATE_KID"
+        );
+    }
+
+    #[test]
+    fn fetched_jwks_validation_rejects_duplicate_or_non_verification_keys() {
+        let duplicate = r#"{"keys":[{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","kid":"same"},{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","kid":"same"}]}"#;
+        assert_eq!(
+            validate_fetched_jwks(duplicate),
+            Err("ERR_CRYPTO_JWKS_DUPLICATE_KID".to_string())
+        );
+        let encryption_only = r#"{"keys":[{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","use":"enc","kid":"key"}]}"#;
+        assert_eq!(
+            validate_fetched_jwks(encryption_only),
+            Err("ERR_CRYPTO_JWKS_INVALID".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn jwks_fetch_rejects_ip_literals_and_private_addresses_before_connecting() {
+        assert_eq!(
+            fetch_jwks("https://127.0.0.1/.well-known/jwks.json".to_string(), false,).await,
+            Err("ERR_CRYPTO_JWKS_FORBIDDEN_ADDRESS".to_string())
+        );
+        assert!(is_forbidden_ip("10.0.0.1".parse().unwrap()));
+        assert!(is_forbidden_ip("::1".parse().unwrap()));
+        assert!(!is_forbidden_ip("8.8.8.8".parse().unwrap()));
+    }
+
+    #[test]
+    fn jwks_force_refresh_bypasses_an_unexpired_cache_entry() {
+        let url = "https://cache-test.invalid/jwks";
+        jwks_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(url.to_string(), (Instant::now(), "cached".to_string()));
+        assert_eq!(cached_jwks(url, false), Some("cached".to_string()));
+        assert_eq!(cached_jwks(url, true), None);
+        jwks_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(url);
+    }
+
+    #[test]
+    fn jwks_single_flight_is_scoped_per_url() {
+        let first = jwks_url_lock("https://first.invalid/jwks").unwrap();
+        let same = jwks_url_lock("https://first.invalid/jwks").unwrap();
+        let other = jwks_url_lock("https://other.invalid/jwks").unwrap();
+        assert!(Arc::ptr_eq(&first, &same));
+        let _first_guard = first.try_lock().unwrap();
+        assert!(same.try_lock().is_err());
+        assert!(other.try_lock().is_ok());
+        let mut locks = jwks_fetch_locks()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        locks.remove("https://first.invalid/jwks");
+        locks.remove("https://other.invalid/jwks");
+    }
+
+    #[test]
+    fn crypto_error_slot_is_cleared_and_consumed_exactly_once() {
+        rsts_crypto_clear_error();
+        assert!(rsts_crypto_take_error().is_null());
+        set_crypto_error(c"ERR_CRYPTO_TEST");
+        unsafe {
+            let error = rsts_crypto_take_error();
+            assert_eq!(CStr::from_ptr(error), c"ERR_CRYPTO_TEST");
+        }
+        assert!(rsts_crypto_take_error().is_null());
     }
 
     #[test]
