@@ -1409,6 +1409,42 @@ fn completes_array_methods() {
 }
 
 #[test]
+fn hides_mutating_methods_on_readonly_arrays() {
+    let items = readonly_array_completion_items();
+    // In-place mutators are gone.
+    for mutating in [
+        "push",
+        "pop",
+        "shift",
+        "unshift",
+        "splice",
+        "sort",
+        "reverse",
+        "fill",
+        "copyWithin",
+    ] {
+        assert!(
+            !items.iter().any(|item| item.label == mutating),
+            "readonly array completion should not offer `{mutating}`"
+        );
+    }
+    // Read-only and fresh-array methods remain.
+    for keep in [
+        "includes",
+        "map",
+        "filter",
+        "toReversed",
+        "toSorted",
+        "slice",
+    ] {
+        assert!(
+            items.iter().any(|item| item.label == keep),
+            "readonly array completion should still offer `{keep}`"
+        );
+    }
+}
+
+#[test]
 fn completes_array_static_methods() {
     let source = "const result = Array.";
     let analysis = analyze(source);

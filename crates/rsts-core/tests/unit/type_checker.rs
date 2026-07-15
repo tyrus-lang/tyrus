@@ -1854,6 +1854,46 @@ fn rejects_mutating_method_through_a_readonly_array_index() {
 }
 
 #[test]
+fn rejects_mutating_method_on_a_readonly_for_of_element() {
+    let source = r#"
+        interface User {
+            tags: string[];
+        }
+
+        function getUsers(): User[] {
+            return [{ tags: ["a"] }];
+        }
+
+        const users: readonly User[] = getUsers();
+        for (const user of users) {
+            user.tags.push("b");
+        }
+    "#;
+    assert_error(source, "E2540");
+}
+
+#[test]
+fn reads_fields_of_a_readonly_for_of_element() {
+    let source = r#"
+        interface User {
+            name: string;
+            tags: string[];
+        }
+
+        function getUsers(): User[] {
+            return [{ name: "Ada", tags: ["a"] }];
+        }
+
+        const users: readonly User[] = getUsers();
+        for (const user of users) {
+            const name: string = user.name;
+            const present: boolean = user.tags.includes("a");
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn accepts_field_assignment_on_a_mutable_object() {
     let source = r#"
         interface Point {

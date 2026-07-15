@@ -484,6 +484,13 @@ fn member_completion_items_for_type(ty: &Type) -> Option<Vec<CompletionItem>> {
     match ty {
         Type::Named(name) if name == "HttpRouter" => Some(http_router_completion_items()),
         Type::Array(_) => Some(array_completion_items()),
+        // A deeply readonly value exposes the members of its underlying type;
+        // for a readonly array the in-place mutating methods are hidden, since
+        // the checker rejects them.
+        Type::Readonly(inner) => match inner.as_ref() {
+            Type::Array(_) => Some(readonly_array_completion_items()),
+            other => member_completion_items_for_type(other),
+        },
         Type::Map(_, _) => Some(map_completion_items()),
         Type::Set(_) => Some(set_completion_items()),
         Type::Str => Some(string_completion_items()),
@@ -1291,6 +1298,16 @@ pub(super) fn http_router_completion_items() -> Vec<CompletionItem> {
         item
     })
     .collect()
+}
+
+/// Array completions with the in-place mutating methods removed, for a
+/// `readonly T[]` receiver. Read-only methods and length-preserving methods
+/// that return a fresh array (`toReversed`, `toSorted`, `map`, …) remain.
+pub(super) fn readonly_array_completion_items() -> Vec<CompletionItem> {
+    array_completion_items()
+        .into_iter()
+        .filter(|item| !rsts_core::type_checker::is_array_mutating_method(&item.label))
+        .collect()
 }
 
 pub(super) fn array_completion_items() -> Vec<CompletionItem> {

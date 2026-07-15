@@ -2733,8 +2733,10 @@ impl TypeChecker {
                 let iterable_ty = self.check_expr(iterable);
                 let element_ty = match &iterable_ty {
                     ValueType::Known(Type::Array(element)) => Some(element.as_ref().clone()),
+                    // Iterating a deeply readonly array yields readonly elements,
+                    // keeping `readonly` transitive through `for...of`.
                     ValueType::Known(Type::Readonly(inner)) => match inner.as_ref() {
-                        Type::Array(element) => Some(element.as_ref().clone()),
+                        Type::Array(element) => Some(deep_readonly(element.as_ref().clone())),
                         _ => None,
                     },
                     ValueType::Array(values) => infer_array_element_type(values),
@@ -11384,6 +11386,13 @@ const ARRAY_MUTATING_METHODS: &[&str] = &[
     "fill",
     "copyWithin",
 ];
+
+/// Whether `method` mutates the array in place, so it is rejected on a
+/// `readonly` array. Shared with the LSP so completion hides the same methods
+/// the checker rejects.
+pub fn is_array_mutating_method(method: &str) -> bool {
+    ARRAY_MUTATING_METHODS.contains(&method)
+}
 
 /// Methods that return a new array of the same length as the receiver, letting a
 /// known length propagate to the binding they initialize.
