@@ -1795,6 +1795,65 @@ fn rejects_mutation_of_const_asserted_array() {
 }
 
 #[test]
+fn reads_fields_through_a_deeply_readonly_value() {
+    let source = r#"
+        interface Address {
+            city: string;
+        }
+
+        interface User {
+            name: string;
+            tags: string[];
+            address: Address;
+        }
+
+        function getUser(): User {
+            return { name: "Ada", tags: ["a"], address: { city: "Rio" } };
+        }
+
+        const user: readonly User = getUser();
+        const name: string = user.name;
+        const city: string = user.address.city;
+        const present: boolean = user.tags.includes("a");
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_mutating_method_on_a_readonly_array_field() {
+    let source = r#"
+        interface User {
+            tags: string[];
+        }
+
+        function getUser(): User {
+            return { tags: ["a"] };
+        }
+
+        const user: readonly User = getUser();
+        user.tags.push("b");
+    "#;
+    assert_error(source, "E2540");
+}
+
+#[test]
+fn rejects_mutating_method_through_a_readonly_array_index() {
+    let source = r#"
+        interface User {
+            tags: string[];
+        }
+
+        function getUsers(): User[] {
+            return [{ tags: ["a"] }];
+        }
+
+        const users: readonly User[] = getUsers();
+        users[0].tags.push("b");
+    "#;
+    assert_error(source, "E2540");
+}
+
+#[test]
 fn rejects_const_assertion_on_non_literal_expression() {
     let source = r#"
         const value: i32 = 42;

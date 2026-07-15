@@ -3717,9 +3717,14 @@ impl TypeChecker {
                         tuple_index_type(&elements, index, self)
                     }
                     ValueType::Known(Type::Array(element)) => ValueType::Known(*element),
+                    // Indexing a deeply readonly array or tuple yields a readonly
+                    // element, keeping `readonly` transitive through subscripts.
                     ValueType::Known(Type::Readonly(inner)) => match *inner {
-                        Type::Tuple(elements) => tuple_index_type(&elements, index, self),
-                        Type::Array(element) => ValueType::Known(*element),
+                        Type::Tuple(elements) => match tuple_index_type(&elements, index, self) {
+                            ValueType::Known(ty) => ValueType::Known(deep_readonly(ty)),
+                            other => other,
+                        },
+                        Type::Array(element) => ValueType::Known(deep_readonly(*element)),
                         other => {
                             self.error(
                                 "E0608",
@@ -7048,6 +7053,16 @@ impl TypeChecker {
                 return self.check_field_on_value(ValueType::Known(constraint), field);
             }
         }
+        // A field read off a deeply readonly value stays readonly: look the field
+        // up on the underlying type, then re-wrap the result so nested containers
+        // cannot be mutated (`readonly User` → `user.tags` is `readonly string[]`).
+        if let ValueType::Known(Type::Readonly(inner)) = &object_ty {
+            let field_ty = self.check_field_on_value(ValueType::Known((**inner).clone()), field);
+            return match field_ty {
+                ValueType::Known(ty) => ValueType::Known(deep_readonly(ty)),
+                other => other,
+            };
+        }
         if matches!(
             transparent_value_type(&object_ty),
             Some(Type::Map(_, _) | Type::Set(_))
@@ -9462,6 +9477,24 @@ fn readonly_array_element(ty: &Type) -> Option<(&Type, bool)> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// Wrap a type read out of a `readonly` value so that `readonly` stays
+/// transitive: fields and elements reached through a deeply readonly receiver
+/// are themselves readonly. Only mutable containers gain the wrapper —
+/// primitives cannot be mutated in place, so they are returned untouched and
+/// keep clean diagnostics/hover. Already-`readonly` types are idempotent.
+fn deep_readonly(ty: Type) -> Type {
+    match ty {
+        Type::Readonly(_) => ty,
+        Type::Named(_)
+        | Type::Array(_)
+        | Type::Tuple(_)
+        | Type::Object(_)
+        | Type::Map(_, _)
+        | Type::Set(_) => Type::Readonly(Box::new(ty)),
+        other => other,
     }
 }
 
