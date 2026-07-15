@@ -51,6 +51,7 @@
 ## Toolchain
 
 - A versão de referência do Rust para o projeto é `v1.96.0`.
+- O ambiente de desenvolvimento de referência possui `rustfmt`, Clippy, `cargo-audit`, `cargo-deny`, `cargo-llvm-cov`, `cargo-fuzz`, `cargo-geiger`, `cargo-nextest`, `cargo-outdated`, `cargo-mutants`, `cargo-bloat`, `cargo-flamegraph`, `cargo-machete`, `cargo-semver-checks`, Miri, Sanitizers LLVM, Valgrind, Hyperfine, Clang 17 e `llvm-symbolizer-17`; consulte `../rsts-roadmaps/rsts-devtools.md` para finalidade, instalação, execução, limitações e cadência recomendada de cada ferramenta.
 
 ## Runtime e código gerado
 
