@@ -2639,14 +2639,12 @@ fn crypto_argon2_completion_documents_pepper_storage_and_limits() {
     let source = "import { argon2 as passwords } from \"rsts:crypto\";\npasswords.";
     let analysis = analyze(source);
     let items = member_completion_items(source, source.len(), &analysis).unwrap();
-    let hash_with_pepper = items
-        .iter()
-        .find(|item| item.label == "hashWithPepper")
-        .unwrap();
-    assert!(hash_with_pepper.detail.as_deref().unwrap().contains("u8[]"));
-    let Some(Documentation::String(documentation)) = &hash_with_pepper.documentation else {
+    let hash = items.iter().find(|item| item.label == "hash").unwrap();
+    assert!(hash.detail.as_deref().unwrap().contains("secret"));
+    let Some(Documentation::String(documentation)) = &hash.documentation else {
         panic!("expected Argon2 completion documentation");
     };
     assert!(documentation.contains("bounded blocking pool"));
+    assert!(documentation.contains("rejects a missing `secret`"));
     assert!(documentation.contains("stored separately"));
 }

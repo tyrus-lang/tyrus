@@ -5555,12 +5555,20 @@ impl TypeChecker {
             _ => None,
         };
         if let Some(Type::Function { params, ret }) = function_field {
-            if args.len() != params.len() {
+            let minimum = params
+                .iter()
+                .rposition(|parameter| !matches!(parameter, Type::Optional(_)))
+                .map_or(0, |index| index + 1);
+            if args.len() < minimum || args.len() > params.len() {
+                let expectation = if minimum == params.len() {
+                    format!("{}", params.len())
+                } else {
+                    format!("{minimum} to {}", params.len())
+                };
                 self.error(
                     "E0061",
                     format!(
-                        "`{method}` expects {} argument(s), but {} were provided",
-                        params.len(),
+                        "`{method}` expects {expectation} argument(s), but {} were provided",
                         args.len()
                     ),
                     Some(method),

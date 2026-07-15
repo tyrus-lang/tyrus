@@ -33,8 +33,14 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
         }
         async function passwordFlow(): Promise<void> {
             const pepper: u8[] = [1, 2, 3, 4];
-            const hash: string = await argon2.hashWithPepper("password", pepper);
-            const valid: boolean = await argon2.verifyWithPepper(hash, "password", pepper);
+            const hash: string = await argon2.hash("password", {
+                memoryCost: 65536,
+                parallelism: 1,
+                secret: pepper,
+                timeCost: 3,
+                type: "argon2id",
+            });
+            const valid: boolean = await argon2.verify(hash, "password", { secret: pepper });
             console.log(valid);
             return;
         }
@@ -54,8 +60,8 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
         "rsts_crypto_cipher_aes_decrypt_bytes",
         "rsts_crypto_timing_safe_equal",
         "rsts_crypto_argon2_needs_rehash",
-        "rsts_crypto_argon2_hash_with_pepper",
-        "rsts_crypto_argon2_verify_with_pepper",
+        "rsts_crypto_argon2_hash",
+        "rsts_crypto_argon2_verify",
     ] {
         assert!(ir.contains(symbol), "missing `{symbol}` in generated IR");
     }

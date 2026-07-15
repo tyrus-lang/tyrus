@@ -583,6 +583,39 @@ pub unsafe extern "C" fn rsts_crypto_cipher_aes_decrypt_bytes(
 
 // ─── Argon2 ───
 
+const ARGON2_PEPPER_MARKER: &[u8] = b"rsts-pepper-v1";
+
+#[derive(Clone, Copy)]
+struct Argon2Profile {
+    memory_cost: u32,
+    time_cost: u32,
+    parallelism: u32,
+}
+
+impl Default for Argon2Profile {
+    fn default() -> Self {
+        Self {
+            memory_cost: ARGON2_MEMORY_COST,
+            time_cost: ARGON2_TIME_COST,
+            parallelism: ARGON2_PARALLELISM,
+        }
+    }
+}
+
+#[repr(C)]
+pub struct RstsArgon2HashOptions {
+    memory_cost: *const u32,
+    parallelism: *const u32,
+    secret: *const RstsArray,
+    time_cost: *const u32,
+    algorithm: *const *const c_char,
+}
+
+#[repr(C)]
+pub struct RstsArgon2VerifyOptions {
+    secret: *const RstsArray,
+}
+
 unsafe fn argon2_input(
     pointer: *const u8,
     length: usize,
@@ -599,17 +632,27 @@ fn hash_argon2id_with_salt(
     password: &[u8],
     pepper: Option<&[u8]>,
     salt_bytes: &[u8],
+    profile: Argon2Profile,
 ) -> Result<String, String> {
     use argon2::password_hash::{PasswordHasher, SaltString};
+    use argon2::{AssociatedData, ParamsBuilder};
     let salt =
         SaltString::encode_b64(salt_bytes).map_err(|_| "ERR_CRYPTO_ARGON2_FAILED".to_string())?;
-    let params = argon2::Params::new(
-        ARGON2_MEMORY_COST,
-        ARGON2_TIME_COST,
-        ARGON2_PARALLELISM,
-        Some(ARGON2_OUTPUT_LENGTH),
-    )
-    .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS".to_string())?;
+    let mut builder = ParamsBuilder::new();
+    builder
+        .m_cost(profile.memory_cost)
+        .t_cost(profile.time_cost)
+        .p_cost(profile.parallelism)
+        .output_len(ARGON2_OUTPUT_LENGTH);
+    if pepper.is_some() {
+        builder.data(
+            AssociatedData::new(ARGON2_PEPPER_MARKER)
+                .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS".to_string())?,
+        );
+    }
+    let params = builder
+        .build()
+        .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS".to_string())?;
     let a2 = match pepper {
         Some(secret) => argon2::Argon2::new_with_secret(
             secret,
@@ -645,6 +688,11 @@ fn verify_argon2_password(
     {
         return Err("ERR_CRYPTO_ARGON2_PARAMETERS".to_string());
     }
+    let params = argon2::Params::try_from(&parsed)
+        .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS".to_string())?;
+    if params.data() == ARGON2_PEPPER_MARKER && pepper.is_none() {
+        return Err("ERR_CRYPTO_ARGON2_PEPPER_REQUIRED".to_string());
+    }
     let a2 = match pepper {
         Some(secret) => argon2::Argon2::new_with_secret(
             secret,
@@ -661,6 +709,7 @@ fn verify_argon2_password(
 fn start_argon2_hash(
     password: Zeroizing<Vec<u8>>,
     pepper: Option<Zeroizing<Vec<u8>>>,
+    profile: Argon2Profile,
 ) -> *mut promise::RstsPromise {
     let Ok(permit) = argon2_slots().clone().try_acquire_owned() else {
         // SAFETY: the error code is a static NUL-terminated string.
@@ -679,6 +728,7 @@ fn start_argon2_hash(
                 &password,
                 pepper.as_ref().map(|value| value.as_slice()),
                 &*salt_bytes,
+                profile,
             )
         })
         .await
@@ -703,30 +753,46 @@ fn start_argon2_hash(
 pub unsafe extern "C" fn rsts_crypto_argon2_hash(
     password_ptr: *const u8,
     password_len: usize,
+    options: *const RstsArgon2HashOptions,
 ) -> *mut promise::RstsPromise {
     let password = match argon2_input(password_ptr, password_len, MAX_PASSWORD_BYTES) {
         Ok(password) => password,
         Err(_) => return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_INVALID_PASSWORD".as_ptr()),
     };
-    start_argon2_hash(password, None)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn rsts_crypto_argon2_hash_with_pepper(
-    password_ptr: *const u8,
-    password_len: usize,
-    pepper_ptr: *const u8,
-    pepper_len: usize,
-) -> *mut promise::RstsPromise {
-    let password = match argon2_input(password_ptr, password_len, MAX_PASSWORD_BYTES) {
-        Ok(password) => password,
-        Err(_) => return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_INVALID_PASSWORD".as_ptr()),
+    let mut profile = Argon2Profile::default();
+    let mut pepper = None;
+    if let Some(options) = options.as_ref() {
+        if let Some(value) = options.memory_cost.as_ref() {
+            profile.memory_cost = *value;
+        }
+        if let Some(value) = options.time_cost.as_ref() {
+            profile.time_cost = *value;
+        }
+        if let Some(value) = options.parallelism.as_ref() {
+            profile.parallelism = *value;
+        }
+        if !(19_456..=262_144).contains(&profile.memory_cost)
+            || !(2..=10).contains(&profile.time_cost)
+            || !(1..=16).contains(&profile.parallelism)
+        {
+            return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_PARAMETERS".as_ptr());
+        }
+        if let Some(algorithm) = options.algorithm.as_ref() {
+            let Ok(algorithm) = cstr_to_string(*algorithm) else {
+                return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_PARAMETERS".as_ptr());
+            };
+            if algorithm != "argon2id" {
+                return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_PARAMETERS".as_ptr());
+            }
+        }
+        if let Some(secret) = options.secret.as_ref() {
+            pepper = match argon2_input(secret.data, secret.length, MAX_PEPPER_BYTES) {
+                Ok(secret) if !secret.is_empty() => Some(secret),
+                _ => return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_INVALID_PEPPER".as_ptr()),
+            };
+        }
     };
-    let pepper = match argon2_input(pepper_ptr, pepper_len, MAX_PEPPER_BYTES) {
-        Ok(pepper) if !pepper.is_empty() => pepper,
-        _ => return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_INVALID_PEPPER".as_ptr()),
-    };
-    start_argon2_hash(password, Some(pepper))
+    start_argon2_hash(password, pepper, profile)
 }
 
 fn start_argon2_verify(
@@ -785,6 +851,7 @@ pub unsafe extern "C" fn rsts_crypto_argon2_verify(
     hash_ptr: *const c_char,
     password_ptr: *const u8,
     password_len: usize,
+    options: *const RstsArgon2VerifyOptions,
 ) -> *mut promise::RstsPromise {
     let hash = match read_argon2_hash(hash_ptr) {
         Ok(hash) => hash,
@@ -794,30 +861,16 @@ pub unsafe extern "C" fn rsts_crypto_argon2_verify(
         Ok(password) => password,
         Err(_) => return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_INVALID_PASSWORD".as_ptr()),
     };
-    start_argon2_verify(hash, password, None)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn rsts_crypto_argon2_verify_with_pepper(
-    hash_ptr: *const c_char,
-    password_ptr: *const u8,
-    password_len: usize,
-    pepper_ptr: *const u8,
-    pepper_len: usize,
-) -> *mut promise::RstsPromise {
-    let hash = match read_argon2_hash(hash_ptr) {
-        Ok(hash) => hash,
-        Err(promise) => return promise,
+    let mut pepper = None;
+    if let Some(options) = options.as_ref() {
+        if let Some(secret) = options.secret.as_ref() {
+            pepper = match argon2_input(secret.data, secret.length, MAX_PEPPER_BYTES) {
+                Ok(secret) if !secret.is_empty() => Some(secret),
+                _ => return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_INVALID_PEPPER".as_ptr()),
+            };
+        }
     };
-    let password = match argon2_input(password_ptr, password_len, MAX_PASSWORD_BYTES) {
-        Ok(password) => password,
-        Err(_) => return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_INVALID_PASSWORD".as_ptr()),
-    };
-    let pepper = match argon2_input(pepper_ptr, pepper_len, MAX_PEPPER_BYTES) {
-        Ok(pepper) if !pepper.is_empty() => pepper,
-        _ => return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_INVALID_PEPPER".as_ptr()),
-    };
-    start_argon2_verify(hash, password, Some(pepper))
+    start_argon2_verify(hash, password, pepper)
 }
 
 pub(crate) fn argon2_hash_needs_rehash(hash: &str) -> Result<bool, ()> {
@@ -832,9 +885,22 @@ pub(crate) fn argon2_hash_needs_rehash(hash: &str) -> Result<bool, ()> {
     let mut decoded_salt = [0u8; 64];
     let salt_length = salt.decode_b64(&mut decoded_salt).map_err(|_| ())?.len();
 
+    let parameter_count = parsed.params.iter().count();
+    let marker_is_valid = match (parameter_count, parsed.params.get("data")) {
+        (3, None) => true,
+        (4, Some(value)) => {
+            let mut marker = [0u8; 32];
+            value
+                .b64_decode(&mut marker)
+                .is_ok_and(|decoded| decoded == ARGON2_PEPPER_MARKER)
+        }
+        _ => false,
+    };
+
     Ok(parsed.algorithm.as_str() != "argon2id"
         || parsed.version != Some(0x13)
-        || parsed.params.iter().count() != 3
+        || !matches!(parameter_count, 3 | 4)
+        || !marker_is_valid
         || parsed.params.get_decimal("m") != Some(ARGON2_MEMORY_COST)
         || parsed.params.get_decimal("t") != Some(ARGON2_TIME_COST)
         || parsed.params.get_decimal("p") != Some(ARGON2_PARALLELISM)
@@ -1290,8 +1356,15 @@ mod tests {
     fn argon2_supports_binary_passwords_and_requires_the_matching_pepper() {
         let password = b"binary\0password";
         let pepper = b"application-pepper";
-        let hash = hash_argon2id_with_salt(password, Some(pepper), b"0123456789abcdef")
-            .expect("peppered hash must be created");
+        let hash = hash_argon2id_with_salt(
+            password,
+            Some(pepper),
+            b"0123456789abcdef",
+            Argon2Profile::default(),
+        )
+        .expect("peppered hash must be created");
+        assert!(hash.contains("data="));
+        assert_eq!(argon2_hash_needs_rehash(&hash), Ok(false));
         assert_eq!(
             verify_argon2_password(&hash, password, Some(pepper)),
             Ok(true)
@@ -1300,7 +1373,10 @@ mod tests {
             verify_argon2_password(&hash, b"wrong", Some(pepper)),
             Ok(false)
         );
-        assert_eq!(verify_argon2_password(&hash, password, None), Ok(false));
+        assert_eq!(
+            verify_argon2_password(&hash, password, None),
+            Err("ERR_CRYPTO_ARGON2_PEPPER_REQUIRED".to_string())
+        );
         assert_eq!(
             verify_argon2_password(&hash, password, Some(b"wrong-pepper")),
             Ok(false)

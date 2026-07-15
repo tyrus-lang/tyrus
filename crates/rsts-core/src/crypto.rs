@@ -27,9 +27,7 @@ pub const CIPHER_AES_ENCRYPT_TARGET: &str = "__rsts_crypto_cipher_aes_encrypt";
 pub const CIPHER_AES_DECRYPT_STR_TARGET: &str = "__rsts_crypto_cipher_aes_decrypt_str";
 pub const CIPHER_AES_DECRYPT_BYTES_TARGET: &str = "__rsts_crypto_cipher_aes_decrypt_bytes";
 pub const ARGON2_HASH_TARGET: &str = "__rsts_crypto_argon2_hash";
-pub const ARGON2_HASH_WITH_PEPPER_TARGET: &str = "__rsts_crypto_argon2_hash_with_pepper";
 pub const ARGON2_VERIFY_TARGET: &str = "__rsts_crypto_argon2_verify";
-pub const ARGON2_VERIFY_WITH_PEPPER_TARGET: &str = "__rsts_crypto_argon2_verify_with_pepper";
 pub const ARGON2_NEEDS_REHASH_TARGET: &str = "__rsts_crypto_argon2_needs_rehash";
 pub const JWT_SIGN_TARGET: &str = "__rsts_crypto_jwt_sign";
 pub const JWT_VERIFY_TARGET: &str = "__rsts_crypto_jwt_verify";
@@ -67,6 +65,31 @@ fn crypto_field(name: &str, ty: Type) -> Field {
         decorators: Vec::new(),
         span: Span::DUMMY,
     }
+}
+
+fn crypto_optional_field(name: &str, ty: Type) -> Field {
+    Field {
+        name: name.to_string(),
+        ty,
+        readonly: false,
+        optional: true,
+        decorators: Vec::new(),
+        span: Span::DUMMY,
+    }
+}
+
+pub fn argon2_hash_options_type() -> Type {
+    Type::Object(vec![
+        crypto_optional_field("memoryCost", Type::U32),
+        crypto_optional_field("parallelism", Type::U32),
+        crypto_optional_field("secret", u8_array_type()),
+        crypto_optional_field("timeCost", Type::U32),
+        crypto_optional_field("type", Type::Str),
+    ])
+}
+
+pub fn argon2_verify_options_type() -> Type {
+    Type::Object(vec![crypto_optional_field("secret", u8_array_type())])
 }
 
 /// Returns the methods available on a `DigestStream` instance.
@@ -358,28 +381,21 @@ pub fn argon2_namespace_fields() -> Vec<Field> {
         crypto_field(
             "hash",
             Type::Function {
-                params: vec![str_or_bytes_type()],
-                ret: Box::new(promise_type(Type::Str)),
-            },
-        ),
-        crypto_field(
-            "hashWithPepper",
-            Type::Function {
-                params: vec![str_or_bytes_type(), u8_array_type()],
+                params: vec![
+                    str_or_bytes_type(),
+                    Type::Optional(Box::new(argon2_hash_options_type())),
+                ],
                 ret: Box::new(promise_type(Type::Str)),
             },
         ),
         crypto_field(
             "verify",
             Type::Function {
-                params: vec![Type::Str, str_or_bytes_type()],
-                ret: Box::new(promise_type(Type::Bool)),
-            },
-        ),
-        crypto_field(
-            "verifyWithPepper",
-            Type::Function {
-                params: vec![Type::Str, str_or_bytes_type(), u8_array_type()],
+                params: vec![
+                    Type::Str,
+                    str_or_bytes_type(),
+                    Type::Optional(Box::new(argon2_verify_options_type())),
+                ],
                 ret: Box::new(promise_type(Type::Bool)),
             },
         ),
@@ -514,9 +530,7 @@ pub fn crypto_method_target(namespace: &str, method: &str) -> Option<&'static st
         ("rand", "randomFloat") => Some(RAND_RANDOM_FLOAT_TARGET),
         ("cipher", "aes") => None, // cipher.aes is a nested namespace, handled specially
         ("argon2", "hash") => Some(ARGON2_HASH_TARGET),
-        ("argon2", "hashWithPepper") => Some(ARGON2_HASH_WITH_PEPPER_TARGET),
         ("argon2", "verify") => Some(ARGON2_VERIFY_TARGET),
-        ("argon2", "verifyWithPepper") => Some(ARGON2_VERIFY_WITH_PEPPER_TARGET),
         ("argon2", "needsRehash") => Some(ARGON2_NEEDS_REHASH_TARGET),
         ("jwt", "sign") => Some(JWT_SIGN_TARGET),
         ("jwt", "verify") => Some(JWT_VERIFY_TARGET),
