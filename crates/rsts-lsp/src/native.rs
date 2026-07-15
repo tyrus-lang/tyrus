@@ -76,7 +76,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("rsts:crypto", "hmac") => Some("namespace — sha256, sha384, sha512"),
         ("rsts:crypto", "cipher") => Some("namespace — versioned AES-256-GCM envelopes, 32-byte keys, and optional authenticated AAD"),
         ("rsts:crypto", "rand") => Some("namespace — uuidv7, uuidv4, ulid, randomBytes, randomInt, randomFloat"),
-        ("rsts:crypto", "argon2") => Some("namespace — bounded asynchronous Argon2id hash and verify"),
+        ("rsts:crypto", "argon2") => Some("namespace — bounded asynchronous Argon2id hash/verify and work-factor migration checks"),
         ("rsts:crypto", "jwt") => Some("namespace — HS256 sign and verify with 32-byte minimum secrets; decodeUnverified returns attacker-controlled claims"),
         _ => None,
     }
@@ -147,7 +147,7 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("rsts:crypto", "hmac") => Some(format!("const mac: u8[] = {local}.sha256(\"data\", \"key\");")),
         ("rsts:crypto", "cipher") => Some(format!("const enc: u8[] = {local}.aes.encrypt(\"text\", key);")),
         ("rsts:crypto", "rand") => Some(format!("const id: string = {local}.uuidv7();")),
-        ("rsts:crypto", "argon2") => Some(format!("const hash: string = await {local}.hash(\"password\");")),
+        ("rsts:crypto", "argon2") => Some(format!("const hash: string = await {local}.hash(\"password\");\nconst migrate: boolean = {local}.needsRehash(hash);")),
         ("rsts:crypto", "jwt") => Some(format!("const token: string = {local}.sign(payload, \"0123456789abcdef0123456789abcdef\");")),
         ("rsts:cli", "select") => Some(format!(
             "const target: string = {local}({{ message: \"Target?\", choices: [\"script\", \"cli\"] }});"

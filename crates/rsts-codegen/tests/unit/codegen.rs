@@ -12,9 +12,9 @@ fn compile_error(source: &str) -> String {
 }
 
 #[test]
-fn emits_crypto_byte_abi_for_strings_arrays_and_aes_envelopes() {
+fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     let source = r#"
-        import { digest, hmac, cipher, timingSafeEqual } from "rsts:crypto";
+        import { argon2, digest, hmac, cipher, timingSafeEqual } from "rsts:crypto";
         function main(): void {
             const bytes: u8[] = [0, 1, 2, 0, 255];
             const key: u8[] = [
@@ -29,6 +29,7 @@ fn emits_crypto_byte_abi_for_strings_arrays_and_aes_envelopes() {
             const encrypted: u8[] = cipher.aes.encrypt(bytes, key);
             const decrypted: u8[] = cipher.aes.decryptBytes(encrypted, key);
             const equal: boolean = timingSafeEqual(bytes, decrypted);
+            const migrate: boolean = argon2.needsRehash("$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
         }
     "#;
     let root = std::env::temp_dir().join(format!("rsts-crypto-source-{}", std::process::id()));
@@ -45,6 +46,7 @@ fn emits_crypto_byte_abi_for_strings_arrays_and_aes_envelopes() {
         "rsts_crypto_cipher_aes_encrypt",
         "rsts_crypto_cipher_aes_decrypt_bytes",
         "rsts_crypto_timing_safe_equal",
+        "rsts_crypto_argon2_needs_rehash",
     ] {
         assert!(ir.contains(symbol), "missing `{symbol}` in generated IR");
     }

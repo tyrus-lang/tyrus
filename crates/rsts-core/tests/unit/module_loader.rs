@@ -116,6 +116,15 @@ fn exposes_only_the_final_crypto_surface() {
         panic!("argon2.hash must be a function");
     };
     assert_eq!(params, &[Type::Str]);
+    let needs_rehash = argon2
+        .iter()
+        .find(|field| field.name == "needsRehash")
+        .unwrap();
+    let Type::Function { params, ret } = &needs_rehash.ty else {
+        panic!("argon2.needsRehash must be a function");
+    };
+    assert_eq!(params, &[Type::Str]);
+    assert_eq!(ret.as_ref(), &Type::Bool);
 }
 
 #[test]

@@ -28,6 +28,7 @@ pub const CIPHER_AES_DECRYPT_STR_TARGET: &str = "__rsts_crypto_cipher_aes_decryp
 pub const CIPHER_AES_DECRYPT_BYTES_TARGET: &str = "__rsts_crypto_cipher_aes_decrypt_bytes";
 pub const ARGON2_HASH_TARGET: &str = "__rsts_crypto_argon2_hash";
 pub const ARGON2_VERIFY_TARGET: &str = "__rsts_crypto_argon2_verify";
+pub const ARGON2_NEEDS_REHASH_TARGET: &str = "__rsts_crypto_argon2_needs_rehash";
 pub const JWT_SIGN_TARGET: &str = "__rsts_crypto_jwt_sign";
 pub const JWT_VERIFY_TARGET: &str = "__rsts_crypto_jwt_verify";
 pub const JWT_DECODE_TARGET: &str = "__rsts_crypto_jwt_decode";
@@ -366,6 +367,13 @@ pub fn argon2_namespace_fields() -> Vec<Field> {
                 ret: Box::new(promise_type(Type::Bool)),
             },
         ),
+        crypto_field(
+            "needsRehash",
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Bool),
+            },
+        ),
     ]
 }
 
@@ -491,6 +499,7 @@ pub fn crypto_method_target(namespace: &str, method: &str) -> Option<&'static st
         ("cipher", "aes") => None, // cipher.aes is a nested namespace, handled specially
         ("argon2", "hash") => Some(ARGON2_HASH_TARGET),
         ("argon2", "verify") => Some(ARGON2_VERIFY_TARGET),
+        ("argon2", "needsRehash") => Some(ARGON2_NEEDS_REHASH_TARGET),
         ("jwt", "sign") => Some(JWT_SIGN_TARGET),
         ("jwt", "verify") => Some(JWT_VERIFY_TARGET),
         ("jwt", "decodeUnverified") => Some(JWT_DECODE_TARGET),

@@ -35,7 +35,7 @@ Import cryptographic utilities from `rsts:crypto`. Invalid input, authentication
 
 ## Password hashing
 
-`argon2.hash(password: string): Promise<string>` uses Argon2id with a random 16-byte salt and the versioned profile `m=65536`, `t=3`, `p=4`, with a 32-byte output. Passwords are limited to 1,024 UTF-8 bytes. `argon2.verify(hash, password): Promise<boolean>` limits PHC strings to 4 KiB and rejects untrusted parameters above 256 MiB, 10 iterations, or 16 lanes before allocating the requested work.
+`argon2.hash(password: string): Promise<string>` uses Argon2id with a random 16-byte salt and the versioned profile `m=65536`, `t=3`, `p=4`, with a 32-byte output. Passwords are limited to 1,024 UTF-8 bytes. `argon2.verify(hash, password): Promise<boolean>` limits PHC strings to 4 KiB and rejects untrusted parameters above 256 MiB, 10 iterations, or 16 lanes before allocating the requested work. `argon2.needsRehash(hash: string): boolean` validates the PHC string and reports whether its algorithm, version, parameters, salt length, or output length differs from the current profile.
 
 At most four Argon2 operations run concurrently. Additional calls are rejected with `ERR_CRYPTO_ARGON2_BUSY` instead of building an unbounded CPU or memory queue.
 

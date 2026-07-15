@@ -26,6 +26,11 @@ const MAX_PASSWORD_BYTES: usize = 1024;
 const MAX_PHC_BYTES: usize = 4096;
 const MAX_JWT_BYTES: usize = 1024 * 1024;
 const MAX_JWT_SECRET_BYTES: usize = 64 * 1024;
+const ARGON2_MEMORY_COST: u32 = 65_536;
+const ARGON2_TIME_COST: u32 = 3;
+const ARGON2_PARALLELISM: u32 = 4;
+const ARGON2_SALT_LENGTH: usize = 16;
+const ARGON2_OUTPUT_LENGTH: usize = 32;
 const AES_KEY_LENGTH: usize = 32;
 const AES_NONCE_LENGTH: usize = 12;
 const AES_TAG_LENGTH: usize = 16;
@@ -567,13 +572,18 @@ pub unsafe extern "C" fn rsts_crypto_argon2_hash(
         let result = tokio::task::spawn_blocking(move || {
             use argon2::password_hash::{PasswordHasher, SaltString};
             let _permit = permit;
-            let mut salt_bytes = Zeroizing::new([0u8; 16]);
+            let mut salt_bytes = Zeroizing::new([0u8; ARGON2_SALT_LENGTH]);
             getrandom::fill(&mut *salt_bytes)
                 .map_err(|_| "ERR_CRYPTO_RANDOM_FAILED".to_string())?;
             let salt = SaltString::encode_b64(&*salt_bytes)
                 .map_err(|_| "ERR_CRYPTO_ARGON2_FAILED".to_string())?;
-            let params = argon2::Params::new(65536, 3, 4, Some(32))
-                .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS".to_string())?;
+            let params = argon2::Params::new(
+                ARGON2_MEMORY_COST,
+                ARGON2_TIME_COST,
+                ARGON2_PARALLELISM,
+                Some(ARGON2_OUTPUT_LENGTH),
+            )
+            .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS".to_string())?;
             let a2 =
                 argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
             a2.hash_password(password.as_bytes(), &salt)
@@ -662,6 +672,38 @@ pub unsafe extern "C" fn rsts_crypto_argon2_verify(
         }
     });
     promise
+}
+
+fn argon2_hash_needs_rehash(hash: &str) -> Result<bool, ()> {
+    use argon2::password_hash::PasswordHash;
+
+    if hash.len() > MAX_PHC_BYTES {
+        return Err(());
+    }
+    let parsed = PasswordHash::new(hash).map_err(|_| ())?;
+    let salt = parsed.salt.ok_or(())?;
+    let output = parsed.hash.as_ref().ok_or(())?;
+    let mut decoded_salt = [0u8; 64];
+    let salt_length = salt.decode_b64(&mut decoded_salt).map_err(|_| ())?.len();
+
+    Ok(parsed.algorithm.as_str() != "argon2id"
+        || parsed.version != Some(0x13)
+        || parsed.params.iter().count() != 3
+        || parsed.params.get_decimal("m") != Some(ARGON2_MEMORY_COST)
+        || parsed.params.get_decimal("t") != Some(ARGON2_TIME_COST)
+        || parsed.params.get_decimal("p") != Some(ARGON2_PARALLELISM)
+        || salt_length != ARGON2_SALT_LENGTH
+        || output.len() != ARGON2_OUTPUT_LENGTH)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_crypto_argon2_needs_rehash(hash_ptr: *const c_char) -> bool {
+    let hash = cstr_to_string(hash_ptr)
+        .ok()
+        .filter(|hash| hash.len() <= MAX_PHC_BYTES)
+        .unwrap_or_else(|| rsts_panic(c"ERR_CRYPTO_ARGON2_INVALID_HASH".as_ptr()));
+    argon2_hash_needs_rehash(&hash)
+        .unwrap_or_else(|_| rsts_panic(c"ERR_CRYPTO_ARGON2_INVALID_HASH".as_ptr()))
 }
 
 // ─── JWT ───
@@ -975,6 +1017,22 @@ mod tests {
                 2
             ));
         }
+    }
+
+    #[test]
+    fn argon2_rehash_check_validates_phc_and_compares_the_complete_profile() {
+        const CURRENT: &str = "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        const WEAKER: &str = "$argon2id$v=19$m=32768,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        const WRONG_ALGORITHM: &str = "$argon2i$v=19$m=65536,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        const SHORT_SALT: &str =
+            "$argon2id$v=19$m=65536,t=3,p=4$c2hvcnQ$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+        assert_eq!(argon2_hash_needs_rehash(CURRENT), Ok(false));
+        assert_eq!(argon2_hash_needs_rehash(WEAKER), Ok(true));
+        assert_eq!(argon2_hash_needs_rehash(WRONG_ALGORITHM), Ok(true));
+        assert_eq!(argon2_hash_needs_rehash(SHORT_SALT), Ok(true));
+        assert!(argon2_hash_needs_rehash("not-a-phc-string").is_err());
+        assert!(argon2_hash_needs_rehash(&"x".repeat(MAX_PHC_BYTES + 1)).is_err());
     }
 
     #[test]

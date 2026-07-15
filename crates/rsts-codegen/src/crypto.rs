@@ -428,6 +428,26 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
+            // argon2.needsRehash(hash) -> boolean
+            rsts_core::crypto::ARGON2_NEEDS_REHASH_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `argon2.needsRehash` expects 1 argument".into());
+                }
+                let hash = self.emit_string_arg(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "rsts_crypto_argon2_needs_rehash",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(fn_val, &[hash.into()], "crypto.argon2.needs_rehash")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                Ok(result)
+            }
             // jwt.sign(payload, secret) -> string
             rsts_core::crypto::JWT_SIGN_TARGET => {
                 if args.len() != 2 {
