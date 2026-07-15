@@ -1,4 +1,13 @@
 //! Native runtime services exposed to generated rsts programs through a C ABI.
+//!
+//! # Safety
+//!
+//! This crate is an internal ABI boundary, not a general-purpose Rust API. Generated code must pass non-null, correctly aligned pointers to live values of the declared ABI type; buffers must remain valid for the complete call, their lengths and capacities must describe the same allocation, and ownership may be transferred only by functions whose contract explicitly consumes or returns it. Calling these exports manually without preserving those invariants can cause undefined behavior.
+
+#![allow(
+    clippy::missing_safety_doc,
+    reason = "the exported functions form an internal compiler/runtime C ABI whose pointer invariants are enforced by generated code"
+)]
 
 use axum::body::{to_bytes, Body};
 use axum::extract::Request;

@@ -254,6 +254,10 @@ fn analyze_file_source(
     analysis
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the arguments update the three parallel semantic import maps without allocating an aggregate"
+)]
 fn insert_import_info(
     local: &str,
     ty: Type,
@@ -272,6 +276,10 @@ fn insert_import_info(
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the arguments carry module resolution context and its parallel semantic output maps"
+)]
 fn add_local_import_info(
     target: &Path,
     module: &str,

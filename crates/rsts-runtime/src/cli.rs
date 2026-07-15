@@ -142,7 +142,7 @@ unsafe fn read_opt<T: Copy>(pointer: *const T) -> Option<T> {
 }
 
 fn choices(array: &RstsStringArray) -> Vec<String> {
-    let length = usize::try_from(array.length).unwrap_or(0);
+    let length = array.length;
     if array.data.is_null() || length == 0 {
         return Vec::new();
     }

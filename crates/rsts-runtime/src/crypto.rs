@@ -43,7 +43,7 @@ fn string_to_cstr(s: String) -> *mut c_char {
 // ─── Root exports ───
 
 #[no_mangle]
-pub extern "C" fn rsts_crypto_timing_safe_equal(
+pub unsafe extern "C" fn rsts_crypto_timing_safe_equal(
     a_ptr: *const u8,
     a_len: usize,
     b_ptr: *const u8,
@@ -69,7 +69,7 @@ pub extern "C" fn rsts_crypto_encode_utf8(str_ptr: *const c_char) -> *mut RstsAr
 }
 
 #[no_mangle]
-pub extern "C" fn rsts_crypto_decode_utf8(arr: *const RstsArray) -> *mut c_char {
+pub unsafe extern "C" fn rsts_crypto_decode_utf8(arr: *const RstsArray) -> *mut c_char {
     let bytes = unsafe { array_bytes(arr) };
     match std::str::from_utf8(bytes) {
         Ok(s) => string_to_cstr(s.to_owned()),
@@ -201,7 +201,7 @@ pub extern "C" fn rsts_crypto_rand_random_float() -> f64 {
 // ─── Cipher (AES-256-GCM) ───
 
 #[no_mangle]
-pub extern "C" fn rsts_crypto_cipher_aes_encrypt(
+pub unsafe extern "C" fn rsts_crypto_cipher_aes_encrypt(
     data_ptr: *const c_char,
     key_ptr: *const u8,
     key_len: i64,
@@ -232,7 +232,7 @@ pub extern "C" fn rsts_crypto_cipher_aes_encrypt(
 }
 
 #[no_mangle]
-pub extern "C" fn rsts_crypto_cipher_aes_decrypt_str(
+pub unsafe extern "C" fn rsts_crypto_cipher_aes_decrypt_str(
     ct_arr: *const RstsArray,
     key_arr: *const RstsArray,
 ) -> *mut c_char {
@@ -260,7 +260,7 @@ pub extern "C" fn rsts_crypto_cipher_aes_decrypt_str(
 }
 
 #[no_mangle]
-pub extern "C" fn rsts_crypto_cipher_aes_decrypt_bytes(
+pub unsafe extern "C" fn rsts_crypto_cipher_aes_decrypt_bytes(
     ct_arr: *const RstsArray,
     key_arr: *const RstsArray,
 ) -> *mut RstsArray {

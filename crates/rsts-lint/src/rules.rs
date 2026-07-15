@@ -353,21 +353,19 @@ fn no_upward_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     };
     api_layer_imports(ctx)
         .into_iter()
-        .filter_map(|(symbol, target)| {
-            (target < current).then(|| RuleDiagnostic {
-                range: symbol.declaration.clone(),
-                message: format!(
-                    "`{}` module must not import upward from `{}`",
-                    current.label(),
-                    target.label()
-                ),
-                help: Some(
-                    "move shared code to schemas/models or depend only on lower API layers"
-                        .to_string(),
-                ),
-                note: None,
-                fix: None,
-            })
+        .filter(|(_, target)| *target < current)
+        .map(|(symbol, target)| RuleDiagnostic {
+            range: symbol.declaration.clone(),
+            message: format!(
+                "`{}` module must not import upward from `{}`",
+                current.label(),
+                target.label()
+            ),
+            help: Some(
+                "move shared code to schemas/models or depend only on lower API layers".to_string(),
+            ),
+            note: None,
+            fix: None,
         })
         .collect()
 }
@@ -908,11 +906,9 @@ fn walk_stmt_assignments(statement: &Stmt, names: &mut HashSet<String>) {
             walk_expr_assignments(index, names);
             walk_expr_assignments(value, names);
         }
-        StmtKind::VarDecl { value, .. } => {
-            if let Some(value) = value {
-                walk_expr_assignments(value, names);
-            }
-        }
+        StmtKind::VarDecl {
+            value: Some(value), ..
+        } => walk_expr_assignments(value, names),
         StmtKind::ArrayDestructure { value, .. } | StmtKind::ObjectDestructure { value, .. } => {
             walk_expr_assignments(value, names)
         }

@@ -2052,11 +2052,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         }
         ExprKind::IntLit(n) => {
             let s = n.to_string();
-            if *n < 0 {
-                s.len()
-            } else {
-                s.len()
-            }
+            s.len()
         }
         ExprKind::UIntLit(n) => n.to_string().len(),
         ExprKind::FloatLit(n) => format(n).len(),
@@ -2305,6 +2301,8 @@ fn encode_string(s: &str, quote: char) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::field_reassign_with_default)]
+
     use super::*;
     use crate::config::{Config, PipelineChainLayout};
     use logos::Logos;

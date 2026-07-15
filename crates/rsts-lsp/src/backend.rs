@@ -794,9 +794,7 @@ impl Backend {
         if let Some(signature) = native_promise_call_signature(callee) {
             return Some(signature);
         }
-        let Some(symbol) = analysis.symbol_named(callee) else {
-            return None;
-        };
+        let symbol = analysis.symbol_named(callee)?;
         if symbol.kind != SymbolKind::Import {
             return (symbol.kind == SymbolKind::Function).then(|| CallSignature {
                 parameters: parameter_names(symbol),
@@ -819,12 +817,8 @@ impl Backend {
                     .map(str::to_string),
             });
         }
-        let Some(location) = self.imported_definition(document_uri, symbol).await else {
-            return None;
-        };
-        let Some(target_source) = self.source(&location.uri).await else {
-            return None;
-        };
+        let location = self.imported_definition(document_uri, symbol).await?;
+        let target_source = self.source(&location.uri).await?;
         analyze(&target_source)
             .symbol_named(imported)
             .filter(|target| target.kind == SymbolKind::Function)

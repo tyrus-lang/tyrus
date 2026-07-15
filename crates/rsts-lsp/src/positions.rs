@@ -291,7 +291,7 @@ pub(super) fn encode_semantic_tokens(
     source: &str,
     mut entries: Vec<(std::ops::Range<usize>, u32)>,
 ) -> Vec<SemanticToken> {
-    entries.sort_by(|a, b| a.0.start.cmp(&b.0.start));
+    entries.sort_by_key(|entry| entry.0.start);
     entries.dedup_by(|a, b| a.0 == b.0);
     let mut tokens = Vec::with_capacity(entries.len());
     let mut prev_line = 0u32;

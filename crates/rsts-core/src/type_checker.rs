@@ -1345,10 +1345,10 @@ impl TypeChecker {
                     matches!(&ty, Type::Array(element) if element.is_copy() || self.async_owned_value_supported(element))
                 }
                 ParamPattern::Name(_) => {
-                    !(param.optional
-                        && param.default_value.is_none()
-                        && !ty.is_copy()
-                        && !self.async_owned_value_supported(&ty))
+                    !param.optional
+                        || param.default_value.is_some()
+                        || ty.is_copy()
+                        || self.async_owned_value_supported(&ty)
                 }
                 ParamPattern::Array(_) => {
                     matches!(&ty, Type::Array(element) if element.is_copy() || self.async_owned_value_supported(element))
@@ -2906,7 +2906,8 @@ impl TypeChecker {
         let missing = variants
             .iter()
             .zip(&covered)
-            .filter_map(|(variant, is_covered)| (!is_covered).then(|| variant.to_string()))
+            .filter(|(_, is_covered)| !**is_covered)
+            .map(|(variant, _)| variant.to_string())
             .collect::<Vec<_>>();
         if !missing.is_empty() {
             self.error(
@@ -3037,10 +3038,8 @@ impl TypeChecker {
         let mut matches = self
             .interfaces
             .iter()
-            .filter_map(|(name, fields)| {
-                self.object_fields_exactly_match_interface(fields, actual)
-                    .then(|| name.clone())
-            })
+            .filter(|(_, fields)| self.object_fields_exactly_match_interface(fields, actual))
+            .map(|(name, _)| name.clone())
             .collect::<Vec<_>>();
         matches.sort();
         match matches.len() {
@@ -3245,6 +3244,10 @@ impl TypeChecker {
         ty
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the parameters mirror the arrow-function AST fields and keeping borrowed slices avoids cloning"
+    )]
     fn check_arrow(
         &mut self,
         type_params: &[crate::ast::TypeParam],
@@ -3705,7 +3708,7 @@ impl TypeChecker {
                 }
                 match object_ty {
                     ValueType::Known(Type::Tuple(elements)) => {
-                        return tuple_index_type(&elements, index, self);
+                        tuple_index_type(&elements, index, self)
                     }
                     ValueType::Known(Type::Array(element)) => ValueType::Known(*element),
                     ValueType::Known(Type::Readonly(inner)) => match *inner {
@@ -5115,7 +5118,6 @@ impl TypeChecker {
             ValueType::Known(array_ty) => readonly_array_element(array_ty),
             _ => None,
         } {
-            let element = element.as_ref();
             if is_functional_array_method(method) {
                 let result = self.check_functional_array_method(object, element, method, args);
                 return optional_value_type(result, optional_receiver);
@@ -5325,22 +5327,10 @@ impl TypeChecker {
                                 Some(Type::I64)
                             }
                         }
-                        "slice" | "substring" => {
-                            if index == 0 {
-                                Some(Type::I64)
-                            } else {
-                                Some(Type::I64)
-                            }
-                        }
+                        "slice" | "substring" => Some(Type::I64),
                         "includes" | "startsWith" | "endsWith" => Some(Type::Str),
                         "split" => Some(Type::Str),
-                        "replace" => {
-                            if index == 0 {
-                                Some(Type::Str)
-                            } else {
-                                Some(Type::Str)
-                            }
-                        }
+                        "replace" => Some(Type::Str),
                         "repeat" => Some(Type::Usize),
                         "padStart" | "padEnd" => {
                             if index == 0 {
@@ -5433,7 +5423,7 @@ impl TypeChecker {
                     Some(method),
                 );
             }
-            for (_index, arg) in args.iter().enumerate() {
+            for arg in args {
                 let actual = self.check_expr(arg);
                 let expected = match method {
                     "test" | "exec" | "execAll" => Some(Type::Str),
@@ -7106,18 +7096,16 @@ impl TypeChecker {
             _ => None,
         };
         if let Some(name) = named {
-            if let Some(alias) = self.type_aliases.get(&name).cloned() {
-                if let Type::Union(variants) = alias {
-                    if let Some(field_ty) = common_union_field_type(&variants, field) {
-                        return ValueType::Known(field_ty);
-                    }
-                    self.error(
-                        "E0609",
-                        format!("no common field `{field}` on every variant of union `{name}`"),
-                        Some(field),
-                    );
-                    return ValueType::Error;
+            if let Some(Type::Union(variants)) = self.type_aliases.get(&name).cloned() {
+                if let Some(field_ty) = common_union_field_type(&variants, field) {
+                    return ValueType::Known(field_ty);
                 }
+                self.error(
+                    "E0609",
+                    format!("no common field `{field}` on every variant of union `{name}`"),
+                    Some(field),
+                );
+                return ValueType::Error;
             }
             if let Some(field_ty) = self
                 .interfaces
@@ -9414,11 +9402,11 @@ fn promise_settled_result(payload: Type) -> Type {
     ])
 }
 
-fn readonly_array_element(ty: &Type) -> Option<(&Box<Type>, bool)> {
+fn readonly_array_element(ty: &Type) -> Option<(&Type, bool)> {
     match ty {
-        Type::Array(element) => Some((element, false)),
+        Type::Array(element) => Some((element.as_ref(), false)),
         Type::Readonly(inner) => match inner.as_ref() {
-            Type::Array(element) => Some((element, true)),
+            Type::Array(element) => Some((element.as_ref(), true)),
             _ => None,
         },
         _ => None,
@@ -9555,7 +9543,7 @@ fn http_path_params(path: &str) -> Vec<String> {
         .filter_map(|segment| segment.strip_prefix(':'))
         .filter(|name| !name.is_empty())
         .map(|name| {
-            name.split(|ch| matches!(ch, '?' | '#' | '.'))
+            name.split(['?', '#', '.'])
                 .next()
                 .unwrap_or(name)
                 .to_string()
@@ -10199,7 +10187,7 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
             }
             match expected {
                 Type::Apply { name, args } if name == "HttpReply" && args.len() == 1 => {
-                    return match actual {
+                    match actual {
                         Type::Apply {
                             name: actual_name,
                             args: actual_args,
@@ -10207,10 +10195,10 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                             http_reply_payload_assignable(&args[0], &actual_args[0])
                         }
                         _ => false,
-                    };
+                    }
                 }
                 Type::Apply { name, args } if name == "Promise" && args.len() == 1 => {
-                    return match actual {
+                    match actual {
                         Type::Apply {
                             name: actual_name,
                             args: actual_args,
@@ -10218,7 +10206,7 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                             is_assignable(&args[0], &ValueType::Known(actual_args[0].clone()))
                         }
                         _ => false,
-                    };
+                    }
                 }
                 Type::Readonly(inner) => is_assignable(inner, &ValueType::Known(actual.clone())),
                 Type::Optional(inner) => match actual {

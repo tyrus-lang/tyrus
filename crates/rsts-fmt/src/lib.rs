@@ -115,8 +115,8 @@ fn sort_imports(program: &mut Program) {
         if a_is_lang != b_is_lang {
             return b_is_lang.cmp(&a_is_lang);
         }
-        let a_key = a.source.trim_start_matches(|c: char| c == '.' || c == '/');
-        let b_key = b.source.trim_start_matches(|c: char| c == '.' || c == '/');
+        let a_key = a.source.trim_start_matches(['.', '/']);
+        let b_key = b.source.trim_start_matches(['.', '/']);
         a_key.cmp(b_key)
     });
 }
@@ -775,9 +775,7 @@ fn reinsert_comments(
             // Check for blank immediately before this code line.
             if orig_lines[j].trim().is_empty() {
                 blank_after_comments[i] = true;
-                if j > 0 {
-                    j -= 1;
-                }
+                j = j.saturating_sub(1);
             }
             // Skip past any comment block.
             while j > 0 {
@@ -1016,7 +1014,7 @@ fn preserve_blank_lines_only(
         result.push(line.to_string());
     }
 
-    if formatted.ends_with('\n') && !result.last().map_or(true, |l| l.is_empty()) {
+    if formatted.ends_with('\n') && !result.last().is_none_or(|l| l.is_empty()) {
         result.push(String::new());
     }
 

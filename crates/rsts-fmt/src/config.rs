@@ -2,96 +2,61 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum IndentStyle {
     Tab,
+    #[default]
     Spaces,
 }
 
-impl Default for IndentStyle {
-    fn default() -> Self {
-        Self::Spaces
-    }
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TrailingComma {
     All,
+    #[default]
     Es5,
     None,
 }
 
-impl Default for TrailingComma {
-    fn default() -> Self {
-        Self::Es5
-    }
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum QuoteStyle {
     Single,
+    #[default]
     Double,
 }
 
-impl Default for QuoteStyle {
-    fn default() -> Self {
-        Self::Double
-    }
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BraceStyle {
+    #[default]
     SameLine,
     NextLine,
 }
 
-impl Default for BraceStyle {
-    fn default() -> Self {
-        Self::SameLine
-    }
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LiteralExpand {
+    #[default]
     Simple,
     ExpandAll,
 }
 
-impl Default for LiteralExpand {
-    fn default() -> Self {
-        Self::Simple
-    }
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BlankLines {
     Off,
+    #[default]
     Collapse,
 }
 
-impl Default for BlankLines {
-    fn default() -> Self {
-        Self::Collapse
-    }
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PipelineChainLayout {
+    #[default]
     LineByLine,
     Inline,
-}
-
-impl Default for PipelineChainLayout {
-    fn default() -> Self {
-        Self::LineByLine
-    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

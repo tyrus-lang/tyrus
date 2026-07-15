@@ -28,17 +28,11 @@ pub struct ProjectInfo {
     pub target: Option<String>,
 }
 
-#[derive(Deserialize, Serialize, Debug)]
+#[derive(Deserialize, Serialize, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct BuildConfig {
     #[serde(default)]
     pub optimize: bool,
-}
-
-impl Default for BuildConfig {
-    fn default() -> Self {
-        Self { optimize: false }
-    }
 }
 
 #[derive(Deserialize, Serialize, Debug, Default)]

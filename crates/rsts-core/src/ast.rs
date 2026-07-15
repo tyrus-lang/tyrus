@@ -1067,6 +1067,10 @@ pub enum AssignOp {
 
 /// Top-level items in a .rsts file.
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "boxing top-level statements would add a heap allocation to every script statement"
+)]
 pub enum Item {
     InterfaceDecl {
         name: String,

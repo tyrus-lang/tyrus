@@ -768,6 +768,8 @@ pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
 /// the same width would still publish how many characters the secret has.
 const REDACTED_VALUE: &str = "<redacted>";
 
+type RedactedSpanMap = Vec<(Range<usize>, Range<usize>)>;
+
 /// The `.env` source with every value replaced by [`REDACTED_VALUE`], plus the
 /// map from each original value span to the placeholder that took its place.
 ///
@@ -776,10 +778,7 @@ const REDACTED_VALUE: &str = "<redacted>";
 /// message, however careful the message itself is. Redacting the source is what
 /// makes that impossible for every `.env` diagnostic, including the ones nobody
 /// has written yet.
-fn redact_env_source(
-    source: &str,
-    vars: &[EnvVarDecl],
-) -> (String, Vec<(Range<usize>, Range<usize>)>) {
+fn redact_env_source(source: &str, vars: &[EnvVarDecl]) -> (String, RedactedSpanMap) {
     let mut redacted = String::with_capacity(source.len());
     let mut spans: Vec<(Range<usize>, Range<usize>)> = Vec::new();
     let mut cursor = 0;

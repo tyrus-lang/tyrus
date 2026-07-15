@@ -548,7 +548,6 @@ pub fn validator_display(decorator: &ValidatorDecorator) -> String {
 /// The AST carries no spans, so the analyzer re-finds the offending token in the
 /// source. Matching by name alone is ambiguous once the same field or function
 /// appears more than once, so the diagnostic carries the literal itself and the
-
 /// `target` is the declared type of the field, parameter or environment
 /// variable the decorator sits on. It is what tells this check which
 /// arithmetic the program will actually run, so that a literal accepted here

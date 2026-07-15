@@ -749,36 +749,35 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError>
 }
 
 fn can_start_regex_literal(previous: Option<&Token>) -> bool {
-    match previous {
-        None => true,
-        Some(
+    matches!(
+        previous,
+        None | Some(
             Token::LParen
-            | Token::LBracket
-            | Token::LBrace
-            | Token::Comma
-            | Token::Colon
-            | Token::Eq
-            | Token::Arrow
-            | Token::Return
-            | Token::Await
-            | Token::AtSign
-            | Token::Question
-            | Token::NullCoalesce
-            | Token::Plus
-            | Token::Minus
-            | Token::Star
-            | Token::Slash
-            | Token::Percent
-            | Token::Bang
-            | Token::And
-            | Token::Or
-            | Token::Pipe
-            | Token::Caret
-            | Token::Ampersand
-            | Token::Tilde,
-        ) => true,
-        _ => false,
-    }
+                | Token::LBracket
+                | Token::LBrace
+                | Token::Comma
+                | Token::Colon
+                | Token::Eq
+                | Token::Arrow
+                | Token::Return
+                | Token::Await
+                | Token::AtSign
+                | Token::Question
+                | Token::NullCoalesce
+                | Token::Plus
+                | Token::Minus
+                | Token::Star
+                | Token::Slash
+                | Token::Percent
+                | Token::Bang
+                | Token::And
+                | Token::Or
+                | Token::Pipe
+                | Token::Caret
+                | Token::Ampersand
+                | Token::Tilde
+        )
+    )
 }
 
 fn scan_regex_literal(source: &str, start: usize) -> Option<(RegexLiteral, usize)> {

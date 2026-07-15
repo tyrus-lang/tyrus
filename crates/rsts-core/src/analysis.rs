@@ -2355,7 +2355,7 @@ fn enrich_reference_type_mismatch(
         .find(|symbol| symbol.name == mismatch.subject)?
         .declaration
         .clone();
-    let annotation = find_type_annotation_range(tokens, declaration.start, &mismatch.expected)?;
+    let annotation = find_type_annotation_range(tokens, declaration.start, mismatch.expected)?;
     let borrowed = find_borrowed_initializer_range(tokens, references, &declaration)?;
     Some(EnrichedDiagnostic {
         range: annotation,
@@ -2818,7 +2818,7 @@ fn find_validator_in_block(
             continue;
         }
         let range = token.range.start..next.range.end;
-        if used.iter().any(|used| *used == range) {
+        if used.contains(&range) {
             continue;
         }
         used.push(range.clone());
@@ -2973,7 +2973,7 @@ fn locate_style_text(
         if !shape.matches(code) {
             continue;
         }
-        if used.iter().any(|used| *used == shape.range) {
+        if used.contains(&shape.range) {
             continue;
         }
         used.push(shape.range.clone());
@@ -2999,7 +2999,7 @@ fn locate_figlet(
         }
         if code == "figlet-incomplete" {
             let range = token.range.clone();
-            if used.iter().any(|used| *used == range) {
+            if used.contains(&range) {
                 continue;
             }
             used.push(range.clone());
@@ -3058,7 +3058,7 @@ fn locate_figlet(
             },
             _ => token.range.start..close.unwrap_or(token.range.end),
         };
-        if used.iter().any(|used| *used == range) {
+        if used.contains(&range) {
             continue;
         }
         used.push(range.clone());

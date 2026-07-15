@@ -564,7 +564,7 @@ pub unsafe extern "C" fn rsts_array_with(
     };
     std::ptr::copy_nonoverlapping(
         value,
-        output.data.add(normalized as usize * element_size),
+        output.data.add(normalized * element_size),
         element_size,
     );
     0
@@ -779,8 +779,8 @@ mod tests {
 
     #[test]
     fn validates_unique_numeric_arrays() {
-        let unique = vec![1_i32, 2, 3];
-        let duplicate = vec![1_i32, 2, 1];
+        let unique = [1_i32, 2, 3];
+        let duplicate = [1_i32, 2, 1];
         let unique_array = RstsArray {
             data: unique.as_ptr() as *mut u8,
             length: unique.len(),
@@ -808,8 +808,8 @@ mod tests {
         let alpha = CString::new("alpha").unwrap();
         let beta = CString::new("beta").unwrap();
         let duplicate_alpha = CString::new("alpha").unwrap();
-        let unique = vec![alpha.as_ptr(), beta.as_ptr()];
-        let duplicate = vec![alpha.as_ptr(), duplicate_alpha.as_ptr()];
+        let unique = [alpha.as_ptr(), beta.as_ptr()];
+        let duplicate = [alpha.as_ptr(), duplicate_alpha.as_ptr()];
         let unique_array = RstsArray {
             data: unique.as_ptr() as *mut u8,
             length: unique.len(),
@@ -836,7 +836,7 @@ mod tests {
     fn clones_and_drops_string_array_contents_independently() {
         let alpha = CString::new("alpha").unwrap();
         let beta = CString::new("beta").unwrap();
-        let source_values = vec![alpha.as_ptr(), beta.as_ptr()];
+        let source_values = [alpha.as_ptr(), beta.as_ptr()];
         let source = RstsArray {
             data: source_values.as_ptr() as *mut u8,
             length: source_values.len(),

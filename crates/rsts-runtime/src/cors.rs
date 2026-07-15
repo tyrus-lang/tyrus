@@ -3,10 +3,8 @@
 use super::*;
 
 fn string_array(value: &RstsStringArray, name: &str) -> Result<Vec<String>, String> {
-    let length = usize::try_from(value.length)
-        .map_err(|_| format!("CORS {name} array has an invalid length"))?;
-    let capacity = usize::try_from(value.capacity)
-        .map_err(|_| format!("CORS {name} array has an invalid capacity"))?;
+    let length = value.length;
+    let capacity = value.capacity;
     if length > capacity || (length > 0 && value.data.is_null()) {
         return Err(format!("CORS {name} array has an invalid native layout"));
     }

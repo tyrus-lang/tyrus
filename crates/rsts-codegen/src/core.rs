@@ -1,5 +1,10 @@
 //! Shared code-generation lifecycle, scopes, LLVM types, and functions.
 
+#![allow(
+    clippy::obfuscated_if_else,
+    reason = "boolean `then` keeps async continuation construction aligned with its suspension-site metadata"
+)]
+
 use super::*;
 use rsts_core::ast::ExprKind;
 use rsts_core::ast::StmtKind;
@@ -750,8 +755,8 @@ impl<'ctx> Codegen<'ctx> {
             .any(|scope| scope.contains(name))
     }
 
-    pub(super) fn lit_underlying_type(&self, expr: &Box<Expr>) -> Type {
-        match expr.as_ref().kind() {
+    pub(super) fn lit_underlying_type(&self, expr: &Expr) -> Type {
+        match expr.kind() {
             ExprKind::StrLit(_) => Type::Str,
             ExprKind::RegexLit { .. } => Type::Regex,
             ExprKind::IntLit(_) => Type::I32,
@@ -763,10 +768,10 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn type_query_underlying_type(&self, expr: &Box<Expr>) -> Type {
+    fn type_query_underlying_type(&self, expr: &Expr) -> Type {
         // typeof expr at the type level (type T = typeof someVar) resolves
         // to the static type of the expression. Fallback to Str for runtime typeof.
-        match expr.as_ref().kind() {
+        match expr.kind() {
             ExprKind::Ident(name) => self.load_var(name).map(|(_, ty)| ty).unwrap_or(Type::Str),
             _ => Type::Str,
         }
@@ -783,7 +788,7 @@ impl<'ctx> Codegen<'ctx> {
         self.context.struct_type(
             &[
                 self.context.i8_type().into(),
-                self.union_payload_type(variants).into(),
+                self.union_payload_type(variants),
             ],
             false,
         )
@@ -1013,7 +1018,6 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(merge_bb);
         self.builder
             .build_load(ptr_ty, result_alloca, "typeof.result.load")
-            .map(|v| v.into())
             .map_err(|e| format!("typeof result load: {e}"))
     }
 
@@ -7635,6 +7639,10 @@ fn conditional_guard_for_await(expression: &Expr, target: Span) -> Option<AsyncE
 }
 
 #[derive(Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "boxing async suspension metadata would add allocations throughout code generation"
+)]
 enum AsyncAwaitKind {
     Direct {
         returns: bool,

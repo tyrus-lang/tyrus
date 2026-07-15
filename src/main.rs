@@ -6,8 +6,6 @@ use std::process;
 
 use rsts_codegen as codegen;
 use rsts_core::{env as rsts_env, module_loader, project};
-use rsts_fmt;
-use rsts_lint;
 
 mod sealed_env;
 

@@ -928,7 +928,7 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap(),
             ));
         }
-        if is_integer_type(&ty) && value.is_int_value() {
+        if is_integer_type(ty) && value.is_int_value() {
             let Some(expected) = self.integer_expr(candidate) else {
                 return Ok(None);
             };
@@ -940,13 +940,13 @@ impl<'ctx> Codegen<'ctx> {
                         value,
                         value
                             .get_type()
-                            .const_int(expected as u64, !is_unsigned_int_type(&ty)),
+                            .const_int(expected as u64, !is_unsigned_int_type(ty)),
                         "validator.in_integer",
                     )
                     .unwrap(),
             ));
         }
-        if is_float_type(&ty) && value.is_float_value() {
+        if is_float_type(ty) && value.is_float_value() {
             let Some(expected) = self.float_expr(candidate) else {
                 return Ok(None);
             };
@@ -1824,7 +1824,7 @@ impl<'ctx> Codegen<'ctx> {
     fn supports_structural_equality(&self, ty: &Type) -> bool {
         match transparent_codegen_type(&self.resolve_type(ty)) {
             Type::Bool | Type::Str => true,
-            ty if is_integer_type(&ty) || is_float_type(&ty) => true,
+            ty if is_integer_type(ty) || is_float_type(ty) => true,
             Type::Tuple(elements) => elements
                 .iter()
                 .all(|element| self.supports_structural_equality(element)),
@@ -2069,7 +2069,7 @@ impl<'ctx> Codegen<'ctx> {
                     "validator.unique_eq_bool",
                 )
                 .unwrap(),
-            ty if is_integer_type(&ty) => self
+            ty if is_integer_type(ty) => self
                 .builder
                 .build_int_compare(
                     IntPredicate::EQ,
@@ -2078,7 +2078,7 @@ impl<'ctx> Codegen<'ctx> {
                     "validator.unique_eq_int",
                 )
                 .unwrap(),
-            ty if is_float_type(&ty) => self
+            ty if is_float_type(ty) => self
                 .builder
                 .build_float_compare(
                     inkwell::FloatPredicate::OEQ,
@@ -2093,7 +2093,7 @@ impl<'ctx> Codegen<'ctx> {
                 "validator.unique_eq_string",
             ),
             Type::Tuple(elements) => {
-                self.emit_structural_field_equality(left, right, &elements, "tuple")?
+                self.emit_structural_field_equality(left, right, elements, "tuple")?
             }
             Type::Object(fields) => {
                 let field_types = fields.iter().map(field_storage_type).collect::<Vec<_>>();
@@ -2105,7 +2105,7 @@ impl<'ctx> Codegen<'ctx> {
                     .get(name.as_str())
                     .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
                 let field_types = fields.iter().map(field_storage_type).collect::<Vec<_>>();
-                self.emit_structural_field_equality(left, right, &field_types, &name)?
+                self.emit_structural_field_equality(left, right, &field_types, name)?
             }
             other => {
                 return Err(format!(

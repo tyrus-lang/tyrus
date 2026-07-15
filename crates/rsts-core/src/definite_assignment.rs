@@ -289,7 +289,7 @@ impl Analyzer {
                 for arm in arms {
                     let mut state = assigned.clone();
                     if let Some(guard) = &arm.guard {
-                        self.reads(guard, &mut state, out);
+                        self.reads(guard, &state, out);
                     }
                     let diverged = self.block(&refs(&arm.body), &mut state, out);
                     paths.push((state, diverged));

@@ -4,6 +4,8 @@ use crate::span::Span;
 use std::collections::HashSet;
 use std::ops::Range;
 
+type ParsedFunctionParts = (Vec<TypeParam>, Vec<Param>, Type, Vec<Type>, Vec<Stmt>);
+
 /// A structured parser error.
 ///
 /// Most parser paths still produce a plain message and convert to this type
@@ -1561,13 +1563,9 @@ impl Parser {
                 .spanned(self.finish_span(__stmt_start)))
             }
 
-            Some(Token::Switch) => {
-                return self.parse_switch_stmt();
-            }
+            Some(Token::Switch) => self.parse_switch_stmt(),
 
-            Some(Token::Match) => {
-                return self.parse_match_stmt();
-            }
+            Some(Token::Match) => self.parse_match_stmt(),
 
             Some(Token::Const) | Some(Token::Let) => {
                 let mutable = matches!(self.peek(), Some(Token::Let));
@@ -2969,9 +2967,7 @@ impl Parser {
 
     // ── Arrow function ────────────────────────────────────────────────────────
 
-    fn parse_arrow_fn_parts(
-        &mut self,
-    ) -> Result<(Vec<TypeParam>, Vec<Param>, Type, Vec<Type>, Vec<Stmt>), String> {
+    fn parse_arrow_fn_parts(&mut self) -> Result<ParsedFunctionParts, String> {
         let __stmt_start = self.start_span();
         let type_params = self.parse_type_params()?;
         self.type_parameter_scopes
@@ -3027,9 +3023,7 @@ impl Parser {
         })
     }
 
-    fn parse_fn_body_parts(
-        &mut self,
-    ) -> Result<(Vec<TypeParam>, Vec<Param>, Type, Vec<Type>, Vec<Stmt>), String> {
+    fn parse_fn_body_parts(&mut self) -> Result<ParsedFunctionParts, String> {
         let type_params = self.parse_type_params()?;
         self.type_parameter_scopes
             .push(type_params.iter().map(|p| p.name.clone()).collect());

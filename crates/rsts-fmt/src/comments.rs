@@ -68,15 +68,9 @@ pub fn format_comments(comments: &[Comment], indent: &str, indent_level: usize) 
     let prefix = indent.repeat(indent_level);
 
     for comment in comments {
-        if comment.is_block {
-            out.push_str(&prefix);
-            out.push_str(&comment.text);
-            out.push('\n');
-        } else {
-            out.push_str(&prefix);
-            out.push_str(&comment.text);
-            out.push('\n');
-        }
+        out.push_str(&prefix);
+        out.push_str(&comment.text);
+        out.push('\n');
     }
 
     out

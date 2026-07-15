@@ -1,6 +1,15 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+type ParsedDocLines = (
+    String,
+    String,
+    HashMap<String, String>,
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+);
+
 /// Parsed documentation comment (`/** ... */`) attached to a declaration.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocComment {
@@ -194,16 +203,7 @@ fn strip_doc_margin(line: &str) -> String {
     without_star.to_string()
 }
 
-fn parse_doc_lines(
-    lines: &[String],
-) -> (
-    String,
-    String,
-    HashMap<String, String>,
-    Option<String>,
-    Option<String>,
-    Vec<String>,
-) {
+fn parse_doc_lines(lines: &[String]) -> ParsedDocLines {
     let mut prose = Vec::new();
     let mut params = HashMap::new();
     let mut returns = None;

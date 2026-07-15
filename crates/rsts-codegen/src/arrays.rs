@@ -123,8 +123,8 @@ impl<'ctx> Codegen<'ctx> {
                 !field.decorators.is_empty()
                     || self.type_has_validators_inner(&field_storage_type(field), seen)
             }),
-            Type::Array(element) => self.type_has_validators_inner(&element, seen),
-            Type::Optional(inner) => self.type_has_validators_inner(&inner, seen),
+            Type::Array(element) => self.type_has_validators_inner(element, seen),
+            Type::Optional(inner) => self.type_has_validators_inner(inner, seen),
             _ => false,
         }
     }
@@ -506,7 +506,7 @@ impl<'ctx> Codegen<'ctx> {
                             value.into(),
                             element_size.into(),
                             i32_type
-                                .const_int(self.array_element_kind(&element), false)
+                                .const_int(self.array_element_kind(element), false)
                                 .into(),
                             self.context
                                 .bool_type()

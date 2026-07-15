@@ -452,7 +452,7 @@ impl<'ctx> Codegen<'ctx> {
             // Copy via a full slice.
             return Some(
                 self.emit_array_method(source, "values", &[])
-                    .or_else(|_| Err(format!("error: cannot copy array of `{element}`"))),
+                    .map_err(|_| format!("error: cannot copy array of `{element}`")),
             );
         }
         if method != "isArray" {
@@ -820,15 +820,12 @@ impl<'ctx> Codegen<'ctx> {
                         let (element_size, element_align) = self.type_layout(&payload);
                         let (result_size, _) = self.type_layout(&settled);
                         let (_, fulfilled_align) = self.type_layout(&variants[0]);
-                        let payload_offset =
-                            (1 + fulfilled_align - 1) / fulfilled_align * fulfilled_align;
+                        let payload_offset = 1_usize.div_ceil(fulfilled_align) * fulfilled_align;
                         let fulfilled_value_offset = payload_offset
-                            + (std::mem::size_of::<usize>() + element_align - 1) / element_align
-                                * element_align;
+                            + std::mem::size_of::<usize>().div_ceil(element_align) * element_align;
                         let (_, error_align) = self.type_layout(&Type::Named("Error".to_string()));
                         let rejected_reason_offset = payload_offset
-                            + (std::mem::size_of::<usize>() + error_align - 1) / error_align
-                                * error_align;
+                            + std::mem::size_of::<usize>().div_ceil(error_align) * error_align;
                         let drop_array = self.emit_promise_settled_array_drop(&settled)?;
                         for value in [
                             element_size,
@@ -945,7 +942,7 @@ impl<'ctx> Codegen<'ctx> {
                         ret: Box::new(Type::Void),
                     };
                     let resolve_fn_type =
-                        self.llvm_closure_fn_type(&[payload.clone()], &Type::Void);
+                        self.llvm_closure_fn_type(std::slice::from_ref(&payload), &Type::Void);
                     let resolve_name = format!("__rsts_capability_resolve_{}", self.arrow_fn_count);
                     self.arrow_fn_count += 1;
                     let resolve_fn = self
@@ -4339,6 +4336,10 @@ impl<'ctx> Codegen<'ctx> {
         Ok(closure.into())
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the arguments mirror contextual arrow metadata and borrowed slices avoid cloning"
+    )]
     pub(super) fn emit_contextual_arrow_fn(
         &mut self,
         params: &[Param],
@@ -4543,10 +4544,7 @@ impl<'ctx> Codegen<'ctx> {
         };
 
         // Determine if unsigned for integer operations
-        let is_unsigned = hint
-            .as_ref()
-            .map(|t| is_unsigned_int_type(t))
-            .unwrap_or(false);
+        let is_unsigned = hint.as_ref().map(is_unsigned_int_type).unwrap_or(false);
 
         match op {
             BinOp::Add => {
@@ -4608,7 +4606,7 @@ impl<'ctx> Codegen<'ctx> {
                 if lv.is_int_value() {
                     let divisor = rv.into_int_value();
                     if !self.expr_is_known_non_zero(right) {
-                        let message = format!("rsts runtime error: integer division by zero");
+                        let message = "rsts runtime error: integer division by zero".to_string();
                         self.emit_zero_check(divisor, &message);
                     }
                     if is_unsigned {
@@ -4641,7 +4639,7 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     let divisor = rv.into_int_value();
                     if !self.expr_is_known_non_zero(right) {
-                        let message = format!("rsts runtime error: integer remainder by zero");
+                        let message = "rsts runtime error: integer remainder by zero".to_string();
                         self.emit_zero_check(divisor, &message);
                     }
                     if is_unsigned {
@@ -5858,9 +5856,8 @@ impl<'ctx> Codegen<'ctx> {
         let mut matches = self
             .interfaces
             .iter()
-            .filter_map(|(name, fields)| {
-                exact_codegen_interface_match(fields, actual_fields).then(|| name.clone())
-            })
+            .filter(|(_, fields)| exact_codegen_interface_match(fields, actual_fields))
+            .map(|(name, _)| name.clone())
             .collect::<Vec<_>>();
         matches.sort();
         (matches.len() == 1).then(|| Type::Named(matches.remove(0)))
