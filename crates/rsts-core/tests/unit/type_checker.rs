@@ -1795,6 +1795,49 @@ fn rejects_mutation_of_const_asserted_array() {
 }
 
 #[test]
+fn rejects_assigning_a_readonly_array_to_a_mutable_array() {
+    // A readonly array must not be laundered into a mutable binding that could
+    // then mutate it.
+    let source = r#"
+        const readonlyPorts: readonly i32[] = [3000, 3001];
+        let ports: i32[] = readonlyPorts;
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn rejects_assigning_a_const_asserted_array_to_a_mutable_array() {
+    let source = r#"
+        const ports: i32[] = [3000, 3001] as const;
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn accepts_assigning_a_readonly_array_to_a_readonly_array() {
+    let source = r#"
+        const readonlyPorts: readonly i32[] = [3000, 3001];
+        const alias: readonly i32[] = readonlyPorts;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_a_const_asserted_object_assigned_to_a_mutable_interface() {
+    // Readonly object properties stay assignable to a mutable interface, matching
+    // TypeScript; only readonly arrays/tuples are held back.
+    let source = r#"
+        interface Config {
+            mode: string;
+            port: i32;
+        }
+
+        const config: Config = { mode: "dev", port: 3000 } as const;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn reads_fields_through_a_deeply_readonly_value() {
     let source = r#"
         interface Address {

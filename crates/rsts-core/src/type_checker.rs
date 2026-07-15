@@ -7048,6 +7048,10 @@ impl TypeChecker {
                 .any(|variant| self.is_assignable(variant, actual));
         }
         if let Type::Array(element) = transparent_type(expected) {
+            // A readonly array only flows into a readonly array target; assigning
+            // it to a mutable `T[]` would let the new binding mutate a value the
+            // `readonly` type promised to protect.
+            let expected_is_readonly = matches!(expected, Type::Readonly(_));
             return match actual {
                 ValueType::Error | ValueType::Unknown => true,
                 ValueType::Array(values) => values
@@ -7057,7 +7061,8 @@ impl TypeChecker {
                     transparent_type(element) == transparent_type(actual)
                 }
                 ValueType::Known(Type::Readonly(actual)) => {
-                    matches!(transparent_type(actual), Type::Array(actual_element) if transparent_type(element) == transparent_type(actual_element))
+                    expected_is_readonly
+                        && matches!(transparent_type(actual), Type::Array(actual_element) if transparent_type(element) == transparent_type(actual_element))
                 }
                 _ => false,
             };
@@ -10361,6 +10366,20 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                 _ => {}
             }
             if let Type::Readonly(inner) = actual {
+                // A readonly array or tuple must not be laundered into a mutable
+                // array/tuple: that binding could then mutate the value the
+                // `readonly` type promised to protect. It is only assignable to a
+                // readonly target. Readonly objects and named types keep flowing
+                // into mutable targets, mirroring how readonly object properties
+                // stay assignable in TypeScript.
+                if matches!(inner.as_ref(), Type::Array(_) | Type::Tuple(_)) {
+                    return match expected {
+                        Type::Readonly(expected_inner) => {
+                            is_assignable(expected_inner, &ValueType::Known(*inner.clone()))
+                        }
+                        _ => false,
+                    };
+                }
                 return is_assignable(expected, &ValueType::Known(*inner.clone()));
             }
             match expected {
