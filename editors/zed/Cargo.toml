@@ -10,4 +10,6 @@ crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [dependencies]
-zed_extension_api = "0.1"
+zed_extension_api = "0.7"
+
+[workspace]

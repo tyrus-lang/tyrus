@@ -647,7 +647,7 @@ pub enum Token {
     RBracket,
 
     // ── Skipped ──────────────────────────────────────────────────────────────
-    #[regex(r"//[^\n]*", logos::skip)]
+    #[regex(r"//[^\n]*", logos::skip, allow_greedy = true)]
     LineComment,
 
     #[regex(r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/", logos::skip)]

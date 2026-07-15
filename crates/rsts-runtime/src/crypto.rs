@@ -86,7 +86,7 @@ pub extern "C" fn rsts_crypto_hmac_sha256(
 ) -> *mut RstsArray {
     let data = cstr_to_string(data_ptr).unwrap_or_default();
     let key = cstr_to_string(key_ptr).unwrap_or_default();
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
     type H = Hmac<sha2::Sha256>;
     let mut mac =
         H::new_from_slice(key.as_bytes()).unwrap_or_else(|_| H::new_from_slice(&[]).unwrap());
@@ -101,7 +101,7 @@ pub extern "C" fn rsts_crypto_hmac_sha384(
 ) -> *mut RstsArray {
     let data = cstr_to_string(data_ptr).unwrap_or_default();
     let key = cstr_to_string(key_ptr).unwrap_or_default();
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
     type H = Hmac<sha2::Sha384>;
     let mut mac =
         H::new_from_slice(key.as_bytes()).unwrap_or_else(|_| H::new_from_slice(&[]).unwrap());
@@ -116,7 +116,7 @@ pub extern "C" fn rsts_crypto_hmac_sha512(
 ) -> *mut RstsArray {
     let data = cstr_to_string(data_ptr).unwrap_or_default();
     let key = cstr_to_string(key_ptr).unwrap_or_default();
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
     type H = Hmac<sha2::Sha512>;
     let mut mac =
         H::new_from_slice(key.as_bytes()).unwrap_or_else(|_| H::new_from_slice(&[]).unwrap());
@@ -176,26 +176,26 @@ pub extern "C" fn rsts_crypto_rand_uuidv4() -> *mut c_char {
 
 #[no_mangle]
 pub extern "C" fn rsts_crypto_rand_ulid() -> *mut c_char {
-    string_to_cstr(ulid::Ulid::new().to_string())
+    string_to_cstr(ulid::Ulid::gen().to_string())
 }
 
 #[no_mangle]
 pub extern "C" fn rsts_crypto_rand_random_bytes(length: u32) -> *mut RstsArray {
     let mut buf = vec![0u8; length as usize];
-    let _ = getrandom::getrandom(&mut buf);
+    if getrandom::fill(&mut buf).is_err() {
+        unsafe { rsts_panic(c"ERR_CRYPTO_RANDOM_FAILED".as_ptr()) };
+    }
     vec_to_array(buf)
 }
 
 #[no_mangle]
 pub extern "C" fn rsts_crypto_rand_random_int(min: i64, max: i64) -> i64 {
-    use rand::Rng;
-    rand::thread_rng().gen_range(min..=max)
+    rand::random_range(min..=max)
 }
 
 #[no_mangle]
 pub extern "C" fn rsts_crypto_rand_random_float() -> f64 {
-    use rand::Rng;
-    rand::thread_rng().gen_range(0.0..1.0)
+    rand::random_range(0.0..1.0)
 }
 
 // ─── Cipher (AES-256-GCM) ───
@@ -206,7 +206,10 @@ pub extern "C" fn rsts_crypto_cipher_aes_encrypt(
     key_ptr: *const u8,
     key_len: i64,
 ) -> *mut RstsArray {
-    use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
+    use aes_gcm::{
+        aead::{Aead, Nonce},
+        Aes256Gcm, KeyInit,
+    };
     let data = cstr_to_string(data_ptr).unwrap_or_default();
     if key_len != 32 {
         unsafe { rsts_panic(c"ERR_CRYPTO_INVALID_KEY_SIZE: expected 32 bytes".as_ptr()) };
@@ -214,9 +217,11 @@ pub extern "C" fn rsts_crypto_cipher_aes_encrypt(
     let key = unsafe { std::slice::from_raw_parts(key_ptr, key_len as usize) };
     let cipher = Aes256Gcm::new_from_slice(key).expect("valid 32-byte key");
     let mut nonce_bytes = [0u8; 12];
-    getrandom::getrandom(&mut nonce_bytes).expect("random nonce");
-    let nonce = Nonce::from_slice(&nonce_bytes);
-    match cipher.encrypt(nonce, data.as_bytes()) {
+    if getrandom::fill(&mut nonce_bytes).is_err() {
+        unsafe { rsts_panic(c"ERR_CRYPTO_RANDOM_FAILED".as_ptr()) };
+    }
+    let nonce = Nonce::<Aes256Gcm>::from(nonce_bytes);
+    match cipher.encrypt(&nonce, data.as_bytes()) {
         Ok(mut ct) => {
             let mut result = nonce_bytes.to_vec();
             result.append(&mut ct);
@@ -231,7 +236,10 @@ pub extern "C" fn rsts_crypto_cipher_aes_decrypt_str(
     ct_arr: *const RstsArray,
     key_arr: *const RstsArray,
 ) -> *mut c_char {
-    use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
+    use aes_gcm::{
+        aead::{Aead, Nonce},
+        Aes256Gcm, KeyInit,
+    };
     let ct = unsafe { array_bytes(ct_arr) };
     let key = unsafe { array_bytes(key_arr) };
     if key.len() != 32 {
@@ -241,7 +249,7 @@ pub extern "C" fn rsts_crypto_cipher_aes_decrypt_str(
         unsafe { rsts_panic(c"ERR_CRYPTO_DECRYPTION_FAILED: ciphertext too short".as_ptr()) };
     }
     let cipher = Aes256Gcm::new_from_slice(key).expect("valid 32-byte key");
-    let nonce = Nonce::from_slice(&ct[..12]);
+    let nonce: &Nonce<Aes256Gcm> = (&ct[..12]).try_into().expect("validated 12-byte nonce");
     match cipher.decrypt(nonce, &ct[12..]) {
         Ok(pt) => match String::from_utf8(pt) {
             Ok(s) => string_to_cstr(s),
@@ -256,7 +264,10 @@ pub extern "C" fn rsts_crypto_cipher_aes_decrypt_bytes(
     ct_arr: *const RstsArray,
     key_arr: *const RstsArray,
 ) -> *mut RstsArray {
-    use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
+    use aes_gcm::{
+        aead::{Aead, Nonce},
+        Aes256Gcm, KeyInit,
+    };
     let ct = unsafe { array_bytes(ct_arr) };
     let key = unsafe { array_bytes(key_arr) };
     if key.len() != 32 {
@@ -266,7 +277,7 @@ pub extern "C" fn rsts_crypto_cipher_aes_decrypt_bytes(
         unsafe { rsts_panic(c"ERR_CRYPTO_DECRYPTION_FAILED: ciphertext too short".as_ptr()) };
     }
     let cipher = Aes256Gcm::new_from_slice(key).expect("valid 32-byte key");
-    let nonce = Nonce::from_slice(&ct[..12]);
+    let nonce: &Nonce<Aes256Gcm> = (&ct[..12]).try_into().expect("validated 12-byte nonce");
     match cipher.decrypt(nonce, &ct[12..]) {
         Ok(pt) => vec_to_array(pt),
         Err(_) => unsafe { rsts_panic(c"ERR_CRYPTO_DECRYPTION_FAILED: tag mismatch".as_ptr()) },
