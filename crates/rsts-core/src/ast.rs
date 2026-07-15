@@ -424,6 +424,7 @@ pub fn desugar_pipeline(left: &Expr, right: &Expr) -> Option<Expr> {
         } => Some(Expr::synthetic(ExprKind::MethodCall {
             object: object.clone(),
             method: field.clone(),
+            method_span: Span::DUMMY,
             type_args: Vec::new(),
             args: vec![left.clone()],
         })),
@@ -449,11 +450,13 @@ pub fn desugar_pipeline(left: &Expr, right: &Expr) -> Option<Expr> {
                     method,
                     type_args,
                     args,
+                    ..
                 },
             ..
         } => Some(Expr::synthetic(ExprKind::MethodCall {
             object: object.clone(),
             method: method.clone(),
+            method_span: Span::DUMMY,
             type_args: type_args.clone(),
             args: inject_first(args),
         })),
@@ -803,6 +806,7 @@ pub enum ExprKind {
     MethodCall {
         object: Box<Expr>,
         method: String,
+        method_span: Span,
         type_args: Vec<Type>,
         args: Vec<Expr>,
     },

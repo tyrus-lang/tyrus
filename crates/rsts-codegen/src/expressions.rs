@@ -2248,6 +2248,7 @@ impl<'ctx> Codegen<'ctx> {
                         method,
                         type_args,
                         args,
+                        ..
                     },
                 ..
             } => {
@@ -5177,6 +5178,7 @@ impl<'ctx> Codegen<'ctx> {
                     method,
                     type_args,
                     args,
+                    ..
                 },
             ..
         } = expr

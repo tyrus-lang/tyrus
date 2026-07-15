@@ -54,7 +54,7 @@ fn argon2_slots() -> &'static Arc<tokio::sync::Semaphore> {
     SLOTS.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(4)))
 }
 
-struct CheckedBytes {
+pub(crate) struct CheckedBytes {
     data: *const u8,
     length: usize,
 }
@@ -79,7 +79,7 @@ impl AsRef<[u8]> for CheckedBytes {
     }
 }
 
-unsafe fn bytes_from_raw(data: *const u8, length: usize) -> Result<CheckedBytes, ()> {
+pub(crate) unsafe fn bytes_from_raw(data: *const u8, length: usize) -> Result<CheckedBytes, ()> {
     if length > MAX_CRYPTO_INPUT || (length > 0 && data.is_null()) {
         return Err(());
     }
@@ -340,6 +340,22 @@ pub unsafe extern "C" fn rsts_crypto_digest_md5(
 
 // ─── Rand ───
 
+fn validate_random_bytes_length(length: usize) -> Result<(), &'static str> {
+    if length > MAX_RANDOM_BYTES {
+        Err("ERR_CRYPTO_RANDOM_LIMIT")
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_random_int_range(min: i64, max: i64) -> Result<(), &'static str> {
+    if min > max {
+        Err("ERR_CRYPTO_INVALID_RANGE")
+    } else {
+        Ok(())
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn rsts_crypto_rand_uuidv7() -> *mut c_char {
     string_to_cstr(uuid::Uuid::now_v7().to_string())
@@ -368,7 +384,7 @@ pub extern "C" fn rsts_crypto_rand_ulid() -> *mut c_char {
 #[no_mangle]
 pub unsafe extern "C" fn rsts_crypto_rand_random_bytes(length: u32, output: *mut RstsArray) {
     let length = length as usize;
-    if length > MAX_RANDOM_BYTES {
+    if validate_random_bytes_length(length).is_err() {
         rsts_panic(c"ERR_CRYPTO_RANDOM_LIMIT".as_ptr());
     }
     let mut buf = Zeroizing::new(vec![0u8; length]);
@@ -380,7 +396,7 @@ pub unsafe extern "C" fn rsts_crypto_rand_random_bytes(length: u32, output: *mut
 
 #[no_mangle]
 pub extern "C" fn rsts_crypto_rand_random_int(min: i64, max: i64) -> i64 {
-    if min > max {
+    if validate_random_int_range(min, max).is_err() {
         unsafe { rsts_panic(c"ERR_CRYPTO_INVALID_RANGE".as_ptr()) };
     }
     rand::random_range(min..=max)
@@ -448,7 +464,7 @@ pub unsafe extern "C" fn rsts_crypto_cipher_aes_encrypt(
     }
 }
 
-fn decrypt_aes_bytes(
+pub(crate) fn decrypt_aes_bytes(
     envelope: &[u8],
     key: &[u8],
     aad: &[u8],
@@ -674,7 +690,7 @@ pub unsafe extern "C" fn rsts_crypto_argon2_verify(
     promise
 }
 
-fn argon2_hash_needs_rehash(hash: &str) -> Result<bool, ()> {
+pub(crate) fn argon2_hash_needs_rehash(hash: &str) -> Result<bool, ()> {
     use argon2::password_hash::PasswordHash;
 
     if hash.len() > MAX_PHC_BYTES {
@@ -905,6 +921,17 @@ pub unsafe extern "C" fn rsts_crypto_digest_stream_free(stream: *mut DigestStrea
 mod tests {
     use super::*;
 
+    fn hex_bytes(value: &str) -> Vec<u8> {
+        value
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| {
+                let text = std::str::from_utf8(pair).unwrap();
+                u8::from_str_radix(text, 16).unwrap()
+            })
+            .collect()
+    }
+
     unsafe fn take_array(array: RstsArray) -> Vec<u8> {
         let value = if array.length == 0 {
             Vec::new()
@@ -963,6 +990,55 @@ mod tests {
     }
 
     #[test]
+    fn sha2_and_md5_match_published_abc_vectors() {
+        unsafe fn digest_with(
+            function: unsafe extern "C" fn(*const u8, usize, *mut RstsArray),
+        ) -> Vec<u8> {
+            let mut output = RstsArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            function(b"abc".as_ptr(), 3, &mut output);
+            take_array(output)
+        }
+
+        unsafe {
+            assert_eq!(digest_with(rsts_crypto_digest_sha384), hex_bytes("cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"));
+            assert_eq!(digest_with(rsts_crypto_digest_sha512), hex_bytes("ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"));
+            assert_eq!(
+                digest_with(rsts_crypto_digest_md5),
+                hex_bytes("900150983cd24fb0d6963f7d28e17f72")
+            );
+        }
+    }
+
+    #[test]
+    fn sha256_distinguishes_empty_input_from_embedded_zero_bytes() {
+        unsafe fn digest(data: &[u8]) -> Vec<u8> {
+            let mut output = RstsArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            rsts_crypto_digest_sha256(data.as_ptr(), data.len(), &mut output);
+            take_array(output)
+        }
+
+        unsafe {
+            assert_eq!(
+                digest(&[]),
+                hex_bytes("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+            );
+            assert_eq!(
+                digest(&[0]),
+                hex_bytes("6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d")
+            );
+            assert_ne!(digest(&[0, 1, 0]), digest(&[0, 1]));
+        }
+    }
+
+    #[test]
     fn hmac_sha256_matches_rfc_4231_case_one() {
         let key = [0x0b; 20];
         let mut output = RstsArray {
@@ -986,6 +1062,33 @@ mod tests {
                     0x37, 0x6c, 0x2e, 0x32, 0xcf, 0xf7,
                 ]
             );
+        }
+    }
+
+    #[test]
+    fn hmac_sha384_and_sha512_match_rfc_4231_case_one() {
+        unsafe fn hmac_with(
+            function: unsafe extern "C" fn(*const u8, usize, *const u8, usize, *mut RstsArray),
+        ) -> Vec<u8> {
+            let key = [0x0b; 20];
+            let mut output = RstsArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            function(
+                b"Hi There".as_ptr(),
+                8,
+                key.as_ptr(),
+                key.len(),
+                &mut output,
+            );
+            take_array(output)
+        }
+
+        unsafe {
+            assert_eq!(hmac_with(rsts_crypto_hmac_sha384), hex_bytes("afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59cfaea9ea9076ede7f4af152e8b2fa9cb6"));
+            assert_eq!(hmac_with(rsts_crypto_hmac_sha512), hex_bytes("87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854"));
         }
     }
 
@@ -1150,14 +1253,54 @@ mod tests {
         unsafe {
             let uuid = take_string(rsts_crypto_rand_uuidv4());
             assert_eq!(uuid::Uuid::parse_str(&uuid).unwrap().get_version_num(), 4);
+            let uuid = take_string(rsts_crypto_rand_uuidv7());
+            assert_eq!(uuid::Uuid::parse_str(&uuid).unwrap().get_version_num(), 7);
             let first = take_string(rsts_crypto_rand_ulid());
             let second = take_string(rsts_crypto_rand_ulid());
             assert!(first < second);
+            let mut empty = RstsArray {
+                data: ptr::null_mut(),
+                length: usize::MAX,
+                capacity: usize::MAX,
+            };
+            rsts_crypto_rand_random_bytes(0, &mut empty);
+            assert!(empty.data.is_null());
+            assert_eq!((empty.length, empty.capacity), (0, 0));
             for _ in 0..128 {
                 assert!((-3..=7).contains(&rsts_crypto_rand_random_int(-3, 7)));
                 let value = rsts_crypto_rand_random_float();
                 assert!((0.0..1.0).contains(&value));
             }
+            assert_eq!(rsts_crypto_rand_random_int(i64::MIN, i64::MIN), i64::MIN);
+            assert_eq!(rsts_crypto_rand_random_int(i64::MAX, i64::MAX), i64::MAX);
+            for _ in 0..32 {
+                let _ = rsts_crypto_rand_random_int(i64::MIN, i64::MAX);
+            }
         }
+        assert_eq!(validate_random_bytes_length(MAX_RANDOM_BYTES), Ok(()));
+        assert_eq!(
+            validate_random_bytes_length(MAX_RANDOM_BYTES + 1),
+            Err("ERR_CRYPTO_RANDOM_LIMIT")
+        );
+        assert_eq!(
+            validate_random_int_range(7, -3),
+            Err("ERR_CRYPTO_INVALID_RANGE")
+        );
+    }
+
+    #[test]
+    fn ulid_generation_is_unique_under_concurrency() {
+        let values = (0..8)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    (0..64)
+                        .map(|_| unsafe { take_string(rsts_crypto_rand_ulid()) })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .flat_map(|thread| thread.join().unwrap())
+            .collect::<Vec<_>>();
+        let unique = values.iter().collect::<std::collections::HashSet<_>>();
+        assert_eq!(unique.len(), values.len());
     }
 }

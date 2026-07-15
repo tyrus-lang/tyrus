@@ -1359,6 +1359,7 @@ impl Printer {
                 method,
                 type_args,
                 args,
+                ..
             } => {
                 self.print_expr(object);
                 self.push(".");

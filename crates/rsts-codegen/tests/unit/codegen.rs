@@ -84,6 +84,73 @@ fn releases_top_level_crypto_results_before_synthetic_main_returns() {
 }
 
 #[test]
+fn automatically_drops_digest_streams_and_disarms_explicit_dispose() {
+    let source = r#"
+        import { digest } from "rsts:crypto";
+        function automatic(): void {
+            const stream: DigestStream = digest.create("sha256");
+            stream.update("data");
+        }
+        function explicit(): void {
+            const stream: DigestStream = digest.create("sha256");
+            stream.dispose();
+        }
+    "#;
+    let root =
+        std::env::temp_dir().join(format!("rsts-digest-stream-source-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.rsts"), source).unwrap();
+    let program = rsts_core::module_loader::load_program(&root.join("main.rsts"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("rsts-digest-stream-drop-{}", std::process::id()));
+    compile(
+        &program,
+        "digest_stream_drop",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.matches("@rsts_crypto_digest_stream_free").count() >= 3);
+    assert!(ir.contains("%native.cleanup = load ptr"));
+    assert!(ir.contains("store ptr null, ptr %stream"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn automatically_drops_digest_streams_stored_across_async_suspension() {
+    let source = r#"
+        import { argon2, digest } from "rsts:crypto";
+
+        async function hashWithStream(password: string): Promise<u8[]> {
+            const stream: DigestStream = digest.create("sha256");
+            stream.update("prefix");
+            await argon2.hash(password);
+            stream.update("suffix");
+            return stream.digest();
+        }
+    "#;
+    let root =
+        std::env::temp_dir().join(format!("rsts-async-digest-source-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.rsts"), source).unwrap();
+    let program = rsts_core::module_loader::load_program(&root.join("main.rsts"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("rsts-async-digest-{}", std::process::id()));
+    compile(&program, "async_digest", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("__rsts_async_drop_hashWithStream"));
+    assert!(ir.contains("async.payload.drop.digest.stream"));
+    assert!(ir.contains("call void @rsts_crypto_digest_stream_free"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn emits_parameterless_named_async_void_function() {
     let source = r#"
         async function load(): Promise<void> {

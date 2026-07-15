@@ -1952,6 +1952,9 @@ fn checker_help(
     symbols: &[Symbol],
 ) -> Vec<String> {
     match code {
+        "crypto-insecure-md5" => {
+            return vec!["use `digest.sha256` for non-keyed digests or `hmac.sha256` when authenticity is required; retain `digest.md5` only for an explicitly legacy protocol".to_string()];
+        }
         "http-missing-response" => {
             return vec![
                 "call `reply.status(HttpStatus.X).send(value)` before the handler returns on each success path"
@@ -2022,6 +2025,7 @@ fn numeric_mismatch_types(message: &str) -> Option<(String, String)> {
 /// A concrete `help:` for the most common type-checker errors.
 fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
     match code {
+        "crypto-insecure-md5" => Some("use `digest.sha256` for non-keyed digests or `hmac.sha256` when authenticity is required; retain `digest.md5` only for an explicitly legacy protocol".to_string()),
         "E0308" => Some(
             "change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`"
                 .to_string(),

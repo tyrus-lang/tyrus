@@ -249,6 +249,15 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, range)),
             }));
         }
+        if let Some((range, markdown)) = native_crypto_member_hover_at(&source, offset) {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }),
+                range: Some(byte_range_to_lsp(&source, range)),
+            }));
+        }
         let Some(symbol) = analysis.symbol_at(offset) else {
             return Ok(analysis.type_at(offset).map(|expression| Hover {
                 contents: HoverContents::Markup(MarkupContent {

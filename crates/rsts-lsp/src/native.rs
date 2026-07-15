@@ -230,6 +230,83 @@ pub(super) fn native_static_member_names(
     }
 }
 
+pub(super) fn native_crypto_member_documentation(
+    namespace: &str,
+    member: &str,
+) -> Option<&'static str> {
+    match (namespace, member) {
+        ("digest", "md5") => Some("Legacy compatibility only. MD5 is cryptographically broken and must not be used for signatures, password hashing, integrity, or security decisions."),
+        ("digest", "create") => Some("Creates an incremental digest handle. The handle is dropped automatically at lexical scope exit; call `dispose()` only for deterministic early release."),
+        ("hmac", _) => Some("Use an independently generated secret key with sufficient entropy. HMAC authenticates data; a plain digest does not."),
+        ("cipher", _) => Some("AES-256-GCM requires a 32-byte key and authenticates the versioned envelope plus optional AAD before exposing plaintext. Rotate keys and never reuse externally managed nonces."),
+        ("argon2", "hash" | "verify") => Some("Argon2id runs on a bounded blocking pool with explicit password, PHC, parameter, memory, and concurrency limits."),
+        ("argon2", "needsRehash") => Some("Call only after successful password verification. This inexpensive check compares the stored PHC profile with the current Argon2id profile."),
+        ("jwt", "decodeUnverified") => Some("Danger: this method does not authenticate the token. Its attacker-controlled claims must never be used for authorization or trusted decisions."),
+        ("jwt", "sign" | "verify") => Some("The current JWT surface is HS256-only and requires at least 32 bytes of secret material. Validate application-specific issuer, audience, and authorization policy separately."),
+        ("rand", "randomBytes") => Some("Returns operating-system-backed cryptographic random bytes and rejects requests above the configured resource limit."),
+        _ => None,
+    }
+}
+
+pub(super) fn native_crypto_member_hover_at(
+    source: &str,
+    offset: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
+    let tokens = rsts_core::lexer::lex_spanned(source).ok()?;
+    for import in scan_imports(source) {
+        if import.source != "rsts:crypto" {
+            continue;
+        }
+        for (imported, local) in import.specifiers {
+            let prefixes = if imported == "cipher" {
+                vec![(format!("{local}.aes."), "cipher")]
+            } else {
+                vec![(format!("{local}."), imported.as_str())]
+            };
+            for (prefix, namespace) in prefixes {
+                for (start, _) in source.match_indices(&prefix) {
+                    let member_start = start + prefix.len();
+                    let member_end = source[member_start..]
+                        .find(|character: char| {
+                            !(character.is_ascii_alphanumeric() || character == '_')
+                        })
+                        .map(|length| member_start + length)
+                        .unwrap_or(source.len());
+                    let range = member_start..member_end;
+                    if !(range.contains(&offset) || offset == range.end) || range.is_empty() {
+                        continue;
+                    }
+                    if !tokens.iter().any(|(token, token_range)| {
+                        matches!(token, rsts_core::lexer::Token::Ident(_)) && token_range == &range
+                    }) {
+                        continue;
+                    }
+                    let member = &source[range.clone()];
+                    let documentation = native_crypto_member_documentation(namespace, member)?;
+                    let detail = if namespace == "cipher" {
+                        rsts_core::crypto::cipher_aes_namespace_fields()
+                            .into_iter()
+                            .find(|field| field.name == member)
+                            .map(|field| field.ty.to_string())
+                    } else {
+                        native_static_member_names("rsts:crypto", namespace).and_then(|members| {
+                            members
+                                .into_iter()
+                                .find(|(name, _)| name == member)
+                                .map(|(_, detail)| detail)
+                        })
+                    }?;
+                    return Some((
+                        range,
+                        format!("```rsts\n{namespace}.{member}: {detail}\n```\n\n{documentation}"),
+                    ));
+                }
+            }
+        }
+    }
+    None
+}
+
 pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<String> {
     if symbol.kind != SymbolKind::Function {
         return None;

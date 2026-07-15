@@ -1633,6 +1633,11 @@ impl TypeChecker {
     }
 
     fn async_owned_local_initializer(&mut self, ty: &Type, expression: &Expr) -> bool {
+        if matches!(ty, Type::Named(name) if name == "DigestStream")
+            && matches!(expression.kind(), ExprKind::MethodCall { .. })
+        {
+            return true;
+        }
         if !self.async_owned_value_supported(ty) {
             return false;
         }
@@ -1942,6 +1947,7 @@ impl TypeChecker {
     fn async_owned_value_supported(&mut self, ty: &Type) -> bool {
         let ty = self.resolve_type_annotation(ty);
         match &ty {
+            Type::Named(name) if name == "DigestStream" => false,
             Type::Str => true,
             Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),
             Type::Optional(inner) => inner.is_copy() || self.async_owned_value_supported(inner),
@@ -3876,10 +3882,18 @@ impl TypeChecker {
             ExprKind::MethodCall {
                 object,
                 method,
+                method_span,
                 type_args,
                 args,
             } => {
-                let result = self.check_method_call(object, method, type_args, args, false);
+                let result = self.check_method_call(
+                    object,
+                    method,
+                    Some(*method_span),
+                    type_args,
+                    args,
+                    false,
+                );
                 self.update_len_after_method(object, method, args);
                 result
             }
@@ -3889,7 +3903,7 @@ impl TypeChecker {
                 type_args,
                 args,
             } => {
-                let result = self.check_method_call(object, method, type_args, args, true);
+                let result = self.check_method_call(object, method, None, type_args, args, true);
                 self.update_len_after_method(object, method, args);
                 result
             }
@@ -4959,6 +4973,7 @@ impl TypeChecker {
         &mut self,
         object: &Expr,
         method: &str,
+        method_span: Option<Span>,
         type_args: &[Type],
         args: &[Expr],
         optional: bool,
@@ -5515,6 +5530,15 @@ impl TypeChecker {
         }
         if let Some(error_result) = self.check_http_error_method(&object_ty, method, args) {
             return error_result;
+        }
+        if matches!(&object_ty, ValueType::Known(Type::Named(name)) if name == "DigestNamespace")
+            && method == "md5"
+        {
+            self.warning_at(
+                "crypto-insecure-md5",
+                "`digest.md5` is cryptographically broken and must be restricted to legacy compatibility".to_string(),
+                method_span.unwrap_or(object.span),
+            );
         }
         // A field whose type is a function may be called directly
         // (`obj.onClick(x)`), not only through an intermediate variable.
@@ -8887,6 +8911,17 @@ impl TypeChecker {
             message,
             span,
             subject: subject.map(str::to_string),
+            prefer_declaration: false,
+        });
+    }
+
+    fn warning_at(&mut self, code: &'static str, message: String, span: Span) {
+        self.diagnostics.push(CheckDiagnostic {
+            code,
+            severity: CheckSeverity::Warning,
+            message,
+            span: (!span.is_dummy()).then_some(span),
+            subject: None,
             prefer_declaration: false,
         });
     }

@@ -479,6 +479,14 @@ impl<'ctx> Codegen<'ctx> {
                 .build_extract_value(value.into_struct_value(), 0, "native.cleanup.data")
                 .unwrap()
                 .into_pointer_value(),
+            Type::Named(name) if name == "DigestStream" => {
+                let free =
+                    self.declare_libc_fn("rsts_crypto_digest_stream_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "digest.stream.drop")
+                    .unwrap();
+                return;
+            }
             _ => return,
         };
         let free = self.declare_libc_fn("free", &[pointer.into()], None);
@@ -533,6 +541,27 @@ impl<'ctx> Codegen<'ctx> {
             if let Some(scope) = self.owned_native_vars.last_mut() {
                 scope.insert(name.to_string());
             }
+        }
+    }
+
+    pub(super) fn dispose_owned_native_binding(&mut self, name: &str) {
+        let Some(scope_index) = (0..self.vars.len())
+            .rev()
+            .find(|index| self.vars[*index].contains_key(name))
+        else {
+            return;
+        };
+        self.owned_native_vars[scope_index].remove(name);
+        let Some((slot, ty)) = self.vars[scope_index].get(name).cloned() else {
+            return;
+        };
+        if matches!(transparent_codegen_type(&ty), Type::Named(ref value) if value == "DigestStream")
+        {
+            let null = self
+                .context
+                .ptr_type(inkwell::AddressSpace::default())
+                .const_null();
+            self.builder.build_store(slot, null).unwrap();
         }
     }
 
@@ -5289,6 +5318,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn async_owned_value_supported(&self, ty: &Type) -> bool {
         let ty = self.resolve_type(ty);
         match transparent_codegen_type(&ty) {
+            Type::Named(name) if name == "DigestStream" => false,
             Type::Str => true,
             Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),
             Type::Optional(inner) => inner.is_copy() || self.async_owned_value_supported(inner),
@@ -5298,6 +5328,11 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn async_owned_local_expression(&self, ty: &Type, expression: &Expr) -> bool {
+        if matches!(transparent_codegen_type(ty), Type::Named(name) if name == "DigestStream")
+            && matches!(expression.kind(), ExprKind::MethodCall { .. })
+        {
+            return true;
+        }
         if !self.async_owned_value_supported(ty) {
             return false;
         }
@@ -6146,6 +6181,9 @@ impl<'ctx> Codegen<'ctx> {
         let ty = self.resolve_type(ty);
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         match transparent_codegen_type(&ty) {
+            Type::Named(name) if name == "DigestStream" => {
+                self.builder.build_store(destination, value).unwrap();
+            }
             Type::Str => {
                 let strdup =
                     self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
@@ -6587,6 +6625,32 @@ impl<'ctx> Codegen<'ctx> {
         let ty = self.resolve_type(ty);
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         match transparent_codegen_type(&ty) {
+            Type::Named(name) if name == "DigestStream" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.digest.stream")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let release = self
+                    .context
+                    .append_basic_block(function, "drop.digest.stream");
+                let next = self
+                    .context
+                    .append_basic_block(function, "drop.digest.stream.next");
+                let present = self
+                    .builder
+                    .build_is_not_null(value, "async.payload.drop.digest.stream.present")
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(present, release, next)
+                    .unwrap();
+                self.builder.position_at_end(release);
+                let free =
+                    self.declare_libc_fn("rsts_crypto_digest_stream_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+                self.builder.build_unconditional_branch(next).unwrap();
+                self.builder.position_at_end(next);
+            }
             Type::Str => {
                 let value = self
                     .builder

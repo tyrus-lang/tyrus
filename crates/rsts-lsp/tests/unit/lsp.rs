@@ -2607,3 +2607,29 @@ fn out_of_range_integer_literal_offers_no_quick_fix_without_an_annotation() {
     );
     assert!(actions.is_empty());
 }
+
+#[test]
+fn crypto_member_hover_exposes_security_contract_for_aliased_imports() {
+    let source = r#"import { jwt as tokens } from "rsts:crypto";
+const claims: string = tokens.decodeUnverified(token);
+"#;
+    let offset = source.find("decodeUnverified").unwrap() + 3;
+    let (range, markdown) = native_crypto_member_hover_at(source, offset).unwrap();
+    let start = source.find("decodeUnverified").unwrap();
+    assert_eq!(range, start..start + "decodeUnverified".len());
+    assert!(markdown.contains("does not authenticate"));
+    assert!(markdown.contains("must never be used for authorization"));
+}
+
+#[test]
+fn crypto_member_completion_documents_md5_as_legacy_only() {
+    let source = "import { digest as hashes } from \"rsts:crypto\";\nhashes.";
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+    let md5 = items.iter().find(|item| item.label == "md5").unwrap();
+    let Some(Documentation::String(documentation)) = &md5.documentation else {
+        panic!("expected MD5 completion documentation");
+    };
+    assert!(documentation.contains("cryptographically broken"));
+    assert!(documentation.contains("Legacy compatibility"));
+}

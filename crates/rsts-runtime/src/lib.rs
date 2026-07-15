@@ -26,6 +26,10 @@ mod async_payload;
 mod cli;
 mod cors;
 mod crypto;
+#[cfg(feature = "benchmarking")]
+pub mod crypto_bench;
+#[cfg(feature = "fuzzing")]
+pub mod crypto_fuzz;
 mod env;
 mod executor;
 mod figlet;

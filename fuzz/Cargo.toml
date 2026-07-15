@@ -1,0 +1,42 @@
+[package]
+name = "rsts-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rsts-runtime = { path = "../crates/rsts-runtime", features = ["fuzzing"] }
+
+[[bin]]
+name = "crypto_phc"
+path = "fuzz_targets/crypto_phc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crypto_jwt_jwk"
+path = "fuzz_targets/crypto_jwt_jwk.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crypto_aes_envelope"
+path = "fuzz_targets/crypto_aes_envelope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crypto_utf8_ffi"
+path = "fuzz_targets/crypto_utf8_ffi.rs"
+test = false
+doc = false
+bench = false

@@ -2255,6 +2255,7 @@ impl Parser {
                 // expr.method(args)
                 Some(Token::Dot) => {
                     self.advance();
+                    let method_start = self.start_span();
                     let method = match self.advance() {
                         Some(Token::Ident(s)) => s.clone(),
                         Some(token) if keyword_as_name(token).is_some() => {
@@ -2262,6 +2263,7 @@ impl Parser {
                         }
                         other => return Err(format!("Expected method name, found {other:?}")),
                     };
+                    let method_span = self.finish_span(method_start);
                     let type_args = if matches!(self.peek(), Some(Token::Lt)) {
                         let mark = self.mark();
                         match self.parse_type_arguments() {
@@ -2282,6 +2284,7 @@ impl Parser {
                         expr = ExprKind::MethodCall {
                             object: Box::new(expr),
                             method,
+                            method_span,
                             type_args,
                             args,
                         }

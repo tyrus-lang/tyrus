@@ -19,7 +19,7 @@ Importa utilidades criptográficas desde `rsts:crypto`. Entrada inválida, fallo
 
 `hmac.sha256`, `hmac.sha384` y `hmac.sha512` aceptan `string | u8[]` tanto para datos como para la clave. Las copias temporales de claves controladas por el runtime se ponen a cero después de usarlas.
 
-`digest.create("sha256" | "sha384" | "sha512")` devuelve un `DigestStream`. Llama a `update(data)`, `digest()` y `reset()` según sea necesario y después llama a `dispose()` exactamente una vez para liberar el handle nativo. Los algoritmos desconocidos se rechazan con `ERR_CRYPTO_DIGEST_ALGORITHM`.
+`digest.create("sha256" | "sha384" | "sha512")` devuelve un `DigestStream`. Llama a `update(data)`, `digest()` y `reset()` según sea necesario. El handle nativo se libera automáticamente al final de su ámbito léxico; `dispose()` permite la liberación anticipada determinista y debe llamarse como máximo una vez. Los algoritmos desconocidos se rechazan con `ERR_CRYPTO_DIGEST_ALGORITHM`.
 
 ## Comparación en tiempo constante
 

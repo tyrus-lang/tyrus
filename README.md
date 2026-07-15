@@ -1312,7 +1312,7 @@ OpenAPI, Swagger UI, Redis, and cache integrations are not part of this HTTP pha
 
 ### Cryptography (`rsts:crypto`)
 
-`rsts:crypto` exposes `encodeUtf8`, `decodeUtf8`, `timingSafeEqual`, `digest`, `hmac`, `rand`, `cipher`, `argon2`, and `jwt`. Digest and HMAC accept both strings and byte arrays; incremental digests must be released with `dispose()`. `timingSafeEqual` compares equal-length byte sequences without content-dependent early exit, but intentionally reveals whether lengths differ.
+`rsts:crypto` exposes `encodeUtf8`, `decodeUtf8`, `timingSafeEqual`, `digest`, `hmac`, `rand`, `cipher`, `argon2`, and `jwt`. Digest and HMAC accept both strings and byte arrays; incremental digest handles are released automatically at the end of their lexical scope, while `dispose()` permits deterministic early release. `timingSafeEqual` compares equal-length byte sequences without content-dependent early exit, but intentionally reveals whether lengths differ.
 
 AES encryption uses 32-byte keys, a fresh CSPRNG nonce, authenticated optional AAD, and a versioned native envelope. Use `decryptText` only for UTF-8 plaintext and `decryptBytes` for arbitrary binary data. Authentication is completed before plaintext is returned. Inputs are limited to 64 MiB and `randomBytes` is limited to 16 MiB.
 

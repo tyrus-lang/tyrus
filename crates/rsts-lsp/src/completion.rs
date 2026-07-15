@@ -294,7 +294,11 @@ pub(super) fn member_completion_items(
                     );
                 }
                 if let Some(members) = native_static_member_names(&import.source, &imported) {
-                    return Some(native_static_completion_items(receiver.as_str(), members));
+                    return Some(native_static_completion_items(
+                        receiver.as_str(),
+                        members,
+                        Some((&import.source, &imported)),
+                    ));
                 }
             }
         }
@@ -322,13 +326,18 @@ pub(super) fn member_completion_items(
                     .collect(),
             );
         }
-        if let Some(members) = symbol
+        if let Some((module, imported)) = symbol
             .import_source
             .as_deref()
             .zip(symbol.imported_name.as_deref())
-            .and_then(|(module, imported)| native_static_member_names(module, imported))
         {
-            return Some(native_static_completion_items(receiver.as_str(), members));
+            if let Some(members) = native_static_member_names(module, imported) {
+                return Some(native_static_completion_items(
+                    receiver.as_str(),
+                    members,
+                    Some((module, imported)),
+                ));
+            }
         }
     }
     let declared_type = declared_receiver_type(source, offset, &receiver);
@@ -364,14 +373,25 @@ pub(super) fn member_completion_items(
 fn native_static_completion_items(
     receiver: &str,
     members: Vec<(String, String)>,
+    native: Option<(&str, &str)>,
 ) -> Vec<CompletionItem> {
     members
         .into_iter()
-        .map(|(member, detail)| CompletionItem {
-            detail: Some(format!("({receiver}) {detail}")),
-            label: member,
-            kind: Some(CompletionItemKind::METHOD),
-            ..CompletionItem::default()
+        .map(|(member, detail)| {
+            let documentation = native
+                .and_then(|(module, namespace)| {
+                    (module == "rsts:crypto")
+                        .then(|| native_crypto_member_documentation(namespace, &member))
+                        .flatten()
+                })
+                .map(|value| Documentation::String(value.to_string()));
+            CompletionItem {
+                detail: Some(format!("({receiver}) {detail}")),
+                documentation,
+                label: member,
+                kind: Some(CompletionItemKind::METHOD),
+                ..CompletionItem::default()
+            }
         })
         .collect()
 }

@@ -601,6 +601,9 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_call(fn_val, &[stream.into()], "crypto.digest.dispose")
                     .unwrap();
+                if let ExprKind::Ident(name) = args[0].kind() {
+                    self.dispose_owned_native_binding(name);
+                }
                 Ok(stream)
             }
             _ => Err(format!("error: unknown crypto target `{target}`")),
@@ -629,6 +632,9 @@ impl<'ctx> Codegen<'ctx> {
                 | rsts_core::crypto::JWT_SIGN_TARGET
                 | rsts_core::crypto::JWT_VERIFY_TARGET
                 | rsts_core::crypto::JWT_DECODE_TARGET => Some(Type::Str),
+                rsts_core::crypto::DIGEST_CREATE_TARGET => {
+                    Some(Type::Named("DigestStream".to_string()))
+                }
                 _ => None,
             };
             if let Some(ty) = owned_type {

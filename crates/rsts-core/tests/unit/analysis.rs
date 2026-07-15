@@ -2,6 +2,39 @@ use super::*;
 use crate::span::Span;
 
 #[test]
+fn md5_security_warning_points_to_the_method_and_explains_safe_alternatives() {
+    let source = r#"import { digest } from "rsts:crypto";
+const legacy: u8[] = digest.md5("data");
+console.log(legacy.length);
+"#;
+    let import_types = HashMap::from([(
+        "digest".to_string(),
+        Type::Named("DigestNamespace".to_string()),
+    )]);
+    let import_interfaces = HashMap::from([(
+        "DigestNamespace".to_string(),
+        crate::crypto::digest_namespace_fields(),
+    )]);
+    let analysis = analyze_with_imports(source, &import_types, &import_interfaces, &HashMap::new());
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "crypto-insecure-md5")
+        .expect("expected MD5 security warning");
+    let start = source.find("md5").unwrap();
+    assert_eq!(diagnostic.range, start..start + 3);
+    assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("digest.sha256")));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("hmac.sha256")));
+}
+
+#[test]
 fn invalid_token_diagnostic_uses_lexer_range() {
     let source = "const value = 1_000_;\n";
     let analysis = analyze(source);
