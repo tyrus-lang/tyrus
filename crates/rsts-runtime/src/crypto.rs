@@ -13,7 +13,7 @@ use sha2::Digest;
 use std::ffi::CStr;
 use std::ptr;
 use std::sync::{Arc, Mutex, OnceLock};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
@@ -23,6 +23,7 @@ extern "C" {
 const MAX_CRYPTO_INPUT: usize = 64 * 1024 * 1024;
 const MAX_RANDOM_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PASSWORD_BYTES: usize = 1024;
+const MAX_PEPPER_BYTES: usize = 1024;
 const MAX_PHC_BYTES: usize = 4096;
 const MAX_JWT_BYTES: usize = 1024 * 1024;
 const MAX_JWT_SECRET_BYTES: usize = 64 * 1024;
@@ -88,6 +89,22 @@ pub(crate) unsafe fn bytes_from_raw(data: *const u8, length: usize) -> Result<Ch
 
 fn decode_utf8(bytes: &[u8]) -> Result<&str, ()> {
     std::str::from_utf8(bytes).map_err(|_| ())
+}
+
+fn fill_random_using(
+    destination: &mut [u8],
+    mut provider: impl FnMut(&mut [u8]) -> Result<(), ()>,
+) -> Result<(), ()> {
+    if provider(destination).is_err() {
+        destination.zeroize();
+        Err(())
+    } else {
+        Ok(())
+    }
+}
+
+fn fill_system_random(destination: &mut [u8]) -> Result<(), ()> {
+    fill_random_using(destination, |bytes| getrandom::fill(bytes).map_err(|_| ()))
 }
 
 unsafe fn write_array(output: *mut RstsArray, data: &[u8]) {
@@ -388,7 +405,7 @@ pub unsafe extern "C" fn rsts_crypto_rand_random_bytes(length: u32, output: *mut
         rsts_panic(c"ERR_CRYPTO_RANDOM_LIMIT".as_ptr());
     }
     let mut buf = Zeroizing::new(vec![0u8; length]);
-    if getrandom::fill(&mut buf).is_err() {
+    if fill_system_random(&mut buf).is_err() {
         rsts_panic(c"ERR_CRYPTO_RANDOM_FAILED".as_ptr());
     }
     write_array(output, &buf);
@@ -438,7 +455,7 @@ pub unsafe extern "C" fn rsts_crypto_cipher_aes_encrypt(
         rsts_panic(c"ERR_CRYPTO_INVALID_KEY_SIZE".as_ptr());
     };
     let mut nonce_bytes = Zeroizing::new([0u8; AES_NONCE_LENGTH]);
-    if getrandom::fill(&mut *nonce_bytes).is_err() {
+    if fill_system_random(&mut *nonce_bytes).is_err() {
         rsts_panic(c"ERR_CRYPTO_RANDOM_FAILED".as_ptr());
     }
     let nonce = Nonce::<Aes256Gcm>::from(*nonce_bytes);
@@ -566,45 +583,103 @@ pub unsafe extern "C" fn rsts_crypto_cipher_aes_decrypt_bytes(
 
 // ─── Argon2 ───
 
-#[no_mangle]
-pub unsafe extern "C" fn rsts_crypto_argon2_hash(
-    password_ptr: *const c_char,
-) -> *mut promise::RstsPromise {
-    let password = match cstr_to_string(password_ptr) {
-        Ok(s) if s.len() <= MAX_PASSWORD_BYTES => Zeroizing::new(s),
-        _ => {
-            return unsafe {
-                rsts_promise_reject(c"ERR_CRYPTO_ARGON2_FAILED: invalid password".as_ptr())
-            }
-        }
+unsafe fn argon2_input(
+    pointer: *const u8,
+    length: usize,
+    maximum: usize,
+) -> Result<Zeroizing<Vec<u8>>, ()> {
+    if length > maximum {
+        return Err(());
+    }
+    let bytes = bytes_from_raw(pointer, length)?;
+    Ok(Zeroizing::new(bytes.to_vec()))
+}
+
+fn hash_argon2id_with_salt(
+    password: &[u8],
+    pepper: Option<&[u8]>,
+    salt_bytes: &[u8],
+) -> Result<String, String> {
+    use argon2::password_hash::{PasswordHasher, SaltString};
+    let salt =
+        SaltString::encode_b64(salt_bytes).map_err(|_| "ERR_CRYPTO_ARGON2_FAILED".to_string())?;
+    let params = argon2::Params::new(
+        ARGON2_MEMORY_COST,
+        ARGON2_TIME_COST,
+        ARGON2_PARALLELISM,
+        Some(ARGON2_OUTPUT_LENGTH),
+    )
+    .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS".to_string())?;
+    let a2 = match pepper {
+        Some(secret) => argon2::Argon2::new_with_secret(
+            secret,
+            argon2::Algorithm::Argon2id,
+            argon2::Version::V0x13,
+            params,
+        )
+        .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS".to_string())?,
+        None => argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params),
     };
+    a2.hash_password(password, &salt)
+        .map(|hash| hash.to_string())
+        .map_err(|_| "ERR_CRYPTO_ARGON2_FAILED".to_string())
+}
+
+fn verify_argon2_password(
+    hash: &str,
+    password: &[u8],
+    pepper: Option<&[u8]>,
+) -> Result<bool, String> {
+    use argon2::password_hash::{PasswordHash, PasswordVerifier};
+    let parsed =
+        PasswordHash::new(hash).map_err(|_| "ERR_CRYPTO_ARGON2_INVALID_HASH".to_string())?;
+    let memory = parsed.params.get_decimal("m").unwrap_or(0);
+    let iterations = parsed.params.get_decimal("t").unwrap_or(0);
+    let parallelism = parsed.params.get_decimal("p").unwrap_or(0);
+    if memory == 0
+        || memory > 262_144
+        || iterations == 0
+        || iterations > 10
+        || parallelism == 0
+        || parallelism > 16
+    {
+        return Err("ERR_CRYPTO_ARGON2_PARAMETERS".to_string());
+    }
+    let a2 = match pepper {
+        Some(secret) => argon2::Argon2::new_with_secret(
+            secret,
+            argon2::Algorithm::Argon2id,
+            argon2::Version::V0x13,
+            argon2::Params::default(),
+        )
+        .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS".to_string())?,
+        None => argon2::Argon2::default(),
+    };
+    Ok(a2.verify_password(password, &parsed).is_ok())
+}
+
+fn start_argon2_hash(
+    password: Zeroizing<Vec<u8>>,
+    pepper: Option<Zeroizing<Vec<u8>>>,
+) -> *mut promise::RstsPromise {
     let Ok(permit) = argon2_slots().clone().try_acquire_owned() else {
-        return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_BUSY".as_ptr());
+        // SAFETY: the error code is a static NUL-terminated string.
+        return unsafe { rsts_promise_reject(c"ERR_CRYPTO_ARGON2_BUSY".as_ptr()) };
     };
     let promise = crate::rsts_promise_pending();
     unsafe { crate::rsts_promise_retain(promise) };
     let addr = promise as usize;
     executor().spawn(async move {
         let result = tokio::task::spawn_blocking(move || {
-            use argon2::password_hash::{PasswordHasher, SaltString};
             let _permit = permit;
             let mut salt_bytes = Zeroizing::new([0u8; ARGON2_SALT_LENGTH]);
-            getrandom::fill(&mut *salt_bytes)
+            fill_system_random(&mut *salt_bytes)
                 .map_err(|_| "ERR_CRYPTO_RANDOM_FAILED".to_string())?;
-            let salt = SaltString::encode_b64(&*salt_bytes)
-                .map_err(|_| "ERR_CRYPTO_ARGON2_FAILED".to_string())?;
-            let params = argon2::Params::new(
-                ARGON2_MEMORY_COST,
-                ARGON2_TIME_COST,
-                ARGON2_PARALLELISM,
-                Some(ARGON2_OUTPUT_LENGTH),
+            hash_argon2id_with_salt(
+                &password,
+                pepper.as_ref().map(|value| value.as_slice()),
+                &*salt_bytes,
             )
-            .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS".to_string())?;
-            let a2 =
-                argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
-            a2.hash_password(password.as_bytes(), &salt)
-                .map(|h| h.to_string())
-                .map_err(|e| format!("ERR_CRYPTO_ARGON2_FAILED: {e}"))
         })
         .await
         .map_err(|_| "ERR_CRYPTO_ARGON2_WORKER_FAILED".to_string())
@@ -625,52 +700,55 @@ pub unsafe extern "C" fn rsts_crypto_argon2_hash(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn rsts_crypto_argon2_verify(
-    hash_ptr: *const c_char,
-    password_ptr: *const c_char,
+pub unsafe extern "C" fn rsts_crypto_argon2_hash(
+    password_ptr: *const u8,
+    password_len: usize,
 ) -> *mut promise::RstsPromise {
-    let hash = match cstr_to_string(hash_ptr) {
-        Ok(s) if s.len() <= MAX_PHC_BYTES => s,
-        _ => {
-            return unsafe {
-                rsts_promise_reject(c"ERR_CRYPTO_ARGON2_FAILED: invalid hash".as_ptr())
-            }
-        }
+    let password = match argon2_input(password_ptr, password_len, MAX_PASSWORD_BYTES) {
+        Ok(password) => password,
+        Err(_) => return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_INVALID_PASSWORD".as_ptr()),
     };
-    let password = match cstr_to_string(password_ptr) {
-        Ok(s) if s.len() <= MAX_PASSWORD_BYTES => Zeroizing::new(s),
-        _ => {
-            return unsafe {
-                rsts_promise_reject(c"ERR_CRYPTO_ARGON2_FAILED: invalid password".as_ptr())
-            }
-        }
+    start_argon2_hash(password, None)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_crypto_argon2_hash_with_pepper(
+    password_ptr: *const u8,
+    password_len: usize,
+    pepper_ptr: *const u8,
+    pepper_len: usize,
+) -> *mut promise::RstsPromise {
+    let password = match argon2_input(password_ptr, password_len, MAX_PASSWORD_BYTES) {
+        Ok(password) => password,
+        Err(_) => return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_INVALID_PASSWORD".as_ptr()),
     };
+    let pepper = match argon2_input(pepper_ptr, pepper_len, MAX_PEPPER_BYTES) {
+        Ok(pepper) if !pepper.is_empty() => pepper,
+        _ => return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_INVALID_PEPPER".as_ptr()),
+    };
+    start_argon2_hash(password, Some(pepper))
+}
+
+fn start_argon2_verify(
+    hash: String,
+    password: Zeroizing<Vec<u8>>,
+    pepper: Option<Zeroizing<Vec<u8>>>,
+) -> *mut promise::RstsPromise {
     let Ok(permit) = argon2_slots().clone().try_acquire_owned() else {
-        return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_BUSY".as_ptr());
+        // SAFETY: the error code is a static NUL-terminated string.
+        return unsafe { rsts_promise_reject(c"ERR_CRYPTO_ARGON2_BUSY".as_ptr()) };
     };
     let promise = crate::rsts_promise_pending();
     unsafe { crate::rsts_promise_retain(promise) };
     let addr = promise as usize;
     executor().spawn(async move {
         let result = tokio::task::spawn_blocking(move || {
-            use argon2::password_hash::{PasswordHash, PasswordVerifier};
             let _permit = permit;
-            let parsed =
-                PasswordHash::new(&hash).map_err(|e| format!("ERR_CRYPTO_ARGON2_FAILED: {e}"))?;
-            let memory = parsed.params.get_decimal("m").unwrap_or(0);
-            let iterations = parsed.params.get_decimal("t").unwrap_or(0);
-            let parallelism = parsed.params.get_decimal("p").unwrap_or(0);
-            if memory == 0
-                || memory > 262_144
-                || iterations == 0
-                || iterations > 10
-                || parallelism == 0
-                || parallelism > 16
-            {
-                return Err("ERR_CRYPTO_ARGON2_PARAMETERS".to_string());
-            }
-            let a2 = argon2::Argon2::default();
-            Ok(a2.verify_password(password.as_bytes(), &parsed).is_ok())
+            verify_argon2_password(
+                &hash,
+                &password,
+                pepper.as_ref().map(|value| value.as_slice()),
+            )
         })
         .await
         .map_err(|_| "ERR_CRYPTO_ARGON2_WORKER_FAILED".to_string())
@@ -688,6 +766,58 @@ pub unsafe extern "C" fn rsts_crypto_argon2_verify(
         }
     });
     promise
+}
+
+unsafe fn read_argon2_hash(hash_ptr: *const c_char) -> Result<String, *mut promise::RstsPromise> {
+    let hash = match cstr_to_string(hash_ptr) {
+        Ok(s) if s.len() <= MAX_PHC_BYTES => s,
+        _ => {
+            return Err(rsts_promise_reject(
+                c"ERR_CRYPTO_ARGON2_INVALID_HASH".as_ptr(),
+            ))
+        }
+    };
+    Ok(hash)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_crypto_argon2_verify(
+    hash_ptr: *const c_char,
+    password_ptr: *const u8,
+    password_len: usize,
+) -> *mut promise::RstsPromise {
+    let hash = match read_argon2_hash(hash_ptr) {
+        Ok(hash) => hash,
+        Err(promise) => return promise,
+    };
+    let password = match argon2_input(password_ptr, password_len, MAX_PASSWORD_BYTES) {
+        Ok(password) => password,
+        Err(_) => return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_INVALID_PASSWORD".as_ptr()),
+    };
+    start_argon2_verify(hash, password, None)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_crypto_argon2_verify_with_pepper(
+    hash_ptr: *const c_char,
+    password_ptr: *const u8,
+    password_len: usize,
+    pepper_ptr: *const u8,
+    pepper_len: usize,
+) -> *mut promise::RstsPromise {
+    let hash = match read_argon2_hash(hash_ptr) {
+        Ok(hash) => hash,
+        Err(promise) => return promise,
+    };
+    let password = match argon2_input(password_ptr, password_len, MAX_PASSWORD_BYTES) {
+        Ok(password) => password,
+        Err(_) => return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_INVALID_PASSWORD".as_ptr()),
+    };
+    let pepper = match argon2_input(pepper_ptr, pepper_len, MAX_PEPPER_BYTES) {
+        Ok(pepper) if !pepper.is_empty() => pepper,
+        _ => return rsts_promise_reject(c"ERR_CRYPTO_ARGON2_INVALID_PEPPER".as_ptr()),
+    };
+    start_argon2_verify(hash, password, Some(pepper))
 }
 
 pub(crate) fn argon2_hash_needs_rehash(hash: &str) -> Result<bool, ()> {
@@ -724,6 +854,87 @@ pub unsafe extern "C" fn rsts_crypto_argon2_needs_rehash(hash_ptr: *const c_char
 
 // ─── JWT ───
 
+fn validate_jwt_secret(secret: &[u8]) -> Result<(), &'static CStr> {
+    if secret.len() < 32 {
+        Err(c"ERR_CRYPTO_JWT_WEAK_KEY")
+    } else if secret.len() > MAX_JWT_SECRET_BYTES {
+        Err(c"ERR_CRYPTO_JWT_INPUT_TOO_LARGE")
+    } else {
+        Ok(())
+    }
+}
+
+fn sign_jwt_hs256(payload: &str, secret: &[u8], issued_at: u64) -> Result<String, &'static CStr> {
+    validate_jwt_secret(secret)?;
+    if payload.len() > MAX_JWT_BYTES {
+        return Err(c"ERR_CRYPTO_JWT_INPUT_TOO_LARGE");
+    }
+    let mut claims: serde_json::Value =
+        serde_json::from_str(payload).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_PAYLOAD")?;
+    if !claims.is_object() {
+        return Err(c"ERR_CRYPTO_JWT_INVALID_PAYLOAD");
+    }
+    if claims.get("iat").is_none() {
+        claims["iat"] = serde_json::Value::Number(issued_at.into());
+    }
+    let header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
+    jsonwebtoken::encode(
+        &header,
+        &claims,
+        &jsonwebtoken::EncodingKey::from_secret(secret),
+    )
+    .map_err(|_| c"ERR_CRYPTO_JWT_SIGN_FAILED")
+}
+
+fn verify_jwt_hs256(token: &str, secret: &[u8]) -> Result<String, &'static CStr> {
+    validate_jwt_secret(secret)?;
+    if token.len() > MAX_JWT_BYTES {
+        return Err(c"ERR_CRYPTO_JWT_INPUT_TOO_LARGE");
+    }
+    let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
+    validation.required_spec_claims.clear();
+    match jsonwebtoken::decode::<serde_json::Value>(
+        token,
+        &jsonwebtoken::DecodingKey::from_secret(secret),
+        &validation,
+    ) {
+        Ok(data) if data.claims.is_object() => {
+            serde_json::to_string(&data.claims).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_CLAIMS")
+        }
+        Ok(_) => Err(c"ERR_CRYPTO_JWT_INVALID_CLAIMS"),
+        Err(error) => {
+            use jsonwebtoken::errors::ErrorKind;
+            Err(match error.kind() {
+                ErrorKind::InvalidSignature => c"ERR_CRYPTO_JWT_INVALID_SIGNATURE",
+                ErrorKind::ExpiredSignature => c"ERR_CRYPTO_JWT_EXPIRED",
+                ErrorKind::InvalidAlgorithm | ErrorKind::MissingAlgorithm => {
+                    c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"
+                }
+                ErrorKind::MissingRequiredClaim(_)
+                | ErrorKind::InvalidClaimFormat(_)
+                | ErrorKind::InvalidIssuer
+                | ErrorKind::InvalidAudience
+                | ErrorKind::InvalidSubject
+                | ErrorKind::ImmatureSignature => c"ERR_CRYPTO_JWT_INVALID_CLAIMS",
+                _ => c"ERR_CRYPTO_JWT_MALFORMED",
+            })
+        }
+    }
+}
+
+fn decode_jwt_unverified(token: &str) -> Result<String, &'static CStr> {
+    if token.len() > MAX_JWT_BYTES {
+        return Err(c"ERR_CRYPTO_JWT_INPUT_TOO_LARGE");
+    }
+    match jsonwebtoken::dangerous::insecure_decode::<serde_json::Value>(token) {
+        Ok(data) if data.claims.is_object() => {
+            serde_json::to_string(&data.claims).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_CLAIMS")
+        }
+        Ok(_) => Err(c"ERR_CRYPTO_JWT_INVALID_CLAIMS"),
+        Err(_) => Err(c"ERR_CRYPTO_JWT_MALFORMED"),
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn rsts_crypto_jwt_sign(
     payload_ptr: *const c_char,
@@ -735,35 +946,13 @@ pub unsafe extern "C" fn rsts_crypto_jwt_sign(
         cstr_to_string(secret_ptr)
             .unwrap_or_else(|_| rsts_panic(c"ERR_CRYPTO_JWT_INVALID_KEY".as_ptr())),
     );
-    if secret.len() < 32 {
-        rsts_panic(c"ERR_CRYPTO_JWT_WEAK_KEY".as_ptr());
-    }
-    if payload_str.len() > MAX_JWT_BYTES || secret.len() > MAX_JWT_SECRET_BYTES {
-        rsts_panic(c"ERR_CRYPTO_JWT_INPUT_TOO_LARGE".as_ptr());
-    }
-    let mut claims: serde_json::Value = match serde_json::from_str(&payload_str) {
-        Ok(v) => v,
-        Err(_) => rsts_panic(c"ERR_CRYPTO_JWT_INVALID_PAYLOAD".as_ptr()),
-    };
-    if !claims.is_object() {
-        rsts_panic(c"ERR_CRYPTO_JWT_INVALID_PAYLOAD".as_ptr());
-    }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_else(|_| rsts_panic(c"ERR_CRYPTO_CLOCK_FAILED".as_ptr()))
         .as_secs();
-    if claims.get("iat").is_none() {
-        claims["iat"] = serde_json::Value::Number(now.into());
-    }
-    let header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
-    match jsonwebtoken::encode(
-        &header,
-        &claims,
-        &jsonwebtoken::EncodingKey::from_secret(secret.as_bytes()),
-    ) {
-        Ok(t) => string_to_cstr(t),
-        Err(_) => rsts_panic(c"ERR_CRYPTO_JWT_SIGN_FAILED".as_ptr()),
-    }
+    let token = sign_jwt_hs256(&payload_str, secret.as_bytes(), now)
+        .unwrap_or_else(|error| rsts_panic(error.as_ptr()));
+    string_to_cstr(token)
 }
 
 #[no_mangle]
@@ -777,41 +966,8 @@ pub unsafe extern "C" fn rsts_crypto_jwt_verify(
         cstr_to_string(secret_ptr)
             .unwrap_or_else(|_| rsts_panic(c"ERR_CRYPTO_JWT_INVALID_KEY".as_ptr())),
     );
-    if secret.len() < 32 {
-        rsts_panic(c"ERR_CRYPTO_JWT_WEAK_KEY".as_ptr());
-    }
-    if token.len() > MAX_JWT_BYTES || secret.len() > MAX_JWT_SECRET_BYTES {
-        rsts_panic(c"ERR_CRYPTO_JWT_INPUT_TOO_LARGE".as_ptr());
-    }
-    let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
-    validation.required_spec_claims.clear();
-    let result = match jsonwebtoken::decode::<serde_json::Value>(
-        &token,
-        &jsonwebtoken::DecodingKey::from_secret(secret.as_bytes()),
-        &validation,
-    ) {
-        Ok(data) if data.claims.is_object() => serde_json::to_string(&data.claims)
-            .unwrap_or_else(|_| rsts_panic(c"ERR_CRYPTO_JWT_INVALID_CLAIMS".as_ptr())),
-        Ok(_) => rsts_panic(c"ERR_CRYPTO_JWT_INVALID_CLAIMS".as_ptr()),
-        Err(error) => {
-            use jsonwebtoken::errors::ErrorKind;
-            let code = match error.kind() {
-                ErrorKind::InvalidSignature => c"ERR_CRYPTO_JWT_INVALID_SIGNATURE",
-                ErrorKind::ExpiredSignature => c"ERR_CRYPTO_JWT_EXPIRED",
-                ErrorKind::InvalidAlgorithm | ErrorKind::MissingAlgorithm => {
-                    c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"
-                }
-                ErrorKind::MissingRequiredClaim(_)
-                | ErrorKind::InvalidClaimFormat(_)
-                | ErrorKind::InvalidIssuer
-                | ErrorKind::InvalidAudience
-                | ErrorKind::InvalidSubject
-                | ErrorKind::ImmatureSignature => c"ERR_CRYPTO_JWT_INVALID_CLAIMS",
-                _ => c"ERR_CRYPTO_JWT_MALFORMED",
-            };
-            rsts_panic(code.as_ptr())
-        }
-    };
+    let result = verify_jwt_hs256(&token, secret.as_bytes())
+        .unwrap_or_else(|error| rsts_panic(error.as_ptr()));
     string_to_cstr(result)
 }
 
@@ -821,15 +977,7 @@ pub unsafe extern "C" fn rsts_crypto_jwt_decode_unverified(
 ) -> *mut c_char {
     let token = cstr_to_string(token_ptr)
         .unwrap_or_else(|_| rsts_panic(c"ERR_CRYPTO_JWT_MALFORMED".as_ptr()));
-    if token.len() > MAX_JWT_BYTES {
-        rsts_panic(c"ERR_CRYPTO_JWT_INPUT_TOO_LARGE".as_ptr());
-    }
-    let result = match jsonwebtoken::dangerous::insecure_decode::<serde_json::Value>(&token) {
-        Ok(data) if data.claims.is_object() => serde_json::to_string(&data.claims)
-            .unwrap_or_else(|_| rsts_panic(c"ERR_CRYPTO_JWT_INVALID_CLAIMS".as_ptr())),
-        Ok(_) => rsts_panic(c"ERR_CRYPTO_JWT_INVALID_CLAIMS".as_ptr()),
-        Err(_) => rsts_panic(c"ERR_CRYPTO_JWT_MALFORMED".as_ptr()),
-    };
+    let result = decode_jwt_unverified(&token).unwrap_or_else(|error| rsts_panic(error.as_ptr()));
     string_to_cstr(result)
 }
 
@@ -1139,6 +1287,72 @@ mod tests {
     }
 
     #[test]
+    fn argon2_supports_binary_passwords_and_requires_the_matching_pepper() {
+        let password = b"binary\0password";
+        let pepper = b"application-pepper";
+        let hash = hash_argon2id_with_salt(password, Some(pepper), b"0123456789abcdef")
+            .expect("peppered hash must be created");
+        assert_eq!(
+            verify_argon2_password(&hash, password, Some(pepper)),
+            Ok(true)
+        );
+        assert_eq!(
+            verify_argon2_password(&hash, b"wrong", Some(pepper)),
+            Ok(false)
+        );
+        assert_eq!(verify_argon2_password(&hash, password, None), Ok(false));
+        assert_eq!(
+            verify_argon2_password(&hash, password, Some(b"wrong-pepper")),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    fn argon2id_matches_rfc_9106_version_19_vector() {
+        use argon2::{Algorithm, Argon2, AssociatedData, ParamsBuilder, Version};
+
+        let params = ParamsBuilder::new()
+            .m_cost(32)
+            .t_cost(3)
+            .p_cost(4)
+            .data(AssociatedData::new(&[0x04; 12]).unwrap())
+            .build()
+            .unwrap();
+        let argon2 =
+            Argon2::new_with_secret(&[0x03; 8], Algorithm::Argon2id, Version::V0x13, params)
+                .unwrap();
+        let mut output = [0u8; 32];
+        argon2
+            .hash_password_into(&[0x01; 32], &[0x02; 16], &mut output)
+            .unwrap();
+        assert_eq!(
+            output.as_slice(),
+            hex_bytes("0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659")
+        );
+    }
+
+    #[test]
+    fn argon2_rejects_oversized_input_before_reading_it() {
+        let byte = 7u8;
+        assert!(
+            unsafe { argon2_input(&byte, MAX_PASSWORD_BYTES + 1, MAX_PASSWORD_BYTES) }.is_err()
+        );
+        assert!(unsafe { argon2_input(&byte, MAX_PEPPER_BYTES + 1, MAX_PEPPER_BYTES) }.is_err());
+        assert!(unsafe { argon2_input(std::ptr::null(), 1, MAX_PASSWORD_BYTES) }.is_err());
+    }
+
+    #[test]
+    fn argon2_concurrency_limit_rejects_instead_of_queueing() {
+        let slots = Arc::new(tokio::sync::Semaphore::new(4));
+        let permits = (0..4)
+            .map(|_| slots.clone().try_acquire_owned().unwrap())
+            .collect::<Vec<_>>();
+        assert!(slots.clone().try_acquire_owned().is_err());
+        drop(permits);
+        assert!(slots.try_acquire_owned().is_ok());
+    }
+
+    #[test]
     fn aes_envelope_authenticates_header_payload_and_aad() {
         let key = [7u8; AES_KEY_LENGTH];
         let aad = b"record:42";
@@ -1210,6 +1424,32 @@ mod tests {
     }
 
     #[test]
+    fn aes256_gcm_matches_nist_empty_plaintext_vector() {
+        use aes_gcm::{
+            aead::{Aead, Nonce, Payload},
+            Aes256Gcm, KeyInit,
+        };
+
+        let cipher = Aes256Gcm::new_from_slice(&[0u8; AES_KEY_LENGTH]).unwrap();
+        let nonce = Nonce::<Aes256Gcm>::from([0u8; AES_NONCE_LENGTH]);
+        let ciphertext = cipher
+            .encrypt(&nonce, Payload { msg: &[], aad: &[] })
+            .unwrap();
+        assert_eq!(ciphertext, hex_bytes("530f8afbc74536b9a963b4f1c4cb738b"));
+    }
+
+    #[test]
+    fn injected_entropy_failure_never_exposes_a_partially_filled_buffer() {
+        let mut destination = [0u8; AES_NONCE_LENGTH];
+        let result = fill_random_using(&mut destination, |bytes| {
+            bytes[..4].copy_from_slice(&[1, 2, 3, 4]);
+            Err(())
+        });
+        assert_eq!(result, Err(()));
+        assert_eq!(destination, [0u8; AES_NONCE_LENGTH]);
+    }
+
+    #[test]
     fn digest_stream_can_digest_reset_and_be_disposed() {
         let algorithm = CString::new("sha256").unwrap();
         unsafe {
@@ -1246,6 +1486,59 @@ mod tests {
             assert!(take_string(decoded).contains(r#""sub":"user-42""#));
             free(token.cast());
         }
+    }
+
+    #[test]
+    fn jwt_rejects_weak_keys_malformed_inputs_wrong_signatures_and_expired_tokens() {
+        let secret = b"0123456789abcdef0123456789abcdef";
+        let wrong_secret = b"fedcba9876543210fedcba9876543210";
+
+        assert_eq!(
+            sign_jwt_hs256("{}", b"short", 1).unwrap_err(),
+            c"ERR_CRYPTO_JWT_WEAK_KEY"
+        );
+        assert_eq!(
+            sign_jwt_hs256("[]", secret, 1).unwrap_err(),
+            c"ERR_CRYPTO_JWT_INVALID_PAYLOAD"
+        );
+        assert_eq!(
+            decode_jwt_unverified("not-a-token").unwrap_err(),
+            c"ERR_CRYPTO_JWT_MALFORMED"
+        );
+
+        let token = sign_jwt_hs256(r#"{"sub":"user-42"}"#, secret, 123).unwrap();
+        assert_eq!(
+            verify_jwt_hs256(&token, wrong_secret).unwrap_err(),
+            c"ERR_CRYPTO_JWT_INVALID_SIGNATURE"
+        );
+        assert!(verify_jwt_hs256(&token, secret)
+            .unwrap()
+            .contains(r#""iat":123"#));
+
+        let expired = sign_jwt_hs256(r#"{"exp":1}"#, secret, 1).unwrap();
+        assert_eq!(
+            verify_jwt_hs256(&expired, secret).unwrap_err(),
+            c"ERR_CRYPTO_JWT_EXPIRED"
+        );
+    }
+
+    #[test]
+    fn jwt_hs256_verification_rejects_algorithm_confusion() {
+        let secret = b"0123456789abcdef0123456789abcdef";
+        assert!(matches!(
+            verify_jwt_hs256("eyJhbGciOiJub25lIn0.e30.", secret).unwrap_err(),
+            error if error == c"ERR_CRYPTO_JWT_INVALID_ALGORITHM" || error == c"ERR_CRYPTO_JWT_MALFORMED"
+        ));
+        let token = jsonwebtoken::encode(
+            &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS384),
+            &serde_json::json!({"sub": "user-42"}),
+            &jsonwebtoken::EncodingKey::from_secret(secret),
+        )
+        .unwrap();
+        assert_eq!(
+            verify_jwt_hs256(&token, secret).unwrap_err(),
+            c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"
+        );
     }
 
     #[test]
@@ -1286,6 +1579,26 @@ mod tests {
             validate_random_int_range(7, -3),
             Err("ERR_CRYPTO_INVALID_RANGE")
         );
+    }
+
+    #[test]
+    fn random_identifiers_remain_unique_in_large_batches() {
+        let mut uuid_v4 = std::collections::HashSet::new();
+        let mut uuid_v7 = std::collections::HashSet::new();
+        let mut ulids = std::collections::HashSet::new();
+        for _ in 0..1_024 {
+            unsafe {
+                let v4 = take_string(rsts_crypto_rand_uuidv4());
+                let v7 = take_string(rsts_crypto_rand_uuidv7());
+                let ulid = take_string(rsts_crypto_rand_ulid());
+                assert_eq!(uuid::Uuid::parse_str(&v4).unwrap().get_version_num(), 4);
+                assert_eq!(uuid::Uuid::parse_str(&v7).unwrap().get_version_num(), 7);
+                assert_eq!(ulid.len(), 26);
+                assert!(uuid_v4.insert(v4));
+                assert!(uuid_v7.insert(v7));
+                assert!(ulids.insert(ulid));
+            }
+        }
     }
 
     #[test]

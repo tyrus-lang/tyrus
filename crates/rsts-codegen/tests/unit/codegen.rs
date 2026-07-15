@@ -31,6 +31,13 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
             const equal: boolean = timingSafeEqual(bytes, decrypted);
             const migrate: boolean = argon2.needsRehash("$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
         }
+        async function passwordFlow(): Promise<void> {
+            const pepper: u8[] = [1, 2, 3, 4];
+            const hash: string = await argon2.hashWithPepper("password", pepper);
+            const valid: boolean = await argon2.verifyWithPepper(hash, "password", pepper);
+            console.log(valid);
+            return;
+        }
     "#;
     let root = std::env::temp_dir().join(format!("rsts-crypto-source-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -47,6 +54,8 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
         "rsts_crypto_cipher_aes_decrypt_bytes",
         "rsts_crypto_timing_safe_equal",
         "rsts_crypto_argon2_needs_rehash",
+        "rsts_crypto_argon2_hash_with_pepper",
+        "rsts_crypto_argon2_verify_with_pepper",
     ] {
         assert!(ir.contains(symbol), "missing `{symbol}` in generated IR");
     }

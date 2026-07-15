@@ -35,7 +35,7 @@ Importe utilitários criptográficos de `rsts:crypto`. Entrada inválida, falha 
 
 ## Hashing de senhas
 
-`argon2.hash(password: string): Promise<string>` usa Argon2id com salt aleatório de 16 bytes e o perfil versionado `m=65536`, `t=3`, `p=4`, com saída de 32 bytes. Senhas são limitadas a 1.024 bytes em UTF-8. `argon2.verify(hash, password): Promise<boolean>` limita strings PHC a 4 KiB e rejeita parâmetros não confiáveis acima de 256 MiB, 10 iterações ou 16 lanes antes de alocar o trabalho solicitado. `argon2.needsRehash(hash: string): boolean` valida a string PHC e informa se algoritmo, versão, parâmetros, tamanho do salt ou tamanho da saída diferem do perfil atual.
+`argon2.hash(password: string | u8[]): Promise<string>` usa Argon2id com salt aleatório de 16 bytes e o perfil versionado `m=65536`, `t=3`, `p=4`, com saída de 32 bytes. Senhas textuais e binárias são limitadas a 1.024 bytes. `argon2.verify(hash, password: string | u8[]): Promise<boolean>` limita strings PHC a 4 KiB e rejeita parâmetros não confiáveis acima de 256 MiB, 10 iterações ou 16 lanes antes de alocar o trabalho solicitado. `argon2.hashWithPepper(password, pepper)` e `argon2.verifyWithPepper(hash, password, pepper)` aceitam um pepper binário não vazio de até 1.024 bytes; armazene-o e rotacione-o separadamente dos hashes de senha. `argon2.needsRehash(hash: string): boolean` valida a string PHC e informa se algoritmo, versão, parâmetros, tamanho do salt ou tamanho da saída diferem do perfil atual.
 
 No máximo quatro operações Argon2 executam simultaneamente. Chamadas adicionais são rejeitadas com `ERR_CRYPTO_ARGON2_BUSY` em vez de formar uma fila ilimitada de CPU ou memória.
 

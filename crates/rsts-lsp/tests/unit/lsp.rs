@@ -2633,3 +2633,20 @@ fn crypto_member_completion_documents_md5_as_legacy_only() {
     assert!(documentation.contains("cryptographically broken"));
     assert!(documentation.contains("Legacy compatibility"));
 }
+
+#[test]
+fn crypto_argon2_completion_documents_pepper_storage_and_limits() {
+    let source = "import { argon2 as passwords } from \"rsts:crypto\";\npasswords.";
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+    let hash_with_pepper = items
+        .iter()
+        .find(|item| item.label == "hashWithPepper")
+        .unwrap();
+    assert!(hash_with_pepper.detail.as_deref().unwrap().contains("u8[]"));
+    let Some(Documentation::String(documentation)) = &hash_with_pepper.documentation else {
+        panic!("expected Argon2 completion documentation");
+    };
+    assert!(documentation.contains("bounded blocking pool"));
+    assert!(documentation.contains("stored separately"));
+}

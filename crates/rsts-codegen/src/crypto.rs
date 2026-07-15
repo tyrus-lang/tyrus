@@ -392,15 +392,15 @@ impl<'ctx> Codegen<'ctx> {
                 if args.len() != 1 {
                     return Err("error: `argon2.hash` expects 1 argument".into());
                 }
-                let pw = self.emit_string_arg(&args[0])?;
+                let pw = self.emit_bytes_as_ptr_len(&args[0])?;
                 let fn_val = self.declare_libc_fn(
                     "rsts_crypto_argon2_hash",
-                    &[pointer.into()],
+                    &[pointer.into(), self.usize_type().into()],
                     Some(pointer.into()),
                 );
                 let result = self
                     .builder
-                    .build_call(fn_val, &[pw.into()], "crypto.argon2.hash")
+                    .build_call(fn_val, &[pw.0.into(), pw.1.into()], "crypto.argon2.hash")
                     .unwrap()
                     .try_as_basic_value()
                     .basic()
@@ -413,20 +413,93 @@ impl<'ctx> Codegen<'ctx> {
                     return Err("error: `argon2.verify` expects 2 arguments".into());
                 }
                 let hash = self.emit_string_arg(&args[0])?;
-                let pw = self.emit_string_arg(&args[1])?;
+                let pw = self.emit_bytes_as_ptr_len(&args[1])?;
                 let fn_val = self.declare_libc_fn(
                     "rsts_crypto_argon2_verify",
-                    &[pointer.into(), pointer.into()],
+                    &[pointer.into(), pointer.into(), self.usize_type().into()],
                     Some(pointer.into()),
                 );
                 let result = self
                     .builder
-                    .build_call(fn_val, &[hash.into(), pw.into()], "crypto.argon2.verify")
+                    .build_call(
+                        fn_val,
+                        &[hash.into(), pw.0.into(), pw.1.into()],
+                        "crypto.argon2.verify",
+                    )
                     .unwrap()
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
                 Ok(result)
+            }
+            rsts_core::crypto::ARGON2_HASH_WITH_PEPPER_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `argon2.hashWithPepper` expects 2 arguments".into());
+                }
+                let password = self.emit_bytes_as_ptr_len(&args[0])?;
+                let pepper = self.emit_bytes_as_ptr_len(&args[1])?;
+                let fn_val = self.declare_libc_fn(
+                    "rsts_crypto_argon2_hash_with_pepper",
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                        self.usize_type().into(),
+                    ],
+                    Some(pointer.into()),
+                );
+                Ok(self
+                    .builder
+                    .build_call(
+                        fn_val,
+                        &[
+                            password.0.into(),
+                            password.1.into(),
+                            pepper.0.into(),
+                            pepper.1.into(),
+                        ],
+                        "crypto.argon2.hash.pepper",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap())
+            }
+            rsts_core::crypto::ARGON2_VERIFY_WITH_PEPPER_TARGET => {
+                if args.len() != 3 {
+                    return Err("error: `argon2.verifyWithPepper` expects 3 arguments".into());
+                }
+                let hash = self.emit_string_arg(&args[0])?;
+                let password = self.emit_bytes_as_ptr_len(&args[1])?;
+                let pepper = self.emit_bytes_as_ptr_len(&args[2])?;
+                let fn_val = self.declare_libc_fn(
+                    "rsts_crypto_argon2_verify_with_pepper",
+                    &[
+                        pointer.into(),
+                        pointer.into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                        self.usize_type().into(),
+                    ],
+                    Some(pointer.into()),
+                );
+                Ok(self
+                    .builder
+                    .build_call(
+                        fn_val,
+                        &[
+                            hash.into(),
+                            password.0.into(),
+                            password.1.into(),
+                            pepper.0.into(),
+                            pepper.1.into(),
+                        ],
+                        "crypto.argon2.verify.pepper",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap())
             }
             // argon2.needsRehash(hash) -> boolean
             rsts_core::crypto::ARGON2_NEEDS_REHASH_TARGET => {

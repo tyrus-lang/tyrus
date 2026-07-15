@@ -115,7 +115,19 @@ fn exposes_only_the_final_crypto_surface() {
     let Type::Function { params, .. } = &hash.ty else {
         panic!("argon2.hash must be a function");
     };
-    assert_eq!(params, &[Type::Str]);
+    assert_eq!(
+        params,
+        &[Type::Union(vec![
+            Type::Str,
+            Type::Array(Box::new(Type::U8))
+        ])]
+    );
+    for method in ["hashWithPepper", "verifyWithPepper"] {
+        assert!(
+            argon2.iter().any(|field| field.name == method),
+            "missing Argon2 method `{method}`"
+        );
+    }
     let needs_rehash = argon2
         .iter()
         .find(|field| field.name == "needsRehash")

@@ -239,7 +239,7 @@ pub(super) fn native_crypto_member_documentation(
         ("digest", "create") => Some("Creates an incremental digest handle. The handle is dropped automatically at lexical scope exit; call `dispose()` only for deterministic early release."),
         ("hmac", _) => Some("Use an independently generated secret key with sufficient entropy. HMAC authenticates data; a plain digest does not."),
         ("cipher", _) => Some("AES-256-GCM requires a 32-byte key and authenticates the versioned envelope plus optional AAD before exposing plaintext. Rotate keys and never reuse externally managed nonces."),
-        ("argon2", "hash" | "verify") => Some("Argon2id runs on a bounded blocking pool with explicit password, PHC, parameter, memory, and concurrency limits."),
+        ("argon2", "hash" | "verify" | "hashWithPepper" | "verifyWithPepper") => Some("Argon2id runs on a bounded blocking pool with explicit password, pepper, PHC, parameter, memory, and concurrency limits. Pepper material must be stored separately from password hashes."),
         ("argon2", "needsRehash") => Some("Call only after successful password verification. This inexpensive check compares the stored PHC profile with the current Argon2id profile."),
         ("jwt", "decodeUnverified") => Some("Danger: this method does not authenticate the token. Its attacker-controlled claims must never be used for authorization or trusted decisions."),
         ("jwt", "sign" | "verify") => Some("The current JWT surface is HS256-only and requires at least 32 bytes of secret material. Validate application-specific issuer, audience, and authorization policy separately."),
