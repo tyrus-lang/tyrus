@@ -2892,6 +2892,30 @@ fn emits_readonly_non_copy_function_arguments_without_consuming_callers() {
 }
 
 #[test]
+fn emits_for_of_over_a_tuple_without_allocating() {
+    let source = r#"
+        const main = (): void => {
+            const point: [i32, i32, i32] = [10, 20, 30];
+            for (const value of point) {
+                console.log(value);
+            }
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+
+    let output = std::env::temp_dir().join(format!("rsts-tuple-forof-{}", std::process::id()));
+    compile(&program, "tuple_forof", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    // The tuple is spilled to a stack slot and walked in place: no heap buffer
+    // is allocated to iterate it.
+    assert!(ir.contains("forof_tuple"));
+    assert!(ir.contains("forof.cond"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_in_place_field_mutation() {
     let source = r#"
         interface Line {

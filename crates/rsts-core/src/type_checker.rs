@@ -2733,10 +2733,14 @@ impl TypeChecker {
                 let iterable_ty = self.check_expr(iterable);
                 let element_ty = match &iterable_ty {
                     ValueType::Known(Type::Array(element)) => Some(element.as_ref().clone()),
-                    // Iterating a deeply readonly array yields readonly elements,
-                    // keeping `readonly` transitive through `for...of`.
+                    // A tuple iterates its fixed positions; the binding takes the
+                    // unified element type.
+                    ValueType::Known(Type::Tuple(elements)) => Some(tuple_element_type(elements)),
+                    // Iterating a deeply readonly array or tuple yields readonly
+                    // elements, keeping `readonly` transitive through `for...of`.
                     ValueType::Known(Type::Readonly(inner)) => match inner.as_ref() {
                         Type::Array(element) => Some(deep_readonly(element.as_ref().clone())),
+                        Type::Tuple(elements) => Some(deep_readonly(tuple_element_type(elements))),
                         _ => None,
                     },
                     ValueType::Array(values) => infer_array_element_type(values),
@@ -2755,7 +2759,7 @@ impl TypeChecker {
                     self.error(
                         "E0308",
                         format!(
-                            "for...of requires an array, set or map, found `{}`",
+                            "for...of requires an array, tuple, set or map, found `{}`",
                             iterable_ty.display()
                         ),
                         expression_subject(iterable),
@@ -9689,6 +9693,18 @@ fn literal_value_type(expr: &Expr) -> ValueType {
         ExprKind::Null => ValueType::Null,
         _ => ValueType::Unknown,
     }
+}
+
+/// The element type seen when a tuple is consumed as a sequence (`for...of`, and
+/// the array read methods). A homogeneous tuple yields its element type; a
+/// heterogeneous one unifies the positions into a union, so reading a position
+/// has to discriminate.
+pub(crate) fn tuple_element_type(elements: &[Type]) -> Type {
+    elements
+        .iter()
+        .cloned()
+        .reduce(common_const_array_element_type)
+        .unwrap_or(Type::Never)
 }
 
 fn common_const_array_element_type(left: Type, right: Type) -> Type {

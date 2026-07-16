@@ -1263,6 +1263,33 @@ impl<'ctx> Codegen<'ctx> {
         let array_type = self
             .expr_type_hint(iterable)
             .ok_or_else(|| "error: cannot infer array type for for...of".to_string())?;
+        let i64_type = self.context.i64_type();
+        // A tuple has no heap buffer: it is a fixed inline struct. Spilling it to
+        // a stack slot lets the same indexed loop walk it, because a tuple whose
+        // positions all share one type is laid out contiguously with no padding.
+        if let Type::Tuple(elements) = transparent_codegen_type(&array_type).clone() {
+            let element_type = self.tuple_iteration_element_type(&elements)?;
+            let element_llvm = self.llvm_type(&element_type);
+            let tuple = self.emit_expr(iterable)?.into_struct_value();
+            let slot = self
+                .builder
+                .build_alloca(
+                    self.llvm_type(&transparent_codegen_type(&array_type).clone()),
+                    "forof_tuple",
+                )
+                .unwrap();
+            self.builder.build_store(slot, tuple).unwrap();
+            let length = i64_type.const_int(elements.len() as u64, false);
+            return self.emit_for_of_indexed(
+                name,
+                slot,
+                element_llvm,
+                element_type,
+                length,
+                body,
+                fn_val,
+            );
+        }
         // A set iterates its values; a map iterates its `[K, V]` entries. Both
         // are materialized into an array and iterated the same way.
         let (array, element_type) =
@@ -1288,6 +1315,50 @@ impl<'ctx> Codegen<'ctx> {
             .build_extract_value(array, 1, "forof_length")
             .unwrap()
             .into_int_value();
+        return self.emit_for_of_indexed(
+            name,
+            data,
+            element_llvm,
+            element_type,
+            length,
+            body,
+            fn_val,
+        );
+    }
+
+    /// The single element type a tuple exposes when iterated. Only a tuple whose
+    /// positions all share one type can be walked by the indexed loop; a
+    /// heterogeneous tuple would need its union representation, which is not
+    /// lowered yet.
+    fn tuple_iteration_element_type(&self, elements: &[Type]) -> Result<Type, String> {
+        let mut resolved = elements.iter().map(|element| self.resolve_type(element));
+        let Some(first) = resolved.next() else {
+            return Err("error: cannot iterate an empty tuple".to_string());
+        };
+        for element in resolved {
+            if transparent_codegen_type(&element) != transparent_codegen_type(&first) {
+                return Err(
+                    "error: iterating a tuple whose positions have different types is not supported yet"
+                        .to_string(),
+                );
+            }
+        }
+        Ok(first)
+    }
+
+    /// The shared indexed `for...of` loop: `data` points at contiguous elements
+    /// and `length` is how many there are.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_for_of_indexed(
+        &mut self,
+        name: &str,
+        data: PointerValue<'ctx>,
+        element_llvm: BasicTypeEnum<'ctx>,
+        element_type: Type,
+        length: IntValue<'ctx>,
+        body: &[Stmt],
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
         let i64_type = self.context.i64_type();
         let index_slot = self.builder.build_alloca(i64_type, "forof_index").unwrap();
         self.builder

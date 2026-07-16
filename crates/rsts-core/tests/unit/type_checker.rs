@@ -1897,6 +1897,49 @@ fn rejects_mutating_method_through_a_readonly_array_index() {
 }
 
 #[test]
+fn iterates_a_tuple_with_for_of() {
+    let source = r#"
+        const point: [i32, i32, i32] = [10, 20, 30];
+        for (const value of point) {
+            const current: i32 = value;
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn unifies_heterogeneous_tuple_positions_when_iterating() {
+    // A heterogeneous tuple iterates as the union of its positions, so the
+    // binding cannot be used as one of them without narrowing.
+    let source = r#"
+        const pair: [i32, string] = [1, "a"];
+        for (const value of pair) {
+            const current: i32 = value;
+        }
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn keeps_readonly_transitive_when_iterating_a_readonly_tuple() {
+    let source = r#"
+        interface User {
+            tags: string[];
+        }
+
+        function build(): [User, User] {
+            return [{ tags: ["a"] }, { tags: ["b"] }];
+        }
+
+        const users: readonly [User, User] = build();
+        for (const user of users) {
+            user.tags.push("c");
+        }
+    "#;
+    assert_error(source, "E2540");
+}
+
+#[test]
 fn rejects_mutating_method_on_a_readonly_for_of_element() {
     let source = r#"
         interface User {
