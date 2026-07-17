@@ -1,0 +1,110 @@
+//! Native end-to-end coverage for async state-machine control flow.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+struct AsyncProject {
+    root: PathBuf,
+    name: String,
+}
+
+impl AsyncProject {
+    fn new(source: &str) -> Self {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let name = format!("async-runtime-{suffix}");
+        let root = std::env::temp_dir().join(&name);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("tyrus.json"),
+            format!(
+                r#"{{
+  "project": {{
+    "name": "{name}",
+    "version": "0.1.0",
+    "authors": [],
+    "description": "Async runtime integration test"
+  }},
+  "security": {{
+    "envFile": ".env",
+    "envSealed": false
+  }},
+  "dependencies": {{}}
+}}
+"#
+            ),
+        )
+        .unwrap();
+        fs::write(root.join(".env"), "").unwrap();
+        fs::write(root.join("src/main.tyr"), source).unwrap();
+        Self { root, name }
+    }
+
+    fn build(&self) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_tyrus"))
+            .arg("build")
+            .current_dir(&self.root)
+            .output()
+            .unwrap()
+    }
+
+    fn run(&self) -> Output {
+        Command::new(self.root.join("target").join(&self.name))
+            .output()
+            .unwrap()
+    }
+}
+
+impl Drop for AsyncProject {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn rejected_try_can_suspend_repeatedly_inside_catch_and_run_finally_once() {
+    let project = AsyncProject::new(
+        r#"async function flow(): Promise<void> {
+    try {
+        await Promise.reject<void>({ message: "boom" });
+    } catch (error: Error) {
+        const first: string = await Promise.resolve<string>("first");
+        const second: string = await Promise.resolve<string>(first);
+        console.log(error.message);
+        console.log(second);
+    } finally {
+        const finalValue: string = await Promise.resolve<string>("finally");
+        await Promise.resolve();
+        console.log(finalValue);
+    }
+}
+
+async function main(): Promise<void> {
+    await flow();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "boom\nfirst\nfinally\n"
+    );
+    assert!(output.stderr.is_empty());
+}
