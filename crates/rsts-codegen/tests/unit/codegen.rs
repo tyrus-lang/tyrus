@@ -14,7 +14,7 @@ fn compile_error(source: &str) -> String {
 #[test]
 fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     let source = r#"
-        import { argon2, digest, hmac, cipher, timingSafeEqual } from "rsts:crypto";
+        import { argon2, cipher, decodeUtf8, digest, encodeUtf8, hmac, rand, timingSafeEqual } from "rsts:crypto";
         function main(): void {
             try {
                 const bytes: u8[] = [0, 1, 2, 0, 255];
@@ -24,13 +24,31 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
                     16, 17, 18, 19, 20, 21, 22, 23,
                     24, 25, 26, 27, 28, 29, 30, 31
                 ];
+                const encoded: u8[] = encodeUtf8("abc");
+                const decoded: string = decodeUtf8(encoded);
                 const textHash: u8[] = digest.sha256("abc");
                 const binaryHash: u8[] = digest.sha256(bytes);
+                const hash384: u8[] = digest.sha384(bytes);
+                const hash512: u8[] = digest.sha512(bytes);
+                const legacyHash: u8[] = digest.md5(bytes);
                 const mac: u8[] = hmac.sha256(bytes, key);
+                const mac384: u8[] = hmac.sha384(bytes, key);
+                const mac512: u8[] = hmac.sha512(bytes, key);
+                const stream: DigestStream = digest.create("sha256");
+                stream.update(bytes);
+                const streamed: u8[] = stream.digest();
+                stream.reset();
+                stream.dispose();
                 const encrypted: u8[] = cipher.aes.encrypt(bytes, key);
                 const decrypted: u8[] = cipher.aes.decryptBytes(encrypted, key);
                 const equal: boolean = timingSafeEqual(bytes, decrypted);
                 const equalText: boolean = timingSafeEqual("same", "same");
+                const randomBytes: u8[] = rand.randomBytes(16);
+                const randomInteger: i64 = rand.randomInt(-10, 10);
+                const randomFloat: f64 = rand.randomFloat();
+                const uuid4: string = rand.uuidv4();
+                const uuid7: string = rand.uuidv7();
+                const ulid: string = rand.ulid();
                 const migrate: boolean = argon2.needsRehash("$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
             } catch (error: Error) {
                 console.error(error.message);
@@ -59,8 +77,26 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     compile(&program, "crypto_abi", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     for symbol in [
+        "rsts_crypto_encode_utf8",
+        "rsts_crypto_decode_utf8",
         "rsts_crypto_digest_sha256",
+        "rsts_crypto_digest_sha384",
+        "rsts_crypto_digest_sha512",
+        "rsts_crypto_digest_md5",
         "rsts_crypto_hmac_sha256",
+        "rsts_crypto_hmac_sha384",
+        "rsts_crypto_hmac_sha512",
+        "rsts_crypto_digest_create",
+        "rsts_crypto_digest_stream_update",
+        "rsts_crypto_digest_stream_digest",
+        "rsts_crypto_digest_stream_reset",
+        "rsts_crypto_digest_stream_free",
+        "rsts_crypto_rand_random_bytes",
+        "rsts_crypto_rand_random_int",
+        "rsts_crypto_rand_random_float",
+        "rsts_crypto_rand_uuidv4",
+        "rsts_crypto_rand_uuidv7",
+        "rsts_crypto_rand_ulid",
         "rsts_crypto_cipher_aes_encrypt",
         "rsts_crypto_cipher_aes_decrypt_bytes",
         "rsts_crypto_timing_safe_equal",

@@ -88,6 +88,25 @@ pub fn aes_round_trip(data: &[u8], aad: &[u8]) -> Vec<u8> {
     }
 }
 
+pub fn aes_encrypt_one_shot(data: &[u8], aad: &[u8]) -> Vec<u8> {
+    use aes_gcm::{
+        aead::{Aead, Payload},
+        Aes256Gcm, KeyInit, Nonce,
+    };
+    let cipher = Aes256Gcm::new_from_slice(&[0x5a; 32]).unwrap();
+    cipher
+        .encrypt(&Nonce::from([0x42; 12]), Payload { msg: data, aad })
+        .unwrap()
+}
+
+pub fn aes_encrypt_in_place(data: &mut Vec<u8>, aad: &[u8]) {
+    use aes_gcm::{aead::AeadInOut, Aes256Gcm, KeyInit, Nonce};
+    let cipher = Aes256Gcm::new_from_slice(&[0x5a; 32]).unwrap();
+    cipher
+        .encrypt_in_place(&Nonce::from([0x42; 12]), aad, data)
+        .unwrap();
+}
+
 pub fn argon2id(password: &[u8]) -> String {
     use argon2::password_hash::{PasswordHasher, SaltString};
     let salt = SaltString::encode_b64(b"benchmark-salt!").unwrap();

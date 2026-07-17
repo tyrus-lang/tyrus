@@ -474,6 +474,87 @@ pub extern "C" fn rsts_crypto_rand_random_float() -> f64 {
 
 // ─── Cipher (AES-256-GCM) ───
 
+#[cfg(test)]
+fn encrypt_aes_gcm_raw(
+    plaintext: &[u8],
+    key: &[u8],
+    nonce: &[u8; AES_NONCE_LENGTH],
+    aad: &[u8],
+) -> Result<Vec<u8>, &'static CStr> {
+    use aes_gcm::{
+        aead::{Aead, Nonce, Payload},
+        Aes256Gcm, KeyInit,
+    };
+    if key.len() != AES_KEY_LENGTH {
+        return Err(c"ERR_CRYPTO_INVALID_KEY_SIZE");
+    }
+    let key = Zeroizing::new(key.to_vec());
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| c"ERR_CRYPTO_INVALID_KEY_SIZE")?;
+    cipher
+        .encrypt(
+            &Nonce::<Aes256Gcm>::from(*nonce),
+            Payload {
+                msg: plaintext,
+                aad,
+            },
+        )
+        .map_err(|_| c"ERR_CRYPTO_ENCRYPTION_FAILED")
+}
+
+fn encrypt_aes_gcm_in_place(
+    plaintext_and_ciphertext: &mut [u8],
+    key: &[u8],
+    nonce: &[u8; AES_NONCE_LENGTH],
+    aad: &[u8],
+) -> Result<[u8; AES_TAG_LENGTH], &'static CStr> {
+    use aes_gcm::{
+        aead::{AeadInOut, Nonce},
+        Aes256Gcm, KeyInit,
+    };
+    if key.len() != AES_KEY_LENGTH {
+        return Err(c"ERR_CRYPTO_INVALID_KEY_SIZE");
+    }
+    let key = Zeroizing::new(key.to_vec());
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| c"ERR_CRYPTO_INVALID_KEY_SIZE")?;
+    let tag = cipher
+        .encrypt_inout_detached(
+            &Nonce::<Aes256Gcm>::from(*nonce),
+            aad,
+            plaintext_and_ciphertext.into(),
+        )
+        .map_err(|_| c"ERR_CRYPTO_ENCRYPTION_FAILED")?;
+    let mut tag_bytes = [0u8; AES_TAG_LENGTH];
+    tag_bytes.copy_from_slice(&tag);
+    Ok(tag_bytes)
+}
+
+fn decrypt_aes_gcm_raw(
+    ciphertext_and_tag: &[u8],
+    key: &[u8],
+    nonce: &[u8; AES_NONCE_LENGTH],
+    aad: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, &'static CStr> {
+    use aes_gcm::{
+        aead::{Aead, Nonce, Payload},
+        Aes256Gcm, KeyInit,
+    };
+    if key.len() != AES_KEY_LENGTH {
+        return Err(c"ERR_CRYPTO_INVALID_KEY_SIZE");
+    }
+    let key = Zeroizing::new(key.to_vec());
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| c"ERR_CRYPTO_INVALID_KEY_SIZE")?;
+    cipher
+        .decrypt(
+            &Nonce::<Aes256Gcm>::from(*nonce),
+            Payload {
+                msg: ciphertext_and_tag,
+                aad,
+            },
+        )
+        .map(Zeroizing::new)
+        .map_err(|_| c"ERR_CRYPTO_DECRYPTION_FAILED")
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn rsts_crypto_cipher_aes_encrypt(
     data_ptr: *const u8,
@@ -484,10 +565,6 @@ pub unsafe extern "C" fn rsts_crypto_cipher_aes_encrypt(
     aad_len: usize,
     output: *mut RstsArray,
 ) {
-    use aes_gcm::{
-        aead::{Aead, Nonce, Payload},
-        Aes256Gcm, KeyInit,
-    };
     let (Ok(data), Ok(key), Ok(aad)) = (
         bytes_from_raw(data_ptr, data_len),
         bytes_from_raw(key_ptr, key_len),
@@ -498,34 +575,32 @@ pub unsafe extern "C" fn rsts_crypto_cipher_aes_encrypt(
     if key.len() != AES_KEY_LENGTH {
         crypto_error!(c"ERR_CRYPTO_INVALID_KEY_SIZE", ());
     }
-    let key = Zeroizing::new(key.to_vec());
-    let Ok(cipher) = Aes256Gcm::new_from_slice(&key) else {
-        crypto_error!(c"ERR_CRYPTO_INVALID_KEY_SIZE", ());
-    };
     let mut nonce_bytes = Zeroizing::new([0u8; AES_NONCE_LENGTH]);
     if fill_system_random(&mut *nonce_bytes).is_err() {
         crypto_error!(c"ERR_CRYPTO_RANDOM_FAILED", ());
     }
-    let nonce = Nonce::<Aes256Gcm>::from(*nonce_bytes);
     let mut authenticated_data = Vec::with_capacity(AES_ENVELOPE_HEADER.len() + aad.len());
     authenticated_data.extend_from_slice(AES_ENVELOPE_HEADER);
     authenticated_data.extend_from_slice(&aad);
-    match cipher.encrypt(
-        &nonce,
-        Payload {
-            msg: &data,
-            aad: &authenticated_data,
-        },
+    let ciphertext_start = AES_ENVELOPE_HEADER.len() + AES_NONCE_LENGTH;
+    let mut result = Vec::with_capacity(ciphertext_start + data.len() + AES_TAG_LENGTH);
+    result.extend_from_slice(AES_ENVELOPE_HEADER);
+    result.extend_from_slice(nonce_bytes.as_slice());
+    result.extend_from_slice(&data);
+    match encrypt_aes_gcm_in_place(
+        &mut result[ciphertext_start..],
+        &key,
+        &nonce_bytes,
+        &authenticated_data,
     ) {
-        Ok(mut ct) => {
-            let mut result =
-                Vec::with_capacity(AES_ENVELOPE_HEADER.len() + AES_NONCE_LENGTH + ct.len());
-            result.extend_from_slice(AES_ENVELOPE_HEADER);
-            result.extend_from_slice(nonce_bytes.as_slice());
-            result.append(&mut ct);
+        Ok(tag) => {
+            result.extend_from_slice(&tag);
             write_array(output, &result);
         }
-        Err(_) => crypto_error!(c"ERR_CRYPTO_ENCRYPTION_FAILED", ()),
+        Err(_) => {
+            result.zeroize();
+            crypto_error!(c"ERR_CRYPTO_ENCRYPTION_FAILED", ());
+        }
     }
 }
 
@@ -534,10 +609,6 @@ pub(crate) fn decrypt_aes_bytes(
     key: &[u8],
     aad: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, &'static CStr> {
-    use aes_gcm::{
-        aead::{Aead, Nonce, Payload},
-        Aes256Gcm, KeyInit,
-    };
     if key.len() != AES_KEY_LENGTH {
         return Err(c"ERR_CRYPTO_INVALID_KEY_SIZE");
     }
@@ -547,24 +618,18 @@ pub(crate) fn decrypt_aes_bytes(
     }
     let nonce_start = AES_ENVELOPE_HEADER.len();
     let ciphertext_start = nonce_start + AES_NONCE_LENGTH;
-    let nonce: &Nonce<Aes256Gcm> = envelope[nonce_start..ciphertext_start]
+    let nonce: &[u8; AES_NONCE_LENGTH] = envelope[nonce_start..ciphertext_start]
         .try_into()
         .map_err(|_| c"ERR_CRYPTO_INVALID_ENVELOPE")?;
-    let key = Zeroizing::new(key.to_vec());
-    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| c"ERR_CRYPTO_INVALID_KEY_SIZE")?;
     let mut authenticated_data = Vec::with_capacity(AES_ENVELOPE_HEADER.len() + aad.len());
     authenticated_data.extend_from_slice(AES_ENVELOPE_HEADER);
     authenticated_data.extend_from_slice(aad);
-    cipher
-        .decrypt(
-            nonce,
-            Payload {
-                msg: &envelope[ciphertext_start..],
-                aad: &authenticated_data,
-            },
-        )
-        .map(Zeroizing::new)
-        .map_err(|_| c"ERR_CRYPTO_DECRYPTION_FAILED")
+    decrypt_aes_gcm_raw(
+        &envelope[ciphertext_start..],
+        key,
+        nonce,
+        &authenticated_data,
+    )
 }
 
 unsafe fn decrypt_aes(
@@ -2332,6 +2397,16 @@ mod tests {
             let last = envelope.len() - 1;
             envelope[last] ^= 1;
             assert!(decrypt_aes_bytes(&envelope, &key, aad).is_err());
+            envelope[last] ^= 1;
+            let mut truncated_ciphertext = envelope.clone();
+            truncated_ciphertext.remove(AES_ENVELOPE_HEADER.len() + AES_NONCE_LENGTH);
+            assert!(decrypt_aes_bytes(&truncated_ciphertext, &key, aad).is_err());
+            assert!(decrypt_aes_bytes(&envelope[..envelope.len() - 1], &key, aad).is_err());
+            let mut truncated_nonce = Vec::from(AES_ENVELOPE_HEADER.as_slice());
+            truncated_nonce.extend_from_slice(
+                &envelope[AES_ENVELOPE_HEADER.len()..][..AES_NONCE_LENGTH - 1 + AES_TAG_LENGTH],
+            );
+            assert!(decrypt_aes_bytes(&truncated_nonce, &key, aad).is_err());
             assert!(decrypt_aes_bytes(&envelope[..AES_ENVELOPE_HEADER.len()], &key, aad).is_err());
         }
     }
@@ -2412,6 +2487,57 @@ mod tests {
             .encrypt(&nonce, Payload { msg: &[], aad: &[] })
             .unwrap();
         assert_eq!(ciphertext, hex_bytes("530f8afbc74536b9a963b4f1c4cb738b"));
+    }
+
+    #[test]
+    fn aes256_gcm_passes_every_supported_project_wycheproof_vector() {
+        let corpus: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/wycheproof/aes_gcm_test.json")).unwrap();
+        let mut executed = 0usize;
+        let mut valid = 0usize;
+        let mut invalid = 0usize;
+        for group in corpus["testGroups"].as_array().unwrap() {
+            if group["keySize"] != 256 || group["ivSize"] != 96 || group["tagSize"] != 128 {
+                continue;
+            }
+            for test in group["tests"].as_array().unwrap() {
+                let test_id = test["tcId"].as_u64().unwrap();
+                let key = hex_bytes(test["key"].as_str().unwrap());
+                let nonce: [u8; AES_NONCE_LENGTH] =
+                    hex_bytes(test["iv"].as_str().unwrap()).try_into().unwrap();
+                let aad = hex_bytes(test["aad"].as_str().unwrap());
+                let plaintext = hex_bytes(test["msg"].as_str().unwrap());
+                let mut ciphertext_and_tag = hex_bytes(test["ct"].as_str().unwrap());
+                ciphertext_and_tag.extend(hex_bytes(test["tag"].as_str().unwrap()));
+                match test["result"].as_str().unwrap() {
+                    "valid" => {
+                        assert_eq!(
+                            encrypt_aes_gcm_raw(&plaintext, &key, &nonce, &aad).unwrap(),
+                            ciphertext_and_tag,
+                            "Wycheproof tcId {test_id} encryption mismatch"
+                        );
+                        assert_eq!(
+                            decrypt_aes_gcm_raw(&ciphertext_and_tag, &key, &nonce, &aad)
+                                .unwrap()
+                                .as_slice(),
+                            plaintext,
+                            "Wycheproof tcId {test_id} decryption mismatch"
+                        );
+                        valid += 1;
+                    }
+                    "invalid" => {
+                        assert!(
+                            decrypt_aes_gcm_raw(&ciphertext_and_tag, &key, &nonce, &aad).is_err(),
+                            "Wycheproof tcId {test_id} accepted invalid ciphertext"
+                        );
+                        invalid += 1;
+                    }
+                    result => panic!("unexpected Wycheproof result `{result}`"),
+                }
+                executed += 1;
+            }
+        }
+        assert_eq!((executed, valid, invalid), (66, 39, 27));
     }
 
     #[test]
@@ -2672,6 +2798,67 @@ mod tests {
         assert_eq!(
             verify_jwt(&token, secret, &JwtVerifyOptions::default()).unwrap_err(),
             c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"
+        );
+    }
+
+    #[test]
+    fn jwt_round_trips_every_supported_algorithm_with_standard_pem_keys() {
+        fn round_trip(algorithm: jsonwebtoken::Algorithm, private_key: &[u8], public_key: &[u8]) {
+            let sign_options = JwtSignOptions {
+                algorithm: Some(algorithm),
+                no_timestamp: true,
+                ..JwtSignOptions::default()
+            };
+            let token = sign_jwt(
+                r#"{"sub":"algorithm-matrix"}"#,
+                private_key,
+                1,
+                &sign_options,
+            )
+            .unwrap_or_else(|error| panic!("{algorithm:?} signing failed: {error:?}"));
+            let verify_options = JwtVerifyOptions {
+                algorithms: vec![algorithm],
+                ..JwtVerifyOptions::default()
+            };
+            let claims = verify_jwt(&token, public_key, &verify_options)
+                .unwrap_or_else(|error| panic!("{algorithm:?} verification failed: {error:?}"));
+            assert!(
+                claims.contains(r#""sub":"algorithm-matrix""#),
+                "{algorithm:?} returned unexpected claims"
+            );
+        }
+
+        let secret = b"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        for algorithm in [
+            jsonwebtoken::Algorithm::HS256,
+            jsonwebtoken::Algorithm::HS384,
+            jsonwebtoken::Algorithm::HS512,
+        ] {
+            round_trip(algorithm, secret, secret);
+        }
+        let rsa_private = include_bytes!("../tests/keys/rsa-private.pem");
+        let rsa_public = include_bytes!("../tests/keys/rsa-public.pem");
+        for algorithm in [
+            jsonwebtoken::Algorithm::RS256,
+            jsonwebtoken::Algorithm::RS384,
+            jsonwebtoken::Algorithm::RS512,
+        ] {
+            round_trip(algorithm, rsa_private, rsa_public);
+        }
+        round_trip(
+            jsonwebtoken::Algorithm::ES256,
+            include_bytes!("../tests/keys/es256-private.pem"),
+            include_bytes!("../tests/keys/es256-public.pem"),
+        );
+        round_trip(
+            jsonwebtoken::Algorithm::ES384,
+            include_bytes!("../tests/keys/es384-private.pem"),
+            include_bytes!("../tests/keys/es384-public.pem"),
+        );
+        round_trip(
+            jsonwebtoken::Algorithm::EdDSA,
+            include_bytes!("../tests/keys/eddsa-private.pem"),
+            include_bytes!("../tests/keys/eddsa-public.pem"),
         );
     }
 

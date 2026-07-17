@@ -44,12 +44,13 @@ impl CryptoProject {
         Self { root, name }
     }
 
-    fn build(&self) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_rsts"))
-            .arg("build")
-            .current_dir(&self.root)
-            .output()
-            .unwrap()
+    fn build(&self, release: bool) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rsts"));
+        command.arg("build");
+        if release {
+            command.arg("--release");
+        }
+        command.current_dir(&self.root).output().unwrap()
     }
 
     fn run(&self) -> Output {
@@ -75,6 +76,14 @@ function check(value: boolean): void {
     console.log("assert:", true);
 }
 
+function exerciseRepeatedCleanup(input: u8[]): void throws Error {
+    for (let index: i32 = 0; index < 1024; index++) {
+        const repeatedDigest: u8[] = digest.sha256(input);
+        const repeatedMac: u8[] = hmac.sha256(input, input);
+        timingSafeEqual(repeatedDigest, repeatedMac);
+    }
+}
+
 function runChecks(): void throws Error {
     const text: string = "cryptographic ✓";
     const encoded: u8[] = encodeUtf8(text);
@@ -89,6 +98,7 @@ function runChecks(): void throws Error {
     check(sha384.length === 48);
     check(sha512.length === 64);
     check(md5.length === 16);
+    exerciseRepeatedCleanup(sha256);
 
     const key: u8[] = [
         0, 1, 2, 3, 4, 5, 6, 7,
@@ -171,29 +181,33 @@ function main(): void {
 "#,
     );
 
-    let build = project.build();
-    assert!(
-        build.status.success(),
-        "build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let output = project.run();
-    assert!(
-        output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(stdout.lines().count(), 50, "unexpected stdout:\n{stdout}");
-    assert!(
-        stdout
-            .lines()
-            .all(|line| line == "true" || line == "assert: true"),
-        "unexpected stdout:\n{stdout}"
-    );
-    assert!(output.stderr.is_empty());
+    for release in [false, true] {
+        let build = project.build(release);
+        assert!(
+            build.status.success(),
+            "{} build failed:\nstdout:\n{}\nstderr:\n{}",
+            if release { "release" } else { "debug" },
+            String::from_utf8_lossy(&build.stdout),
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let output = project.run();
+        assert!(
+            output.status.success(),
+            "{} program failed:\nstdout:\n{}\nstderr:\n{}",
+            if release { "release" } else { "debug" },
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(stdout.lines().count(), 50, "unexpected stdout:\n{stdout}");
+        assert!(
+            stdout
+                .lines()
+                .all(|line| line == "true" || line == "assert: true"),
+            "unexpected stdout:\n{stdout}"
+        );
+        assert!(output.stderr.is_empty());
+    }
 }
 
 #[test]
@@ -235,7 +249,7 @@ async function main(): Promise<void> {
 "#,
     );
 
-    let build = project.build();
+    let build = project.build(false);
     assert!(
         build.status.success(),
         "build failed:\nstdout:\n{}\nstderr:\n{}",

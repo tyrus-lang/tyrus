@@ -1,4 +1,4 @@
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, Throughput};
 use rsts_runtime::crypto_bench;
 use std::hint::black_box;
 
@@ -24,6 +24,27 @@ fn crypto_throughput(criterion: &mut Criterion) {
             &payload,
             |bench, data| {
                 bench.iter(|| crypto_bench::aes_round_trip(black_box(data), black_box(aad)));
+            },
+        );
+        group.bench_with_input(
+            BenchmarkId::new("aes-256-gcm-one-shot", size),
+            &payload,
+            |bench, data| {
+                bench.iter(|| crypto_bench::aes_encrypt_one_shot(black_box(data), black_box(aad)));
+            },
+        );
+        group.bench_with_input(
+            BenchmarkId::new("aes-256-gcm-in-place", size),
+            &payload,
+            |bench, data| {
+                bench.iter_batched(
+                    || data.clone(),
+                    |mut buffer| {
+                        crypto_bench::aes_encrypt_in_place(black_box(&mut buffer), black_box(aad));
+                        black_box(buffer)
+                    },
+                    BatchSize::SmallInput,
+                );
             },
         );
     }
