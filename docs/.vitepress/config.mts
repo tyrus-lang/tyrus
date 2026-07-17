@@ -83,7 +83,7 @@ const searchTranslations = {
 }
 
 export default defineConfig({
-  title: 'rsts',
+  title: 'Tyrus',
   description: 'TypeScript syntax. Rust semantics.',
   cleanUrls: true,
   ignoreDeadLinks: false,

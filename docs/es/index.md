@@ -1,12 +1,12 @@
 ---
 title: Documentación en Español
-description: Documentación del lenguaje rsts en español.
+description: Documentación del lenguaje Tyrus en español.
 layout: home
 hero:
   text: '<span class="hero-line">Sintaxis TypeScript.</span><span class="hero-line">Semántica Rust.</span>'
   image:
     src: /rsts-logo.png
-    alt: Logotipo de rsts
+    alt: Logotipo de Tyrus
   actions:
     - theme: brand
       text: Empezar
@@ -27,7 +27,7 @@ features:
 <div>
 <p class="rsts-home-eyebrow">Lenguaje backend compilado para equipos TypeScript</p>
 <h2>Escribe código familiar. Entrega services nativos.</h2>
-<p>rsts conserva la forma de sintaxis que los desarrolladores TypeScript ya conocen y agrega ejecución nativa, semántica de memoria determinística, diagnósticos precisos y tooling enfocado en backend.</p>
+<p>Tyrus conserva la forma de sintaxis que los desarrolladores TypeScript ya conocen y agrega ejecución nativa, semántica de memoria determinística, diagnósticos precisos y tooling enfocado en backend.</p>
 <div class="rsts-home-metrics">
 <span><strong>Sin Garbage Collector</strong><small>ownership y borrowing</small></span>
 <span><strong>Sin Node.js</strong><small>módulos nativos de runtime</small></span>
@@ -83,7 +83,7 @@ let retries: u32 = 3; // [!code warning]
 console.log(retries);
 ```
 
-```text
+```bash
 error[E0308]: expected `u32`, found `string`
 warning[prefer-const]: `retries` is never reassigned
 ```
@@ -95,9 +95,7 @@ warning[prefer-const]: `retries` is never reassigned
 <p class="rsts-home-eyebrow">Empieza con un comando</p>
 
 ```bash
-rsts new service --target api
-cd service
-rsts run
+tyrus new
 ```
 
 </section>

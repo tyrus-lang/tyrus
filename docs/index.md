@@ -1,12 +1,12 @@
 ---
 title: English Documentation
-description: rsts language documentation in English.
+description: Tyrus language documentation in English.
 layout: home
 hero:
   text: '<span class="hero-line">TypeScript syntax.</span><span class="hero-line">Rust semantics.</span>'
   image:
     src: /rsts-logo.png
-    alt: rsts logo
+    alt: Tyrus logo
   actions:
     - theme: brand
       text: Start Building
@@ -27,7 +27,7 @@ features:
 <div>
 <p class="rsts-home-eyebrow">Compiled backend language for TypeScript teams</p>
 <h2>Write familiar code. Ship native services.</h2>
-<p>rsts keeps the syntax shape that TypeScript developers already know, then gives it native execution, deterministic memory semantics, precise diagnostics, and backend-focused tooling.</p>
+<p>Tyrus keeps the syntax shape that TypeScript developers already know, then gives it native execution, deterministic memory semantics, precise diagnostics, and backend-focused tooling.</p>
 <div class="rsts-home-metrics">
 <span><strong>No Garbage Collector</strong><small>ownership and borrowing</small></span>
 <span><strong>No Node.js</strong><small>native runtime modules</small></span>
@@ -83,7 +83,7 @@ let retries: u32 = 3; // [!code warning]
 console.log(retries);
 ```
 
-```text
+```bash
 error[E0308]: expected `u32`, found `string`
 warning[prefer-const]: `retries` is never reassigned
 ```
@@ -95,9 +95,7 @@ warning[prefer-const]: `retries` is never reassigned
 <p class="rsts-home-eyebrow">Start with one command</p>
 
 ```bash
-rsts new service --target api
-cd service
-rsts run
+tyrus new
 ```
 
 </section>

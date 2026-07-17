@@ -9770,7 +9770,9 @@ fn is_const_assertion_value(expr: &Expr) -> bool {
     }
 }
 
-fn const_assertion_type(expr: &Expr) -> Type {
+/// The type an `as const` expression produces. Shared with codegen so the value
+/// it emits matches the type the checker gave it.
+pub fn const_assertion_type(expr: &Expr) -> Type {
     match expr.kind() {
         ExprKind::StrLit(_)
         | ExprKind::IntLit(_)
@@ -9778,19 +9780,27 @@ fn const_assertion_type(expr: &Expr) -> Type {
         | ExprKind::FloatLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null => Type::Lit(Box::new(expr.clone())),
+        // `as const` on an array literal produces a fixed-length tuple: each
+        // position keeps its own literal type, matching TypeScript.
         ExprKind::ArrayLit(values) => {
-            let element = values
-                .iter()
-                .map(|value| match value {
-                    Expr {
-                        kind: ExprKind::Spread(inner),
-                        ..
-                    } => const_assertion_type(inner),
-                    other => const_assertion_type(other),
-                })
-                .reduce(common_const_array_element_type)
-                .unwrap_or(Type::Never);
-            Type::Readonly(Box::new(Type::Array(Box::new(element))))
+            let mut positions = Vec::new();
+            for value in values {
+                match value.kind() {
+                    // A spread contributes the positions of the array it
+                    // spreads, so the length stays known at compile time.
+                    ExprKind::Spread(inner) => match const_assertion_type(inner) {
+                        Type::Readonly(spread) => match *spread {
+                            Type::Tuple(mut spread_positions) => {
+                                positions.append(&mut spread_positions)
+                            }
+                            other => positions.push(other),
+                        },
+                        other => positions.push(other),
+                    },
+                    _ => positions.push(const_assertion_type(value)),
+                }
+            }
+            Type::Readonly(Box::new(Type::Tuple(positions)))
         }
         ExprKind::ObjectLit(fields) => Type::Object(
             fields
@@ -10575,6 +10585,15 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                     };
                 }
                 return is_assignable(expected, &ValueType::Known(*inner.clone()));
+            }
+            // A tuple fills an array whose element every position fits; the array
+            // copies it, so nothing is aliased. A readonly tuple is already held
+            // back above unless the target is readonly too, which keeps rule 5.
+            if let (Type::Array(element), Type::Tuple(positions)) = (expected, actual) {
+                return !positions.is_empty()
+                    && positions.iter().all(|position| {
+                        is_assignable(element, &ValueType::Known(position.clone()))
+                    });
             }
             match expected {
                 Type::Apply { name, args } if name == "HttpReply" && args.len() == 1 => {

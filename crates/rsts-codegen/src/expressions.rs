@@ -2376,7 +2376,21 @@ impl<'ctx> Codegen<'ctx> {
             Expr {
                 kind: ExprKind::ConstAssert(inner),
                 ..
-            } => self.emit_expr(inner),
+            } => {
+                // `[...] as const` is a tuple, so it is built as one rather than
+                // as the array literal it is written with.
+                if let ExprKind::ArrayLit(values) = inner.kind() {
+                    if let Type::Tuple(elements) =
+                        transparent_codegen_type(&rsts_core::type_checker::const_assertion_type(
+                            inner,
+                        ))
+                        .clone()
+                    {
+                        return self.emit_tuple_literal(values, &elements);
+                    }
+                }
+                self.emit_expr(inner)
+            }
             Expr {
                 kind: ExprKind::Spread(inner),
                 ..
@@ -5819,7 +5833,13 @@ impl<'ctx> Codegen<'ctx> {
             | ExprKind::PostfixDecr(inner) => self.expr_type_hint(inner),
             ExprKind::Ternary { then_expr, .. } => self.expr_type_hint(then_expr),
             ExprKind::TypeAssert { ty, .. } => Some(ty.clone()),
-            ExprKind::ConstAssert(inner) => self.expr_type_hint(inner),
+            // `as const` gives the expression a type of its own — literal types,
+            // and a fixed-length tuple for an array literal. The hint has to come
+            // from the same rule the checker used, or codegen would lay the value
+            // out as the untouched inner expression instead.
+            ExprKind::ConstAssert(inner) => {
+                Some(rsts_core::type_checker::const_assertion_type(inner))
+            }
             ExprKind::Spread(inner) => self.expr_type_hint(inner),
             ExprKind::Await(inner) => {
                 let promise = self.expr_type_hint(inner)?;
