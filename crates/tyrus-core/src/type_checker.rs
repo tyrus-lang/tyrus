@@ -9540,7 +9540,8 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
             ..
         } => {
             let try_has_await = first_await_in_block(try_body).is_some();
-            async_direct_void_await_block_is_lowerable(try_body)
+            (async_direct_void_await_block_is_lowerable(try_body)
+                || async_try_body_single_if_await_is_lowerable(try_body))
                 && (catch_body
                     .iter()
                     .all(|statement| first_await_in_statement(statement).is_none())
@@ -9594,6 +9595,28 @@ fn async_if_branch_await_is_lowerable(then_block: &[Stmt], else_block: Option<&[
         }
     }
     (body_awaits[0] > 0) != (body_awaits[1] > 0)
+}
+
+/// Whether a `try` body is exactly a single `if` whose branches suspend in the
+/// XOR shape the if-branch lowering accepts. Such a body reuses the if-branch
+/// state machine while routing a rejection to the local `catch`.
+fn async_try_body_single_if_await_is_lowerable(try_body: &[Stmt]) -> bool {
+    let [only] = try_body else {
+        return false;
+    };
+    let StmtKind::Expr(expression) = only.kind() else {
+        return false;
+    };
+    let ExprKind::If {
+        cond,
+        then_block,
+        else_block,
+    } = expression.kind()
+    else {
+        return false;
+    };
+    first_await_in_expr(cond).is_none()
+        && async_if_branch_await_is_lowerable(then_block, else_block.as_deref())
 }
 
 fn async_direct_void_await_block_is_lowerable(body: &[Stmt]) -> bool {

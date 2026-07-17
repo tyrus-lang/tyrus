@@ -1435,6 +1435,39 @@ fn unsupported_await_position_points_at_the_exact_suspension_with_help() {
 }
 
 #[test]
+fn await_inside_an_if_within_a_try_body_lowers() {
+    // A try body that is a single `if` with a suspending branch reuses the
+    // if-branch lowering and routes rejection to the local catch, so no
+    // `async-await-position-unsupported` is reported.
+    let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { try { if (flag) { await step(); } } catch (error: Error) { console.log(error.message); } }\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn await_in_both_branches_of_an_if_within_a_try_stays_unsupported() {
+    // The if-branch lowering only accepts one suspending branch (XOR), so a body
+    // that awaits in both branches is still reported as an unsupported position.
+    let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { try { if (flag) { await step(); } else { await step(); } } catch (error: Error) { console.log(error.message); } }\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn external_thenable_diagnostic_points_at_awaited_value_with_help() {
     let source = "interface Thenable { then: (value: i32) => void; } async function load(value: Thenable): Promise<void> { await value; }\n";
     let analysis = analyze(source);

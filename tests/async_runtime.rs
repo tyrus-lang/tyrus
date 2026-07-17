@@ -108,3 +108,52 @@ async function main(): Promise<void> {
     );
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn await_inside_an_if_within_a_try_routes_rejection_to_catch_and_runs_finally() {
+    let project = AsyncProject::new(
+        r#"function step(shouldFail: boolean): Promise<void> {
+    return shouldFail ? Promise.reject<void>({ message: "boom" }) : Promise.resolve();
+}
+
+async function run(shouldFail: boolean): Promise<void> {
+    try {
+        if (shouldFail) {
+            await step(true);
+        }
+    } catch (error: Error) {
+        console.log(error.message);
+    } finally {
+        console.log("cleanup");
+    }
+    console.log("done");
+}
+
+async function main(): Promise<void> {
+    await run(false);
+    await run(true);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // run(false): the if is skipped, finally runs, then done.
+    // run(true): the awaited step rejects, the catch handles it, finally runs, done.
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "cleanup\ndone\nboom\ncleanup\ndone\n"
+    );
+    assert!(output.stderr.is_empty());
+}

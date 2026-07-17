@@ -6274,6 +6274,48 @@ fn lowers_multiple_awaits_inside_async_finally_with_pending_completion_state() {
 }
 
 #[test]
+fn lowers_await_inside_an_if_within_a_try_body() {
+    // The try body is a single `if` whose suspending branch reuses the if-branch
+    // state machine, but a rejection routes to the local `catch` instead of
+    // propagating, and the `finally` runs once where the branches converge.
+    let source = r#"
+        function step(shouldFail: boolean): Promise<void> {
+            return shouldFail ? Promise.reject<void>({ message: "boom" }) : Promise.resolve();
+        }
+
+        async function run(shouldFail: boolean): Promise<void> {
+            try {
+                if (shouldFail) {
+                    await step(true);
+                }
+            } catch (error: Error) {
+                console.log(error.message);
+            } finally {
+                console.log("cleanup");
+            }
+        }
+
+        async function main(): Promise<void> {
+            await run(false);
+            await run(true);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-async-try-if-{}", std::process::id()));
+    compile(&program, "async_try_if", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // The if-branch machine is used inside the try, and both the fulfilled and the
+    // failed edges of the suspension are generated (the failed one is the catch).
+    assert!(ir.contains("async.if.selected"));
+    assert!(ir.contains("async.if.after"));
+    assert!(ir.contains("async.await.fulfilled"));
+    assert!(ir.contains("async.await.failed"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn rejects_the_promise_when_an_async_function_throws() {
     // A `throw` is lowered as a jump to a catch context kept in thread-local storage.
     // A poll function has none installed, so a throw that no `catch` of the async
