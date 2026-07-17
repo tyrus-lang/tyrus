@@ -1952,6 +1952,44 @@ fn exposes_the_array_read_surface_on_a_tuple() {
 }
 
 #[test]
+fn transforming_methods_on_a_tuple_return_an_array() {
+    // The result may have a different length than the receiver, so the fixed
+    // length is not carried over: these produce a normal, growable array.
+    let source = r#"
+        const point: [i32, i32, i32] = [10, 20, 30];
+        const part: i32[] = point.slice(1);
+        const more: i32[] = point.concat([40]);
+        const patched: i32[] = point.with(0, 99);
+        const flipped: i32[] = point.toReversed();
+        const ordered: i32[] = point.toSorted();
+        const doubled: i32[] = point.map((value: i32): i32 => value * 2);
+        const large: i32[] = point.filter((value: i32): boolean => value > 15);
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn a_transforming_method_on_a_tuple_does_not_produce_a_tuple() {
+    // `slice` returns an array, so it cannot be bound back to a tuple type.
+    let source = r#"
+        const point: [i32, i32, i32] = [10, 20, 30];
+        const same: [i32, i32, i32] = point.slice(0);
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn exposes_the_array_surface_on_a_string_tuple() {
+    let source = r#"
+        const names: [string, string] = ["Ada", "Grace"];
+        const joined: string = names.join(", ");
+        const has: boolean = names.includes("Ada");
+        const upper: string[] = names.map((name: string): string => name.toUpperCase());
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn rejects_a_mutating_method_on_a_tuple() {
     let source = r#"
         let point: [i32, i32] = [1, 2];
