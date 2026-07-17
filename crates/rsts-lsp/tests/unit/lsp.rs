@@ -1410,7 +1410,7 @@ fn completes_array_methods() {
 
 #[test]
 fn hides_mutating_methods_on_readonly_arrays() {
-    let items = readonly_array_completion_items();
+    let items = non_mutating_array_completion_items();
     // In-place mutators are gone.
     for mutating in [
         "push",
@@ -1442,6 +1442,22 @@ fn hides_mutating_methods_on_readonly_arrays() {
             "readonly array completion should still offer `{keep}`"
         );
     }
+}
+
+#[test]
+fn offers_the_non_mutating_array_surface_on_a_uniform_tuple() {
+    let items = member_completion_items_for_type(&Type::Tuple(vec![Type::I32, Type::I32])).unwrap();
+    assert!(items.iter().any(|item| item.label == "includes"));
+    assert!(items.iter().any(|item| item.label == "map"));
+    // Its length is fixed by its type, so nothing may grow or shrink it.
+    assert!(!items.iter().any(|item| item.label == "push"));
+    assert!(!items.iter().any(|item| item.label == "sort"));
+}
+
+#[test]
+fn offers_no_surface_on_a_mixed_tuple() {
+    // No single element type, so the array surface does not apply.
+    assert!(member_completion_items_for_type(&Type::Tuple(vec![Type::I32, Type::Str])).is_none());
 }
 
 #[test]

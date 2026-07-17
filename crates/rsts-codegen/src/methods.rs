@@ -558,7 +558,16 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_set_method(object, &element, method, args);
         }
 
-        if matches!(self.expr_type_hint(object), Some(Type::Array(_))) {
+        // A tuple reaches the array surface through a borrowed view, so it
+        // dispatches here too. `transparent_codegen_type` also lets a `readonly`
+        // receiver through: readonly is a rule the checker has already enforced,
+        // not a different representation.
+        if matches!(
+            self.expr_type_hint(object)
+                .as_ref()
+                .map(transparent_codegen_type),
+            Some(Type::Array(_) | Type::Tuple(_))
+        ) {
             return self.emit_array_method(object, method, args);
         }
 

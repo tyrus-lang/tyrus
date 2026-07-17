@@ -1550,6 +1550,16 @@ impl<'ctx> Codegen<'ctx> {
                 let object_type = self.expr_type_hint(object).ok_or_else(|| {
                     format!("error: cannot infer object type for field `{field}`")
                 })?;
+                // A tuple's length is fixed by its type, so it folds to a
+                // constant instead of being read out of a header at runtime.
+                if let Type::Tuple(elements) = transparent_codegen_type(&object_type) {
+                    if field == "length" {
+                        return Ok(self
+                            .usize_type()
+                            .const_int(elements.len() as u64, false)
+                            .into());
+                    }
+                }
                 if let Type::Array(_) = transparent_codegen_type(&object_type) {
                     if matches!(field.as_str(), "length" | "capacity") {
                         let array = self.emit_expr(object)?.into_struct_value();
@@ -5706,8 +5716,24 @@ impl<'ctx> Codegen<'ctx> {
                         return result;
                     }
                 }
-                let Type::Array(element) = object_type else {
-                    return None;
+                // A tuple reaches the array surface through its unified element,
+                // so the method return types below resolve exactly as they do for
+                // an array. `transparent_codegen_type` also lets a `readonly`
+                // receiver through: it is a rule, not a representation.
+                let element: Box<Type> = match transparent_codegen_type(&object_type) {
+                    Type::Array(element) => element.clone(),
+                    Type::Tuple(elements) => {
+                        let resolved = elements
+                            .iter()
+                            .map(|element| self.resolve_type(element))
+                            .collect::<Vec<_>>();
+                        Box::new(
+                            rsts_core::type_checker::tuple_sequence(&resolved)
+                                .element()?
+                                .clone(),
+                        )
+                    }
+                    _ => return None,
                 };
                 let result = match method.as_str() {
                     "map" => self

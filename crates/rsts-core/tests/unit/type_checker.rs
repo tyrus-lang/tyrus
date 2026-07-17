@@ -1939,6 +1939,61 @@ fn classifies_an_empty_tuple_as_having_no_element() {
 }
 
 #[test]
+fn exposes_the_array_read_surface_on_a_tuple() {
+    let source = r#"
+        const point: [i32, i32, i32] = [10, 20, 30];
+        const has: boolean = point.includes(20);
+        const at: i64 = point.indexOf(30);
+        const size: usize = point.length;
+        const doubled: i32[] = point.map((value: i32): i32 => value * 2);
+        const big: boolean = point.some((value: i32): boolean => value > 25);
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_a_mutating_method_on_a_tuple() {
+    let source = r#"
+        let point: [i32, i32] = [1, 2];
+        point.push(3);
+    "#;
+    assert_error(source, "E2543");
+}
+
+#[test]
+fn rejects_sort_on_a_tuple_through_the_functional_path() {
+    // `sort` mutates in place but is dispatched as a functional method, so it
+    // needs the fixed-length rule too.
+    let source = r#"
+        let point: [i32, i32] = [1, 2];
+        point.sort();
+    "#;
+    assert_error(source, "E2543");
+}
+
+#[test]
+fn rejects_sort_on_a_readonly_array_bound_mutably() {
+    // The functional path used to skip the readonly gate entirely, so a readonly
+    // array could be sorted in place through a `let` binding.
+    let source = r#"
+        let ports: readonly i32[] = [3, 1, 2];
+        ports.sort();
+    "#;
+    assert_error(source, "E2540");
+}
+
+#[test]
+fn offers_no_sequence_surface_on_a_mixed_tuple() {
+    // The array surface needs one element type and a contiguous run; a mixed
+    // tuple has neither, so the method does not exist on it.
+    let source = r#"
+        const pair: [i32, string] = [1, "a"];
+        const has: boolean = pair.includes(1);
+    "#;
+    assert_error(source, "E0599");
+}
+
+#[test]
 fn iterates_a_tuple_with_for_of() {
     let source = r#"
         const point: [i32, i32, i32] = [10, 20, 30];
@@ -1950,16 +2005,16 @@ fn iterates_a_tuple_with_for_of() {
 }
 
 #[test]
-fn unifies_heterogeneous_tuple_positions_when_iterating() {
-    // A heterogeneous tuple iterates as the union of its positions, so the
-    // binding cannot be used as one of them without narrowing.
+fn rejects_iterating_a_mixed_tuple() {
+    // A mixed tuple has no single element to bind and no contiguous run to walk,
+    // so it is rejected in the checker rather than reaching codegen.
     let source = r#"
         const pair: [i32, string] = [1, "a"];
         for (const value of pair) {
-            const current: i32 = value;
+            console.log(value);
         }
     "#;
-    assert_error(source, "E0308");
+    assert_error(source, "E0277");
 }
 
 #[test]

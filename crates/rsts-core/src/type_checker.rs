@@ -2731,21 +2731,41 @@ impl TypeChecker {
                 body,
             } => {
                 let iterable_ty = self.check_expr(iterable);
+                // A mixed tuple has no single element to bind, and no contiguous
+                // run for the lowering to walk. It is reported here with a reason
+                // of its own, instead of falling through to the generic "requires
+                // an array" message or, worse, reaching codegen.
+                if let Some(elements) = tuple_positions(&iterable_ty) {
+                    if matches!(tuple_sequence(elements), TupleSequence::Mixed { .. }) {
+                        self.error(
+                            "E0277",
+                            format!(
+                                "cannot iterate `{}`: its positions have different types",
+                                iterable_ty.display()
+                            ),
+                            expression_subject(iterable),
+                        );
+                        return;
+                    }
+                }
                 let element_ty = match &iterable_ty {
                     ValueType::Known(Type::Array(element)) => Some(element.as_ref().clone()),
-                    // A tuple iterates its fixed positions; the binding takes the
-                    // unified element type.
+                    // A tuple iterates its fixed positions, so only a uniform one
+                    // has a single element to bind.
                     ValueType::Known(Type::Tuple(elements)) => {
-                        tuple_sequence(elements).element().cloned()
+                        match tuple_sequence(elements) {
+                            TupleSequence::Uniform { element } => Some(element),
+                            TupleSequence::Mixed { .. } | TupleSequence::Empty => None,
+                        }
                     }
                     // Iterating a deeply readonly array or tuple yields readonly
                     // elements, keeping `readonly` transitive through `for...of`.
                     ValueType::Known(Type::Readonly(inner)) => match inner.as_ref() {
                         Type::Array(element) => Some(deep_readonly(element.as_ref().clone())),
-                        Type::Tuple(elements) => tuple_sequence(elements)
-                            .element()
-                            .cloned()
-                            .map(deep_readonly),
+                        Type::Tuple(elements) => match tuple_sequence(elements) {
+                            TupleSequence::Uniform { element } => Some(deep_readonly(element)),
+                            TupleSequence::Mixed { .. } | TupleSequence::Empty => None,
+                        },
                         _ => None,
                     },
                     ValueType::Array(values) => infer_array_element_type(values),
@@ -5217,11 +5237,44 @@ impl TypeChecker {
             let result = self.check_set_method(object, &element, method, args);
             return optional_value_type(result, optional_receiver);
         }
-        if let Some((element, readonly_receiver)) = match &object_ty {
-            ValueType::Known(array_ty) => readonly_array_element(array_ty),
+        if let Some(SequenceReceiver {
+            element,
+            readonly: readonly_receiver,
+            fixed_length,
+        }) = match &object_ty {
+            ValueType::Known(array_ty) => sequence_receiver(array_ty),
             _ => None,
         } {
+            let element = &element;
+            // A tuple's length is fixed by its type, so no method may grow or
+            // shrink it. This is checked before the functional dispatch below,
+            // because some mutating methods (`sort`) take the functional path and
+            // would otherwise slip through.
+            if fixed_length && is_array_mutating_method(method) {
+                self.error_at(
+                    "E2543",
+                    format!(
+                        "cannot call mutating method `{method}` on a tuple: its length is fixed"
+                    ),
+                    object.span,
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
             if is_functional_array_method(method) {
+                // `sort` mutates its receiver in place, and this path returns
+                // before the mutation gate below ever runs — so a readonly array
+                // could be sorted through a `let` binding, which `E0384` does not
+                // catch either.
+                if readonly_receiver && is_array_mutating_method(method) {
+                    self.error_at(
+                        "E2540",
+                        format!("cannot call mutating method `{method}` on readonly array"),
+                        object.span,
+                    );
+                }
                 let result = self.check_functional_array_method(object, element, method, args);
                 return optional_value_type(result, optional_receiver);
             }
@@ -5279,6 +5332,7 @@ impl TypeChecker {
             if mutates {
                 // The receiver is what cannot be mutated, so the caret belongs on
                 // it rather than on the whole call.
+                //
                 if readonly_receiver {
                     self.error_at(
                         "E2540",
@@ -7195,6 +7249,11 @@ impl TypeChecker {
         if matches!(transparent_value_type(&object_ty), Some(Type::Array(_)))
             && matches!(field, "length" | "capacity")
         {
+            return ValueType::Known(Type::Usize);
+        }
+        // A tuple has a `length`, fixed by its type. It has no `capacity`: there
+        // is no buffer behind it to reserve room in.
+        if matches!(transparent_value_type(&object_ty), Some(Type::Tuple(_))) && field == "length" {
             return ValueType::Known(Type::Usize);
         }
         if matches!(transparent_value_type(&object_ty), Some(Type::Str)) && field == "length" {
@@ -9574,12 +9633,55 @@ fn promise_settled_result(payload: Type) -> Type {
     ])
 }
 
-fn readonly_array_element(ty: &Type) -> Option<(&Type, bool)> {
-    match ty {
-        Type::Array(element) => Some((element.as_ref(), false)),
+/// A receiver that exposes the array surface: a real array, or a tuple read as a
+/// sequence. Either may be deeply readonly.
+struct SequenceReceiver {
+    /// The element type the surface works with.
+    element: Type,
+    /// The receiver is deeply readonly, so no method may mutate it.
+    readonly: bool,
+    /// The receiver's length is fixed (a tuple), so a method that grows or
+    /// shrinks it cannot exist at all — a stronger reason than `readonly`.
+    fixed_length: bool,
+}
+
+/// The positions of a tuple receiver, looking through `readonly`.
+fn tuple_positions(ty: &ValueType) -> Option<&[Type]> {
+    let ValueType::Known(known) = ty else {
+        return None;
+    };
+    match known {
+        Type::Tuple(elements) => Some(elements),
         Type::Readonly(inner) => match inner.as_ref() {
-            Type::Array(element) => Some((element.as_ref(), true)),
+            Type::Tuple(elements) => Some(elements),
             _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn sequence_receiver(ty: &Type) -> Option<SequenceReceiver> {
+    let (inner, readonly) = match ty {
+        Type::Readonly(inner) => (inner.as_ref(), true),
+        other => (other, false),
+    };
+    match inner {
+        Type::Array(element) => Some(SequenceReceiver {
+            element: element.as_ref().clone(),
+            readonly,
+            fixed_length: false,
+        }),
+        // Only a uniform tuple exposes the sequence surface. A mixed tuple has no
+        // single element to work with, and the lowering has no contiguous run to
+        // point at — so it must not type-check either, or the checker would
+        // accept calls that codegen cannot emit.
+        Type::Tuple(elements) => match tuple_sequence(elements) {
+            TupleSequence::Uniform { element } => Some(SequenceReceiver {
+                element,
+                readonly,
+                fixed_length: true,
+            }),
+            TupleSequence::Mixed { .. } | TupleSequence::Empty => None,
         },
         _ => None,
     }

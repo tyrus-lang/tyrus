@@ -4,13 +4,13 @@ use super::*;
 use rsts_core::ast::ExprKind;
 use rsts_core::ast::StmtKind;
 
-struct ArrayView<'ctx> {
-    slot: PointerValue<'ctx>,
+pub(super) struct ArrayView<'ctx> {
+    pub(super) slot: PointerValue<'ctx>,
     value: inkwell::values::StructValue<'ctx>,
     data: PointerValue<'ctx>,
     length: IntValue<'ctx>,
     array_type: Type,
-    element_type: Type,
+    pub(super) element_type: Type,
     llvm_array_type: BasicTypeEnum<'ctx>,
 }
 
@@ -45,7 +45,52 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// An array view that borrows a tuple's stack slot instead of owning a heap
+    /// buffer. Only the three-word `{ data, length, capacity }` header is built;
+    /// the elements are not copied, which is what keeps the tuple's advantage
+    /// over an array. Safe for readers only: nothing here may grow or free the
+    /// view, because the data is not heap memory.
+    pub(super) fn borrowed_array_view(
+        &mut self,
+        slice: crate::arrays::TupleSlice<'ctx>,
+        name: &str,
+    ) -> Result<ArrayView<'ctx>, String> {
+        let array_type = Type::Array(Box::new(slice.element_type.clone()));
+        let llvm_array_type = self.llvm_type(&array_type);
+        let struct_type = llvm_array_type.into_struct_type();
+        let mut value = struct_type.get_undef();
+        // `{ data, length, capacity }`: capacity equals length, because a
+        // borrowed view has no spare room to grow into.
+        let fields: [BasicValueEnum<'ctx>; 3] =
+            [slice.data.into(), slice.length.into(), slice.length.into()];
+        for (index, field) in fields.into_iter().enumerate() {
+            value = self
+                .builder
+                .build_insert_value(value, field, index as u32, name)
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+        }
+        let slot = self.builder.build_alloca(llvm_array_type, name).unwrap();
+        self.builder.build_store(slot, value).unwrap();
+        Ok(ArrayView {
+            slot,
+            value,
+            data: slice.data,
+            length: slice.length,
+            array_type,
+            element_type: slice.element_type,
+            llvm_array_type,
+        })
+    }
+
     fn functional_array_view(&mut self, object: &Expr) -> Result<ArrayView<'ctx>, String> {
+        // A tuple has no heap buffer, so it is borrowed as an array view over its
+        // own stack slot: the functional methods only read the receiver, and the
+        // array they return is allocated fresh, so nothing frees or grows the
+        // slot behind the view.
+        if let Some(slice) = self.tuple_slice(object, "functional_tuple")? {
+            return self.borrowed_array_view(slice, "functional_tuple_view");
+        }
         let array_type = self
             .expr_type_hint(object)
             .ok_or_else(|| "error: cannot infer array receiver type".to_string())?;

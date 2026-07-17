@@ -454,18 +454,45 @@ impl<'ctx> Codegen<'ctx> {
         if is_functional_array_method(method) {
             return self.emit_functional_array_method(object, method, args, None);
         }
-        let array_type = self
-            .expr_type_hint(object)
-            .ok_or_else(|| "error: cannot infer array receiver type".to_string())?;
-        let Type::Array(element) = transparent_codegen_type(&array_type) else {
-            unreachable!()
+        // A tuple receiver is borrowed as an array header over its own stack
+        // slot, so the reading methods below run unchanged and without copying
+        // the elements. The checker has already rejected the mutating ones on a
+        // tuple, so nothing here grows or frees the borrowed data.
+        let borrowed = self.tuple_slice(object, "tuple_receiver")?;
+        let (array_type, element_owned, array_slot_borrowed) = match borrowed {
+            Some(slice) => {
+                let array_type = Type::Array(Box::new(slice.element_type.clone()));
+                let view = self.borrowed_array_view(slice, "tuple_receiver_view")?;
+                (array_type, Some(view.element_type), Some(view.slot))
+            }
+            None => (
+                self.expr_type_hint(object)
+                    .ok_or_else(|| "error: cannot infer array receiver type".to_string())?,
+                None,
+                None,
+            ),
         };
-        let element = element.as_ref();
+        let element_from_type;
+        let element = match &element_owned {
+            Some(element) => element,
+            None => {
+                let Type::Array(element) = transparent_codegen_type(&array_type) else {
+                    return Err(format!(
+                        "error: method requires an array receiver, found `{array_type}`"
+                    ));
+                };
+                element_from_type = element.as_ref().clone();
+                &element_from_type
+            }
+        };
+        let element = &element.clone();
         let llvm_array_type = self.llvm_type(&array_type);
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i64_type = self.context.i64_type();
         let i32_type = self.context.i32_type();
-        let array_slot = if let ExprKind::Ident(name) = object.kind() {
+        let array_slot = if let Some(slot) = array_slot_borrowed {
+            slot
+        } else if let ExprKind::Ident(name) = object.kind() {
             self.load_var(name)
                 .map(|(slot, _)| slot)
                 .ok_or_else(|| format!("internal: array `{name}` was not found"))?
