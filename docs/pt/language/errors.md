@@ -5,7 +5,7 @@ description: Diagnósticos de compilador, linter, runtime e editor com exemplos.
 
 # Erros e diagnósticos
 
-Diagnósticos do rsts usam códigos estáveis, ranges de origem precisos, labels relacionados e ajuda acionável quando existe uma correção concreta. A mesma análise do compilador alimenta a CLI e o Language Server.
+Diagnósticos do tyrus usam códigos estáveis, ranges de origem precisos, labels relacionados e ajuda acionável quando existe uma correção concreta. A mesma análise do compilador alimenta a CLI e o Language Server.
 
 ::: tip Leia o range primeiro
 Diagnósticos devem apontar para o token, expressão, declaração ou inicializador que causou o problema. Quando o editor mostra um squiggle, comece pelo range destacado.
@@ -15,13 +15,13 @@ Diagnósticos devem apontar para o token, expressão, declaração ou inicializa
 
 Erros de tipo interrompem a compilação antes da geração de código LLVM.
 
-```rsts
+```tyrus
 const maxUsers: u32 = "100"; // [!code error]
 ```
 
 ```text
 error[E0308]: mismatched types
-  --> src/main.rsts:1:19
+  --> src/main.tyr:1:19
    |
  1 | const maxUsers: u32 = "100";
    |                       ^^^^^ expected `u32`, found `string`
@@ -33,7 +33,7 @@ help: convert the value before assigning it to `maxUsers`
 
 Valores non-Copy movem por default. Depois de um move, o binding anterior fica inválido.
 
-```rsts
+```tyrus
 const name: string = "Ada";
 const moved: string = name;
 console.log(name); // [!code error]
@@ -47,14 +47,14 @@ Erros de move e borrow são falhas de compilação. O binário gerado nunca prec
 
 Warnings de lint reportam código válido, mas arriscado, ruidoso ou inconsistente com a arquitetura do projeto.
 
-```rsts
+```tyrus
 let retries: u32 = 3; // [!code warning]
 console.log(retries);
 ```
 
 ```text
 warning[prefer-const]: `retries` is never reassigned
-  --> src/main.rsts:1:1
+  --> src/main.tyr:1:1
    |
  1 | let retries: u32 = 3;
    | ^^^
@@ -68,7 +68,7 @@ Quando a correção é determinística, o Language Server expõe a mesma ediçã
 
 Programas gerados escrevem falhas de runtime em stderr e encerram com status diferente de zero. Saída normal de `console.log` permanece no stdout.
 
-```rsts
+```tyrus
 const divisor: i32 = 0;
 const value: i32 = 10 / divisor; // [!code error]
 ```
@@ -83,7 +83,7 @@ Falhas de runtime incluem checagens de segurança inseridas pelo compilador, com
 
 Validator decorations podem falhar em tempo de compilação para literais e em runtime para valores dinâmicos.
 
-```rsts
+```tyrus
 interface UserInput {
     @minLength(3)
     name: string;
@@ -98,4 +98,4 @@ Falhas de validação em runtime chamam o helper de panic de validação do runt
 
 ## Diagnósticos no editor
 
-VS Code, Neovim, Zed e IntelliJ/WebStorm devem receber diagnósticos de `rsts lsp`. Clientes específicos de editor não devem reimplementar regras de tipo.
+VS Code, Neovim, Zed e IntelliJ/WebStorm devem receber diagnósticos de `tyrus lsp`. Clientes específicos de editor não devem reimplementar regras de tipo.

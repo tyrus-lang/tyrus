@@ -200,7 +200,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
       items: [
         { text: t.guideOverview, link: withLocale('/modules/') },
         {
-          text: 'rsts:fs',
+          text: 'tyrus:fs',
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/fs/') },
@@ -209,7 +209,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
-          text: 'rsts:http',
+          text: 'tyrus:http',
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/http/') },
@@ -220,7 +220,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
-          text: 'rsts:cli',
+          text: 'tyrus:cli',
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/cli/') },
@@ -234,7 +234,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
-          text: 'rsts:utils',
+          text: 'tyrus:utils',
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/utils/') },
@@ -243,14 +243,14 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
-          text: 'rsts:crypto',
+          text: 'tyrus:crypto',
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/crypto/') }
           ]
         },
         {
-          text: 'rsts:tasks',
+          text: 'tyrus:tasks',
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/tasks/') },

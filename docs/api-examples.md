@@ -1,15 +1,15 @@
 ---
 title: Runtime API Examples
-description: Practical rsts examples for interfaces, validators, pattern matching, pipelines, and native modules.
+description: Practical tyrus examples for interfaces, validators, pattern matching, pipelines, and native modules.
 ---
 
 # Runtime API Examples
 
-These examples show the style expected from rsts programs: TypeScript-like syntax, explicit types where they help readers, native runtime modules, and Rust-backed safety semantics.
+These examples show the style expected from tyrus programs: TypeScript-like syntax, explicit types where they help readers, native runtime modules, and Rust-backed safety semantics.
 
 ## Interface and Validators
 
-```rsts
+```tyrus
 interface CreateUserInput {
     @minLength(3)
     name: string;
@@ -32,7 +32,7 @@ Validator decorations are checked at compile time for literal values and at runt
 
 ## Pattern Matching
 
-```rsts
+```tyrus
 type PaymentStatus = { tag: "pending" } | { tag: "paid"; amount: i32 };
 
 const describe = (status: PaymentStatus): void => {
@@ -51,11 +51,11 @@ const describe = (status: PaymentStatus): void => {
 
 ## Pipeline Operator
 
-```rsts
+```tyrus
 const normalize = (value: string): string => value.trim().toLowerCase();
 const slugify = (value: string): string => value.replace(" ", "-");
 
-const slug = " RSTS Docs "
+const slug = " TYRUS Docs "
     |> normalize(%)
     |> slugify(%);
 
@@ -66,19 +66,19 @@ The placeholder `%` marks where the piped value is passed to the next call.
 
 ## File Module
 
-```rsts
-import { readFileSync, writeFileSync } from "rsts:fs";
+```tyrus
+import { readFileSync, writeFileSync } from "tyrus:fs";
 
 const contents: string = readFileSync("README.md", "utf8");
 writeFileSync("target/readme-copy.md", contents, "utf8");
 ```
 
-`rsts:fs` is implemented by the native runtime, not by Node.js.
+`tyrus:fs` is implemented by the native runtime, not by Node.js.
 
 ## HTTP Controller
 
-```rsts
-import { HttpReply, HttpStatus } from "rsts:http";
+```tyrus
+import { HttpReply, HttpStatus } from "tyrus:http";
 
 interface HealthResponse {
     ok: boolean;
@@ -94,9 +94,9 @@ API lint rules prefer `HttpStatus`, require successful controller paths to send 
 
 ## CLI Helpers
 
-```rsts
-import { confirm, input } from "rsts:cli";
-import { styleText } from "rsts:utils";
+```tyrus
+import { confirm, input } from "tyrus:cli";
+import { styleText } from "tyrus:utils";
 
 const projectName: string = input({ message: "Project name?" });
 const install: boolean = confirm({ message: "Install dependencies?", default: true });

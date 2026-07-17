@@ -1,16 +1,16 @@
 ---
-title: rsts:utils
-description: Native text utility helpers exposed by rsts.
+title: tyrus:utils
+description: Native text utility helpers exposed by tyrus.
 ---
 
-# rsts:utils
+# tyrus:utils
 
-`rsts:utils` exposes native text helpers that are validated by the compiler and implemented without Node.js.
+`tyrus:utils` exposes native text helpers that are validated by the compiler and implemented without Node.js.
 
 ## Imports
 
-```rsts
-import { figlet, styleText } from "rsts:utils";
+```tyrus
+import { figlet, styleText } from "tyrus:utils";
 ```
 
 ## Exported Items
@@ -20,6 +20,6 @@ import { figlet, styleText } from "rsts:utils";
 | [`styleText`](./style-text.md) | `styleText(format, text) => string` | Applies ANSI terminal styles to text. |
 | [`figlet`](./figlet.md) | `(text: string, font?: "standard" | "small" | "big" | "slant") => string` | Renders text as FIGlet ASCII art. |
 
-::: tip Environment variables are not imported from rsts:utils
+::: tip Environment variables are not imported from tyrus:utils
 Typed environment access uses `process.env` configured through `security.envFile`; see [Environment Variables](../../docs/environment.md).
 :::

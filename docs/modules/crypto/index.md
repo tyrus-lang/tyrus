@@ -5,7 +5,7 @@ description: Native cryptographic primitives with explicit limits and authentica
 
 # Crypto
 
-Import cryptographic utilities from `rsts:crypto`. Synchronous failures that can arise from untrusted input throw a catchable `Error` whose `message` is a stable `ERR_CRYPTO_*` code; asynchronous failures reject their `Promise` with the same codes. An uncaught failure is written to stderr and terminates the process with a non-zero status.
+Import cryptographic utilities from `tyrus:crypto`. Synchronous failures that can arise from untrusted input throw a catchable `Error` whose `message` is a stable `ERR_CRYPTO_*` code; asynchronous failures reject their `Promise` with the same codes. An uncaught failure is written to stderr and terminates the process with a non-zero status.
 
 ## Bytes and limits
 

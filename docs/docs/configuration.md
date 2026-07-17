@@ -1,30 +1,30 @@
 ---
 title: Project Configuration
-description: Project structure, rsts.json, documentation scripts, and release workflow.
+description: Project structure, tyrus.json, documentation scripts, and release workflow.
 ---
 
 # Project Configuration
 
-A generated rsts project has a small manifest, an entry point, optional typed environment files, and a `target/` directory for generated artifacts.
+A generated tyrus project has a small manifest, an entry point, optional typed environment files, and a `target/` directory for generated artifacts.
 
 ## Project Structure
 
 ```text
 my-project/
-├── rsts.json
+├── tyrus.json
 ├── .env
 ├── .env.example
 ├── .gitignore
 ├── src/
-│   └── main.rsts
+│   └── main.tyr
 └── target/
     ├── my-project.ll
     └── my-project
 ```
 
-`src/main.rsts` is the required entry file and must declare `const main = (): void => { ... };`. The path and function signature are fixed. `target/<name>.ll` is generated LLVM IR. `target/<name>` is the compiled native binary.
+`src/main.tyr` is the required entry file and must declare `const main = (): void => { ... };`. The path and function signature are fixed. `target/<name>.ll` is generated LLVM IR. `target/<name>` is the compiled native binary.
 
-## rsts.json
+## tyrus.json
 
 ```json
 {
@@ -32,7 +32,7 @@ my-project/
     "name": "my-project",
     "version": "0.1.0",
     "authors": ["Your Name"],
-    "description": "My first rsts project"
+    "description": "My first tyrus project"
   },
   "build": {
     "optimize": false

@@ -5,11 +5,11 @@ description: Native regular expressions, literals, constructor, flags, methods, 
 
 # RegExp
 
-`RegExp` is a native rsts type. It keeps TypeScript-like syntax while using a Rust-backed runtime engine.
+`RegExp` is a native tyrus type. It keeps TypeScript-like syntax while using a Rust-backed runtime engine.
 
 ## Construction
 
-```rsts
+```tyrus
 const literal: RegExp = /^[a-z0-9-]+$/i;
 const dynamic: RegExp = new RegExp("^[a-z0-9-]+$", "i");
 ```
@@ -22,7 +22,7 @@ Supported flags are `i` for case-insensitive matching, `m` for multiline anchors
 
 ## Methods
 
-```rsts
+```tyrus
 const email: RegExp = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
 const result: string[]? = email.exec("hello@example.com");
 
@@ -36,4 +36,4 @@ if (result) {
 
 ## Limitations
 
-rsts does not clone JavaScript `RegExp` byte-for-byte. There is no mutable `lastIndex`, no `g` flag, no well-known symbol hooks, no `RegExpExecArray` object, and no look-around or backreferences.
+tyrus does not clone JavaScript `RegExp` byte-for-byte. There is no mutable `lastIndex`, no `g` flag, no well-known symbol hooks, no `RegExpExecArray` object, and no look-around or backreferences.

@@ -5,7 +5,7 @@ description: Primitivas criptográficas nativas com limites explícitos e cripto
 
 # Crypto
 
-Importe utilitários criptográficos de `rsts:crypto`. Falhas síncronas que podem surgir de entrada não confiável lançam um `Error` capturável cuja `message` é um código `ERR_CRYPTO_*` estável; falhas assíncronas rejeitam sua `Promise` com os mesmos códigos. Uma falha não capturada é escrita em stderr e encerra o processo com status diferente de zero.
+Importe utilitários criptográficos de `tyrus:crypto`. Falhas síncronas que podem surgir de entrada não confiável lançam um `Error` capturável cuja `message` é um código `ERR_CRYPTO_*` estável; falhas assíncronas rejeitam sua `Promise` com os mesmos códigos. Uma falha não capturada é escrita em stderr e encerra o processo com status diferente de zero.
 
 ## Bytes e limites
 

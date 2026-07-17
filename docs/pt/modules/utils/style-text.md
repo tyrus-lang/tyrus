@@ -1,23 +1,23 @@
 ---
 title: styleText
-description: Estilo ANSI de texto pelo módulo nativo rsts:utils.
+description: Estilo ANSI de texto pelo módulo nativo tyrus:utils.
 ---
 
 # styleText
 
 `styleText` envolve texto em sequências ANSI para saída de terminal.
 
-```rsts
-import { styleText } from "rsts:utils";
+```tyrus
+import { styleText } from "tyrus:utils";
 
 console.error(styleText("green", "created"));
-console.error(styleText(["bold", "cyan"], "rsts"));
+console.error(styleText(["bold", "cyan"], "tyrus"));
 console.error(styleText.bold.red("failed"));
 ```
 
 ## Assinatura
 
-```rsts
+```tyrus
 styleText(format, text): string
 ```
 

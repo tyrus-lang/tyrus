@@ -5,7 +5,7 @@ description: Compiler, linter, runtime, and editor diagnostics with examples.
 
 # Errors and Diagnostics
 
-rsts diagnostics use stable codes, precise source ranges, related labels, and actionable help when a concrete fix exists. The same compiler analysis feeds the CLI and the Language Server.
+tyrus diagnostics use stable codes, precise source ranges, related labels, and actionable help when a concrete fix exists. The same compiler analysis feeds the CLI and the Language Server.
 
 ::: tip Read the range first
 Diagnostics should point to the token, expression, declaration, or initializer that caused the problem. When the editor shows a squiggle, start at that highlighted range.
@@ -15,13 +15,13 @@ Diagnostics should point to the token, expression, declaration, or initializer t
 
 Type errors stop compilation before LLVM code generation.
 
-```rsts
+```tyrus
 const maxUsers: u32 = "100"; // [!code error]
 ```
 
 ```text
 error[E0308]: mismatched types
-  --> src/main.rsts:1:19
+  --> src/main.tyr:1:19
    |
  1 | const maxUsers: u32 = "100";
    |                       ^^^^^ expected `u32`, found `string`
@@ -33,7 +33,7 @@ help: convert the value before assigning it to `maxUsers`
 
 Non-Copy values move by default. After a move, the previous binding is invalid.
 
-```rsts
+```tyrus
 const name: string = "Ada";
 const moved: string = name;
 console.log(name); // [!code error]
@@ -47,14 +47,14 @@ Move and borrow errors are compile-time failures. The generated binary never nee
 
 Lint warnings report code that is valid but risky, noisy, or inconsistent with project architecture.
 
-```rsts
+```tyrus
 let retries: u32 = 3; // [!code warning]
 console.log(retries);
 ```
 
 ```text
 warning[prefer-const]: `retries` is never reassigned
-  --> src/main.rsts:1:1
+  --> src/main.tyr:1:1
    |
  1 | let retries: u32 = 3;
    | ^^^
@@ -68,7 +68,7 @@ When the fix is deterministic, the Language Server exposes the same edit as a Qu
 
 Generated programs write runtime failures to stderr and exit with a non-zero status. Normal `console.log` output stays on stdout.
 
-```rsts
+```tyrus
 const divisor: i32 = 0;
 const value: i32 = 10 / divisor; // [!code error]
 ```
@@ -83,7 +83,7 @@ Runtime failures include safety checks inserted by the compiler, such as overflo
 
 Validator decorations can fail at compile time for literals and at runtime for dynamic values.
 
-```rsts
+```tyrus
 interface UserInput {
     @minLength(3)
     name: string;
@@ -98,4 +98,4 @@ Runtime validation failures call the runtime validation panic helper, print the 
 
 ## Editor Diagnostics
 
-VS Code, Neovim, Zed, and IntelliJ/WebStorm integrations should all receive diagnostics from `rsts lsp`. Editor-specific clients should not reimplement type rules.
+VS Code, Neovim, Zed, and IntelliJ/WebStorm integrations should all receive diagnostics from `tyrus lsp`. Editor-specific clients should not reimplement type rules.

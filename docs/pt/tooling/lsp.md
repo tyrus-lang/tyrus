@@ -1,11 +1,11 @@
 ---
 title: Language Server
-description: Visão geral do suporte de editor pelo Language Server do rsts.
+description: Visão geral do suporte de editor pelo Language Server do tyrus.
 ---
 
 # Language Server
 
-O Language Server do rsts fornece inteligência compartilhada de editor para integrações com VS Code, Neovim, Zed e IntelliJ/WebStorm.
+O Language Server do tyrus fornece inteligência compartilhada de editor para integrações com VS Code, Neovim, Zed e IntelliJ/WebStorm.
 
 ## Recursos
 
@@ -19,10 +19,10 @@ O Language Server do rsts fornece inteligência compartilhada de editor para int
 ## Inicie o Server
 
 ```bash
-rsts lsp
+tyrus lsp
 ```
 
-O server se comunica por stdio. Integrações de editor devem iniciar `rsts lsp` e depender dos diagnósticos compartilhados do compilador em vez de duplicar regras da linguagem em cada cliente de editor.
+O server se comunica por stdio. Integrações de editor devem iniciar `tyrus lsp` e depender dos diagnósticos compartilhados do compilador em vez de duplicar regras da linguagem em cada cliente de editor.
 
 ## Diagnósticos e Fixes
 

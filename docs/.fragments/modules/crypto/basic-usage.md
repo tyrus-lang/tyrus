@@ -1,5 +1,5 @@
-```rsts
-import { digest, encodeUtf8, hmac, timingSafeEqual } from "rsts:crypto";
+```tyrus
+import { digest, encodeUtf8, hmac, timingSafeEqual } from "tyrus:crypto";
 
 const data: u8[] = encodeUtf8("hello world");
 const hash: u8[] = digest.sha256(data);

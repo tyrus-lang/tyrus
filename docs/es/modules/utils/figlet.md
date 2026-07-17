@@ -1,22 +1,22 @@
 ---
 title: figlet
-description: Renderización de banner FIGlet mediante el módulo nativo rsts:utils.
+description: Renderización de banner FIGlet mediante el módulo nativo tyrus:utils.
 ---
 
 # figlet
 
 `figlet` renderiza texto en banners de arte ASCII FIGlet.
 
-```rsts
-import { figlet, styleText } from "rsts:utils";
+```tyrus
+import { figlet, styleText } from "tyrus:utils";
 
-const banner: string = figlet("RSTS", "slant");
+const banner: string = figlet("TYRUS", "slant");
 console.error(styleText("cyan", banner));
 ```
 
 ## Firma
 
-```rsts
+```tyrus
 figlet(text: string, font?: "standard" | "small" | "big" | "slant"): string
 ```
 

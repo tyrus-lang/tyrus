@@ -1,11 +1,11 @@
 ---
 title: Async e Await
-description: Status atual em nível de linguagem de funções async, expressões await e Promise<T> em rsts.
+description: Status atual em nível de linguagem de funções async, expressões await e Promise<T> em tyrus.
 ---
 
 # Async e Await
 
-rsts oferece funções `async` executáveis, expressões `await`, valores nativos `Promise<T>` e tratamento estruturado de rejeições.
+tyrus oferece funções `async` executáveis, expressões `await`, valores nativos `Promise<T>` e tratamento estruturado de rejeições.
 
 ## Status
 
@@ -62,8 +62,8 @@ A biblioteca pública nativa inclui `Promise.resolve`, `Promise.reject`, `Promis
 
 - Apenas valores nativos `Promise<T>` podem ser aguardados; thenables externos são rejeitados com `async-external-thenable`.
 - Rejeições usam `Error` ou `AggregateError` em vez de valores arbitrários.
-- Continuações são agendadas de forma assíncrona, mas o rsts não declara a mesma ordem de microtasks do JavaScript.
-- Cancelamento cooperativo está disponível por `cancel<T>(promise, reason)` de `rsts:tasks`; `await` no nível superior e interoperabilidade com Node.js não fazem parte da v0.1.0.
+- Continuações são agendadas de forma assíncrona, mas o tyrus não declara a mesma ordem de microtasks do JavaScript.
+- Cancelamento cooperativo está disponível por `cancel<T>(promise, reason)` de `tyrus:tasks`; `await` no nível superior e interoperabilidade com Node.js não fazem parte da v0.1.0.
 - A geração de código nativo aceita atualmente as categorias de payload assíncrono listadas na seção de status; payloads com ownership não suportados produzem um erro explícito de geração de código em vez de lowering inseguro.
 
 ## Status de Runtime

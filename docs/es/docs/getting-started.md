@@ -1,17 +1,17 @@
 ---
 title: Primeros Pasos
-description: Instala rsts, crea un pequeño programa y ejecútalo localmente.
+description: Instala tyrus, crea un pequeño programa y ejecútalo localmente.
 ---
 
 # Primeros Pasos
 
-rsts es un lenguaje compilado nativo con sintaxis TypeScript-like y reglas de seguridad inspiradas en Rust. La documentación actual describe el build del repositorio y el flujo local de la CLI para v0.1.0.
+tyrus es un lenguaje compilado nativo con sintaxis TypeScript-like y reglas de seguridad inspiradas en Rust. La documentación actual describe el build del repositorio y el flujo local de la CLI para v0.1.0.
 
 ## Prerrequisitos
 
 - Rust y Cargo instalados con `rustup`.
 - LLVM 17 y Clang 17.
-- La CLI `rsts` compilada desde este repositorio.
+- La CLI `tyrus` compilada desde este repositorio.
 
 ## Compila el Compilador
 
@@ -24,7 +24,7 @@ Esto compila los paquetes del repositorio. Después de cambios en el runtime, pr
 ## Ejecuta el Script de Instalación Local
 
 ```bash
-./scripts/rsts
+./scripts/tyrus
 ```
 
 El script de instalación compila el compilador, el runtime y el Language Server, y luego instala el punto de entrada de la CLI usado por los ejemplos locales.
@@ -32,24 +32,24 @@ El script de instalación compila el compilador, el runtime y el Language Server
 ## Crea un Proyecto
 
 ```bash
-rsts new hello-rsts
-cd hello-rsts
-rsts run
+tyrus new hello-tyrus
+cd hello-tyrus
+tyrus run
 ```
 
-`rsts new` también puede recibir un target explícitamente:
+`tyrus new` también puede recibir un target explícitamente:
 
 ```bash
-rsts new hello-api --target api
+tyrus new hello-api --target api
 ```
 
-Los targets soportados son `script`, `cli` y `api`. El proyecto generado incluye `rsts.json`, configuración del formatter, configuración del linter y archivos fuente para el target seleccionado.
+Los targets soportados son `script`, `cli` y `api`. El proyecto generado incluye `tyrus.json`, configuración del formatter, configuración del linter y archivos fuente para el target seleccionado.
 
 ## Primer Programa
 
-Edita el archivo obligatorio `src/main.rsts`:
+Edita el archivo obligatorio `src/main.tyr`:
 
-```rsts
+```tyrus
 function add(left: i32, right: i32): i32 {
     return left + right;
 }
@@ -63,11 +63,11 @@ const main = (): void => {
 Ejecútalo con:
 
 ```bash
-rsts run
+tyrus run
 ```
 
 La primera línea imprime el valor calculado y la segunda línea imprime el valor esperado para una verificación visual rápida.
 
 ## Siguiente Paso
 
-Lee la [vista general de la sintaxis](./syntax.md) para ver cómo rsts mantiene código con forma de TypeScript mientras aplica comprobaciones nativas de seguridad.
+Lee la [vista general de la sintaxis](./syntax.md) para ver cómo tyrus mantiene código con forma de TypeScript mientras aplica comprobaciones nativas de seguridad.

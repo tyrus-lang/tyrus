@@ -5,7 +5,7 @@ description: Arquivos .env tipados, validação, diagnósticos, artefatos sealed
 
 # Variáveis de Ambiente
 
-Quando `rsts.json` define `security.envFile`, o compilador lê esse arquivo `.env` e expõe variáveis por `process.env` com tipos estáticos. O binário não embute secrets. O compilador e o Language Server compartilham a mesma análise.
+Quando `tyrus.json` define `security.envFile`, o compilador lê esse arquivo `.env` e expõe variáveis por `process.env` com tipos estáticos. O binário não embute secrets. O compilador e o Language Server compartilham a mesma análise.
 
 ## Configuração
 
@@ -23,7 +23,7 @@ Quando `rsts.json` define `security.envFile`, o compilador lê esse arquivo `.en
 ```dotenv
 @type(string)
 @in(["development", "production", "test", "staging"])
-RSTS_ENV=development
+TYRUS_ENV=development
 
 @type(u32)
 @port("PORT must be a registered port between 1024 and 49151")
@@ -37,10 +37,10 @@ O parser separa no primeiro `=`, exige valor, remove aspas opcionais, suporta in
 
 ## Acesso
 
-```rsts
-const environment = process.env.RSTS_ENV;
+```tyrus
+const environment = process.env.TYRUS_ENV;
 const port = process.env.PORT;
-const { RSTS_ENV, PORT } = process.env;
+const { TYRUS_ENV, PORT } = process.env;
 console.log(`[${environment}] listening on ${port}`);
 ```
 
@@ -58,8 +58,8 @@ Valores em runtime resolvem nesta ordem: o ambiente real do processo vence, e o 
 
 ## Env Sealed
 
-Defina `security.envSealed` como `true` para criptografar a origem do env em `target/.env.sealed` com `age`. O binário gerado passa a exigir `.env.sealed` ao lado do executável e rejeita fingerprints ou chaves incompatíveis. Use `rsts build --rotate-seal-key` para gerar um novo par de chaves e reseal.
+Defina `security.envSealed` como `true` para criptografar a origem do env em `target/.env.sealed` com `age`. O binário gerado passa a exigir `.env.sealed` ao lado do executável e rejeita fingerprints ou chaves incompatíveis. Use `tyrus build --rotate-seal-key` para gerar um novo par de chaves e reseal.
 
 ## .env.example
 
-rsts mantém um espelho seguro `<envFile>.example` ao lado do arquivo de env, preservando ordem e decorators enquanto limpa valores após `=`. Esse arquivo deve ser commitado.
+tyrus mantém um espelho seguro `<envFile>.example` ao lado do arquivo de env, preservando ordem e decorators enquanto limpa valores após `=`. Esse arquivo deve ser commitado.

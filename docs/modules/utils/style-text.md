@@ -1,23 +1,23 @@
 ---
 title: styleText
-description: ANSI text styling through the native rsts:utils module.
+description: ANSI text styling through the native tyrus:utils module.
 ---
 
 # styleText
 
 `styleText` wraps text in ANSI escape sequences for terminal output.
 
-```rsts
-import { styleText } from "rsts:utils";
+```tyrus
+import { styleText } from "tyrus:utils";
 
 console.error(styleText("green", "created"));
-console.error(styleText(["bold", "cyan"], "rsts"));
+console.error(styleText(["bold", "cyan"], "tyrus"));
 console.error(styleText.bold.red("failed"));
 ```
 
 ## Signature
 
-```rsts
+```tyrus
 styleText(format, text): string
 ```
 

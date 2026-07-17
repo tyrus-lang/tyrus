@@ -5,11 +5,11 @@ description: Arrays, tuples, Record, Set, Map, functional methods, sorting, flat
 
 # Collections
 
-rsts collections keep TypeScript-like syntax while using native memory layouts and static types.
+tyrus collections keep TypeScript-like syntax while using native memory layouts and static types.
 
 ## Arrays
 
-```rsts
+```tyrus
 const names: string[] = ["Ada", "Linus"];
 const first: string = names[0];
 const count: usize = names.length;
@@ -23,11 +23,11 @@ const page: i32[] = statuses.slice(0, 2);
 const immutableReverse: i32[] = statuses.toReversed();
 ```
 
-Both `T[]` and `Array<T>` are accepted. Indexed reads and writes perform runtime bounds checks. Mutating methods require a `let` receiver. `length` follows the TypeScript API, while `capacity` is a read-only rsts extension exposing reserved native storage.
+Both `T[]` and `Array<T>` are accepted. Indexed reads and writes perform runtime bounds checks. Mutating methods require a `let` receiver. `length` follows the TypeScript API, while `capacity` is a read-only tyrus extension exposing reserved native storage.
 
 ## Functional Methods
 
-```rsts
+```tyrus
 const values: i32[] = [1, 2, 3, 4];
 const doubled: i32[] = values.map(value => value * 2);
 const selected: i32[] = doubled.filter((value, index) => value > (index as i32));
@@ -40,7 +40,7 @@ Callbacks execute synchronously through a typed native closure ABI. Callback ind
 
 ## Tuples
 
-```rsts
+```tyrus
 const point: [f64, f64] = [3.0, 4.0];
 const [x, y] = point;
 const pair: [i32, string] = [1, "one"];
@@ -50,7 +50,7 @@ Tuples lower to native structs, not JavaScript arrays. Tuple indexes must be int
 
 ## Record, Set, and Map
 
-```rsts
+```tyrus
 let stock: Record<string, i32> = { apples: 3, pears: 5 };
 stock["bananas"] = 12;
 console.log(stock["oranges"] ?? 0);

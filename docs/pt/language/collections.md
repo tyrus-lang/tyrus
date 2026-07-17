@@ -5,11 +5,11 @@ description: Arrays, tuplas, Record, Set, Map, métodos funcionais, ordenação,
 
 # Coleções
 
-Coleções em rsts mantêm sintaxe TypeScript-like enquanto usam layouts de memória nativos e tipos estáticos.
+Coleções em tyrus mantêm sintaxe TypeScript-like enquanto usam layouts de memória nativos e tipos estáticos.
 
 ## Arrays
 
-```rsts
+```tyrus
 const names: string[] = ["Ada", "Linus"];
 const first: string = names[0];
 const count: usize = names.length;
@@ -23,11 +23,11 @@ const page: i32[] = statuses.slice(0, 2);
 const immutableReverse: i32[] = statuses.toReversed();
 ```
 
-Tanto `T[]` quanto `Array<T>` são aceitos. Leituras e escritas indexadas fazem bounds checks em runtime. Métodos mutáveis exigem receiver `let`. `length` segue a API de TypeScript, enquanto `capacity` é uma extensão read-only do rsts que expõe armazenamento nativo reservado.
+Tanto `T[]` quanto `Array<T>` são aceitos. Leituras e escritas indexadas fazem bounds checks em runtime. Métodos mutáveis exigem receiver `let`. `length` segue a API de TypeScript, enquanto `capacity` é uma extensão read-only do tyrus que expõe armazenamento nativo reservado.
 
 ## Métodos Funcionais
 
-```rsts
+```tyrus
 const values: i32[] = [1, 2, 3, 4];
 const doubled: i32[] = values.map(value => value * 2);
 const selected: i32[] = doubled.filter((value, index) => value > (index as i32));
@@ -40,7 +40,7 @@ Callbacks executam de forma síncrona por uma ABI de closure nativa tipada. Índ
 
 ## Tuplas
 
-```rsts
+```tyrus
 const point: [f64, f64] = [3.0, 4.0];
 const [x, y] = point;
 const pair: [i32, string] = [1, "one"];
@@ -50,7 +50,7 @@ Tuplas fazem lowering para structs nativas, não arrays JavaScript. Índices de 
 
 ## Record, Set e Map
 
-```rsts
+```tyrus
 let stock: Record<string, i32> = { apples: 3, pears: 5 };
 stock["bananas"] = 12;
 console.log(stock["oranges"] ?? 0);

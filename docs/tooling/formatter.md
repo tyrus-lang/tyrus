@@ -1,23 +1,23 @@
 ---
 title: Formatter
-description: Complete rsts-fmt command and configuration reference.
+description: Complete tyrus-fmt command and configuration reference.
 ---
 
 # Formatter
 
-`rsts fmt` formats `.rsts` source files from the project root. The formatter reads `rsts-fmt.json` when it exists; every key is optional and omitted keys use the built-in default.
+`tyrus fmt` formats `.tyr` source files from the project root. The formatter reads `tyrus-fmt.json` when it exists; every key is optional and omitted keys use the built-in default.
 
 ## Commands
 
 ```bash
-rsts fmt
-rsts fmt --check
-rsts fmt --stdout src/main.rsts
-rsts fmt --init
-rsts fmt --default
+tyrus fmt
+tyrus fmt --check
+tyrus fmt --stdout src/main.tyr
+tyrus fmt --init
+tyrus fmt --default
 ```
 
-`rsts fmt` rewrites project files in place. `--check` verifies formatting without writing files and is the CI-friendly mode. `--stdout` prints formatted output for explicit paths. `--init` creates or updates `rsts-fmt.json` by adding missing options while preserving existing values. `--default` resets `rsts-fmt.json` to the full default configuration.
+`tyrus fmt` rewrites project files in place. `--check` verifies formatting without writing files and is the CI-friendly mode. `--stdout` prints formatted output for explicit paths. `--init` creates or updates `tyrus-fmt.json` by adding missing options while preserving existing values. `--default` resets `tyrus-fmt.json` to the full default configuration.
 
 ## Example Configuration
 
@@ -55,7 +55,7 @@ rsts fmt --default
 | `final_newline` | `true` | `true`, `false` | Ensures the file ends with a trailing newline. |
 | `indent_style` | `"spaces"` | `"spaces"`, `"tab"` | Selects spaces or tabs for indentation. |
 | `indent_width` | `4` | integer `>= 0` | Number of spaces per indentation level when `indent_style` is `"spaces"`. |
-| `imports_sort` | `true` | `true`, `false` | Sorts imports by module path and keeps `rsts:*` module imports first. |
+| `imports_sort` | `true` | `true`, `false` | Sorts imports by module path and keeps `tyrus:*` module imports first. |
 | `line_width` | `80` | integer `>= 0` | Expands arrays, objects, call arguments, and ternaries that exceed the configured width. |
 | `object_expand` | `"simple"` | `"simple"`, `"expand-all"` | Controls when object literals expand to multiple lines. |
 | `pipeline_chain_layout` | `"line-by-line"` | `"line-by-line"`, `"inline"` | Controls layout for chains that use more than one `|>`. |
@@ -67,7 +67,7 @@ rsts fmt --default
 
 `blank_lines_around_decorations` keeps validator-heavy interfaces readable.
 
-```rsts
+```tyrus
 interface ProductFilter {
     @notEmpty()
     query: string;
@@ -79,14 +79,14 @@ interface ProductFilter {
 
 ## Before and After
 
-```rsts
+```tyrus
 import { add } from "./math";
-import { readFileSync } from "rsts:fs";
+import { readFileSync } from "tyrus:fs";
 const result = { value:add(1,2),source:readFileSync("README.md","utf8") };
 ```
 
-```rsts
-import { readFileSync } from "rsts:fs";
+```tyrus
+import { readFileSync } from "tyrus:fs";
 
 import { add } from "./math";
 
@@ -97,14 +97,14 @@ const result = {
 ```
 
 ::: tip Use `--check` in CI
-`rsts fmt --check` verifies formatting without writing files, which makes it the right command for pull requests and release pipelines.
+`tyrus fmt --check` verifies formatting without writing files, which makes it the right command for pull requests and release pipelines.
 :::
 
 ## Pipeline Layout
 
 `pipeline_chain_layout` is useful for functional transformations because each step stays easy to scan.
 
-```rsts
+```tyrus
 const result = value
     |> normalize
     |> validate(%)
@@ -113,6 +113,6 @@ const result = value
 
 Set it to `"inline"` when the project prefers compact short chains.
 
-```rsts
+```tyrus
 const result = value |> normalize |> validate(%) |> save(%);
 ```

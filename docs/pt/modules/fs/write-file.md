@@ -1,21 +1,21 @@
 ---
 title: writeFileSync
-description: Escreva arquivos UTF-8 pelo módulo nativo rsts:fs.
+description: Escreva arquivos UTF-8 pelo módulo nativo tyrus:fs.
 ---
 
 # writeFileSync
 
 `writeFileSync` escreve dados string em um arquivo pelo módulo nativo de filesystem.
 
-```rsts
-import { writeFileSync } from "rsts:fs";
+```tyrus
+import { writeFileSync } from "tyrus:fs";
 
-writeFileSync("message.txt", "hello from rsts", "utf8");
+writeFileSync("message.txt", "hello from tyrus", "utf8");
 ```
 
 ## Assinatura
 
-```rsts
+```tyrus
 writeFileSync(path: string, data: string, encoding: string): void
 ```
 
@@ -27,8 +27,8 @@ Use escrita de arquivos para artefatos e `console.log` para saída normal do pro
 
 ## Copiar um arquivo
 
-```rsts
-import { readFileSync, writeFileSync } from "rsts:fs";
+```tyrus
+import { readFileSync, writeFileSync } from "tyrus:fs";
 
 const source: string = readFileSync("README.md", "utf8");
 writeFileSync("target/readme-copy.md", source, "utf8");

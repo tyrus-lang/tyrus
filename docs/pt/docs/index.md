@@ -1,11 +1,11 @@
 ---
 title: Docs
-description: Ponto de entrada para aprender rsts da instalação ao primeiro programa útil.
+description: Ponto de entrada para aprender tyrus da instalação ao primeiro programa útil.
 ---
 
 # Docs
 
-Esta seção apresenta o rsts a partir de um ponto de partida prático: instalar o compilador, criar um pequeno programa, executá-lo e entender as escolhas de sintaxe que diferem de TypeScript e Rust.
+Esta seção apresenta o tyrus a partir de um ponto de partida prático: instalar o compilador, criar um pequeno programa, executá-lo e entender as escolhas de sintaxe que diferem de TypeScript e Rust.
 
 ## Comece Aqui
 

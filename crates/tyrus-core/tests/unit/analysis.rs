@@ -1,0 +1,2248 @@
+use super::*;
+use crate::span::Span;
+
+#[test]
+fn md5_security_warning_points_to_the_method_and_explains_safe_alternatives() {
+    let source = r#"import { digest } from "tyrus:crypto";
+const legacy: u8[] = digest.md5("data");
+console.log(legacy.length);
+"#;
+    let import_types = HashMap::from([(
+        "digest".to_string(),
+        Type::Named("DigestNamespace".to_string()),
+    )]);
+    let import_interfaces = HashMap::from([(
+        "DigestNamespace".to_string(),
+        crate::crypto::digest_namespace_fields(),
+    )]);
+    let analysis = analyze_with_imports(source, &import_types, &import_interfaces, &HashMap::new());
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "crypto-insecure-md5")
+        .expect("expected MD5 security warning");
+    let start = source.find("md5").unwrap();
+    assert_eq!(diagnostic.range, start..start + 3);
+    assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("digest.sha256")));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("hmac.sha256")));
+}
+
+#[test]
+fn invalid_token_diagnostic_uses_lexer_range() {
+    let source = "const value = 1_000_;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0001")
+        .expect("expected invalid token diagnostic");
+    let start = source.find("1_000_").unwrap();
+    assert_eq!(diagnostic.range, start..start + "1_000_".len());
+}
+
+#[test]
+fn caught_object_update_validation_has_no_unhandled_effect() {
+    let source = r#"
+        interface Input { @minLength(3) name: string; @email() email: string; }
+        const readName = (): string => "a";
+        const readEmail = (): string => "invalid";
+        const main = (): void => {
+            const valid: Input = { name: "Ada", email: "ada@example.com" };
+            try {
+                const updated: Input = { ...valid, name: readName(), email: readEmail() };
+                console.log(updated.name);
+            } catch (error: ValidationError) { console.log(error.issues.length); }
+        };
+    "#;
+    let analysis = analyze(source);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "unhandled-throw"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn integer_overflow_diagnostic_uses_literal_range() {
+    let source = "const tooLarge = 340_282_366_920_938_463_463_374_607_431_768_211_456;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0002")
+        .expect("expected integer overflow parse diagnostic");
+    let literal = "340_282_366_920_938_463_463_374_607_431_768_211_456";
+    let start = source.find(literal).unwrap();
+    assert_eq!(diagnostic.range, start..start + literal.len());
+    assert_eq!(diagnostic.message, "integer literal does not fit in u128");
+}
+
+#[test]
+fn negative_integer_overflow_diagnostic_uses_literal_range() {
+    let source = "const tooSmall = -170_141_183_460_469_231_731_687_303_715_884_105_729;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0002")
+        .expect("expected negative integer overflow parse diagnostic");
+    let literal = "170_141_183_460_469_231_731_687_303_715_884_105_729";
+    let start = source.find(literal).unwrap();
+    assert_eq!(diagnostic.range, start..start + literal.len());
+    assert_eq!(diagnostic.message, "integer literal does not fit in i128");
+}
+
+#[test]
+fn wide_unsigned_inference_diagnostic_uses_declaration_range() {
+    let source = r#"
+        const maxI128 = 170_141_183_460_469_231_731_687_303_715_884_105_728;
+        console.log(maxI128);
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0310")
+        .expect("expected unsigned inference diagnostic");
+    let declaration = source.find("maxI128").unwrap();
+    assert_eq!(diagnostic.range, declaration..declaration + "maxI128".len());
+}
+
+#[test]
+fn anonymous_object_inference_diagnostic_uses_declaration_range() {
+    let source = r#"
+        const isAdmin = { a: 1, b: "yes", c: true };
+        console.log(isAdmin);
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0310")
+        .expect("expected anonymous object inference diagnostic");
+    let declaration = source.find("isAdmin").unwrap();
+    assert_eq!(diagnostic.range, declaration..declaration + "isAdmin".len());
+    assert!(diagnostic
+        .message
+        .contains("requires an explicit interface annotation"));
+}
+
+#[test]
+fn negative_unsigned_initializer_diagnostic_uses_declaration_range() {
+    let source = r#"
+        console.log("test init");
+        const test: u128 = -1;
+        console.log(test);
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .expect("expected negative unsigned initializer diagnostic");
+    let declaration = source.find("test: u128").unwrap();
+    assert_eq!(diagnostic.range, declaration..declaration + "test".len());
+    assert!(diagnostic
+        .message
+        .contains("use `i32`, `i64`, `i128`, or `isize`"));
+}
+
+#[test]
+fn huge_float_diagnostic_uses_literal_range() {
+    let source = "const float64 = 10000000000000000000000000000000000000.000000000;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0002")
+        .expect("expected float overflow parse diagnostic");
+    let literal = "10000000000000000000000000000000000000.000000000";
+    let start = source.find(literal).unwrap();
+    assert_eq!(diagnostic.range, start..start + literal.len());
+    assert_eq!(diagnostic.message, "float literal does not fit in f64");
+}
+
+#[test]
+fn unsupported_regex_flag_diagnostic_uses_flag_range() {
+    let source = "const slugPattern: RegExp = /^[a-z0-9-]+$/g;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0309")
+        .expect("expected unsupported regex flag diagnostic");
+    let start = source.find("/g").unwrap() + 1;
+    assert_eq!(diagnostic.range, start..start + "g".len());
+    assert_eq!(&source[diagnostic.range.clone()], "g");
+}
+
+#[test]
+fn unsupported_regexp_constructor_flag_diagnostic_uses_flag_range() {
+    let source = "const slugPattern = new RegExp(\"^[a-z0-9-]+$\", \"g\");\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0309")
+        .expect("expected unsupported regex flag diagnostic");
+    let start = source.find("\"g\"").unwrap() + 1;
+    assert_eq!(diagnostic.range, start..start + "g".len());
+    assert_eq!(&source[diagnostic.range.clone()], "g");
+}
+
+#[test]
+fn reports_unused_import_and_unknown_function() {
+    let analysis = analyze(
+        r#"import { readFileSync } from "tyrus:fs";
+           missing();"#,
+    );
+    assert!(analysis
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message == "unused import `readFileSync`"));
+    assert!(analysis.diagnostics.iter().any(|diagnostic| diagnostic
+        .message
+        .contains("undeclared identifier `missing`")));
+}
+
+#[test]
+fn validator_diagnostic_anchors_to_the_offending_field() {
+    // The same validator appears on two fields; the error on the second field
+    // must mark the second `@email`, not the first occurrence in the file.
+    let source = "interface A {\n    @email()\n    a: string;\n}\n\n\
+                  interface B {\n    @email()\n    code: i32;\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "validator-decorations-invalid-target")
+        .expect("expected an invalid-target diagnostic");
+    let second_email = source.rfind("@email").unwrap();
+    assert_eq!(
+        diagnostic.range.start, second_email,
+        "diagnostic should anchor to the second `@email`, got {:?}",
+        diagnostic.range
+    );
+}
+
+#[test]
+fn exposes_types_for_hover() {
+    let source = "const greet = (name: &string): void => { console.log(name); };";
+    let analysis = analyze(source);
+    let offset = source.rfind("name").unwrap();
+    let symbol = analysis.symbol_at(offset).unwrap();
+    assert_eq!(symbol.name, "name");
+    assert_eq!(symbol.ty, "&string");
+}
+
+#[test]
+fn tuple_literal_hover_does_not_leak_into_the_annotation() {
+    let source = "const pair: [i32, string] = [1, \"one\"];\n";
+    let analysis = analyze(source);
+    // The value node must start at the value, not at the `[` of the annotation.
+    let annotation = source.find("i32").unwrap();
+    assert!(
+        analysis.type_at(annotation).is_none(),
+        "annotation should not be covered by the value's expression node"
+    );
+    // The tuple literal is typed as the tuple, not `integer literal[]`.
+    // Probe the opening `[` so the innermost node is the tuple, not an element.
+    let literal = source.find("[1,").unwrap();
+    assert_eq!(
+        analysis
+            .type_at(literal)
+            .map(|expression| expression.ty.clone()),
+        Some("[i32, string]".to_string())
+    );
+}
+
+#[test]
+fn tuple_destructuring_bindings_get_positional_types() {
+    let source = "const pair: [i32, string] = [1, \"one\"];\nconst [count, label] = pair;\n";
+    let analysis = analyze(source);
+    let count = analysis.symbol_named("count").unwrap();
+    assert_eq!(count.kind, SymbolKind::Variable);
+    assert_eq!(count.ty, "i32");
+    let label = analysis.symbol_named("label").unwrap();
+    assert_eq!(label.kind, SymbolKind::Variable);
+    assert_eq!(label.ty, "string");
+}
+
+#[test]
+fn expression_hover_stays_aligned_after_console_log() {
+    // The `console` receiver is not type-checked but the analyzer records a node
+    // for it; a `console.log` statement must not shift the type of every later
+    // expression node (regression: nested tuple hovered as the outer tuple).
+    let source = "const nested: [[i32, i32], boolean] = [[3, 4], true];\nconsole.log(nested);\nconst pair: [i32, string] = [1, \"two\"];\nconsole.log(pair);\n";
+    let analysis = analyze(source);
+    let inner = source.find("[3, 4]").unwrap();
+    assert_eq!(
+        analysis.type_at(inner).map(|e| e.ty.clone()),
+        Some("[i32, i32]".to_string())
+    );
+    let truthy = source.find("true").unwrap();
+    assert_eq!(
+        analysis.type_at(truthy).map(|e| e.ty.clone()),
+        Some("boolean".to_string())
+    );
+    // A literal in a statement after the first console.log is still correct.
+    let two = source.find("\"two\"").unwrap();
+    assert_eq!(
+        analysis.type_at(two).map(|e| e.ty.clone()),
+        Some("string".to_string())
+    );
+}
+
+#[test]
+fn nested_tuple_literal_is_typed_positionally() {
+    let source = "const nested: [[i32, i32], boolean] = [[3, 4], true];\n";
+    let analysis = analyze(source);
+    // No spurious type mismatch from inferring the inner tuple as an array.
+    assert!(
+        analysis.diagnostics.iter().all(|d| d.code != "E0308"),
+        "unexpected diagnostics: {:?}",
+        analysis.diagnostics
+    );
+    let inner = source.find("[3,").unwrap();
+    assert_eq!(
+        analysis
+            .type_at(inner)
+            .map(|expression| expression.ty.clone()),
+        Some("[i32, i32]".to_string())
+    );
+}
+
+#[test]
+fn exposes_contextually_inferred_callback_parameter_types() {
+    let source = "const main = (): void => { const values: i32[] = [1]; const mapped: i32[] = values.map(value => value * 2); };";
+    let analysis = analyze(source);
+    let parameter = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.kind == SymbolKind::Parameter && symbol.name == "value")
+        .unwrap_or_else(|| panic!("symbols: {:#?}", analysis.symbols));
+    assert_eq!(parameter.ty, "i32");
+    assert_eq!(parameter.semantic_type, Some(Type::I32));
+}
+
+#[test]
+fn attaches_documentation_to_declarations() {
+    let source = r#"/**
+ * Adds two integers.
+ *
+ * @param left First operand
+ * @param right Second operand
+ * @returns Sum of the operands
+ */
+const add = (left: i32, right: i32): i32 => left + right;"#;
+    let analysis = analyze(source);
+    let symbol = analysis.symbol_named("add").unwrap();
+    let doc = symbol
+        .documentation
+        .as_ref()
+        .expect("expected documentation");
+    assert_eq!(doc.summary, "Adds two integers.");
+    assert_eq!(
+        doc.params.get("left").map(String::as_str),
+        Some("First operand")
+    );
+    assert_eq!(
+        doc.params.get("right").map(String::as_str),
+        Some("Second operand")
+    );
+    assert_eq!(doc.returns.as_deref(), Some("Sum of the operands"));
+}
+
+#[test]
+fn exposes_enum_and_member_symbols() {
+    let source = r#"enum Role: string {
+    Admin = "admin",
+    User = "user",
+}"#;
+    let analysis = analyze(source);
+    let role = analysis.symbol_named("Role").unwrap();
+    assert_eq!(role.kind, SymbolKind::Enum);
+    assert_eq!(role.ty, "enum Role: string");
+    let admin = analysis.symbol_named("Admin").unwrap();
+    assert_eq!(admin.kind, SymbolKind::EnumMember);
+
+    let nominal = analyze("enum Status { Success, Error }");
+    assert_eq!(nominal.symbol_named("Status").unwrap().ty, "enum Status");
+}
+
+#[test]
+fn exposes_interface_documentation_symbols() {
+    let source = r#"/**
+ * User profile.
+ */
+interface User {
+    name: string;
+}"#;
+    let analysis = analyze(source);
+    let symbol = analysis.symbol_named("User").unwrap();
+    assert_eq!(symbol.kind, SymbolKind::Interface);
+    assert_eq!(
+        symbol
+            .documentation
+            .as_ref()
+            .map(|doc| doc.summary.as_str()),
+        Some("User profile.")
+    );
+}
+
+#[test]
+fn preserves_function_parameter_names_in_symbol_details() {
+    let analysis = analyze("export const sum = (left: i32, right: i32): i32 => left + right;");
+    let symbol = analysis.symbol_named("sum").unwrap();
+
+    assert_eq!(symbol.ty, "(left: i32, right: i32) => i32");
+    assert!(matches!(symbol.semantic_type, Some(Type::Function { .. })));
+}
+
+#[test]
+fn infers_exported_block_arrow_function_symbol_type() {
+    let source = r#"
+        export const double = (n: i64): i64 => {
+            return n * 2;
+        };
+    "#;
+    let analysis = analyze(source);
+    let symbol = analysis.symbol_named("double").unwrap();
+
+    assert_eq!(symbol.ty, "(n: i64) => i64");
+    assert!(matches!(symbol.semantic_type, Some(Type::Function { .. })));
+}
+
+#[test]
+fn infers_async_function_symbol_type_as_promise() {
+    let source = "async function load(value: i32) { return value + 1; }\n";
+    let analysis = analyze(source);
+    let symbol = analysis.symbol_named("load").unwrap();
+
+    assert_eq!(symbol.ty, "(value: i32) => Promise<i32>");
+    assert!(matches!(symbol.semantic_type, Some(Type::Function { .. })));
+}
+
+#[test]
+fn infers_async_arrow_symbol_type_as_promise() {
+    let source = "const load = async (value: i32) => value + 1;\n";
+    let analysis = analyze(source);
+    let symbol = analysis.symbol_named("load").unwrap();
+
+    assert_eq!(symbol.ty, "(value: i32) => Promise<i32>");
+    assert!(matches!(symbol.semantic_type, Some(Type::Function { .. })));
+}
+
+#[test]
+fn exposes_function_call_argument_ranges() {
+    let source = "const sum = (left: i32, right: i32): i32 => left + right; sum(20, 22);";
+    let analysis = analyze(source);
+    let call = analysis.call_sites.first().unwrap();
+
+    assert_eq!(call.callee, "sum");
+    assert_eq!(&source[call.arguments[0].clone()], "20");
+    assert_eq!(&source[call.arguments[1].clone()], "22");
+}
+
+#[test]
+fn assigns_source_ranges_to_all_semantic_nodes() {
+    let source = "const add = (left: i32, right: i32): i32 => left + right;";
+    let analysis = analyze(source);
+    assert!(analysis
+        .node_spans
+        .iter()
+        .any(|node| node.kind == AstNodeKind::Program && node.range == (0..source.len())));
+    assert!(
+        analysis
+            .node_spans
+            .iter()
+            .filter(|node| node.kind == AstNodeKind::Parameter)
+            .count()
+            >= 2
+    );
+    assert!(analysis
+        .node_spans
+        .iter()
+        .all(|node| node.range.start <= node.range.end && node.range.end <= source.len()));
+}
+
+#[test]
+fn positions_parser_diagnostics_at_the_offending_token() {
+    let source = "const value: i32 = ;";
+    let analysis = analyze(source);
+    let diagnostic = analysis.diagnostics.first().unwrap();
+    assert_eq!(diagnostic.code, "E0002");
+    assert!(diagnostic.range.start > 0);
+}
+
+#[test]
+fn positions_type_errors_at_the_declaration() {
+    let source = "const age: i32 = \"twenty\";";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .unwrap();
+    assert_eq!(&source[diagnostic.range.clone()], "age");
+}
+
+#[test]
+fn initializer_type_mismatch_prefers_declaration_over_later_reference() {
+    let source = r#"
+        const main = (): void => {
+            const message: string = "hello";
+            const len: i64 = message.length;
+            console.log(len);
+        };
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(&source[diagnostic.range.clone()], "len");
+    assert!(diagnostic.range.start < source.find("console.log(len)").unwrap());
+}
+
+#[test]
+fn callback_parameter_type_mismatch_points_at_parameter_annotation() {
+    let source = "const main = (): void => {\n\
+                  const values: i32[] = [1, 2, 3];\n\
+                  const filtered: i32[] = values.filter((value: i32, index: i64) => {\n\
+                      return index >= 1;\n\
+                  });\n\
+                  console.log(filtered);\n\
+                  };\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0308"
+                && diagnostic
+                    .message
+                    .contains("callback parameter `index` of `filter`")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+
+    assert_eq!(&source[diagnostic.range.clone()], "i64");
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "change the callback parameter type to `usize`"));
+}
+
+#[test]
+fn includes_previous_declaration_in_duplicate_declaration_diagnostic() {
+    let source = r#"
+        const words: string = "tyrus,hello,world";
+        const words: string = "test";
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0428")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(diagnostic.message.contains("declared more than once"));
+    assert_eq!(&source[diagnostic.range.clone()], "words");
+    // Second occurrence should be the primary range
+    let first = source.find("const words").unwrap();
+    let second = source.rfind("const words").unwrap();
+    assert_eq!(diagnostic.range.start, second + 6); // offset past "const "
+    assert_eq!(diagnostic.related.len(), 1);
+    // First occurrence should be the related information
+    assert_eq!(&source[diagnostic.related[0].range.clone()], "words");
+    assert_eq!(diagnostic.related[0].range.start, first + 6);
+    assert!(diagnostic.related[0]
+        .message
+        .contains("previous declaration"));
+}
+
+#[test]
+fn positions_reference_type_mismatches_at_the_owned_annotation() {
+    let source = r#"
+        const copyNewName: string = "TitenQ";
+        const copyBorrowedNewName: string = &copyNewName;
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0308" && diagnostic.message.contains("copyBorrowedNewName")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(&source[diagnostic.range.clone()], "string");
+    assert!(diagnostic.message.contains("mismatched types"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("change the annotation to `&string`")));
+    let related = diagnostic.related.first().unwrap();
+    assert_eq!(&source[related.range.clone()], "&copyNewName");
+    assert!(related.message.contains("creates a borrow"));
+}
+
+#[test]
+fn positions_missing_object_property_errors_at_the_declaration() {
+    let source = r#"
+        interface User {
+            name: string;
+            age: i32;
+        }
+
+        const user: User = { name: "Ada" };
+        const renamed: User = {
+            ...user,
+            name: "Grace",
+        };
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E2741")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(&source[diagnostic.range.clone()], "user");
+    assert!(diagnostic.range.start < source.find("renamed").unwrap());
+}
+
+#[test]
+fn positions_mutating_array_method_errors_at_the_receiver() {
+    let source = r#"const words: string[] = ["tyrus"]; words.push("test");"#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0384")
+        .unwrap();
+    assert_eq!(&source[diagnostic.range.clone()], "words");
+    assert!(diagnostic.range.start > source.find(';').unwrap());
+}
+
+#[test]
+fn positions_moved_value_errors_at_the_invalid_use() {
+    let source = r#"
+        const main = (): void => {
+            const newName: string = "TitenQ";
+            const copyNewName: string = newName;
+            console.log(copyNewName);
+            console.log(newName);
+        };
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.message.contains("use of moved value: `newName`"))
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let last_use = source.rfind("newName").unwrap();
+    let move_site = source.find("= newName").unwrap() + 2;
+    assert_eq!(diagnostic.code, "E0382");
+    assert_eq!(&source[diagnostic.range.clone()], "newName");
+    assert_eq!(diagnostic.range.start, last_use);
+    assert_eq!(diagnostic.related.len(), 1);
+    assert_eq!(&source[diagnostic.related[0].range.clone()], "newName");
+    assert_eq!(diagnostic.related[0].range.start, move_site);
+    assert!(diagnostic.related[0].message.contains("value moved here"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("borrow `newName`")));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("const copyNewName: &string = &newName;")));
+    let rendered = render_diagnostic(std::path::Path::new("examples.tyr"), source, diagnostic);
+    let rendered_lines = rendered.lines().collect::<Vec<_>>();
+    let code_line = rendered_lines
+        .iter()
+        .find(|line| line.contains("console.log(newName);"))
+        .unwrap();
+    let underline_line = rendered_lines
+        .iter()
+        .skip_while(|line| *line != code_line)
+        .nth(1)
+        .unwrap();
+    assert_eq!(code_line.find("newName"), underline_line.find('^'));
+    assert!(rendered.contains("at examples.tyr:"));
+    assert!(!rendered.contains(" | "));
+}
+
+#[test]
+fn async_borrow_across_await_diagnostic_uses_borrow_binding_range() {
+    let source = r#"
+        async function main(ready: Promise<void>): Promise<void> {
+            const name: string = "Ada";
+            const borrowed: &string = &name;
+            await ready;
+            console.log(borrowed);
+        }
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-borrow-across-await")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let declaration = source.find("borrowed").unwrap();
+    let await_start = source.find("await").unwrap();
+    assert_eq!(&source[diagnostic.range.clone()], "borrowed");
+    assert_eq!(diagnostic.range.start, declaration);
+    assert!(diagnostic.message.contains("crosses `await`"));
+    assert!(diagnostic.related.iter().any(|related| {
+        related.range == (await_start..await_start + "await".len())
+            && related.message.contains("suspension point")
+    }));
+}
+
+#[test]
+fn positions_unreachable_match_arm_warnings_at_the_pattern() {
+    let source = r#"
+        type Status = "ready" | "failed";
+        const status: Status = "ready";
+
+        match (status) {
+            when ("ready") => {
+                console.log("ready");
+            }
+            when ("failed") => {
+                console.log("failed");
+            }
+            _ => {
+                console.log("any");
+            }
+        }
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "W0002")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(diagnostic.message, "unreachable match arm");
+    assert_eq!(&source[diagnostic.range.clone()], "_");
+}
+
+#[test]
+fn warns_for_complex_http_reply_flow() {
+    let source = r#"
+        enum HttpStatus { Ok = 200 }
+        interface Response {
+            ok: boolean;
+        }
+        const app: HttpRouter = __tyrus_http_createRouter();
+        app.get("/health", {
+            response: { 200: Response },
+            handler: (request, reply) => {
+                while (false) {
+                    console.log("skip");
+                }
+                reply.status(HttpStatus.Ok).send({ ok: true });
+            }
+        });
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "http-complex-reply-flow")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
+    assert!(diagnostic.message.contains("complex control flow"));
+}
+
+#[test]
+fn http_reply_flow_diagnostic_includes_help() {
+    let source = r#"
+        enum HttpStatus { Ok = 200 }
+        interface Response {
+            ok: boolean;
+        }
+        const app: HttpRouter = __tyrus_http_createRouter();
+        app.get("/health", {
+            response: { 200: Response },
+            handler: (request, reply) => {
+                const found: boolean = true;
+                if (found) {
+                    reply.status(HttpStatus.Ok).send({ ok: true });
+                }
+            }
+        });
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "http-missing-response")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("reply.status(HttpStatus.X).send(value)")));
+}
+
+#[test]
+fn invalid_http_error_code_diagnostic_points_at_literal_with_help() {
+    let source = r#"
+        enum HttpStatus { Conflict = 409 }
+        interface Response {
+            ok: boolean;
+        }
+        const app: HttpRouter = __tyrus_http_createRouter();
+        app.get("/users", {
+            response: { 200: Response },
+            handler: (request, reply) => {
+                reply.error(HttpError.custom(HttpStatus.Conflict, "Invalid-Code", "Invalid"));
+            }
+        });
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "http-invalid-error-code")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("\"Invalid-Code\"").unwrap();
+    assert_eq!(
+        diagnostic.range,
+        expected..expected + "\"Invalid-Code\"".len()
+    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("invalid_code")));
+}
+
+#[test]
+fn resolves_shadowed_names_to_their_lexical_scope() {
+    let source = r#"
+        const main = (): void => {
+            const value: i32 = 1;
+            if (true) {
+                const value: i32 = 2;
+                console.log(value);
+            }
+            console.log(value);
+        };
+    "#;
+    let analysis = analyze(source);
+    let declarations = analysis
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.name == "value")
+        .collect::<Vec<_>>();
+    let references = analysis
+        .references
+        .iter()
+        .filter(|reference| reference.name == "value")
+        .collect::<Vec<_>>();
+    assert_eq!(declarations.len(), 2);
+    assert_eq!(references.len(), 2);
+    assert_eq!(
+        references[0].definition,
+        Some(declarations[1].declaration.clone())
+    );
+    assert_eq!(
+        references[1].definition,
+        Some(declarations[0].declaration.clone())
+    );
+}
+
+#[test]
+fn checks_calls_using_resolved_import_types() {
+    let source = r#"
+        import { add } from "./math";
+        add("wrong", 2);
+    "#;
+    let imports = HashMap::from([(
+        "add".to_string(),
+        Type::Function {
+            params: vec![Type::I32, Type::I32],
+            ret: Box::new(Type::I32),
+        },
+    )]);
+    let analysis = analyze_with_imports(source, &imports, &HashMap::new(), &HashMap::new());
+    assert!(analysis
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "E0308"));
+}
+
+#[test]
+fn exposes_inferred_expression_types_by_source_range() {
+    let source = "const result: i32 = 20 + 22;";
+    let analysis = analyze(source);
+    let operator = source.find('+').unwrap();
+    assert_eq!(analysis.type_at(operator).unwrap().ty, "i32");
+    assert_eq!(
+        analysis.expression_types.len(),
+        analysis
+            .node_spans
+            .iter()
+            .filter(|node| node.kind == AstNodeKind::Expression)
+            .count()
+    );
+}
+
+#[test]
+fn keeps_template_interpolation_types_aligned_with_spans() {
+    let source = "const message: string = `sum: ${1 + 2}`;";
+    let analysis = analyze(source);
+    assert_eq!(
+        analysis.expression_types.len(),
+        analysis
+            .node_spans
+            .iter()
+            .filter(|node| node.kind == AstNodeKind::Expression)
+            .count()
+    );
+    assert_eq!(
+        analysis.type_at(source.find('`').unwrap()).unwrap().ty,
+        "string"
+    );
+}
+
+#[test]
+fn export_function_keyword_is_exported() {
+    let source = r#"
+export function greet(name: string): string {
+    return "hello " + name;
+}
+export type Score = i32;
+export let mutableCount: i32 = 0;
+export const PI: f64 = 3.14159;
+export interface Point {
+    x: f64;
+    y: f64;
+}
+"#;
+    let analysis = analyze(source);
+    let greet = analysis
+        .symbols
+        .iter()
+        .find(|s| s.name == "greet")
+        .unwrap_or_else(|| {
+            panic!(
+                "greet not found; symbols: {:?}",
+                analysis.symbols.iter().map(|s| &s.name).collect::<Vec<_>>()
+            )
+        });
+    assert_eq!(greet.kind, SymbolKind::Function);
+    assert!(greet.exported, "greet must be exported");
+
+    let point = analysis
+        .symbols
+        .iter()
+        .find(|s| s.name == "Point")
+        .unwrap_or_else(|| {
+            panic!(
+                "Point not found; symbols: {:?}",
+                analysis.symbols.iter().map(|s| &s.name).collect::<Vec<_>>()
+            )
+        });
+    assert_eq!(point.kind, SymbolKind::Interface);
+    assert!(point.exported, "Point must be exported");
+    assert!(
+        matches!(&point.semantic_type, Some(Type::Object(fields)) if fields.len() == 2),
+        "Point must have Object semantic_type with 2 fields, got: {:?}",
+        point.semantic_type
+    );
+}
+
+#[test]
+fn object_literal_keys_are_not_parameters() {
+    // 'x' and 'y' as object literal keys should NOT become Parameter symbols
+    // 'p' as a typed variable should NOT be Parameter either
+    let source = r#"
+const p: Point = { x: 1.0, y: 2.0 };
+"#;
+    let analysis = analyze(source);
+    for s in &analysis.symbols {
+        if s.name == "x" || s.name == "y" || s.name == "p" {
+            assert_ne!(
+                s.kind,
+                SymbolKind::Parameter,
+                "symbol '{}' should not be Parameter (kind={:?})",
+                s.name,
+                s.kind
+            );
+        }
+    }
+    let param_refs = analysis.parameter_refs(source);
+    // No position in source should be highlighted as parameter reference
+    // (p, x, y are not semantic parameters)
+    let p_pos = source.find("= p").map(|i| i + 2); // any reference to 'p' outside decl
+    if let Some(pos) = p_pos {
+        assert!(
+            !param_refs.iter().any(|r| r.contains(&pos)),
+            "p should not appear as parameter reference in semantic tokens"
+        );
+    }
+}
+
+#[test]
+fn interface_import_resolves_correctly() {
+    let interface_fields = vec![
+        Field {
+            name: "x".to_string(),
+            ty: Type::F64,
+            optional: false,
+            readonly: false,
+            decorators: Vec::new(),
+            span: Span::DUMMY,
+        },
+        Field {
+            name: "y".to_string(),
+            ty: Type::F64,
+            optional: false,
+            readonly: false,
+            decorators: Vec::new(),
+            span: Span::DUMMY,
+        },
+    ];
+    let source = r#"
+import { Point } from "./geo";
+const p: Point = { x: 1.0, y: 2.0 };
+console.log(p);
+"#;
+    let analysis = analyze_with_imports(
+        source,
+        &HashMap::from([("Point".to_string(), Type::Named("Point".to_string()))]),
+        &HashMap::from([("Point".to_string(), interface_fields)]),
+        &HashMap::new(),
+    );
+    let has_unused_point = analysis
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "W0001" && d.message.contains("Point"));
+    assert!(
+        !has_unused_point,
+        "Point should not be reported as unused import"
+    );
+    let has_type_mismatch = analysis
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "E0308" && d.message.contains("Point"));
+    assert!(
+        !has_type_mismatch,
+        "Point = {{x:1.0, y:2.0}} should not produce E0308"
+    );
+}
+
+#[test]
+fn account_interface_with_optional_and_readonly_fields() {
+    let fields = vec![
+        Field {
+            name: "id".to_string(),
+            ty: Type::U64,
+            readonly: true,
+            optional: false,
+            decorators: Vec::new(),
+            span: Span::DUMMY,
+        },
+        Field {
+            name: "owner".to_string(),
+            ty: Type::Str,
+            readonly: false,
+            optional: false,
+            decorators: Vec::new(),
+            span: Span::DUMMY,
+        },
+        Field {
+            name: "nickname".to_string(),
+            ty: Type::Str,
+            readonly: false,
+            optional: true,
+            decorators: Vec::new(),
+            span: Span::DUMMY,
+        },
+        Field {
+            name: "active".to_string(),
+            ty: Type::Bool,
+            readonly: false,
+            optional: false,
+            decorators: Vec::new(),
+            span: Span::DUMMY,
+        },
+    ];
+    let source = r#"
+import { Account } from "./interfaces/examples";
+const account: Account = { id: 1, owner: "TitenQ", nickname: "titenq", active: true };
+console.log(account);
+"#;
+    let analysis = analyze_with_imports(
+        source,
+        &HashMap::from([("Account".to_string(), Type::Named("Account".to_string()))]),
+        &HashMap::from([("Account".to_string(), fields)]),
+        &HashMap::new(),
+    );
+    let errors: Vec<_> = analysis
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "E0308" || d.code == "E0277")
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "Account object literal should not produce errors: {errors:?}"
+    );
+}
+
+#[test]
+fn validator_diagnostics_point_at_decorator() {
+    let source = "interface UserInput { @min(3) name: string; }";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "validator-decorations-invalid-target")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(&source[diagnostic.range.clone()], "@min");
+}
+
+#[test]
+fn async_closure_capture_points_at_the_captured_reference() {
+    let source = "function setup(): void {\nconst values: Set<i32> = new Set<i32>();\nconst calculate = async (): Promise<i32> => values.size;\nconsole.log(values.size);\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-unsupported-capture")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let closure_start = source.find("async").unwrap();
+    let captured_start = source[closure_start..].find("values").unwrap() + closure_start;
+    assert_eq!(
+        diagnostic.range,
+        captured_start..captured_start + "values".len()
+    );
+    assert_eq!(diagnostic.related.len(), 1);
+    assert_eq!(&source[diagnostic.related[0].range.clone()], "values");
+    assert!(diagnostic.related[0].message.contains("declared here"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("explicit parameter")));
+}
+
+#[test]
+fn owned_async_local_points_at_the_declaration_and_related_await() {
+    let source = "function message(): string { return \"static\"; }\nasync function load(): Promise<void> {}\nasync function main(): Promise<void> {\nconst value: string = message();\nawait load();\nconsole.log(value);\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-owned-local-unsupported")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let declaration = source.find("value").unwrap();
+    assert_eq!(diagnostic.range, declaration..declaration + "value".len());
+    assert_eq!(diagnostic.related.len(), 1);
+    assert_eq!(&source[diagnostic.related[0].range.clone()], "await");
+    assert!(diagnostic.related[0].message.contains("suspension point"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("initialize and reassign `value`")));
+}
+
+#[test]
+fn dynamic_array_async_local_explains_the_supported_literal_form() {
+    let source = "function labels(): string[] { return [\"dynamic\"]; }\nasync function load(): Promise<void> {}\nasync function main(): Promise<void> {\nconst values: string[] = labels();\nawait load();\nconsole.log(values[0]);\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-owned-local-unsupported")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let declaration = source.find("values").unwrap();
+    assert_eq!(diagnostic.range, declaration..declaration + "values".len());
+    assert_eq!(diagnostic.related.len(), 1);
+    assert_eq!(&source[diagnostic.related[0].range.clone()], "await");
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("fresh owned forms")));
+}
+
+#[test]
+fn dynamic_object_async_local_uses_owned_frame_storage() {
+    let source = "interface Snapshot { label: string; }\nasync function load(): Promise<void> {}\nasync function main(): Promise<void> {\nconst snapshot: Snapshot = { label: \"ready\".toUpperCase() };\nawait load();\nconsole.log(snapshot.label);\n}\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn repeated_validator_warning_points_at_repeated_decorator() {
+    let source = "interface UserInput { @email() @email(\"invalid e-mail\") email: string; }";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "validator-decorations-redundant")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.rfind("@email").unwrap();
+    assert_eq!(diagnostic.range, expected..expected + "@email".len());
+}
+
+#[test]
+fn validator_failed_diagnostic_points_at_object_literal_field() {
+    let source = r#"
+        interface ProductFilter {
+            @min(5)
+            pageSize: i32;
+        }
+
+        const filter: ProductFilter = {
+            pageSize: 3,
+        };
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    // The caret sits on the value that failed, not on the field name.
+    let expected = source.find("pageSize: 3").unwrap() + "pageSize: ".len();
+    assert_eq!(diagnostic.range, expected..expected + "3".len());
+    assert!(diagnostic.message.contains("@min(5)"));
+}
+
+#[test]
+fn validator_failed_diagnostic_skips_a_valid_object_literal() {
+    // Anchoring used to scan backwards, so this reported the failure of the first
+    // literal on the *last* one — which is valid.
+    let source = r#"
+        interface ProductFilter {
+            @min(5)
+            pageSize: i32;
+        }
+
+        const bad: ProductFilter = { pageSize: 3 };
+        const good: ProductFilter = { pageSize: 9 };
+    "#;
+    let analysis = analyze(source);
+    let failures = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .collect::<Vec<_>>();
+    assert_eq!(failures.len(), 1, "diagnostics: {failures:#?}");
+    let expected = source.find("pageSize: 3").unwrap() + "pageSize: ".len();
+    assert_eq!(failures[0].range, expected..expected + "3".len());
+}
+
+#[test]
+fn validator_failed_diagnostic_skips_a_valid_call_argument() {
+    // Same backwards scan, on the call-argument path: a failing `accept(3)` was
+    // reported on the later, valid `accept(9)`.
+    let source = r#"
+        const accept = (@min(5) size: i32): void => {
+            console.log(size);
+        };
+
+        const main = (): void => {
+            accept(3);
+            accept(9);
+            accept(1);
+        };
+    "#;
+    let analysis = analyze(source);
+    let failures = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .collect::<Vec<_>>();
+    assert_eq!(failures.len(), 2, "diagnostics: {failures:#?}");
+    let first = source.find("accept(3)").unwrap() + "accept(".len();
+    let second = source.find("accept(1)").unwrap() + "accept(".len();
+    assert_eq!(failures[0].range, first..first + "3".len());
+    assert_eq!(failures[1].range, second..second + "1".len());
+}
+
+#[test]
+fn validator_failed_diagnostic_points_at_literal_call_argument() {
+    let source = r#"
+        const submit = (@email() email: string): void => {};
+        submit("ada.example.com");
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("\"ada.example.com\"").unwrap();
+    assert_eq!(
+        diagnostic.range,
+        expected..expected + "\"ada.example.com\"".len()
+    );
+    assert!(diagnostic.message.contains("@email()"));
+}
+
+#[test]
+fn force_unwrap_diagnostic_is_error_with_help() {
+    let source = r#"
+        const value: string? = "x";
+        const forced: string = value!;
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0716")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("value!").unwrap();
+    assert_eq!(diagnostic.severity, DiagnosticSeverity::Error);
+    assert_eq!(diagnostic.range, expected..expected + "value!".len());
+    assert!(diagnostic.message.contains("forced unwrap"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("if (value)")));
+}
+
+#[test]
+fn async_missing_promise_return_diagnostic_points_at_return_type_with_help() {
+    let source = "async function load(): i32 { return 42; }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-missing-promise-return")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("i32").unwrap();
+    assert_eq!(diagnostic.range, expected..expected + "i32".len());
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "change the return type to `Promise<i32>`"));
+}
+
+#[test]
+fn async_arrow_missing_promise_return_diagnostic_points_at_return_type() {
+    let source = "const load = async (): i32 => 42;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-missing-promise-return")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("i32").unwrap();
+    assert_eq!(diagnostic.range, expected..expected + "i32".len());
+}
+
+#[test]
+fn promise_shadow_diagnostic_points_at_user_declaration() {
+    let source = "type Promise<T> = T;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "promise-native-shadow")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("Promise").unwrap();
+    assert_eq!(diagnostic.range, expected..expected + "Promise".len());
+    assert!(diagnostic.message.contains("native async result type"));
+}
+
+#[test]
+fn promise_import_shadow_diagnostic_points_at_local_alias() {
+    let source = "import { LocalPromise as Promise } from \"./promise\";\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "promise-native-shadow")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("Promise }").unwrap();
+    assert_eq!(diagnostic.range, expected..expected + "Promise".len());
+}
+
+#[test]
+fn await_outside_async_diagnostic_points_at_await_keyword() {
+    let source = "const load = (value: Promise<i32>): i32 => await value;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-await-outside-async")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("await").unwrap();
+    assert_eq!(diagnostic.range, expected..expected + "await".len());
+}
+
+#[test]
+fn await_non_promise_diagnostic_points_at_await_with_related_expression() {
+    let source = "async function load(value: i32): Promise<i32> { return await value; }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-await-non-promise")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let await_start = source.find("await").unwrap();
+    let value_start = source.rfind("value").unwrap();
+    assert_eq!(diagnostic.range, await_start..await_start + "await".len());
+    assert!(diagnostic.related.iter().any(|related| {
+        related.range == (value_start..value_start + "value".len())
+            && related.message.contains("not a `Promise<T>`")
+    }));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("return `Promise<T>`")));
+}
+
+#[test]
+fn unsupported_await_position_points_at_the_exact_suspension_with_help() {
+    // `throw await` and a suspension nested in a loop condition lower now, so the
+    // position that still needs continuation lowering is a suspension in a `catch`.
+    let source = "async function loadMessage(): Promise<string> { return \"boom\"; }\nasync function run(): Promise<void> { try { console.log(\"work\"); } catch (error: Error) { const message = await loadMessage(); console.log(message); } }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-await-position-unsupported")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let await_start = source.rfind("await").unwrap();
+    let annotation_start = source.rfind("Promise<void>").unwrap();
+    assert_eq!(diagnostic.range, await_start..await_start + "await".len());
+    assert!(diagnostic.related.iter().any(|related| {
+        related.range == (annotation_start..annotation_start + "Promise<void>".len())
+            && related.message.contains("resumable state machine")
+    }));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("const value = await promise")));
+}
+
+#[test]
+fn external_thenable_diagnostic_points_at_awaited_value_with_help() {
+    let source = "interface Thenable { then: (value: i32) => void; } async function load(value: Thenable): Promise<void> { await value; }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-external-thenable")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let value = source.rfind("value").unwrap();
+    assert_eq!(diagnostic.range, value..value + "value".len());
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("native `Promise<T>`")));
+}
+
+#[test]
+fn async_return_mismatch_points_at_value_with_declared_payload_and_help() {
+    let source =
+        "async function load(): Promise<i32> { return \"wrong\"; }\nconst later: i32 = 1;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-return-type-mismatch")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let value_start = source.find("\"wrong\"").unwrap();
+    let annotation_start = source.find("Promise<i32>").unwrap();
+    assert_eq!(
+        diagnostic.range,
+        value_start..value_start + "\"wrong\"".len()
+    );
+    assert!(diagnostic.related.iter().any(|related| {
+        related.range == (annotation_start..annotation_start + "Promise<i32>".len())
+            && related.message.contains("declared here")
+    }));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "return a value assignable to `i32`"));
+}
+
+#[test]
+fn async_missing_return_points_at_annotation_with_fallthrough_and_help() {
+    let source = "async function load(flag: boolean): Promise<i32> { if (flag) { return 42; } }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-missing-return")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let annotation_start = source.find("Promise<i32>").unwrap();
+    let closing_brace = source.rfind('}').unwrap();
+    assert_eq!(
+        diagnostic.range,
+        annotation_start..annotation_start + "Promise<i32>".len()
+    );
+    assert!(diagnostic.related.iter().any(|related| {
+        related.range == (closing_brace..closing_brace + 1)
+            && related.message.contains("reach the end")
+    }));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "return a value assignable to `i32` on every path"));
+}
+
+#[test]
+fn unused_promise_points_at_the_discarded_call_with_shutdown_help() {
+    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> { load(); }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-unused-promise")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call_start = source.rfind("load()").unwrap();
+    assert_eq!(diagnostic.range, call_start..call_start + "load()".len());
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("await the promise")));
+}
+
+#[test]
+fn async_try_is_accepted_by_shared_analysis() {
+    let source = "async function load(): Promise<void> { try { return; } catch (error: Error) { console.log(error.message); } }\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn await_missing_expression_diagnostic_points_at_await_keyword() {
+    let source = "async function load(): Promise<void> { await; }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-await-missing-expression")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let expected = source.find("await").unwrap();
+    assert_eq!(diagnostic.range, expected..expected + "await".len());
+    assert_eq!(
+        diagnostic.message,
+        "`await` must be followed by an expression"
+    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "write an expression after `await` or remove `await`"));
+}
+
+fn env_schema_fixture(env_source: &str) -> crate::env::EnvSchema {
+    let (vars, diagnostics) = crate::env::parse_env_source(env_source);
+    assert!(
+        diagnostics.is_empty(),
+        "invalid env fixture: {diagnostics:?}"
+    );
+    crate::env::EnvSchema {
+        env_file: ".env".to_string(),
+        file_path: std::path::PathBuf::from(".env"),
+        source: env_source.to_string(),
+        vars,
+    }
+}
+
+#[test]
+fn process_env_access_is_clean_with_configured_schema() {
+    let schema = env_schema_fixture("@type(u32)\nPORT=3000\n");
+    let source = "const port: u32 = process.env.PORT;\nconsole.log(port);\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            env_schema: Some(&schema),
+            ..AnalyzeContext::default()
+        },
+    );
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn undeclared_env_variable_diagnostic_anchors_on_the_variable_token() {
+    let schema = env_schema_fixture("PORT=3000\n");
+    // A later reference to the same identifier must not steal the range.
+    let source = "const HOST = process.env.HOST;\nconsole.log(HOST);\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            env_schema: Some(&schema),
+            ..AnalyzeContext::default()
+        },
+    );
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "env-undeclared-variable")
+        .expect("expected env-undeclared-variable");
+    let start = source.find("process.env.HOST").unwrap() + "process.env.".len();
+    assert_eq!(diagnostic.range, start..start + "HOST".len());
+    assert!(diagnostic.help.iter().any(|help| help.contains(".env")));
+}
+
+#[test]
+fn repeated_undeclared_env_accesses_claim_distinct_ranges() {
+    let schema = env_schema_fixture("PORT=3000\n");
+    let source = "const a = process.env.HOST;\nconst b = process.env.HOST;\nconsole.log(a);\nconsole.log(b);\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            env_schema: Some(&schema),
+            ..AnalyzeContext::default()
+        },
+    );
+    let ranges: Vec<_> = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "env-undeclared-variable")
+        .map(|diagnostic| diagnostic.range.clone())
+        .collect();
+    assert_eq!(ranges.len(), 2);
+    assert_ne!(ranges[0], ranges[1]);
+}
+
+#[test]
+fn env_not_configured_diagnostic_anchors_on_process_env() {
+    let source = "const port = process.env.PORT;\nconsole.log(port);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "env-not-configured")
+        .expect("expected env-not-configured");
+    let start = source.find("process.env").unwrap();
+    assert_eq!(diagnostic.range, start..start + "process.env".len());
+    assert!(diagnostic.help.iter().any(|help| help.contains("security")));
+}
+
+#[test]
+fn invalid_process_use_diagnostic_anchors_on_the_access() {
+    let source = "const id = process.pid;\nconsole.log(id);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "env-invalid-process-use")
+        .expect("expected env-invalid-process-use");
+    let start = source.find("process.pid").unwrap();
+    assert_eq!(diagnostic.range, start..start + "process.pid".len());
+
+    let source = "const p = process;\nconsole.log(p);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "env-invalid-process-use")
+        .expect("expected env-invalid-process-use");
+    let start = source.find("process;").unwrap();
+    assert_eq!(diagnostic.range, start..start + "process".len());
+}
+
+#[test]
+fn undeclared_env_variable_in_destructure_anchors_on_the_binding() {
+    let schema = env_schema_fixture("@type(u32)\nPORT=3000\n");
+    // A later `console.log(HOST)` must not steal the range from the binding.
+    let source = "const { PORT, HOST } = process.env;\nconsole.log(PORT);\nconsole.log(HOST);\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            env_schema: Some(&schema),
+            ..AnalyzeContext::default()
+        },
+    );
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "env-undeclared-variable")
+        .expect("expected env-undeclared-variable");
+    let binding = source.find("HOST").unwrap();
+    assert_eq!(diagnostic.range, binding..binding + "HOST".len());
+}
+
+#[test]
+fn destructure_bindings_expose_their_resolved_type() {
+    let schema = env_schema_fixture("@type(u32)\nPORT=3000\n@type(string)\nTYRUS_ENV=dev\n");
+    let source =
+        "const { PORT, TYRUS_ENV } = process.env;\nconsole.log(PORT);\nconsole.log(TYRUS_ENV);\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            env_schema: Some(&schema),
+            ..AnalyzeContext::default()
+        },
+    );
+    let port = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == "PORT" && symbol.kind == SymbolKind::Variable)
+        .expect("PORT binding");
+    assert_eq!(port.ty, "u32");
+    let env = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == "TYRUS_ENV" && symbol.kind == SymbolKind::Variable)
+        .expect("TYRUS_ENV binding");
+    assert_eq!(env.ty, "string");
+}
+
+#[test]
+fn env_index_access_anchors_on_process_env() {
+    let schema = env_schema_fixture("@type(string)\nKEY=v\n");
+    let source = "const x = process.env[\"KEY\"];\nconsole.log(x);\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            env_schema: Some(&schema),
+            ..AnalyzeContext::default()
+        },
+    );
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "env-index-access")
+        .expect("expected env-index-access");
+    let start = source.find("process.env").unwrap();
+    assert_eq!(diagnostic.range, start..start + "process.env".len());
+    assert!(diagnostic.message.contains("process.env.KEY"));
+}
+
+#[test]
+fn pipeline_call_site_offsets_arguments_by_one() {
+    // `100 |> clamp(50)` fills `clamp`'s first parameter with the piped value,
+    // so the explicit `50` maps to the second parameter.
+    let source = "const clamp = (n: i64, max: i64): i64 => n;\nconst r: i64 = 100 |> clamp(50);\nconsole.log(r);\n";
+    let analysis = analyze(source);
+    let call = analysis
+        .call_sites
+        .iter()
+        .find(|call| call.callee == "clamp")
+        .expect("clamp call site");
+    assert_eq!(call.arg_offset, 1);
+    assert_eq!(call.arguments.len(), 1);
+    // The piped value `100` fills parameter 0, so it is hinted as `n:`.
+    assert_eq!(
+        call.piped_value
+            .as_ref()
+            .map(|range| &source[range.clone()]),
+        Some("100")
+    );
+
+    // A plain call keeps offset 0 and has no piped value.
+    let plain = analyze("const f = (a: i64): i64 => a;\nconsole.log(f(1));\n");
+    let call = plain
+        .call_sites
+        .iter()
+        .find(|call| call.callee == "f")
+        .unwrap();
+    assert_eq!(call.arg_offset, 0);
+    assert!(call.piped_value.is_none());
+}
+
+#[test]
+fn topic_pipeline_call_site_keeps_written_argument_positions() {
+    let source = "const clamp = (n: i64, min: i64, max: i64): i64 => n;\nconst r: i64 = 80 |> clamp(30, %, 100);\nconsole.log(r);\n";
+    let analysis = analyze(source);
+    let call = analysis
+        .call_sites
+        .iter()
+        .find(|call| call.callee == "clamp")
+        .expect("clamp call site");
+    assert_eq!(call.arg_offset, 0);
+    assert!(call.piped_value.is_none());
+    assert_eq!(call.arguments.len(), 3);
+    assert_eq!(&source[call.arguments[0].clone()], "30");
+    assert_eq!(&source[call.arguments[1].clone()], "%");
+    assert_eq!(&source[call.arguments[2].clone()], "100");
+}
+
+#[test]
+fn every_parameter_declaration_is_a_symbol_for_highlighting() {
+    // The editor colors parameter declarations from these symbols (the grammar
+    // only reaches the first parameter), so every parameter must be present.
+    let source = "const clamp = (n: i64, max: i64): i64 => n + max;\nconsole.log(clamp(1, 2));\n";
+    let analysis = analyze(source);
+    let params: Vec<&str> = analysis
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.kind == SymbolKind::Parameter)
+        .map(|symbol| &source[symbol.declaration.clone()])
+        .collect();
+    assert!(params.contains(&"n"));
+    assert!(params.contains(&"max"));
+}
+
+#[test]
+fn keyword_object_key_keeps_later_hover_ranges_aligned() {
+    // A reserved word used as an object key (`default`) must not desync the
+    // node-span cursor; otherwise every later expression's type is misattributed
+    // (e.g. hovering the `=` or a later name would report the object field type).
+    let source = "const config = { default: 1 };\nconst port: i32 = 42;\nconsole.log(port);\n";
+    let analysis = analyze(source);
+    // The `port` reference inside `console.log(port)` must still resolve to i32.
+    let offset = source.rfind("port").unwrap();
+    let info = analysis
+        .type_at(offset)
+        .expect("hover should resolve for the later `port` reference");
+    assert_eq!(info.ty, "i32");
+    assert_eq!(&source[info.range.clone()], "port");
+}
+
+#[test]
+fn generic_unknown_type_diagnostic_anchors_to_the_type_name() {
+    // The `Missing` in the annotation must carry the diagnostic, even with a
+    // later reference to `value`.
+    let source = "const run = (): void => {\n    const value: Missing<i32> = 0;\n    console.log(value);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "generic-unknown-type")
+        .expect("expected an unknown-generic diagnostic");
+    assert_eq!(&source[diagnostic.range.clone()], "Missing");
+}
+
+#[test]
+fn future_reserved_keyword_as_binding_name_is_rejected() {
+    // `and` is reserved for a future feature; using it as a binding name is an
+    // E0003 error anchored to the keyword, even with a later reference.
+    let source = "const and = 1;\nconsole.log(and);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0003")
+        .expect("expected a reserved-keyword diagnostic");
+    let start = source.find("and").unwrap();
+    assert_eq!(diagnostic.range, start..start + "and".len());
+    assert!(diagnostic.message.contains("reserved for future use"));
+    // The help must name the offending identifier, not say a generic "it".
+    assert!(
+        diagnostic.help.iter().any(|line| line.contains("`and`")),
+        "help should cite the name: {:?}",
+        diagnostic.help
+    );
+}
+
+#[test]
+fn active_keyword_as_binding_name_is_rejected() {
+    // `interface` is an active keyword; as a binding name it is an E0003 error
+    // anchored to the keyword token.
+    let source = "const interface = 1;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0003")
+        .expect("expected a reserved-keyword diagnostic");
+    let start = source.find("interface").unwrap();
+    assert_eq!(diagnostic.range, start..start + "interface".len());
+    assert!(diagnostic.message.contains("reserved keyword"));
+    assert!(!diagnostic.help.is_empty());
+}
+
+#[test]
+fn reserved_word_as_object_key_is_allowed() {
+    // A reserved word is still valid as an object-literal key; no E0003.
+    let source = "const config = { and: 1, class: 2 };\nconsole.log(config.and);\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E0003"),
+        "object keys must not trigger E0003: {:?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn reserved_keyword_rejected_across_binding_sites() {
+    // Each snippet places a still-reserved word in a distinct declaration
+    // position; all must report E0003 at parse time.
+    let cases = [
+        "function and(): void {}\n",                         // function name
+        "function foo(is: i32): void {}\n",                  // function parameter
+        "type or = i32;\n",                                  // type alias name
+        "interface get {}\n",                                // interface name
+        "enum Color { get }\n",                              // enum variant name
+        "const run = (): void => { const [set] = [1]; };\n", // array destructure
+        "const run = (): void => { const { class: y } = obj; };\n", // object destructure
+        "const run = (): void => { for (const or of [1]) { console.log(or); } };\n", // for-of variable
+        "import { foo as class } from \"tyrus:fs\";\n",                              // import alias
+    ];
+    for source in cases {
+        let analysis = analyze(source);
+        assert!(
+            analysis
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "E0003"),
+            "expected E0003 for {source:?}, got {:?}",
+            analysis.diagnostics
+        );
+    }
+}
+
+#[test]
+fn non_reserved_type_names_are_ordinary_identifiers() {
+    // TypeScript type names tyrus does not have are not reserved; `number` in
+    // particular is the `tyrus:cli` prompt and must stay importable/usable.
+    let source = "const run = (): void => { const number: i32 = 1; const object: i32 = 2; console.log(number + object); };\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E0003"),
+        "type names must not be reserved: {:?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn reserved_word_in_reference_position_is_rejected() {
+    // A future-reserved word used as a value is E0003 (not a generic
+    // "cannot find name"), anchored to the word, even with a later reference.
+    let source = "const run = (): void => { console.log(and); console.log(and); };\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0003")
+        .expect("expected a reserved-keyword diagnostic");
+    let start = source.find("and").unwrap();
+    assert_eq!(diagnostic.range, start..start + "and".len());
+    assert!(diagnostic.message.contains("reserved for future use"));
+}
+
+#[test]
+fn reserved_word_as_arrow_parameter_is_rejected() {
+    // Parenthesized and shorthand arrow parameters both reject reserved words
+    // via the reference-position check after backtracking.
+    for source in ["const f = (and): void => {};\n", "const f = and => and;\n"] {
+        let analysis = analyze(source);
+        assert!(
+            analysis
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "E0003"),
+            "expected E0003 for {source:?}, got {:?}",
+            analysis.diagnostics
+        );
+    }
+}
+
+#[test]
+fn speculative_backtrack_does_not_leak_reserved_error() {
+    // `(x as f64)` speculatively parses as arrow parameters, hits `as` (a
+    // keyword) mid-guess, then backtracks to a parenthesized expression. The
+    // stashed error must not leak: this valid program has no E0003.
+    let source = "const run = (): void => { const x: i32 = 42; const a: i32 = (x as f64) as i32; console.log(a); };\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E0003"),
+        "valid type assertion must not report E0003: {:?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn call_site_range_spans_through_closing_paren() {
+    let source = "const run = (): void => { greet(a, b); };\n";
+    let analysis = analyze(source);
+    let call = analysis
+        .call_sites
+        .iter()
+        .find(|call| call.callee == "greet")
+        .expect("expected a call site");
+    let start = source.find("greet").unwrap();
+    let end = source.find("b)").unwrap() + "b)".len();
+    assert_eq!(call.range, start..end);
+}
+
+#[test]
+fn http_handler_mismatch_diagnostic_anchors_on_handler_name() {
+    let source = concat!(
+        "interface OkResponse { ok: boolean; }\n",
+        "enum HttpStatus { Ok = 200 }\n",
+        "const badHandler = (request: HttpRequest, reply: HttpReply<OkResponse>): void => {\n",
+        "    reply.status(HttpStatus.Ok).send({ ok: true });\n",
+        "};\n",
+        "const app: HttpRouter = __tyrus_http_createRouter();\n",
+        "app.get(\"/x\", { response: { 200: OkResponse }, handler: badHandler });\n",
+    );
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308" && diagnostic.message.contains("HttpReply"))
+        .expect("expected handler mismatch diagnostic");
+    // Anchored on the handler reference at the route, not the start of the file.
+    let start = source.rfind("badHandler").unwrap();
+    assert_eq!(diagnostic.range, start..start + "badHandler".len());
+}
+
+#[test]
+fn break_outside_loop_points_at_the_break_keyword() {
+    let source = "function main(): void {\n  break;\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0268")
+        .expect("expected break-outside-loop diagnostic");
+    let start = source.find("break").unwrap();
+    assert_eq!(diagnostic.range, start..start + "break".len());
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "`break` can only be used inside a loop"));
+}
+
+#[test]
+fn continue_outside_loop_points_at_the_continue_keyword() {
+    let source = "function main(): void {\n  continue;\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0268")
+        .expect("expected continue-outside-loop diagnostic");
+    let start = source.find("continue").unwrap();
+    assert_eq!(diagnostic.range, start..start + "continue".len());
+}
+
+#[test]
+fn break_inside_switch_case_points_at_the_break_and_explains() {
+    let source = "function main(): void {\n  for (let i: i32 = 0; i < 3; i += 1) {\n    switch (i) {\n      case 1: { break; }\n      default: { console.log(i); }\n    }\n  }\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0269")
+        .expect("expected break-inside-switch diagnostic");
+    let start = source.find("break").unwrap();
+    assert_eq!(diagnostic.range, start..start + "break".len());
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("cases do not fall through")));
+}
+
+#[test]
+fn unhandled_throw_anchors_on_the_call_that_is_not_handled() {
+    // The original bug this whole migration exists to kill. The range used to be
+    // found by searching the token stream for the callee's name with `rfind`, so
+    // the error landed on the *last* mention of `acceptAge` — the call that is
+    // correctly wrapped in `try`/`catch`. It must land on the first one.
+    let source = r#"const readAge = (): i32 => 16;
+
+const acceptAge = (@min(18) age: i32): void => {
+    console.log(age);
+};
+
+const main = (): void => {
+    acceptAge(readAge());
+
+    try {
+        acceptAge(readAge());
+    } catch (error: ValidationError) {
+        console.log(error.message);
+    }
+};
+"#;
+    let diagnostics = analyze(source).diagnostics;
+    let unhandled: Vec<_> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "unhandled-throw")
+        .collect();
+    assert_eq!(unhandled.len(), 1, "expected exactly one unhandled call");
+
+    // The caret covers the offending call, and that call is the one outside the
+    // `try` block: the first of the two.
+    let anchored = &source[unhandled[0].range.clone()];
+    assert_eq!(anchored, "acceptAge(readAge())");
+    let first = source.find("acceptAge(readAge())").unwrap();
+    assert_eq!(unhandled[0].range.start, first);
+
+    // And it is not the call inside the `try`, which is handled.
+    let handled = source.rfind("acceptAge(readAge())").unwrap();
+    assert_ne!(unhandled[0].range.start, handled);
+}
+
+#[test]
+fn every_diagnostic_the_checker_raises_carries_a_span() {
+    // The precondition for retiring the name-based search: no diagnostic may be
+    // published without knowing where it belongs. A node the compiler synthesized
+    // has no place in the source and is the only allowed exception — none of the
+    // programs below produce one.
+    let sources = [
+        "const main = (): void => {\n    const t: i32 = \"x\";\n    console.log(t);\n};\n",
+        "interface P { x: i32; }\nconst main = (): void => {\n    const p: P = { x: 1 };\n    console.log(p.y);\n};\n",
+        "interface B {\n    @doesNotExist()\n    n: i32;\n}\n",
+        "interface C {\n    @min(1)\n    @min(5)\n    n: i32;\n}\n",
+        "interface D {\n    @min(3)\n    s: string;\n}\n",
+        "const main = (): void => {\n    const x: i32 = 1;\n    const x: i32 = 2;\n    console.log(x);\n};\n",
+        "interface A { x: i32; }\ninterface A { y: i32; }\n",
+        "const main = (): void => {\n    break;\n};\n",
+        "const f = (a: i32): i32 => a;\nconst main = (): void => {\n    console.log(f());\n};\n",
+        "const main = (): void => {\n    const v: i32? = null;\n    console.log(v ?? 0);\n};\n",
+        "const main = (): void => {\n    const flag: boolean = true;\n    const n: i32 = flag - 1;\n    console.log(n);\n};\n",
+    ];
+    let mut total = 0;
+    for source in sources {
+        let program = crate::parser::Parser::from_source(source)
+            .unwrap()
+            .parse_program()
+            .unwrap();
+        for diagnostic in crate::type_checker::TypeChecker::new().check_program(&program) {
+            total += 1;
+            assert!(
+                diagnostic.span.is_some(),
+                "`{}` was published with no span (subject {:?}) for:\n{source}",
+                diagnostic.code,
+                diagnostic.subject
+            );
+        }
+    }
+    assert!(total >= 10, "expected the corpus to raise diagnostics");
+}
+
+#[test]
+fn integer_literal_out_of_range_points_at_the_literal_and_suggests_a_wider_type() {
+    let source = "const main = (): void => {\n\
+                  const byte: u8 = 300;\n\
+                  console.log(byte);\n\
+                  };\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0706")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+
+    assert_eq!(&source[diagnostic.range.clone()], "300");
+    assert!(diagnostic
+        .message
+        .contains("integer literal `300` does not fit in `u8`, which holds values from 0 to 255"));
+    // The suggestion keeps the signedness the code asked for: `u8` widens to
+    // `u16`, never to `i16`.
+    assert!(diagnostic.help.iter().any(|help| {
+        help == "the narrowest type that holds this value is `u16`; widen the type or change the value to fit"
+    }));
+}
+
+#[test]
+fn integer_literal_out_of_range_is_reported_for_the_wider_types_too() {
+    let source = "const main = (): void => {\n\
+                  const wide: i32 = 3000000000;\n\
+                  console.log(wide);\n\
+                  };\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0706")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+
+    assert_eq!(&source[diagnostic.range.clone()], "3000000000");
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("the narrowest type that holds this value is `i64`")));
+}
+
+#[test]
+fn pointer_sized_types_have_no_min_or_max() {
+    let source = "const main = (): void => {\n\
+                  const limit: usize = usize.MAX;\n\
+                  console.log(limit);\n\
+                  };\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0707")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+
+    assert_eq!(&source[diagnostic.range.clone()], "usize.MAX");
+    assert!(diagnostic
+        .message
+        .contains("`usize` has no `MAX`: it is as wide as a pointer"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("use a fixed-width type")));
+    // The borrow checker must not also read `usize` as an undeclared variable.
+    assert!(!analysis
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message.contains("undeclared variable `usize`")));
+}
+
+#[test]
+fn narrow_integer_types_expose_min_and_max() {
+    let source = "const main = (): void => {\n\
+                  const low: i8 = i8.MIN;\n\
+                  const high: u16 = u16.MAX;\n\
+                  console.log(low, high);\n\
+                  };\n";
+    let analysis = analyze(source);
+    let errors = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "diagnostics: {errors:#?}");
+}
+
+#[test]
+fn char_literal_of_the_wrong_length_points_at_the_literal() {
+    let source = "const main = (): void => {\n\
+                  const letter: char = 'ab';\n\
+                  console.log(letter);\n\
+                  };\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0708")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+
+    assert_eq!(&source[diagnostic.range.clone()], "'ab'");
+    assert!(diagnostic
+        .message
+        .contains("a `char` holds exactly one character, but `ab` has 2"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("annotate the value with `string`")));
+}

@@ -1,4 +1,4 @@
-//! Native end-to-end coverage for `rsts:crypto` operations.
+//! Native end-to-end coverage for `tyrus:crypto` operations.
 
 use std::fs;
 use std::path::PathBuf;
@@ -20,7 +20,7 @@ impl CryptoProject {
         let root = std::env::temp_dir().join(&name);
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(
-            root.join("rsts.json"),
+            root.join("tyrus.json"),
             format!(
                 r#"{{
   "project": {{
@@ -40,12 +40,12 @@ impl CryptoProject {
         )
         .unwrap();
         fs::write(root.join(".env"), "").unwrap();
-        fs::write(root.join("src/main.rsts"), source).unwrap();
+        fs::write(root.join("src/main.tyr"), source).unwrap();
         Self { root, name }
     }
 
     fn build(&self, release: bool) -> Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_rsts"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tyrus"));
         command.arg("build");
         if release {
             command.arg("--release");
@@ -69,7 +69,7 @@ impl Drop for CryptoProject {
 #[test]
 fn synchronous_primitives_survive_native_codegen_and_runtime() {
     let project = CryptoProject::new(
-        r#"import { cipher, decodeUtf8, digest, encodeUtf8, hmac, jwt, rand, timingSafeEqual } from "rsts:crypto";
+        r#"import { cipher, decodeUtf8, digest, encodeUtf8, hmac, jwt, rand, timingSafeEqual } from "tyrus:crypto";
 
 function check(value: boolean): void {
     console.log(value);
@@ -227,7 +227,7 @@ function main(): void {
 #[test]
 fn argon2_options_and_pepper_survive_native_async_execution() {
     let project = CryptoProject::new(
-        r#"import { argon2 } from "rsts:crypto";
+        r#"import { argon2 } from "tyrus:crypto";
 
 async function main(): Promise<void> {
     const pepper: u8[] = [7, 11, 13, 17, 19, 23, 29, 31];

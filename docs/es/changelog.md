@@ -1,6 +1,6 @@
 ---
 title: Changelog
-description: Notas de release para cambios de lenguaje, compilador, runtime, tooling y documentación de rsts.
+description: Notas de release para cambios de lenguaje, compilador, runtime, tooling y documentación de tyrus.
 ---
 
 # Changelog
@@ -9,7 +9,7 @@ El changelog resume cambios visibles al usuario por release. Debe cubrir sintaxi
 
 ## v0.1.0
 
-Target inicial de documentación para el lenguaje y el tooling de rsts.
+Target inicial de documentación para el lenguaje y el tooling de tyrus.
 
 ### Documentación
 

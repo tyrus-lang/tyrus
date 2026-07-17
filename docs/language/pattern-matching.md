@@ -5,11 +5,11 @@ description: match expressions, guarded arms, wildcard arms, union narrowing, an
 
 # Pattern Matching
 
-`match` is a native rsts control-flow form. It is intentionally different from TypeScript, which has no built-in pattern matching syntax.
+`match` is a native tyrus control-flow form. It is intentionally different from TypeScript, which has no built-in pattern matching syntax.
 
 ## Match over Unions
 
-```rsts
+```tyrus
 type Result =
     | { tag: "success"; data: string }
     | { tag: "error"; code: i32; message: string };

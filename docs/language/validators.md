@@ -5,11 +5,11 @@ description: Native validation annotations for interfaces, object types, functio
 
 # Validator Decorations
 
-Validator Decorations are native validation annotations for rsts. They can be attached to interface fields, object type fields and function parameters. The compiler checks that each validator exists, targets a compatible type and receives literal arguments of the expected kind.
+Validator Decorations are native validation annotations for tyrus. They can be attached to interface fields, object type fields and function parameters. The compiler checks that each validator exists, targets a compatible type and receives literal arguments of the expected kind.
 
 ## Example
 
-```rsts
+```tyrus
 interface UserInput {
     @minLength(3)
     name: string;
@@ -30,7 +30,7 @@ Compile-time validation runs when the compiler sees a literal value. Runtime val
 
 Every validator has a default error message. You can override it by passing your own string literal message as the last argument accepted by that validator.
 
-```rsts
+```tyrus
 interface SignupInput {
     @minLength(3)
     username: string;
@@ -45,7 +45,7 @@ interface SignupInput {
 
 The same rule works on decorated function parameters.
 
-```rsts
+```tyrus
 const divide = (value: f64, @notEqual(0, "division by zero is not allowed") divisor: f64): f64 => {
     return value / divisor;
 };
@@ -74,7 +74,7 @@ A numeric validator is checked in the arithmetic of the type it decorates: an `i
 
 ## Validator Operation
 
-```rsts
+```tyrus
 interface ProductFilter {
     @min(5)
     pageSize: i32;
@@ -91,7 +91,7 @@ Validation is applied automatically when typed objects are created or updated an
 
 A validator placed on an optional target applies to the value the optional carries, so it only runs when a value is present. An absent optional passes every validator except `@notNull` and `@required`, which test presence itself and therefore apply to the optional rather than to its payload.
 
-```rsts
+```tyrus
 interface Contact {
     @email()
     email?: string;
@@ -124,7 +124,7 @@ The path is rooted at the value the operation validates, not at some outermost t
 
 One validation operation collects every failed rule before throwing: an object creation or update collects issues across all decorated fields, and a decorated function call collects issues across all decorated parameters. Issues preserve declaration and evaluation order. Separate operations throw separate `ValidationError` values and are never merged.
 
-```rsts
+```tyrus
 interface SignupInput {
     @minLength(3)
     username: string;
@@ -169,7 +169,7 @@ const main = (): void => {
 
 Reading and iterating `error.issues` inside the `catch` is the usual pattern. A direct move or return of `error.issues` is also safe: ownership follows the returned array instead of being released with the caught error.
 
-```rsts
+```tyrus
 const printIssue = (issue: ValidationIssue): void => {
     console.log(issue.validator);
     console.log(issue.message);
@@ -184,9 +184,9 @@ const printValidation = (error: ValidationError): void => {
 
 Typed `.env` validation is the exception: invalid startup configuration is fatal because the application cannot start with an invalid environment.
 
-`@in` and `@notIn` accept an inline homogeneous array or a module-level `const` array that can be fully resolved at compile time. The array may contain enum members. Runtime variables, `let` bindings, function calls and API values are rejected because decoration arguments are compile-time metadata. Typed `.env` schemas continue to use inline arrays because `.env` files have no rsts symbol or import scope.
+`@in` and `@notIn` accept an inline homogeneous array or a module-level `const` array that can be fully resolved at compile time. The array may contain enum members. Runtime variables, `let` bindings, function calls and API values are rejected because decoration arguments are compile-time metadata. Typed `.env` schemas continue to use inline arrays because `.env` files have no tyrus symbol or import scope.
 
-```rsts
+```tyrus
 enum Role: string {
     Admin = "admin",
     User = "user",
@@ -201,7 +201,7 @@ const authorize = (@in(allowedRoles) role: Role): void => {
 
 ## RegExp Validators
 
-```rsts
+```tyrus
 interface SlugInput {
     @regex(/^[a-z0-9-]+$/)
     slug: string;

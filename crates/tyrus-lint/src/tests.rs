@@ -1,0 +1,867 @@
+use crate::config::{Category, Severity, RULES};
+use crate::{lint_paths, lint_source, LintConfig};
+
+#[test]
+fn default_config_includes_all_rules() {
+    let config = LintConfig::default();
+    for rule in RULES {
+        assert_eq!(
+            config.severity(rule.name),
+            rule.default,
+            "default severity mismatch for {}",
+            rule.name
+        );
+    }
+}
+
+#[test]
+fn no_diagnostics_for_clean_file() {
+    let source = r#"
+const main = (): void => {
+    console.log("hello");
+};
+"#;
+    let config = LintConfig::default();
+    let diagnostics = lint_source(source, &config);
+    assert!(
+        diagnostics.is_empty(),
+        "expected no diagnostics, got {}: {:?}",
+        diagnostics.len(),
+        diagnostics
+    );
+}
+
+#[test]
+fn project_lint_resolves_native_imports_before_reporting_compiler_diagnostics() {
+    let root =
+        std::env::temp_dir().join(format!("tyrus-lint-native-imports-{}", std::process::id()));
+    let src = root.join("src");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("main.tyr"),
+        "import { styleText } from \"tyrus:utils\";\n\n\
+         export const runStyleTextExamples = (): void => {\n\
+             const banner: string = \"Ready\" |> styleText.greenBright.bold;\n\
+             console.log(banner);\n\
+         };\n",
+    )
+    .unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter())
+        .collect::<Vec<_>>();
+    assert!(
+        diagnostics.is_empty(),
+        "expected no diagnostics, got {diagnostics:#?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn project_lint_loads_configured_env_schema_before_reporting_compiler_diagnostics() {
+    let root = std::env::temp_dir().join(format!("tyrus-lint-env-schema-{}", std::process::id()));
+    let src = root.join("src");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        root.join("tyrus.json"),
+        r#"{
+  "project": { "name": "lint-env-schema", "version": "0.1.0" },
+  "security": { "envFile": ".env", "envSealed": false }
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(root.join(".env"), "@type(u32)\nPORT=3000\n").unwrap();
+    std::fs::write(
+        src.join("main.tyr"),
+        "const main = (): void => {\n\
+             const { PORT } = process.env;\n\
+             console.log(PORT);\n\
+         };\n",
+    )
+    .unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter())
+        .collect::<Vec<_>>();
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "env-not-configured"),
+        "expected configured env schema to suppress env-not-configured, got {diagnostics:#?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn service_no_reply_fires_in_service_modules() {
+    let root =
+        std::env::temp_dir().join(format!("tyrus-lint-service-reply-{}", std::process::id()));
+    let services = root.join("src/services");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&services).unwrap();
+    let source = r#"
+import { HttpReply, HttpStatus } from "tyrus:http";
+
+interface UserResponse {
+    id: string;
+}
+
+export const getUserService = (reply: HttpReply<UserResponse>): void => {
+    reply.status(HttpStatus.Ok).send({ id: "user-1" });
+};
+"#;
+    std::fs::write(services.join("user.tyr"), source).unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter())
+        .filter(|diagnostic| diagnostic.code == "service-no-reply")
+        .collect::<Vec<_>>();
+    assert!(
+        diagnostics.len() >= 3,
+        "expected import, parameter, and use diagnostics, got {diagnostics:#?}"
+    );
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.message.contains("HttpReply") && &source[diagnostic.range.clone()] == "HttpReply"
+    }));
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.message.contains("`reply`") && &source[diagnostic.range.clone()] == "reply"
+    }));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn service_no_reply_is_limited_to_service_modules() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-lint-controller-reply-{}",
+        std::process::id()
+    ));
+    let controllers = root.join("src/controllers");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&controllers).unwrap();
+    std::fs::write(
+        controllers.join("user.tyr"),
+        r#"
+import { HttpReply, HttpStatus } from "tyrus:http";
+
+interface UserResponse {
+    id: string;
+}
+
+export const getUserController = (reply: HttpReply<UserResponse>): void => {
+    reply.status(HttpStatus.Ok).send({ id: "user-1" });
+};
+"#,
+    )
+    .unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter())
+        .filter(|diagnostic| diagnostic.code == "service-no-reply")
+        .collect::<Vec<_>>();
+    assert!(
+        diagnostics.is_empty(),
+        "controller modules must not trigger service-no-reply: {diagnostics:#?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn http_no_raw_status_code_fires_on_numeric_reply_status() {
+    let source = r#"
+const getUserController = (reply: HttpReply<UserResponse>): void => {
+    reply.status(200).send({ id: "user-1" });
+    reply.status(HttpStatus.Created).send({ id: "user-2" });
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "http-no-raw-status-code");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(&source[hits[0].range.clone()], "200");
+    assert!(hits[0]
+        .help
+        .as_deref()
+        .unwrap_or("")
+        .contains("HttpStatus.Ok"));
+}
+
+#[test]
+fn api_no_verb_in_path_fires_on_action_paths() {
+    let source = r#"
+const registerRoutes = (app: HttpRouter): void => {
+    app.get("/getUsers", { response: { 200: UserResponse }, handler: getUsersController });
+    app.post("/users/create", { response: { 201: UserResponse }, handler: createUserController });
+    app.get("/users", { response: { 200: UserResponse }, handler: listUsersController });
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "api-no-verb-in-path");
+    assert_eq!(hits.len(), 2, "diagnostics: {diagnostics:#?}");
+    assert!(hits
+        .iter()
+        .any(|diagnostic| &source[diagnostic.range.clone()] == "\"/getUsers\""));
+    assert!(hits
+        .iter()
+        .any(|diagnostic| &source[diagnostic.range.clone()] == "\"/users/create\""));
+}
+
+#[test]
+fn api_prefer_resource_nouns_fires_on_action_first_segment() {
+    let source = r#"
+const registerRoutes = (app: HttpRouter): void => {
+    app.post("/createUser", { response: { 201: UserResponse }, handler: createUserController });
+    app.get("/users/:id", { response: { 200: UserResponse }, handler: getUserController });
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "api-prefer-resource-nouns");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(&source[hits[0].range.clone()], "\"/createUser\"");
+}
+
+#[test]
+fn api_prefer_plural_resources_fires_on_singular_resource() {
+    let source = r#"
+const registerRoutes = (app: HttpRouter): void => {
+    app.get("/user/:id", { response: { 200: UserResponse }, handler: getUserController });
+    app.get("/users", { response: { 200: UserResponse }, handler: listUsersController });
+    app.get("/health", { response: { 200: HealthResponse }, handler: healthController });
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "api-prefer-plural-resources");
+    assert_eq!(hits.len(), 1, "diagnostics: {diagnostics:#?}");
+    assert_eq!(&source[hits[0].range.clone()], "\"/user/:id\"");
+}
+
+#[test]
+fn no_upward_imports_fires_for_lower_layers_importing_higher_layers() {
+    let root =
+        std::env::temp_dir().join(format!("tyrus-lint-upward-imports-{}", std::process::id()));
+    let services = root.join("src/services");
+    let controllers = root.join("src/controllers");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&services).unwrap();
+    std::fs::create_dir_all(&controllers).unwrap();
+    std::fs::write(
+        controllers.join("user.tyr"),
+        "export const getUserController = (): void => {};\n",
+    )
+    .unwrap();
+    let source = "import { getUserController } from \"../controllers/user\";\n\nexport const getUserService = (): void => {\n    getUserController();\n};\n";
+    std::fs::write(services.join("user.tyr"), source).unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = project_rule_diagnostics(&reports, "no-upward-imports");
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(&source[diagnostics[0].range.clone()], "getUserController");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn no_layer_skip_fires_for_route_and_controller_layer_jumps() {
+    let root = std::env::temp_dir().join(format!("tyrus-lint-layer-skip-{}", std::process::id()));
+    let routes = root.join("src/routes");
+    let controllers = root.join("src/controllers");
+    let services = root.join("src/services");
+    let repositories = root.join("src/repositories");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&routes).unwrap();
+    std::fs::create_dir_all(&controllers).unwrap();
+    std::fs::create_dir_all(&services).unwrap();
+    std::fs::create_dir_all(&repositories).unwrap();
+    std::fs::write(
+        services.join("user.tyr"),
+        "export const getUserService = (): string => \"user-1\";\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repositories.join("user.tyr"),
+        "export const findUserRepository = (): string => \"user-1\";\n",
+    )
+    .unwrap();
+    std::fs::write(
+        routes.join("user.tyr"),
+        "import { getUserService } from \"../services/user\";\n\nexport const registerUserRoutes = (): void => {\n    getUserService();\n};\n",
+    )
+    .unwrap();
+    std::fs::write(
+        controllers.join("user.tyr"),
+        "import { findUserRepository } from \"../repositories/user\";\n\nexport const getUserController = (): void => {\n    findUserRepository();\n};\n",
+    )
+    .unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = project_rule_diagnostics(&reports, "no-layer-skip");
+    assert_eq!(diagnostics.len(), 2, "diagnostics: {diagnostics:#?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn route_no_business_logic_fires_for_inline_handlers_and_service_imports() {
+    let root =
+        std::env::temp_dir().join(format!("tyrus-lint-route-business-{}", std::process::id()));
+    let routes = root.join("src/routes");
+    let services = root.join("src/services");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&routes).unwrap();
+    std::fs::create_dir_all(&services).unwrap();
+    std::fs::write(
+        services.join("user.tyr"),
+        "export const getUserService = (): string => \"user-1\";\n",
+    )
+    .unwrap();
+    let source = r#"
+import { getUserService } from "../services/user";
+
+export const registerUserRoutes = (app: HttpRouter): void => {
+    app.get("/users", {
+        response: { 200: UserResponse },
+        handler: (request, reply) => {
+            getUserService();
+        },
+    });
+};
+"#;
+    std::fs::write(routes.join("user.tyr"), source).unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = project_rule_diagnostics(&reports, "route-no-business-logic");
+    assert_eq!(diagnostics.len(), 2, "diagnostics: {diagnostics:#?}");
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.message.contains("inline handler")
+            && &source[diagnostic.range.clone()] == "handler"
+    }));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn controller_no_try_catch_fires_in_controller_modules() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-lint-controller-try-catch-{}",
+        std::process::id()
+    ));
+    let controllers = root.join("src/controllers");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&controllers).unwrap();
+    let source = r#"
+export const getUserController = (): void => {
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+        console.log(error);
+    }
+};
+"#;
+    std::fs::write(controllers.join("user.tyr"), source).unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = project_rule_diagnostics(&reports, "controller-no-try-catch");
+    assert_eq!(diagnostics.len(), 2);
+    assert!(diagnostics
+        .iter()
+        .all(|diagnostic| matches!(&source[diagnostic.range.clone()], "try" | "catch")));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn repository_no_http_error_fires_in_repository_modules() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-lint-repository-http-error-{}",
+        std::process::id()
+    ));
+    let repositories = root.join("src/repositories");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&repositories).unwrap();
+    let source = r#"
+import { HttpError } from "tyrus:http";
+
+export const findUserRepository = (): void => {
+    throw HttpError.NotFound("User not found");
+};
+"#;
+    std::fs::write(repositories.join("user.tyr"), source).unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = project_rule_diagnostics(&reports, "repository-no-http-error");
+    assert_eq!(diagnostics.len(), 2, "diagnostics: {diagnostics:#?}");
+    assert!(diagnostics
+        .iter()
+        .all(|diagnostic| &source[diagnostic.range.clone()] == "HttpError"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rules_can_be_turned_off() {
+    let source = r#"
+const unused: string = "x";
+"#;
+    let config = LintConfig::from_json("{\"no-unused-vars\": \"off\"}").unwrap();
+    let diagnostics = lint_source(source, &config);
+    let unused: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code == "no-unused-vars")
+        .collect();
+    assert!(unused.is_empty(), "no-unused-vars should be off");
+}
+
+#[test]
+fn no_uninitialized_variable_surfaces_definite_assignment() {
+    let never_assigned = r#"
+const main = (): void => {
+    let message: string;
+    console.log("hi");
+};
+"#;
+    let diagnostics = lint_source(never_assigned, &LintConfig::default());
+    let hits: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code == "no-uninitialized-variable")
+        .collect();
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].message.contains("never assigned"));
+
+    let used_before = r#"
+const main = (): void => {
+    let message: string;
+    console.log(message);
+};
+"#;
+    let diagnostics = lint_source(used_before, &LintConfig::default());
+    assert!(diagnostics
+        .iter()
+        .any(|d| d.code == "no-uninitialized-variable" && d.message.contains("used before")));
+}
+
+#[test]
+fn compiler_type_errors_are_reported_by_lint() {
+    let source = r#"
+const main = (): void => {
+    const message: string = "hello";
+    const len: i64 = message.length;
+    console.log(len);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hit = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
+    assert!(hit.message.contains("expected `i64`, found `usize`"));
+    assert_eq!(&source[hit.range.clone()], "len");
+    assert!(hit.range.start < source.find("console.log(len)").unwrap());
+}
+
+#[test]
+fn no_null_literal_fires() {
+    let source = r#"
+const main = (): void => {
+    const value = null;
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "no-null-literal");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].severity, Severity::Error);
+}
+
+#[test]
+fn no_force_unwrap_is_enforced_by_compiler_not_lint() {
+    let source = r#"
+const main = (value: string?): void => {
+    console.log(value!);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(diagnostics
+        .iter()
+        .all(|diagnostic| diagnostic.code != "no-force-unwrap"));
+}
+
+#[test]
+fn deferred_let_skips_unused_and_prefer_const() {
+    // `let x: T;` (deferred) is owned by the compiler's E0381/E0382 diagnostics,
+    // so the linter must not suggest `const` or report it as unused.
+    let source = r#"
+const main = (): void => {
+    let message: string;
+    console.log("hi");
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.code == "prefer-const" || d.code == "no-unused-vars"),
+        "deferred `let` must not trigger prefer-const or no-unused-vars: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn no_unused_vars_fires() {
+    let source = r#"
+const main = (): void => {
+    const unused: string = "x";
+};
+"#;
+    let config = LintConfig::default();
+    let diagnostics = lint_source(source, &config);
+    let unused: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code == "no-unused-vars")
+        .collect();
+    assert!(!unused.is_empty(), "expected no-unused-vars diagnostic");
+    assert!(unused[0].message.contains("unused"));
+}
+
+#[test]
+fn unknown_rule_name_rejected() {
+    let result = LintConfig::from_json(r#"{"does-not-exist": "warn"}"#);
+    assert!(result.is_err(), "expected error for unknown rule");
+    assert!(result.unwrap_err().contains("unknown"));
+}
+
+#[test]
+fn invalid_severity_rejected() {
+    let result = LintConfig::from_json(r#"{"no-unused-vars": "super-warn"}"#);
+    assert!(result.is_err(), "expected error for invalid severity");
+}
+
+#[test]
+fn rule_meta_roundtrip() {
+    for rule in RULES {
+        let fetched = crate::config::rule_meta(rule.name);
+        assert!(
+            fetched.is_some(),
+            "rule_meta returned None for {}",
+            rule.name
+        );
+        let fetched = fetched.unwrap();
+        assert_eq!(fetched.name, rule.name);
+        assert_eq!(fetched.category as usize, rule.category as usize);
+    }
+}
+
+#[test]
+fn labels_are_non_empty() {
+    for severity in &[
+        Severity::Off,
+        Severity::Info,
+        Severity::Warn,
+        Severity::Error,
+    ] {
+        assert!(!severity.label().is_empty());
+    }
+    for category in &[
+        Category::Correctness,
+        Category::Safety,
+        Category::Style,
+        Category::Performance,
+        Category::Complexity,
+    ] {
+        assert!(!category.label().is_empty());
+    }
+}
+
+#[test]
+fn no_empty_catch_fires() {
+    let source = r#"
+const main = (): void => {
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+    }
+};
+"#;
+    let config = LintConfig::default();
+    let diagnostics = lint_source(source, &config);
+    let empty: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code == "no-empty-catch")
+        .collect();
+    assert!(!empty.is_empty(), "expected no-empty-catch diagnostic");
+}
+
+#[test]
+fn no_unreachable_code_fires() {
+    let source = r#"
+const main = (): void => {
+    return;
+    console.log("never");
+};
+"#;
+    let config = LintConfig::default();
+    let diagnostics = lint_source(source, &config);
+    let unreachable: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code == "no-unreachable-code")
+        .collect();
+    assert!(
+        !unreachable.is_empty(),
+        "expected no-unreachable-code diagnostic"
+    );
+}
+
+#[test]
+fn return_await_is_not_reported_while_it_is_required_to_unwrap_the_payload() {
+    let source = "async function load(value: Promise<i32>): Promise<i32> { return await value; }";
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let await_diagnostics = codes(&diagnostics, "no-unnecessary-await");
+    assert!(
+        await_diagnostics.is_empty(),
+        "diagnostics: {diagnostics:#?}"
+    );
+}
+
+fn codes<'a>(
+    diagnostics: &'a [crate::LintDiagnostic],
+    code: &str,
+) -> Vec<&'a crate::LintDiagnostic> {
+    diagnostics.iter().filter(|d| d.code == code).collect()
+}
+
+fn project_rule_diagnostics<'a>(
+    reports: &'a [crate::FileReport],
+    code: &str,
+) -> Vec<&'a crate::LintDiagnostic> {
+    reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter())
+        .filter(|diagnostic| diagnostic.code == code)
+        .collect()
+}
+
+#[test]
+fn no_empty_block_fires_on_control_flow() {
+    let source = r#"
+const main = (): void => {
+    if (true) {
+    }
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert_eq!(codes(&diagnostics, "no-empty-block").len(), 1);
+}
+
+#[test]
+fn no_empty_block_allows_comment_and_object_literal() {
+    let source = r#"
+const main = (): void => {
+    if (true) {
+        // intentionally empty
+    }
+    const empty = {};
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "no-empty-block").is_empty(),
+        "comment-explained blocks and object literals must not fire"
+    );
+}
+
+#[test]
+fn empty_catch_is_not_double_reported_as_empty_block() {
+    let source = r#"
+const main = (): void => {
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+    }
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "no-empty-block").is_empty(),
+        "an empty catch belongs to no-empty-catch only"
+    );
+    assert_eq!(codes(&diagnostics, "no-empty-catch").len(), 1);
+}
+
+#[test]
+fn use_caught_error_fires_when_unused() {
+    let source = r#"
+const main = (): void => {
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+        console.log("failed");
+    }
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert_eq!(codes(&diagnostics, "use-caught-error").len(), 1);
+}
+
+#[test]
+fn use_caught_error_quiet_when_used_or_underscored() {
+    let used = r#"
+const main = (): void => {
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+        console.log(error);
+    }
+    try {
+        console.log("ok");
+    } catch (_error: Error) {
+        console.log("ignored");
+    }
+};
+"#;
+    let diagnostics = lint_source(used, &LintConfig::default());
+    assert!(codes(&diagnostics, "use-caught-error").is_empty());
+}
+
+#[test]
+fn no_duplicate_case_fires_for_switch_and_match() {
+    let switch = r#"
+const main = (x: i32): void => {
+    switch (x) {
+        case 1:
+            console.log("one");
+        case 1:
+            console.log("again");
+        default:
+            console.log("other");
+    }
+};
+"#;
+    let diagnostics = lint_source(switch, &LintConfig::default());
+    assert_eq!(codes(&diagnostics, "no-duplicate-case").len(), 1);
+
+    let matcher = r#"
+const main = (x: i32): void => {
+    match (x) {
+        when (1) => { console.log("one"); }
+        when (1) => { console.log("again"); }
+    }
+};
+"#;
+    let diagnostics = lint_source(matcher, &LintConfig::default());
+    assert_eq!(codes(&diagnostics, "no-duplicate-case").len(), 1);
+}
+
+#[test]
+fn no_duplicate_case_quiet_for_distinct_cases() {
+    let source = r#"
+const main = (x: i32): void => {
+    switch (x) {
+        case 1:
+            console.log("one");
+        case 2:
+            console.log("two");
+    }
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(codes(&diagnostics, "no-duplicate-case").is_empty());
+}
+
+#[test]
+fn prefer_nullish_coalescing_fires() {
+    let source = r#"
+const main = (name: string?): void => {
+    const value: string = name !== null ? name : "default";
+    console.log(value);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert_eq!(codes(&diagnostics, "prefer-nullish-coalescing").len(), 1);
+}
+
+#[test]
+fn no_unnecessary_allocation_fires_on_full_slice() {
+    let source = r#"
+const main = (xs: i32[]): void => {
+    const copy: i32[] = xs.slice(0);
+    console.log(copy.length);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert_eq!(codes(&diagnostics, "no-unnecessary-allocation").len(), 1);
+}
+
+#[test]
+fn no_string_concat_in_loop_fires_for_strings_only() {
+    let source = r#"
+const main = (items: string[]): void => {
+    let output: string = "";
+    let total: i32 = 0;
+    for (let i: i32 = 0; i < items.length; i++) {
+        output += items[i];
+        total += i;
+    }
+    console.log(output);
+    console.log(total);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "no-string-concat-in-loop");
+    assert_eq!(
+        hits.len(),
+        1,
+        "only the string concat should fire, not the i32 sum"
+    );
+    assert!(hits[0].message.contains("output"));
+}
+
+#[test]
+fn exported_bindings_are_not_unused_or_prefer_const() {
+    let source = r#"
+export let mutableCount: i32 = 0;
+export const PI: f64 = 3.14159;
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "no-unused-vars").is_empty(),
+        "exported bindings are public API"
+    );
+    assert!(
+        codes(&diagnostics, "prefer-const").is_empty(),
+        "an exported let is public mutable API"
+    );
+}
+
+#[test]
+fn prefer_const_skips_method_mutated_and_borrowed() {
+    let source = r#"
+const main = (): void => {
+    let numbers: i32[] = [1, 2, 3];
+    numbers.push(4);
+    console.log(numbers.length);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "prefer-const").is_empty(),
+        "a binding mutated via push must stay let"
+    );
+}
+
+#[test]
+fn destructured_object_bindings_count_as_used() {
+    let source = r#"
+const main = (): void => {
+    const point: Point = { x: 3, y: 7 };
+    const { x, y } = point;
+    console.log(x);
+    console.log(y);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "no-unused-vars").is_empty(),
+        "x and y are used after the destructure"
+    );
+}

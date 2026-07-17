@@ -1,11 +1,11 @@
 ---
 title: Types
-description: Primitive, numeric, optional, object, array, tuple, union, and function types in rsts.
+description: Primitive, numeric, optional, object, array, tuple, union, and function types in tyrus.
 ---
 
 # Types
 
-rsts uses TypeScript-shaped type annotations with native semantics enforced by the compiler. Values can often be inferred from initializers, but explicit annotations are encouraged at API boundaries and when numeric width matters.
+tyrus uses TypeScript-shaped type annotations with native semantics enforced by the compiler. Values can often be inferred from initializers, but explicit annotations are encouraged at API boundaries and when numeric width matters.
 
 ::: tip Inference is local and predictable
 `const answer = 42;` is inferred from the literal. Use `const answer: i64 = 42;` when the width is part of the contract.
@@ -32,7 +32,7 @@ rsts uses TypeScript-shaped type annotations with native semantics enforced by t
 | `f64` | Default floating-point calculations. | `const total: f64 = 19.99;` |
 | `f128` | Extended floating-point calculations and native min/max constants. | `const largest: f128 = f128.MAX;` |
 | `char` | A single Unicode character, for iterating text one character at a time. | `const letter: char = 'A';` |
-| `string` | Owned UTF-8 text. | `const label: string = "rsts";` |
+| `string` | Owned UTF-8 text. | `const label: string = "tyrus";` |
 | `void` | Functions that do not return a value. | `function log(): void { console.log("ok"); }` |
 | `unknown` | Values that must be narrowed before use. | `const payload: unknown = readInput();` |
 | `never` | Code paths that do not return normally. | `function fail(message: string): never { throw message; }` |
@@ -41,7 +41,7 @@ rsts uses TypeScript-shaped type annotations with native semantics enforced by t
 
 Use signed integers (`i*`) when values can be negative. Use unsigned integers (`u*`) for bytes, sizes, protocol fields, and values that must never be negative. Use `f32`/`f64` for fractional values, not money or exact counters.
 
-```rsts
+```tyrus
 const inferredInteger = 42;
 const inferredFloat = 3.14;
 const explicitId: i64 = 42;
@@ -53,7 +53,7 @@ const price: f64 = 19.99;
 Passing an `i64` where an `i32` is expected requires an explicit narrowing conversion. The compiler rejects implicit narrowing because it can lose data.
 :::
 
-```rsts
+```tyrus
 function takesI32(value: i32): void {
     console.log(value);
 }
@@ -67,7 +67,7 @@ takesI32(large as i32);
 
 Numeric types expose `MIN` and `MAX` constants through type-name property syntax.
 
-```rsts
+```tyrus
 const lower: i64 = i64.MIN;
 const upper: u128 = u128.MAX;
 const largestFloat: f128 = f128.MAX;
@@ -83,7 +83,7 @@ Unsigned integer `MIN` is always zero. `isize` and `usize` are as wide as a poin
 
 A `char` holds exactly one Unicode character and is never inferred: it arrives through an annotation, and the value is written as a one-character literal. Text of any other length is a `string`.
 
-```rsts
+```tyrus
 const letter: char = 'A';
 const emoji: char = '😀';
 const upper: char = letter.toUpperCase();
@@ -94,22 +94,22 @@ const maybe: char? = 55296 as char?;
 const letters: char[] = "héllo".chars();
 ```
 
-The quotes carry no meaning — the annotation is what makes a value a `char` — but `rsts fmt` writes a `char` with single quotes and a `string` with the configured quote style, so the two read differently at a glance.
+The quotes carry no meaning — the annotation is what makes a value a `char` — but `tyrus fmt` writes a `char` with single quotes and a `string` with the configured quote style, so the two read differently at a glance.
 
 `char` carries `toUpperCase`, `toLowerCase`, `isDigit`, `isAlphabetic`, `isAlphanumeric`, `isWhitespace` and `toString`. Case and classification follow Unicode's rules, not ASCII's, so `'ç'.toUpperCase()` is `'Ç'`. Converting an integer into a `char` is checked: a value that is not a Unicode character aborts, and `as char?` yields absence instead.
 
 ## Optional Types
 
-`T?` represents a value that may be absent. rsts has no `undefined` and no `null` value: absence is not a value, it is the state of a `T?` that has no value.
+`T?` represents a value that may be absent. tyrus has no `undefined` and no `null` value: absence is not a value, it is the state of a `T?` that has no value.
 
-```rsts
+```tyrus
 const name: string? = getName();
 const label: string = name ?? "anonymous";
 ```
 
 Because absence is not a value, you produce it in one of four ways: omit an optional field or optional parameter, write a bare `return;` in a function whose return type is `T?`, declare an optional binding without an initializer (`let x: T?;` starts empty), or call a native method that finds nothing (`array.find`). There is no `null` literal to write.
 
-```rsts
+```tyrus
 const findAccount = (found: boolean): Account? => {
     if (found) {
         return { id: 1 };
@@ -124,7 +124,7 @@ console.log(size ?? 0);
 
 Read members of an optional value with `?.`. The access short-circuits when the receiver is absent, and its result stays optional: `name?.length` is `usize?`, not `usize`.
 
-```rsts
+```tyrus
 const size: usize? = name?.length;
 const shouted: string? = name?.toUpperCase();
 console.log(size ?? 0);
@@ -136,7 +136,7 @@ Forced unwrap with `value!` is rejected by the compiler (`E0716`) because it can
 
 ## Object Types
 
-```rsts
+```tyrus
 interface Account {
     id: i64;
     email: string;
@@ -153,7 +153,7 @@ Object literals are checked structurally against interface declarations. Optiona
 
 ## Arrays and Tuples
 
-```rsts
+```tyrus
 const scores: i32[] = [10, 20, 30];
 const point: [i32, i32] = [10, 20];
 ```
@@ -162,7 +162,7 @@ Arrays hold a repeated element type. Tuples hold a fixed shape with a known type
 
 ## Function Types
 
-```rsts
+```tyrus
 function double(value: i32): i32 {
     return value * 2;
 }

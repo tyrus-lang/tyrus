@@ -1,33 +1,33 @@
 ---
 title: Módulos nativos
-description: APIs de runtime expuestas mediante rutas de import estables rsts:*.
+description: APIs de runtime expuestas mediante rutas de import estables tyrus:*.
 ---
 
 # Módulos nativos
 
-Los módulos nativos exponen funcionalidades de runtime mediante rutas de import estables `rsts:*`. Mantienen la API en el código fuente con estilo TypeScript-like mientras la implementación está basada en Rust y enlazada en binarios nativos.
+Los módulos nativos exponen funcionalidades de runtime mediante rutas de import estables `tyrus:*`. Mantienen la API en el código fuente con estilo TypeScript-like mientras la implementación está basada en Rust y enlazada en binarios nativos.
 
 ## Módulos disponibles
 
 | Módulo | Finalidad |
 |--------|-----------|
-| [`rsts:fs`](./fs/) | Lectura y escritura síncrona de archivos para programas nativos. |
-| [`rsts:http`](./http/) | Servidor HTTP, rutas, respuesta, status y helpers orientados a API. |
-| [`rsts:cli`](./cli/) | Helpers interactivos de prompt de terminal. |
-| [`rsts:utils`](./utils/) | Helpers nativos de texto como estilo ANSI y banners FIGlet. |
-| [`rsts:crypto`](./crypto/) | Primitivas criptográficas: digest, HMAC, AES-256-GCM, Argon2, JWT y aleatorio seguro. |
+| [`tyrus:fs`](./fs/) | Lectura y escritura síncrona de archivos para programas nativos. |
+| [`tyrus:http`](./http/) | Servidor HTTP, rutas, respuesta, status y helpers orientados a API. |
+| [`tyrus:cli`](./cli/) | Helpers interactivos de prompt de terminal. |
+| [`tyrus:utils`](./utils/) | Helpers nativos de texto como estilo ANSI y banners FIGlet. |
+| [`tyrus:crypto`](./crypto/) | Primitivas criptográficas: digest, HMAC, AES-256-GCM, Argon2, JWT y aleatorio seguro. |
 
 ## Estilo de import
 
-```rsts
-import { readFileSync } from "rsts:fs";
-import { HttpStatus } from "rsts:http";
-import { input } from "rsts:cli";
-import { styleText } from "rsts:utils";
-import { digest, hmac, cipher, jwt } from "rsts:crypto";
+```tyrus
+import { readFileSync } from "tyrus:fs";
+import { HttpStatus } from "tyrus:http";
+import { input } from "tyrus:cli";
+import { styleText } from "tyrus:utils";
+import { digest, hmac, cipher, jwt } from "tyrus:crypto";
 ```
 
-Imports `rsts:*` son resueltos por el compilador. No son paquetes npm y no dependen de Node.js.
+Imports `tyrus:*` son resueltos por el compilador. No son paquetes npm y no dependen de Node.js.
 
 ## Frontera de runtime
 

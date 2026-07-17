@@ -1,5 +1,5 @@
-```rsts
-import { argon2, jwt, rand } from "rsts:crypto";
+```tyrus
+import { argon2, jwt, rand } from "tyrus:crypto";
 
 interface SessionClaims {
     role: string;

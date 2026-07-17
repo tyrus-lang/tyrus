@@ -1,14 +1,14 @@
 ---
 title: select
-description: Lee una elección única mediante rsts:cli.
+description: Lee una elección única mediante tyrus:cli.
 ---
 
 # select
 
 `select` permite elegir una string de una lista.
 
-```rsts
-import { select } from "rsts:cli";
+```tyrus
+import { select } from "tyrus:cli";
 
 const target: string = select({
     message: "Target?",
@@ -18,6 +18,6 @@ const target: string = select({
 
 ## Firma
 
-```rsts
+```tyrus
 select(options: SelectOptions): string
 ```

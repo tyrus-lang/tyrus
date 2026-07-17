@@ -1,4 +1,4 @@
-```rsts
+```tyrus
 function capabilityPromise(): Promise<i32> {
     const capability = Promise.withResolvers<i32>();
     capability.resolve(42);

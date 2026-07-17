@@ -378,7 +378,7 @@ fn accepts_literal(case: &Case, value: &str) -> bool {
         "interface Subject {{ {} value: {}; }}\nconst subject: Subject = {{ value: {} }};\n",
         case.decorator, case.ty, value
     );
-    let analysis = rsts_core::analysis::analyze(&source);
+    let analysis = tyrus_core::analysis::analyze(&source);
     let failures: Vec<_> = analysis
         .diagnostics
         .iter()
@@ -404,10 +404,10 @@ fn accepts_at_runtime(cases: &[Case]) -> Vec<(bool, bool)> {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("rsts-validator-agreement-{suffix}"));
+    let root = std::env::temp_dir().join(format!("tyrus-validator-agreement-{suffix}"));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
-        root.join("rsts.json"),
+        root.join("tyrus.json"),
         r#"{
   "project": {
     "name": "validator-agreement-test",
@@ -438,12 +438,12 @@ fn accepts_at_runtime(cases: &[Case]) -> Vec<(bool, bool)> {
         }
     }
     fs::write(
-        root.join("src/main.rsts"),
+        root.join("src/main.tyr"),
         format!("{declarations}const main = (): void => {{\n{body}}};\n"),
     )
     .unwrap();
 
-    let build = Command::new(env!("CARGO_BIN_EXE_rsts"))
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .arg("build")
         .current_dir(&root)
         .output()
@@ -493,10 +493,10 @@ fn the_presence_validators_agree_about_an_absent_optional() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("rsts-validator-presence-{suffix}"));
+    let root = std::env::temp_dir().join(format!("tyrus-validator-presence-{suffix}"));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
-        root.join("rsts.json"),
+        root.join("tyrus.json"),
         r#"{
   "project": {
     "name": "validator-presence-test",
@@ -510,7 +510,7 @@ fn the_presence_validators_agree_about_an_absent_optional() {
     )
     .unwrap();
     fs::write(
-        root.join("src/main.rsts"),
+        root.join("src/main.tyr"),
         r#"interface Required {
     @required()
     email: string?;
@@ -568,7 +568,7 @@ const main = (): void => {
     )
     .unwrap();
 
-    let build = Command::new(env!("CARGO_BIN_EXE_rsts"))
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .arg("build")
         .current_dir(&root)
         .output()

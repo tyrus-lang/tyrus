@@ -1,5 +1,5 @@
-```rsts
-import { HttpReply, HttpStatus } from "rsts:http";
+```tyrus
+import { HttpReply, HttpStatus } from "tyrus:http";
 
 interface CreateUserInput {
     @email("invalid e-mail")

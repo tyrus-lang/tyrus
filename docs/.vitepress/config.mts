@@ -2,11 +2,11 @@ import { defineConfig } from 'vitepress'
 import type { LanguageRegistration, ShikiTransformer } from 'shiki'
 import { createNav, nav } from './nav'
 import { createSidebar, sidebar } from './sidebars'
-import rstsGrammarJson from '../../editors/vscode/syntaxes/rsts.tmLanguage.json'
+import tyrusGrammarJson from '../../editors/vscode/syntaxes/tyrus.tmLanguage.json'
 
-const rstsGrammar = rstsGrammarJson as unknown as LanguageRegistration
+const tyrusGrammar = tyrusGrammarJson as unknown as LanguageRegistration
 
-const logo = { src: '/rsts-logo.png', alt: 'rsts' }
+const logo = { src: '/tyrus-logo.png', alt: 'tyrus' }
 
 const isDecorated = (token: { htmlStyle?: Record<string, string> }) =>
   Object.entries(token.htmlStyle ?? {}).some(
@@ -14,7 +14,7 @@ const isDecorated = (token: { htmlStyle?: Record<string, string> }) =>
   )
 
 const splitDecoratedIndent: ShikiTransformer = {
-  name: 'rsts:split-decorated-indent',
+  name: 'tyrus:split-decorated-indent',
   tokens(lines) {
     return lines.map((line) =>
       line.flatMap((token) => {
@@ -124,20 +124,20 @@ export default defineConfig({
     ['link', { rel: 'stylesheet', href: '/theme/style.css' }],
     ['link', { rel: 'icon', type: 'image/png', href: '/favicon.png' }],
     ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { property: 'og:title', content: 'rsts - TypeScript syntax. Rust semantics.' }],
+    ['meta', { property: 'og:title', content: 'tyrus - TypeScript syntax. Rust semantics.' }],
     ['meta', { property: 'og:description', content: 'A native language for reliable backend systems.' }],
-    ['meta', { property: 'og:image', content: 'https://rsts.dev/og-image.svg' }],
+    ['meta', { property: 'og:image', content: 'https://tyrus.dev/og-image.svg' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
-    ['meta', { name: 'twitter:image', content: 'https://rsts.dev/og-image.svg' }]
+    ['meta', { name: 'twitter:image', content: 'https://tyrus.dev/og-image.svg' }]
   ],
   markdown: {
     theme: {
       light: 'light-plus',
       dark: 'monokai'
     },
-    languages: ['typescript', 'javascript', 'bash', 'markdown', rstsGrammar],
+    languages: ['typescript', 'javascript', 'bash', 'markdown', tyrusGrammar],
     languageLabel: {
-      rsts: 'rsts'
+      tyrus: 'tyrus'
     },
     codeTransformers: [splitDecoratedIndent],
     defaultHighlightLang: 'typescript'
@@ -166,7 +166,7 @@ export default defineConfig({
     },
 
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/titenq/rsts' }
+      { icon: 'github', link: 'https://github.com/titenq/tyrus' }
     ],
 
     outline: {

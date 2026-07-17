@@ -1,14 +1,14 @@
 ---
 title: HttpStatus
-description: Códigos HTTP nombrados de rsts:http.
+description: Códigos HTTP nombrados de tyrus:http.
 ---
 
 # HttpStatus
 
 `HttpStatus` es un enum nativo de códigos comunes de respuesta HTTP.
 
-```rsts
-import { HttpStatus } from "rsts:http";
+```tyrus
+import { HttpStatus } from "tyrus:http";
 
 const status: HttpStatus = HttpStatus.Ok;
 const code: i32 = HttpStatus.Created as i32;

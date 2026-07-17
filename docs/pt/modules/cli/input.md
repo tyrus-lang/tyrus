@@ -1,14 +1,14 @@
 ---
 title: input
-description: Leia texto por rsts:cli.
+description: Leia texto por tyrus:cli.
 ---
 
 # input
 
 `input` lê um valor de texto do terminal.
 
-```rsts
-import { input } from "rsts:cli";
+```tyrus
+import { input } from "tyrus:cli";
 
 const name: string = input({
     message: "Project name?",
@@ -19,6 +19,6 @@ const name: string = input({
 
 ## Assinatura
 
-```rsts
+```tyrus
 input(options: InputOptions): string
 ```

@@ -1,14 +1,14 @@
 ---
 title: password
-description: Read hidden secret input through rsts:cli.
+description: Read hidden secret input through tyrus:cli.
 ---
 
 # password
 
 `password` reads hidden terminal input and can ask for confirmation.
 
-```rsts
-import { password } from "rsts:cli";
+```tyrus
+import { password } from "tyrus:cli";
 
 const secret: string = password({
     message: "Type a password",
@@ -19,6 +19,6 @@ const secret: string = password({
 
 ## Signature
 
-```rsts
+```tyrus
 password(options: PasswordOptions): string
 ```

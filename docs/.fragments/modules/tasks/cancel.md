@@ -1,5 +1,5 @@
-```rsts
-import { cancel, sleep } from "rsts:tasks";
+```tyrus
+import { cancel, sleep } from "tyrus:tasks";
 
 async function main(): Promise<void> {
     const operation: Promise<void> = sleep(1_000);

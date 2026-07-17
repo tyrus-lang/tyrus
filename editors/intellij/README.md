@@ -1,24 +1,24 @@
-# rsts for IntelliJ / WebStorm
+# Tyrus for IntelliJ / WebStorm
 
 Applies to every JetBrains IDE (IntelliJ IDEA, **WebStorm**, PyCharm, ...), since they share the same platform.
 
-You can use rsts **today** via [LSP4IJ](https://github.com/redhat-developer/lsp4ij) — no plugin to build. A bundled native plugin is deferred until there is demand (see `__roadmap__/implemented-editors-plan.md`); the LSP4IJ path already gives the full feature set.
+You can use tyrus **today** via [LSP4IJ](https://github.com/redhat-developer/lsp4ij) — no plugin to build. A bundled native plugin is deferred until there is demand (see `__roadmap__/implemented-editors-plan.md`); the LSP4IJ path already gives the full feature set.
 
-Do **not** reimplement a lexer/parser/checker for IntelliJ. The rsts compiler exposes everything through the `rsts lsp` language server; the IDE consumes it, exactly like the VS Code, Neovim, and Zed integrations.
+Do **not** reimplement a lexer/parser/checker for IntelliJ. The tyrus compiler exposes everything through the `tyrus lsp` language server; the IDE consumes it, exactly like the VS Code, Neovim, and Zed integrations.
 
 ## How to test (via LSP4IJ, no plugin)
 
-1. From the repo root run `./scripts/rsts` so `rsts` is on your `PATH`.
+1. From the repo root run `./scripts/tyrus` so `tyrus` is on your `PATH`.
 2. Install the **LSP4IJ** plugin: Settings → Plugins → Marketplace → search "LSP4IJ".
 3. Settings → Languages & Frameworks → Language Servers → `+` (New Language Server):
-   - Name: `rsts`;
-   - Command: `rsts lsp`;
-   - Mappings → File name patterns: `*.rsts`.
-4. Open a real example (e.g. `hello-rsts/src/bitwise/examples.rsts`). Check: diagnostics, hover, completion, go to definition, find references, rename, and signature help all come from the server. (Base token coloring is limited without a native grammar; semantic tokens from the LSP still apply.)
+   - Name: `tyrus`;
+   - Command: `tyrus lsp`;
+   - Mappings → File name patterns: `*.tyr`.
+4. Open a real example (e.g. `hello-tyrus/src/bitwise/examples.tyr`). Check: diagnostics, hover, completion, go to definition, find references, rename, and signature help all come from the server. (Base token coloring is limited without a native grammar; semantic tokens from the LSP still apply.)
 
 ## A future native plugin (deferred)
 
-A minimal plugin would register the `rsts` file type (`*.rsts`) and start `rsts lsp` (project root = the directory with `rsts.json`), relying on the server for all intelligence. Two wiring options: the **LSP4IJ** API (works on Community) or IntelliJ's **native LSP API** (paid IDEs). It is a separate Kotlin/Gradle project (needs the IntelliJ Platform SDK), which is why it is deferred.
+A minimal plugin would register the `tyrus` file type (`*.tyr`) and start `tyrus lsp` (project root = the directory with `tyrus.json`), relying on the server for all intelligence. Two wiring options: the **LSP4IJ** API (works on Community) or IntelliJ's **native LSP API** (paid IDEs). It is a separate Kotlin/Gradle project (needs the IntelliJ Platform SDK), which is why it is deferred.
 
 ## What is intentionally out of scope
 

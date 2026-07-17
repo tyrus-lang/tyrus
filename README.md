@@ -1,8 +1,8 @@
-# rsts
+# Tyrus
 
 **TypeScript syntax. Rust semantics.**
 
-`rsts` is a compiled, systems programming language that combines familiar TypeScript syntax with Rust-inspired ownership and borrowing analysis, compiled to native binaries via LLVM. The current compiler does not claim the complete memory-safety guarantees of Rust.
+Tyrus is a compiled, systems programming language that combines familiar TypeScript syntax with Rust-inspired ownership and borrowing analysis, compiled to native binaries via LLVM. The current compiler does not claim the complete memory-safety guarantees of Rust.
 
 ---
 
@@ -12,7 +12,7 @@ TypeScript developers are productive with its expressive type system and familia
 
 Rust solves those problems with ownership and borrowing, but has a steep learning curve for developers coming from the JS/TS ecosystem.
 
-`rsts` bridges the two worlds: write code that looks like TypeScript, get binaries that behave like Rust.
+Tyrus bridges the two worlds: write code that looks like TypeScript, get binaries that behave like Rust.
 
 ---
 
@@ -49,10 +49,10 @@ The build links against LLVM 17 through `llvm-sys`. If LLVM 17 is not on the def
 ### Build from Source
 
 ```bash
-git clone https://github.com/your-org/rsts
-cd rsts
+git clone https://github.com/your-org/tyrus
+cd tyrus
 cargo build --release
-sudo cp target/release/rsts /usr/local/bin/rsts
+sudo cp target/release/tyrus /usr/local/bin/tyrus
 ```
 
 ### Update the local compiler
@@ -60,45 +60,45 @@ sudo cp target/release/rsts /usr/local/bin/rsts
 After changing the compiler source, run the update script from any directory:
 
 ```bash
-/path/to/rsts/scripts/rsts
+/path/to/tyrus/scripts/tyrus
 ```
 
 From the repository root, the shorter form is:
 
 ```bash
-./scripts/rsts
+./scripts/tyrus
 ```
 
-The script runs the test suite, builds the release binary, and installs it at `${CARGO_HOME:-$HOME/.cargo}/bin/rsts`.
+The script runs the test suite, builds the release binary, and installs it at `${CARGO_HOME:-$HOME/.cargo}/bin/tyrus`.
 
-To install in another directory, set `RSTS_INSTALL_DIR`:
+To install in another directory, set `TYRUS_INSTALL_DIR`:
 
 ```bash
-RSTS_INSTALL_DIR=/path/to/bin ./scripts/rsts
+TYRUS_INSTALL_DIR=/path/to/bin ./scripts/tyrus
 ```
 
 ---
 
 ## Compiler Pipeline
 
-The rsts compiler is organized as a pipeline of stages. Each stage transforms or analyzes the program before passing it to the next. The repository is a Cargo workspace where each major stage lives in its own crate:
+The tyrus compiler is organized as a pipeline of stages. Each stage transforms or analyzes the program before passing it to the next. The repository is a Cargo workspace where each major stage lives in its own crate:
 
 ```text
-rsts/
+tyrus/
 ├── crates/
-│   ├── rsts-core/       # lexer, parser, type checker, borrow checker, analysis
-│   ├── rsts-codegen/    # LLVM IR code generation
-│   ├── rsts-fmt/        # pretty-printer / formatter
-│   ├── rsts-lsp/        # editor-independent Language Server
-│   └── rsts-runtime/    # native runtime backed by the Rust ecosystem
+│   ├── tyrus-core/       # lexer, parser, type checker, borrow checker, analysis
+│   ├── tyrus-codegen/    # LLVM IR code generation
+│   ├── tyrus-fmt/        # pretty-printer / formatter
+│   ├── tyrus-lsp/        # editor-independent Language Server
+│   └── tyrus-runtime/    # native runtime backed by the Rust ecosystem
 ├── editors/
 │   └── vscode/          # TypeScript LSP client and TextMate grammar
-├── src/main.rs          # rsts CLI (build, run, fmt, lsp, new, info)
+├── src/main.rs          # tyrus CLI (build, run, fmt, lsp, new, info)
 └── Cargo.toml
 ```
 
 ```text
-source.rsts
+source.tyr
     │
     ▼
  Lexer ──────────────────── tokens: Vec<Token>
@@ -150,7 +150,7 @@ The documentation maintenance checklist and review policy live in `docs/tooling/
 
 #### 1. Lexer (Lexical Analyzer)
 
-**File:** `crates/rsts-core/src/lexer.rs`
+**File:** `crates/tyrus-core/src/lexer.rs`
 
 **Acronym:** *Lexical Analyzer* — breaks source text into **tokens**, the smallest meaningful units (keywords, identifiers, literals, operators).
 
@@ -162,7 +162,7 @@ The lexer scans the source string character by character and emits a flat list o
 
 #### 2. Parser (Syntactic Analyzer)
 
-**File:** `crates/rsts-core/src/parser.rs`
+**File:** `crates/tyrus-core/src/parser.rs`
 
 **Acronym:** *Parser* — consumes tokens and builds an **AST** (Abstract Syntax Tree).
 
@@ -174,7 +174,7 @@ A hand-written recursive-descent parser that follows the grammar of the language
 
 #### 3. AST (Abstract Syntax Tree)
 
-**File:** `crates/rsts-core/src/ast.rs`
+**File:** `crates/tyrus-core/src/ast.rs`
 
 **Acronym:** *Abstract Syntax Tree* — a tree data structure that represents the program's syntactic structure, omitting superficial details like parentheses, semicolons, and whitespace.
 
@@ -186,7 +186,7 @@ The AST is the central data structure of the compiler. Every downstream stage (t
 
 #### 4. Type Checker (Semantic Analyzer)
 
-**File:** `crates/rsts-core/src/type_checker.rs`
+**File:** `crates/tyrus-core/src/type_checker.rs`
 
 The type checker walks the AST and performs semantic analysis:
 
@@ -204,7 +204,7 @@ All diagnostics carry stable error codes (e.g. `E0308` for type mismatch, `E0425
 
 #### 5. Borrow Checker
 
-**File:** `crates/rsts-core/src/borrow_checker.rs`
+**File:** `crates/tyrus-core/src/borrow_checker.rs`
 
 Walks the AST and enforces Rust-style ownership and borrowing rules at compile time:
 
@@ -246,7 +246,7 @@ console.log(prefix);  // OK: prefix was borrowed, not moved
 
 #### 6. Code Generator (Codegen)
 
-**File:** `crates/rsts-codegen/src/lib.rs`
+**File:** `crates/tyrus-codegen/src/lib.rs`
 
 **Acronym:** *Code Generator* — translates the typed AST into **LLVM IR** (Low Level Virtual Machine Intermediate Representation).
 
@@ -259,7 +259,7 @@ Built on safe Rust bindings to LLVM, the codegen:
 - Generates runtime checks (bounds checks for arrays, null checks for `T?` unwraps, overflow checks in debug mode, division-by-zero guards)
 - Monomorphizes generic functions — one LLVM function per concrete type combination
 - Emits closures as typed `{ fn_ptr, env_ptr }` structs with two environment strategies: **heap-allocated** (`malloc`) for escaping closures and **stack-allocated** (`alloca`) for non-escaping callbacks, eliminating heap pressure for the common `array.map/filter/forEach` pattern
-- Calls the native runtime (`rsts-runtime`) for console I/O, HTTP, and file operations
+- Calls the native runtime (`tyrus-runtime`) for console I/O, HTTP, and file operations
 
 The LLVM IR is serialized to a `.ll` file and handed to `clang-17` for optimization and machine-code generation.
 
@@ -267,13 +267,13 @@ The LLVM IR is serialized to a `.ll` file and handed to `clang-17` for optimizat
 
 ---
 
-#### 7. Formatter (rsts-fmt)
+#### 7. Formatter (tyrus-fmt)
 
-**File:** `crates/rsts-fmt/src/lib.rs`
+**File:** `crates/tyrus-fmt/src/lib.rs`
 
 **Acronym:** *Formatter* — pretty-prints the AST back to formatted source code.
 
-The formatter parses the source into an AST and then prints every node back with consistent indentation, spacing, line breaks, and semicolons. It is rule-based (not an ML model) and controlled by `rsts-fmt.json`:
+The formatter parses the source into an AST and then prints every node back with consistent indentation, spacing, line breaks, and semicolons. It is rule-based (not an ML model) and controlled by `tyrus-fmt.json`:
 
 - Indentation style and width
 - Line width (wraps long lines)
@@ -284,42 +284,42 @@ The formatter parses the source into an AST and then prints every node back with
 - Array and object expansion thresholds
 - Blank line collapse
 
-**Output:** Formatted `.rsts` source text (overwrites the file or prints to stdout in check mode).
+**Output:** Formatted `.tyr` source text (overwrites the file or prints to stdout in check mode).
 
 ---
 
 #### 8. Project Loader
 
-**File:** `crates/rsts-core/src/project.rs`
+**File:** `crates/tyrus-core/src/project.rs`
 
-Reads the `rsts.json` manifest file from the project root. Provides the project name, build flags, and dependencies to the CLI and the compiler pipeline.
+Reads the `tyrus.json` manifest file from the project root. Provides the project name, build flags, and dependencies to the CLI and the compiler pipeline.
 
 ---
 
 #### 9. LSP (Language Server Protocol)
 
-**File:** `crates/rsts-lsp/src/lib.rs`
+**File:** `crates/tyrus-lsp/src/lib.rs`
 
 **Acronym:** *Language Server Protocol* — a standard protocol (JSON-RPC over stdio) that enables editor features like diagnostics, hover, completion, go-to definition, and inlay hints.
 
-The rsts LSP runs `rsts lsp` as a subprocess and communicates with the editor (VS Code, Neovim, Emacs, etc.) via stdin/stdout. It reuses the same semantic analysis from `rsts-core`, re-parsing and re-analyzing the source on each edit. There is no separate LSP-specific type checker — the compiler analysis is the single source of truth.
+The tyrus LSP runs `tyrus lsp` as a subprocess and communicates with the editor (VS Code, Neovim, Emacs, etc.) via stdin/stdout. It reuses the same semantic analysis from `tyrus-core`, re-parsing and re-analyzing the source on each edit. There is no separate LSP-specific type checker — the compiler analysis is the single source of truth.
 
 **Features:** syntax errors, type errors, borrow-check errors, hover with symbol types, go-to-definition (within a file and across modules), completion with function-call snippets and parameter placeholders, inlay hints for callback parameter names, automatic import edits and Quick Fix actions.
 
 ---
 
-#### 10. Native Runtime (rsts-runtime)
+#### 10. Native Runtime (tyrus-runtime)
 
-**File:** `crates/rsts-runtime/src/lib.rs`
+**File:** `crates/tyrus-runtime/src/lib.rs`
 
 A static library written in Rust that provides the runtime services the generated code calls into:
 
 - **Console I/O** — `console.log`, `console.error`, `console.warn` backed by Rust's `print!`/`eprintln!`
-- **HTTP routing** — `rsts:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, etc.) with native async request handling
-- **File system** — `rsts:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
-- **Interactive prompts** — `rsts:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
-- **Text utilities** — `rsts:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
-- **Cryptography** — `rsts:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
+- **HTTP routing** — `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, etc.) with native async request handling
+- **File system** — `tyrus:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
+- **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
+- **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
+- **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
 
@@ -331,12 +331,12 @@ The runtime exposes a C ABI that the generated LLVM code links against at compil
 
 ```
 my-project/
-├── rsts.json          # project manifest
+├── tyrus.json          # project manifest
 ├── .env               # typed environment variables (git-ignored)
 ├── .env.example       # mirror with values cleared (safe to commit)
 ├── .gitignore
 ├── src/
-│   └── main.rsts      # required entry file with the main function
+│   └── main.tyr      # required entry file with the main function
 └── target/
     ├── my-project.ll  # generated LLVM IR (intermediate)
     └── my-project     # compiled native binary
@@ -344,7 +344,7 @@ my-project/
 
 ---
 
-## `rsts.json`
+## `tyrus.json`
 
 ```json
 {
@@ -352,7 +352,7 @@ my-project/
     "name": "my-project",
     "version": "0.1.0",
     "authors": ["Your Name"],
-    "description": "My first rsts project"
+    "description": "My first tyrus project"
   },
   "build": {
     "optimize": false
@@ -365,7 +365,7 @@ my-project/
 }
 ```
 
-Every executable project starts at `src/main.rsts`, which must declare `const main = (): void => { ... };`. The path and function signature are fixed and are not configurable in `rsts.json`.
+Every executable project starts at `src/main.tyr`, which must declare `const main = (): void => { ... };`. The path and function signature are fixed and are not configurable in `tyrus.json`.
 
 The optional `security.envFile` points at a `.env` file whose variables are statically typed and validated. See [Environment variables](#environment-variables).
 
@@ -373,7 +373,7 @@ The optional `security.envFile` points at a `.env` file whose variables are stat
 
 ## Environment variables
 
-When `rsts.json` sets `security.envFile`, the compiler reads that `.env` file and exposes its variables through `process.env` with full static typing — no loader code, and secrets are never embedded in the binary. The compiler and the Language Server share the same analysis, so the editor and the terminal report identical diagnostics.
+When `tyrus.json` sets `security.envFile`, the compiler reads that `.env` file and exposes its variables through `process.env` with full static typing — no loader code, and secrets are never embedded in the binary. The compiler and the Language Server share the same analysis, so the editor and the terminal report identical diagnostics.
 
 ```json
 {
@@ -401,7 +401,7 @@ Each variable is annotated with Validator Decorations: the `.env`-only `@type(T,
 ```dotenv
 @type(string)
 @in(["development", "production", "test", "staging"])
-RSTS_ENV=development
+TYRUS_ENV=development
 
 @type(u32)
 @port("PORT must be a registered port between 1024 and 49151")
@@ -415,11 +415,11 @@ SECRET=key=with=multiple=equals
 
 #### `@type` is required
 
-Every variable must declare a `@type` so the compiler can give it a concrete static type; a variable without one is an `env-missing-type` error. `@type` accepts `string`, `boolean`, `i32`, `i64`, `u32`, `u64`, `f32`, and `f64`. The optional second argument is a custom message shown when the value fails to parse; when it is omitted, rsts uses a built-in English message.
+Every variable must declare a `@type` so the compiler can give it a concrete static type; a variable without one is an `env-missing-type` error. `@type` accepts `string`, `boolean`, `i32`, `i64`, `u32`, `u64`, `f32`, and `f64`. The optional second argument is a custom message shown when the value fails to parse; when it is omitted, tyrus uses a built-in English message.
 
 #### Raw or commented decorators
 
-Decorators may be written raw (`@type(u32)`) or inside a comment (`# @type(u32)`). Both forms are equivalent to rsts. Use the **commented** form when the same `.env` is also consumed by other services — Docker, `docker-compose`, `dotenv`, and most `.env` loaders reject non-`KEY=VALUE` lines, so the leading `#` keeps the file a valid plain `.env` everywhere while rsts still reads the decorators.
+Decorators may be written raw (`@type(u32)`) or inside a comment (`# @type(u32)`). Both forms are equivalent to tyrus. Use the **commented** form when the same `.env` is also consumed by other services — Docker, `docker-compose`, `dotenv`, and most `.env` loaders reject non-`KEY=VALUE` lines, so the leading `#` keeps the file a valid plain `.env` everywhere while tyrus still reads the decorators.
 
 ```dotenv
 # @type(u32)
@@ -432,10 +432,10 @@ PORT=3000
 `process.env.<NAME>` is typed from the declaration; destructuring works too, and each binding keeps the declared type on hover:
 
 ```typescript
-const environment = process.env.RSTS_ENV; // string
+const environment = process.env.TYRUS_ENV; // string
 const port = process.env.PORT;             // u32
 
-const { RSTS_ENV, PORT } = process.env;
+const { TYRUS_ENV, PORT } = process.env;
 
 console.log(`[${environment}] listening on ${port}`);
 ```
@@ -472,7 +472,7 @@ At startup the runtime validates every declared variable — presence, `@type`, 
 
 ```console
 $ PORT=80 my-app
-rsts validation error: `@port("PORT must be a registered port between 1024 and 49151")` failed for `PORT`: PORT must be a registered port between 1024 and 49151
+tyrus validation error: `@port("PORT must be a registered port between 1024 and 49151")` failed for `PORT`: PORT must be a registered port between 1024 and 49151
 $ echo $?
 1
 
@@ -496,13 +496,13 @@ Set `security.envSealed` to `true` to produce a deployable encrypted env artifac
 }
 ```
 
-In sealed mode, `rsts build` reads and validates `security.envFile`, encrypts its source with `age`, and writes `target/.env.sealed`. The generated binary no longer loads `.env` at runtime; it requires `.env.sealed` to live in the same directory as the executable. The encrypted file carries a fingerprint, and the binary embeds the expected fingerprint so runtime can reject a sealed env or private key from the wrong project.
+In sealed mode, `tyrus build` reads and validates `security.envFile`, encrypts its source with `age`, and writes `target/.env.sealed`. The generated binary no longer loads `.env` at runtime; it requires `.env.sealed` to live in the same directory as the executable. The encrypted file carries a fingerprint, and the binary embeds the expected fingerprint so runtime can reject a sealed env or private key from the wrong project.
 
-Private seal keys are stored outside the project in the operating system's configuration directory, under `rsts/keys/<project>.rsts.key`; the public recipient is written next to it as `<project>.rsts.pub`. Existing keys are reused automatically. Use `rsts build --rotate-seal-key` to generate a new key pair and reseal the env. In sealed mode, real process environment variables do not override `.env.sealed`; the sealed artifact is the mandatory source of runtime values.
+Private seal keys are stored outside the project in the operating system's configuration directory, under `tyrus/keys/<project>.tyr.key`; the public recipient is written next to it as `<project>.tyr.pub`. Existing keys are reused automatically. Use `tyrus build --rotate-seal-key` to generate a new key pair and reseal the env. In sealed mode, real process environment variables do not override `.env.sealed`; the sealed artifact is the mandatory source of runtime values.
 
 ### The `.env.example` mirror
 
-On build (and in the editor) rsts keeps a `<envFile>.example` next to the env file: the same lines, order, and decorators, with values cleared after `=`. It is safe to commit. The `rsts new` boilerplate scaffolds `.env`, `.env.example`, the `security.envFile` setting, and a `.gitignore` that ignores every env file while keeping the `.env*.example` mirrors versioned:
+On build (and in the editor) tyrus keeps a `<envFile>.example` next to the env file: the same lines, order, and decorators, with values cleared after `=`. It is safe to commit. The `tyrus new` boilerplate scaffolds `.env`, `.env.example`, the `security.envFile` setting, and a `.gitignore` that ignores every env file while keeping the `.env*.example` mirrors versioned:
 
 ```gitignore
 .env
@@ -517,22 +517,22 @@ So switching `security.envFile` to another name (e.g. `.env.test`) needs no `.gi
 ## CLI Commands
 
 ```bash
-rsts new <name> [--target script|cli|api]
+tyrus new <name> [--target script|cli|api]
                    # scaffold a new project for a script, CLI app, or HTTP API
-rsts info          # show name, version, description, and authors
-rsts build [--rotate-seal-key]
+tyrus info          # show name, version, description, and authors
+tyrus build [--rotate-seal-key]
                    # compile the project; rotate the sealed-env key when requested
-rsts run [--rotate-seal-key]
+tyrus run [--rotate-seal-key]
                    # compile and immediately run the binary
-rsts fmt [--check] # format source files (use --check to verify without writing)
-rsts lsp           # start the Language Server over stdio (used by editors)
-rsts --version     # print compiler version
-rsts --help        # print usage
+tyrus fmt [--check] # format source files (use --check to verify without writing)
+tyrus lsp           # start the Language Server over stdio (used by editors)
+tyrus --version     # print compiler version
+tyrus --help        # print usage
 ```
 
-### `rsts fmt`
+### `tyrus fmt`
 
-Formats all `.rsts` files under `src/` using configuration from `rsts-fmt.json` in the project root (falls back to defaults if absent):
+Formats all `.tyr` files under `src/` using configuration from `tyrus-fmt.json` in the project root (falls back to defaults if absent):
 
 ```json
 {
@@ -572,7 +572,7 @@ Formats all `.rsts` files under `src/` using configuration from `rsts-fmt.json` 
 | `semicolons` | `"always"` / `"none"` | `"always"` |
 | `trailing_comma` | `"es5"` / `"all"` / `"none"` | `"es5"` |
 
-See [`RSTS-FMT.md`](RSTS-FMT.md) for the full configuration reference.
+See [`TYRUS-FMT.md`](TYRUS-FMT.md) for the full configuration reference.
 
 Use `--check` to verify formatting without modifying files (exits non-zero if any file would change).
 
@@ -580,7 +580,7 @@ Use `--check` to verify formatting without modifying files (exits non-zero if an
 
 ## Editor support
 
-The official VS Code extension lives in `editors/vscode`. It keeps syntax highlighting in a TextMate grammar and starts `rsts lsp` for semantic features:
+The official VS Code extension lives in `editors/vscode`. It keeps syntax highlighting in a TextMate grammar and starts `tyrus lsp` for semantic features:
 
 - diagnostics for syntax, ownership, unknown identifiers and imports;
 - hover information with symbol types;
@@ -594,7 +594,7 @@ The official VS Code extension lives in `editors/vscode`. It keeps syntax highli
 
 Automatic imports maintain a canonical import block at the top of the file:
 
-- imports from native `rsts:*` modules come first and are sorted by the module name after the `rsts:` prefix;
+- imports from native `tyrus:*` modules come first and are sorted by the module name after the `tyrus:` prefix;
 - a blank line separates native modules from local modules;
 - local modules are sorted by path without considering leading `./` or `../`;
 - symbols imported from the same module are merged into one declaration and sorted alphabetically;
@@ -603,7 +603,7 @@ Automatic imports maintain a canonical import block at the top of the file:
 For example, importing `sum`, `writeFileSync`, and `readFileSync` through completion produces:
 
 ```typescript
-import { readFileSync, writeFileSync } from "rsts:fs";
+import { readFileSync, writeFileSync } from "tyrus:fs";
 
 import { sum } from "./functions/math";
 
@@ -632,24 +632,24 @@ To package and reinstall the VS Code extension automatically, run from the repos
 Compiler and editor updates are intentionally separate. To update both:
 
 ```bash
-./scripts/rsts
+./scripts/tyrus
 ./scripts/code
 ```
 
-For extension development, open `editors/vscode` in VS Code and press `F5`. The `rsts` executable must be available in `PATH`; alternatively configure `rsts.server.path` with an absolute path.
+For extension development, open `editors/vscode` in VS Code and press `F5`. The `tyrus` executable must be available in `PATH`; alternatively configure `tyrus.server.path` with an absolute path.
 
 **Format on save** — open user settings (`Ctrl+Shift+P` → "Preferences: Open User Settings (JSON)") and add:
 
 ```json
-"[rsts]": {
-    "editor.defaultFormatter": "rsts.rsts-language-support",
+"[tyrus]": {
+    "editor.defaultFormatter": "tyrus.tyr-language-support",
     "editor.formatOnSave": true
 }
 ```
 
-This registers the `rsts fmt` formatter for `.rsts` files. You can disable it with `"rsts.format.enable": false`.
+This registers the `tyrus fmt` formatter for `.tyr` files. You can disable it with `"tyrus.format.enable": false`.
 
-The Language Server is written in Rust and reuses the compiler analysis. The VS Code-specific client is written in TypeScript. Other editors can connect directly to `rsts lsp` without duplicating language semantics.
+The Language Server is written in Rust and reuses the compiler analysis. The VS Code-specific client is written in TypeScript. Other editors can connect directly to `tyrus lsp` without duplicating language semantics.
 
 ---
 
@@ -705,7 +705,7 @@ const maybe: char? = 55296 as char?;          // absent — a surrogate is not a
 const letters: char[] = "héllo".chars();      // 5 characters, not 6 bytes
 ```
 
-The quotes carry no meaning — the annotation is what makes a value a `char` — but `rsts fmt` writes a `char` with single quotes and a `string` with the configured quote style, so the two read differently at a glance.
+The quotes carry no meaning — the annotation is what makes a value a `char` — but `tyrus fmt` writes a `char` with single quotes and a `string` with the configured quote style, so the two read differently at a glance.
 
 `char` also carries `toLowerCase`, `isDigit`, `isAlphanumeric`, `isWhitespace` and `toString`. The case and classification methods answer with Unicode's rules, not ASCII's, so `'ç'.toUpperCase()` is `'Ç'`. Converting an integer into a `char` is checked: a value that is not a Unicode scalar aborts, and `as char?` yields absence instead.
 
@@ -717,7 +717,7 @@ Integer operations on unsigned types use LLVM wrapping semantics. Signed debug b
 
 ### Numeric literals
 
-rsts supports JavaScript/TypeScript-style numeric literals with optional underscores as visual separators:
+tyrus supports JavaScript/TypeScript-style numeric literals with optional underscores as visual separators:
 
 ```typescript
 // Hexadecimal: 0x or 0X prefix
@@ -796,7 +796,7 @@ This is what keeps a validated type honest. A `User` whose `age` is declared `@m
 
 ```typescript
 // immutable — cannot be reassigned or mutably borrowed
-const name: string = "rsts";
+const name: string = "tyrus";
 
 // mutable — can be reassigned and mutably borrowed
 let counter: i32 = 0;
@@ -806,11 +806,11 @@ counter += 1;
 
 ### Reserved keywords
 
-rsts reserves its language keywords: they cannot be used as an identifier — the name of a `const`/`let` binding, function, parameter, type, interface, enum, import binding, loop variable, or catch binding. Using one as a name is a compile error (`E0003`):
+tyrus reserves its language keywords: they cannot be used as an identifier — the name of a `const`/`let` binding, function, parameter, type, interface, enum, import binding, loop variable, or catch binding. Using one as a name is a compile error (`E0003`):
 
 ```typescript
 const and = 1;
-//    ^^^ error[E0003]: `and` is reserved for future use in rsts and cannot be used as an identifier
+//    ^^^ error[E0003]: `and` is reserved for future use in tyrus and cannot be used as an identifier
 ```
 
 Two groups are reserved. The first is the keywords already in the language (`const`, `let`, `if`, `else`, `for`, `while`, `function`, `interface`, `type`, `enum`, `import`, `export`, `match`, the primitive type names such as `i32`/`f64`/`boolean`/`string`, and so on). The second is a set of words reserved for future language features, so that adopting them later never breaks existing code:
@@ -819,7 +819,7 @@ Two groups are reserved. The first is the keywords already in the language (`con
 
 A reserved word is still valid where it names a member rather than a binding: object-literal keys (`{ type: 1 }`) and member access (`config.type`) are accepted.
 
-TypeScript type names that rsts does not have are **not** reserved and remain ordinary identifiers: `number`, `any`, `object`, `symbol`, `bigint`, and `undefined`. rsts uses `i32`/`i64`/`f64` and the other sized numeric types, `unknown`, records and interfaces, and `T?` for absence instead — so `number`, for example, is free to use as a name (it is also the `rsts:cli` numeric prompt).
+TypeScript type names that tyrus does not have are **not** reserved and remain ordinary identifiers: `number`, `any`, `object`, `symbol`, `bigint`, and `undefined`. tyrus uses `i32`/`i64`/`f64` and the other sized numeric types, `unknown`, records and interfaces, and `T?` for absence instead — so `number`, for example, is free to use as a name (it is also the `tyrus:cli` numeric prompt).
 
 ### Type inference
 
@@ -831,7 +831,7 @@ const big = 5000000000;    // i64 (out of i32 range)
 const huge = 3_000_000_000_000_000_000_000; // i128 (out of i64 range)
 const unsignedHuge: u128 = 170_141_183_460_469_231_731_687_303_715_884_105_728;
 const ratio = 3.14;        // f64
-const label = "rsts";      // string
+const label = "tyrus";      // string
 const active = true;       // boolean
 const ids = [1, 2, 3];     // i32[]
 
@@ -846,7 +846,7 @@ The editor renders the inferred type as an inlay hint (`: i32`) after the bindin
 
 ### String literals
 
-rsts strings are UTF-8. Quoted strings support common escapes such as `\n`, `\r`, `\t`, `\\`, `\"`, `\'`, Unicode code point escapes (`\u{1F600}`), and JavaScript-style Unicode escapes (`\u00E9`, including surrogate pairs such as `\uD83D\uDE00`).
+tyrus strings are UTF-8. Quoted strings support common escapes such as `\n`, `\r`, `\t`, `\\`, `\"`, `\'`, Unicode code point escapes (`\u{1F600}`), and JavaScript-style Unicode escapes (`\u00E9`, including surrogate pairs such as `\uD83D\uDE00`).
 
 ```typescript
 const acute: string = "\u00E9";
@@ -858,12 +858,12 @@ Use template literals for multiline text and interpolation:
 ```typescript
 const name: string = "Ada";
 const message: string = `Hello, ${name}
-welcome to rsts`;
+welcome to tyrus`;
 ```
 
 ### Comments
 
-rsts supports TypeScript-style line and block comments. Comments are discarded by the lexer and do not affect semantic analysis or native code generation.
+tyrus supports TypeScript-style line and block comments. Comments are discarded by the lexer and do not affect semantic analysis or native code generation.
 
 ```typescript
 // A line comment continues to the end of the current line.
@@ -923,7 +923,7 @@ Borrow a value without transferring ownership:
 
 ```typescript
 // Immutable borrow — multiple allowed simultaneously
-const name: string = "rsts";
+const name: string = "tyrus";
 const r: &string = &name;
 console.log(name);  // OK — name still owns the value
 console.log(r);     // OK — reading through the borrow
@@ -975,7 +975,7 @@ Rules enforced at compile time:
 
 ### Nullable types (`T?`)
 
-`rsts` has no `undefined`, and the `null` keyword is rejected in user code. Nullable values use `T?`; absence is produced by optional fields, optional, parameters, and external boundaries:
+`tyrus` has no `undefined`, and the `null` keyword is rejected in user code. Nullable values use `T?`; absence is produced by optional fields, optional, parameters, and external boundaries:
 
 ```typescript
 interface Profile {
@@ -1020,7 +1020,7 @@ let value: string;
 console.log(value);       // error[E0381]: `value` is used before being assigned a value
 ```
 
-The editor shows a use-before-assignment as a warning while you type; `rsts build` treats it as an error. A `const` must always be initialized at its declaration (`let` is required for deferred initialization). A bare `let x;` without a type annotation is still rejected — the type is required.
+The editor shows a use-before-assignment as a warning while you type; `tyrus build` treats it as an error. A `const` must always be initialized at its declaration (`let` is required for deferred initialization). A bare `let x;` without a type annotation is still rejected — the type is required.
 
 ### Functions
 
@@ -1103,9 +1103,9 @@ All accept `string`, `i32`, `i64`, `f32`, `f64`, or `boolean`.
 Synchronous UTF-8 file operations use the same method names as Node.js:
 
 ```typescript
-import { readFileSync, writeFileSync } from "rsts:fs";
+import { readFileSync, writeFileSync } from "tyrus:fs";
 
-writeFileSync("message.txt", "hello from rsts", "utf8");
+writeFileSync("message.txt", "hello from tyrus", "utf8");
 const message: string = readFileSync("message.txt", "utf8");
 console.log(message);
 ```
@@ -1114,10 +1114,10 @@ console.log(message);
 
 ### Text styling (`styleText`)
 
-The native `rsts:utils` module exports `styleText`, which wraps text in ANSI escape sequences. It is polymorphic and accepts three syntaxes, all resolved by the compiler to the same result:
+The native `tyrus:utils` module exports `styleText`, which wraps text in ANSI escape sequences. It is polymorphic and accepts three syntaxes, all resolved by the compiler to the same result:
 
 ```typescript
-import { styleText } from "rsts:utils";
+import { styleText } from "tyrus:utils";
 
 // Node.js syntax: one style as a string, or several in an array (styles first, text last).
 console.log(styleText("green", "✔ Success"));
@@ -1139,26 +1139,26 @@ Supported styles mirror Node's `util.inspect.colors`: modifiers (`reset`, `bold`
 
 ### FIGlet banners (`figlet`)
 
-The native `rsts:utils` module also exports `figlet`, which renders text into FIGlet ASCII-art banners:
+The native `tyrus:utils` module also exports `figlet`, which renders text into FIGlet ASCII-art banners:
 
 ```typescript
-import { figlet, styleText } from "rsts:utils";
+import { figlet, styleText } from "tyrus:utils";
 
 console.log(figlet("HELLO"));
 console.log(figlet("HELLO", "slant"));
 
-const banner: string = figlet("RSTS", "big") |> styleText.cyan.bold;
+const banner: string = figlet("TYRUS", "big") |> styleText.cyan.bold;
 console.log(banner);
 ```
 
 `figlet(text, font?)` returns a `string` and is a pure text transform, so it composes with `styleText`, pipelines, concatenation, `console.log`, and string APIs. The text may be dynamic, but the optional font must be a string literal. The supported fonts are `"standard"`, `"small"`, `"big"`, and `"slant"`; omitting the font uses `"standard"`. Unknown fonts are reported as `figlet-unknown-font`, and runtime font variables are reported as `figlet-non-literal-font`.
 
-### Interactive prompts (`rsts:cli`)
+### Interactive prompts (`tyrus:cli`)
 
-The native `rsts:cli` module offers `inquirer`-style interactive terminal prompts. Each prompt takes a single **options object** typed by a native interface:
+The native `tyrus:cli` module offers `inquirer`-style interactive terminal prompts. Each prompt takes a single **options object** typed by a native interface:
 
 ```typescript
-import { input, password, confirm, select, multiselect, number, integer } from "rsts:cli";
+import { input, password, confirm, select, multiselect, number, integer } from "tyrus:cli";
 
 const name: string = input({ message: "Project name?", default: "my-app", minLength: 1, pattern: /^[a-z][a-z0-9-]*$/, patternMessage: "lowercase, start with a letter" });
 const token: string = password({ message: "Access token?", confirm: true, confirmMessage: "Confirm token" });
@@ -1173,14 +1173,14 @@ The prompts and their return types are: `input`/`password`/`select` → `string`
 
 `confirm` renders as an arrow-navigable Yes/No selection (relabel with `yes`/`no`, e.g. `yes: "Sim", no: "Não"`); `default: true` starts the cursor on the affirmative option. `password` masks input with `*`, and `confirm: true` asks a second time to verify (customizable with `confirmMessage`).
 
-The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keeping **stdout** clean for the program's own `console.log` output — so `answer=$(program)` captures only real output, never the question text. `rsts:cli` is importable from any target, but a prompt needs an interactive terminal: with no TTY (a pipe, a redirect, or CI) the prompt aborts with a clear message on stderr and a non-zero exit, and cancelling a prompt (Ctrl-C) does the same.
+The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keeping **stdout** clean for the program's own `console.log` output — so `answer=$(program)` captures only real output, never the question text. `tyrus:cli` is importable from any target, but a prompt needs an interactive terminal: with no TTY (a pipe, a redirect, or CI) the prompt aborts with a clear message on stderr and a non-zero exit, and cancelling a prompt (Ctrl-C) does the same.
 
 ### HTTP server
 
-The native `rsts:http` module provides a method-aware router. Routes use declarative option objects: schemas live in ordinary rsts interfaces, the route points at those schemas, and the native runtime handles routing and concurrent HTTP connections asynchronously.
+The native `tyrus:http` module provides a method-aware router. Routes use declarative option objects: schemas live in ordinary tyrus interfaces, the route points at those schemas, and the native runtime handles routing and concurrent HTTP connections asynchronously.
 
 ```typescript
-import { createRouter, HttpError, HttpReply, HttpStatus } from "rsts:http";
+import { createRouter, HttpError, HttpReply, HttpStatus } from "tyrus:http";
 
 interface HealthResponse {
     status: string;
@@ -1206,13 +1206,13 @@ app.get("/health", {
 app.listen(3333);
 ```
 
-`HttpStatus` is a native enum exported by `rsts:http`. It provides named HTTP status constants such as `HttpStatus.Ok`, `HttpStatus.Created`, `HttpStatus.NoContent`, `HttpStatus.BadRequest`, `HttpStatus.NotFound`, and `HttpStatus.InternalServerError`.
+`HttpStatus` is a native enum exported by `tyrus:http`. It provides named HTTP status constants such as `HttpStatus.Ok`, `HttpStatus.Created`, `HttpStatus.NoContent`, `HttpStatus.BadRequest`, `HttpStatus.NotFound`, and `HttpStatus.InternalServerError`.
 
 `HttpReply<T>` is the typed response helper used by controllers. HTTP route handlers use `(request, reply): void`; they send responses with one reply chain such as `return reply.status(HttpStatus.X).send(value)`. `reply.status(HttpStatus.X).send(value)` validates `value` against the route response schema before sending it. `HttpStatus.NoContent` uses `send()` with no body.
 
 Reply metadata can be prepared before the status/send pair with `reply.setCookie(name, value)` and `reply.clearCookie(name)`, for example `reply.setCookie("session", token).status(HttpStatus.Ok).send(data)`. Cookie options are not part of this phase yet.
 
-`HttpError` is the expected HTTP error value exported by `rsts:http`. Controllers end expected error paths with `reply.error(HttpError.NotFound("User not found"))` or `reply.error(HttpError.custom(HttpStatus.Conflict, "email_already_exists", "Email already exists"))`. The runtime sends expected errors as JSON with `statusCode`, `error`, and `message`, and `HttpError.custom` validates literal `errorCode` values as snake_case ASCII. Unexpected handler failures are logged to stderr and returned to the client as a generic `500` JSON error without internal details.
+`HttpError` is the expected HTTP error value exported by `tyrus:http`. Controllers end expected error paths with `reply.error(HttpError.NotFound("User not found"))` or `reply.error(HttpError.custom(HttpStatus.Conflict, "email_already_exists", "Email already exists"))`. The runtime sends expected errors as JSON with `statusCode`, `error`, and `message`, and `HttpError.custom` validates literal `errorCode` values as snake_case ASCII. Unexpected handler failures are logged to stderr and returned to the client as a generic `500` JSON error without internal details.
 
 The checker verifies straightforward controller flow: every success path must send a response, `reply.status(...)` must be followed by `.send(...)`, and each handler can call `status()` and `send()` only once.
 
@@ -1300,19 +1300,19 @@ Run the program and request it with:
 curl -i http://127.0.0.1:3333/health
 ```
 
-The generated executable links the native `rsts-runtime` static library. The runtime validates the port and route paths, limits request bodies to 1 MiB, uses `application/json; charset=utf-8` responses, and calculates transport headers natively. `./scripts/rsts` builds and installs the compiler and this runtime together.
+The generated executable links the native `tyrus-runtime` static library. The runtime validates the port and route paths, limits request bodies to 1 MiB, uses `application/json; charset=utf-8` responses, and calculates transport headers natively. `./scripts/tyrus` builds and installs the compiler and this runtime together.
 
 #### HTTP diagnostics and API lint rules
 
-The compiler and `rsts-lint` share the same resolved analysis before diagnostics reach the terminal or the Language Server. HTTP handlers use stable diagnostic codes: `http-reply-required` when a route handler does not accept the required `reply` parameter, `http-missing-response` when a success path can return without sending a response, `http-missing-send` when `reply.status(...)` is not completed with `.send(...)`, `http-response-already-sent` when a handler sends more than one response, `http-status-already-set` when the status is assigned more than once, `http-no-raw-status-code` when `reply.status(200)` is used instead of `reply.status(HttpStatus.Ok)`, and `http-invalid-error-code` when `HttpError.custom` receives an invalid literal `errorCode`.
+The compiler and `tyrus-lint` share the same resolved analysis before diagnostics reach the terminal or the Language Server. HTTP handlers use stable diagnostic codes: `http-reply-required` when a route handler does not accept the required `reply` parameter, `http-missing-response` when a success path can return without sending a response, `http-missing-send` when `reply.status(...)` is not completed with `.send(...)`, `http-response-already-sent` when a handler sends more than one response, `http-status-already-set` when the status is assigned more than once, `http-no-raw-status-code` when `reply.status(200)` is used instead of `reply.status(HttpStatus.Ok)`, and `http-invalid-error-code` when `HttpError.custom` receives an invalid literal `errorCode`.
 
-API architecture lint rules are configured through `rsts-lint.json`. Implemented API rules include `route-no-business-logic`, `controller-no-try-catch`, `service-no-reply`, `repository-no-http-error`, `no-layer-skip`, `no-upward-imports`, `api-no-verb-in-path`, `api-prefer-resource-nouns`, `api-prefer-plural-resources`, and `http-no-raw-status-code`. Database-specific repository rules are intentionally deferred until the native database API is defined.
+API architecture lint rules are configured through `tyrus-lint.json`. Implemented API rules include `route-no-business-logic`, `controller-no-try-catch`, `service-no-reply`, `repository-no-http-error`, `no-layer-skip`, `no-upward-imports`, `api-no-verb-in-path`, `api-prefer-resource-nouns`, `api-prefer-plural-resources`, and `http-no-raw-status-code`. Database-specific repository rules are intentionally deferred until the native database API is defined.
 
 OpenAPI, Swagger UI, Redis, and cache integrations are not part of this HTTP phase. They remain separate roadmap items so the public HTTP contract can stabilize first.
 
-### Cryptography (`rsts:crypto`)
+### Cryptography (`tyrus:crypto`)
 
-`rsts:crypto` exposes `encodeUtf8`, `decodeUtf8`, `timingSafeEqual`, `digest`, `hmac`, `rand`, `cipher`, `argon2`, and `jwt`. Digest and HMAC accept both strings and byte arrays; incremental digest handles are released automatically at the end of their lexical scope, while `dispose()` permits deterministic early release. `timingSafeEqual` compares equal-length byte sequences without content-dependent early exit, but intentionally reveals whether lengths differ.
+`tyrus:crypto` exposes `encodeUtf8`, `decodeUtf8`, `timingSafeEqual`, `digest`, `hmac`, `rand`, `cipher`, `argon2`, and `jwt`. Digest and HMAC accept both strings and byte arrays; incremental digest handles are released automatically at the end of their lexical scope, while `dispose()` permits deterministic early release. `timingSafeEqual` compares equal-length byte sequences without content-dependent early exit, but intentionally reveals whether lengths differ.
 
 AES encryption uses 32-byte keys, a fresh CSPRNG nonce, authenticated optional AAD, and a versioned native envelope. Use `decryptText` only for UTF-8 plaintext and `decryptBytes` for arbitrary binary data. Authentication is completed before plaintext is returned. Inputs are limited to 64 MiB and `randomBytes` is limited to 16 MiB.
 
@@ -1324,7 +1324,7 @@ Synchronous cryptographic failures caused by untrusted input throw a catchable `
 
 ### Interfaces, types, and objects
 
-rsts uses TypeScript-style `interface` declarations as native nominal structs. Object literals and field access keep familiar TypeScript syntax, while the compiler gives each interface a stable LLVM struct layout:
+tyrus uses TypeScript-style `interface` declarations as native nominal structs. Object literals and field access keep familiar TypeScript syntax, while the compiler gives each interface a stable LLVM struct layout:
 
 ```typescript
 interface User {
@@ -1348,7 +1348,7 @@ const renamed: User = {
 };
 ```
 
-Unlike TypeScript interfaces, rsts interfaces are concrete native product types, not erased structural-only contracts. TypeScript accepts assignment or function arguments structurally when the required fields are present; rsts treats each interface name as a distinct native struct type:
+Unlike TypeScript interfaces, tyrus interfaces are concrete native product types, not erased structural-only contracts. TypeScript accepts assignment or function arguments structurally when the required fields are present; tyrus treats each interface name as a distinct native struct type:
 
 ```typescript
 interface SummaryUser {
@@ -1366,7 +1366,7 @@ const printId = (user: SummaryUser): void => {
 
 const complete: CompleteUser = { id: 99, name: "TitenQ" };
 
-// TypeScript accepts this structurally, but rsts rejects it:
+// TypeScript accepts this structurally, but tyrus rejects it:
 // printId(complete);
 
 const summary: SummaryUser = { id: complete.id };
@@ -1584,7 +1584,7 @@ console.log(byId.get(7) ?? "missing");
 
 ### Validator Decorations
 
-Validator Decorations are native validation annotations for rsts. They can be attached to `interface` fields, object type fields, and function parameters. The compiler parses them as first-class metadata and checks that each validator exists, is used on a compatible type, and receives literal arguments of the expected kind.
+Validator Decorations are native validation annotations for tyrus. They can be attached to `interface` fields, object type fields, and function parameters. The compiler parses them as first-class metadata and checks that each validator exists, is used on a compatible type, and receives literal arguments of the expected kind.
 
 Validation runs in two places:
 
@@ -1618,7 +1618,7 @@ const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 const safeDivide = (a: f64, @notEqual(0, "division by zero is not allowed") b: f64): f64 => a / b;
 ```
 
-Decorators can be written with no custom message, in which case rsts uses the validator's default message, or with a final string argument that overrides that message:
+Decorators can be written with no custom message, in which case tyrus uses the validator's default message, or with a final string argument that overrides that message:
 
 ```typescript
 interface ContactInput {
@@ -1680,7 +1680,7 @@ const main = (): void => {
 
 `label` is optional, so `@maxLength(40)` applies only when a label is present; omitting it is not a validation failure.
 
-Before codegen emits runtime checks, rsts normalizes the decorator list. Exact duplicates are emitted once, and repeated bounds keep only the strictest useful constraint, such as `@min(5)` over `@min(1)`. Semantic facts from validators are also reused when they are objective: for example, `@notEqual(0)` on a numeric parameter lets codegen avoid a redundant integer division-by-zero check for that same parameter.
+Before codegen emits runtime checks, tyrus normalizes the decorator list. Exact duplicates are emitted once, and repeated bounds keep only the strictest useful constraint, such as `@min(5)` over `@min(1)`. Semantic facts from validators are also reused when they are objective: for example, `@notEqual(0)` on a numeric parameter lets codegen avoid a redundant integer division-by-zero check for that same parameter.
 
 Dynamic Validator Decoration failures throw `ValidationError`. Its read-only `issues` array is always present and contains at least one `ValidationIssue`, so callers use the same handling for a single failure and for several failures detected by one validation operation. Each issue target is a deterministic logical path: nested fields use dot notation such as `profile.address.zipCode`, and array elements include their zero-based index such as `members[0].address.zipCode`. The path is rooted at the value the operation validates, so building a nested object into its own variable first makes that construction a validation operation of its own and its issues are rooted there (`zipCode`, not `members[0].address.zipCode`). Decorated functions implicitly declare `ValidationError`; intermediate functions must catch it or propagate it with `throws ValidationError`. The `main` function cannot declare `throws`, so every reachable error must be handled before the application boundary. Typed `.env` startup validation remains fatal because the application cannot start safely with invalid configuration.
 
@@ -1837,7 +1837,7 @@ interface StringRules {
 | `@includes(string)` | string | `value must include <string>` |
 | `@regex(RegExp, string?)` | string | `value must match <pattern>` |
 
-`@regex(/pattern/flags)` uses a native regular expression engine with predictable performance. Regex literals are part of the rsts language and use TypeScript-style `/pattern/flags` syntax; their type is `RegExp`. Supported flags are `i`, `m`, `s`, and `x`; unsupported JavaScript flags are rejected by the compiler. Common JavaScript-style regular expression constructs are supported, including anchors, character classes, groups, alternation, and quantifiers. Look-ahead, look-behind, and backreferences are intentionally not supported.
+`@regex(/pattern/flags)` uses a native regular expression engine with predictable performance. Regex literals are part of the tyrus language and use TypeScript-style `/pattern/flags` syntax; their type is `RegExp`. Supported flags are `i`, `m`, `s`, and `x`; unsupported JavaScript flags are rejected by the compiler. Common JavaScript-style regular expression constructs are supported, including anchors, character classes, groups, alternation, and quantifiers. Look-ahead, look-behind, and backreferences are intentionally not supported.
 
 #### String format validators
 
@@ -1964,7 +1964,7 @@ A numeric validator is checked in the arithmetic of the type it decorates: an `i
 
 `@unique` compares elements by value, so it accepts arrays of numbers, strings, booleans, enums, tuples, object types, and named interfaces whose fields are themselves compared by value. An array of arrays is rejected at compile time: arrays are compared by address, so `[[1, 2], [1, 2]]` would be reported as unique.
 
-`@in` and `@notIn` accept either an inline homogeneous array or a module-level `const` array that can be fully resolved at compile time. Enum members may be used in those arrays, which keeps the allowed values aligned with the enum without duplicating their underlying literals. Runtime variables, `let` bindings, function calls, and values loaded from an API are intentionally rejected because decoration arguments define compile-time validation metadata. Typed `.env` schemas have no rsts import or symbol scope, so they continue to use inline arrays.
+`@in` and `@notIn` accept either an inline homogeneous array or a module-level `const` array that can be fully resolved at compile time. Enum members may be used in those arrays, which keeps the allowed values aligned with the enum without duplicating their underlying literals. Runtime variables, `let` bindings, function calls, and values loaded from an API are intentionally rejected because decoration arguments define compile-time validation metadata. Typed `.env` schemas have no tyrus import or symbol scope, so they continue to use inline arrays.
 
 ```typescript
 enum Role: string {
@@ -1985,7 +1985,7 @@ The Language Server offers validator autocomplete after `@` and hover documentat
 
 ### Enums
 
-rsts uses TypeScript-style `enum` declarations, but lowers them like the modern `const` + `as const` pattern: each member becomes a native constant and the enum name is a closed nominal type. There is no runtime object — members are compiled directly to their underlying value.
+tyrus uses TypeScript-style `enum` declarations, but lowers them like the modern `const` + `as const` pattern: each member becomes a native constant and the enum name is a closed nominal type. There is no runtime object — members are compiled directly to their underlying value.
 
 A nominal enum has no explicit values; members receive automatic `i32` discriminants and never convert implicitly to an integer:
 
@@ -2045,7 +2045,7 @@ const name: string = Role.Admin as string; // explicit cast to use as a string
 
 ### RegExp
 
-`RegExp` is a native rsts type for regular expressions. It keeps the familiar TypeScript syntax while using a native regular expression engine in the runtime, so matching is native, deterministic, and does not depend on JavaScript or Node.js.
+`RegExp` is a native tyrus type for regular expressions. It keeps the familiar TypeScript syntax while using a native regular expression engine in the runtime, so matching is native, deterministic, and does not depend on JavaScript or Node.js.
 
 ```typescript
 const regex: RegExp = /hello world/i;
@@ -2136,7 +2136,7 @@ if (result) {
 }
 ```
 
-For regex literals, rsts tracks the capture count. After an explicit presence check, a constant out-of-range index is rejected at compile time:
+For regex literals, tyrus tracks the capture count. After an explicit presence check, a constant out-of-range index is rejected at compile time:
 
 ```typescript
 const result: string[]? = /^([a-z]+)$/.exec("hello");
@@ -2209,7 +2209,7 @@ The validator runs for compile-time literal validation and for emitted runtime c
 
 #### Limitations
 
-rsts does not aim to be a byte-for-byte clone of JavaScript `RegExp`. Current intentional differences:
+tyrus does not aim to be a byte-for-byte clone of JavaScript `RegExp`. Current intentional differences:
 
 - No mutable `lastIndex`.
 - No `g`, `u`, `y`, or `d` flags.
@@ -2241,7 +2241,7 @@ console.log(words.join(" "));
 
 Both `T[]` and `Array<T>` are accepted. Elements are checked against the declared type, empty literals require contextual typing, and every indexed read or write performs a runtime bounds check. Element writes require a `let` array.
 
-The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `push`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sort`, `toSorted`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because rsts values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
+The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `push`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sort`, `toSorted`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
 
 `at`, `keys`, `values`, and `entries` complete the read/iteration surface: `at` supports negative indices and returns `T?`; `keys()` yields the `usize` indices; `values()` copies the elements; and `entries()` yields `[usize, T]` index/value pairs (all as arrays, iterable with `for...of`).
 
@@ -2283,13 +2283,13 @@ Callbacks execute synchronously through a typed native closure ABI. Callback ind
 
 `sort` mutates a `let` array, while `toSorted` returns a copy. Default sorting supports native numeric, boolean, and string arrays; other element types require a comparator. `flat` accepts a non-negative integer literal depth so its native result type is known at compile time. This is an intentional difference from JavaScript's dynamically typed depth expressions.
 
-`length` follows the TypeScript API. `capacity` is a read-only rsts extension that exposes the reserved native storage used by the Rust-backed array. The internal data pointer is deliberately not accessible from safe rsts code.
+`length` follows the TypeScript API. `capacity` is a read-only tyrus extension that exposes the reserved native storage used by the Rust-backed array. The internal data pointer is deliberately not accessible from safe tyrus code.
 
 Array capacity cannot currently be assigned or reserved explicitly. A literal starts with capacity equal to its element count, so `[10, 20, 30]` has length and capacity `3`; an empty literal starts with capacity `0`. Mutating operations grow capacity automatically when length would exceed it. The growth factor is an implementation detail and programs must not depend on its exact value.
 
 ### Conversions and parsing
 
-Primitives convert to strings explicitly, and strings parse to numbers. `x.toString()` and `String(x)` render any numeric type, `boolean`, or `string`; parsing returns `T?` (`null` when the text does not parse), keeping rsts null-safe instead of producing `NaN`.
+Primitives convert to strings explicitly, and strings parse to numbers. `x.toString()` and `String(x)` render any numeric type, `boolean`, or `string`; parsing returns `T?` (`null` when the text does not parse), keeping tyrus null-safe instead of producing `NaN`.
 
 | Function | What it does | Result |
 |----------|--------------|--------|
@@ -2355,9 +2355,9 @@ const main = (): void => {
 
 ### Checking and testing
 
-`rsts check` runs the full semantic analysis — types, ownership and borrows — across every module without generating a binary, so it is the fastest way to validate a change. Any error is reported with a `rustc`-style code frame (`^^^^`), related information, and a concrete `help:` line for the common cases, and the command exits non-zero.
+`tyrus check` runs the full semantic analysis — types, ownership and borrows — across every module without generating a binary, so it is the fastest way to validate a change. Any error is reported with a `rustc`-style code frame (`^^^^`), related information, and a concrete `help:` line for the common cases, and the command exits non-zero.
 
-Tests are functions annotated with `@test`. `rsts test` runs each one in isolation and reports `ok`/`FAIL` per test, exiting non-zero if any assertion fails (`rsts run` runs `main` and ignores tests). The built-in `assert(condition, message?)` and `assertEqual(a, b)` (for scalar values) throw on failure — the message becomes the reported reason.
+Tests are functions annotated with `@test`. `tyrus test` runs each one in isolation and reports `ok`/`FAIL` per test, exiting non-zero if any assertion fails (`tyrus run` runs `main` and ignores tests). The built-in `assert(condition, message?)` and `assertEqual(a, b)` (for scalar values) throw on failure — the message becomes the reported reason.
 
 ```typescript
 const double = (n: i32): i32 => n * 2;
@@ -2371,7 +2371,7 @@ const testDouble = (): void => {
 ```
 
 ```
-$ rsts test
+$ tyrus test
 ok testDouble
 failures: 0
 ```
@@ -2423,7 +2423,7 @@ console.log(sum(coords)); // 7 — passed by value (Copy)
 
 #### Differences from TypeScript
 
-| Aspect | TypeScript | rsts |
+| Aspect | TypeScript | tyrus |
 |--------|-----------|------|
 | Runtime representation | JavaScript array | native struct `{ T, U, … }`, no boxing |
 | Index | any expression, runtime bounds | **integer literal only**, bounds checked at compile time |
@@ -2459,7 +2459,7 @@ const first = <T extends string>(value: T): T => value;
 const greet = <T extends Named>(value: T): string => value.name; // constraint members are accessible
 
 const number: i32 = identity<i32>(42);
-const message: string = identity("rsts");
+const message: string = identity("tyrus");
 const constrained: string = first("native");
 const person: Named = { name: "Ada" };
 const label: string = greet(person);
@@ -2471,9 +2471,9 @@ Generic function values and trait-style bounds remain pending. Contextual callba
 
 ### Async and Promise
 
-rsts recognizes `async` functions, `await` expressions, and the native `Promise<T>` type. An `async` function must declare or infer a `Promise<T>` return type, `return value` inside that function is checked against the payload `T`, and `await expr` is only valid inside an async function when `expr` has type `Promise<T>`. `Promise` is reserved for the native async result type: importing, aliasing, or redeclaring it in user code is rejected with `promise-native-shadow`.
+tyrus recognizes `async` functions, `await` expressions, and the native `Promise<T>` type. An `async` function must declare or infer a `Promise<T>` return type, `return value` inside that function is checked against the payload `T`, and `await expr` is only valid inside an async function when `expr` has type `Promise<T>`. `Promise` is reserved for the native async result type: importing, aliasing, or redeclaring it in user code is rejected with `promise-native-shadow`.
 
-```rsts
+```tyrus
 async function load(): Promise<void> {
     console.log("loaded");
 }
@@ -2500,33 +2500,33 @@ The borrow checker treats `await` as a suspension point. Stored references and r
 
 Promise operations can settle across threads, and supported `await` expressions suspend without busy-wait until the awaited operation completes. Payload ownership transfers once, and supported owned payloads receive deep cleanup when discarded without consumption. Aggregate runtime operations preserve input order, retain losing inputs until settlement, enforce checked allocation limits, and select the first observed settlement for races. Continuation callbacks are scheduled instead of running inline, and returned Promises are flattened.
 
-The executable v0.1.0 Promise library includes `Promise.resolve`, `Promise.reject`, `Promise.all`, `Promise.race`, `Promise.allSettled`, `Promise.any`, `Promise.withResolvers`, `then`, `catch`, and `finally`. Method calls accept explicit generic arguments when inference is unavailable, including `Promise.reject<T>(error)` and `Promise.withResolvers<T>()`. Only native `Promise<T>` values are awaitable, rejections use `Error` or `AggregateError`, and rsts does not claim JavaScript microtask ordering. Top-level `await` and Node.js interoperability remain outside v0.1.0.
+The executable v0.1.0 Promise library includes `Promise.resolve`, `Promise.reject`, `Promise.all`, `Promise.race`, `Promise.allSettled`, `Promise.any`, `Promise.withResolvers`, `then`, `catch`, and `finally`. Method calls accept explicit generic arguments when inference is unavailable, including `Promise.reject<T>(error)` and `Promise.withResolvers<T>()`. Only native `Promise<T>` values are awaitable, rejections use `Error` or `AggregateError`, and tyrus does not claim JavaScript microtask ordering. Top-level `await` and Node.js interoperability remain outside v0.1.0.
 
-The native `rsts:tasks` module provides `sleep(ms: u64): Promise<void>` and cooperative `cancel<T>(promise: Promise<T>, reason: string): boolean`. `await sleep(ms)` suspends the current async function without blocking an executor thread. Cancelling a pending Promise settles it once with the supplied reason, which propagates through `await` and can be handled with `try`/`catch`; the blocking global `sleep` form is intentionally not supported.
+The native `tyrus:tasks` module provides `sleep(ms: u64): Promise<void>` and cooperative `cancel<T>(promise: Promise<T>, reason: string): boolean`. `await sleep(ms)` suspends the current async function without blocking an executor thread. Cancelling a pending Promise settles it once with the supplied reason, which propagates through `await` and can be handled with `try`/`catch`; the blocking global `sleep` form is intentionally not supported.
 
 ### Modules
 
-Local modules use named imports and declaration exports. Relative imports may include the `.rsts` extension or omit it:
+Local modules use named imports and declaration exports. Relative imports may include the `.tyr` extension or omit it:
 
 ```typescript
-// math.rsts
+// math.tyr
 export const add = (left: i32, right: i32): i32 => left + right;
 export const factor: i32 = 2;
 ```
 
 ```typescript
-// main.rsts
+// main.tyr
 import { add, factor as multiplier } from "./math";
 
 const result: i32 = add(40, multiplier);
 console.log(result);
 ```
 
-Imports are resolved recursively at compile time. Circular imports, duplicate names and imports of non-exported symbols are compilation errors. Native standard-library modules use the `rsts:` prefix. Default imports, namespace imports, reexports and external packages are not supported yet.
+Imports are resolved recursively at compile time. Circular imports, duplicate names and imports of non-exported symbols are compilation errors. Native standard-library modules use the `tyrus:` prefix. Default imports, namespace imports, reexports and external packages are not supported yet.
 
 ### Error handling
 
-rsts uses TypeScript's `throw` / `try` / `catch` / `finally` syntax. Error propagation is **stack-unwinding-free**: the compiler converts each `try` block into a stack-allocated flag and value slot checked after the body exits, so the happy path carries zero overhead.
+tyrus uses TypeScript's `throw` / `try` / `catch` / `finally` syntax. Error propagation is **stack-unwinding-free**: the compiler converts each `try` block into a stack-allocated flag and value slot checked after the body exits, so the happy path carries zero overhead.
 
 #### `throw`
 
@@ -2780,7 +2780,7 @@ const b: i32[] = [...a, 4, 5];  // [1, 2, 3, 4, 5]
 
 ### Union types
 
-`rsts` supports **union types** via `type` aliases with `|` syntax. Each variant is an inline object. All variants are merged into a flat LLVM struct at compile time; fields not present in a given variant default to zero values:
+`tyrus` supports **union types** via `type` aliases with `|` syntax. Each variant is an inline object. All variants are merged into a flat LLVM struct at compile time; fields not present in a given variant default to zero values:
 
 ```typescript
 type ID =
@@ -2788,7 +2788,7 @@ type ID =
     | { kind: string; label: string };
 
 const userID: ID = { kind: "numeric", value: 42 };
-const productID: ID = { kind: "sku", label: "RSTS-001" };
+const productID: ID = { kind: "sku", label: "TYRUS-001" };
 ```
 
 Union types are checked at compile time: assignment succeeds if the provided fields are a subset of the merged variant fields. Unused fields are filled with zero values (empty/absent storage for pointer-backed values, 0 for numbers, false for booleans).
@@ -2815,7 +2815,7 @@ const printShape = (shape: Shape): void => {
 
 ### Pattern Match (`match`)
 
-> ⚠️ **TypeScript divergence**: `match` and `when` are reserved keywords in rsts. TypeScript has no native pattern matching syntax.
+> ⚠️ **TypeScript divergence**: `match` and `when` are reserved keywords in tyrus. TypeScript has no native pattern matching syntax.
 
 Pattern matching destructures and matches values using `when`/`=>` arms. Combined with union types, it mirrors the expressiveness of Rust enums:
 
@@ -2894,7 +2894,7 @@ Non-primitive assertions (object types, arrays) pass through as identity. This i
 
 ### `typeof` Operator
 
-The `typeof` operator returns a string describing the rsts type of a value. Primitive numeric types keep their native names, so `i32`, `u64`, and `f128` are distinct results instead of collapsing to JavaScript's `"number"`:
+The `typeof` operator returns a string describing the tyrus type of a value. Primitive numeric types keep their native names, so `i32`, `u64`, and `f128` are distinct results instead of collapsing to JavaScript's `"number"`:
 
 ```typescript
 const t1: string = typeof 42;       // "i32"
@@ -2939,9 +2939,9 @@ At runtime, `typeof` on a union reads the union tag and returns the native type 
 
 ## Known Divergences from TypeScript
 
-These are intentional differences where rsts chose a different path from TypeScript:
+These are intentional differences where tyrus chose a different path from TypeScript:
 
-| Feature | TypeScript | rsts | Reason |
+| Feature | TypeScript | tyrus | Reason |
 |---------|-----------|------|--------|
 | Pattern match | ❌ (no native syntax) | `match (expr) { when pattern => body }` | Exhaustive checking and destructuring without `if`/`switch` boilerplate |
 | `match` / `when` as keywords | free identifiers | reserved keywords | Enables pattern match syntax |
@@ -2952,7 +2952,7 @@ These are intentional differences where rsts chose a different path from TypeScr
 
 ## Comparison with TypeScript and Rust
 
-| Feature | TypeScript | Rust | rsts |
+| Feature | TypeScript | Rust | tyrus |
 |---------|-----------|------|------|
 | Syntax | TS | Rust | **TS** |
 | Runtime | JS (V8/Node) | native | **native** |

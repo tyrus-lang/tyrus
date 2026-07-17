@@ -1,14 +1,14 @@
 ---
 title: multiselect
-description: Read multiple choices through rsts:cli.
+description: Read multiple choices through tyrus:cli.
 ---
 
 # multiselect
 
 `multiselect` lets the user choose multiple strings from a list.
 
-```rsts
-import { multiselect } from "rsts:cli";
+```tyrus
+import { multiselect } from "tyrus:cli";
 
 const features: string[] = multiselect({
     message: "Features?",
@@ -18,6 +18,6 @@ const features: string[] = multiselect({
 
 ## Signature
 
-```rsts
+```tyrus
 multiselect(options: MultiSelectOptions): string[]
 ```

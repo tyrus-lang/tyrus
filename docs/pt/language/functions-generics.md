@@ -5,11 +5,11 @@ description: Arrow functions, valores de função, closures, funções genérica
 
 # Funções, Closures e Generics
 
-rsts usa arrow functions no estilo TypeScript e valores de função nativos.
+tyrus usa arrow functions no estilo TypeScript e valores de função nativos.
 
 ## Funções
 
-```rsts
+```tyrus
 const add = (a: i32, b: i32): i32 => {
     return a + b;
 };
@@ -26,7 +26,7 @@ Assinaturas de função incluem tipos de parâmetros e retorno. Corpos de expres
 
 ## Valores de Função
 
-```rsts
+```tyrus
 const double: (i32) => i32 = (value: i32): i32 => value * 2;
 const result: i32 = double(21);
 ```
@@ -35,7 +35,7 @@ Valores de função podem ser armazenados e chamados. Eles podem capturar valore
 
 Uma função nomeada é ela mesma um valor de primeira classe: pode ser passada como argumento, atribuída a outro binding e usada como callback de array. Um `const nome = (…) => …` no topo declara uma função nomeada, então o mesmo se aplica a ela.
 
-```rsts
+```tyrus
 const double = (value: i32): i32 => value * 2;
 const apply = (f: (i32) => i32, v: i32): i32 => f(v);
 
@@ -47,7 +47,7 @@ const doubled: i32[] = numbers.map(double); // used as a callback
 
 Uma função também pode retornar uma função. O valor retornado preserva seu tipo de função, então o binding que o recebe continua chamável sem anotação.
 
-```rsts
+```tyrus
 const makeAdder = (base: i32): (value: i32) => i32 => {
     return (value: i32): i32 => base + value;
 };
@@ -59,7 +59,7 @@ console.log(add5(3)); // 8
 
 ## Parâmetros Mutáveis
 
-```rsts
+```tyrus
 const increment = (mut n: i32): i32 => {
     n += 1;
     return n;
@@ -70,7 +70,7 @@ const increment = (mut n: i32): i32 => {
 
 ## Parâmetros Rest
 
-```rsts
+```tyrus
 const sum = (...values: i32[]): i32 => {
     let total: i32 = 0;
 
@@ -91,7 +91,7 @@ Um parâmetro rest (`...nome: T[]`) precisa ser o último parâmetro e coleta os
 
 ## Closures
 
-```rsts
+```tyrus
 const factor: i32 = 3;
 const offset: i32 = 2;
 const transform: (i32) => i32 = (value: i32): i32 => value * factor + offset;
@@ -102,12 +102,12 @@ Valores de função usam uma representação nativa de closure com ponteiro de f
 
 ## Generics
 
-```rsts
+```tyrus
 const identity = <T>(value: T): T => value;
 const first = <T extends string>(value: T): T => value;
 
 const number: i32 = identity<i32>(42);
-const message: string = identity("rsts");
+const message: string = identity("tyrus");
 const constrained: string = first("native");
 ```
 

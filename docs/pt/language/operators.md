@@ -5,7 +5,7 @@ description: Numéricos, lógicos, bitwise, ternário, pipeline, typeof, type as
 
 # Operadores e Expressões
 
-rsts mantém operadores familiares quando a semântica pode ser checada estaticamente e baixada para código nativo.
+tyrus mantém operadores familiares quando a semântica pode ser checada estaticamente e baixada para código nativo.
 
 ## Grupos de Operadores
 
@@ -23,7 +23,7 @@ rsts mantém operadores familiares quando a semântica pode ser checada estatica
 
 ## Pipeline
 
-```rsts
+```tyrus
 const double = (n: i64): i64 => n * 2;
 const increment = (n: i64): i64 => n + 1;
 const clamp = (n: i64, max: i64): i64 => (n > max ? max : n);
@@ -38,7 +38,7 @@ Sem `%`, o valor à esquerda é inserido como primeiro argumento da chamada à d
 
 ## Ternário
 
-```rsts
+```tyrus
 const label: string = score >= 90 ? "A" : "B";
 ```
 
@@ -46,9 +46,9 @@ A condição ternária deve ser `boolean` e os dois branches devem ter o mesmo t
 
 ## typeof
 
-O operador `typeof` retorna uma `string` descrevendo o tipo nativo rsts de um valor em runtime. Tipos numéricos preservam seus nomes nativos em vez de colapsarem para `"number"` como em JavaScript.
+O operador `typeof` retorna uma `string` descrevendo o tipo nativo tyrus de um valor em runtime. Tipos numéricos preservam seus nomes nativos em vez de colapsarem para `"number"` como em JavaScript.
 
-```rsts
+```tyrus
 const t1: string = typeof 42;
 const t2: string = typeof "hello";
 const t3: string = typeof true;
@@ -57,7 +57,7 @@ const t4: string = typeof [1, 2];
 
 `typeof` também pode ser usado como type query.
 
-```rsts
+```tyrus
 const count: i32 = 42;
 type CountType = typeof count;
 const other: CountType = 7;
@@ -65,7 +65,7 @@ const other: CountType = 7;
 
 Comparações com `typeof` fazem narrowing de valores union no fluxo de controle.
 
-```rsts
+```tyrus
 function print(value: string | i32): void {
     if (typeof value === "string") {
         console.log(value.length);
@@ -77,7 +77,7 @@ function print(value: string | i32): void {
 
 ## Type Assertions
 
-```rsts
+```tyrus
 const value: i32 = 42;
 const converted: f64 = value as f64;
 const wrapped: u32 = u64.MAX as u32;
@@ -87,7 +87,7 @@ Assertions numéricas primitivas seguem a semântica de conversão do LLVM. Asse
 
 ## Conversão e Parsing
 
-```rsts
+```tyrus
 const label: string = (42).toString();
 const flag: string = String(true);
 const parsedCount: i64? = parseInt("42 items");
@@ -99,7 +99,7 @@ Parsing retorna valores opcionais em vez de `NaN`, preservando null safety.
 
 A anotação escolhe a largura do parse, espelhando o `str::parse::<T>()` do Rust. `parseInt` estreita para qualquer tipo inteiro e `parseFloat`/`Number` para `f32` ou `f64`; sem anotação, permanecem `i64?` e `f64?`. Um texto cujo valor não cabe no tipo alvo simplesmente não parseia como aquele tipo, então o resultado é ausência em vez de um valor truncado.
 
-```rsts
+```tyrus
 const port: i32? = parseInt("8080");
 const overflowed: i32? = parseInt("9999999999");
 const count: u32? = parseInt("-5");
@@ -110,7 +110,7 @@ Um `as T` simples preserva o valor ou aborta; ele nunca dá a volta. O que cabe 
 
 `as T?` é um cast falível e segue a mesma regra, exceto que um valor fora do intervalo de `T` vira ausência em vez de abortar, e é assim que um programa se recupera disso. Um cast de float para inteiro trunca em direção ao zero, e `NaN` produz ausência.
 
-```rsts
+```tyrus
 const wide: i64 = 9999999999;
 const narrowed = wide as i32?;                  // empty — does not fit an i32
 const fits = 7 as i32?;                         // 7
@@ -120,7 +120,7 @@ const unbounded = parseFloat("1e30") as i32?;   // empty
 
 O `as` converte entre números; ele nunca reinterpreta um valor como um tipo sem relação. Um enum é lido de volta como o primitivo que o representa, mas nada além disso atravessa: uma string não é um número, e uma interface não é outra nem quando os campos coincidem. Um valor do tipo alvo precisa ser *construído*, e afirmá-lo no lugar disso é um erro.
 
-```rsts
+```tyrus
 interface Loose {
     age: i32;
 }

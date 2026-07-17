@@ -1,0 +1,1962 @@
+//! Completion items, snippets, and member completion helpers.
+
+use super::*;
+use tyrus_core::ast::{Expr, ExprKind, ValidatorDecorator};
+use tyrus_core::doc_comments::{
+    declaration_doc_anchor, doc_comment_before_decl, extract_doc_comments,
+};
+use tyrus_core::span::Span;
+use tyrus_core::validators::{validator_info, validator_infos, validator_message, ValidatorInfo};
+use tyrus_core::{ast::Item, lexer::Token, parser::Parser};
+
+pub(super) fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
+    match kind {
+        SymbolKind::Function => CompletionItemKind::FUNCTION,
+        SymbolKind::Variable => CompletionItemKind::VARIABLE,
+        SymbolKind::Parameter => CompletionItemKind::VALUE,
+        SymbolKind::Import => CompletionItemKind::REFERENCE,
+        SymbolKind::Interface => CompletionItemKind::INTERFACE,
+        SymbolKind::TypeAlias => CompletionItemKind::STRUCT,
+        SymbolKind::Property => CompletionItemKind::PROPERTY,
+        SymbolKind::Enum => CompletionItemKind::ENUM,
+        SymbolKind::EnumMember => CompletionItemKind::ENUM_MEMBER,
+    }
+}
+
+/// Scan tokens for `enum <name> [: repr] { Member[ = value], ... }` and return
+/// the member names. Works on source that does not fully parse (e.g. while the
+/// user is mid-typing `EnumName.`), unlike symbol-based resolution.
+fn enum_member_names(source: &str, name: &str) -> Option<Vec<String>> {
+    let tokens = tyrus_core::lexer::lex(source).unwrap_or_default();
+    let mut index = 0;
+    while index < tokens.len() {
+        let is_enum_header = matches!(&tokens[index], Token::Enum)
+            && matches!(tokens.get(index + 1), Some(Token::Ident(n)) if n == name);
+        if !is_enum_header {
+            index += 1;
+            continue;
+        }
+        // Advance to the opening brace, skipping an optional `: repr`.
+        let mut cursor = index + 2;
+        while cursor < tokens.len() && !matches!(tokens[cursor], Token::LBrace) {
+            cursor += 1;
+        }
+        cursor += 1; // past `{`
+        let mut members = Vec::new();
+        let mut expect_name = true;
+        while cursor < tokens.len() && !matches!(tokens[cursor], Token::RBrace) {
+            match &tokens[cursor] {
+                // A member name appears at the start of each entry; everything
+                // until the next comma (an `= value`) is skipped.
+                Token::Ident(member) if expect_name => {
+                    members.push(member.clone());
+                    expect_name = false;
+                }
+                Token::Comma => expect_name = true,
+                _ => {}
+            }
+            cursor += 1;
+        }
+        return Some(members);
+    }
+    None
+}
+
+/// Completion items for `styleText` style names, offered on a `styleText.…`
+/// chain (`styleText.` or `styleText.green.`) or inside its format argument
+/// (`styleText(["…"])` / `styleText("…")`). Returns `None` outside that context.
+pub(super) fn style_text_completion_items(
+    source: &str,
+    offset: usize,
+) -> Option<Vec<CompletionItem>> {
+    let needs_quotes = style_text_style_context(source, offset)?;
+    Some(
+        tyrus_core::style_text::STYLE_NAMES
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                // In a format position without an open quote, insert the style
+                // already quoted (styles are strings); on a Chalk chain or
+                // inside a quote, insert the bare name.
+                let insert = if needs_quotes {
+                    format!("\"{name}\"")
+                } else {
+                    name.to_string()
+                };
+                CompletionItem {
+                    label: name.to_string(),
+                    kind: Some(CompletionItemKind::ENUM_MEMBER),
+                    detail: Some("text style".to_string()),
+                    insert_text: Some(insert),
+                    sort_text: Some(format!("0_style_{index:03}")),
+                    ..CompletionItem::default()
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Completion items for `figlet` font names, offered only in the optional font
+/// argument (`figlet(text, "…")`). Returns `None` outside that context.
+pub(super) fn figlet_font_completion_items(
+    source: &str,
+    offset: usize,
+) -> Option<Vec<CompletionItem>> {
+    let needs_quotes = figlet_font_context(source, offset)?;
+    Some(
+        tyrus_core::figlet::FONT_NAMES
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let insert = if needs_quotes {
+                    format!("\"{name}\"")
+                } else {
+                    name.to_string()
+                };
+                CompletionItem {
+                    label: name.to_string(),
+                    kind: Some(CompletionItemKind::ENUM_MEMBER),
+                    detail: Some("figlet font".to_string()),
+                    insert_text: Some(insert),
+                    sort_text: Some(format!("0_figlet_font_{index:03}")),
+                    ..CompletionItem::default()
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Whether the cursor is in the second argument of `figlet(...)`, and whether
+/// the inserted font needs surrounding quotes.
+fn figlet_font_context(source: &str, offset: usize) -> Option<bool> {
+    let prefix = source.get(..offset)?;
+    let (_, rest) = prefix.rsplit_once("figlet(")?;
+    let comma = top_level_comma(rest)?;
+    let after_comma = &rest[comma + 1..];
+    if after_comma.contains(')') {
+        return None;
+    }
+    let odd_quotes = after_comma.matches(['"', '\'']).count() % 2 == 1;
+    Some(!odd_quotes)
+}
+
+fn top_level_comma(text: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut depth = 0_i32;
+    for (index, character) in text.char_indices() {
+        match quote {
+            Some(open) => {
+                if escaped {
+                    escaped = false;
+                } else if character == '\\' {
+                    escaped = true;
+                } else if character == open {
+                    quote = None;
+                }
+            }
+            None if character == '"' || character == '\'' => quote = Some(character),
+            None if matches!(character, '(' | '[' | '{') => depth += 1,
+            None if matches!(character, ')' | ']' | '}') => depth -= 1,
+            None if character == ',' && depth == 0 => return Some(index),
+            None => {}
+        }
+    }
+    None
+}
+
+/// Whether the cursor is in a `styleText` style position, and whether the
+/// inserted name needs surrounding quotes (`Some(true)`) or is a bare
+/// identifier (`Some(false)`). `None` means it is not a style position.
+fn style_text_style_context(source: &str, offset: usize) -> Option<bool> {
+    let prefix = source.get(..offset)?;
+    // Chalk chain: `styleText` or `styleText.a.b` then `.`, plus a partial word.
+    let without_partial = prefix.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    if let Some(chain) = without_partial.strip_suffix('.') {
+        let chain = trailing_dotted_chain(chain);
+        if chain == "styleText" || chain.starts_with("styleText.") {
+            return Some(false); // bare identifier
+        }
+    }
+    // Format argument of `styleText(...)`.
+    let (_, rest) = prefix.rsplit_once("styleText(")?;
+    let odd_quotes = rest.matches(['"', '\'']).count() % 2 == 1;
+    if rest.trim_start().starts_with('[') {
+        // Inside the array literal until it is closed.
+        if rest.contains(']') {
+            return None;
+        }
+        return Some(!odd_quotes); // in a quote -> bare; otherwise -> quote it
+    }
+    // A single string format: a comma means we already moved on to the text.
+    if rest.contains(',') {
+        return None;
+    }
+    if odd_quotes {
+        return Some(false); // inside the format string
+    }
+    // Right after `(` (no quote yet): offer quoted styles.
+    rest.trim_start().is_empty().then_some(true)
+}
+
+/// Whether the cursor sits inside an (unterminated) string literal on its line.
+pub(super) fn in_string_literal(source: &str, offset: usize) -> bool {
+    let Some(prefix) = source.get(..offset) else {
+        return false;
+    };
+    let line = prefix.rsplit('\n').next().unwrap_or(prefix);
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for character in line.chars() {
+        match quote {
+            Some(open) => {
+                if escaped {
+                    escaped = false;
+                } else if character == '\\' {
+                    escaped = true;
+                } else if character == open {
+                    quote = None;
+                }
+            }
+            None if character == '"' || character == '\'' => quote = Some(character),
+            None => {}
+        }
+    }
+    quote.is_some()
+}
+
+/// The trailing maximal `name(.name)*` run at the end of `text`.
+fn trailing_dotted_chain(text: &str) -> &str {
+    let start = text
+        .char_indices()
+        .rev()
+        .find(|(_, character)| {
+            !(character.is_ascii_alphanumeric() || *character == '_' || *character == '.')
+        })
+        .map_or(0, |(index, character)| index + character.len_utf8());
+    &text[start..]
+}
+
+pub(super) fn member_completion_receiver(source: &str, offset: usize) -> Option<String> {
+    let prefix = source.get(..offset)?.trim_end();
+    let receiver = prefix
+        .strip_suffix("?.")
+        .or_else(|| prefix.strip_suffix('.'))?
+        .trim_end();
+    let start = receiver
+        .char_indices()
+        .rev()
+        .find(|(_, character)| !character.is_ascii_alphanumeric() && *character != '_')
+        .map_or(0, |(index, character)| index + character.len_utf8());
+    let receiver = &receiver[start..];
+    (!receiver.is_empty()).then(|| receiver.to_string())
+}
+
+pub(super) fn member_completion_items(
+    source: &str,
+    offset: usize,
+    analysis: &DocumentAnalysis,
+) -> Option<Vec<CompletionItem>> {
+    let receiver = member_completion_receiver(source, offset)?;
+    if receiver == "console" {
+        return Some(console_completion_items());
+    }
+    // `EnumName.` completes with the enum's members. Resolve the members from a
+    // token scan rather than the analyzed symbols: while the user is typing
+    // `EnumName.` the source does not parse, so no symbols are produced.
+    if let Some(members) = enum_member_names(source, &receiver) {
+        return Some(
+            members
+                .into_iter()
+                .map(|member| CompletionItem {
+                    detail: Some(format!("({receiver}) {member}")),
+                    label: member,
+                    kind: Some(CompletionItemKind::ENUM_MEMBER),
+                    ..CompletionItem::default()
+                })
+                .collect(),
+        );
+    }
+    for import in scan_imports(source) {
+        for (imported, local) in import.specifiers {
+            if local == receiver {
+                if let Some(members) = native_enum_member_names(&import.source, &imported) {
+                    return Some(
+                        members
+                            .into_iter()
+                            .map(|member| CompletionItem {
+                                detail: Some(format!("({receiver}) {member}")),
+                                label: member,
+                                kind: Some(CompletionItemKind::ENUM_MEMBER),
+                                ..CompletionItem::default()
+                            })
+                            .collect(),
+                    );
+                }
+                if let Some(members) = native_static_member_names(&import.source, &imported) {
+                    return Some(native_static_completion_items(
+                        receiver.as_str(),
+                        members,
+                        Some((&import.source, &imported)),
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(symbol) = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == receiver && symbol.kind == SymbolKind::Import)
+    {
+        if let Some(members) = symbol
+            .import_source
+            .as_deref()
+            .zip(symbol.imported_name.as_deref())
+            .and_then(|(module, imported)| native_enum_member_names(module, imported))
+        {
+            return Some(
+                members
+                    .into_iter()
+                    .map(|member| CompletionItem {
+                        detail: Some(format!("({receiver}) {member}")),
+                        label: member,
+                        kind: Some(CompletionItemKind::ENUM_MEMBER),
+                        ..CompletionItem::default()
+                    })
+                    .collect(),
+            );
+        }
+        if let Some((module, imported)) = symbol
+            .import_source
+            .as_deref()
+            .zip(symbol.imported_name.as_deref())
+        {
+            if let Some(members) = native_static_member_names(module, imported) {
+                return Some(native_static_completion_items(
+                    receiver.as_str(),
+                    members,
+                    Some((module, imported)),
+                ));
+            }
+        }
+    }
+    let declared_type = declared_receiver_type(source, offset, &receiver);
+    if receiver == "Array"
+        && !analysis.symbols.iter().any(|symbol| symbol.name == "Array")
+        && declared_type.is_none()
+    {
+        return Some(array_static_completion_items());
+    }
+    if receiver == "Promise"
+        && !analysis
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "Promise")
+        && declared_type.is_none()
+    {
+        return Some(promise_static_completion_items());
+    }
+    let receiver_type = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == receiver)
+        .and_then(|symbol| symbol.semantic_type.clone())
+        .or(declared_type);
+    Some(
+        receiver_type
+            .as_ref()
+            .and_then(member_completion_items_for_type)
+            .unwrap_or_default(),
+    )
+}
+
+fn native_static_completion_items(
+    receiver: &str,
+    members: Vec<(String, String)>,
+    native: Option<(&str, &str)>,
+) -> Vec<CompletionItem> {
+    members
+        .into_iter()
+        .map(|(member, detail)| {
+            let documentation = native
+                .and_then(|(module, namespace)| {
+                    (module == "tyrus:crypto")
+                        .then(|| native_crypto_member_documentation(namespace, &member))
+                        .flatten()
+                })
+                .map(|value| Documentation::String(value.to_string()));
+            CompletionItem {
+                detail: Some(format!("({receiver}) {detail}")),
+                documentation,
+                label: member,
+                kind: Some(CompletionItemKind::METHOD),
+                ..CompletionItem::default()
+            }
+        })
+        .collect()
+}
+
+pub(super) fn array_static_completion_items() -> Vec<CompletionItem> {
+    vec![CompletionItem {
+        label: "isArray".to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some("(value) => boolean".to_string()),
+        insert_text: Some("isArray(${1:value})".to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        ..CompletionItem::default()
+    }]
+}
+
+pub(super) fn promise_static_completion_items() -> Vec<CompletionItem> {
+    [
+        (
+            "resolve",
+            "<T>(value: T) => Promise<T>",
+            "resolve(${1:value})",
+        ),
+        (
+            "reject",
+            "<T>(reason: Error) => Promise<T>",
+            "reject(${1:reason})",
+        ),
+        (
+            "all",
+            "<T>(values: Promise<T>[]) => Promise<T[]>",
+            "all(${1:values})",
+        ),
+        (
+            "allSettled",
+            "<T>(values: Promise<T>[]) => Promise<PromiseSettledResult<T>[]>",
+            "allSettled(${1:values})",
+        ),
+        (
+            "any",
+            "<T>(values: Promise<T>[]) => Promise<T>",
+            "any(${1:values})",
+        ),
+        (
+            "race",
+            "<T>(values: Promise<T>[]) => Promise<T>",
+            "race(${1:values})",
+        ),
+        (
+            "withResolvers",
+            "<T>() => PromiseWithResolvers<T>",
+            "withResolvers<${1:T}>()",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail.to_string()),
+        documentation: Some(Documentation::String(
+            "Native Promise API. Availability is gated by the documented language subset."
+                .to_string(),
+        )),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_promise_static_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
+}
+
+pub(super) fn console_completion_items() -> Vec<CompletionItem> {
+    [
+        ("log", "write to stdout", "log($0);"),
+        ("error", "write to stderr", "error($0);"),
+        ("warn", "write a warning to stderr", "warn($0);"),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail.to_string()),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        ..CompletionItem::default()
+    })
+    .collect()
+}
+
+pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<CompletionItem>> {
+    match ty {
+        Type::Named(name) if name == "HttpRouter" => Some(http_router_completion_items()),
+        Type::Array(_) => Some(array_completion_items()),
+        // A tuple reaches the array surface, minus the methods that would grow or
+        // shrink it: its length is fixed by its type. A mixed tuple has no single
+        // element, so it exposes no sequence surface at all.
+        Type::Tuple(elements) => tyrus_core::type_checker::tuple_sequence(elements)
+            .is_uniform()
+            .then(non_mutating_array_completion_items),
+        // A deeply readonly value exposes the members of its underlying type;
+        // for a readonly array the in-place mutating methods are hidden, since
+        // the checker rejects them.
+        Type::Readonly(inner) => match inner.as_ref() {
+            Type::Array(_) => Some(non_mutating_array_completion_items()),
+            other => member_completion_items_for_type(other),
+        },
+        Type::Map(_, _) => Some(map_completion_items()),
+        Type::Set(_) => Some(set_completion_items()),
+        Type::Str => Some(string_completion_items()),
+        Type::Char => Some(char_completion_items()),
+        Type::Regex => Some(regex_completion_items()),
+        Type::Apply { name, args } if name == "Promise" && args.len() == 1 => {
+            Some(promise_completion_items(&args[0]))
+        }
+        Type::Lit(expr) if matches!(expr.kind(), tyrus_core::ast::ExprKind::StrLit(_)) => {
+            Some(string_completion_items())
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn promise_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    [
+        (
+            "then",
+            format!("(onFulfilled: (value: {payload}) => U) => Promise<U>"),
+            "then(${1:onFulfilled})",
+        ),
+        (
+            "catch",
+            "catch(onRejected: (reason: Error) => T) => Promise<T>".to_string(),
+            "catch(${1:onRejected})",
+        ),
+        (
+            "finally",
+            "finally(onFinally: () => void) => Promise<T>".to_string(),
+            "finally(${1:onFinally})",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail),
+        documentation: Some(Documentation::String(
+            "Native Promise continuation. The callback is scheduled and never runs inline during settlement."
+                .to_string(),
+        )),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_promise_instance_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
+}
+
+fn declared_receiver_type(source: &str, offset: usize, receiver: &str) -> Option<Type> {
+    let prefix = source.get(..offset)?;
+    for line in prefix.lines().rev() {
+        let trimmed = line.trim_start();
+        let Some(rest) = trimmed
+            .strip_prefix("const ")
+            .or_else(|| trimmed.strip_prefix("let "))
+        else {
+            continue;
+        };
+        let name_end = rest
+            .char_indices()
+            .find(|(_, character)| !character.is_ascii_alphanumeric() && *character != '_')
+            .map(|(index, _)| index)?;
+        if &rest[..name_end] != receiver {
+            continue;
+        }
+        let after_name = rest[name_end..].trim_start();
+        if after_name
+            .strip_prefix('=')
+            .is_some_and(|initializer| initializer.trim_start().starts_with('['))
+        {
+            return Some(Type::Array(Box::new(Type::Unknown)));
+        }
+        let declared = after_name.strip_prefix(':')?.trim_start();
+        // Stop at the end of the annotation, ignoring separators nested inside
+        // generic arguments (e.g. the comma in `Record<string, i32>`).
+        let mut depth = 0i32;
+        let type_end = declared
+            .char_indices()
+            .find(|(_, character)| match character {
+                '<' => {
+                    depth += 1;
+                    false
+                }
+                '>' => {
+                    depth -= 1;
+                    false
+                }
+                '=' | ';' | ')' => depth <= 0,
+                ',' => depth <= 0,
+                _ => false,
+            })
+            .map_or(declared.len(), |(index, _)| index);
+        return parse_completion_type(declared[..type_end].trim());
+    }
+    None
+}
+
+fn parse_completion_type(source: &str) -> Option<Type> {
+    let source = source.trim();
+    if let Some(inner) = source.strip_suffix("[]") {
+        return parse_completion_type(inner).map(|ty| Type::Array(Box::new(ty)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("Array<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        return parse_completion_type(inner).map(|ty| Type::Array(Box::new(ty)));
+    }
+    // `Record<string, T>` is a dynamic map; its value type is not needed for
+    // member completion, so a placeholder value type suffices.
+    if let Some(inner) = source
+        .strip_prefix("Record<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        if let Some((key, value)) = inner.split_once(',') {
+            if key.trim() == "string" {
+                let value_ty = parse_completion_type(value.trim()).unwrap_or(Type::Unknown);
+                return Some(Type::Map(Box::new(Type::Str), Box::new(value_ty)));
+            }
+        }
+    }
+    if let Some(inner) = source
+        .strip_prefix("Map<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        if let Some((key, value)) = inner.split_once(',') {
+            let key_ty = parse_completion_type(key.trim()).unwrap_or(Type::Unknown);
+            let value_ty = parse_completion_type(value.trim()).unwrap_or(Type::Unknown);
+            return Some(Type::Map(Box::new(key_ty), Box::new(value_ty)));
+        }
+    }
+    if let Some(inner) = source
+        .strip_prefix("Set<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::Set(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("Promise<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let payload = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![payload],
+        });
+    }
+    if let Some(inner) = source.strip_suffix('?') {
+        return parse_completion_type(inner).map(|ty| Type::Optional(Box::new(ty)));
+    }
+    Some(match source {
+        "char" => Type::Char,
+        "i8" => Type::I8,
+        "i16" => Type::I16,
+        "i32" => Type::I32,
+        "i64" => Type::I64,
+        "i128" => Type::I128,
+        "u8" => Type::U8,
+        "u16" => Type::U16,
+        "u32" => Type::U32,
+        "u64" => Type::U64,
+        "u128" => Type::U128,
+        "f32" => Type::F32,
+        "f64" => Type::F64,
+        "f128" => Type::F128,
+        "boolean" => Type::Bool,
+        "RegExp" => Type::Regex,
+        "string" => Type::Str,
+        "void" => Type::Void,
+        "unknown" => Type::Unknown,
+        "never" => Type::Never,
+        name if !name.is_empty() => Type::Named(name.to_string()),
+        _ => return None,
+    })
+}
+
+pub(super) fn keyword_completion_items() -> Vec<CompletionItem> {
+    let mut items = vec![
+        snippet_completion_item(
+            "if",
+            "conditional block",
+            "if (${1:condition}) {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "ifelse",
+            "conditional block with else",
+            "if (${1:condition}) {\n    ${2}\n} else {\n    $0\n}",
+        ),
+        snippet_completion_item("else", "conditional branch", "else {\n    $0\n}"),
+        snippet_completion_item(
+            "asyncfn",
+            "async function declaration",
+            "async function ${1:name}(${2}): Promise<${3:void}> {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "asyncconst",
+            "async arrow function",
+            "const ${1:name} = async (${2}): Promise<${3:void}> => {\n    $0\n};",
+        ),
+        snippet_completion_item(
+            "while",
+            "while loop",
+            "while (${1:condition}) {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "for",
+            "for loop",
+            "for (let ${1:i}: i32 = 0; ${1:i} < ${2:count}; ${1:i}++) {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "forof",
+            "for...of loop",
+            "for (const ${1:item} of ${2:items}) {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "forin",
+            "for...in loop",
+            "for (const ${1:key} in ${2:object}) {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "do",
+            "do...while loop",
+            "do {\n    $0\n} while (${1:condition});",
+        ),
+        snippet_completion_item(
+            "switch",
+            "switch statement",
+            "switch (${1:value}) {\n    case ${2:match}:\n        $0\n        break;\n    default:\n        break;\n}",
+        ),
+        snippet_completion_item(
+            "match",
+            "pattern match statement",
+            "match (${1:value}) {\n    when ${2:pattern} => {\n        $0\n    }\n}",
+        ),
+        snippet_completion_item(
+            "try",
+            "try/catch block",
+            "try {\n    ${1}\n} catch (${2:error}: unknown) {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "trycatch",
+            "try/catch block",
+            "try {\n    ${1}\n} catch (${2:error}: unknown) {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "tryfinally",
+            "try/catch/finally block",
+            "try {\n    ${1}\n} catch (${2:error}: unknown) {\n    ${3}\n} finally {\n    $0\n}",
+        ),
+        snippet_completion_item(
+            "interface",
+            "structural object type",
+            "interface ${1:Name} {\n    $0\n}",
+        ),
+        snippet_completion_item("type", "type alias", "type ${1:Name} = ${2:Type};$0"),
+        snippet_completion_item("enum", "enumeration", "enum ${1:Name} {\n    $0\n}"),
+        snippet_completion_item(
+            "import",
+            "import named exports",
+            "import { ${1:name} } from \"${2:module}\";$0",
+        ),
+        snippet_completion_item("export", "export declaration", "export $0"),
+        function_completion_item("console.log", "write to stdout", "console.log($0);"),
+        function_completion_item("console.error", "write to stderr", "console.error($0);"),
+        function_completion_item("console.warn", "write a warning to stderr", "console.warn($0);"),
+    ];
+
+    items.extend(
+        [
+            ("const", "immutable declaration"),
+            ("let", "mutable declaration"),
+            ("of", "for...of iterator keyword"),
+            ("case", "switch case"),
+            ("default", "switch default case"),
+            ("when", "match arm"),
+            ("return", "return from function"),
+            ("break", "exit the current loop"),
+            ("continue", "continue the current loop"),
+            ("readonly", "readonly object field"),
+            ("extends", "generic constraint"),
+            ("from", "import source"),
+            ("as", "import alias"),
+            ("async", "async function marker"),
+            ("await", "await a Promise<T>"),
+            ("new", "constructor expression"),
+            ("null", "null literal"),
+            ("true", "boolean literal"),
+            ("false", "boolean literal"),
+        ]
+        .into_iter()
+        .map(|(label, detail)| keyword_completion_item(label, detail)),
+    );
+    items
+}
+
+fn keyword_completion_item(label: &str, detail: &str) -> CompletionItem {
+    CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::KEYWORD),
+        detail: Some(detail.to_string()),
+        ..CompletionItem::default()
+    }
+}
+
+fn snippet_completion_item(label: &str, detail: &str, insert_text: &str) -> CompletionItem {
+    CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::SNIPPET),
+        detail: Some(detail.to_string()),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_snippet_{label}")),
+        ..CompletionItem::default()
+    }
+}
+
+fn function_completion_item(label: &str, detail: &str, insert_text: &str) -> CompletionItem {
+    CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::FUNCTION),
+        detail: Some(detail.to_string()),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_function_{label}")),
+        ..CompletionItem::default()
+    }
+}
+
+pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
+    let mut items = [
+        ("char", "a single Unicode character"),
+        ("i8", "8-bit signed integer"),
+        ("i16", "16-bit signed integer"),
+        ("i32", "32-bit signed integer"),
+        ("i64", "64-bit signed integer"),
+        ("i128", "128-bit signed integer"),
+        ("u8", "8-bit unsigned integer"),
+        ("u16", "16-bit unsigned integer"),
+        ("u32", "32-bit unsigned integer"),
+        ("u64", "64-bit unsigned integer"),
+        ("u128", "128-bit unsigned integer"),
+        ("f32", "32-bit floating-point number"),
+        ("f64", "64-bit floating-point number"),
+        ("f128", "128-bit floating-point number"),
+        ("boolean", "boolean type"),
+        ("string", "UTF-8 string"),
+        ("void", "no return value"),
+        ("unknown", "top type"),
+        ("never", "bottom type"),
+        ("Array", "generic array type"),
+        ("Promise", "native async result type"),
+        ("Error", "native asynchronous error type"),
+        (
+            "AggregateError",
+            "ordered asynchronous aggregate error type",
+        ),
+        ("HttpRouter", "native HTTP router type"),
+        ("CorsOptions", "native CORS options type"),
+    ]
+    .into_iter()
+    .map(|(label, detail)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::TYPE_PARAMETER),
+        detail: Some(detail.to_string()),
+        sort_text: Some(format!("0_type_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect::<Vec<_>>();
+
+    items.extend(declared_type_completion_items(source));
+    items
+}
+
+pub(super) fn validator_completion_items(
+    source: &str,
+    offset: usize,
+) -> Option<Vec<CompletionItem>> {
+    validator_completion_prefix(source, offset)?;
+    Some(
+        validator_infos()
+            .into_iter()
+            .map(validator_completion_item)
+            .collect(),
+    )
+}
+
+/// The env variable types offered inside `@type(...)`, in a stable order.
+const ENV_TYPE_COMPLETIONS: &[&str] = &[
+    "string", "boolean", "i32", "i64", "u32", "u64", "f32", "f64",
+];
+
+/// Completion items for a `.env` file: inside `@type(...)` the supported type
+/// names; at a bare `@` prefix the env-only `@type` plus every Validator
+/// Decoration.
+pub(super) fn env_completion_items(source: &str, offset: usize) -> Option<Vec<CompletionItem>> {
+    if env_type_argument_prefix(source, offset) {
+        return Some(
+            ENV_TYPE_COMPLETIONS
+                .iter()
+                .enumerate()
+                .map(|(index, name)| CompletionItem {
+                    label: name.to_string(),
+                    kind: Some(CompletionItemKind::TYPE_PARAMETER),
+                    detail: Some("env variable type".to_string()),
+                    sort_text: Some(format!("0_type_{index:02}")),
+                    ..CompletionItem::default()
+                })
+                .collect(),
+        );
+    }
+    validator_completion_prefix(source, offset)?;
+    let mut items = vec![CompletionItem {
+        label: "type".to_string(),
+        kind: Some(CompletionItemKind::FUNCTION),
+        detail: Some("@type(T, message?)".to_string()),
+        documentation: Some(Documentation::MarkupContent(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: "Declares the static type of the environment variable. Required for every variable.\n\nAccepts `string`, `boolean`, `i32`, `i64`, `u32`, `u64`, `f32`, `f64`.".to_string(),
+        })),
+        insert_text: Some("type(${1:string})".to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some("0_validator_@type".to_string()),
+        ..CompletionItem::default()
+    }];
+    items.extend(validator_infos().into_iter().map(validator_completion_item));
+    Some(items)
+}
+
+/// Whether the cursor is inside the first argument of `@type(...)` on the
+/// current line (i.e. typing the type name).
+fn env_type_argument_prefix(source: &str, offset: usize) -> bool {
+    let Some(prefix) = source.get(..offset) else {
+        return false;
+    };
+    let line_start = prefix.rfind('\n').map(|index| index + 1).unwrap_or(0);
+    let line = &prefix[line_start..];
+    let Some(paren) = line.rfind('(') else {
+        return false;
+    };
+    // The `(` must belong to `@type`, and the cursor must still be in the first
+    // argument (no `,` or `)` typed yet).
+    line[..paren].trim_end().ends_with("@type") && !line[paren + 1..].contains([',', ')'])
+}
+
+fn validator_completion_prefix(source: &str, offset: usize) -> Option<&str> {
+    let prefix = source.get(..offset)?;
+    let at = prefix.rfind('@')?;
+    let after_at = &prefix[at + 1..];
+    if !after_at
+        .chars()
+        .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        return None;
+    }
+    let before_at = prefix[..at].chars().next_back();
+    if before_at.is_some_and(|character| {
+        character.is_ascii_alphanumeric() || character == '_' || character == ')'
+    }) {
+        return None;
+    }
+    Some(after_at)
+}
+
+fn validator_completion_item(info: ValidatorInfo) -> CompletionItem {
+    CompletionItem {
+        label: info.name.to_string(),
+        kind: Some(CompletionItemKind::FUNCTION),
+        detail: Some(info.signature.clone()),
+        documentation: Some(Documentation::MarkupContent(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: validator_markdown(&info, None),
+        })),
+        insert_text: Some(info.insert_text),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_validator_{}", info.name)),
+        ..CompletionItem::default()
+    }
+}
+
+/// Collect type inlay hints for `const`/`let` declarations whose type annotation
+/// was omitted (`const x = …`, not `const x: T = …`). Returns the byte offset to
+/// place each hint (just after the binding name) together with the resolved type
+/// string. Declarations that already carry an annotation get no hint.
+pub(super) fn inferred_type_hints(
+    source: &str,
+    analysis: &DocumentAnalysis,
+) -> Vec<(usize, String)> {
+    let tokens = tyrus_core::lexer::lex_spanned(source).unwrap_or_default();
+    let mut hints = Vec::new();
+    for (index, window) in tokens.windows(3).enumerate() {
+        let [(keyword, _), (name, name_range), (eq, _)] = window else {
+            continue;
+        };
+        // `const`/`let` NAME `=` with no `:` in between means the type was
+        // inferred. Destructuring (`const [a]`/`const {a}`) never matches here
+        // because the token after the keyword is not an identifier.
+        if !matches!(keyword, Token::Const | Token::Let)
+            || !matches!(eq, Token::Eq)
+            || !matches!(name, Token::Ident(_))
+        {
+            continue;
+        }
+        let Some(symbol) = analysis.symbols.iter().find(|symbol| {
+            matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Function)
+                && symbol.declaration == *name_range
+        }) else {
+            continue;
+        };
+        let ty = if symbol.ty.is_empty() || symbol.ty == "<inferred>" || symbol.ty == "unknown" {
+            initializer_type_hint(&tokens, index + 2, analysis)
+        } else {
+            Some(symbol.ty.clone())
+        };
+        let Some(ty) = ty else {
+            continue;
+        };
+        // Skip types that could not be resolved, so the hint never shows noise.
+        if ty == "<inferred>" || ty == "unknown" || ty == "void" {
+            continue;
+        }
+        hints.push((name_range.end, ty));
+    }
+    hints
+}
+
+fn initializer_type_hint(
+    tokens: &[(Token, std::ops::Range<usize>)],
+    eq_index: usize,
+    analysis: &DocumentAnalysis,
+) -> Option<String> {
+    let range = initializer_range(tokens, eq_index)?;
+    analysis
+        .expression_types
+        .iter()
+        .filter(|expr| range.start <= expr.range.start && expr.range.end <= range.end)
+        .max_by_key(|expr| expr.range.end.saturating_sub(expr.range.start))
+        .map(|expr| expr.ty.clone())
+}
+
+fn initializer_range(
+    tokens: &[(Token, std::ops::Range<usize>)],
+    eq_index: usize,
+) -> Option<std::ops::Range<usize>> {
+    let start = tokens.get(eq_index + 1)?.1.start;
+    let mut end = tokens.get(eq_index + 1)?.1.end;
+    let mut parens = 0usize;
+    let mut brackets = 0usize;
+    let mut braces = 0usize;
+    for (token, range) in tokens.iter().skip(eq_index + 1) {
+        match token {
+            Token::Semicolon if parens == 0 && brackets == 0 && braces == 0 => break,
+            Token::LParen => parens += 1,
+            Token::RParen => parens = parens.saturating_sub(1),
+            Token::LBracket => brackets += 1,
+            Token::RBracket => brackets = brackets.saturating_sub(1),
+            Token::LBrace => braces += 1,
+            Token::RBrace => braces = braces.saturating_sub(1),
+            _ => {}
+        }
+        end = range.end;
+    }
+    Some(start..end)
+}
+
+pub(super) fn validator_hover_at(
+    source: &str,
+    offset: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
+    let tokens = tyrus_core::lexer::lex_spanned(source).unwrap_or_default();
+    for (index, (token, range)) in tokens.iter().enumerate() {
+        if !matches!(token, Token::AtSign) {
+            continue;
+        }
+        let Some((Token::Ident(name), name_range)) = tokens.get(index + 1) else {
+            continue;
+        };
+        let full_range = range.start..name_range.end;
+        if !full_range.contains(&offset) && offset != full_range.end {
+            continue;
+        }
+        let info = validator_info(name)?;
+        let concrete = validator_decorator_from_tokens(name, &tokens, index)
+            .and_then(|decorator| validator_message(&decorator));
+        return Some((full_range, validator_markdown(&info, concrete.as_deref())));
+    }
+    None
+}
+
+fn validator_markdown(info: &ValidatorInfo, concrete_message: Option<&str>) -> String {
+    let mut markdown = format!(
+        "{}\n\n```tyrus\n{}\n```\n\nDefault message: `{}`",
+        info.description, info.signature, info.default_message
+    );
+    if let Some(message) = concrete_message {
+        markdown.push_str(&format!("\n\nConcrete message: `{message}`"));
+    }
+    markdown
+}
+
+fn validator_decorator_from_tokens(
+    name: &str,
+    tokens: &[(Token, std::ops::Range<usize>)],
+    at_index: usize,
+) -> Option<ValidatorDecorator> {
+    let mut args = Vec::new();
+    let mut argument_ranges = Vec::new();
+    if !matches!(
+        tokens.get(at_index + 2).map(|(token, _)| token),
+        Some(Token::LParen)
+    ) {
+        return Some(ValidatorDecorator {
+            name: name.to_string(),
+            args,
+            argument_ranges,
+            span: Span::DUMMY,
+        });
+    }
+    let mut index = at_index + 3;
+    while !matches!(
+        tokens.get(index).map(|(token, _)| token),
+        Some(Token::RParen)
+    ) {
+        let start = tokens.get(index)?.1.start;
+        args.push(parse_validator_hover_arg(tokens, &mut index)?);
+        let end = tokens
+            .get(index.saturating_sub(1))
+            .map(|(_, range)| range.end)
+            .unwrap_or(start);
+        argument_ranges.push(start..end);
+        match tokens.get(index).map(|(token, _)| token) {
+            Some(Token::Comma) => index += 1,
+            Some(Token::RParen) => {}
+            _ => return None,
+        }
+    }
+    Some(ValidatorDecorator {
+        name: name.to_string(),
+        args,
+        argument_ranges,
+        span: Span::DUMMY,
+    })
+}
+
+fn parse_validator_hover_arg(
+    tokens: &[(Token, std::ops::Range<usize>)],
+    index: &mut usize,
+) -> Option<Expr> {
+    // The token carries its own range, so the node built from it gets a real
+    // span instead of a synthesized one.
+    let (token, range) = tokens.get(*index)?;
+    let span: tyrus_core::span::Span = range.clone().into();
+    let expr = match token {
+        Token::IntLit(value) => ExprKind::IntLit(*value),
+        Token::FloatLit(value) => ExprKind::FloatLit(*value),
+        Token::StringLit(value) => ExprKind::StrLit(value.clone()),
+        Token::True => ExprKind::BoolLit(true),
+        Token::False => ExprKind::BoolLit(false),
+        Token::Null => ExprKind::Null,
+        Token::Minus => {
+            *index += 1;
+            ExprKind::Neg(Box::new(parse_validator_hover_arg(tokens, index)?))
+        }
+        Token::LBracket => {
+            *index += 1;
+            let mut values = Vec::new();
+            while !matches!(
+                tokens.get(*index).map(|(token, _)| token),
+                Some(Token::RBracket)
+            ) {
+                values.push(parse_validator_hover_arg(tokens, index)?);
+                match tokens.get(*index).map(|(token, _)| token) {
+                    Some(Token::Comma) => *index += 1,
+                    Some(Token::RBracket) => {}
+                    _ => return None,
+                }
+            }
+            ExprKind::ArrayLit(values)
+        }
+        _ => return None,
+    };
+    *index += 1;
+    Some(Expr::new(expr, span))
+}
+
+fn declared_type_completion_items(source: &str) -> Vec<CompletionItem> {
+    let docs = extract_doc_comments(source);
+    let mut parser = match Parser::from_source(source) {
+        Ok(parser) => parser,
+        Err(_) => return Vec::new(),
+    };
+    let program = match parser.parse_program() {
+        Ok(program) => program,
+        Err(_) => return Vec::new(),
+    };
+    program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::InterfaceDecl { name, .. } => {
+                Some((name, "interface", CompletionItemKind::INTERFACE))
+            }
+            Item::TypeAlias { name, .. } => Some((name, "type alias", CompletionItemKind::STRUCT)),
+            Item::EnumDecl { name, .. } => Some((name, "enum", CompletionItemKind::ENUM)),
+            _ => None,
+        })
+        .map(|(name, detail, kind)| {
+            let decl_start = source
+                .match_indices(name)
+                .map(|(index, _)| index)
+                .find(|index| {
+                    source[..*index].trim_end().ends_with("interface ")
+                        || source[..*index].trim_end().ends_with("type ")
+                })
+                .unwrap_or(0);
+            let anchor = declaration_doc_anchor(source, decl_start);
+            let mut item = CompletionItem {
+                label: name.clone(),
+                kind: Some(kind),
+                detail: Some(detail.to_string()),
+                sort_text: Some(format!("0_type_{name}")),
+                ..CompletionItem::default()
+            };
+            if let Some(doc) = doc_comment_before_decl(source, anchor, &docs) {
+                item.documentation = Some(Documentation::MarkupContent(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: doc.to_markdown(),
+                }));
+            }
+            item
+        })
+        .collect()
+}
+
+pub(super) fn http_router_completion_items() -> Vec<CompletionItem> {
+    [
+        (
+            "get",
+            "(path: string, options: HttpRouteOptions) => void",
+            &["path", "options"][..],
+        ),
+        (
+            "post",
+            "(path: string, options: HttpRouteOptions) => void",
+            &["path", "options"][..],
+        ),
+        (
+            "put",
+            "(path: string, options: HttpRouteOptions) => void",
+            &["path", "options"][..],
+        ),
+        (
+            "patch",
+            "(path: string, options: HttpRouteOptions) => void",
+            &["path", "options"][..],
+        ),
+        (
+            "delete",
+            "(path: string, options: HttpRouteOptions) => void",
+            &["path", "options"][..],
+        ),
+        (
+            "head",
+            "(path: string, options: HttpRouteOptions) => void",
+            &["path", "options"][..],
+        ),
+        (
+            "options",
+            "(path: string, options: HttpRouteOptions) => void",
+            &["path", "options"][..],
+        ),
+        (
+            "connect",
+            "(path: string, options: HttpRouteOptions) => void",
+            &["path", "options"][..],
+        ),
+        (
+            "trace",
+            "(path: string, options: HttpRouteOptions) => void",
+            &["path", "options"][..],
+        ),
+        (
+            "all",
+            "(path: string, options: HttpRouteOptions) => void",
+            &["path", "options"][..],
+        ),
+        ("cors", "(options: CorsOptions) => void", &["options"][..]),
+        ("listen", "(port: i32) => void", &["port"][..]),
+    ]
+    .into_iter()
+    .map(|(name, detail, parameters)| {
+        let mut item = CompletionItem {
+            label: name.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(detail.to_string()),
+            ..CompletionItem::default()
+        };
+        let parameters = parameters
+            .iter()
+            .map(|parameter| (*parameter).to_string())
+            .collect::<Vec<_>>();
+        apply_function_snippet(&mut item, name, &parameters);
+        item
+    })
+    .collect()
+}
+
+/// Array completions with the in-place mutating methods removed. Used for the
+/// two receivers that cannot be mutated in place: a `readonly T[]`, and a tuple
+/// (whose length is fixed by its type). Read-only methods and the ones that
+/// return a fresh array (`toReversed`, `toSorted`, `map`, …) remain.
+pub(super) fn non_mutating_array_completion_items() -> Vec<CompletionItem> {
+    array_completion_items()
+        .into_iter()
+        .filter(|item| !tyrus_core::type_checker::is_array_mutating_method(&item.label))
+        .collect()
+}
+
+pub(super) fn array_completion_items() -> Vec<CompletionItem> {
+    let mut items = [
+        ("push", "(...items: T[]) => i64", &["item"][..]),
+        ("unshift", "(...items: T[]) => i64", &["item"][..]),
+        ("reverse", "() => T[]", &[][..]),
+        ("includes", "(value: T) => boolean", &["value"][..]),
+        ("indexOf", "(value: T) => i64", &["value"][..]),
+        ("lastIndexOf", "(value: T) => i64", &["value"][..]),
+        (
+            "slice",
+            "(start?: i64, end?: i64) => T[]",
+            &["start", "end"][..],
+        ),
+        ("concat", "(other: T[]) => T[]", &["other"][..]),
+        (
+            "fill",
+            "(value: T, start?: i64, end?: i64) => T[]",
+            &["value", "start", "end"][..],
+        ),
+        (
+            "copyWithin",
+            "(target: i64, start: i64, end?: i64) => T[]",
+            &["target", "start", "end"][..],
+        ),
+        ("toReversed", "() => T[]", &[][..]),
+        ("at", "(index: i64) => T?", &["index"][..]),
+        ("keys", "() => usize[]", &[][..]),
+        ("values", "() => T[]", &[][..]),
+        ("entries", "() => [usize, T][]", &[][..]),
+        (
+            "with",
+            "(index: i64, value: T) => T[]",
+            &["index", "value"][..],
+        ),
+        ("join", "(separator?: string) => string", &["separator"][..]),
+        (
+            "map",
+            "<U>(callback: (value: T, index: i64, array: T[]) => U) => U[]",
+            &["callback"][..],
+        ),
+        (
+            "filter",
+            "(callback: (value: T, index: i64, array: T[]) => boolean) => T[]",
+            &["callback"][..],
+        ),
+        ("some", "(callback: (value: T, index: i64, array: T[]) => boolean) => boolean", &["callback"][..]),
+        ("every", "(callback: (value: T, index: i64, array: T[]) => boolean) => boolean", &["callback"][..]),
+        ("find", "(callback: (value: T, index: i64, array: T[]) => boolean) => T?", &["callback"][..]),
+        ("findLast", "(callback: (value: T, index: i64, array: T[]) => boolean) => T?", &["callback"][..]),
+        ("findIndex", "(callback: (value: T, index: i64, array: T[]) => boolean) => i64", &["callback"][..]),
+        ("findLastIndex", "(callback: (value: T, index: i64, array: T[]) => boolean) => i64", &["callback"][..]),
+        ("forEach", "(callback: (value: T, index: i64, array: T[]) => void) => void", &["callback"][..]),
+        ("reduce", "<U>(callback: (accumulator: U, value: T, index: i64, array: T[]) => U, initialValue?: U) => U", &["callback", "initialValue"][..]),
+        ("reduceRight", "<U>(callback: (accumulator: U, value: T, index: i64, array: T[]) => U, initialValue?: U) => U", &["callback", "initialValue"][..]),
+        ("sort", "(compareFn?: (left: T, right: T) => i32) => T[]", &["compareFn"][..]),
+        ("toSorted", "(compareFn?: (left: T, right: T) => i32) => T[]", &["compareFn"][..]),
+        ("flat", "(depth?: i64) => FlatArray<T>[]", &["depth"][..]),
+        ("flatMap", "<U>(callback: (value: T, index: i64, array: T[]) => U[]) => U[]", &["callback"][..]),
+    ]
+    .into_iter()
+    .map(|(name, detail, parameters)| {
+        let mut item = CompletionItem {
+            label: name.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(detail.to_string()),
+            ..CompletionItem::default()
+        };
+        apply_function_snippet(
+            &mut item,
+            name,
+            &parameters
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect::<Vec<_>>(),
+        );
+        item
+    })
+    .collect::<Vec<_>>();
+    items.extend(
+        ["length", "capacity"]
+            .into_iter()
+            .map(|name| CompletionItem {
+                label: name.to_string(),
+                kind: Some(CompletionItemKind::FIELD),
+                detail: Some("i64".to_string()),
+                ..CompletionItem::default()
+            }),
+    );
+    items
+}
+
+pub(super) fn map_completion_items() -> Vec<CompletionItem> {
+    let mut items = [
+        ("get", "(key: K) => V?", &["key"][..]),
+        (
+            "set",
+            "(key: K, value: V) => Map<K, V>",
+            &["key", "value"][..],
+        ),
+        ("has", "(key: K) => boolean", &["key"][..]),
+        ("delete", "(key: K) => boolean", &["key"][..]),
+        ("keys", "() => K[]", &[][..]),
+        ("values", "() => V[]", &[][..]),
+        ("entries", "() => [K, V][]", &[][..]),
+    ]
+    .into_iter()
+    .map(|(name, detail, parameters)| {
+        let mut item = CompletionItem {
+            label: name.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(detail.to_string()),
+            ..CompletionItem::default()
+        };
+        apply_function_snippet(
+            &mut item,
+            name,
+            &parameters
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect::<Vec<_>>(),
+        );
+        item
+    })
+    .collect::<Vec<_>>();
+    items.push(CompletionItem {
+        label: "size".to_string(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some("usize".to_string()),
+        ..CompletionItem::default()
+    });
+    items
+}
+
+pub(super) fn set_completion_items() -> Vec<CompletionItem> {
+    let mut items = [
+        ("add", "(value: T) => Set<T>", &["value"][..]),
+        ("has", "(value: T) => boolean", &["value"][..]),
+        ("delete", "(value: T) => boolean", &["value"][..]),
+        ("values", "() => T[]", &[][..]),
+    ]
+    .into_iter()
+    .map(|(name, detail, parameters)| {
+        let mut item = CompletionItem {
+            label: name.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(detail.to_string()),
+            ..CompletionItem::default()
+        };
+        apply_function_snippet(
+            &mut item,
+            name,
+            &parameters
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect::<Vec<_>>(),
+        );
+        item
+    })
+    .collect::<Vec<_>>();
+    items.push(CompletionItem {
+        label: "size".to_string(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some("usize".to_string()),
+        ..CompletionItem::default()
+    });
+    items
+}
+
+pub(super) fn char_completion_items() -> Vec<CompletionItem> {
+    let mut items = [
+        ("toUpperCase", "() => char", &[][..]),
+        ("toLowerCase", "() => char", &[][..]),
+        ("isDigit", "() => boolean", &[][..]),
+        ("isAlphabetic", "() => boolean", &[][..]),
+        ("isAlphanumeric", "() => boolean", &[][..]),
+        ("isWhitespace", "() => boolean", &[][..]),
+        ("toString", "() => string", &[][..]),
+    ]
+    .into_iter()
+    .map(
+        |(name, detail, _parameters): (&str, &str, &[&str])| CompletionItem {
+            label: name.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(detail.to_string()),
+            insert_text: Some(format!("{name}()")),
+            ..CompletionItem::default()
+        },
+    )
+    .collect::<Vec<_>>();
+    items.sort_by(|left, right| left.label.cmp(&right.label));
+    items
+}
+
+pub(super) fn string_completion_items() -> Vec<CompletionItem> {
+    let mut items = [
+        ("charAt", "(index: i64) => string", &["index"][..]),
+        ("chars", "() => char[]", &[][..]),
+        ("charCodeAt", "(index: i64) => i32", &["index"][..]),
+        ("includes", "(search: string) => boolean", &["search"][..]),
+        ("startsWith", "(search: string) => boolean", &["search"][..]),
+        ("endsWith", "(search: string) => boolean", &["search"][..]),
+        (
+            "indexOf",
+            "(search: string, fromIndex?: i64) => i64",
+            &["search", "fromIndex"][..],
+        ),
+        (
+            "lastIndexOf",
+            "(search: string, fromIndex?: i64) => i64",
+            &["search", "fromIndex"][..],
+        ),
+        (
+            "slice",
+            "(start?: i64, end?: i64) => string",
+            &["start", "end"][..],
+        ),
+        (
+            "substring",
+            "(start: i64, end?: i64) => string",
+            &["start", "end"][..],
+        ),
+        ("trim", "() => string", &[][..]),
+        ("trimStart", "() => string", &[][..]),
+        ("trimEnd", "() => string", &[][..]),
+        ("toLowerCase", "() => string", &[][..]),
+        ("toUpperCase", "() => string", &[][..]),
+        ("match", "(pattern: RegExp) => string[]?", &["pattern"][..]),
+        (
+            "matchAll",
+            "(pattern: RegExp) => string[][]?",
+            &["pattern"][..],
+        ),
+        ("search", "(pattern: RegExp) => i32", &["pattern"][..]),
+        (
+            "split",
+            "(separator: string | RegExp) => string[]",
+            &["separator"][..],
+        ),
+        (
+            "replace",
+            "(search: string | RegExp, replacement: string) => string",
+            &["search", "replacement"][..],
+        ),
+        ("repeat", "(count: i64) => string", &["count"][..]),
+        (
+            "padStart",
+            "(targetLength: i64, padString?: string) => string",
+            &["targetLength", "padString"][..],
+        ),
+        (
+            "padEnd",
+            "(targetLength: i64, padString?: string) => string",
+            &["targetLength", "padString"][..],
+        ),
+        ("concat", "(...values: string[]) => string", &["value"][..]),
+    ]
+    .into_iter()
+    .map(|(name, detail, parameters)| {
+        let mut item = CompletionItem {
+            label: name.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(detail.to_string()),
+            ..CompletionItem::default()
+        };
+        apply_function_snippet(
+            &mut item,
+            name,
+            &parameters
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect::<Vec<_>>(),
+        );
+        item
+    })
+    .collect::<Vec<_>>();
+    items.push(CompletionItem {
+        label: "length".to_string(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some("i64".to_string()),
+        ..CompletionItem::default()
+    });
+    items
+}
+
+pub(super) fn regex_completion_items() -> Vec<CompletionItem> {
+    let mut items = [
+        ("test", "(input: string) => boolean", &["input"][..]),
+        ("exec", "(input: string) => string[]?", &["input"][..]),
+        ("execAll", "(input: string) => string[][]?", &["input"][..]),
+        ("toString", "() => string", &[][..]),
+    ]
+    .into_iter()
+    .map(|(name, detail, parameters)| {
+        let mut item = CompletionItem {
+            label: name.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(detail.to_string()),
+            ..CompletionItem::default()
+        };
+        apply_function_snippet(
+            &mut item,
+            name,
+            &parameters
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect::<Vec<_>>(),
+        );
+        item
+    })
+    .collect::<Vec<_>>();
+    items.extend(
+        [
+            ("source", "string"),
+            ("flags", "string"),
+            ("ignoreCase", "boolean"),
+            ("multiline", "boolean"),
+            ("dotAll", "boolean"),
+            ("global", "boolean"),
+            ("sticky", "boolean"),
+            ("unicode", "boolean"),
+            ("hasIndices", "boolean"),
+            ("lastIndex", "i32"),
+        ]
+        .into_iter()
+        .map(|(label, detail)| CompletionItem {
+            label: label.to_string(),
+            kind: Some(CompletionItemKind::FIELD),
+            detail: Some(detail.to_string()),
+            ..CompletionItem::default()
+        }),
+    );
+    items
+}
+
+pub(super) fn symbol_completion_item(symbol: &Symbol) -> CompletionItem {
+    let mut item = CompletionItem {
+        label: symbol.name.clone(),
+        kind: Some(completion_kind(symbol.kind)),
+        detail: Some(symbol.ty.clone()),
+        ..CompletionItem::default()
+    };
+    if let Some(doc) = &symbol.documentation {
+        item.documentation = Some(Documentation::MarkupContent(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: doc.to_markdown(),
+        }));
+    }
+    let parameters = symbol
+        .parameters
+        .iter()
+        .map(|parameter| {
+            parameter
+                .pattern
+                .binding_names()
+                .first()
+                .copied()
+                .unwrap_or("param")
+                .to_string()
+        })
+        .collect::<Vec<_>>();
+    apply_function_snippet(&mut item, &symbol.name, &parameters);
+    item
+}
+
+/// When `offset` sits inside an object literal that is the value of a typed
+/// binding (`const x: Name = { ▌ }`), return the expected type name and the
+/// field names already written in the literal. Token-based so it works while the
+/// literal is still incomplete and unparseable.
+pub(super) fn object_literal_context(
+    source: &str,
+    offset: usize,
+) -> Option<(String, std::collections::HashSet<String>)> {
+    let tokens = tyrus_core::lexer::lex_spanned(source).unwrap_or_default();
+
+    // The enclosing `{` is the last one still open at the cursor.
+    let mut open_braces: Vec<usize> = Vec::new();
+    for (index, (token, range)) in tokens.iter().enumerate() {
+        if range.start >= offset {
+            break;
+        }
+        match token {
+            Token::LBrace => open_braces.push(index),
+            Token::RBrace => {
+                open_braces.pop();
+            }
+            _ => {}
+        }
+    }
+    let open = *open_braces.last()?;
+
+    // The value of a typed binding looks like `: Name = {`.
+    if !matches!(
+        open.checked_sub(1)
+            .and_then(|i| tokens.get(i))
+            .map(|t| &t.0),
+        Some(Token::Eq)
+    ) {
+        return None;
+    }
+    let Some((Token::Ident(name), _)) = open.checked_sub(2).and_then(|i| tokens.get(i)) else {
+        return None;
+    };
+    if !matches!(
+        open.checked_sub(3)
+            .and_then(|i| tokens.get(i))
+            .map(|t| &t.0),
+        Some(Token::Colon)
+    ) {
+        return None;
+    }
+
+    // Collect the keys already present at the top level of this literal.
+    let mut keys = std::collections::HashSet::new();
+    let mut depth = 1i32;
+    let mut index = open + 1;
+    while index < tokens.len() {
+        match &tokens[index].0 {
+            Token::LBrace | Token::LBracket | Token::LParen => depth += 1,
+            Token::RBrace | Token::RBracket | Token::RParen => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            Token::Ident(field) if depth == 1 => {
+                if matches!(tokens.get(index + 1).map(|t| &t.0), Some(Token::Colon)) {
+                    keys.insert(field.clone());
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    Some((name.clone(), keys))
+}
+
+/// Field completions for an object literal of a known object type, skipping keys
+/// already present. Each item shows the optional `?` marker, a `readonly` prefix,
+/// and the field type. When more than one field is missing, an `all` item is
+/// offered first that fills every remaining field at once.
+pub(super) fn object_field_completion_items(
+    fields: &[Field],
+    existing: &std::collections::HashSet<String>,
+) -> Vec<CompletionItem> {
+    let missing: Vec<&Field> = fields
+        .iter()
+        .filter(|field| !existing.contains(&field.name))
+        .collect();
+
+    let mut items = Vec::new();
+
+    if missing.len() > 1 {
+        let body = missing
+            .iter()
+            .enumerate()
+            .map(|(index, field)| format!("{}: ${{{}}},", field.name, index + 1))
+            .collect::<Vec<_>>()
+            .join("\n");
+        items.push(CompletionItem {
+            label: "all".to_string(),
+            kind: Some(CompletionItemKind::SNIPPET),
+            detail: Some(format!("fill all {} remaining fields", missing.len())),
+            // Sort ahead of the individual fields.
+            sort_text: Some("0".to_string()),
+            filter_text: Some("all".to_string()),
+            insert_text: Some(body),
+            insert_text_format: Some(InsertTextFormat::SNIPPET),
+            ..CompletionItem::default()
+        });
+    }
+
+    for field in missing {
+        let optional = if field.optional { "?" } else { "" };
+        let readonly = if field.readonly { "readonly " } else { "" };
+        items.push(CompletionItem {
+            label: format!("{}{optional}", field.name),
+            kind: Some(CompletionItemKind::FIELD),
+            detail: Some(format!("{readonly}{}", field.ty)),
+            filter_text: Some(field.name.clone()),
+            sort_text: Some(format!("1_{}", field.name)),
+            insert_text: Some(format!("{}: ", field.name)),
+            ..CompletionItem::default()
+        });
+    }
+
+    items
+}
+
+/// A completion item that inserts a ready-to-fill object literal for an
+/// interface: `const value: Name = { field: , … };` with tab stops on each
+/// value. Lets you create a value of the interface without remembering its
+/// fields.
+pub(super) fn interface_object_snippet_item(name: &str, fields: &[Field]) -> CompletionItem {
+    let body = if fields.is_empty() {
+        String::new()
+    } else {
+        let lines = fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| format!("    {}: ${{{}}},", field.name, index + 2))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("\n{lines}\n")
+    };
+    let insert_text = format!("const ${{1:value}}: {name} = {{{body}}};$0");
+    CompletionItem {
+        label: format!("{name} (object)"),
+        kind: Some(CompletionItemKind::SNIPPET),
+        detail: Some(format!("create a {name} object literal")),
+        filter_text: Some(name.to_string()),
+        insert_text: Some(insert_text),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        ..CompletionItem::default()
+    }
+}
+
+pub(super) fn apply_function_snippet(item: &mut CompletionItem, name: &str, parameters: &[String]) {
+    apply_function_snippet_with_terminator(item, name, parameters, false);
+}
+
+pub(super) fn apply_function_snippet_with_terminator(
+    item: &mut CompletionItem,
+    name: &str,
+    parameters: &[String],
+    terminate_statement: bool,
+) {
+    if !matches!(
+        item.kind,
+        Some(CompletionItemKind::FUNCTION | CompletionItemKind::METHOD)
+    ) {
+        return;
+    }
+    let arguments = parameters
+        .iter()
+        .enumerate()
+        .map(|(index, parameter)| format!("${{{}:{parameter}}}", index + 1))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let suffix = if terminate_statement { ";$0" } else { "" };
+    item.insert_text = Some(format!("{name}({arguments}){suffix}"));
+    item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+}
+
+pub(super) fn completion_starts_statement(source: &str, offset: usize) -> bool {
+    let Some(prefix) = source.get(..offset) else {
+        return false;
+    };
+    let before_candidate = prefix.trim_end_matches(|character: char| {
+        character.is_ascii_alphanumeric() || character == '_' || character == '.'
+    });
+    let current_line = before_candidate
+        .rsplit('\n')
+        .next()
+        .unwrap_or(before_candidate);
+    if current_line.trim().is_empty() {
+        return true;
+    }
+    let before = before_candidate.trim_end();
+    before
+        .chars()
+        .next_back()
+        .is_some_and(|character| matches!(character, ';' | '{' | '}'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tyrus_core::analysis::analyze;
+
+    #[test]
+    fn scans_enum_member_names_from_incomplete_source() {
+        let source = "enum Status { Success, Error, Pending }\nconst s: Status = Status.\n";
+        let members = enum_member_names(source, "Status").unwrap();
+        assert_eq!(members, vec!["Success", "Error", "Pending"]);
+    }
+
+    #[test]
+    fn scans_valued_enum_members_skipping_values() {
+        let source = "enum HttpStatus { Ok = 200, NotFound = 404 }";
+        assert_eq!(
+            enum_member_names(source, "HttpStatus").unwrap(),
+            vec!["Ok", "NotFound"]
+        );
+        let role = "enum Role: string { Admin = \"admin\", User = \"user\" }";
+        assert_eq!(
+            enum_member_names(role, "Role").unwrap(),
+            vec!["Admin", "User"]
+        );
+    }
+
+    #[test]
+    fn member_completion_offers_only_enum_members_while_typing() {
+        // Source does not parse (trailing `Status.`), so symbols are empty.
+        let source = "enum Status { Success, Error, Pending }\nconst main = (): void => {\n    const s: Status = Status.\n};\n";
+        let offset = source.find("Status.\n").unwrap() + "Status.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.clone()).collect();
+        assert_eq!(labels, vec!["Success", "Error", "Pending"]);
+        assert!(items
+            .iter()
+            .all(|item| item.kind == Some(CompletionItemKind::ENUM_MEMBER)));
+    }
+
+    #[test]
+    fn member_completion_offers_native_imported_enum_members_while_typing() {
+        let source =
+            "import { HttpStatus as Status } from \"tyrus:http\";\nconst code: Status = Status.\n";
+        let offset = source.find("Status.\n").unwrap() + "Status.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.clone()).collect();
+        assert!(labels.contains(&"Ok".to_string()));
+        assert!(labels.contains(&"Created".to_string()));
+        assert!(labels.contains(&"NotFound".to_string()));
+        assert!(items
+            .iter()
+            .all(|item| item.kind == Some(CompletionItemKind::ENUM_MEMBER)));
+    }
+
+    #[test]
+    fn member_completion_ignores_unknown_receiver() {
+        let source = "const x: i32 = 1;\nx.\n";
+        let offset = source.find("x.\n").unwrap() + "x.".len();
+        let analysis = analyze(source);
+        // Not an enum: falls through to the regular (empty) member list.
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        assert!(items.is_empty());
+    }
+
+    #[test]
+    fn member_completion_offers_map_operations() {
+        let source =
+            "const main = (): void => {\n    let m: Record<string, i32> = { a: 1 };\n    m.\n};\n";
+        let offset = source.find("m.\n").unwrap() + "m.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.clone()).collect();
+        for expected in ["has", "delete", "keys", "size"] {
+            assert!(labels.contains(&expected.to_string()), "missing {expected}");
+        }
+    }
+}

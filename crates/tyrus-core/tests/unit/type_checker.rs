@@ -1,0 +1,2453 @@
+use super::*;
+use crate::parser::Parser;
+
+fn diagnostics(source: &str) -> Vec<CheckDiagnostic> {
+    let tokens = crate::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    TypeChecker::new().check_program(&program)
+}
+
+fn assert_error(source: &str, code: &str) {
+    let diagnostics = diagnostics(source);
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic.code == code),
+        "expected {code}, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn accepts_well_typed_program() {
+    let source = r#"
+        const add = (left: i32, right: i32): i32 => left + right;
+        const result: i32 = add(20, 22);
+        console.log(result);
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn infers_generic_arguments_nested_inside_promise() {
+    let source = r#"
+        function cancel<T>(promise: Promise<T>, reason: string): boolean {
+            console.log(reason);
+            return true;
+        }
+        const operation: Promise<void> = Promise.resolve();
+        const cancelled: boolean = cancel(operation, "Cancelled by caller");
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn requires_decorated_call_to_be_caught_or_propagated() {
+    let source = r#"
+        const acceptAge = (@min(18) age: i32): void => {};
+        const run = (age: i32): void => { acceptAge(age); };
+    "#;
+    assert_error(source, "unhandled-throw");
+}
+
+#[test]
+fn accepts_validation_error_propagation_and_catch() {
+    let source = r#"
+        const acceptAge = (@min(18) age: i32): void => {};
+        const register = (age: i32): void throws ValidationError => { acceptAge(age); };
+        const main = (): void => {
+            try { register(21); } catch (error: ValidationError) { console.log(error.issues.length); }
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_throws_on_main() {
+    assert_error(
+        "const main = (): void throws ValidationError => {};",
+        "throws-on-main",
+    );
+}
+
+#[test]
+fn requires_dynamic_decorated_objects_to_handle_validation_error() {
+    let source = r#"
+        interface Input { @min(18) age: i32; }
+        const readAge = (): i32 => 16;
+        const main = (): void => { const input: Input = { age: readAge() }; console.log(input.age); };
+    "#;
+    assert_error(source, "unhandled-throw");
+}
+
+#[test]
+fn accepts_caught_dynamic_decorated_object_validation() {
+    let source = r#"
+        interface Input { @min(18) age: i32; }
+        const readAge = (): i32 => 16;
+        const main = (): void => {
+            try { const input: Input = { age: readAge() }; console.log(input.age); }
+            catch (error: ValidationError) { console.log(error.issues.length); }
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_caught_dynamic_decorated_object_update_validation() {
+    let source = r#"
+        interface Input { @minLength(3) name: string; @email() email: string; }
+        const readName = (): string => "a";
+        const readEmail = (): string => "invalid";
+        const main = (): void => {
+            const valid: Input = { name: "Ada", email: "ada@example.com" };
+            try {
+                const updated: Input = { ...valid, name: readName(), email: readEmail() };
+                console.log(updated.name);
+            } catch (error: ValidationError) { console.log(error.issues.length); }
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_variable_type_mismatch() {
+    assert_error("const age: i32 = \"twenty\";", "E0308");
+}
+
+#[test]
+fn infers_primitive_initializer_types() {
+    // Inferred bindings type-check and are usable at their inferred type.
+    let source = r#"
+        const count = 42;
+        const ratio = 3.14;
+        const label = "tyrus";
+        const active = true;
+        const usedCount: i32 = count;
+        const usedRatio: f64 = ratio;
+        const usedLabel: string = label;
+        const usedActive: boolean = active;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_regular_expression_literals() {
+    assert_eq!(
+        diagnostics("const slugPattern: RegExp = /^[a-z0-9-]+$/i;"),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn accepts_regexp_constructor_with_string_arguments() {
+    assert_eq!(
+        diagnostics(
+            r#"
+                const source: string = "^[a-z0-9-]+$";
+                const flags: string = "i";
+                const slugPattern = new RegExp(source, flags);
+                const ok: boolean = slugPattern.test("release-2026");
+            "#
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn rejects_unsupported_regular_expression_flags_during_type_check() {
+    let diagnostics = diagnostics("const slugPattern: RegExp = /^[a-z0-9-]+$/g;");
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E0309"
+                && diagnostic
+                    .message
+                    .contains("`RegExp` flag `g` is not supported")
+        }),
+        "expected unsupported RegExp flag diagnostic, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn rejects_regexp_constructor_type_mismatch() {
+    assert_error("const slugPattern = new RegExp(10);", "E0308");
+    assert_error(r#"const slugPattern = new RegExp("slug", 10);"#, "E0308");
+}
+
+#[test]
+fn rejects_invalid_regexp_constructor_literal_inputs() {
+    let diagnostics = diagnostics(r#"const slugPattern = new RegExp("(?=admin).*", "g");"#);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0309"
+                && diagnostic
+                    .message
+                    .contains("`RegExp` flag `g` is not supported")),
+        "expected unsupported flag diagnostic, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn infers_integer_literal_widening_to_i64() {
+    // A literal outside the i32 range infers i64.
+    assert_eq!(
+        diagnostics("const big = 5000000000; const same: i64 = big;"),
+        Vec::<CheckDiagnostic>::new()
+    );
+    // ...and an i64-inferred binding is not assignable to i32.
+    assert_error("const big = 5000000000; const small: i32 = big;", "E0308");
+    // An in-range literal stays i32.
+    assert_eq!(
+        diagnostics("const small = 42; const ok: i32 = small;"),
+        Vec::<CheckDiagnostic>::new()
+    );
+    // A literal outside the i64 range infers i128 instead of falling back to i32.
+    assert_eq!(
+        diagnostics("const huge = 3_000_000_000_000_000_000_000; const same: i128 = huge;"),
+        Vec::<CheckDiagnostic>::new()
+    );
+    assert_error(
+        "const huge = 3_000_000_000_000_000_000_000; const small: i64 = huge;",
+        "E0308",
+    );
+}
+
+#[test]
+fn infers_integer_literal_boundary_types() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            const minI32 = -2_147_483_648;
+            const maxI32 = 2_147_483_647;
+            const sameMinI32: i32 = minI32;
+            const sameMaxI32: i32 = maxI32;
+
+            const minI64 = -9_223_372_036_854_775_808;
+            const maxI64 = 9_223_372_036_854_775_807;
+            const sameMinI64: i64 = minI64;
+            const sameMaxI64: i64 = maxI64;
+
+            const minI128 = -170_141_183_460_469_231_731_687_303_715_884_105_728;
+            const maxI128 = 170_141_183_460_469_231_731_687_303_715_884_105_727;
+            const sameMinI128: i128 = minI128;
+            const sameMaxI128: i128 = maxI128;
+
+            const firstU128: u128 = 170_141_183_460_469_231_731_687_303_715_884_105_728;
+            const maxU128: u128 = 340_282_366_920_938_463_463_374_607_431_768_211_455;
+            const sameFirstU128: u128 = firstU128;
+            const sameMaxU128: u128 = maxU128;
+            "#
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    assert_error(
+        "const tooLargeForI128: i128 = 170_141_183_460_469_231_731_687_303_715_884_105_728;",
+        "E0308",
+    );
+    assert_error(
+        "const needsAnnotation = 170_141_183_460_469_231_731_687_303_715_884_105_728;",
+        "E0310",
+    );
+}
+
+#[test]
+fn rejects_negative_literals_for_unsigned_types() {
+    assert_error("const value: u32 = -1;", "E0308");
+    assert_error("const value: u64 = -1;", "E0308");
+    assert_error("const value: u128 = -1;", "E0308");
+    assert_error(
+        "const value: u128 = -170_141_183_460_469_231_731_687_303_715_884_105_728;",
+        "E0308",
+    );
+}
+
+#[test]
+fn rejects_uninferable_initializer() {
+    assert_error("const empty = [];", "E0310");
+}
+
+#[test]
+fn rejects_anonymous_object_binding_without_annotation() {
+    let diagnostics = diagnostics(r#"const user = { name: "Ada", active: true };"#);
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E0310"
+                && diagnostic
+                    .message
+                    .contains("requires an explicit interface annotation")
+                && diagnostic.subject.as_deref() == Some("user")
+        }),
+        "expected anonymous object inference error at binding name, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn infers_object_binding_from_exact_interface_match() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            interface User {
+                name: string;
+                active: boolean;
+            }
+
+            const user = { name: "Ada", active: true };
+            const same: User = user;
+            "#
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn rejects_invalid_binary_operands() {
+    assert_error("const result: boolean = 10 + false;", "E0369");
+}
+
+#[test]
+fn validates_validator_decorators() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            interface UserInput {
+                @minLength(3)
+                @regex(/^[a-z]+$/)
+                name: string;
+            }
+            const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    assert_error(
+        "interface UserInput { @doesNotExist() name: string; }",
+        "validator-decorations-unknown",
+    );
+    assert_error(
+        "interface UserInput { @min(3) name: string; }",
+        "validator-decorations-invalid-target",
+    );
+    assert_error(
+        "interface UserInput { @minLength(\"3\") name: string; }",
+        "validator-decorations-invalid-argument",
+    );
+    assert_error(
+        "interface UserInput { @regex(\"^[a-z]+$\") name: string; }",
+        "validator-decorations-invalid-argument",
+    );
+    assert_error(
+        "interface UserInput { @regex(/(?=admin).*/) name: string; }",
+        "validator-decorations-invalid-argument",
+    );
+}
+
+#[test]
+fn resolves_membership_validator_constants_and_enum_members() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            enum Role: string {
+                Admin = "admin",
+                User = "user",
+            }
+
+            const allowedRoles: Role[] = [Role.Admin, Role.User];
+
+            interface AccessInput {
+                @in(allowedRoles)
+                role: Role;
+            }
+
+            const input: AccessInput = { role: Role.Admin };
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn rejects_runtime_and_heterogeneous_membership_validator_values() {
+    assert_error(
+        r#"
+        let allowedRoles: string[] = ["admin", "user"];
+        const authorize = (@in(allowedRoles) role: string): void => {};
+        "#,
+        "validator-decorations-invalid-argument",
+    );
+    assert_error(
+        r#"
+        const authorize = (@in(["admin", true]) role: string): void => {};
+        "#,
+        "validator-decorations-invalid-argument",
+    );
+    assert_error(
+        r#"
+        interface Account { id: string; }
+        const authorize = (@in(["admin"]) account: Account): void => {};
+        "#,
+        "validator-decorations-invalid-argument",
+    );
+}
+
+#[test]
+fn validates_decorated_call_arguments_when_literal() {
+    assert_error(
+        r#"
+        const divideWithMessage = (a: i32, @notEqual(0, "division by zero is not allowed") b: i32): i32 => {
+            return a / b;
+        };
+        console.log(divideWithMessage(12, 0));
+        "#,
+        "validator-decorations-failed",
+    );
+    assert_error(
+        r#"
+            const divideWithMessage = (a: i32, @notEqual(0, "division by zero is not allowed") b: i32): i32 => {
+                return a / b;
+            };
+            const divisor: i32 = 0;
+            console.log(divideWithMessage(12, divisor));
+            "#,
+        "unhandled-throw",
+    );
+}
+
+#[test]
+fn validates_optional_validator() {
+    // `@optional` is valid on a nullable `T?` target and never aborts.
+    assert_eq!(
+        diagnostics("interface Session { @optional() token: string?; }"),
+        Vec::<CheckDiagnostic>::new()
+    );
+    // It is rejected on a non-nullable target, like `@notNull`.
+    assert_error(
+        "interface Bad { @optional() name: string; }",
+        "validator-decorations-invalid-target",
+    );
+}
+
+#[test]
+fn validates_port_validator() {
+    // `@port` accepts only registered ports 1024..=49151. Privileged (< 1024)
+    // and ephemeral (> 49151) ports fail statically.
+    for port in ["80", "1023", "49152", "70000"] {
+        assert_error(
+            &format!("interface Env {{ @port() PORT: i32; }} const e: Env = {{ PORT: {port} }};"),
+            "validator-decorations-failed",
+        );
+    }
+    // Values inside the range (including the boundaries) pass.
+    for port in ["1024", "8080", "49151"] {
+        assert_eq!(
+            diagnostics(&format!(
+                "interface Env {{ @port() PORT: i32; }} const e: Env = {{ PORT: {port} }};"
+            )),
+            Vec::<CheckDiagnostic>::new(),
+            "expected `{port}` to be a valid port"
+        );
+    }
+    // `@port` requires a numeric target.
+    assert_error(
+        "interface Env { @port() PORT: string; }",
+        "validator-decorations-invalid-target",
+    );
+}
+
+#[test]
+fn a_numeric_validator_is_checked_in_the_arithmetic_of_its_target() {
+    // The compile-time check used to reduce every value to `f64`, whose 53-bit
+    // mantissa cannot hold these. It answered about the rounded number, accepted
+    // the literal, and the program then aborted on the check emitted for it.
+    // `9007199254740992` is smaller than the minimum, so it must be rejected.
+    assert_error(
+        "interface B { @min(9007199254740993) value: i64; } const b: B = { value: 9007199254740992 };",
+        "validator-decorations-failed",
+    );
+    // `9007199254740993` is odd, so it is not a multiple of two.
+    assert_error(
+        "interface E { @multipleOf(2) value: i64; } const e: E = { value: 9007199254740993 };",
+        "validator-decorations-failed",
+    );
+    // Still exact one below the limit, where `f64` and `i64` agree.
+    assert_eq!(
+        diagnostics(
+            "interface B { @min(9007199254740993) value: i64; } const b: B = { value: 9007199254740993 };"
+        ),
+        Vec::<CheckDiagnostic>::new(),
+    );
+}
+
+#[test]
+fn an_integral_float_literal_satisfies_the_integer_validator() {
+    // `3.0` is a whole number, and the emitted check agrees: `frem(x, 1.0) == 0`.
+    // The compile-time check used to read the literal as an integer, find a
+    // `FloatLit`, and reject a value the runtime accepts.
+    assert_eq!(
+        diagnostics("interface M { @integer() value: f64; } const m: M = { value: 3.0 };"),
+        Vec::<CheckDiagnostic>::new(),
+    );
+    assert_error(
+        "interface M { @integer() value: f64; } const m: M = { value: 3.5 };",
+        "validator-decorations-failed",
+    );
+}
+
+#[test]
+fn a_whole_number_validator_rejects_a_float_target() {
+    // A port is not `8080.5` and a status code is not `200.5`. These used to be
+    // allowed on a float, where codegen had no arm for them and emitted no check
+    // at all, so `99999.0` passed `@port()` in silence.
+    for source in [
+        "interface C { @port() value: f64; }",
+        "interface C { @powerOfTwo() value: f64; }",
+        "interface C { @statusCode() value: f64; }",
+    ] {
+        assert_error(source, "validator-decorations-invalid-target");
+    }
+    // The same validators on an integer target stay valid.
+    assert_eq!(
+        diagnostics("interface C { @port() value: i32; }"),
+        Vec::<CheckDiagnostic>::new(),
+    );
+}
+
+#[test]
+fn a_negative_literal_is_proven_at_compile_time_like_any_other() {
+    // `-1` is a negation wrapped around a literal. The literal check reads
+    // through it and proved the value valid, but the effect check did not
+    // recognize it as a literal and still demanded a `try`/`catch` around a
+    // value that can never fail.
+    assert_eq!(
+        diagnostics("interface T { @negative() value: i32; } const t: T = { value: -1 };"),
+        Vec::<CheckDiagnostic>::new(),
+    );
+    // And it is still checked: a negative literal that breaks the rule fails.
+    assert_error(
+        "interface T { @positive() value: i32; } const t: T = { value: -1 };",
+        "validator-decorations-failed",
+    );
+}
+
+#[test]
+fn unique_rejects_an_element_that_is_not_compared_by_value() {
+    // `@unique` fell back to a byte compare for an element it could not take
+    // apart. An array element is a `{ data, len, cap }` triple, so that compare
+    // read the pointers and `[[1, 2], [1, 2]]` passed as unique.
+    assert_error(
+        "interface G { @unique() rows: i32[][]; }",
+        "validator-decorations-invalid-target",
+    );
+    // An interface whose fields are all comparable by value is still fine, and
+    // so are the scalar element types.
+    assert_eq!(
+        diagnostics("interface G { @unique() names: string[]; }"),
+        Vec::<CheckDiagnostic>::new(),
+    );
+}
+
+#[test]
+fn flags_repeated_bound_validators_as_redundant() {
+    // Two `@min` on the same field: the looser one is redundant.
+    assert_error(
+        "interface F { @min(1) @min(5) pageSize: i32; }",
+        "validator-decorations-redundant",
+    );
+    // Same for an upper bound on string length.
+    assert_error(
+        "interface F { @maxLength(80) @maxLength(120) name: string; }",
+        "validator-decorations-redundant",
+    );
+    // A single bound is fine.
+    assert_eq!(
+        diagnostics("interface F { @min(5) pageSize: i32; }"),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn validates_validator_redundancy_and_contradictions() {
+    assert_error(
+        "interface UserInput { @email() @email(\"invalid e-mail\") email: string; }",
+        "validator-decorations-redundant",
+    );
+    assert_error(
+        "interface UserInput { @min(10) @max(5) limit: i32; }",
+        "validator-decorations-contradictory",
+    );
+    assert_error(
+        "interface UserInput { @minLength(10) @maxLength(5) name: string; }",
+        "validator-decorations-contradictory",
+    );
+    assert_error(
+        "interface UserInput { @equal(1) @notEqual(1) value: i32; }",
+        "validator-decorations-contradictory",
+    );
+}
+
+#[test]
+fn validates_decorated_object_literal_values_when_literal() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            interface ProductFilter {
+                @min(5)
+                limit: i32;
+
+                @minLength(3)
+                query: string;
+            }
+
+            const filter: ProductFilter = {
+                limit: 5,
+                query: "notebook",
+            };
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    let default_message_diagnostics = diagnostics(
+        r#"
+        interface ProductFilter {
+            @min(5)
+            limit: i32;
+        }
+
+        const filter: ProductFilter = {
+            limit: 3,
+        };
+        "#,
+    );
+    assert!(
+        default_message_diagnostics
+            .iter()
+            .any(
+                |diagnostic| diagnostic.code == "validator-decorations-failed"
+                    && diagnostic.message.contains("@min(5)")
+                    && diagnostic
+                        .message
+                        .contains("value must be greater than or equal to 5")
+            ),
+        "expected validator label in default message, got {default_message_diagnostics:#?}"
+    );
+    let custom_message_diagnostics = diagnostics(
+        r#"
+        interface ProductFilter {
+            @min(5, "limit must be at least 5")
+            limit: i32;
+        }
+
+        const filter: ProductFilter = {
+            limit: 3,
+        };
+        "#,
+    );
+    assert!(
+        custom_message_diagnostics
+            .iter()
+            .any(
+                |diagnostic| diagnostic.code == "validator-decorations-failed"
+                    && diagnostic.message.contains("@min(5")
+                    && diagnostic.message.contains("limit must be at least 5")
+            ),
+        "expected custom validator message, got {custom_message_diagnostics:#?}"
+    );
+    let unicode_message_diagnostics = diagnostics(
+        r#"
+        interface ProductFilter {
+            @min(5, "Valor m\u{ed}nimo permitido \u{e9} 5")
+            limit: i32;
+        }
+
+        const filter: ProductFilter = {
+            limit: 3,
+        };
+        "#,
+    );
+    assert!(
+        unicode_message_diagnostics
+            .iter()
+            .any(
+                |diagnostic| diagnostic.code == "validator-decorations-failed"
+                    && diagnostic.message.contains("Valor mínimo permitido é 5")
+                    && !diagnostic.message.contains("\\u{")
+            ),
+        "expected decoded unicode validator message, got {unicode_message_diagnostics:#?}"
+    );
+}
+
+#[test]
+fn validates_decorated_inferred_object_literal_values() {
+    let diagnostics = diagnostics(
+        r#"
+        interface ProductFilter {
+            @min(5, "limit must be at least 5")
+            limit: i32;
+        }
+
+        const filter = {
+            limit: 3,
+        };
+        "#,
+    );
+    assert!(
+        diagnostics.iter().any(
+            |diagnostic| diagnostic.code == "validator-decorations-failed"
+                && diagnostic.message.contains("limit must be at least 5")
+        ),
+        "expected validator error for inferred interface object, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn validates_format_decorators_on_string_literals() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            interface BrazilianDocuments {
+                @email()
+                email: string;
+
+                @cpf()
+                cpf: string;
+
+                @cnpj()
+                cnpj: string;
+            }
+
+            const documents: BrazilianDocuments = {
+                email: "ada@example.com",
+                cpf: "123.456.789-09",
+                cnpj: "AB.CDE.F12/3456-80",
+            };
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    for source in [
+        r#"
+        interface Input { @email() email: string; }
+        const input: Input = { email: "ada.example.com" };
+        "#,
+        r#"
+        interface Input { @cpf() cpf: string; }
+        const input: Input = { cpf: "123.456.789-00" };
+        "#,
+        r#"
+        interface Input { @cnpj() cnpj: string; }
+        const input: Input = { cnpj: "AB.CDE.F12/3456-AA" };
+        "#,
+        r#"
+        interface Input { @cnpj() cnpj: string; }
+        const input: Input = { cnpj: "AB.CDE.F12/3456-81" };
+        "#,
+    ] {
+        assert_error(source, "validator-decorations-failed");
+    }
+}
+
+#[test]
+fn validates_extended_format_decorators_on_string_literals() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            interface Formats {
+                @url()
+                website: string;
+
+                @uuid(7)
+                id: string;
+
+                @ip()
+                ip: string;
+
+                @ipv4()
+                ipv4: string;
+
+                @ipv6()
+                ipv6: string;
+
+                @e164()
+                phone: string;
+
+                @regex(/^[a-z0-9-]+$/i)
+                slug: string;
+            }
+
+            const formats: Formats = {
+                website: "https://example.com/docs",
+                id: "01890f3d-7d2b-7cc8-98f1-97a7c8f1a111",
+                ip: "::1",
+                ipv4: "127.0.0.1",
+                ipv6: "::1",
+                phone: "+15551234567",
+                slug: "Release-2026",
+            };
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    for source in [
+        r#"interface Input { @url() value: string; } const input: Input = { value: "mailto:ada@example.com" };"#,
+        r#"interface Input { @uuid(4) value: string; } const input: Input = { value: "01890f3d-7d2b-7cc8-98f1-97a7c8f1a111" };"#,
+        r#"interface Input { @ip() value: string; } const input: Input = { value: "not-an-ip" };"#,
+        r#"interface Input { @ipv4() value: string; } const input: Input = { value: "::1" };"#,
+        r#"interface Input { @ipv6() value: string; } const input: Input = { value: "127.0.0.1" };"#,
+        r#"interface Input { @e164() value: string; } const input: Input = { value: "15551234567" };"#,
+        r#"interface Input { @regex(/^[a-z]+$/) value: string; } const input: Input = { value: "abc123" };"#,
+    ] {
+        assert_error(source, "validator-decorations-failed");
+    }
+}
+
+#[test]
+fn validates_safe_integer_literals_with_tyrus_native_semantics() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            interface NativeIntegers {
+                @safeInteger()
+                id: i128;
+            }
+
+            const value: NativeIntegers = {
+                id: 170141183460469231731687303715884105727,
+            };
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    assert_eq!(
+        diagnostics(
+            r#"
+            interface FloatInteger {
+                @safeInteger()
+                value: f64;
+            }
+
+            const value: FloatInteger = {
+                value: 42.0,
+            };
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    assert_error(
+        r#"
+        interface FloatInteger {
+            @safeInteger()
+            value: f64;
+        }
+
+        const value: FloatInteger = {
+            value: 42.5,
+        };
+        "#,
+        "validator-decorations-failed",
+    );
+}
+
+#[test]
+fn reuses_validator_facts_for_impossible_conditions() {
+    let diagnostics = diagnostics(
+        r#"
+        const check = (@notEqual(0) value: i32): void => {
+            if (value === 0) {
+                console.log(value);
+            }
+            if (value !== 0) {
+                console.log(value);
+            }
+        };
+        "#,
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "validator-decorations-impossible-condition"
+                && diagnostic.message.contains("value === 0")
+        }),
+        "expected impossible condition warning, got {diagnostics:#?}"
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "validator-decorations-redundant-condition"
+                && diagnostic.message.contains("value !== 0")
+        }),
+        "expected redundant condition warning, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn reuses_validator_bounds_and_length_facts_for_conditions() {
+    let diagnostics = diagnostics(
+        r#"
+        const check = (@min(1) @max(10) count: i32, @length(3) code: string): void => {
+            if (count < 1) {
+                console.log(count);
+            }
+            if (count <= 10) {
+                console.log(count);
+            }
+            if (code.length !== 3) {
+                console.log(code);
+            }
+        };
+        "#,
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "validator-decorations-impossible-condition"
+                && diagnostic.message.contains("count < 1")
+        }),
+        "expected impossible numeric bound warning, got {diagnostics:#?}"
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "validator-decorations-redundant-condition"
+                && diagnostic.message.contains("count <= 10")
+        }),
+        "expected redundant numeric bound warning, got {diagnostics:#?}"
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "validator-decorations-impossible-condition"
+                && diagnostic.message.contains("code.length !== 3")
+        }),
+        "expected impossible length warning, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn narrows_not_null_decorated_optional_parameters() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            const useName = (@notNull() name: string?): void => {
+                const concrete: string = name;
+                console.log(concrete);
+            };
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn validates_format_decorators_on_literal_call_arguments() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            const submit = (@email() email: string, @cpf() cpf: string, @cnpj() cnpj: string): void => {};
+            submit("ada@example.com", "123.456.789-09", "AB.CDE.F12/3456-80");
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    assert_error(
+        r#"
+        const submit = (@email() email: string): void => {};
+        submit("ada.example.com");
+        "#,
+        "validator-decorations-failed",
+    );
+    assert_error(
+        r#"
+        const submit = (@cpf() cpf: string): void => {};
+        submit("111.111.111-11");
+        "#,
+        "validator-decorations-failed",
+    );
+    assert_error(
+        r#"
+        const submit = (@cnpj() cnpj: string): void => {};
+        submit("AB.CDE.F12/3456-81");
+        "#,
+        "validator-decorations-failed",
+    );
+}
+
+#[test]
+fn skips_static_validator_diagnostics_for_dynamic_values() {
+    let diagnostics = diagnostics(
+        r#"
+            interface ProductFilter {
+                @min(5)
+                limit: i32;
+
+                @minItems(2)
+                tags: string[];
+            }
+
+            const limit: i32 = 3;
+            const tags: string[] = ["a"];
+            const filter: ProductFilter = {
+                limit: limit,
+                tags: tags,
+            };
+            "#,
+    );
+    assert!(diagnostics
+        .iter()
+        .all(|diagnostic| diagnostic.code != "validator-decorations-failed"));
+    assert!(diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "unhandled-throw"));
+}
+
+#[test]
+fn validates_decorated_inline_object_literal_values() {
+    assert_error(
+        r#"
+        type ProductFilter = {
+            @notEmpty()
+            query: string;
+        };
+
+        const filter: ProductFilter = {
+            query: "",
+        };
+        "#,
+        "validator-decorations-failed",
+    );
+}
+
+#[test]
+fn validates_decorated_object_literal_arguments_when_literal() {
+    assert_error(
+        r#"
+        interface ProductFilter {
+            @maxItems(2)
+            tags: string[];
+        }
+
+        const search = (filter: ProductFilter): void => {};
+        search({
+            tags: ["a", "b", "c"],
+        });
+        "#,
+        "validator-decorations-failed",
+    );
+}
+
+#[test]
+fn rejects_wrong_call_arity_and_argument_type() {
+    let source = r#"
+        const add = (a: i32, b: i32): i32 => a + b;
+        add("10");
+    "#;
+    assert_error(source, "E0061");
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn rejects_wrong_return_type() {
+    assert_error("const greet = (): i32 => { return \"hello\"; };", "E0308");
+}
+
+#[test]
+fn rejects_missing_return_path() {
+    assert_error("const value = (): i32 => { const x: i32 = 1; };", "E0310");
+}
+
+#[test]
+fn accepts_async_function_returning_promise_payload() {
+    let source = r#"
+        async function load(): Promise<i32> {
+            return 42;
+        }
+
+        const useLoad = async (value: Promise<i32>): Promise<i32> => {
+            return await value;
+        };
+
+        const inferred = async () => 42;
+        const inferredVoid = async (): Promise<void> => {};
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_owned_string_arrays_and_nested_objects_as_async_payloads() {
+    let source = r#"
+        interface Metadata { label: string; aliases: string[]; }
+        interface Result { status: i32; metadata: Metadata; }
+
+        async function labels(): Promise<string[]> {
+            return ["ready", "done"];
+        }
+
+        async function result(): Promise<Result> {
+            return {
+                status: 200,
+                metadata: { label: "ready", aliases: ["ok"] },
+            };
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn reports_async_closure_captures_before_codegen() {
+    let source = r#"
+        function setup(): void {
+            const values: Set<i32> = new Set<i32>();
+            const calculate = async (): Promise<i32> => values.size;
+            console.log(values.size);
+        }
+    "#;
+    let diagnostics = diagnostics(source);
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-unsupported-capture")
+        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
+    assert!(diagnostic.message.contains("`values`"));
+    assert_eq!(diagnostic.subject.as_deref(), Some("values"));
+}
+
+#[test]
+fn accepts_mutable_owned_async_string_locals() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let message: string = "before".toUpperCase();
+            await load();
+            message = "static";
+            message = "after".toUpperCase();
+            await load();
+            console.log(message);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_mutable_async_string_assignment_without_proven_ownership() {
+    let source = r#"
+        function message(): string { return "static"; }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let value: string = "before";
+            await load();
+            value = message();
+            console.log(value);
+        }
+    "#;
+    assert_error(source, "async-owned-local-unsupported");
+}
+
+#[test]
+fn accepts_owned_const_string_async_locals() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const message: string = "before".toUpperCase();
+            await load();
+            console.log(message);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_const_string_async_locals_without_proven_owned_storage() {
+    let source = r#"
+        function message(): string { return "static"; }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const value: string = message();
+            await load();
+            console.log(value);
+        }
+    "#;
+    assert_error(source, "async-owned-local-unsupported");
+}
+
+#[test]
+fn accepts_const_array_literals_across_async_suspensions() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const numbers: i32[] = [20, 22];
+            const labels: string[] = ["twenty", "two"];
+            await load();
+            console.log(numbers[0] + numbers[1]);
+            console.log(labels[0]);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_owned_dynamic_array_async_locals() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const labels: string[] = "twenty,two".split(",");
+            const source: i32[] = [20, 22];
+            const reversed: i32[] = source.toReversed();
+            await load();
+            console.log(labels[0]);
+            console.log(reversed[0] + reversed[1]);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_mutable_owned_copy_array_async_locals() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let values: i32[] = [20, 22];
+            await load();
+            values = values.toReversed();
+            await load();
+            console.log(values[0]);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_mutable_copy_array_assignment_without_proven_ownership() {
+    let source = r#"
+        function values(): i32[] { return [20, 22]; }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let current: i32[] = [20, 22];
+            await load();
+            current = values();
+            console.log(current[0]);
+        }
+    "#;
+    assert_error(source, "async-owned-local-unsupported");
+}
+
+#[test]
+fn accepts_mutable_string_array_async_locals_with_tracked_ownership() {
+    let source = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let labels: string[] = ["static", "array"];
+            await load();
+            labels = "owned,array".split(",");
+            await load();
+            labels = ["final", "static"];
+            console.log(labels[0]);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_mutable_string_array_assignment_without_element_ownership() {
+    let source = r#"
+        function labels(): string[] { return ["dynamic"]; }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let current: string[] = ["static"];
+            await load();
+            current = labels();
+            console.log(current[0]);
+        }
+    "#;
+    assert_error(source, "async-owned-local-unsupported");
+}
+
+#[test]
+fn rejects_element_and_in_place_mutation_of_async_string_array_locals() {
+    let indexed = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let labels: string[] = ["static"];
+            await load();
+            labels[0] = "changed";
+            console.log(labels[0]);
+        }
+    "#;
+    assert_error(indexed, "async-owned-local-unsupported");
+
+    let pushed = r#"
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let labels: string[] = ["static"];
+            await load();
+            labels.push("changed");
+            console.log(labels[0]);
+        }
+    "#;
+    assert_error(pushed, "async-owned-local-unsupported");
+}
+
+#[test]
+fn accepts_static_object_literals_across_async_suspensions() {
+    let source = r#"
+        interface Snapshot {
+            count: i32;
+            label: string;
+            tags: string[];
+        }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const snapshot: Snapshot = {
+                count: 42,
+                label: "ready",
+                tags: ["async", "frame"],
+            };
+            await load();
+            console.log(snapshot.count);
+            console.log(snapshot.label);
+            console.log(snapshot.tags[0]);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_recursive_owned_object_locals_across_async_suspensions() {
+    let dynamic = r#"
+        interface Snapshot { label: string; }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const snapshot: Snapshot = { label: "ready".toUpperCase() };
+            await load();
+            console.log(snapshot.label);
+        }
+    "#;
+    assert_eq!(diagnostics(dynamic), Vec::<CheckDiagnostic>::new());
+
+    let optional = r#"
+        interface Snapshot { count?: i32; }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            const snapshot: Snapshot = {};
+            await load();
+            console.log(snapshot.count ?? 0);
+        }
+    "#;
+    assert_eq!(diagnostics(optional), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_copy_awaits_nested_in_async_expressions() {
+    let source = r#"
+        async function value(): Promise<i32> { return 20; }
+        function add(left: i32, right: i32): i32 { return left + right; }
+        async function total(): Promise<i32> {
+            const doubled: i32 = (await value()) * 2;
+            console.log(add(doubled, await value()));
+            return add(await value(), 2);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_a_direct_await_inside_an_if_branch() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function run(enabled: boolean): Promise<void> {
+            if (enabled) {
+                console.log("before");
+                await pause();
+                console.log("after");
+            } else {
+                console.log("disabled");
+            }
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_a_direct_await_inside_a_while_body() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function run(): Promise<void> {
+            let count: i32 = 0;
+            while (count < 3) {
+                await pause();
+                count += 1;
+            }
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_a_direct_await_inside_a_copy_array_for_of_body() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function run(): Promise<void> {
+            const values: i32[] = [1, 2, 3];
+            for (const value of values) {
+                await pause();
+                console.log(value);
+            }
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_recursive_owned_async_parameter_frames() {
+    let source = r#"
+        async function optional(value?: i32): Promise<void> {}
+        async function rest(...values: i32[]): Promise<void> {}
+        async function destructured([value]: i32[]): Promise<void> {}
+        async function stringArray(values: string[]): Promise<void> {}
+        async function stringRest(...values: string[]): Promise<void> {}
+        async function stringPattern([value]: string[]): Promise<void> {}
+        async function nativeSize(value: usize): Promise<usize> { return value; }
+        interface Point { x: i32; y: i32; }
+        async function object({ x, y }: Point): Promise<void> {}
+        interface User { name: string; }
+        async function owned(value: User): Promise<void> {}
+        async function ownedPattern({ name }: User): Promise<void> {}
+        interface OwnedList { values: string[]; }
+        async function ownedList(value: OwnedList): Promise<void> {}
+        interface OwnedGroup { users: User[]; }
+        async function ownedGroup(value: OwnedGroup): Promise<void> {}
+        async function optionalOwned(value?: User): Promise<void> {}
+    "#;
+    let diagnostics = diagnostics(source);
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-parameter-frame-unsupported"),
+        "{diagnostics:#?}"
+    );
+    assert!(!diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "async-owned-parameter-unsupported"));
+}
+
+#[test]
+fn accepts_non_async_promise_delegation_and_rejects_a_non_promise_value() {
+    assert_eq!(
+        diagnostics(
+            r#"
+                function forward(value: Promise<i32>): Promise<i32> {
+                    return value;
+                }
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    assert_error("function invalid(): Promise<i32> { return 1; }", "E0308");
+}
+
+#[test]
+fn narrows_optional_and_union_payloads_before_the_owned_local_codegen_boundary() {
+    let source = r#"
+        async function inspectOptional(value: Promise<i32?>): Promise<void> {
+            const result = await value;
+            if (result) {
+                console.log(result + 1);
+            }
+        }
+
+        async function inspectUnion(value: Promise<boolean | i32>): Promise<void> {
+            const result = await value;
+            if (typeof result === "boolean") {
+                console.log(result);
+            } else {
+                console.log(result + 1);
+            }
+        }
+    "#;
+    let diagnostics = diagnostics(source);
+    assert_eq!(diagnostics, Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_promise_with_wrong_arity() {
+    assert_error(
+        "const value: Promise<i32, string> = 1;",
+        "promise-unknown-type",
+    );
+}
+
+#[test]
+fn rejects_user_declared_promise_type_name() {
+    assert_error("type Promise<T> = T;", "promise-native-shadow");
+    assert_error(
+        "interface Promise<T> { value: T; }",
+        "promise-native-shadow",
+    );
+    assert_error("const Promise = 1;", "promise-native-shadow");
+}
+
+#[test]
+fn reserves_native_async_error_type_names() {
+    assert_error(
+        "interface Error { message: string; }",
+        "async-error-native-shadow",
+    );
+    assert_error("type AggregateError = string;", "async-error-native-shadow");
+}
+
+#[test]
+fn rejects_imported_promise_alias() {
+    assert_error(
+        "import { LocalPromise as Promise } from \"./promise\";\n",
+        "promise-native-shadow",
+    );
+}
+
+#[test]
+fn rejects_async_function_without_promise_return() {
+    assert_error(
+        "async function load(): i32 { return 42; }",
+        "async-missing-promise-return",
+    );
+}
+
+#[test]
+fn rejects_await_outside_async_function() {
+    assert_error(
+        "const load = (value: Promise<i32>): i32 => await value;",
+        "async-await-outside-async",
+    );
+}
+
+#[test]
+fn rejects_await_on_non_promise_value() {
+    assert_error(
+        "async function load(value: i32): Promise<i32> { return await value; }",
+        "async-await-non-promise",
+    );
+}
+
+#[test]
+fn rejects_external_thenables_with_a_dedicated_diagnostic() {
+    assert_error(
+        "interface Thenable { then: (value: i32) => void; } async function load(value: Thenable): Promise<void> { await value; }",
+        "async-external-thenable",
+    );
+}
+
+#[test]
+fn types_native_promise_static_and_instance_methods() {
+    let source = r#"
+        async function ready(): Promise<i32> { return 21; }
+        function testCapability(): void {
+            const capability = Promise.withResolvers<i32>();
+            capability.resolve(42);
+            capability.reject({ message: "expected" });
+        }
+        async function main(): Promise<void> {
+            const direct = Promise.resolve(21);
+            const empty = Promise.resolve().then((): void => {});
+            const doubled = direct.then((value: i32): i32 => value * 2);
+            const recovered = doubled.catch((error: Error): i32 => 0);
+            const finalized = recovered.finally((): void => {});
+            const combined = Promise.all([ready(), ready()]);
+            const settled = Promise.allSettled([ready(), ready()]);
+            const fastest = Promise.race([ready(), ready()]);
+            const first = Promise.any([ready(), ready()]);
+            const explicitlyRejected = Promise.reject<i32>({ message: "expected" });
+            await finalized;
+            await combined;
+            await settled;
+            await fastest;
+            await first;
+            await explicitlyRejected;
+            await empty;
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn reports_async_specific_return_diagnostics() {
+    assert_error(
+        "async function load(): Promise<i32> { return \"wrong\"; }",
+        "async-return-type-mismatch",
+    );
+    assert_error(
+        "async function load(flag: boolean): Promise<i32> { if (flag) { return 42; } }",
+        "async-missing-return",
+    );
+}
+
+#[test]
+fn keeps_sync_return_diagnostics_inside_async_functions() {
+    assert_error(
+        "async function load(): Promise<void> { const nested = (): i32 => { return \"wrong\"; }; }",
+        "E0308",
+    );
+}
+
+#[test]
+fn rejects_a_discarded_async_function_promise() {
+    assert_error(
+        "async function load(): Promise<void> {} async function main(): Promise<void> { load(); }",
+        "async-unused-promise",
+    );
+    assert_eq!(
+        diagnostics(
+            "async function load(): Promise<void> {} async function main(): Promise<void> { await load(); }"
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn accepts_async_try_with_rejection_propagation() {
+    assert_eq!(
+        diagnostics("async function load(): Promise<void> { try { return; } catch (error: Error) { console.log(error.message); } }"),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn promise_reject_requires_a_native_error_reason() {
+    assert_error("const rejected = Promise.reject(42);", "E0308");
+    assert_eq!(
+        diagnostics("const failure: Error = { message: \"boom\" }; const rejected = Promise.reject(failure);"),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn rejects_undeclared_identifier() {
+    assert_error("missing();", "E0425");
+}
+
+#[test]
+fn rejects_duplicate_declaration_in_scope() {
+    assert_error(
+        "const main = (): void => { const x: i32 = 1; const x: i32 = 2; };",
+        "E0428",
+    );
+}
+
+#[test]
+fn accepts_for_of_over_array() {
+    let source = r#"
+        const main = (): void => {
+            const values: i32[] = [1, 2, 3];
+            let total: i32 = 0;
+            for (const value of values) {
+                total += value;
+            }
+            console.log(total);
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_for_of_over_non_array() {
+    let source = r#"
+        const main = (): void => {
+            const value: i32 = 1;
+            for (const item of value) {
+                console.log(item);
+            }
+        };
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn accepts_full_numeric_type_set_constants_and_explicit_conversions() {
+    let source = r#"
+        const signed: i128 = i128.MAX;
+        const tiny: i8 = i8.MIN;
+        const small: i16 = i16.MAX;
+        const byte: u8 = u8.MAX;
+        const word: u16 = u16.MAX;
+        // `isize`/`usize` are as wide as a pointer on the target machine, so they
+        // expose no `MIN`/`MAX` (see `pointer_sized_types_have_no_min_or_max`).
+        const pointerSigned: isize = -1;
+        const unsigned: u128 = u128.MAX;
+        const pointerUnsigned: usize = 0;
+        const unsignedMin: u64 = u64.MIN;
+        const floatMax: f128 = f128.MAX;
+        const promoted: f128 = unsigned as f128;
+        const narrowed: u32 = promoted as u32;
+        const signedAgain: i64 = narrowed as i64;
+        let names: string[] = ["Ada", "Grace"];
+        const count: usize = names.length;
+        const capacity: usize = names.capacity;
+        const textLength: usize = "tyrus".length;
+        const pushed: usize = names.push("Linus");
+        names.forEach((value: string, index: usize): void => {});
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_integer_literal_that_does_not_fit_its_annotation() {
+    assert_error("const byte: u8 = 300;", "E0706");
+    assert_error("const small: i16 = 40000;", "E0706");
+    assert_error("const tiny: i8 = -129;", "E0706");
+    // The check is not about the new widths only: it closes the same hole on
+    // every integer type, where the value used to wrap silently.
+    assert_error("const wide: i32 = 3000000000;", "E0706");
+}
+
+#[test]
+fn accepts_integer_literals_at_the_bounds_of_the_narrow_types() {
+    let source = r#"
+        const tiny: i8 = -128;
+        const tinyMax: i8 = 127;
+        const small: i16 = -32768;
+        const byte: u8 = 255;
+        const word: u16 = 65535;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_out_of_range_literal_in_argument_and_object_field() {
+    assert_error(
+        "const take = (byte: u8): void => {};\nconst main = (): void => { take(300); };",
+        "E0706",
+    );
+    assert_error(
+        "interface Pixel { red: u8; }\nconst p: Pixel = { red: 300 };",
+        "E0706",
+    );
+}
+
+#[test]
+fn accepts_a_char_written_as_a_one_character_literal() {
+    let source = r#"
+        const letter: char = 'A';
+        const quoted: char = "B";
+        const emoji: char = '😀';
+        const code: u32 = letter as u32;
+        const back: char = code as char;
+        const maybe: char? = code as char?;
+        const text: string = letter as string;
+        const upper: char = letter.toUpperCase();
+        const digit: boolean = letter.isDigit();
+        const letters: char[] = "hello".chars();
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_a_char_literal_that_is_not_one_character() {
+    assert_error("const letter: char = 'ab';", "E0708");
+    assert_error("const letter: char = '';", "E0708");
+}
+
+#[test]
+fn rejects_unrelated_conversions_involving_char() {
+    // A `string` is not a character, and a float is not a code point.
+    assert_error(
+        "const text: string = \"ab\";\nconst letter: char = text as char;",
+        "E0605",
+    );
+    assert_error(
+        "const ratio: f64 = 1.5;\nconst letter: char = ratio as char;",
+        "E0605",
+    );
+}
+
+#[test]
+fn rejects_min_and_max_on_pointer_sized_types() {
+    assert_error("const limit: usize = usize.MAX;", "E0707");
+    assert_error("const low: isize = isize.MIN;", "E0707");
+}
+
+#[test]
+fn accepts_optional_object_properties_and_immutable_updates() {
+    let source = r#"
+        interface User {
+            name: string;
+            age: i32;
+            nickname?: string;
+        }
+
+        const user: User = { name: "Ada", age: 36 };
+        const renamed: User = { ...user, name: "Grace" };
+        const withNickname: User = { ...renamed, nickname: "Amazing Grace" };
+        const nickname: string? = withNickname.nickname;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_const_assertions_with_literal_and_readonly_types() {
+    let source = r#"
+        interface Config {
+            readonly mode: "dev";
+            readonly ports: readonly i32[];
+        }
+
+        const status: "ready" = "ready" as const;
+        const config: Config = { mode: "dev", ports: [3000, 3001] } as const;
+        const mode: "dev" = config.mode;
+        const first: i32 = config.ports[0];
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_mutation_of_const_asserted_array() {
+    let source = r#"
+        let ports: readonly i32[] = [3000, 3001] as const;
+        ports.push(3002);
+    "#;
+    assert_error(source, "E2540");
+}
+
+#[test]
+fn rejects_assigning_a_readonly_array_to_a_mutable_array() {
+    // A readonly array must not be laundered into a mutable binding that could
+    // then mutate it.
+    let source = r#"
+        const readonlyPorts: readonly i32[] = [3000, 3001];
+        let ports: i32[] = readonlyPorts;
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn rejects_assigning_a_const_asserted_array_to_a_mutable_array() {
+    let source = r#"
+        const ports: i32[] = [3000, 3001] as const;
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn accepts_assigning_a_readonly_array_to_a_readonly_array() {
+    let source = r#"
+        const readonlyPorts: readonly i32[] = [3000, 3001];
+        const alias: readonly i32[] = readonlyPorts;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_a_const_asserted_object_assigned_to_a_mutable_interface() {
+    // Readonly object properties stay assignable to a mutable interface, matching
+    // TypeScript; only readonly arrays/tuples are held back.
+    let source = r#"
+        interface Config {
+            mode: string;
+            port: i32;
+        }
+
+        const config: Config = { mode: "dev", port: 3000 } as const;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn reads_fields_through_a_deeply_readonly_value() {
+    let source = r#"
+        interface Address {
+            city: string;
+        }
+
+        interface User {
+            name: string;
+            tags: string[];
+            address: Address;
+        }
+
+        function getUser(): User {
+            return { name: "Ada", tags: ["a"], address: { city: "Rio" } };
+        }
+
+        const user: readonly User = getUser();
+        const name: string = user.name;
+        const city: string = user.address.city;
+        const present: boolean = user.tags.includes("a");
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_mutating_method_on_a_readonly_array_field() {
+    let source = r#"
+        interface User {
+            tags: string[];
+        }
+
+        function getUser(): User {
+            return { tags: ["a"] };
+        }
+
+        const user: readonly User = getUser();
+        user.tags.push("b");
+    "#;
+    assert_error(source, "E2540");
+}
+
+#[test]
+fn rejects_mutating_method_through_a_readonly_array_index() {
+    let source = r#"
+        interface User {
+            tags: string[];
+        }
+
+        function getUsers(): User[] {
+            return [{ tags: ["a"] }];
+        }
+
+        const users: readonly User[] = getUsers();
+        users[0].tags.push("b");
+    "#;
+    assert_error(source, "E2540");
+}
+
+#[test]
+fn classifies_a_uniform_tuple_as_a_contiguous_run() {
+    let sequence = tuple_sequence(&[Type::I32, Type::I32]);
+    assert!(sequence.is_uniform());
+    assert_eq!(sequence.element(), Some(&Type::I32));
+}
+
+#[test]
+fn classifies_literal_positions_by_their_stored_type() {
+    // `1` and `2` are both `i32` in memory, so the tuple is still a contiguous
+    // run even though the two literal types differ.
+    let one = Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(1))));
+    let two = Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(2))));
+    let sequence = tuple_sequence(&[one, two]);
+    assert!(sequence.is_uniform());
+    assert_eq!(sequence.element(), Some(&Type::I32));
+}
+
+#[test]
+fn classifies_a_mixed_tuple_as_a_union_of_its_positions() {
+    let sequence = tuple_sequence(&[Type::I32, Type::Str]);
+    assert!(!sequence.is_uniform());
+    assert_eq!(
+        sequence.element(),
+        Some(&Type::Union(vec![Type::I32, Type::Str]))
+    );
+}
+
+#[test]
+fn classifies_positions_of_different_widths_as_mixed() {
+    // Same family, different layout: `i32` and `i64` are not a contiguous run.
+    let sequence = tuple_sequence(&[Type::I32, Type::I64]);
+    assert!(!sequence.is_uniform());
+}
+
+#[test]
+fn classifies_an_empty_tuple_as_having_no_element() {
+    let sequence = tuple_sequence(&[]);
+    assert_eq!(sequence, TupleSequence::Empty);
+    assert_eq!(sequence.element(), None);
+}
+
+#[test]
+fn exposes_the_array_read_surface_on_a_tuple() {
+    let source = r#"
+        const point: [i32, i32, i32] = [10, 20, 30];
+        const has: boolean = point.includes(20);
+        const at: i64 = point.indexOf(30);
+        const size: usize = point.length;
+        const doubled: i32[] = point.map((value: i32): i32 => value * 2);
+        const big: boolean = point.some((value: i32): boolean => value > 25);
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn fills_an_array_from_a_tuple() {
+    let source = r#"
+        const point: [i32, i32] = [1, 2];
+        const mutable: i32[] = point;
+        const frozen: readonly i32[] = point;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn fills_a_readonly_array_from_a_readonly_tuple() {
+    let source = r#"
+        const point: readonly [i32, i32] = [1, 2];
+        const frozen: readonly i32[] = point;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_filling_a_mutable_array_from_a_readonly_tuple() {
+    // Rule 5 holds for tuples too: a readonly value must not reach a binding
+    // that could mutate it.
+    let source = r#"
+        const point: readonly [i32, i32] = [1, 2];
+        let mutable: i32[] = point;
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn rejects_filling_an_array_from_a_tuple_whose_positions_do_not_fit() {
+    let source = r#"
+        const pair: [i32, string] = [1, "a"];
+        const numbers: i32[] = pair;
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn transforming_methods_on_a_tuple_return_an_array() {
+    // The result may have a different length than the receiver, so the fixed
+    // length is not carried over: these produce a normal, growable array.
+    let source = r#"
+        const point: [i32, i32, i32] = [10, 20, 30];
+        const part: i32[] = point.slice(1);
+        const more: i32[] = point.concat([40]);
+        const patched: i32[] = point.with(0, 99);
+        const flipped: i32[] = point.toReversed();
+        const ordered: i32[] = point.toSorted();
+        const doubled: i32[] = point.map((value: i32): i32 => value * 2);
+        const large: i32[] = point.filter((value: i32): boolean => value > 15);
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn a_transforming_method_on_a_tuple_does_not_produce_a_tuple() {
+    // `slice` returns an array, so it cannot be bound back to a tuple type.
+    let source = r#"
+        const point: [i32, i32, i32] = [10, 20, 30];
+        const same: [i32, i32, i32] = point.slice(0);
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn exposes_the_array_surface_on_a_string_tuple() {
+    let source = r#"
+        const names: [string, string] = ["Ada", "Grace"];
+        const joined: string = names.join(", ");
+        const has: boolean = names.includes("Ada");
+        const upper: string[] = names.map((name: string): string => name.toUpperCase());
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_a_mutating_method_on_a_tuple() {
+    let source = r#"
+        let point: [i32, i32] = [1, 2];
+        point.push(3);
+    "#;
+    assert_error(source, "E2543");
+}
+
+#[test]
+fn rejects_sort_on_a_tuple_through_the_functional_path() {
+    // `sort` mutates in place but is dispatched as a functional method, so it
+    // needs the fixed-length rule too.
+    let source = r#"
+        let point: [i32, i32] = [1, 2];
+        point.sort();
+    "#;
+    assert_error(source, "E2543");
+}
+
+#[test]
+fn rejects_sort_on_a_readonly_array_bound_mutably() {
+    // The functional path used to skip the readonly gate entirely, so a readonly
+    // array could be sorted in place through a `let` binding.
+    let source = r#"
+        let ports: readonly i32[] = [3, 1, 2];
+        ports.sort();
+    "#;
+    assert_error(source, "E2540");
+}
+
+#[test]
+fn offers_no_sequence_surface_on_a_mixed_tuple() {
+    // The array surface needs one element type and a contiguous run; a mixed
+    // tuple has neither, so the method does not exist on it.
+    let source = r#"
+        const pair: [i32, string] = [1, "a"];
+        const has: boolean = pair.includes(1);
+    "#;
+    assert_error(source, "E0599");
+}
+
+#[test]
+fn iterates_a_tuple_with_for_of() {
+    let source = r#"
+        const point: [i32, i32, i32] = [10, 20, 30];
+        for (const value of point) {
+            const current: i32 = value;
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_iterating_a_mixed_tuple() {
+    // A mixed tuple has no single element to bind and no contiguous run to walk,
+    // so it is rejected in the checker rather than reaching codegen.
+    let source = r#"
+        const pair: [i32, string] = [1, "a"];
+        for (const value of pair) {
+            console.log(value);
+        }
+    "#;
+    assert_error(source, "E0277");
+}
+
+#[test]
+fn keeps_readonly_transitive_when_iterating_a_readonly_tuple() {
+    let source = r#"
+        interface User {
+            tags: string[];
+        }
+
+        function build(): [User, User] {
+            return [{ tags: ["a"] }, { tags: ["b"] }];
+        }
+
+        const users: readonly [User, User] = build();
+        for (const user of users) {
+            user.tags.push("c");
+        }
+    "#;
+    assert_error(source, "E2540");
+}
+
+#[test]
+fn rejects_mutating_method_on_a_readonly_for_of_element() {
+    let source = r#"
+        interface User {
+            tags: string[];
+        }
+
+        function getUsers(): User[] {
+            return [{ tags: ["a"] }];
+        }
+
+        const users: readonly User[] = getUsers();
+        for (const user of users) {
+            user.tags.push("b");
+        }
+    "#;
+    assert_error(source, "E2540");
+}
+
+#[test]
+fn reads_fields_of_a_readonly_for_of_element() {
+    let source = r#"
+        interface User {
+            name: string;
+            tags: string[];
+        }
+
+        function getUsers(): User[] {
+            return [{ name: "Ada", tags: ["a"] }];
+        }
+
+        const users: readonly User[] = getUsers();
+        for (const user of users) {
+            const name: string = user.name;
+            const present: boolean = user.tags.includes("a");
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_field_assignment_on_a_mutable_object() {
+    let source = r#"
+        interface Point {
+            x: i64;
+            y: i64;
+        }
+
+        let p: Point = { x: 1, y: 2 };
+        p.x = 10;
+        p.y += 5;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_assignment_to_a_readonly_property() {
+    let source = r#"
+        interface User {
+            readonly id: i64;
+            name: string;
+        }
+
+        let user: User = { id: 1, name: "Ada" };
+        user.id = 2;
+    "#;
+    assert_error(source, "E2542");
+}
+
+#[test]
+fn rejects_field_assignment_through_a_deeply_readonly_value() {
+    let source = r#"
+        interface User {
+            id: i64;
+        }
+
+        function build(): User {
+            return { id: 1 };
+        }
+
+        let user: readonly User = build();
+        user.id = 2;
+    "#;
+    assert_error(source, "E2541");
+}
+
+#[test]
+fn rejects_field_assignment_through_a_const_binding() {
+    let source = r#"
+        interface User {
+            id: i64;
+        }
+
+        const user: User = { id: 1 };
+        user.id = 2;
+    "#;
+    assert_error(source, "E0384");
+}
+
+#[test]
+fn rejects_field_assignment_with_a_mismatched_value() {
+    let source = r#"
+        interface User {
+            id: i64;
+        }
+
+        let user: User = { id: 1 };
+        user.id = "two";
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn rejects_const_assertion_on_non_literal_expression() {
+    let source = r#"
+        const value: i32 = 42;
+        const frozen: i32 = value as const;
+    "#;
+    assert_error(source, "E1355");
+}
+
+#[test]
+fn rejects_borrow_expression_assigned_to_owned_type() {
+    let source = r#"
+        const name: string = "TitenQ";
+        const borrowed: string = &name;
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn accepts_explicit_reference_bindings() {
+    let source = r#"
+        let count: i32 = 1;
+        const borrowed: &i32 = &count;
+        const mutableBorrowed: &mut i32 = &mut count;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_excess_object_properties() {
+    let source = r#"
+        interface User {
+            name: string;
+        }
+
+        const user: User = { name: "Ada", age: 36 };
+    "#;
+    assert_error(source, "E2353");
+}
+
+#[test]
+fn rejects_missing_required_object_property_with_specific_diagnostic() {
+    let source = r#"
+        interface User {
+            name: string;
+            age: i32;
+        }
+
+        const user: User = { name: "Ada" };
+    "#;
+    let diagnostics = diagnostics(source);
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2741"
+                && diagnostic.message
+                    == "property `age` is missing in object literal for type `User`"
+                && diagnostic.subject.as_deref() == Some("user")
+        }),
+        "expected missing-property diagnostic on `user`, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn rejects_unknown_object_update_property() {
+    let source = r#"
+        interface User {
+            name: string;
+        }
+
+        const user: User = { name: "Ada" };
+        const renamed: User = { ...user, nickname: "Ada" };
+    "#;
+    assert_error(source, "E0609");
+}
+
+#[test]
+fn rejects_match_array_patterns_before_codegen() {
+    let source = r#"
+        const values: i32[] = [1, 2];
+        match (values) {
+            when ([first]) => {
+                console.log(first);
+            }
+        }
+    "#;
+    assert_error(source, "E0658");
+}
+
+#[test]
+fn accepts_exhaustive_match_over_discriminated_union() {
+    let source = r#"
+        type Result =
+            | { tag: "success"; data: string }
+            | { tag: "error"; message: string };
+
+        const result: Result = { tag: "success", data: "ok" };
+        match (result) {
+            when ({ tag: "success", data }) => {
+                console.log(data);
+            }
+            when ({ tag: "error", message }) => {
+                console.log(message);
+            }
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_non_exhaustive_match_over_discriminated_union() {
+    let source = r#"
+        type Result =
+            | { tag: "success"; data: string }
+            | { tag: "error"; message: string };
+
+        const result: Result = { tag: "success", data: "ok" };
+        match (result) {
+            when ({ tag: "success", data }) => {
+                console.log(data);
+            }
+        }
+    "#;
+    assert_error(source, "E0004");
+}
+
+#[test]
+fn warns_on_unreachable_match_arm() {
+    let source = r#"
+        type Status = "ready" | "failed";
+        const status: Status = "ready";
+
+        match (status) {
+            _ => {
+                console.log("any");
+            }
+            when ("ready") => {
+                console.log("ready");
+            }
+        }
+    "#;
+    assert_error(source, "W0002");
+}
+
+#[test]
+fn guarded_match_arm_does_not_make_match_exhaustive() {
+    let source = r#"
+        type Result =
+            | { tag: "success"; data: string }
+            | { tag: "error"; message: string };
+
+        const result: Result = { tag: "success", data: "ok" };
+        match (result) {
+            when ({ tag: "success", data }) if (data === "ok") => {
+                console.log(data);
+            }
+            when ({ tag: "error", message }) => {
+                console.log(message);
+            }
+        }
+    "#;
+    assert_error(source, "E0004");
+}
+
+#[test]
+fn throw_type_checked_against_catch_clause() {
+    let source = r#"
+        const main = (): void => {
+            try {
+                throw "error message";
+            } catch (e: string) {
+                console.log(e);
+            }
+        };
+    "#;
+    let d = diagnostics(source);
+    assert!(d.is_empty(), "expected no type errors: {d:#?}");
+}
+
+#[test]
+fn throw_type_mismatch_is_an_error() {
+    let source = r#"
+        const main = (): void => {
+            try {
+                throw 42;
+            } catch (e: string) {
+                console.log(e);
+            }
+        };
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn catch_binding_is_in_scope() {
+    let source = r#"
+        const main = (): void => {
+            try {
+                throw "oops";
+            } catch (err: string) {
+                console.log(err);
+            }
+        };
+    "#;
+    let d = diagnostics(source);
+    assert!(d.is_empty(), "catch binding should be in scope: {d:#?}");
+}
+
+#[test]
+fn try_catch_finally_no_errors() {
+    let source = r#"
+        const main = (): void => {
+            try {
+                throw "problem";
+            } catch (e: string) {
+                console.log(e);
+            } finally {
+                console.log("done");
+            }
+        };
+    "#;
+    let d = diagnostics(source);
+    assert!(
+        d.is_empty(),
+        "try/catch/finally should type-check cleanly: {d:#?}"
+    );
+}

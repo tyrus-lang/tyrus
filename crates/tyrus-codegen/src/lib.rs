@@ -1,0 +1,239 @@
+//! LLVM code generation for tyrus.
+//!
+//! The public facade owns the shared code-generation state. Implementation
+//! details are grouped by backend responsibility in sibling modules.
+
+use inkwell::attributes::{Attribute, AttributeLoc};
+use inkwell::basic_block::BasicBlock;
+use inkwell::builder::Builder;
+use inkwell::context::Context;
+use inkwell::intrinsics::Intrinsic;
+use inkwell::module::Module;
+use inkwell::targets::TargetMachine;
+use inkwell::types::{
+    BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType, PointerType, StructType,
+};
+use inkwell::values::{
+    AsValueRef, BasicMetadataValueEnum, BasicValueEnum, FloatValue, FunctionValue, GlobalValue,
+    IntValue, PointerValue, StructValue,
+};
+use inkwell::IntPredicate;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use tyrus_core::ast::*;
+use tyrus_core::env::EnvSchema;
+
+mod arrays;
+mod cli;
+mod core;
+mod crypto;
+mod env;
+mod expressions;
+mod filesystem;
+mod functional_arrays;
+mod helpers;
+mod http;
+mod maps;
+mod methods;
+mod statements;
+use statements::ThrownValue;
+mod strings;
+mod validators;
+
+use helpers::{
+    closure_captures, field_storage_type, infer_codegen_generics, is_float_type,
+    is_functional_array_method, is_integer_type, is_unsigned_int_type, mangle_type,
+    numeric_constant_type, substitute_type, transparent_codegen_type,
+};
+
+pub struct Codegen<'ctx> {
+    context: &'ctx Context,
+    module: Module<'ctx>,
+    builder: Builder<'ctx>,
+    /// Variable name to stack slot.
+    vars: Vec<HashMap<String, (PointerValue<'ctx>, Type)>>,
+    /// Track concrete value type for variables with union declared types.
+    /// Parallel to `vars` — same scope stack, same variable names.
+    var_concrete_types: Vec<HashMap<String, Type>>,
+    /// Variables known to be non-zero from validator facts in the current scope.
+    non_zero_vars: Vec<HashSet<String>>,
+    /// Heap closure environments owned by bindings in each lexical scope.
+    owned_closure_vars: Vec<HashSet<String>>,
+    /// Typed environment destructors for closures with recursively-owned captures.
+    owned_closure_drop_fns: Vec<HashMap<String, FunctionValue<'ctx>>>,
+    /// Synchronous locals that own C-allocated results returned by native crypto calls.
+    owned_native_vars: Vec<HashSet<String>>,
+    /// C-allocated native crypto temporaries awaiting transfer or end-of-expression cleanup.
+    pending_owned_native_results: Vec<(BasicValueEnum<'ctx>, Type)>,
+    /// Destructor emitted together with the most recent closure expression.
+    pending_closure_drop_fn: Option<FunctionValue<'ctx>>,
+    /// Declared functions.
+    fns: HashMap<String, FunctionValue<'ctx>>,
+    fn_signatures: HashMap<String, (Vec<Type>, Type)>,
+    async_functions: HashSet<String>,
+    fn_param_metadata: HashMap<String, Vec<Param>>,
+    generic_fns: HashMap<String, GenericFunctionDefinition>,
+    generic_specializations: HashMap<String, FunctionValue<'ctx>>,
+    type_substitutions: Vec<HashMap<String, Type>>,
+    return_types: Vec<Type>,
+    /// Result Promise for the currently emitted async poll function.
+    async_results: Vec<PointerValue<'ctx>>,
+    /// Heap-frame slots reserved for locals that cross an async suspension.
+    async_frame_slots: Vec<HashMap<String, (PointerValue<'ctx>, Type)>>,
+    /// Ownership bits paired with mutable string locals stored in async frames.
+    async_frame_string_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
+    /// Mutable Copy-element arrays whose frame-owned buffer must be replaced safely.
+    async_frame_tracked_copy_arrays: Vec<HashSet<String>>,
+    /// Cleanup modes paired with mutable string-array locals in async frames.
+    async_frame_string_array_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
+    /// Immutable recursively-owned locals whose frame slot uses generated clone/drop glue.
+    async_frame_owned_values: Vec<HashSet<String>>,
+    /// Storage strategy for each local persisted in the active async frame.
+    async_frame_local_storage: Vec<HashMap<String, core::AsyncLocalStorage>>,
+    /// Await expressions replaced by resumed payload slots while emitting a continuation.
+    async_await_values: Vec<HashMap<tyrus_core::span::Span, (PointerValue<'ctx>, Type)>>,
+    /// Types of the parameters and locals of an async body, resolved before any of
+    /// them has a slot. The suspension scan runs ahead of emission, so `load_var`
+    /// still answers `None` for a local the body declares later on; without these
+    /// types an `await` on such a local would not be recognized as a suspension.
+    async_prescan_types: HashMap<String, Type>,
+    type_aliases: HashMap<String, Type>,
+    interfaces: HashMap<String, Vec<Field>>,
+    /// Resolved enums, keyed by name, for member lowering and repr resolution.
+    enums: HashMap<String, ResolvedEnum>,
+    /// Monotonic suffix for anonymous function symbols.
+    arrow_fn_count: usize,
+    /// Where emission into `main` left off, which is not the last block appended
+    /// to it: a validated top-level declaration appends its failure block after
+    /// the block that carries on.
+    main_block: Option<BasicBlock<'ctx>>,
+    /// Loop nest stack: (continue_bb, break_bb)
+    loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
+    finally_scopes: Vec<FinallyScope>,
+    validation_cleanup_scopes: Vec<ValidationCleanupScope<'ctx>>,
+    /// Whether the binary is compiled with optimizations (release).
+    /// When false (debug), runtime checks for overflow and narrowing casts are added.
+    optimized: bool,
+    /// Startup work for the env schema (init + per-variable validation).
+    /// `take`n by the first `main` block, so it is emitted exactly once.
+    env_startup: Option<EnvStartup>,
+    /// Declared type of each env variable, for `process.env.<NAME>` lowering.
+    env_var_types: HashMap<String, Type>,
+    env_validation_mode: bool,
+    /// Logical field/index path while nested values are emitted.
+    validation_target_path: Vec<String>,
+    /// How deep inside a validated construction the emission is. Only the
+    /// outermost one opens and closes the issue collection: a nested object
+    /// literal contributes its issues to the operation that contains it instead
+    /// of throwing on its own, which is what makes an object report every field
+    /// that failed and not just the first nested one.
+    validation_depth: usize,
+    /// Pipeline topic values. The innermost value is used by `%`.
+    topic_values: Vec<(BasicValueEnum<'ctx>, Type)>,
+}
+
+#[derive(Clone)]
+struct FinallyScope {
+    body: Vec<Stmt>,
+    catches_throw: bool,
+    loop_depth: usize,
+}
+
+#[derive(Clone, Copy)]
+struct ValidationCleanupScope<'ctx> {
+    error_slot: PointerValue<'ctx>,
+    loop_depth: usize,
+    transferred: bool,
+}
+
+struct EnvStartup {
+    init: EnvInit,
+    vars: Vec<EnvStartupVar>,
+}
+
+enum EnvInit {
+    /// The `security.envFile` path, resolved by the binary relative to its
+    /// working directory.
+    File { path: String },
+    /// Sealed env startup resolves `.env.sealed` next to the current binary and
+    /// loads the project-specific private key from the OS config directory.
+    Sealed {
+        project_name: String,
+        fingerprint: String,
+    },
+}
+
+struct EnvStartupVar {
+    name: String,
+    ty: Type,
+    message: Option<String>,
+    decorators: Vec<ValidatorDecorator>,
+}
+
+pub struct SealedEnvMetadata {
+    pub project_name: String,
+    pub fingerprint: String,
+}
+
+#[derive(Clone)]
+struct GenericFunctionDefinition {
+    type_params: Vec<TypeParam>,
+    params: Vec<Param>,
+    ret_type: Type,
+    body: Vec<Stmt>,
+}
+
+/// Compiles a checked tyrus program to LLVM IR.
+pub fn compile(
+    program: &Program,
+    project_name: &str,
+    output_path: &str,
+    optimize: bool,
+) -> Result<(), String> {
+    compile_with_env(program, project_name, output_path, optimize, None)
+}
+
+/// Compiles a checked tyrus program to LLVM IR with an env schema: the
+/// generated `main` loads the env file, validates every declared variable, and
+/// `process.env.<NAME>` accesses lower to typed runtime getters.
+pub fn compile_with_env(
+    program: &Program,
+    project_name: &str,
+    output_path: &str,
+    optimize: bool,
+    env_schema: Option<&EnvSchema>,
+) -> Result<(), String> {
+    compile_with_env_options(
+        program,
+        project_name,
+        output_path,
+        optimize,
+        env_schema,
+        None,
+    )
+}
+
+pub fn compile_with_env_options(
+    program: &Program,
+    project_name: &str,
+    output_path: &str,
+    optimize: bool,
+    env_schema: Option<&EnvSchema>,
+    sealed_env: Option<&SealedEnvMetadata>,
+) -> Result<(), String> {
+    let context = Context::create();
+    let mut codegen = Codegen::new(&context, project_name, optimize);
+    if let Some(schema) = env_schema {
+        if let Some(sealed) = sealed_env {
+            codegen.set_sealed_env_schema(schema, sealed);
+        } else {
+            codegen.set_env_schema(schema);
+        }
+    }
+    codegen.compile(program, output_path)
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/codegen.rs"]
+#[allow(clippy::needless_borrows_for_generic_args)]
+mod tests;

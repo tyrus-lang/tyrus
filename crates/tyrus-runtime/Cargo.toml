@@ -1,0 +1,64 @@
+[package]
+name = "tyrus-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Native runtime services for Tyrus programs."
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[features]
+fuzzing = []
+benchmarking = []
+
+[dependencies]
+age.workspace = true
+axum.workspace = true
+directories.workspace = true
+figlet-rs.workspace = true
+inquire.workspace = true
+regex.workspace = true
+tyrus-validators = { path = "../tyrus-validators" }
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["net"] }
+tower-http.workspace = true
+zeroize.workspace = true
+argon2.workspace = true
+jsonwebtoken.workspace = true
+md-5.workspace = true
+hmac.workspace = true
+rand.workspace = true
+uuid.workspace = true
+ulid.workspace = true
+subtle.workspace = true
+getrandom.workspace = true
+aes-gcm.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+
+[dev-dependencies]
+criterion = "0.8.2"
+tower.workspace = true
+
+[[bench]]
+name = "crypto"
+harness = false
+required-features = ["benchmarking"]
+
+[[bench]]
+name = "crypto_allocations"
+harness = false
+required-features = ["benchmarking"]
+
+[[bench]]
+name = "crypto_timing"
+harness = false
+required-features = ["benchmarking"]
+
+[[bench]]
+name = "crypto_scalability"
+harness = false
+required-features = ["benchmarking"]

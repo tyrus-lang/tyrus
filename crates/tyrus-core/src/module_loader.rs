@@ -1,0 +1,1229 @@
+use crate::analysis::{
+    analyze_with_context, render_diagnostic, AnalyzeContext, DiagnosticSeverity,
+};
+use crate::ast::*;
+use crate::env::EnvSchema;
+use crate::parser::Parser;
+use crate::span::Span;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn fs_builtins() -> HashMap<String, ExportInfo> {
+    HashMap::from([
+        (
+            "readFileSync".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_readFileSync".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str, Type::Str],
+                    ret: Box::new(Type::Str),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "writeFileSync".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_writeFileSync".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str, Type::Str, Type::Str],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+    ])
+}
+
+fn http_builtins() -> HashMap<String, ExportInfo> {
+    HashMap::from([
+        (
+            "createRouter".to_string(),
+            ExportInfo {
+                target: "__tyrus_http_createRouter".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Named("HttpRouter".to_string())),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpStatus".to_string(),
+            ExportInfo {
+                target: "HttpStatus".to_string(),
+                ty: Type::Named("HttpStatus".to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: Some(http_status_enum()),
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpReply".to_string(),
+            ExportInfo {
+                target: "HttpReply".to_string(),
+                ty: Type::Named("HttpReply".to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpError".to_string(),
+            ExportInfo {
+                target: "HttpError".to_string(),
+                ty: Type::Named("HttpError".to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+    ])
+}
+
+pub fn http_status_enum() -> ResolvedEnum {
+    ResolvedEnum {
+        repr: Type::I32,
+        nominal: false,
+        members: vec![
+            ("Ok".to_string(), Expr::synthetic(ExprKind::IntLit(200))),
+            (
+                "Created".to_string(),
+                Expr::synthetic(ExprKind::IntLit(201)),
+            ),
+            (
+                "Accepted".to_string(),
+                Expr::synthetic(ExprKind::IntLit(202)),
+            ),
+            (
+                "NoContent".to_string(),
+                Expr::synthetic(ExprKind::IntLit(204)),
+            ),
+            (
+                "BadRequest".to_string(),
+                Expr::synthetic(ExprKind::IntLit(400)),
+            ),
+            (
+                "Unauthorized".to_string(),
+                Expr::synthetic(ExprKind::IntLit(401)),
+            ),
+            (
+                "Forbidden".to_string(),
+                Expr::synthetic(ExprKind::IntLit(403)),
+            ),
+            (
+                "NotFound".to_string(),
+                Expr::synthetic(ExprKind::IntLit(404)),
+            ),
+            (
+                "Conflict".to_string(),
+                Expr::synthetic(ExprKind::IntLit(409)),
+            ),
+            (
+                "UnprocessableEntity".to_string(),
+                Expr::synthetic(ExprKind::IntLit(422)),
+            ),
+            (
+                "TooManyRequests".to_string(),
+                Expr::synthetic(ExprKind::IntLit(429)),
+            ),
+            (
+                "InternalServerError".to_string(),
+                Expr::synthetic(ExprKind::IntLit(500)),
+            ),
+        ],
+    }
+}
+
+fn utils_builtins() -> HashMap<String, ExportInfo> {
+    HashMap::from([
+        (
+            "styleText".to_string(),
+            ExportInfo {
+                // `styleText` is polymorphic (three syntaxes) and resolved by
+                // shape in the type checker and codegen, so it carries a marker
+                // type and has no ordinary function signature.
+                target: "styleText".to_string(),
+                ty: Type::Named(crate::style_text::STYLE_TEXT_MARKER.to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "figlet".to_string(),
+            ExportInfo {
+                // `figlet` validates its literal font at compile time, so it also
+                // carries a marker type recognized by shape.
+                target: "figlet".to_string(),
+                ty: Type::Named(crate::figlet::FIGLET_MARKER.to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+    ])
+}
+
+fn cli_builtins() -> HashMap<String, ExportInfo> {
+    crate::cli::prompt_builtins()
+        .iter()
+        .map(|builtin| {
+            (
+                builtin.name.to_string(),
+                ExportInfo {
+                    target: builtin.target.to_string(),
+                    ty: crate::cli::prompt_type(builtin),
+                    interface_fields: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            )
+        })
+        .collect()
+}
+
+fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
+    match source {
+        "tyrus:fs" => Some(fs_builtins()),
+        "tyrus:http" => Some(http_builtins()),
+        "tyrus:utils" => Some(utils_builtins()),
+        "tyrus:cli" => Some(cli_builtins()),
+        "tyrus:tasks" => Some(HashMap::from([
+            (
+                "cancel".to_string(),
+                ExportInfo {
+                    target: crate::tasks::CANCEL_TARGET.to_string(),
+                    ty: crate::tasks::cancel_type(),
+                    interface_fields: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
+            (
+                "sleep".to_string(),
+                ExportInfo {
+                    target: crate::tasks::SLEEP_TARGET.to_string(),
+                    ty: crate::tasks::sleep_type(),
+                    interface_fields: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
+        ])),
+        "tyrus:crypto" => Some(crate::crypto::crypto_builtins()),
+        _ => None,
+    }
+}
+
+pub fn native_export_info(
+    source: &str,
+    name: &str,
+) -> Option<(Type, Option<Vec<Field>>, Option<Type>)> {
+    native_builtins(source).and_then(|builtins| {
+        builtins.get(name).map(|info| {
+            (
+                info.ty.clone(),
+                info.interface_fields.clone(),
+                info.type_alias_ty.clone(),
+            )
+        })
+    })
+}
+
+pub fn native_export_enum(source: &str, name: &str) -> Option<ResolvedEnum> {
+    native_builtins(source).and_then(|builtins| {
+        builtins
+            .get(name)
+            .and_then(|info| info.enum_info.as_ref().cloned())
+    })
+}
+
+pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Program, String> {
+    let entry = entry
+        .canonicalize()
+        .map_err(|error| format!("error: could not resolve `{}`: {error}", entry.display()))?;
+    ensure_tyrus_source(&entry)?;
+    // Confine imports to the project: the nearest ancestor with `tyrus.json`,
+    // else the entry's own directory. An import that resolves outside this root
+    // (`../../etc/...`) is rejected, so a compiled file cannot read arbitrary
+    // paths on the machine.
+    let root = project_root(&entry);
+    let mut loader = ModuleLoader {
+        env_schema,
+        root,
+        ..ModuleLoader::default()
+    };
+    loader.resolve_module(&entry, true)?;
+    Ok(Program {
+        imports: Vec::new(),
+        exports: Vec::new(),
+        items: loader.items,
+        tests: loader.tests,
+    })
+}
+
+/// The project root that imports must stay within: the nearest ancestor of
+/// `entry` containing `tyrus.json`, else the entry's directory.
+fn project_root(entry: &Path) -> PathBuf {
+    let mut dir = entry.parent();
+    while let Some(current) = dir {
+        if current.join("tyrus.json").is_file() {
+            return current.to_path_buf();
+        }
+        dir = current.parent();
+    }
+    entry
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf()
+}
+
+#[derive(Default)]
+struct ModuleLoader<'a> {
+    cache: HashMap<PathBuf, HashMap<String, ExportInfo>>,
+    /// Directory that every imported module must stay within (path traversal
+    /// guard). Empty only in the `Default` used by tests that never import.
+    root: PathBuf,
+    visiting: Vec<PathBuf>,
+    items: Vec<Item>,
+    next_module_id: usize,
+    /// Renamed names of `@test` functions across every module, in load order.
+    tests: Vec<String>,
+    /// Any module may read `process.env`, so the schema applies to all of them.
+    env_schema: Option<&'a EnvSchema>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ExportInfo {
+    pub(crate) target: String,
+    pub(crate) ty: Type,
+    pub(crate) interface_fields: Option<Vec<Field>>,
+    pub(crate) type_alias_ty: Option<Type>,
+    pub(crate) enum_info: Option<ResolvedEnum>,
+    pub(crate) throws: Vec<Type>,
+}
+
+impl ModuleLoader<'_> {
+    fn resolve_module(
+        &mut self,
+        path: &Path,
+        is_entry: bool,
+    ) -> Result<HashMap<String, ExportInfo>, String> {
+        ensure_tyrus_source(path)?;
+        // An import may not resolve outside the project root (path traversal).
+        if !is_entry && !self.root.as_os_str().is_empty() && !path.starts_with(&self.root) {
+            return Err(format!(
+                "error: import `{}` resolves outside the project root `{}`",
+                path.display(),
+                self.root.display()
+            ));
+        }
+        if let Some(exports) = self.cache.get(path) {
+            return Ok(exports.clone());
+        }
+        if let Some(start) = self.visiting.iter().position(|candidate| candidate == path) {
+            let mut cycle = self.visiting[start..]
+                .iter()
+                .map(|item| item.display().to_string())
+                .collect::<Vec<_>>();
+            cycle.push(path.display().to_string());
+            return Err(format!(
+                "error: circular module import: {}",
+                cycle.join(" -> ")
+            ));
+        }
+
+        self.visiting.push(path.to_path_buf());
+        let source = fs::read_to_string(path)
+            .map_err(|error| format!("error: could not read `{}`: {error}", path.display()))?;
+        // An imported module is parsed from its own source, so its nodes carry
+        // spans into that file rather than dummy ones.
+        let program = Parser::from_source(&source)
+            .map_err(|_| format!("error[lex] in `{}`: invalid token", path.display()))?
+            .parse_program()
+            .map_err(|error| format!("error[parse] in `{}`: {error}", path.display()))?;
+
+        let module_id = self.next_module_id;
+        self.next_module_id += 1;
+        let mut symbols = HashMap::new();
+        let mut import_types = HashMap::new();
+        let mut import_interfaces = HashMap::new();
+        let mut import_type_aliases = HashMap::new();
+        let mut import_enums = HashMap::new();
+        let mut import_throws = HashMap::new();
+        let mut occupied = HashSet::new();
+
+        for import in &program.imports {
+            let imported_symbols = if import.source.starts_with("tyrus:") {
+                native_builtins(&import.source).ok_or_else(|| {
+                    format!("error: unsupported native module `{}`", import.source)
+                })?
+            } else {
+                let dependency = resolve_local_path(path, &import.source)?;
+                self.resolve_module(&dependency, false)?
+            };
+
+            for specifier in &import.specifiers {
+                if !occupied.insert(specifier.local.clone()) {
+                    return Err(format!(
+                        "error: duplicate imported name `{}` in `{}`",
+                        specifier.local,
+                        path.display()
+                    ));
+                }
+                let target = imported_symbols.get(&specifier.imported).ok_or_else(|| {
+                    format!(
+                        "error: module `{}` does not export `{}`",
+                        import.source, specifier.imported
+                    )
+                })?;
+                symbols.insert(specifier.local.clone(), target.target.clone());
+                let ty = if target.enum_info.is_some() {
+                    Type::Named(specifier.local.clone())
+                } else {
+                    target.ty.clone()
+                };
+                import_types.insert(specifier.local.clone(), ty);
+                if let Some(fields) = &target.interface_fields {
+                    import_interfaces.insert(specifier.local.clone(), fields.clone());
+                }
+                if let Some(alias_ty) = &target.type_alias_ty {
+                    import_type_aliases.insert(specifier.local.clone(), alias_ty.clone());
+                }
+                if let Some(enum_info) = &target.enum_info {
+                    import_enums.insert(specifier.local.clone(), enum_info.clone());
+                }
+                if !target.throws.is_empty() {
+                    import_throws.insert(specifier.local.clone(), target.throws.clone());
+                }
+            }
+        }
+
+        let analysis = analyze_with_context(
+            &source,
+            AnalyzeContext {
+                import_types: Some(&import_types),
+                import_interfaces: Some(&import_interfaces),
+                import_type_aliases: Some(&import_type_aliases),
+                import_enums: Some(&import_enums),
+                import_throws: Some(&import_throws),
+                env_schema: self.env_schema,
+            },
+        );
+        let errors = analysis
+            .diagnostics
+            .iter()
+            // Definite-assignment violations are a warning in the editor but a
+            // hard error at build time, so promote that code here.
+            .filter(|diagnostic| {
+                diagnostic.severity == DiagnosticSeverity::Error
+                    || diagnostic.code == crate::definite_assignment::USE_BEFORE_ASSIGN
+            })
+            .collect::<Vec<_>>();
+        if !errors.is_empty() {
+            let rendered = errors
+                .into_iter()
+                .map(|diagnostic| render_diagnostic(path, &source, diagnostic))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(rendered);
+        }
+
+        let mut local_declarations = Vec::new();
+        for item in &program.items {
+            let Some(name) = item_name(item) else {
+                continue;
+            };
+            if !occupied.insert(name.to_string()) {
+                return Err(format!(
+                    "error: duplicate top-level name `{name}` in `{}`",
+                    path.display()
+                ));
+            }
+            let target = if is_entry {
+                name.to_string()
+            } else {
+                format!("__tyrus_module_{module_id}_{name}")
+            };
+            local_declarations.push((name.to_string(), target.clone(), item));
+            symbols.insert(name.to_string(), target);
+        }
+
+        let mut declarations = HashMap::new();
+        for (name, target, item) in local_declarations {
+            let info = ExportInfo {
+                target,
+                ty: item_type(item).unwrap(),
+                interface_fields: item_interface_fields(item),
+                type_alias_ty: item_type_alias_ty(item),
+                enum_info: item_enum_info(item),
+                throws: item_throws(item),
+            };
+            declarations.insert(name, info);
+        }
+
+        let mut exports = HashMap::new();
+        for exported in &program.exports {
+            let target = declarations.get(exported).ok_or_else(|| {
+                format!(
+                    "error: cannot export undeclared name `{exported}` from `{}`",
+                    path.display()
+                )
+            })?;
+            if exports.insert(exported.clone(), target.clone()).is_some() {
+                return Err(format!(
+                    "error: duplicate export `{exported}` in `{}`",
+                    path.display()
+                ));
+            }
+        }
+
+        // Record `@test` functions under their renamed (module-unique) names.
+        for test in &program.tests {
+            let renamed = symbols.get(test).cloned().unwrap_or_else(|| test.clone());
+            self.tests.push(renamed);
+        }
+        for (local, enum_info) in &import_enums {
+            let target = symbols.get(local).cloned().unwrap_or_else(|| local.clone());
+            if self
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::EnumDecl { name, .. } if name == &target))
+                || program
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, Item::EnumDecl { name, .. } if name == &target))
+            {
+                continue;
+            }
+            self.items.push(Item::EnumDecl {
+                span: Span::DUMMY,
+                name: target,
+                repr: enum_info.repr.clone(),
+                members: enum_info
+                    .members
+                    .iter()
+                    .map(|(name, value)| EnumMember {
+                        name: name.clone(),
+                        value: Some(value.clone()),
+                    })
+                    .collect(),
+            });
+        }
+        let mut renamer = Renamer::new(symbols);
+        self.items.extend(
+            program
+                .items
+                .into_iter()
+                .map(|item| renamer.rename_item(item)),
+        );
+        self.visiting.pop();
+        self.cache.insert(path.to_path_buf(), exports.clone());
+        Ok(exports)
+    }
+}
+
+fn resolve_local_path(importer: &Path, source: &str) -> Result<PathBuf, String> {
+    if !source.starts_with('.') {
+        return Err(format!(
+            "error: unsupported module `{source}`; use a relative path or a `tyrus:` module"
+        ));
+    }
+    let parent = importer.parent().unwrap_or_else(|| Path::new("."));
+    let mut candidate = parent.join(source);
+    if candidate.is_dir() {
+        candidate = candidate.join("index.tyr");
+    } else if candidate.extension().is_none() {
+        candidate.set_extension("tyr");
+    }
+    candidate.canonicalize().map_err(|error| {
+        format!(
+            "error: could not resolve module `{source}` from `{}`: {error}",
+            importer.display()
+        )
+    })
+}
+
+fn ensure_tyrus_source(path: &Path) -> Result<(), String> {
+    if path.extension().is_some_and(|extension| extension == "tyr") {
+        return Ok(());
+    }
+    Err(format!(
+        "error: unsupported source file `{}`; Tyrus source files must use the `.tyr` extension",
+        path.display()
+    ))
+}
+
+fn item_name(item: &Item) -> Option<&str> {
+    match item {
+        Item::FnDecl { name, .. }
+        | Item::Stmt(Stmt {
+            kind: StmtKind::VarDecl { name, .. },
+            ..
+        })
+        | Item::TypeAlias { name, .. }
+        | Item::InterfaceDecl { name, .. } => Some(name),
+        _ => None,
+    }
+}
+
+fn item_type(item: &Item) -> Option<Type> {
+    match item {
+        Item::FnDecl {
+            params, ret_type, ..
+        } => Some(Type::Function {
+            params: params.iter().map(|param| param.ty.clone()).collect(),
+            ret: Box::new(ret_type.clone()),
+        }),
+        Item::Stmt(Stmt {
+            kind: StmtKind::VarDecl { ty, .. },
+            ..
+        }) => Some(ty.clone()),
+        Item::TypeAlias { ty, .. } => Some(ty.clone()),
+        Item::InterfaceDecl { name, .. } => Some(Type::Named(name.clone())),
+        _ => None,
+    }
+}
+
+fn item_interface_fields(item: &Item) -> Option<Vec<Field>> {
+    match item {
+        Item::InterfaceDecl { fields, .. } => Some(fields.clone()),
+        _ => None,
+    }
+}
+
+fn item_throws(item: &Item) -> Vec<Type> {
+    let Item::FnDecl { params, throws, .. } = item else {
+        return Vec::new();
+    };
+    let mut effects = throws.clone();
+    if params.iter().any(|param| !param.decorators.is_empty())
+        && !effects
+            .iter()
+            .any(|ty| ty == &Type::Named("ValidationError".to_string()))
+    {
+        effects.push(Type::Named("ValidationError".to_string()));
+    }
+    effects
+}
+
+fn item_type_alias_ty(item: &Item) -> Option<Type> {
+    match item {
+        Item::TypeAlias { ty, .. } => Some(ty.clone()),
+        _ => None,
+    }
+}
+
+fn item_enum_info(item: &Item) -> Option<ResolvedEnum> {
+    match item {
+        Item::EnumDecl { repr, members, .. } => Some(resolve_enum(repr, members).0),
+        _ => None,
+    }
+}
+
+struct Renamer {
+    symbols: HashMap<String, String>,
+    scopes: Vec<HashSet<String>>,
+}
+
+impl Renamer {
+    fn new(symbols: HashMap<String, String>) -> Self {
+        Self {
+            symbols,
+            scopes: Vec::new(),
+        }
+    }
+
+    fn rename_item(&mut self, item: Item) -> Item {
+        match item {
+            Item::InterfaceDecl {
+                name,
+                mut type_params,
+                mut extends,
+                mut fields,
+                from_type_alias,
+                span,
+            } => {
+                self.rename_type_param_constraints(&mut type_params);
+                for ty in &mut extends {
+                    self.rename_type(ty);
+                }
+                for field in &mut fields {
+                    self.rename_type(&mut field.ty);
+                }
+                Item::InterfaceDecl {
+                    name: self.rename_global(&name),
+                    type_params,
+                    extends,
+                    fields,
+                    from_type_alias,
+                    span,
+                }
+            }
+            Item::TypeAlias {
+                name,
+                mut type_params,
+                mut ty,
+                mut merged_fields,
+                span,
+            } => {
+                self.rename_type_param_constraints(&mut type_params);
+                self.rename_type(&mut ty);
+                for field in &mut merged_fields {
+                    self.rename_type(&mut field.ty);
+                }
+                Item::TypeAlias {
+                    name: self.rename_global(&name),
+                    type_params,
+                    ty,
+                    merged_fields,
+                    span,
+                }
+            }
+            Item::EnumDecl {
+                name,
+                mut repr,
+                members,
+                span,
+            } => {
+                self.rename_type(&mut repr);
+                Item::EnumDecl {
+                    name: self.rename_global(&name),
+                    repr,
+                    members,
+                    span,
+                }
+            }
+            Item::FnDecl {
+                name,
+                is_async,
+                mut type_params,
+                mut params,
+                mut ret_type,
+                mut throws,
+                mut body,
+                span,
+            } => {
+                let renamed = self.rename_global(&name);
+                self.rename_type_param_constraints(&mut type_params);
+                for param in &mut params {
+                    self.rename_type(&mut param.ty);
+                }
+                self.rename_type(&mut ret_type);
+                for ty in &mut throws {
+                    self.rename_type(ty);
+                }
+                self.push_scope();
+                for param in &params {
+                    for name in param.pattern.binding_names() {
+                        self.declare_local(name);
+                    }
+                }
+                self.rename_stmts(&mut body);
+                self.pop_scope();
+                Item::FnDecl {
+                    name: renamed,
+                    is_async,
+                    type_params,
+                    params,
+                    ret_type,
+                    throws,
+                    body,
+                    span,
+                }
+            }
+            // Renaming a module's globals rewrites what the declaration says, not
+            // where it was written, so the original span carries over to the new
+            // node instead of being dropped.
+            Item::Stmt(Stmt {
+                kind:
+                    StmtKind::VarDecl {
+                        mutable,
+                        name,
+                        mut ty,
+                        mut value,
+                    },
+                span,
+            }) => {
+                self.rename_type(&mut ty);
+                if let Some(value) = &mut value {
+                    self.rename_expr(value);
+                }
+                Item::Stmt(Stmt {
+                    kind: StmtKind::VarDecl {
+                        mutable,
+                        name: self.rename_global(&name),
+                        ty,
+                        value,
+                    },
+                    span,
+                })
+            }
+            Item::Stmt(mut stmt) => {
+                self.rename_stmt(&mut stmt);
+                Item::Stmt(stmt)
+            }
+        }
+    }
+
+    fn rename_stmts(&mut self, statements: &mut [Stmt]) {
+        for statement in statements {
+            self.rename_stmt(statement);
+        }
+    }
+
+    fn rename_stmt(&mut self, statement: &mut Stmt) {
+        // Rewriting in place keeps the node's span: only the kind changes.
+        match &mut statement.kind {
+            StmtKind::VarDecl {
+                name, ty, value, ..
+            } => {
+                self.rename_type(ty);
+                if let Some(value) = value {
+                    self.rename_expr(value);
+                }
+                self.declare_local(name);
+            }
+            StmtKind::Assign { name, value, .. } => {
+                *name = self.rename_reference(name);
+                self.rename_expr(value);
+            }
+            StmtKind::IndexAssign { name, index, value } => {
+                *name = self.rename_reference(name);
+                self.rename_expr(index);
+                self.rename_expr(value);
+            }
+            StmtKind::FieldAssign { object, value, .. } => {
+                self.rename_expr(object);
+                self.rename_expr(value);
+            }
+            StmtKind::Return(Some(expr)) | StmtKind::Expr(expr) => self.rename_expr(expr),
+            StmtKind::Return(None) => {}
+            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::ArrayDestructure {
+                bindings, value, ..
+            }
+            | StmtKind::ObjectDestructure {
+                bindings, value, ..
+            } => {
+                self.rename_expr(value);
+                for binding in bindings {
+                    self.declare_local(&binding.name);
+                }
+            }
+            StmtKind::While { cond, body } => {
+                self.rename_expr(cond);
+                self.push_scope();
+                self.rename_stmts(body);
+                self.pop_scope();
+            }
+            StmtKind::DoWhile { body, cond } => {
+                self.push_scope();
+                self.rename_stmts(body);
+                self.pop_scope();
+                self.rename_expr(cond);
+            }
+            StmtKind::For {
+                init,
+                cond,
+                update,
+                body,
+            } => {
+                self.push_scope();
+                self.rename_stmt(init);
+                self.rename_expr(cond);
+                self.rename_stmt(update);
+                self.push_scope();
+                self.rename_stmts(body);
+                self.pop_scope();
+                self.pop_scope();
+            }
+            StmtKind::ForOf {
+                name,
+                iterable,
+                body,
+                ..
+            } => {
+                self.rename_expr(iterable);
+                self.push_scope();
+                self.declare_local(name);
+                self.rename_stmts(body);
+                self.pop_scope();
+            }
+            StmtKind::ForIn { name, object, body } => {
+                self.rename_expr(object);
+                self.push_scope();
+                self.declare_local(name);
+                self.rename_stmts(body);
+                self.pop_scope();
+            }
+            StmtKind::Switch {
+                expr,
+                cases,
+                default,
+            } => {
+                self.rename_expr(expr);
+                for case in cases {
+                    for stmt in &mut case.body {
+                        self.rename_stmt(stmt);
+                    }
+                }
+                if let Some(default_body) = default {
+                    self.rename_stmts(default_body);
+                }
+            }
+            StmtKind::Match {
+                expr,
+                arms,
+                default,
+            } => {
+                self.rename_expr(expr);
+                for arm in arms {
+                    if let Some(guard) = &mut arm.guard {
+                        self.rename_expr(guard);
+                    }
+                    self.rename_stmts(&mut arm.body);
+                }
+                if let Some(default_body) = default {
+                    self.rename_stmts(default_body);
+                }
+            }
+            StmtKind::Throw(expr) => {
+                self.rename_expr(expr);
+            }
+            StmtKind::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                self.rename_stmts(try_body);
+                self.rename_stmts(catch_body);
+                if let Some(stmts) = finally_body {
+                    self.rename_stmts(stmts);
+                }
+            }
+        }
+    }
+
+    fn rename_expr(&mut self, expr: &mut Expr) {
+        // Rewriting in place keeps the node's span: only the kind changes.
+        match &mut expr.kind {
+            ExprKind::ObjectLit(fields) => {
+                for (_, value) in fields {
+                    self.rename_expr(value);
+                }
+            }
+            ExprKind::ObjectUpdate { base, fields } => {
+                self.rename_expr(base);
+                for (_, value) in fields {
+                    self.rename_expr(value);
+                }
+            }
+            ExprKind::ArrayLit(values) => {
+                for value in values {
+                    self.rename_expr(value);
+                }
+            }
+            ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
+                self.rename_expr(object)
+            }
+            ExprKind::IndexAccess { object, index } => {
+                self.rename_expr(object);
+                self.rename_expr(index);
+            }
+            ExprKind::Ident(name) => *name = self.rename_reference(name),
+            ExprKind::Borrow { name, .. } => *name = self.rename_reference(name),
+            ExprKind::FnCall {
+                callee,
+                type_args,
+                args,
+            } => {
+                *callee = self.rename_reference(callee);
+                for ty in type_args {
+                    self.rename_type(ty);
+                }
+                for arg in args {
+                    self.rename_expr(arg);
+                }
+            }
+            ExprKind::BinOp { left, right, .. } => {
+                self.rename_expr(left);
+                self.rename_expr(right);
+            }
+            ExprKind::Pipeline { left, right } => {
+                self.rename_expr(left);
+                self.rename_expr(right);
+            }
+            ExprKind::Not(inner)
+            | ExprKind::Neg(inner)
+            | ExprKind::BitNot(inner)
+            | ExprKind::Typeof(inner)
+            | ExprKind::Unwrap(inner)
+            | ExprKind::Spread(inner) => self.rename_expr(inner),
+            ExprKind::TypeAssert { value, ty } => {
+                self.rename_expr(value);
+                self.rename_type(ty);
+            }
+            ExprKind::ConstAssert(inner) => self.rename_expr(inner),
+            ExprKind::PrefixIncr(inner)
+            | ExprKind::PrefixDecr(inner)
+            | ExprKind::PostfixIncr(inner)
+            | ExprKind::PostfixDecr(inner) => self.rename_expr(inner),
+            ExprKind::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                self.rename_expr(cond);
+                self.rename_expr(then_expr);
+                self.rename_expr(else_expr);
+            }
+            ExprKind::TemplateLit(parts) => {
+                for part in parts {
+                    if let TemplatePart::Expr(expr) = part {
+                        self.rename_expr(expr);
+                    }
+                }
+            }
+            ExprKind::MethodCall {
+                object,
+                type_args,
+                args,
+                ..
+            }
+            | ExprKind::OptionalMethodCall {
+                object,
+                type_args,
+                args,
+                ..
+            } => {
+                self.rename_expr(object);
+                for ty in type_args {
+                    self.rename_type(ty);
+                }
+                for arg in args {
+                    self.rename_expr(arg);
+                }
+            }
+            ExprKind::NewRegex { pattern, flags } => {
+                self.rename_expr(pattern);
+                if let Some(flags) = flags {
+                    self.rename_expr(flags);
+                }
+            }
+            ExprKind::NewSet { ty, initial } => {
+                if let Some(ty) = ty {
+                    self.rename_type(ty);
+                }
+                if let Some(initial) = initial {
+                    self.rename_expr(initial);
+                }
+            }
+            ExprKind::NewMap {
+                key,
+                value,
+                initial,
+            } => {
+                if let Some(key) = key {
+                    self.rename_type(key);
+                }
+                if let Some(value) = value {
+                    self.rename_type(value);
+                }
+                if let Some(initial) = initial {
+                    self.rename_expr(initial);
+                }
+            }
+            ExprKind::ArrowFn {
+                type_params,
+                params,
+                ret_type,
+                throws,
+                body,
+                ..
+            } => {
+                self.rename_type_param_constraints(type_params);
+                self.push_scope();
+                for param in params {
+                    self.rename_type(&mut param.ty);
+                    for name in param.pattern.binding_names() {
+                        self.declare_local(name);
+                    }
+                }
+                self.rename_type(ret_type);
+                for ty in throws {
+                    self.rename_type(ty);
+                }
+                self.rename_stmts(body);
+                self.pop_scope();
+            }
+            ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.rename_expr(cond);
+                self.push_scope();
+                self.rename_stmts(then_block);
+                self.pop_scope();
+                if let Some(block) = else_block {
+                    self.push_scope();
+                    self.rename_stmts(block);
+                    self.pop_scope();
+                }
+            }
+            ExprKind::In { key, object } => {
+                self.rename_expr(key);
+                self.rename_expr(object);
+            }
+            ExprKind::Await(inner) => {
+                self.rename_expr(inner);
+            }
+            ExprKind::StrLit(_)
+            | ExprKind::RegexLit { .. }
+            | ExprKind::IntLit(_)
+            | ExprKind::UIntLit(_)
+            | ExprKind::FloatLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::Null
+            | ExprKind::Topic => {}
+        }
+    }
+
+    fn rename_type(&mut self, ty: &mut Type) {
+        match ty {
+            Type::Named(name) => *name = self.rename_global(name),
+            Type::Array(inner)
+            | Type::Readonly(inner)
+            | Type::Ref(inner)
+            | Type::MutRef(inner)
+            | Type::Optional(inner)
+            | Type::KeyOf(inner)
+            | Type::Set(inner) => self.rename_type(inner),
+            Type::Tuple(elements) | Type::Union(elements) => {
+                for element in elements {
+                    self.rename_type(element);
+                }
+            }
+            Type::Function { params, ret } | Type::GenericFunction { params, ret, .. } => {
+                for param in params {
+                    self.rename_type(param);
+                }
+                self.rename_type(ret);
+            }
+            Type::Object(fields) => {
+                for field in fields {
+                    self.rename_type(&mut field.ty);
+                }
+            }
+            Type::Apply { name, args } => {
+                *name = self.rename_global(name);
+                for arg in args {
+                    self.rename_type(arg);
+                }
+            }
+            Type::Conditional {
+                check,
+                bound,
+                then,
+                otherwise,
+            } => {
+                self.rename_type(check);
+                self.rename_type(bound);
+                self.rename_type(then);
+                self.rename_type(otherwise);
+            }
+            Type::Map(key, value) => {
+                self.rename_type(key);
+                self.rename_type(value);
+            }
+            Type::TypeQuery(expr) | Type::Lit(expr) => self.rename_expr(expr),
+            Type::Infer
+            | Type::I8
+            | Type::I16
+            | Type::I32
+            | Type::I64
+            | Type::I128
+            | Type::Isize
+            | Type::U8
+            | Type::U16
+            | Type::U32
+            | Type::U64
+            | Type::U128
+            | Type::Usize
+            | Type::F32
+            | Type::F64
+            | Type::F128
+            | Type::Char
+            | Type::Bool
+            | Type::Regex
+            | Type::Str
+            | Type::Void
+            | Type::Generic(_)
+            | Type::Unknown
+            | Type::Never
+            | Type::InferVar(_) => {}
+        }
+    }
+
+    fn rename_type_param_constraints(&mut self, type_params: &mut [TypeParam]) {
+        for type_param in type_params {
+            if let Some(constraint) = &mut type_param.constraint {
+                self.rename_type(constraint);
+            }
+        }
+    }
+
+    fn rename_global(&self, name: &str) -> String {
+        self.symbols
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| name.to_string())
+    }
+
+    fn rename_reference(&self, name: &str) -> String {
+        if self.scopes.iter().rev().any(|scope| scope.contains(name)) {
+            name.to_string()
+        } else {
+            self.rename_global(name)
+        }
+    }
+
+    fn push_scope(&mut self) {
+        self.scopes.push(HashSet::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.scopes.pop();
+    }
+
+    fn declare_local(&mut self, name: &str) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_string());
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/module_loader.rs"]
+mod tests;

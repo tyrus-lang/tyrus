@@ -1,0 +1,822 @@
+use logos::Logos;
+use std::ops::Range;
+
+pub(crate) fn decode_string_content(source: &str) -> String {
+    let mut decoded = String::new();
+    let chars = source.chars().collect::<Vec<_>>();
+    let mut index = 0;
+    while index < chars.len() {
+        let character = chars[index];
+        index += 1;
+        if character != '\\' {
+            decoded.push(character);
+            continue;
+        }
+        if index >= chars.len() {
+            decoded.push('\\');
+            break;
+        }
+        let escaped = chars[index];
+        index += 1;
+        match escaped {
+            'n' => decoded.push('\n'),
+            'r' => decoded.push('\r'),
+            't' => decoded.push('\t'),
+            '0' => decoded.push('\0'),
+            'u' if matches!(chars.get(index), Some('{')) => {
+                index += 1;
+                let start = index;
+                while index < chars.len() && chars[index] != '}' {
+                    index += 1;
+                }
+                let closed = index < chars.len() && chars[index] == '}';
+                let hex = chars[start..index].iter().collect::<String>();
+                if closed {
+                    index += 1;
+                }
+                if let Ok(codepoint) = u32::from_str_radix(&hex, 16) {
+                    if let Some(character) = char::from_u32(codepoint) {
+                        decoded.push(character);
+                        continue;
+                    }
+                }
+                decoded.push_str("\\u{");
+                decoded.push_str(&hex);
+                if closed {
+                    decoded.push('}');
+                }
+            }
+            'u' if index + 4 <= chars.len() => {
+                let hex = chars[index..index + 4].iter().collect::<String>();
+                if hex.chars().all(|character| character.is_ascii_hexdigit()) {
+                    if let Ok(codepoint) = u32::from_str_radix(&hex, 16) {
+                        if (0xD800..=0xDBFF).contains(&codepoint)
+                            && index + 10 <= chars.len()
+                            && chars[index + 4] == '\\'
+                            && chars[index + 5] == 'u'
+                        {
+                            let low_hex = chars[index + 6..index + 10].iter().collect::<String>();
+                            if low_hex
+                                .chars()
+                                .all(|character| character.is_ascii_hexdigit())
+                            {
+                                if let Ok(low) = u32::from_str_radix(&low_hex, 16) {
+                                    if (0xDC00..=0xDFFF).contains(&low) {
+                                        let scalar =
+                                            0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
+                                        if let Some(character) = char::from_u32(scalar) {
+                                            decoded.push(character);
+                                            index += 10;
+                                            continue;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(character) = char::from_u32(codepoint) {
+                            decoded.push(character);
+                            index += 4;
+                            continue;
+                        }
+                    }
+                }
+                decoded.push_str("\\u");
+            }
+            '\\' => decoded.push('\\'),
+            '\'' => decoded.push('\''),
+            '"' => decoded.push('"'),
+            '`' => decoded.push('`'),
+            '$' => decoded.push('$'),
+            other => {
+                decoded.push('\\');
+                decoded.push(other);
+            }
+        }
+    }
+    decoded
+}
+
+fn decode_quoted_string(source: &str) -> String {
+    decode_string_content(&source[1..source.len() - 1])
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct RegexLiteral {
+    pub pattern: String,
+    pub flags: String,
+}
+
+fn decode_regex_literal(source: &str) -> RegexLiteral {
+    let mut escaped = false;
+    let mut closing = source.len() - 1;
+    for (index, character) in source.char_indices().skip(1) {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+            continue;
+        }
+        if character == '/' {
+            closing = index;
+            break;
+        }
+    }
+    RegexLiteral {
+        pattern: source[1..closing].to_string(),
+        flags: source[closing + 1..].to_string(),
+    }
+}
+
+fn decode_float(s: &str) -> Result<f64, ()> {
+    let value = s.parse::<f64>().map_err(|_| ())?;
+    if !value.is_finite() {
+        return Err(());
+    }
+    if !s.contains(['e', 'E']) {
+        let integer_digits = s.split('.').next().unwrap_or("").len();
+        if integer_digits > 15 {
+            return Err(());
+        }
+    }
+    Ok(value)
+}
+
+fn valid_digit_separators(digits: &str, group_size: usize) -> bool {
+    if digits.starts_with('_') || digits.ends_with('_') || digits.contains("__") {
+        return false;
+    }
+    let Some((first, rest)) = digits.split_once('_') else {
+        return true;
+    };
+    !first.is_empty()
+        && first.len() <= group_size
+        && rest
+            .split('_')
+            .all(|group| !group.is_empty() && group.len() == group_size)
+}
+
+fn decode_hex(s: &str) -> i128 {
+    let s = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap();
+    i128::from_str_radix(s.replace("_", "").as_str(), 16).unwrap_or(0)
+}
+
+fn decode_binary(s: &str) -> i128 {
+    let s = s
+        .strip_prefix("0b")
+        .or_else(|| s.strip_prefix("0B"))
+        .unwrap();
+    i128::from_str_radix(s.replace("_", "").as_str(), 2).unwrap_or(0)
+}
+
+fn decode_octal(s: &str) -> i128 {
+    let s = s
+        .strip_prefix("0o")
+        .or_else(|| s.strip_prefix("0O"))
+        .unwrap();
+    i128::from_str_radix(s.replace("_", "").as_str(), 8).unwrap_or(0)
+}
+
+fn decode_grouped_decimal(s: &str) -> Result<i128, ()> {
+    if !valid_digit_separators(s, 3) {
+        return Err(());
+    }
+    s.replace("_", "").parse::<i128>().map_err(|_| ())
+}
+
+fn normalized_decimal_overflow(s: &str) -> Option<String> {
+    if !s
+        .chars()
+        .all(|character| character.is_ascii_digit() || character == '_')
+    {
+        return None;
+    }
+    if !valid_digit_separators(s, 3) {
+        return None;
+    }
+    let normalized = s.replace("_", "");
+    let i128_max = i128::MAX.to_string();
+    (normalized.len() > i128_max.len()
+        || (normalized.len() == i128_max.len() && normalized > i128_max))
+        .then_some(normalized)
+}
+
+fn trim_source_range(source: &str, range: Range<usize>) -> Option<Range<usize>> {
+    let text = source.get(range.clone())?;
+    let start_offset = text.len() - text.trim_start().len();
+    let end_offset = text.trim_end().len();
+    (start_offset < end_offset).then_some(range.start + start_offset..range.start + end_offset)
+}
+
+fn skipped_numeric_token(
+    source: &str,
+    range: Range<usize>,
+) -> Option<Result<(Token, Range<usize>), LexError>> {
+    let range = trim_source_range(source, range)?;
+    let text = source.get(range.clone())?;
+    if text.starts_with("//") || text.starts_with("/*") {
+        return None;
+    }
+    if text.contains(['.', 'e', 'E']) && is_float_literal_shape(text) {
+        return Some(Ok((Token::FloatOverflowLit, range)));
+    }
+    if let Some(normalized) = normalized_decimal_overflow(text) {
+        return Some(Ok((Token::IntOverflowLit(normalized), range)));
+    }
+    if text.chars().any(|character| character.is_ascii_digit())
+        && text.chars().all(|character| {
+            character.is_ascii_digit() || matches!(character, '_' | '.' | 'e' | 'E' | '+' | '-')
+        })
+    {
+        return Some(Err(LexError { range }));
+    }
+    None
+}
+
+fn is_float_literal_shape(s: &str) -> bool {
+    let Some((integer, rest)) = s.split_once('.') else {
+        let Some((integer, exponent)) = s.split_once(['e', 'E']) else {
+            return false;
+        };
+        return !integer.is_empty() && !exponent.is_empty();
+    };
+    !integer.is_empty()
+        && rest
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_ascii_digit())
+}
+
+/// All tokens recognized by the tyrus lexer.
+/// Keywords are matched before the generic Ident rule.
+#[derive(Logos, Debug, PartialEq, Clone)]
+pub enum Token {
+    // ── Keywords ────────────────────────────────────────────────────────────
+    #[token("const")]
+    Const,
+
+    #[token("let")]
+    Let,
+
+    #[token("if")]
+    If,
+
+    #[token("else")]
+    Else,
+
+    #[token("return")]
+    Return,
+
+    #[token("while")]
+    While,
+
+    #[token("for")]
+    For,
+
+    #[token("of")]
+    Of,
+
+    #[token("in")]
+    In,
+
+    #[token("break")]
+    Break,
+
+    #[token("continue")]
+    Continue,
+
+    #[token("do")]
+    Do,
+
+    #[token("switch")]
+    Switch,
+
+    #[token("throw")]
+    Throw,
+
+    #[token("throws")]
+    Throws,
+
+    #[token("try")]
+    Try,
+
+    #[token("catch")]
+    Catch,
+
+    #[token("finally")]
+    Finally,
+
+    #[token("function")]
+    Function,
+
+    #[token("async")]
+    Async,
+
+    #[token("await")]
+    Await,
+
+    #[token("typeof")]
+    Typeof,
+
+    #[token("case")]
+    Case,
+
+    #[token("default")]
+    Default,
+
+    #[token("match")]
+    Match,
+
+    #[token("when")]
+    When,
+
+    #[token("import")]
+    Import,
+
+    #[token("export")]
+    Export,
+
+    #[token("interface")]
+    Interface,
+
+    #[token("enum")]
+    Enum,
+
+    #[token("type")]
+    Type,
+
+    #[token("from")]
+    From,
+
+    #[token("as")]
+    As,
+
+    #[token("extends")]
+    Extends,
+
+    #[token("null")]
+    Null,
+
+    // ── Types ────────────────────────────────────────────────────────────────
+    #[token("i8")]
+    TyI8,
+
+    #[token("i16")]
+    TyI16,
+
+    #[token("i32")]
+    TyI32,
+
+    #[token("i64")]
+    TyI64,
+
+    #[token("i128")]
+    TyI128,
+
+    #[token("isize")]
+    TyIsize,
+
+    #[token("u8")]
+    TyU8,
+
+    #[token("u16")]
+    TyU16,
+
+    #[token("u32")]
+    TyU32,
+
+    #[token("u64")]
+    TyU64,
+
+    #[token("u128")]
+    TyU128,
+
+    #[token("usize")]
+    TyUsize,
+
+    #[token("f32")]
+    TyF32,
+
+    #[token("f64")]
+    TyF64,
+
+    #[token("f128")]
+    TyF128,
+
+    #[token("char")]
+    TyChar,
+
+    #[token("boolean")]
+    TyBool,
+
+    #[token("string")]
+    TyString,
+
+    #[token("void")]
+    TyVoid,
+
+    #[token("unknown")]
+    TyUnknown,
+
+    #[token("never")]
+    TyNever,
+
+    #[token("readonly")]
+    Readonly,
+
+    #[token("new")]
+    New,
+
+    // ── Literals ─────────────────────────────────────────────────────────────
+    #[regex(r"[0-9]+\.[0-9]+(?:[eE][+-]?[0-9]+)?", |lex| decode_float(lex.slice()))]
+    #[regex(r"[0-9]+[eE][+-]?[0-9]+", |lex| decode_float(lex.slice()))]
+    FloatLit(f64),
+
+    FloatOverflowLit,
+
+    #[regex(r"0[xX][0-9a-fA-F_]+", |lex| decode_hex(lex.slice()))]
+    #[regex(r"0[bB][0-1_]+", |lex| decode_binary(lex.slice()))]
+    #[regex(r"0[oO][0-7_]+", |lex| decode_octal(lex.slice()))]
+    #[regex(r"[0-9][0-9_]*", |lex| decode_grouped_decimal(lex.slice()))]
+    IntLit(i128),
+
+    IntOverflowLit(String),
+
+    #[regex(r#""([^"\\]|\\.)*""#, |lex| decode_quoted_string(lex.slice()))]
+    #[regex(r"'([^'\\]|\\.)*'", |lex| decode_quoted_string(lex.slice()))]
+    StringLit(String),
+
+    #[regex(r"`([^`\\]|\\.)*`", |lex| {
+        let s = lex.slice();
+        s[1..s.len() - 1].to_string()
+    })]
+    TemplateLit(String),
+
+    RegexLit(RegexLiteral),
+
+    #[token("true")]
+    True,
+
+    #[token("false")]
+    False,
+
+    // ── Identifiers ──────────────────────────────────────────────────────────
+    #[regex(r"[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
+    Ident(String),
+
+    // ── Operators ────────────────────────────────────────────────────────────
+    #[token("===")]
+    EqEqEq,
+
+    #[token("!==")]
+    NotEqEq,
+
+    #[token("=>")]
+    Arrow,
+
+    #[token("=")]
+    Eq,
+
+    #[token("+=")]
+    PlusEq,
+
+    #[token("-=")]
+    MinusEq,
+
+    #[token("*=")]
+    StarEq,
+
+    #[token("/=")]
+    SlashEq,
+
+    #[token("%=")]
+    PercentEq,
+
+    #[token("**=")]
+    PowerEq,
+
+    #[token("&&=")]
+    AndEq,
+
+    #[token("||=")]
+    OrEq,
+
+    #[token("??=")]
+    NullCoalesceEq,
+
+    #[token("&=")]
+    AmpersandEq,
+
+    #[token("|=")]
+    PipeEq,
+
+    // Pipeline operator: `left |> right` injects `left` as the first argument
+    // of the call on the right. Longer than `|`, `||`, `|=`; logos picks it by
+    // maximal munch.
+    #[token("|>")]
+    PipeOperator,
+
+    #[token("^=")]
+    CaretEq,
+
+    #[token("<<=")]
+    ShlEq,
+
+    #[token(">>=")]
+    ShrEq,
+
+    #[token(">>>=")]
+    UShrEq,
+
+    #[token("**")]
+    Power,
+
+    #[token("++")]
+    PlusPlus,
+
+    #[token("--")]
+    MinusMinus,
+
+    #[token("+")]
+    Plus,
+
+    #[token("-")]
+    Minus,
+
+    #[token("*")]
+    Star,
+
+    #[token("/")]
+    Slash,
+
+    #[token("%")]
+    Percent,
+
+    #[token(">=")]
+    Gte,
+
+    #[token("<=")]
+    Lte,
+
+    #[token(">")]
+    Gt,
+
+    #[token("<")]
+    Lt,
+
+    #[token("&&")]
+    And,
+
+    #[token("||")]
+    Or,
+
+    #[token("!")]
+    Bang,
+
+    // ── Borrow / reference ───────────────────────────────────────────────────
+    #[token("&")]
+    Ampersand,
+
+    // ── Bitwise ───────────────────────────────────────────────────────────────
+    #[token("|")]
+    Pipe,
+
+    #[token("^")]
+    Caret,
+
+    #[token("~")]
+    Tilde,
+
+    #[token("<<")]
+    Shl,
+
+    #[token(">>")]
+    Shr,
+
+    #[token(">>>")]
+    UShr,
+
+    // ── Punctuation ──────────────────────────────────────────────────────────
+    #[token("...")]
+    Ellipsis,
+
+    #[token(".")]
+    Dot,
+
+    #[token("?.")]
+    OptChain,
+
+    #[token("??")]
+    NullCoalesce,
+
+    #[token("?")]
+    Question,
+
+    #[token("@")]
+    AtSign,
+
+    #[token(":")]
+    Colon,
+
+    #[token(",")]
+    Comma,
+
+    #[token(";")]
+    Semicolon,
+
+    #[token("(")]
+    LParen,
+
+    #[token(")")]
+    RParen,
+
+    #[token("{")]
+    LBrace,
+
+    #[token("}")]
+    RBrace,
+
+    #[token("[")]
+    LBracket,
+
+    #[token("]")]
+    RBracket,
+
+    // ── Skipped ──────────────────────────────────────────────────────────────
+    #[regex(r"//[^\n]*", logos::skip, allow_greedy = true)]
+    LineComment,
+
+    #[regex(r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/", logos::skip)]
+    BlockComment,
+
+    #[regex(r"[ \t\n\r]+", logos::skip)]
+    Whitespace,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LexError {
+    pub range: Range<usize>,
+}
+
+pub fn lex(source: &str) -> Result<Vec<Token>, LexError> {
+    Ok(lex_spanned(source)?
+        .into_iter()
+        .map(|(token, _)| token)
+        .collect())
+}
+
+pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError> {
+    let mut lexer = Token::lexer(source).spanned().peekable();
+    let mut tokens = Vec::new();
+    let mut cursor = 0;
+    while let Some((result, range)) = lexer.next() {
+        if range.start > cursor {
+            if let Some(skipped) = skipped_numeric_token(source, cursor..range.start) {
+                tokens.push(skipped?);
+            }
+        }
+        match result {
+            Ok(token) => {
+                if matches!(token, Token::Slash)
+                    && can_start_regex_literal(tokens.last().map(|(token, _)| token))
+                {
+                    if let Some((literal, end)) = scan_regex_literal(source, range.start) {
+                        tokens.push((Token::RegexLit(literal), range.start..end));
+                        while lexer
+                            .peek()
+                            .is_some_and(|(_, next_range)| next_range.start < end)
+                        {
+                            lexer.next();
+                        }
+                        cursor = end;
+                        continue;
+                    }
+                }
+                cursor = range.end;
+                tokens.push((token, range));
+            }
+            Err(_) => {
+                if source
+                    .get(range.clone())
+                    .is_some_and(is_float_literal_shape)
+                {
+                    tokens.push((Token::FloatOverflowLit, range));
+                    cursor = tokens.last().map(|(_, range)| range.end).unwrap_or(cursor);
+                    continue;
+                }
+                if let Some(normalized) = source
+                    .get(range.clone())
+                    .and_then(normalized_decimal_overflow)
+                {
+                    tokens.push((Token::IntOverflowLit(normalized), range));
+                    cursor = tokens.last().map(|(_, range)| range.end).unwrap_or(cursor);
+                    continue;
+                }
+                let Some((Token::Slash, slash_range)) = tokens.last().cloned() else {
+                    return Err(LexError { range });
+                };
+                let before_slash = tokens
+                    .get(tokens.len().saturating_sub(2))
+                    .map(|(token, _)| token);
+                if !can_start_regex_literal(before_slash) {
+                    return Err(LexError { range });
+                }
+                let Some((literal, end)) = scan_regex_literal(source, slash_range.start) else {
+                    return Err(LexError { range });
+                };
+                tokens.pop();
+                tokens.push((Token::RegexLit(literal), slash_range.start..end));
+                while lexer
+                    .peek()
+                    .is_some_and(|(_, next_range)| next_range.start < end)
+                {
+                    lexer.next();
+                }
+                cursor = end;
+            }
+        }
+    }
+    if cursor < source.len() {
+        if let Some(skipped) = skipped_numeric_token(source, cursor..source.len()) {
+            tokens.push(skipped?);
+        }
+    }
+    Ok(tokens)
+}
+
+fn can_start_regex_literal(previous: Option<&Token>) -> bool {
+    matches!(
+        previous,
+        None | Some(
+            Token::LParen
+                | Token::LBracket
+                | Token::LBrace
+                | Token::Comma
+                | Token::Colon
+                | Token::Eq
+                | Token::Arrow
+                | Token::Return
+                | Token::Await
+                | Token::AtSign
+                | Token::Question
+                | Token::NullCoalesce
+                | Token::Plus
+                | Token::Minus
+                | Token::Star
+                | Token::Slash
+                | Token::Percent
+                | Token::Bang
+                | Token::And
+                | Token::Or
+                | Token::Pipe
+                | Token::Caret
+                | Token::Ampersand
+                | Token::Tilde
+        )
+    )
+}
+
+fn scan_regex_literal(source: &str, start: usize) -> Option<(RegexLiteral, usize)> {
+    let mut escaped = false;
+    let mut in_class = false;
+    let mut closing = None;
+    for (offset, character) in source[start + 1..].char_indices() {
+        let index = start + 1 + offset;
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match character {
+            '\\' => escaped = true,
+            '[' => in_class = true,
+            ']' => in_class = false,
+            '/' if !in_class => {
+                closing = Some(index);
+                break;
+            }
+            '\n' | '\r' => return None,
+            _ => {}
+        }
+    }
+    let closing = closing?;
+    if closing == start + 1 {
+        return None;
+    }
+    let mut end = closing + 1;
+    for (offset, character) in source[end..].char_indices() {
+        if character.is_ascii_alphabetic() {
+            end = closing + 1 + offset + character.len_utf8();
+        } else {
+            break;
+        }
+    }
+    Some((decode_regex_literal(&source[start..end]), end))
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/lexer.rs"]
+mod tests;

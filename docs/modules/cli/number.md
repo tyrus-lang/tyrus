@@ -1,14 +1,14 @@
 ---
 title: number
-description: Read floating-point numeric input through rsts:cli.
+description: Read floating-point numeric input through tyrus:cli.
 ---
 
 # number
 
 `number` reads a floating-point value and returns `f64`.
 
-```rsts
-import { number } from "rsts:cli";
+```tyrus
+import { number } from "tyrus:cli";
 
 const ratio: f64 = number({
     message: "Ratio?",
@@ -18,6 +18,6 @@ const ratio: f64 = number({
 
 ## Signature
 
-```rsts
+```tyrus
 number(options: NumberOptions): f64
 ```

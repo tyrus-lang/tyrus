@@ -1,0 +1,1844 @@
+//! Language Server Protocol request and notification handlers.
+
+use super::*;
+
+#[tower_lsp::async_trait]
+impl LanguageServer for Backend {
+    async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
+        let root = params
+            .workspace_folders
+            .as_ref()
+            .and_then(|folders| folders.first())
+            .and_then(|folder| folder.uri.to_file_path().ok())
+            .or_else(|| params.root_uri.and_then(|uri| uri.to_file_path().ok()));
+        *self.workspace_root.write().await = root;
+
+        // The client mirrors `tyrus.format.enable` here; formatting is only
+        // advertised when enabled, so disabling it removes the capability.
+        let format_enable = params
+            .initialization_options
+            .as_ref()
+            .and_then(|options| options.get("formatEnable"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true);
+
+        Ok(InitializeResult {
+            capabilities: ServerCapabilities {
+                text_document_sync: Some(TextDocumentSyncCapability::Kind(
+                    TextDocumentSyncKind::FULL,
+                )),
+                hover_provider: Some(HoverProviderCapability::Simple(true)),
+                definition_provider: Some(OneOf::Left(true)),
+                references_provider: Some(OneOf::Left(true)),
+                rename_provider: Some(OneOf::Left(true)),
+                signature_help_provider: Some(SignatureHelpOptions {
+                    trigger_characters: Some(vec!["(".to_string(), ",".to_string()]),
+                    retrigger_characters: None,
+                    work_done_progress_options: WorkDoneProgressOptions::default(),
+                }),
+                completion_provider: Some(CompletionOptions {
+                    resolve_provider: Some(false),
+                    trigger_characters: Some(vec![
+                        ".".to_string(),
+                        "@".to_string(),
+                        "(".to_string(),
+                        "\"".to_string(),
+                    ]),
+                    ..CompletionOptions::default()
+                }),
+                inlay_hint_provider: Some(OneOf::Left(true)),
+                document_formatting_provider: format_enable.then_some(OneOf::Left(true)),
+                code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+                semantic_tokens_provider: Some(
+                    SemanticTokensServerCapabilities::SemanticTokensOptions(
+                        SemanticTokensOptions {
+                            legend: SemanticTokensLegend {
+                                // Index order must match SEMANTIC_TOKEN_PARAMETER
+                                // and SEMANTIC_TOKEN_KEYWORD below.
+                                token_types: vec![
+                                    SemanticTokenType::PARAMETER,
+                                    SemanticTokenType::KEYWORD,
+                                ],
+                                token_modifiers: vec![],
+                            },
+                            full: Some(SemanticTokensFullOptions::Bool(true)),
+                            range: None,
+                            work_done_progress_options: WorkDoneProgressOptions::default(),
+                        },
+                    ),
+                ),
+                ..ServerCapabilities::default()
+            },
+            server_info: Some(ServerInfo {
+                name: "tyrus-language-server".to_string(),
+                version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            }),
+        })
+    }
+
+    async fn initialized(&self, _: InitializedParams) {
+        self.reload_env().await;
+        self.client
+            .log_message(MessageType::INFO, "tyrus Language Server initialized")
+            .await;
+    }
+
+    async fn shutdown(&self) -> Result<()> {
+        Ok(())
+    }
+
+    async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
+        let uri = params.text_document.uri;
+        if !is_tyrus_uri(&uri) {
+            return Ok(None);
+        }
+        let Some(source) = self.documents.read().await.get(&uri).cloned() else {
+            return Ok(None);
+        };
+        // `tyrus-fmt.json` lives at the workspace root; fall back to the
+        // document's own directory when no workspace is open.
+        let config_dir = self.workspace_root.read().await.clone().or_else(|| {
+            uri.to_file_path()
+                .ok()
+                .and_then(|path| path.parent().map(Path::to_path_buf))
+        });
+        let config = match config_dir {
+            Some(dir) => tyrus_fmt::config::Config::load(&dir),
+            None => tyrus_fmt::config::Config::default(),
+        };
+        Ok(format_document_edits(&source, &config))
+    }
+
+    async fn did_open(&self, params: DidOpenTextDocumentParams) {
+        let document = params.text_document;
+        self.documents
+            .write()
+            .await
+            .insert(document.uri.clone(), document.text.clone());
+        if self.is_env_document(&document.uri).await {
+            self.reload_env_from_buffer(&document.uri, &document.text)
+                .await;
+            return;
+        }
+        // A non-tyrus, non-configured document (e.g. `.env.example`) gets no
+        // analysis.
+        if !is_tyrus_uri(&document.uri) {
+            return;
+        }
+        self.publish_analysis(document.uri, &document.text, Some(document.version))
+            .await;
+    }
+
+    async fn did_change(&self, params: DidChangeTextDocumentParams) {
+        let Some(change) = params.content_changes.into_iter().last() else {
+            return;
+        };
+        self.documents
+            .write()
+            .await
+            .insert(params.text_document.uri.clone(), change.text.clone());
+        if self.is_env_document(&params.text_document.uri).await {
+            self.reload_env_from_buffer(&params.text_document.uri, &change.text)
+                .await;
+            return;
+        }
+        if !is_tyrus_uri(&params.text_document.uri) {
+            return;
+        }
+        self.publish_analysis(
+            params.text_document.uri,
+            &change.text,
+            Some(params.text_document.version),
+        )
+        .await;
+    }
+
+    async fn did_close(&self, params: DidCloseTextDocumentParams) {
+        self.documents
+            .write()
+            .await
+            .remove(&params.text_document.uri);
+        // Closing the env document keeps its on-disk diagnostics; reload from
+        // disk instead of clearing them.
+        if self.is_env_document(&params.text_document.uri).await {
+            self.reload_env().await;
+            self.reanalyze_open_documents().await;
+            return;
+        }
+        self.client
+            .publish_diagnostics(params.text_document.uri, Vec::new(), None)
+            .await;
+    }
+
+    async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
+        // A change to the env file or tyrus.json can alter the env schema, which
+        // every document analysis depends on, so reload it before re-analyzing.
+        let env_relevant = params.changes.iter().any(|change| {
+            change.uri.path().rsplit('/').next().is_some_and(|name| {
+                name == "tyrus.json" || name == ".env" || name.starts_with(".env.")
+            })
+        });
+        if env_relevant {
+            self.reload_env().await;
+        }
+        let documents = self.documents.read().await.clone();
+        for (uri, source) in documents {
+            // Only tyrus sources are analyzed; the env document is refreshed by
+            // `reload_env`, and other files (`.env.example`) are not tyrus.
+            if !is_tyrus_uri(&uri) {
+                continue;
+            }
+            self.publish_analysis(uri, &source, None).await;
+        }
+    }
+
+    async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
+        let text_document = params.text_document_position_params;
+        let Some(source) = self.source(&text_document.text_document.uri).await else {
+            return Ok(None);
+        };
+        let offset = position_to_byte_offset(&source, text_document.position);
+        // In a `.env` document, only decorator hovers apply.
+        if self.is_env_document(&text_document.text_document.uri).await {
+            return Ok(
+                validator_hover_at(&source, offset).map(|(range, markdown)| Hover {
+                    contents: HoverContents::Markup(MarkupContent {
+                        kind: MarkupKind::Markdown,
+                        value: markdown,
+                    }),
+                    range: Some(byte_range_to_lsp(&source, range)),
+                }),
+            );
+        }
+        if !is_tyrus_uri(&text_document.text_document.uri) {
+            return Ok(None);
+        }
+        let analysis = self
+            .analyze_document(&text_document.text_document.uri, &source)
+            .await;
+        if let Some(diagnostic) = analysis.diagnostics.iter().find(|diagnostic| {
+            diagnostic.range.contains(&offset)
+                || diagnostic
+                    .related
+                    .iter()
+                    .any(|related| related.range.contains(&offset))
+        }) {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: diagnostic_hover_markdown(&source, diagnostic),
+                }),
+                range: Some(byte_range_to_lsp(&source, diagnostic.range.clone())),
+            }));
+        }
+        if let Some((range, markdown)) = validator_hover_at(&source, offset) {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }),
+                range: Some(byte_range_to_lsp(&source, range)),
+            }));
+        }
+        if let Some((range, markdown)) = native_promise_hover_at(&source, offset) {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }),
+                range: Some(byte_range_to_lsp(&source, range)),
+            }));
+        }
+        if let Some((range, markdown)) = native_crypto_member_hover_at(&source, offset) {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }),
+                range: Some(byte_range_to_lsp(&source, range)),
+            }));
+        }
+        let Some(symbol) = analysis.symbol_at(offset) else {
+            return Ok(analysis.type_at(offset).map(|expression| Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: format!("```tyrus\n{}\n```", expression.ty),
+                }),
+                range: Some(byte_range_to_lsp(&source, expression.range.clone())),
+            }));
+        };
+        // An interface (local or imported) renders as its full declaration with
+        // its fields and a link to the definition.
+        if let Some(value) = self
+            .interface_markdown(&text_document.text_document.uri, symbol, &source)
+            .await
+        {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value,
+                }),
+                range: Some(byte_range_to_lsp(&source, symbol.declaration.clone())),
+            }));
+        }
+        let mut detail = symbol.ty.clone();
+        let mut example = function_usage_example(&symbol.name, symbol);
+        let mut documentation = symbol.documentation.clone();
+        if symbol.kind == SymbolKind::Import {
+            let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+            if let Some(ty) = symbol
+                .import_source
+                .as_deref()
+                .and_then(|module| native_import_type(module, imported))
+            {
+                detail = symbol
+                    .import_source
+                    .as_deref()
+                    .and_then(|module| native_import_detail(module, imported))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| ty.to_string());
+                example = symbol
+                    .import_source
+                    .as_deref()
+                    .and_then(|module| native_import_example(module, imported, &symbol.name));
+            } else if let Some(location) = self
+                .imported_definition(&text_document.text_document.uri, symbol)
+                .await
+            {
+                if let Some(target_source) = self.source(&location.uri).await {
+                    if let Some(target) = analyze(&target_source)
+                        .symbols
+                        .iter()
+                        .find(|candidate| candidate.name == imported)
+                    {
+                        detail = target.ty.clone();
+                        example = function_usage_example(&symbol.name, target);
+                        documentation = target.documentation.clone();
+                    }
+                }
+            }
+        }
+        Ok(Some(Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: hover_markdown(
+                    &symbol.name,
+                    &detail,
+                    example.as_deref(),
+                    documentation.as_ref(),
+                ),
+            }),
+            range: Some(byte_range_to_lsp(&source, symbol.declaration.clone())),
+        }))
+    }
+
+    async fn goto_definition(
+        &self,
+        params: GotoDefinitionParams,
+    ) -> Result<Option<GotoDefinitionResponse>> {
+        let text_document = params.text_document_position_params;
+        let uri = text_document.text_document.uri;
+        if !is_tyrus_uri(&uri) {
+            return Ok(None);
+        }
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let offset = position_to_byte_offset(&source, text_document.position);
+        let analysis = analyze(&source);
+        let Some(symbol) = analysis.symbol_at(offset) else {
+            return Ok(None);
+        };
+        let location = if symbol.kind == SymbolKind::Import {
+            self.imported_definition(&uri, symbol).await
+        } else {
+            Some(Location {
+                uri,
+                range: byte_range_to_lsp(&source, symbol.declaration.clone()),
+            })
+        };
+        Ok(location.map(GotoDefinitionResponse::Scalar))
+    }
+
+    async fn references(&self, params: ReferenceParams) -> Result<Option<Vec<Location>>> {
+        let text_document = params.text_document_position;
+        let uri = text_document.text_document.uri;
+        if !is_tyrus_uri(&uri) {
+            return Ok(None);
+        }
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let offset = position_to_byte_offset(&source, text_document.position);
+        let analysis = analyze(&source);
+        let Some(symbol) = analysis.symbol_at(offset) else {
+            return Ok(None);
+        };
+        // Exported/imported symbols are searched across the whole project;
+        // a local symbol only ever occurs in its own file.
+        if let Some((defining_uri, name)) = self.resolve_symbol_target(&uri, symbol).await {
+            let mut locations = Vec::new();
+            for (file_uri, ranges) in self
+                .cross_file_occurrences(&defining_uri, &name, false)
+                .await
+            {
+                let Some(file_source) = self.source(&file_uri).await else {
+                    continue;
+                };
+                for range in ranges {
+                    locations.push(Location {
+                        uri: file_uri.clone(),
+                        range: byte_range_to_lsp(&file_source, range),
+                    });
+                }
+            }
+            return Ok(Some(locations));
+        }
+        let declaration = symbol.declaration.clone();
+        let ranges = symbol_occurrence_ranges(&analysis, symbol)
+            .into_iter()
+            .filter(|range| params.context.include_declaration || *range != declaration);
+        let locations = ranges
+            .map(|range| Location {
+                uri: uri.clone(),
+                range: byte_range_to_lsp(&source, range),
+            })
+            .collect();
+        Ok(Some(locations))
+    }
+
+    async fn rename(&self, params: RenameParams) -> Result<Option<WorkspaceEdit>> {
+        let uri = params.text_document_position.text_document.uri;
+        if !is_tyrus_uri(&uri) {
+            return Ok(None);
+        }
+        let new_name = params.new_name;
+        // Renaming to a reserved keyword would immediately be an E0003 error.
+        if tyrus_core::keywords::reserved_kind(&new_name).is_some() {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(format!(
+                "`{new_name}` is a reserved keyword and cannot be used as an identifier"
+            )));
+        }
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let offset = position_to_byte_offset(&source, params.text_document_position.position);
+        let analysis = analyze(&source);
+        let Some(symbol) = analysis.symbol_at(offset) else {
+            return Ok(None);
+        };
+        let mut changes: std::collections::HashMap<Url, Vec<TextEdit>> =
+            std::collections::HashMap::new();
+        if let Some((defining_uri, name)) = self.resolve_symbol_target(&uri, symbol).await {
+            // Exported/imported symbol: edit every file that defines or imports
+            // it, splitting aliases so `import { foo as bar }` keeps `bar`.
+            for (file_uri, ranges) in self
+                .cross_file_occurrences(&defining_uri, &name, true)
+                .await
+            {
+                let Some(file_source) = self.source(&file_uri).await else {
+                    continue;
+                };
+                let edits = ranges
+                    .into_iter()
+                    .map(|range| TextEdit {
+                        range: byte_range_to_lsp(&file_source, range),
+                        new_text: new_name.clone(),
+                    })
+                    .collect();
+                changes.insert(file_uri, edits);
+            }
+        } else {
+            let edits = symbol_occurrence_ranges(&analysis, symbol)
+                .into_iter()
+                .map(|range| TextEdit {
+                    range: byte_range_to_lsp(&source, range),
+                    new_text: new_name.clone(),
+                })
+                .collect();
+            changes.insert(uri, edits);
+        }
+        Ok(Some(WorkspaceEdit {
+            changes: Some(changes),
+            document_changes: None,
+            change_annotations: None,
+        }))
+    }
+
+    async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {
+        let text_document = params.text_document_position_params;
+        let uri = text_document.text_document.uri;
+        if !is_tyrus_uri(&uri) {
+            return Ok(None);
+        }
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let offset = position_to_byte_offset(&source, text_document.position);
+        let analysis = self.analyze_document(&uri, &source).await;
+        // The innermost call whose span encloses the cursor.
+        let Some(call) = analysis
+            .call_sites
+            .iter()
+            .filter(|call| call.range.start <= offset && offset <= call.range.end)
+            .min_by_key(|call| call.range.end - call.range.start)
+        else {
+            return Ok(None);
+        };
+        let Some(signature) = self.call_signature(&uri, &analysis, &call.callee).await else {
+            return Ok(None);
+        };
+        let names = signature.parameters;
+        let mut label = format!("{}(", call.callee);
+        let mut parameters = Vec::with_capacity(names.len());
+        for (index, name) in names.iter().enumerate() {
+            if index > 0 {
+                label.push_str(", ");
+            }
+            // Identifiers are ASCII, so byte length equals the UTF-16 offset.
+            let start = label.len() as u32;
+            label.push_str(name);
+            let end = label.len() as u32;
+            parameters.push(ParameterInformation {
+                label: ParameterLabel::LabelOffsets([start, end]),
+                documentation: None,
+            });
+        }
+        label.push(')');
+        if let Some(ret) = signature
+            .detail
+            .as_deref()
+            .and_then(signature_return_type_from_detail)
+        {
+            label.push_str(": ");
+            label.push_str(&ret);
+        }
+        let active = signature_active_parameter(call, offset, names.len());
+        Ok(Some(SignatureHelp {
+            signatures: vec![SignatureInformation {
+                label,
+                documentation: None,
+                parameters: Some(parameters),
+                active_parameter: Some(active),
+            }],
+            active_signature: Some(0),
+            active_parameter: Some(active),
+        }))
+    }
+
+    async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
+        let uri = params.text_document_position.text_document.uri;
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        // A `.env` document only offers `@` decorator completions; it is not
+        // tyrus source, so skip the tyrus analysis path entirely.
+        if self.is_env_document(&uri).await {
+            let offset = position_to_byte_offset(&source, params.text_document_position.position);
+            return Ok(env_completion_items(&source, offset).map(CompletionResponse::Array));
+        }
+        if !is_tyrus_uri(&uri) {
+            return Ok(None);
+        }
+        let analysis = analyze(&source);
+        let offset = position_to_byte_offset(&source, params.text_document_position.position);
+        if let Some(items) = validator_completion_items(&source, offset) {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
+        // Offer `styleText` style names before the generic member completion,
+        // so `styleText.` and its format argument suggest colors/modifiers.
+        if let Some(items) = style_text_completion_items(&source, offset) {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
+        if let Some(items) = figlet_font_completion_items(&source, offset) {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
+        // Inside any other string literal, suggest nothing (avoids flooding the
+        // string with symbol completions when `"` triggers completion).
+        if in_string_literal(&source, offset) {
+            return Ok(None);
+        }
+        if let Some(items) = member_completion_items(&source, offset, &analysis) {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
+        let terminate_function_statement = completion_starts_statement(&source, offset);
+        // Inside `const x: Account = { ▌ }`, offer only the object type's fields
+        // (interface or `type` alias to an object), local or imported.
+        if let Some((type_name, existing)) = object_literal_context(&source, offset) {
+            if let Some(symbol) = analysis.symbols.iter().find(|symbol| {
+                symbol.name == type_name
+                    && matches!(
+                        symbol.kind,
+                        SymbolKind::Interface | SymbolKind::TypeAlias | SymbolKind::Import
+                    )
+            }) {
+                if let Some(fields) = self.object_type_fields(&uri, symbol).await {
+                    return Ok(Some(CompletionResponse::Array(
+                        object_field_completion_items(&fields, &existing),
+                    )));
+                }
+            }
+        }
+        let mut items = Vec::new();
+        for symbol in &analysis.symbols {
+            let mut item = symbol_completion_item(symbol);
+            if symbol.kind == SymbolKind::Import {
+                if symbol.import_source.as_deref() == Some("tyrus:utils")
+                    && symbol.name == "styleText"
+                {
+                    // Polymorphic builtin: land the cursor inside the parens so
+                    // the format can be typed straight away.
+                    item.kind = Some(CompletionItemKind::FUNCTION);
+                    item.insert_text = Some("styleText($0)".to_string());
+                    item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+                } else if symbol.import_source.as_deref() == Some("tyrus:utils")
+                    && symbol.name == "figlet"
+                {
+                    item.kind = Some(CompletionItemKind::FUNCTION);
+                    item.insert_text = Some("figlet(${1:text}, ${2:\"standard\"})".to_string());
+                    item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+                } else if symbol.import_source.as_deref() == Some("tyrus:cli") {
+                    // Prompts take an options object; land the cursor inside it.
+                    item.kind = Some(CompletionItemKind::FUNCTION);
+                    item.insert_text = Some(format!("{}({{ $0 }})", symbol.name));
+                    item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+                } else if let Some(parameters) = self
+                    .call_parameter_names(&uri, &analysis, &symbol.name)
+                    .await
+                {
+                    item.kind = Some(CompletionItemKind::FUNCTION);
+                    apply_function_snippet_with_terminator(
+                        &mut item,
+                        &symbol.name,
+                        &parameters,
+                        terminate_function_statement,
+                    );
+                }
+            } else if symbol.kind == SymbolKind::Function {
+                let parameters = symbol
+                    .parameters
+                    .iter()
+                    .map(|parameter| {
+                        parameter
+                            .pattern
+                            .binding_names()
+                            .first()
+                            .copied()
+                            .unwrap_or("param")
+                            .to_string()
+                    })
+                    .collect::<Vec<_>>();
+                apply_function_snippet_with_terminator(
+                    &mut item,
+                    &symbol.name,
+                    &parameters,
+                    terminate_function_statement,
+                );
+            }
+            // For an interface (local or imported), show its full declaration in
+            // the completion detail panel and offer a snippet that builds a value
+            // of it with all its fields.
+            if let Some(info) = self.interface_info(&uri, symbol, &source).await {
+                let markdown = interface_hover_markdown(
+                    &info.name,
+                    &info.fields,
+                    info.documentation.as_ref(),
+                    Some(&info.link),
+                );
+                item.documentation = Some(Documentation::MarkupContent(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown.clone(),
+                }));
+                let mut snippet = interface_object_snippet_item(&info.name, &info.fields);
+                snippet.documentation = Some(Documentation::MarkupContent(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }));
+                items.push(snippet);
+            }
+            items.push(item);
+        }
+
+        items.extend(keyword_completion_items());
+        items.extend(type_completion_items(&source));
+
+        let current_path = uri.to_file_path().ok();
+        // Names already provided by the parsed symbols (handled above).
+        let declared = analysis
+            .symbols
+            .iter()
+            .map(|symbol| symbol.name.to_string())
+            .collect::<std::collections::HashSet<_>>();
+        // Names already imported, detected from tokens so they survive a mid-edit
+        // parse failure (when `declared` is empty).
+        let imported = imported_names(&source);
+        for export in self.exported_symbols().await {
+            // Already offered by symbol completion (file parses), or it is this
+            // very file.
+            if declared.contains(export.name.as_str()) || export.uri == uri {
+                continue;
+            }
+            let already_imported = imported.contains(&export.name);
+            // Build the import edit only when the name is not imported yet;
+            // otherwise still suggest the name, but add no import.
+            let import_edit = if already_imported {
+                None
+            } else {
+                let Some(module) = import_source_for_export(current_path.as_deref(), &export.uri)
+                else {
+                    continue;
+                };
+                match auto_import_edit(&source, &module, &export.name) {
+                    Some(edit) => Some((edit, module)),
+                    None => continue,
+                }
+            };
+            let detail = match &import_edit {
+                Some((_, module)) => format!("{} — auto import from {module}", export.ty),
+                None => export.ty.clone(),
+            };
+            let mut item = CompletionItem {
+                label: export.name.clone(),
+                kind: Some(completion_kind(export.kind)),
+                detail: Some(detail),
+                additional_text_edits: import_edit.map(|(edit, _)| vec![edit]),
+                sort_text: Some(format!("1_{}", export.name)),
+                ..CompletionItem::default()
+            };
+            apply_function_snippet_with_terminator(
+                &mut item,
+                &export.name,
+                &export.parameters,
+                terminate_function_statement,
+            );
+            items.push(item);
+        }
+
+        Ok(Some(CompletionResponse::Array(items)))
+    }
+
+    async fn inlay_hint(&self, params: InlayHintParams) -> Result<Option<Vec<InlayHint>>> {
+        let uri = params.text_document.uri;
+        if !is_tyrus_uri(&uri) {
+            return Ok(None);
+        }
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let analysis = self.analyze_document(&uri, &source).await;
+        let visible_start = position_to_byte_offset(&source, params.range.start);
+        let visible_end = position_to_byte_offset(&source, params.range.end);
+        let mut hints = Vec::new();
+
+        for call in &analysis.call_sites {
+            let Some(parameters) = self
+                .call_parameter_names(&uri, &analysis, &call.callee)
+                .await
+            else {
+                continue;
+            };
+            let mut push_hint = |offset: usize, label: String| {
+                hints.push(InlayHint {
+                    position: byte_offset_to_position(&source, offset),
+                    label: InlayHintLabel::String(label),
+                    kind: Some(InlayHintKind::PARAMETER),
+                    text_edits: None,
+                    tooltip: None,
+                    padding_left: None,
+                    padding_right: Some(true),
+                    data: None,
+                });
+            };
+            // For a pipeline receiver, show the injected value as the first
+            // argument in place: `x |> f(y)` reads as `f(<name>: x, ...)`. The
+            // synthetic hint sits before the first explicit argument.
+            if let (Some(piped), Some(name), Some(first_arg)) = (
+                &call.piped_value,
+                parameters.first(),
+                call.arguments.first(),
+            ) {
+                if is_valid_inlay_argument_range(&source, first_arg, visible_start, visible_end) {
+                    if let Some(text) = source.get(piped.clone()) {
+                        push_hint(first_arg.start, format!("{name}: {text},"));
+                    }
+                }
+            }
+            for (argument, parameter) in call
+                .arguments
+                .iter()
+                .zip(parameters.iter().skip(call.arg_offset))
+            {
+                if is_valid_inlay_argument_range(&source, argument, visible_start, visible_end) {
+                    push_hint(argument.start, format!("{parameter}:"));
+                }
+            }
+        }
+
+        // Type hints for `const`/`let` bindings whose annotation was omitted.
+        for (offset, ty) in inferred_type_hints(&source, &analysis) {
+            if offset < visible_start || offset > visible_end {
+                continue;
+            }
+            hints.push(inferred_type_inlay_hint(&source, offset, &ty));
+        }
+        Ok(Some(hints))
+    }
+
+    async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
+        let uri = params.text_document.uri;
+        // Env documents get their own quick fixes (e.g. commenting decorators
+        // on an `export`ed variable).
+        if self.is_env_document(&uri).await {
+            let Some(source) = self.source(&uri).await else {
+                return Ok(None);
+            };
+            return Ok(Some(env_code_actions(
+                &uri,
+                &source,
+                &params.context.diagnostics,
+            )));
+        }
+        if !is_tyrus_uri(&uri) {
+            return Ok(None);
+        }
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let Some(current_path) = uri.to_file_path().ok() else {
+            return Ok(None);
+        };
+        let exports = self.exported_symbols().await;
+        let mut actions = Vec::new();
+        for diagnostic in params.context.diagnostics {
+            if is_validator_diagnostic(&diagnostic) {
+                push_validator_code_actions(&mut actions, &uri, &source, &diagnostic);
+            }
+            if diagnostic_code_is(&diagnostic, "unhandled-throw") {
+                push_unhandled_throw_code_actions(&mut actions, &uri, &source, &diagnostic);
+                continue;
+            }
+            if diagnostic_code_is(&diagnostic, "async-await-outside-async") {
+                push_add_async_code_action(&mut actions, &uri, &source, &diagnostic);
+                continue;
+            }
+            if diagnostic_code_is(&diagnostic, "E0708") {
+                // Text of any other length is a `string`, so the fix retypes the
+                // annotation rather than editing the literal, which is what the
+                // author wrote and meant.
+                if let Some(range) = annotation_range_before(&source, diagnostic.range.start) {
+                    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                        title: "Change type annotation to `string`".to_string(),
+                        kind: Some(CodeActionKind::QUICKFIX),
+                        diagnostics: Some(vec![diagnostic.clone()]),
+                        edit: Some(WorkspaceEdit {
+                            changes: Some(HashMap::from([(
+                                uri.clone(),
+                                vec![TextEdit {
+                                    range,
+                                    new_text: "string".to_string(),
+                                }],
+                            )])),
+                            ..WorkspaceEdit::default()
+                        }),
+                        is_preferred: Some(true),
+                        ..CodeAction::default()
+                    }));
+                }
+                continue;
+            }
+            if diagnostic_code_is(&diagnostic, "E0706") {
+                push_widen_integer_annotation_code_action(&mut actions, &uri, &source, &diagnostic);
+                continue;
+            }
+            if let Some(name) = diagnostic
+                .message
+                .strip_prefix("use of undeclared identifier `")
+                .and_then(|value| value.strip_suffix('`'))
+            {
+                for export in exports.iter().filter(|export| export.name == name) {
+                    let Some(module) = import_source_for_export(Some(&current_path), &export.uri)
+                    else {
+                        continue;
+                    };
+                    push_import_code_action(
+                        &mut actions,
+                        &uri,
+                        &source,
+                        &diagnostic,
+                        name,
+                        &module,
+                    );
+                }
+                continue;
+            }
+            for help in diagnostic_help_strings(&diagnostic) {
+                if let Some(ty) = diagnostic_change_callback_parameter_type_help(&help) {
+                    push_replace_diagnostic_range_code_action(
+                        &mut actions,
+                        &uri,
+                        &diagnostic,
+                        format!("Change callback parameter type to `{ty}`"),
+                        ty,
+                    );
+                } else if let Some(ty) = diagnostic_change_async_return_type_help(&help) {
+                    push_replace_diagnostic_range_code_action(
+                        &mut actions,
+                        &uri,
+                        &diagnostic,
+                        format!("Change return type to `{ty}`"),
+                        ty,
+                    );
+                } else if let Some((name, module)) = diagnostic_object_import_help(&help) {
+                    push_object_interface_code_action(
+                        &mut actions,
+                        &uri,
+                        &source,
+                        &diagnostic,
+                        &name,
+                        &module,
+                    );
+                } else if let Some((name, path)) = diagnostic_object_export_help(&help) {
+                    push_export_import_and_annotate_code_action(
+                        &mut actions,
+                        &current_path,
+                        &uri,
+                        &source,
+                        &diagnostic,
+                        &name,
+                        &path,
+                    );
+                }
+            }
+        }
+        Ok(Some(actions))
+    }
+
+    async fn semantic_tokens_full(
+        &self,
+        params: SemanticTokensParams,
+    ) -> Result<Option<SemanticTokensResult>> {
+        let uri = params.text_document.uri;
+        if !is_tyrus_uri(&uri) {
+            return Ok(None);
+        }
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let analysis = analyze(&source);
+        let mut entries: Vec<(std::ops::Range<usize>, u32)> = Vec::new();
+        // Parameter uses (in the body) and their declarations (in the signature)
+        // — the grammar only colors the first parameter, so the declarations are
+        // surfaced here for every one.
+        for range in analysis.parameter_refs(&source) {
+            entries.push((range, SEMANTIC_TOKEN_PARAMETER));
+        }
+        for symbol in analysis
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.kind == SymbolKind::Parameter)
+        {
+            entries.push((symbol.declaration.clone(), SEMANTIC_TOKEN_PARAMETER));
+        }
+        // Words reserved for future features, from the compiler's single source,
+        // so every editor colors them without duplicating the list.
+        for range in reserved_keyword_ranges(&source) {
+            entries.push((range, SEMANTIC_TOKEN_KEYWORD));
+        }
+        Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {
+            result_id: None,
+            data: encode_semantic_tokens(&source, entries),
+        })))
+    }
+}
+
+/// Quick fixes for the configured `.env` document.
+fn env_code_actions(
+    uri: &Url,
+    source: &str,
+    diagnostics: &[Diagnostic],
+) -> Vec<CodeActionOrCommand> {
+    let export_diagnostics: Vec<Diagnostic> = diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            matches!(
+                &diagnostic.code,
+                Some(NumberOrString::String(code)) if code == "env-export-raw-decorator"
+            )
+        })
+        .cloned()
+        .collect();
+    if export_diagnostics.is_empty() {
+        return Vec::new();
+    }
+    // A shell-sourced file (`export`) breaks on ANY raw decorator, so a single
+    // fix comments every raw decorator in the file.
+    match comment_all_raw_decorators_action(uri, source, export_diagnostics) {
+        Some(action) => vec![CodeActionOrCommand::CodeAction(action)],
+        None => Vec::new(),
+    }
+}
+
+/// Builds a quick fix that prefixes every raw (non-commented) decorator in the
+/// file with `# `, so an `export`ed `.env` stays shell-sourceable.
+pub(super) fn comment_all_raw_decorators_action(
+    uri: &Url,
+    source: &str,
+    diagnostics: Vec<Diagnostic>,
+) -> Option<CodeAction> {
+    let mut edits = Vec::new();
+    for (index, line) in source.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('@') {
+            let column = (line.len() - trimmed.len()) as u32; // byte offset of `@` (ASCII indent)
+            edits.push(TextEdit {
+                range: Range::new(
+                    Position::new(index as u32, column),
+                    Position::new(index as u32, column),
+                ),
+                new_text: "# ".to_string(),
+            });
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    Some(CodeAction {
+        title: "Comment all validator decorations for `export`".to_string(),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(diagnostics),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(uri.clone(), edits)])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    })
+}
+
+/// Quick fix for `E0706` (integer literal out of range): retype the annotation
+/// to the narrowest type that holds the literal, which the `help:` names.
+///
+/// The diagnostic anchors on the literal, so the annotation has to be located on
+/// the same line: it is the type written between the last `:` and the `=` that
+/// precede the literal. When there is no annotation to widen — a reassignment,
+/// say — there is no deterministic fix and no action is offered.
+pub(super) fn push_widen_integer_annotation_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let Some(ty) = diagnostic_help_strings(diagnostic)
+        .iter()
+        .find_map(|help| suggested_integer_type_help(help))
+    else {
+        return;
+    };
+    let Some(range) = annotation_range_before(source, diagnostic.range.start) else {
+        return;
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Change type annotation to `{ty}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range,
+                    new_text: ty,
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+fn suggested_integer_type_help(help: &str) -> Option<String> {
+    help.strip_prefix("the narrowest type that holds this value is `")?
+        .split('`')
+        .next()
+        .map(ToString::to_string)
+}
+
+/// The range of the type annotation that precedes `literal` on its line, i.e.
+/// the `u8` in `const byte: u8 = 300;`.
+fn annotation_range_before(source: &str, literal: Position) -> Option<Range> {
+    let line = source.lines().nth(literal.line as usize)?;
+    let chars: Vec<char> = line.chars().collect();
+    let before_literal = chars.get(..literal.character as usize)?;
+    let equals = before_literal.iter().rposition(|c| *c == '=')?;
+    let colon = before_literal[..equals].iter().rposition(|c| *c == ':')?;
+    let start = (colon + 1..equals).find(|index| !chars[*index].is_whitespace())?;
+    let end = (start..equals)
+        .rev()
+        .find(|index| !chars[*index].is_whitespace())?
+        + 1;
+    Some(Range::new(
+        Position::new(literal.line, start as u32),
+        Position::new(literal.line, end as u32),
+    ))
+}
+
+fn push_import_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+    name: &str,
+    module: &str,
+) {
+    let Some(edit) = auto_import_edit(source, module, name) else {
+        return;
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Import `{name}` from `{module}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+fn push_replace_diagnostic_range_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    diagnostic: &Diagnostic,
+    title: String,
+    replacement: String,
+) {
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title,
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: diagnostic.range,
+                    new_text: replacement,
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        ..CodeAction::default()
+    }));
+}
+
+fn diagnostic_code_is(diagnostic: &Diagnostic, expected: &str) -> bool {
+    matches!(
+        diagnostic.code.as_ref(),
+        Some(NumberOrString::String(code)) if code == expected
+    )
+}
+
+pub(super) fn push_unhandled_throw_code_actions(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let effect = diagnostic
+        .message
+        .split('`')
+        .nth(3)
+        .unwrap_or("ValidationError");
+    let call_offset = position_to_byte_offset(source, diagnostic.range.start);
+    let line_start = source[..call_offset]
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
+    let line_end = source[call_offset..]
+        .find('\n')
+        .map_or(source.len(), |index| call_offset + index + 1);
+    let line = &source[line_start..line_end];
+    let indent = line
+        .chars()
+        .take_while(|character| character.is_whitespace() && *character != '\n')
+        .collect::<String>();
+    let wrapped = format!("{indent}try {{\n{indent}    {}{indent}}} catch (error: {effect}) {{\n{indent}    // Handle {effect}.\n{indent}}}\n", line.trim_start());
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Wrap in try/catch for `{effect}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: byte_range_to_lsp(source, line_start..line_end),
+                    new_text: wrapped,
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+    let tokens = tyrus_lint::lex(source);
+    let Some(arrow) = tokens.iter().rev().find(|token| {
+        token.range.end <= call_offset && matches!(token.token, tyrus_core::lexer::Token::Arrow)
+    }) else {
+        return;
+    };
+    let function_prefix = &source[..arrow.range.start];
+    if function_prefix.rfind("const ").is_some_and(|start| {
+        function_prefix[start..]
+            .trim_start()
+            .starts_with("const main")
+    }) {
+        return;
+    }
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Add `throws {effect}` to enclosing function"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: byte_range_to_lsp(source, arrow.range.start..arrow.range.start),
+                    new_text: format!("throws {effect} "),
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        ..CodeAction::default()
+    }));
+}
+
+pub(super) fn native_promise_hover_at(
+    source: &str,
+    offset: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
+    let tokens = tyrus_lint::lex(source);
+    let token = tokens.iter().find(|token| {
+        token.range.start <= offset
+            && offset <= token.range.end
+            && matches!(&token.token, tyrus_core::lexer::Token::Ident(name) if matches!(name.as_str(), "Promise" | "Error" | "AggregateError"))
+    })?;
+    let name = match &token.token {
+        tyrus_core::lexer::Token::Ident(name) => name.as_str(),
+        _ => unreachable!(),
+    };
+    if name == "Error" {
+        return Some((
+            token.range.clone(),
+            "Native asynchronous error type.\n\n```tyrus\ninterface Error {\n    readonly message: string;\n}\n```"
+                .to_string(),
+        ));
+    }
+    if name == "AggregateError" {
+        return Some((
+            token.range.clone(),
+            "Ordered asynchronous aggregate error used when every input Promise is rejected.\n\n```tyrus\ninterface AggregateError {\n    readonly message: string;\n    readonly errors: Error[];\n}\n```"
+                .to_string(),
+        ));
+    }
+    Some((
+        token.range.clone(),
+        [
+            "Native async result type.",
+            "",
+            "```tyrus",
+            "Promise<T>",
+            "```",
+            "",
+            "`Promise<T>` is the native asynchronous result type. Async lowering, suspension, failure propagation, task scheduling, and ownership-aware runtime primitives are available; the public Promise method surface is enabled only as each method completes its runtime and codegen gates.",
+        ]
+        .join("\n"),
+    ))
+}
+
+pub(super) fn push_add_async_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let tokens = tyrus_lint::lex(source);
+    let Some((await_index, _)) = tokens.iter().enumerate().find(|(_, token)| {
+        matches!(token.token, tyrus_core::lexer::Token::Await)
+            && byte_range_to_lsp(source, token.range.clone()) == diagnostic.range
+    }) else {
+        return;
+    };
+    let Some(function_token) = enclosing_non_async_function_token(&tokens, await_index) else {
+        return;
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: "Add `async` to enclosing function".to_string(),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: byte_range_to_lsp(
+                        source,
+                        function_token.range.start..function_token.range.start,
+                    ),
+                    new_text: "async ".to_string(),
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+fn enclosing_non_async_function_token(
+    tokens: &[tyrus_lint::SpannedToken],
+    await_index: usize,
+) -> Option<&tyrus_lint::SpannedToken> {
+    for function_index in (0..await_index).rev() {
+        let function_token = &tokens[function_index];
+        if !matches!(function_token.token, tyrus_core::lexer::Token::Function) {
+            continue;
+        }
+        if function_index > 0
+            && matches!(
+                tokens[function_index - 1].token,
+                tyrus_core::lexer::Token::Async
+            )
+        {
+            continue;
+        }
+        if !await_is_inside_function_body(tokens, function_index, await_index) {
+            continue;
+        }
+        return Some(function_token);
+    }
+    None
+}
+
+fn await_is_inside_function_body(
+    tokens: &[tyrus_lint::SpannedToken],
+    function_index: usize,
+    await_index: usize,
+) -> bool {
+    let Some(body_start) = tokens[function_index + 1..await_index]
+        .iter()
+        .position(|token| matches!(token.token, tyrus_core::lexer::Token::LBrace))
+        .map(|offset| function_index + 1 + offset)
+    else {
+        return false;
+    };
+    let mut depth = 0usize;
+    for token in &tokens[body_start..=await_index] {
+        match token.token {
+            tyrus_core::lexer::Token::LBrace => depth += 1,
+            tyrus_core::lexer::Token::RBrace => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return false;
+                }
+            }
+            tyrus_core::lexer::Token::Await => return depth > 0,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn push_object_interface_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+    interface_name: &str,
+    module: &str,
+) {
+    let binding_start = position_to_byte_offset(source, diagnostic.range.start);
+    let binding_end = position_to_byte_offset(source, diagnostic.range.end);
+    let binding = source.get(binding_start..binding_end);
+    let Some(binding) = binding else {
+        return;
+    };
+    let Some(annotation_edit) = object_binding_annotation_edit(source, binding_end, interface_name)
+    else {
+        return;
+    };
+    let mut current_edits = Vec::new();
+    if let Some(import_edit) = auto_import_edit(source, module, interface_name) {
+        current_edits.push(import_edit);
+    }
+    current_edits.push(annotation_edit);
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Import `{interface_name}` and annotate `{binding}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(uri.clone(), current_edits)])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+fn push_export_import_and_annotate_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    current_path: &Path,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+    interface_name: &str,
+    interface_path: &str,
+) {
+    let target_path = PathBuf::from(interface_path);
+    let Ok(target_uri) = Url::from_file_path(&target_path) else {
+        return;
+    };
+    let Some(module) = import_source_for_export(Some(current_path), &target_uri) else {
+        return;
+    };
+    let Ok(target_source) = fs::read_to_string(&target_path) else {
+        return;
+    };
+    let Some(export_edit) = export_interface_edit(&target_source, interface_name) else {
+        return;
+    };
+    let binding_start = position_to_byte_offset(source, diagnostic.range.start);
+    let binding_end = position_to_byte_offset(source, diagnostic.range.end);
+    let binding = source.get(binding_start..binding_end);
+    let Some(binding) = binding else {
+        return;
+    };
+    let Some(annotation_edit) = object_binding_annotation_edit(source, binding_end, interface_name)
+    else {
+        return;
+    };
+    let mut current_edits = Vec::new();
+    if let Some(import_edit) = auto_import_edit(source, &module, interface_name) {
+        current_edits.push(import_edit);
+    }
+    current_edits.push(annotation_edit);
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Export, import, and annotate `{binding}` as `{interface_name}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([
+                (uri.clone(), current_edits),
+                (target_uri, vec![export_edit]),
+            ])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+fn push_validator_code_actions(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let code = diagnostic_code(diagnostic);
+    if matches!(
+        code.as_deref(),
+        Some("validator-decorations-redundant" | "validator-decorations-invalid-target")
+    ) {
+        if let Some(edit) = remove_validator_decorator_edit(source, diagnostic.range) {
+            let title = if code.as_deref() == Some("validator-decorations-redundant") {
+                "Remove redundant validator decoration".to_string()
+            } else {
+                "Remove incompatible validator decoration".to_string()
+            };
+            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title,
+                kind: Some(CodeActionKind::QUICKFIX),
+                diagnostics: Some(vec![diagnostic.clone()]),
+                edit: Some(WorkspaceEdit {
+                    changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+                    ..WorkspaceEdit::default()
+                }),
+                is_preferred: Some(code.as_deref() == Some("validator-decorations-redundant")),
+                ..CodeAction::default()
+            }));
+        }
+    }
+
+    if code.as_deref() == Some("validator-decorations-invalid-target") {
+        if let Some((from, to)) = invalid_target_validator_replacement(&diagnostic.message) {
+            if let Some(edit) = replace_validator_name_edit(source, diagnostic.range, &from, &to) {
+                actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                    title: format!("Change validator to `@{to}`"),
+                    kind: Some(CodeActionKind::QUICKFIX),
+                    diagnostics: Some(vec![diagnostic.clone()]),
+                    edit: Some(WorkspaceEdit {
+                        changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+                        ..WorkspaceEdit::default()
+                    }),
+                    is_preferred: Some(true),
+                    ..CodeAction::default()
+                }));
+            }
+        }
+    }
+
+    if matches!(
+        code.as_deref(),
+        Some(
+            "validator-decorations-invalid-target"
+                | "validator-decorations-invalid-argument"
+                | "validator-decorations-contradictory"
+                | "validator-decorations-redundant"
+        )
+    ) {
+        if let Some(edit) = add_validator_message_edit(source, diagnostic.range) {
+            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title: "Add custom validator message".to_string(),
+                kind: Some(CodeActionKind::QUICKFIX),
+                diagnostics: Some(vec![diagnostic.clone()]),
+                edit: Some(WorkspaceEdit {
+                    changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+                    ..WorkspaceEdit::default()
+                }),
+                ..CodeAction::default()
+            }));
+        }
+    }
+}
+
+fn is_validator_diagnostic(diagnostic: &Diagnostic) -> bool {
+    diagnostic_code(diagnostic).is_some_and(|code| code.starts_with("validator-decorations-"))
+}
+
+fn diagnostic_code(diagnostic: &Diagnostic) -> Option<String> {
+    match diagnostic.code.as_ref()? {
+        NumberOrString::String(code) => Some(code.clone()),
+        NumberOrString::Number(code) => Some(code.to_string()),
+    }
+}
+
+pub(super) fn remove_validator_decorator_edit(source: &str, range: Range) -> Option<TextEdit> {
+    let start = position_to_byte_offset(source, range.start);
+    let mut end = validator_decorator_end(source, start)?;
+    while source
+        .as_bytes()
+        .get(end)
+        .is_some_and(u8::is_ascii_whitespace)
+        && !matches!(source.as_bytes().get(end), Some(b'\n' | b'\r'))
+    {
+        end += 1;
+    }
+    Some(TextEdit {
+        range: Range::new(
+            byte_offset_to_position(source, start),
+            byte_offset_to_position(source, end),
+        ),
+        new_text: String::new(),
+    })
+}
+
+pub(super) fn replace_validator_name_edit(
+    source: &str,
+    range: Range,
+    from: &str,
+    to: &str,
+) -> Option<TextEdit> {
+    let start = position_to_byte_offset(source, range.start);
+    let end = position_to_byte_offset(source, range.end);
+    let current = source.get(start..end)?;
+    if current != format!("@{from}") {
+        return None;
+    }
+    Some(TextEdit {
+        range,
+        new_text: format!("@{to}"),
+    })
+}
+
+pub(super) fn add_validator_message_edit(source: &str, range: Range) -> Option<TextEdit> {
+    let start = position_to_byte_offset(source, range.start);
+    let name_end = position_to_byte_offset(source, range.end);
+    let end = validator_decorator_end(source, start)?;
+    if validator_has_custom_message(source.get(name_end..end)?) {
+        return None;
+    }
+    if source.as_bytes().get(name_end) == Some(&b'(') {
+        let insert_at = end.checked_sub(1)?;
+        let prefix = if source
+            .get(name_end + 1..insert_at)
+            .is_some_and(|args| args.trim().is_empty())
+        {
+            ""
+        } else {
+            ", "
+        };
+        Some(TextEdit {
+            range: Range::new(
+                byte_offset_to_position(source, insert_at),
+                byte_offset_to_position(source, insert_at),
+            ),
+            new_text: format!("{prefix}\"Validation failed\""),
+        })
+    } else {
+        Some(TextEdit {
+            range: Range::new(
+                byte_offset_to_position(source, name_end),
+                byte_offset_to_position(source, name_end),
+            ),
+            new_text: "(\"Validation failed\")".to_string(),
+        })
+    }
+}
+
+fn validator_decorator_end(source: &str, start: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    if bytes.get(start) != Some(&b'@') {
+        return None;
+    }
+    let mut end = start + 1;
+    while bytes
+        .get(end)
+        .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+    {
+        end += 1;
+    }
+    if bytes.get(end) != Some(&b'(') {
+        return Some(end);
+    }
+    let mut depth = 0usize;
+    let mut index = end;
+    let mut string_quote: Option<u8> = None;
+    let mut escaped = false;
+    while let Some(byte) = bytes.get(index).copied() {
+        if let Some(quote) = string_quote {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == quote {
+                string_quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match byte {
+            b'"' | b'\'' => {
+                string_quote = Some(byte);
+                index += 1;
+            }
+            b'(' => {
+                depth += 1;
+                index += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+                index += 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+fn validator_has_custom_message(suffix: &str) -> bool {
+    let Some(args) = suffix
+        .strip_prefix('(')
+        .and_then(|value| value.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut has_string = false;
+    for ch in args.chars() {
+        if let Some(current) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == current {
+                quote = None;
+                has_string = true;
+            }
+        } else if matches!(ch, '"' | '\'') {
+            quote = Some(ch);
+        }
+    }
+    has_string
+}
+
+pub(super) fn invalid_target_validator_replacement(message: &str) -> Option<(String, String)> {
+    let validator = message
+        .strip_prefix("`@")
+        .and_then(|value| value.split_once('`'))
+        .map(|(name, _)| name)?;
+    let target = message
+        .split("cannot be used with `")
+        .nth(1)
+        .and_then(|value| value.split_once('`'))
+        .map(|(target, _)| target)?;
+    let replacement = match (validator, target) {
+        ("min", "string") => "minLength",
+        ("max", "string") => "maxLength",
+        ("min", target) if target.ends_with("[]") => "minItems",
+        ("max", target) if target.ends_with("[]") => "maxItems",
+        ("minLength", target) if is_numeric_type_name(target) => "min",
+        ("maxLength", target) if is_numeric_type_name(target) => "max",
+        ("minLength", target) if target.ends_with("[]") => "minItems",
+        ("maxLength", target) if target.ends_with("[]") => "maxItems",
+        ("length", target) if target.ends_with("[]") => "lengthItems",
+        ("lengthItems", "string") => "length",
+        ("notEmpty", target) if target.ends_with("[]") => "notEmptyItems",
+        ("notEmptyItems", "string") => "notEmpty",
+        _ => return None,
+    };
+    Some((validator.to_string(), replacement.to_string()))
+}
+
+fn is_numeric_type_name(value: &str) -> bool {
+    matches!(
+        value,
+        "i32"
+            | "i64"
+            | "i128"
+            | "isize"
+            | "u32"
+            | "u64"
+            | "u128"
+            | "usize"
+            | "f32"
+            | "f64"
+            | "f128"
+    )
+}
+
+pub(super) fn object_binding_annotation_edit(
+    source: &str,
+    binding_end: usize,
+    interface_name: &str,
+) -> Option<TextEdit> {
+    let suffix = source.get(binding_end..)?;
+    let equals_offset = suffix.find('=')?;
+    let between = &suffix[..equals_offset];
+    if between.contains(':') || !between.trim().is_empty() {
+        return None;
+    }
+    Some(TextEdit {
+        range: Range::new(
+            byte_offset_to_position(source, binding_end),
+            byte_offset_to_position(source, binding_end),
+        ),
+        new_text: format!(": {interface_name}"),
+    })
+}
+
+pub(super) fn diagnostic_object_import_help(message: &str) -> Option<(String, String)> {
+    let start = message.find("import `{ ")? + "import `{ ".len();
+    let rest = &message[start..];
+    let name_end = rest.find(" }` from `")?;
+    let name = &rest[..name_end];
+    let module_start = name_end + " }` from `".len();
+    let module_rest = &rest[module_start..];
+    let module_end = module_rest.find('`')?;
+    Some((name.to_string(), module_rest[..module_end].to_string()))
+}
+
+pub(super) fn diagnostic_object_export_help(message: &str) -> Option<(String, String)> {
+    let start = message.find("interface `")? + "interface `".len();
+    let rest = &message[start..];
+    let name_end = rest.find("` in `")?;
+    let name = &rest[..name_end];
+    let path_start = name_end + "` in `".len();
+    let path_rest = &rest[path_start..];
+    let path_end = path_rest.find('`')?;
+    Some((name.to_string(), path_rest[..path_end].to_string()))
+}
+
+pub(super) fn diagnostic_change_callback_parameter_type_help(message: &str) -> Option<String> {
+    message
+        .strip_prefix("change the callback parameter type to `")
+        .and_then(|value| value.strip_suffix('`'))
+        .map(str::to_string)
+}
+
+pub(super) fn diagnostic_change_async_return_type_help(message: &str) -> Option<String> {
+    message
+        .strip_prefix("change the return type to `")
+        .and_then(|value| value.strip_suffix('`'))
+        .map(str::to_string)
+}
+
+pub(super) fn signature_return_type_from_detail(detail: &str) -> Option<String> {
+    detail
+        .rsplit_once("=>")
+        .map(|(_, ret)| ret.trim().to_string())
+        .filter(|ret| !ret.is_empty())
+}
+
+fn diagnostic_help_strings(diagnostic: &Diagnostic) -> Vec<String> {
+    diagnostic
+        .data
+        .as_ref()
+        .and_then(|data| data.get("help"))
+        .and_then(|help| help.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(ToString::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn export_interface_edit(source: &str, interface_name: &str) -> Option<TextEdit> {
+    let analysis = analyze(source);
+    let symbol = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.kind == SymbolKind::Interface && symbol.name == interface_name)?;
+    if symbol.exported {
+        return None;
+    }
+    let insert_at = source[..symbol.declaration.start].rfind("interface")?;
+    Some(TextEdit {
+        range: Range::new(
+            byte_offset_to_position(source, insert_at),
+            byte_offset_to_position(source, insert_at),
+        ),
+        new_text: "export ".to_string(),
+    })
+}
+
+pub(crate) fn inferred_type_inlay_hint(source: &str, offset: usize, ty: &str) -> InlayHint {
+    InlayHint {
+        position: byte_offset_to_position(source, offset),
+        label: InlayHintLabel::String(format!(": {ty}")),
+        kind: Some(InlayHintKind::TYPE),
+        text_edits: None,
+        tooltip: None,
+        padding_left: None,
+        padding_right: Some(true),
+        data: None,
+    }
+}
+
+pub(crate) fn is_valid_inlay_argument_range(
+    source: &str,
+    argument: &std::ops::Range<usize>,
+    visible_start: usize,
+    visible_end: usize,
+) -> bool {
+    argument.start < argument.end
+        && argument.end <= source.len()
+        && argument.start >= visible_start
+        && argument.start <= visible_end
+        && source
+            .get(argument.clone())
+            .and_then(|text| text.trim_start().chars().next())
+            .is_some_and(|ch| !matches!(ch, ')' | ']' | '}' | ',' | ';'))
+}

@@ -5,7 +5,7 @@ description: Typed .env files, validation, diagnostics, sealed env artifacts, an
 
 # Environment Variables
 
-When `rsts.json` sets `security.envFile`, the compiler reads that `.env` file and exposes variables through `process.env` with static types. The binary does not embed secrets. The compiler and Language Server share the same analysis.
+When `tyrus.json` sets `security.envFile`, the compiler reads that `.env` file and exposes variables through `process.env` with static types. The binary does not embed secrets. The compiler and Language Server share the same analysis.
 
 ## Configuration
 
@@ -23,7 +23,7 @@ When `rsts.json` sets `security.envFile`, the compiler reads that `.env` file an
 ```dotenv
 @type(string)
 @in(["development", "production", "test", "staging"])
-RSTS_ENV=development
+TYRUS_ENV=development
 
 @type(u32)
 @port("PORT must be a registered port between 1024 and 49151")
@@ -37,10 +37,10 @@ The parser splits at the first `=`, requires a value, strips optional quotes, su
 
 ## Access
 
-```rsts
-const environment = process.env.RSTS_ENV;
+```tyrus
+const environment = process.env.TYRUS_ENV;
 const port = process.env.PORT;
-const { RSTS_ENV, PORT } = process.env;
+const { TYRUS_ENV, PORT } = process.env;
 console.log(`[${environment}] listening on ${port}`);
 ```
 
@@ -58,8 +58,8 @@ Runtime values resolve in this order: the real process environment wins, and the
 
 ## Sealed Env
 
-Set `security.envSealed` to `true` to encrypt the env source into `target/.env.sealed` with `age`. The generated binary then requires `.env.sealed` next to the executable and rejects mismatched fingerprints or keys. Use `rsts build --rotate-seal-key` to generate a new key pair and reseal.
+Set `security.envSealed` to `true` to encrypt the env source into `target/.env.sealed` with `age`. The generated binary then requires `.env.sealed` next to the executable and rejects mismatched fingerprints or keys. Use `tyrus build --rotate-seal-key` to generate a new key pair and reseal.
 
 ## .env.example
 
-rsts keeps a safe `<envFile>.example` mirror next to the env file, preserving order and decorators while clearing values after `=`. This file is intended to be committed.
+tyrus keeps a safe `<envFile>.example` mirror next to the env file, preserving order and decorators while clearing values after `=`. This file is intended to be committed.

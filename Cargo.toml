@@ -1,9 +1,9 @@
 [package]
-name = "rsts"
+name = "tyrus"
 version.workspace = true
 edition.workspace = true
-description = "rsts — TypeScript syntax, Rust semantics. A systems programming language."
-authors = ["rsts contributors"]
+description = "Tyrus — TypeScript syntax, Rust semantics. A systems programming language."
+authors = ["Tyrus contributors"]
 license.workspace = true
 repository.workspace = true
 include = [
@@ -12,21 +12,21 @@ include = [
     "/Cargo.toml",
     "/LICENSE",
     "/README.md",
-    "/RSTS-FMT.md",
-    "/RSTS-LINT.md",
+    "/TYRUS-FMT.md",
+    "/TYRUS-LINT.md",
     "/src/**",
 ]
 
 [workspace]
 members = [
     ".",
-    "crates/rsts-core",
-    "crates/rsts-codegen",
-    "crates/rsts-lsp",
-    "crates/rsts-runtime",
-    "crates/rsts-validators",
-    "crates/rsts-fmt",
-    "crates/rsts-lint",
+    "crates/tyrus-core",
+    "crates/tyrus-codegen",
+    "crates/tyrus-lsp",
+    "crates/tyrus-runtime",
+    "crates/tyrus-validators",
+    "crates/tyrus-fmt",
+    "crates/tyrus-lint",
     "xtask",
 ]
 # The Zed extension is a separate WASM crate (targets wasm32, depends on
@@ -38,7 +38,7 @@ resolver = "2"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/titenq/rsts"
+repository = "https://github.com/titenq/tyrus"
 
 [workspace.dependencies]
 anstyle = "1"
@@ -73,16 +73,16 @@ futures-util = "0.3"
 reqwest = { version = "0.13.4", default-features = false, features = ["rustls", "stream"] }
 
 [[bin]]
-name = "rsts"
+name = "tyrus"
 path = "src/main.rs"
 
 [dependencies]
-rsts-codegen = { path = "crates/rsts-codegen" }
-rsts-core = { path = "crates/rsts-core" }
-rsts-fmt = { path = "crates/rsts-fmt" }
-rsts-lint = { path = "crates/rsts-lint" }
-rsts-lsp = { path = "crates/rsts-lsp" }
-rsts-runtime = { path = "crates/rsts-runtime" }
+tyrus-codegen = { path = "crates/tyrus-codegen" }
+tyrus-core = { path = "crates/tyrus-core" }
+tyrus-fmt = { path = "crates/tyrus-fmt" }
+tyrus-lint = { path = "crates/tyrus-lint" }
+tyrus-lsp = { path = "crates/tyrus-lsp" }
+tyrus-runtime = { path = "crates/tyrus-runtime" }
 age.workspace = true
 directories.workspace = true
 inquire.workspace = true

@@ -4,8 +4,8 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process;
 
-use rsts_codegen as codegen;
-use rsts_core::{env as rsts_env, module_loader, project};
+use tyrus_codegen as codegen;
+use tyrus_core::{env as tyrus_env, module_loader, project};
 
 mod sealed_env;
 
@@ -13,30 +13,30 @@ mod sealed_env;
 
 fn usage() -> ! {
     eprintln!(
-        r#"rsts — TypeScript syntax, Rust semantics
+        r#"tyrus — TypeScript syntax, Rust semantics
 
 Usage:
-  rsts new [name] [--target script|cli|api]
-                           Create a new rsts project (prompts for name/target when omitted)
-  rsts --init              Add missing default keys to rsts.json (keeps existing values)
-  rsts info                Show project metadata
-   rsts build [--release] [--rotate-seal-key]
+  tyrus new [name] [--target script|cli|api]
+                           Create a new tyrus project (prompts for name/target when omitted)
+  tyrus --init              Add missing default keys to tyrus.json (keeps existing values)
+  tyrus info                Show project metadata
+   tyrus build [--release] [--rotate-seal-key]
                            Compile the project in the current directory
-   rsts check               Type-check and borrow-check the project without generating code
-   rsts test [--release]    Run every `@test` function and report pass/fail
-   rsts run [--release] [--rotate-seal-key]
+   tyrus check               Type-check and borrow-check the project without generating code
+   tyrus test [--release]    Run every `@test` function and report pass/fail
+   tyrus run [--release] [--rotate-seal-key]
                            Compile and run the project
-   rsts fmt [--check] [--stdout] [--init] [--default] [<path>...]
+   tyrus fmt [--check] [--stdout] [--init] [--default] [<path>...]
                            Format source files in the project
-                           --init adds any missing options to rsts-fmt.json (keeps existing)
-                           --default resets rsts-fmt.json to default options
-   rsts lint [--fix] [--format json] [--max-warnings <n>] [--explain <rule>] [--init] [--default] [<path>...]
+                           --init adds any missing options to tyrus-fmt.json (keeps existing)
+                           --default resets tyrus-fmt.json to default options
+   tyrus lint [--fix] [--format json] [--max-warnings <n>] [--explain <rule>] [--init] [--default] [<path>...]
                            Lint source files in the project
-                           --init adds any missing rules to rsts-lint.json (keeps existing)
-                           --default resets rsts-lint.json to default severities
-  rsts lsp                 Start the Language Server over stdio
-  rsts --version, -v       Print version
-  rsts --help, -h          Print this help
+                           --init adds any missing rules to tyrus-lint.json (keeps existing)
+                           --default resets tyrus-lint.json to default severities
+  tyrus lsp                 Start the Language Server over stdio
+  tyrus --version, -v       Print version
+  tyrus --help, -h          Print this help
 "#
     );
     process::exit(0);
@@ -113,13 +113,13 @@ fn main() {
             let args: Vec<String> = args.iter().skip(2).cloned().collect();
             cmd_lint(&dir, &args);
         }
-        Some("lsp") => rsts_lsp::run(),
+        Some("lsp") => tyrus_lsp::run(),
         Some("--version") | Some("-v") => {
-            println!("rsts 0.1.0");
+            println!("tyrus 0.1.0");
         }
         Some("--help") | Some("-h") | None => usage(),
         Some(other) => {
-            eprintln!("error: unknown command `{other}`\nRun `rsts --help` for usage.");
+            eprintln!("error: unknown command `{other}`\nRun `tyrus --help` for usage.");
             process::exit(1);
         }
     }
@@ -149,13 +149,13 @@ fn cmd_info(dir: &Path) {
 }
 
 fn cmd_init(dir: &Path) {
-    let path = dir.join("rsts.json");
+    let path = dir.join("tyrus.json");
     let existed = path.exists();
     let project_name = dir
         .file_name()
         .and_then(|name| name.to_str())
         .filter(|name| !name.is_empty())
-        .unwrap_or("rsts-app");
+        .unwrap_or("tyrus-app");
     let contents = match fs::read_to_string(&path) {
         Ok(existing) => {
             project::merge_project_config_json(&existing, project_name).unwrap_or_else(|error| {
@@ -167,23 +167,23 @@ fn cmd_init(dir: &Path) {
             project::default_project_config_json(project_name)
         }
         Err(error) => {
-            eprintln!("error: could not read rsts.json: {error}");
+            eprintln!("error: could not read tyrus.json: {error}");
             process::exit(1);
         }
     };
     fs::write(&path, contents).unwrap_or_else(|error| {
-        eprintln!("error: could not write rsts.json: {error}");
+        eprintln!("error: could not write tyrus.json: {error}");
         process::exit(1);
     });
     println!(
-        "  {} rsts.json",
+        "  {} tyrus.json",
         if existed { "Updated" } else { "Created" }
     );
 }
 
-// ── rsts new ──────────────────────────────────────────────────────────────────
+// ── tyrus new ──────────────────────────────────────────────────────────────────
 
-/// The scaffolding template `rsts new` generates.
+/// The scaffolding template `tyrus new` generates.
 #[derive(Clone, Copy)]
 enum Target {
     Script,
@@ -239,7 +239,7 @@ fn resolve_project_name(name_arg: Option<&str>) -> String {
         return name.to_string();
     }
     if !std::io::stdin().is_terminal() {
-        eprintln!("error: missing project name\nUsage: rsts new <name> [--target script|cli|api]");
+        eprintln!("error: missing project name\nUsage: tyrus new <name> [--target script|cli|api]");
         process::exit(1);
     }
     inquire::Text::new("Project name?")
@@ -292,9 +292,9 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir_all(root.join("target")).unwrap();
 
-    // rsts.json
+    // tyrus.json
     fs::write(
-        root.join("rsts.json"),
+        root.join("tyrus.json"),
         project::project_config_json(name, Some(target.as_str())),
     )
     .unwrap();
@@ -306,25 +306,29 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
         "# when the .env is also consumed by another loader, e.g. Docker.\n",
         "@type(string)\n",
         "@in([\"development\", \"production\", \"test\", \"staging\"])\n",
-        "RSTS_ENV=development\n",
+        "TYRUS_ENV=development\n",
     );
     fs::write(root.join(".env"), env).unwrap();
     // .env.example — the mirror with values cleared, safe to commit.
-    fs::write(root.join(".env.example"), rsts_env::render_env_example(env)).unwrap();
-
-    // rsts-fmt.json
     fs::write(
-        root.join("rsts-fmt.json"),
-        rsts_fmt::config::default_config_json(),
+        root.join(".env.example"),
+        tyrus_env::render_env_example(env),
     )
     .unwrap();
 
-    // rsts-lint.json
+    // tyrus-fmt.json
     fs::write(
-        root.join("rsts-lint.json"),
+        root.join("tyrus-fmt.json"),
+        tyrus_fmt::config::default_config_json(),
+    )
+    .unwrap();
+
+    // tyrus-lint.json
+    fs::write(
+        root.join("tyrus-lint.json"),
         match target {
             Target::Api => api_lint_config_json(),
-            Target::Script | Target::Cli => rsts_lint::config::default_config_json(),
+            Target::Script | Target::Cli => tyrus_lint::config::default_config_json(),
         },
     )
     .unwrap();
@@ -344,7 +348,7 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
     println!();
     println!("  Get started:");
     println!("    cd {name}");
-    println!("    rsts run");
+    println!("    tyrus run");
 }
 
 /// Writes the target-specific sources under `src/`.
@@ -352,14 +356,14 @@ fn write_target_sources(root: &Path, target: Target) {
     match target {
         Target::Script => {
             fs::write(
-                root.join("src/main.rsts"),
+                root.join("src/main.tyr"),
                 concat!(
-                    "// Welcome to rsts!\n",
+                    "// Welcome to tyrus!\n",
                     "// TypeScript syntax, Rust semantics.\n",
                     "\n",
                     "const main = (): void => {\n",
-                    "    const environment: string = process.env.RSTS_ENV;\n",
-                    "    console.log(\"hello, rsts!\");\n",
+                    "    const environment: string = process.env.TYRUS_ENV;\n",
+                    "    console.log(\"hello, tyrus!\");\n",
                     "    console.log(environment);\n",
                     "};\n",
                 ),
@@ -371,9 +375,9 @@ fn write_target_sources(root: &Path, target: Target) {
             // example the user can extend.
             fs::create_dir_all(root.join("src/prompts")).unwrap();
             fs::write(
-                root.join("src/prompts/setup.rsts"),
+                root.join("src/prompts/setup.tyr"),
                 concat!(
-                    "import { input, select, multiselect, confirm, integer } from \"rsts:cli\";\n",
+                    "import { input, select, multiselect, confirm, integer } from \"tyrus:cli\";\n",
                     "\n",
                     "// Interactive setup flow. Each prompt takes an options object;\n",
                     "// the prompt UI renders on stderr, so stdout stays clean.\n",
@@ -390,7 +394,7 @@ fn write_target_sources(root: &Path, target: Target) {
                     "    });\n",
                     "    const features: string[] = multiselect({\n",
                     "        message: \"Enable which features?\",\n",
-                    "        choices: [\"rsts-lint\", \"tests\", \"ci\"],\n",
+                    "        choices: [\"tyrus-lint\", \"tests\", \"ci\"],\n",
                     "        required: true,\n",
                     "    });\n",
                     "    const port: i64 = integer({\n",
@@ -418,7 +422,7 @@ fn write_target_sources(root: &Path, target: Target) {
             )
             .unwrap();
             fs::write(
-                root.join("src/main.rsts"),
+                root.join("src/main.tyr"),
                 concat!(
                     "import { runSetup } from \"./prompts/setup\";\n",
                     "\n",
@@ -437,9 +441,9 @@ fn write_target_sources(root: &Path, target: Target) {
             fs::create_dir_all(root.join("src/models")).unwrap();
             fs::create_dir_all(root.join("src/schemas")).unwrap();
             fs::write(
-                root.join("src/main.rsts"),
+                root.join("src/main.tyr"),
                 concat!(
-                    "import { createRouter } from \"rsts:http\";\n",
+                    "import { createRouter } from \"tyrus:http\";\n",
                     "import { registerUserRoutes } from \"./routes/user\";\n",
                     "\n",
                     "const main = (): void => {\n",
@@ -451,7 +455,7 @@ fn write_target_sources(root: &Path, target: Target) {
             )
             .unwrap();
             fs::write(
-                root.join("src/routes/user.rsts"),
+                root.join("src/routes/user.tyr"),
                 concat!(
                     "import { createUserController, getUserController } from \"../controllers/user\";\n",
                     "import { CreateUserBody, CreateUserRequest, GetUserRequest, UserParams, UserResponse } from \"../schemas/user\";\n",
@@ -473,9 +477,9 @@ fn write_target_sources(root: &Path, target: Target) {
             )
             .unwrap();
             fs::write(
-                root.join("src/controllers/user.rsts"),
+                root.join("src/controllers/user.tyr"),
                 concat!(
-                    "import { HttpReply, HttpStatus } from \"rsts:http\";\n",
+                    "import { HttpReply, HttpStatus } from \"tyrus:http\";\n",
                     "import { createUserService, getUserService } from \"../services/user\";\n",
                     "import { CreateUserBody, CreateUserRequest, GetUserRequest, UserParams, UserResponse } from \"../schemas/user\";\n",
                     "\n",
@@ -493,7 +497,7 @@ fn write_target_sources(root: &Path, target: Target) {
             )
             .unwrap();
             fs::write(
-                root.join("src/services/user.rsts"),
+                root.join("src/services/user.tyr"),
                 concat!(
                     "import { User } from \"../models/user\";\n",
                     "import { createUserRepository, findUserByIdRepository } from \"../repositories/user\";\n",
@@ -512,7 +516,7 @@ fn write_target_sources(root: &Path, target: Target) {
             )
             .unwrap();
             fs::write(
-                root.join("src/repositories/user.rsts"),
+                root.join("src/repositories/user.tyr"),
                 concat!(
                     "import { User } from \"../models/user\";\n",
                     "import { CreateUserBody } from \"../schemas/user\";\n",
@@ -528,7 +532,7 @@ fn write_target_sources(root: &Path, target: Target) {
             )
             .unwrap();
             fs::write(
-                root.join("src/models/user.rsts"),
+                root.join("src/models/user.tyr"),
                 concat!(
                     "export interface User {\n",
                     "    id: string;\n",
@@ -538,7 +542,7 @@ fn write_target_sources(root: &Path, target: Target) {
             )
             .unwrap();
             fs::write(
-                root.join("src/schemas/user.rsts"),
+                root.join("src/schemas/user.tyr"),
                 concat!(
                     "export interface UserParams {\n",
                     "    id: string;\n",
@@ -589,47 +593,47 @@ fn api_lint_config_json() -> String {
     .to_string()
 }
 
-// ── rsts fmt ─────────────────────────────────────────────────────────────────
+// ── tyrus fmt ─────────────────────────────────────────────────────────────────
 
-/// `rsts fmt --default`: reset rsts-fmt.json to the default options, overwriting
+/// `tyrus fmt --default`: reset tyrus-fmt.json to the default options, overwriting
 /// the file.
 fn cmd_fmt_default(dir: &Path) {
-    let path = dir.join("rsts-fmt.json");
+    let path = dir.join("tyrus-fmt.json");
     let existed = path.exists();
-    fs::write(&path, rsts_fmt::config::default_config_json()).unwrap_or_else(|e| {
-        eprintln!("error: could not write rsts-fmt.json: {e}");
+    fs::write(&path, tyrus_fmt::config::default_config_json()).unwrap_or_else(|e| {
+        eprintln!("error: could not write tyrus-fmt.json: {e}");
         process::exit(1);
     });
     println!(
-        "  {} rsts-fmt.json with default options",
+        "  {} tyrus-fmt.json with default options",
         if existed { "Reset" } else { "Created" }
     );
 }
 
-/// `rsts fmt --init`: add any missing options to rsts-fmt.json, keeping every
+/// `tyrus fmt --init`: add any missing options to tyrus-fmt.json, keeping every
 /// existing value. Creates the file with defaults when absent.
 fn cmd_fmt_init(dir: &Path) {
-    let path = dir.join("rsts-fmt.json");
+    let path = dir.join("tyrus-fmt.json");
     let existed = path.exists();
     let contents = match fs::read_to_string(&path) {
-        Ok(existing) => rsts_fmt::config::merge_config_json(&existing).unwrap_or_else(|e| {
+        Ok(existing) => tyrus_fmt::config::merge_config_json(&existing).unwrap_or_else(|e| {
             eprintln!("error: {e}");
             process::exit(1);
         }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            rsts_fmt::config::default_config_json()
+            tyrus_fmt::config::default_config_json()
         }
         Err(error) => {
-            eprintln!("error: could not read rsts-fmt.json: {error}");
+            eprintln!("error: could not read tyrus-fmt.json: {error}");
             process::exit(1);
         }
     };
     fs::write(&path, contents).unwrap_or_else(|e| {
-        eprintln!("error: could not write rsts-fmt.json: {e}");
+        eprintln!("error: could not write tyrus-fmt.json: {e}");
         process::exit(1);
     });
     println!(
-        "  {} rsts-fmt.json",
+        "  {} tyrus-fmt.json",
         if existed { "Updated" } else { "Created" }
     );
 }
@@ -637,7 +641,7 @@ fn cmd_fmt_init(dir: &Path) {
 fn cmd_fmt(dir: &Path, files: &[&str], check: bool, stdout: bool) {
     if files.is_empty() {
         // Project-wide formatting (scan src/)
-        let results = rsts_fmt::format_project(dir).unwrap_or_else(|e| {
+        let results = tyrus_fmt::format_project(dir).unwrap_or_else(|e| {
             eprintln!("{e}");
             process::exit(1);
         });
@@ -673,7 +677,7 @@ fn cmd_fmt(dir: &Path, files: &[&str], check: bool, stdout: bool) {
                 process::exit(1);
             });
 
-            let result = rsts_fmt::format_file(&path, Some(dir));
+            let result = tyrus_fmt::format_file(&path, Some(dir));
             let formatted = match result {
                 Ok(f) => f,
                 Err(e) => {
@@ -697,7 +701,7 @@ fn cmd_fmt(dir: &Path, files: &[&str], check: bool, stdout: bool) {
     }
 }
 
-// ── rsts lint ─────────────────────────────────────────────────────────────────
+// ── tyrus lint ─────────────────────────────────────────────────────────────────
 
 fn cmd_lint(dir: &Path, args: &[String]) {
     let explain_pos = args.iter().position(|a| a == "--explain");
@@ -715,7 +719,7 @@ fn cmd_lint(dir: &Path, args: &[String]) {
     // --explain <rule>
     if let Some(pos) = explain_pos {
         let rule_name = args.get(pos + 1).map(|s| s.as_str()).unwrap_or("");
-        let meta = rsts_lint::config::rule_meta(rule_name);
+        let meta = tyrus_lint::config::rule_meta(rule_name);
         match meta {
             Some(meta) => {
                 println!("{} ({})", meta.name, meta.category.label());
@@ -733,14 +737,14 @@ fn cmd_lint(dir: &Path, args: &[String]) {
 
     // --default: reset every rule to its default, overwriting the file.
     if reset_default {
-        let path = dir.join("rsts-lint.json");
+        let path = dir.join("tyrus-lint.json");
         let existed = path.exists();
-        fs::write(&path, rsts_lint::config::default_config_json()).unwrap_or_else(|e| {
-            eprintln!("error: could not write rsts-lint.json: {e}");
+        fs::write(&path, tyrus_lint::config::default_config_json()).unwrap_or_else(|e| {
+            eprintln!("error: could not write tyrus-lint.json: {e}");
             process::exit(1);
         });
         println!(
-            "  {} rsts-lint.json with default severities",
+            "  {} tyrus-lint.json with default severities",
             if existed { "Reset" } else { "Created" }
         );
         return;
@@ -748,34 +752,34 @@ fn cmd_lint(dir: &Path, args: &[String]) {
 
     // --init: add any missing rules, keeping every existing rule's severity.
     if init {
-        let path = dir.join("rsts-lint.json");
+        let path = dir.join("tyrus-lint.json");
         let contents = match fs::read_to_string(&path) {
-            Ok(existing) => rsts_lint::config::merge_config_json(&existing).unwrap_or_else(|e| {
+            Ok(existing) => tyrus_lint::config::merge_config_json(&existing).unwrap_or_else(|e| {
                 eprintln!("error: {e}");
                 process::exit(1);
             }),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                rsts_lint::config::default_config_json()
+                tyrus_lint::config::default_config_json()
             }
             Err(error) => {
-                eprintln!("error: could not read rsts-lint.json: {error}");
+                eprintln!("error: could not read tyrus-lint.json: {error}");
                 process::exit(1);
             }
         };
         let existed = path.exists();
         fs::write(&path, contents).unwrap_or_else(|e| {
-            eprintln!("error: could not write rsts-lint.json: {e}");
+            eprintln!("error: could not write tyrus-lint.json: {e}");
             process::exit(1);
         });
         println!(
-            "  {} rsts-lint.json",
+            "  {} tyrus-lint.json",
             if existed { "Updated" } else { "Created" }
         );
         return;
     }
 
     // Load config
-    let config = rsts_lint::config::LintConfig::load(dir).unwrap_or_else(|e| {
+    let config = tyrus_lint::config::LintConfig::load(dir).unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(1);
     });
@@ -798,7 +802,7 @@ fn cmd_lint(dir: &Path, args: &[String]) {
         .map(|a| a.as_str())
         .collect();
 
-    let reports = rsts_lint::lint_paths(dir, &explicit, &config).unwrap_or_else(|e| {
+    let reports = tyrus_lint::lint_paths(dir, &explicit, &config).unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(1);
     });
@@ -824,7 +828,7 @@ fn cmd_lint(dir: &Path, args: &[String]) {
 
     // Report diagnostics (re-lint after --fix to get clean results)
     let final_reports = if fix {
-        rsts_lint::lint_paths(dir, &explicit, &config).unwrap_or_else(|e| {
+        tyrus_lint::lint_paths(dir, &explicit, &config).unwrap_or_else(|e| {
             eprintln!("{e}");
             process::exit(1);
         })
@@ -845,7 +849,7 @@ fn cmd_lint(dir: &Path, args: &[String]) {
         .collect();
 
     if format_json {
-        println!("{}", rsts_lint::render_json(&final_reports, &sources));
+        println!("{}", tyrus_lint::render_json(&final_reports, &sources));
     } else {
         for report in &final_reports {
             let source = sources
@@ -856,12 +860,12 @@ fn cmd_lint(dir: &Path, args: &[String]) {
             for diagnostic in &report.diagnostics {
                 eprintln!(
                     "{}",
-                    rsts_lint::render_pretty(&report.path, source, diagnostic)
+                    tyrus_lint::render_pretty(&report.path, source, diagnostic)
                 );
                 eprintln!();
                 match diagnostic.severity {
-                    rsts_lint::Severity::Error => has_errors = true,
-                    rsts_lint::Severity::Warn => warning_count += 1,
+                    tyrus_lint::Severity::Error => has_errors = true,
+                    tyrus_lint::Severity::Warn => warning_count += 1,
                     _ => {}
                 }
             }
@@ -879,10 +883,10 @@ fn cmd_lint(dir: &Path, args: &[String]) {
     }
 }
 
-// ── rsts build ────────────────────────────────────────────────────────────────
+// ── tyrus build ────────────────────────────────────────────────────────────────
 
 /// Compiles the project in `dir`. Returns the path to the produced binary.
-/// `rsts check` — parse and run the full semantic analysis (types, ownership and
+/// `tyrus check` — parse and run the full semantic analysis (types, ownership and
 /// borrows) across every module, without generating code or a binary. Any error
 /// is reported by `load_program`/env validation, which exit non-zero.
 fn cmd_check(dir: &Path) {
@@ -890,9 +894,9 @@ fn cmd_check(dir: &Path) {
         eprintln!("{e}");
         process::exit(1);
     });
-    let entry = dir.join("src/main.rsts");
+    let entry = dir.join("src/main.tyr");
     if !entry.exists() {
-        eprintln!("error: required entry file `src/main.rsts` not found");
+        eprintln!("error: required entry file `src/main.tyr` not found");
         process::exit(1);
     }
     println!(
@@ -900,7 +904,7 @@ fn cmd_check(dir: &Path) {
         config.project.name, config.project.version
     );
 
-    let env_schema = rsts_env::load_env_schema(dir, &config).unwrap_or_else(|e| {
+    let env_schema = tyrus_env::load_env_schema(dir, &config).unwrap_or_else(|e| {
         eprintln!("error: {e}");
         process::exit(1);
     });
@@ -910,7 +914,7 @@ fn cmd_check(dir: &Path) {
                 let rendered = diagnostics
                     .iter()
                     .map(|diagnostic| {
-                        rsts_env::render_env_diagnostic(
+                        tyrus_env::render_env_diagnostic(
                             &schema.file_path,
                             &schema.source,
                             &schema.vars,
@@ -938,8 +942,8 @@ fn cmd_check(dir: &Path) {
     println!("  Finished — no errors");
 }
 
-fn require_main_function(program: &rsts_core::ast::Program) {
-    use rsts_core::ast::Item;
+fn require_main_function(program: &tyrus_core::ast::Program) {
+    use tyrus_core::ast::Item;
 
     let main = program.items.iter().find_map(|item| match item {
         Item::FnDecl {
@@ -952,7 +956,7 @@ fn require_main_function(program: &rsts_core::ast::Program) {
         _ => None,
     });
     let Some((is_async, params, ret_type)) = main else {
-        eprintln!("error: `src/main.rsts` must declare `const main = (): void => {{ ... }};`");
+        eprintln!("error: `src/main.tyr` must declare `const main = (): void => {{ ... }};`");
         process::exit(1);
     };
     if !main_signature_is_supported(is_async, params.is_empty(), ret_type) {
@@ -964,9 +968,9 @@ fn require_main_function(program: &rsts_core::ast::Program) {
 fn main_signature_is_supported(
     is_async: bool,
     params_empty: bool,
-    ret_type: &rsts_core::ast::Type,
+    ret_type: &tyrus_core::ast::Type,
 ) -> bool {
-    use rsts_core::ast::Type;
+    use tyrus_core::ast::Type;
     params_empty
         && (matches!(ret_type, Type::Void) && !is_async
             || matches!(ret_type, Type::Apply { name, args } if is_async && name == "Promise" && args.as_slice() == [Type::Void]))
@@ -976,27 +980,27 @@ fn main_signature_is_supported(
 /// `@test` function inside a try/catch, printing `ok`/`FAIL` per test and
 /// exiting non-zero when any assertion fails. The harness is generated as source
 /// and parsed, so its AST matches a hand-written entry point exactly.
-fn inject_test_harness(program: &mut rsts_core::ast::Program) {
-    use rsts_core::ast::{Item, Stmt, StmtKind};
+fn inject_test_harness(program: &mut tyrus_core::ast::Program) {
+    use tyrus_core::ast::{Item, Stmt, StmtKind};
 
-    let mut source = String::from("const main = (): void => {\n    let __rsts_failed: i32 = 0;\n");
+    let mut source = String::from("const main = (): void => {\n    let __tyrus_failed: i32 = 0;\n");
     for test in &program.tests {
         // Display the original test name, stripping the module-unique prefix
-        // (`__rsts_module_<id>_`) the loader adds.
+        // (`__tyrus_module_<id>_`) the loader adds.
         let display = test
-            .strip_prefix("__rsts_module_")
+            .strip_prefix("__tyrus_module_")
             .and_then(|rest| rest.split_once('_'))
             .map(|(_, name)| name)
             .unwrap_or(test.as_str());
         source.push_str(&format!(
-            "    try {{\n        {test}();\n        console.log(\"ok\", \"{display}\");\n    }} catch (__rsts_error: string) {{\n        console.log(\"FAIL\", \"{display}\", __rsts_error);\n        __rsts_failed += 1;\n    }}\n"
+            "    try {{\n        {test}();\n        console.log(\"ok\", \"{display}\");\n    }} catch (__tyrus_error: string) {{\n        console.log(\"FAIL\", \"{display}\", __tyrus_error);\n        __tyrus_failed += 1;\n    }}\n"
         ));
     }
     source.push_str(
-        "    console.log(\"failures:\", __rsts_failed);\n    if (__rsts_failed > 0) {\n        process.exit(1);\n    }\n};\n",
+        "    console.log(\"failures:\", __tyrus_failed);\n    if (__tyrus_failed > 0) {\n        process.exit(1);\n    }\n};\n",
     );
 
-    let harness_program = rsts_core::parser::Parser::from_source(&source)
+    let harness_program = tyrus_core::parser::Parser::from_source(&source)
         .expect("internal: test harness must lex")
         .parse_program()
         .expect("internal: test harness must parse");
@@ -1024,10 +1028,10 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) 
     });
 
     let project_name = &config.project.name;
-    let entry = dir.join("src/main.rsts");
+    let entry = dir.join("src/main.tyr");
 
     if !entry.exists() {
-        eprintln!("error: required entry file `src/main.rsts` not found");
+        eprintln!("error: required entry file `src/main.tyr` not found");
         process::exit(1);
     }
 
@@ -1038,25 +1042,25 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) 
         project_name, config.project.version
     );
 
-    // 2. Load and validate the env schema configured in rsts.json, keeping the
+    // 2. Load and validate the env schema configured in tyrus.json, keeping the
     //    `.env.example` mirror in sync with the readable env file.
-    let env_schema = rsts_env::load_env_schema(dir, &config).unwrap_or_else(|e| {
+    let env_schema = tyrus_env::load_env_schema(dir, &config).unwrap_or_else(|e| {
         eprintln!("error: {e}");
         process::exit(1);
     });
     let env_schema = match env_schema {
         Some((schema, diagnostics)) => {
-            if let Err(e) = rsts_env::sync_env_example(&schema) {
+            if let Err(e) = tyrus_env::sync_env_example(&schema) {
                 eprintln!(
                     "warning: could not write `{}`: {e}",
-                    rsts_env::example_path(&schema.file_path).display()
+                    tyrus_env::example_path(&schema.file_path).display()
                 );
             }
             if !diagnostics.is_empty() {
                 let rendered = diagnostics
                     .iter()
                     .map(|diagnostic| {
-                        rsts_env::render_env_diagnostic(
+                        tyrus_env::render_env_diagnostic(
                             &schema.file_path,
                             &schema.source,
                             &schema.vars,
@@ -1181,7 +1185,7 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) 
 }
 
 fn find_runtime_library() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("RSTS_RUNTIME_LIB").map(PathBuf::from) {
+    if let Some(path) = std::env::var_os("TYRUS_RUNTIME_LIB").map(PathBuf::from) {
         if path.is_file() {
             return Some(path);
         }
@@ -1189,13 +1193,13 @@ fn find_runtime_library() -> Option<PathBuf> {
     let executable = std::env::current_exe().ok()?;
     let executable_dir = executable.parent()?;
     let candidates = [
-        executable_dir.join("librsts_runtime.a"),
-        executable_dir.join("../lib/rsts/librsts_runtime.a"),
+        executable_dir.join("libtyrus_runtime.a"),
+        executable_dir.join("../lib/tyrus/libtyrus_runtime.a"),
     ];
     candidates.into_iter().find(|path| path.is_file())
 }
 
-// ── rsts run ──────────────────────────────────────────────────────────────────
+// ── tyrus run ──────────────────────────────────────────────────────────────────
 
 fn cmd_run(binary: &Path) {
     let status = process::Command::new(binary).status().unwrap_or_else(|e| {
@@ -1251,13 +1255,13 @@ mod tests {
 
     #[test]
     fn init_creates_project_config_with_defaults() {
-        let root = std::env::temp_dir().join(format!("rsts-init-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("tyrus-init-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
 
         cmd_init(&root);
 
-        let config = fs::read_to_string(root.join("rsts.json")).unwrap();
+        let config = fs::read_to_string(root.join("tyrus.json")).unwrap();
         let value: serde_json::Value = serde_json::from_str(&config).unwrap();
         assert_eq!(
             value["project"]["name"],
@@ -1270,28 +1274,28 @@ mod tests {
 
     #[test]
     fn cli_target_scaffolds_a_prompts_folder() {
-        let root = std::env::temp_dir().join(format!("rsts-new-cli-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("tyrus-new-cli-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("src")).unwrap();
         write_target_sources(&root, Target::Cli);
 
-        let setup = fs::read_to_string(root.join("src/prompts/setup.rsts")).unwrap();
-        assert!(setup.contains("from \"rsts:cli\""));
+        let setup = fs::read_to_string(root.join("src/prompts/setup.tyr")).unwrap();
+        assert!(setup.contains("from \"tyrus:cli\""));
         assert!(setup.contains("export const runSetup"));
-        let main = fs::read_to_string(root.join("src/main.rsts")).unwrap();
+        let main = fs::read_to_string(root.join("src/main.tyr")).unwrap();
         assert!(main.contains("runSetup"));
         fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn api_target_scaffolds_an_http_server() {
-        let root = std::env::temp_dir().join(format!("rsts-new-api-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("tyrus-new-api-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("src")).unwrap();
         write_target_sources(&root, Target::Api);
 
-        let main = fs::read_to_string(root.join("src/main.rsts")).unwrap();
-        assert!(main.contains("from \"rsts:http\""));
+        let main = fs::read_to_string(root.join("src/main.tyr")).unwrap();
+        assert!(main.contains("from \"tyrus:http\""));
         assert!(main.contains("createRouter"));
         assert!(main.contains("registerUserRoutes(app);"));
         for layer in [
@@ -1303,9 +1307,9 @@ mod tests {
             "schemas",
         ] {
             assert!(root.join("src").join(layer).is_dir());
-            assert!(root.join("src").join(layer).join("user.rsts").is_file());
+            assert!(root.join("src").join(layer).join("user.tyr").is_file());
         }
-        let routes = fs::read_to_string(root.join("src/routes/user.rsts")).unwrap();
+        let routes = fs::read_to_string(root.join("src/routes/user.tyr")).unwrap();
         assert!(routes.contains("app.get(\"/users/:id\""));
         assert!(routes.contains("app.post(\"/users\""));
         assert!(routes.contains("params: UserParams"));
@@ -1313,8 +1317,8 @@ mod tests {
         assert!(routes.contains("handler: getUserController"));
         assert!(routes.contains("handler: createUserController"));
         assert!(!routes.contains("reply.status("));
-        let controller = fs::read_to_string(root.join("src/controllers/user.rsts")).unwrap();
-        assert!(controller.contains("from \"rsts:http\""));
+        let controller = fs::read_to_string(root.join("src/controllers/user.tyr")).unwrap();
+        assert!(controller.contains("from \"tyrus:http\""));
         assert!(controller.contains("HttpReply<UserResponse>"));
         assert!(controller.contains("getUserController"));
         assert!(controller.contains("createUserController"));
@@ -1322,7 +1326,7 @@ mod tests {
         assert!(controller.contains("request: CreateUserRequest"));
         assert!(controller.contains("reply.status(HttpStatus.Ok).send(user);"));
         assert!(controller.contains("reply.status(HttpStatus.Created).send(user);"));
-        let schemas = fs::read_to_string(root.join("src/schemas/user.rsts")).unwrap();
+        let schemas = fs::read_to_string(root.join("src/schemas/user.tyr")).unwrap();
         assert!(schemas.contains("export interface GetUserRequest"));
         assert!(schemas.contains("export interface CreateUserRequest"));
         assert!(!root.join("src/prompts").exists());
@@ -1336,12 +1340,12 @@ mod tests {
         assert_eq!(value["controller-must-send-response"], "error");
         assert_eq!(value["service-no-reply"], "error");
         assert_eq!(value["api-no-verb-in-path"], "warn");
-        rsts_lint::config::LintConfig::from_json(&config).unwrap();
+        tyrus_lint::config::LintConfig::from_json(&config).unwrap();
     }
 
     #[test]
     fn main_accepts_sync_void_and_the_first_async_void_slice() {
-        use rsts_core::ast::Type;
+        use tyrus_core::ast::Type;
         let promise_void = Type::Apply {
             name: "Promise".to_string(),
             args: vec![Type::Void],

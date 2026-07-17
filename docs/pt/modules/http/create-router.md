@@ -1,14 +1,14 @@
 ---
 title: createRouter
-description: Crie um router HTTP por rsts:http.
+description: Crie um router HTTP por tyrus:http.
 ---
 
 # createRouter
 
 `createRouter` cria um router HTTP nativo. Rotas são declaradas com um objeto de rota: `response` mapeia cada status code para a interface que descreve seu payload, e `handler` recebe `(request, reply)`. Todo status que um handler envia precisa estar declarado em `response`, então `reply.status(...).send(...)` é validado contra o schema.
 
-```rsts
-import { createRouter, HttpStatus } from "rsts:http";
+```tyrus
+import { createRouter, HttpStatus } from "tyrus:http";
 
 interface HealthResponse {
     ok: boolean;
@@ -30,6 +30,6 @@ app.listen(3333);
 
 ## Assinatura
 
-```rsts
+```tyrus
 createRouter(): HttpRouter
 ```

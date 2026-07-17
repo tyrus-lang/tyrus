@@ -1,4 +1,4 @@
-# rsts build and cache outputs
+# Tyrçus build and cache outputs
 .cargo/config.toml
 target/
 *.ll
@@ -6,7 +6,7 @@ target/
 editors/vscode/node_modules/
 editors/vscode/dist/
 editors/vscode/*.vsix
-.rsts_cache/
+.tyrus_cache/
 
 # Dependencies
 node_modules/

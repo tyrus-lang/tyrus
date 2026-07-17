@@ -7,7 +7,7 @@ description: Statements switch literales, defaults, diagnósticos de case duplic
 
 `switch` es el statement de control de flujo familiar en estilo TypeScript-like para comparar un subject con cases literales.
 
-```rsts
+```tyrus
 const role: string = "admin";
 
 switch (role) {
@@ -31,7 +31,7 @@ Usa `switch` cuando el subject es un valor primitivo y cada branch es una compro
 
 El linter reporta cases repetidos porque el segundo branch es inalcanzable.
 
-```rsts
+```tyrus
 switch (role) {
     case "admin": {
         console.log("first");
@@ -46,7 +46,7 @@ switch (role) {
 
 Usa [`match`](./pattern-matching.md) cuando el branch necesita destructuring, guarded arms o narrowing sobre una tagged union. Usa `switch` para hacer dispatch sobre un enum o un valor literal.
 
-```rsts
+```tyrus
 enum PaymentStatus {
     Pending,
     Paid,

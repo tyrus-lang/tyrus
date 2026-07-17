@@ -16,10 +16,10 @@ fn one_operation_reports_every_rule_broken_inside_the_value() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("rsts-validation-nested-{suffix}"));
+    let root = std::env::temp_dir().join(format!("tyrus-validation-nested-{suffix}"));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
-        root.join("rsts.json"),
+        root.join("tyrus.json"),
         r#"{
   "project": {
     "name": "validation-nested-test",
@@ -33,7 +33,7 @@ fn one_operation_reports_every_rule_broken_inside_the_value() {
     )
     .unwrap();
     fs::write(
-        root.join("src/main.rsts"),
+        root.join("src/main.tyr"),
         r#"interface Address {
     @minLength(5)
     zipCode: string;
@@ -71,7 +71,7 @@ const main = (): void => {
     )
     .unwrap();
 
-    let build = Command::new(env!("CARGO_BIN_EXE_rsts"))
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .arg("build")
         .current_dir(&root)
         .output()
@@ -104,10 +104,10 @@ fn aggregates_parameter_and_object_validation_issues() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("rsts-validation-aggregate-{suffix}"));
+    let root = std::env::temp_dir().join(format!("tyrus-validation-aggregate-{suffix}"));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
-        root.join("rsts.json"),
+        root.join("tyrus.json"),
         r#"{
   "project": {
     "name": "validation-aggregate-test",
@@ -121,7 +121,7 @@ fn aggregates_parameter_and_object_validation_issues() {
     )
     .unwrap();
     fs::write(
-        root.join("src/main.rsts"),
+        root.join("src/main.tyr"),
         r#"interface SignupInput {
     @minLength(3)
     @startsWith("user-")
@@ -227,7 +227,7 @@ const main = (): void => {
     )
     .unwrap();
 
-    let build = Command::new(env!("CARGO_BIN_EXE_rsts"))
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .arg("build")
         .current_dir(&root)
         .output()
@@ -264,10 +264,10 @@ fn a_value_nested_under_a_generic_type_argument_is_validated() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("rsts-validation-generic-{suffix}"));
+    let root = std::env::temp_dir().join(format!("tyrus-validation-generic-{suffix}"));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
-        root.join("rsts.json"),
+        root.join("tyrus.json"),
         r#"{
   "project": {
     "name": "validation-generic-test",
@@ -281,7 +281,7 @@ fn a_value_nested_under_a_generic_type_argument_is_validated() {
     )
     .unwrap();
     fs::write(
-        root.join("src/main.rsts"),
+        root.join("src/main.tyr"),
         r#"interface Inner {
     @min(10)
     n: i32;
@@ -307,7 +307,7 @@ const main = (): void => {
     )
     .unwrap();
 
-    let build = Command::new(env!("CARGO_BIN_EXE_rsts"))
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .arg("build")
         .current_dir(&root)
         .output()

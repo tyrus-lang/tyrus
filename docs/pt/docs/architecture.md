@@ -5,7 +5,7 @@ description: Pipeline do compilador, estrutura do workspace, linkedição do run
 
 # Arquitetura
 
-rsts é implementado como um pipeline de compilador nativo. O código fonte passa por lexer, parser, análise semântica, checagem de ownership, lowering para LLVM IR, linkedição com o runtime nativo e compilação para binário de plataforma com `clang-17`.
+tyrus é implementado como um pipeline de compilador nativo. O código fonte passa por lexer, parser, análise semântica, checagem de ownership, lowering para LLVM IR, linkedição com o runtime nativo e compilação para binário de plataforma com `clang-17`.
 
 ## Pipeline do Compilador
 
@@ -16,30 +16,30 @@ O lexer transforma texto fonte em tokens. O parser constrói a AST. O type check
 ## Workspace
 
 ```text
-rsts/
+tyrus/
 ├── crates/
-│   ├── rsts-core
-│   ├── rsts-codegen
-│   ├── rsts-fmt
-│   ├── rsts-lsp
-│   └── rsts-runtime
+│   ├── tyrus-core
+│   ├── tyrus-codegen
+│   ├── tyrus-fmt
+│   ├── tyrus-lsp
+│   └── tyrus-runtime
 ├── editors/
 │   ├── vscode
 │   ├── neovim
 │   ├── zed
-│   └── tree-sitter-rsts
+│   └── tree-sitter-tyrus
 ├── scripts/
-│   ├── rsts
+│   ├── tyrus
 │   ├── code
 │   └── editors
 └── src/main.rs
 ```
 
-`rsts-core` contém lexer, parser, AST, análise semântica, módulos e borrow checker. `rsts-codegen` contém geração de LLVM IR. `rsts-runtime` expõe a ABI nativa linkada aos binários gerados. `rsts-fmt` formata arquivos `.rsts`. `rsts-lsp` compartilha inteligência do compilador com editores. Integrações de editor devem iniciar `rsts lsp` e evitar duplicar regras da linguagem.
+`tyrus-core` contém lexer, parser, AST, análise semântica, módulos e borrow checker. `tyrus-codegen` contém geração de LLVM IR. `tyrus-runtime` expõe a ABI nativa linkada aos binários gerados. `tyrus-fmt` formata arquivos `.tyr`. `tyrus-lsp` compartilha inteligência do compilador com editores. Integrações de editor devem iniciar `tyrus lsp` e evitar duplicar regras da linguagem.
 
 ## Linkedição do Runtime
 
-Binários gerados linkam a biblioteca estática canônica `target/<profile>/librsts_runtime.a`. Depois de alterar `crates/rsts-runtime`, rode um build do workspace ou `cargo build -p rsts-runtime` antes de compilar programas gerados para que a biblioteca estática seja atualizada.
+Binários gerados linkam a biblioteca estática canônica `target/<profile>/libtyrus_runtime.a`. Depois de alterar `crates/tyrus-runtime`, rode um build do workspace ou `cargo build -p tyrus-runtime` antes de compilar programas gerados para que a biblioteca estática seja atualizada.
 
 ## Diagnósticos
 
@@ -47,4 +47,4 @@ Diagnósticos devem usar códigos estáveis, ranges de origem precisos, informa�
 
 ## Exemplos
 
-Cada novo recurso de linguagem, runtime, biblioteca ou tooling deve ter testes automatizados e um exemplo executável em `../hello-rsts`. A saída do exemplo deve ser autoverificável imprimindo o valor calculado seguido de `console.log("assert:", expectedValue);`.
+Cada novo recurso de linguagem, runtime, biblioteca ou tooling deve ter testes automatizados e um exemplo executável em `../hello-tyrus`. A saída do exemplo deve ser autoverificável imprimindo o valor calculado seguido de `console.log("assert:", expectedValue);`.

@@ -1,14 +1,14 @@
 ---
 title: HttpReply
-description: API de reply HTTP tipada para controllers rsts.
+description: API de reply HTTP tipada para controllers tyrus.
 ---
 
 # HttpReply
 
 `HttpReply<T>` é o objeto de response tipado usado por controllers HTTP.
 
-```rsts
-import { HttpStatus } from "rsts:http";
+```tyrus
+import { HttpStatus } from "tyrus:http";
 
 interface UserResponse {
     id: i64;
@@ -25,7 +25,7 @@ export function showUser(reply: HttpReply<UserResponse>): void {
 
 ## Uso
 
-```rsts
+```tyrus
 reply.status(status: HttpStatus).send(body: T): void
 ```
 

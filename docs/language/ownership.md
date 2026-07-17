@@ -5,13 +5,13 @@ description: Move semantics, Copy values, immutable and mutable borrows, lifetim
 
 # Ownership and Borrowing
 
-rsts keeps TypeScript-like syntax but enforces Rust-inspired ownership rules at compile time.
+tyrus keeps TypeScript-like syntax but enforces Rust-inspired ownership rules at compile time.
 
 ## Move and Copy
 
 Non-Copy values such as `string` move on assignment. The original binding becomes invalid after the move.
 
-```rsts
+```tyrus
 const a: string = "hello";
 const b: string = a;
 console.log(b);
@@ -20,7 +20,7 @@ console.log(b);
 
 Primitive values such as `i32`, `i64`, `f32`, `f64`, and `boolean` are Copy and remain usable after assignment.
 
-```rsts
+```tyrus
 const x: i32 = 10;
 const y: i32 = x;
 console.log(x);
@@ -31,8 +31,8 @@ Function calls pass read-only arguments without consuming ordinary non-Copy call
 
 ## Borrowing
 
-```rsts
-const name: string = "rsts";
+```tyrus
+const name: string = "tyrus";
 const borrowed: &string = &name;
 console.log(borrowed);
 
@@ -44,9 +44,9 @@ You may have many immutable borrows or one mutable borrow, never both at the sam
 
 ## Nullable Values
 
-rsts has no `undefined`, and user code should not use `null` as a normal initializer. Nullable values use `T?`, optional fields, optional parameters, external boundaries, narrowing and `??`.
+tyrus has no `undefined`, and user code should not use `null` as a normal initializer. Nullable values use `T?`, optional fields, optional parameters, external boundaries, narrowing and `??`.
 
-```rsts
+```tyrus
 interface Profile {
     nickname?: string;
 }
@@ -65,7 +65,7 @@ Forced unwrap (`value!`) is intentionally discouraged and diagnosed by language 
 
 ## Deferred Initialization
 
-```rsts
+```tyrus
 let label: string;
 
 if (score >= 90) {

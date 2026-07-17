@@ -1,14 +1,14 @@
 ---
 title: HttpError
-description: Typed HTTP error constructors from rsts:http.
+description: Typed HTTP error constructors from tyrus:http.
 ---
 
 # HttpError
 
 `HttpError` provides typed constructors for expected HTTP failures.
 
-```rsts
-import { HttpError, HttpStatus } from "rsts:http";
+```tyrus
+import { HttpError, HttpStatus } from "tyrus:http";
 
 return reply.error(HttpError.NotFound("User not found"));
 ```
@@ -26,6 +26,6 @@ return reply.error(HttpError.NotFound("User not found"));
 | `InternalServerError` | `(message: string) => HttpError` |
 | `custom` | `(status: HttpStatus, errorCode: string, message: string) => HttpError` |
 
-```rsts
+```tyrus
 const error = HttpError.custom(HttpStatus.TooManyRequests, "rate_limit", "Too many requests");
 ```

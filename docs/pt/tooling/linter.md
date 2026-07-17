@@ -1,25 +1,25 @@
 ---
 title: Linter
-description: Referência completa de comandos, configuração, regras e fixes do rsts-lint.
+description: Referência completa de comandos, configuração, regras e fixes do tyrus-lint.
 ---
 
 # Linter
 
-`rsts lint` reporta diagnósticos de estilo, correção, segurança, performance e arquitetura separados dos erros do compilador. O linter lê `rsts-lint.json` na raiz do projeto quando ele existe; regras omitidas usam a severidade default interna.
+`tyrus lint` reporta diagnósticos de estilo, correção, segurança, performance e arquitetura separados dos erros do compilador. O linter lê `tyrus-lint.json` na raiz do projeto quando ele existe; regras omitidas usam a severidade default interna.
 
 ## Comandos
 
 ```bash
-rsts lint
-rsts lint --fix
-rsts lint --format json
-rsts lint --max-warnings 0
-rsts lint --explain no-unused-vars
-rsts lint --init
-rsts lint --default
+tyrus lint
+tyrus lint --fix
+tyrus lint --format json
+tyrus lint --max-warnings 0
+tyrus lint --explain no-unused-vars
+tyrus lint --init
+tyrus lint --default
 ```
 
-`--fix` aplica fixes seguros e determinísticos e depois roda lint novamente. `--format json` emite relatórios legíveis por máquina. `--max-warnings 0` é útil para CI. `--explain <rule>` imprime a documentação da regra no terminal. `--init` cria ou atualiza `rsts-lint.json` sem alterar severidades configuradas. `--default` redefine o arquivo para os defaults internos.
+`--fix` aplica fixes seguros e determinísticos e depois roda lint novamente. `--format json` emite relatórios legíveis por máquina. `--max-warnings 0` é útil para CI. `--explain <rule>` imprime a documentação da regra no terminal. `--init` cria ou atualiza `tyrus-lint.json` sem alterar severidades configuradas. `--default` redefine o arquivo para os defaults internos.
 
 ## Configuração
 
@@ -95,7 +95,7 @@ O arquivo é um objeto JSON plano que mapeia nomes de regras para severidades. N
 
 `exhaustive-match` exige que um `match` sobre um tipo fechado — uma tagged union, uma union literal ou um booleano — cubra todos os casos. Ele é aplicado pelo compilador como `E0004`, então reporta mesmo com a regra de lint desabilitada.
 
-```rsts
+```tyrus
 type Result = { tag: "success"; data: string } | { tag: "error"; code: i32 };
 
 const handle = (result: Result): void => {
@@ -112,9 +112,9 @@ const handle = (result: Result): void => {
 
 ## Código nullable
 
-rsts não usa o literal `null` em código normal. Expresse ausência com `T?`, campos opcionais, parâmetros opcionais e `??`.
+tyrus não usa o literal `null` em código normal. Expresse ausência com `T?`, campos opcionais, parâmetros opcionais e `??`.
 
-```rsts
+```tyrus
 interface Message {
     text?: string;
 }
@@ -125,10 +125,10 @@ const text: string = message.text ?? "default";
 
 ## Arquitetura de API
 
-Projetos criados com `rsts new --target api` recebem defaults de lint orientados a API. Módulos de rota declaram rotas, controllers traduzem fronteiras HTTP, services contêm comportamento de negócio e repositories concentram acesso direto ao banco.
+Projetos criados com `tyrus new --target api` recebem defaults de lint orientados a API. Módulos de rota declaram rotas, controllers traduzem fronteiras HTTP, services contêm comportamento de negócio e repositories concentram acesso direto ao banco.
 
-```rsts
-import { HttpReply, HttpStatus } from "rsts:http";
+```tyrus
+import { HttpReply, HttpStatus } from "tyrus:http";
 
 interface CreatedUserResponse {
     ok: boolean;
@@ -144,8 +144,8 @@ export const createUserController = (request: EmptyRequest, reply: HttpReply<Cre
 Regras expõem Quick Fixes quando a edição é determinística. `prefer-const` pode reescrever `let` para `const`; `no-unused-imports` pode remover specifiers de import não usados. Regras que exigem uma decisão de design, como renomear uma variável sombreada, reportam ajuda mas não inventam uma edição.
 
 ```diff
-- import { readFileSync, writeFileSync } from "rsts:fs";
-+ import { readFileSync } from "rsts:fs";
+- import { readFileSync, writeFileSync } from "tyrus:fs";
++ import { readFileSync } from "tyrus:fs";
 
 const text: string = readFileSync("README.md", "utf8");
 ```

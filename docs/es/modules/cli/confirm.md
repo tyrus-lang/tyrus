@@ -1,14 +1,14 @@
 ---
 title: confirm
-description: Lee confirmación sí/no mediante rsts:cli.
+description: Lee confirmación sí/no mediante tyrus:cli.
 ---
 
 # confirm
 
 `confirm` pregunta una respuesta sí/no y retorna `boolean`.
 
-```rsts
-import { confirm } from "rsts:cli";
+```tyrus
+import { confirm } from "tyrus:cli";
 
 const ok: boolean = confirm({
     message: "Continue?",
@@ -20,6 +20,6 @@ const ok: boolean = confirm({
 
 ## Firma
 
-```rsts
+```tyrus
 confirm(options: ConfirmOptions): boolean
 ```

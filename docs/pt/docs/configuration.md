@@ -1,30 +1,30 @@
 ---
 title: Configuração do Projeto
-description: Estrutura do projeto, rsts.json, scripts de documentação e fluxo de release.
+description: Estrutura do projeto, tyrus.json, scripts de documentação e fluxo de release.
 ---
 
 # Configuração do Projeto
 
-Um projeto rsts gerado tem um manifesto pequeno, um ponto de entrada, arquivos de ambiente tipados opcionais e um diretório `target/` para artefatos gerados.
+Um projeto tyrus gerado tem um manifesto pequeno, um ponto de entrada, arquivos de ambiente tipados opcionais e um diretório `target/` para artefatos gerados.
 
 ## Estrutura do Projeto
 
 ```text
 my-project/
-├── rsts.json
+├── tyrus.json
 ├── .env
 ├── .env.example
 ├── .gitignore
 ├── src/
-│   └── main.rsts
+│   └── main.tyr
 └── target/
     ├── my-project.ll
     └── my-project
 ```
 
-`src/main.rsts` é o arquivo de entrada obrigatório e deve declarar `const main = (): void => { ... };`. O caminho e a assinatura da função são fixos. `target/<name>.ll` é o LLVM IR gerado. `target/<name>` é o binário nativo compilado.
+`src/main.tyr` é o arquivo de entrada obrigatório e deve declarar `const main = (): void => { ... };`. O caminho e a assinatura da função são fixos. `target/<name>.ll` é o LLVM IR gerado. `target/<name>` é o binário nativo compilado.
 
-## rsts.json
+## tyrus.json
 
 ```json
 {
@@ -32,7 +32,7 @@ my-project/
     "name": "my-project",
     "version": "0.1.0",
     "authors": ["Your Name"],
-    "description": "My first rsts project"
+    "description": "My first tyrus project"
   },
   "build": {
     "optimize": false

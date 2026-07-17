@@ -1,17 +1,17 @@
 ---
 title: Getting Started
-description: Install rsts, create a small program, and run it locally.
+description: Install tyrus, create a small program, and run it locally.
 ---
 
 # Getting Started
 
-rsts is a native compiled language with TypeScript-like syntax and Rust-inspired safety rules. The current documentation describes the repository build and local CLI workflow for v0.1.0.
+tyrus is a native compiled language with TypeScript-like syntax and Rust-inspired safety rules. The current documentation describes the repository build and local CLI workflow for v0.1.0.
 
 ## Prerequisites
 
 - Rust and Cargo from `rustup`.
 - LLVM 17 and Clang 17.
-- The `rsts` CLI built from this repository.
+- The `tyrus` CLI built from this repository.
 
 ## Build the Compiler
 
@@ -24,7 +24,7 @@ This builds the repository packages. After runtime changes, prefer a workspace b
 ## Run the Local Install Script
 
 ```bash
-./scripts/rsts
+./scripts/tyrus
 ```
 
 The install script builds the compiler, runtime, and Language Server, then installs the CLI entry point used by local examples.
@@ -32,24 +32,24 @@ The install script builds the compiler, runtime, and Language Server, then insta
 ## Create a Project
 
 ```bash
-rsts new hello-rsts
-cd hello-rsts
-rsts run
+tyrus new hello-tyrus
+cd hello-tyrus
+tyrus run
 ```
 
-`rsts new` can also receive a target explicitly:
+`tyrus new` can also receive a target explicitly:
 
 ```bash
-rsts new hello-api --target api
+tyrus new hello-api --target api
 ```
 
-Supported targets are `script`, `cli`, and `api`. The generated project includes `rsts.json`, formatter configuration, lint configuration, and source files for the selected target.
+Supported targets are `script`, `cli`, and `api`. The generated project includes `tyrus.json`, formatter configuration, lint configuration, and source files for the selected target.
 
 ## First Program
 
-Edit the required `src/main.rsts` file:
+Edit the required `src/main.tyr` file:
 
-```rsts
+```tyrus
 function add(left: i32, right: i32): i32 {
     return left + right;
 }
@@ -63,11 +63,11 @@ const main = (): void => {
 Run it with:
 
 ```bash
-rsts run
+tyrus run
 ```
 
 The first line prints the computed value and the second line prints the expected value for quick visual verification.
 
 ## Next Step
 
-Read the [syntax overview](./syntax.md) to see how rsts keeps TypeScript-shaped code while enforcing native safety checks.
+Read the [syntax overview](./syntax.md) to see how tyrus keeps TypeScript-shaped code while enforcing native safety checks.

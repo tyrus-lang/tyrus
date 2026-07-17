@@ -1,11 +1,11 @@
 ---
 title: Tipos
-description: Tipos primitivos, numéricos, opcionales, objeto, array, tupla, union y función en rsts.
+description: Tipos primitivos, numéricos, opcionales, objeto, array, tupla, union y función en tyrus.
 ---
 
 # Tipos
 
-rsts usa anotaciones de tipo con forma TypeScript y semántica nativa aplicada por el compilador. Los valores normalmente pueden inferirse desde los inicializadores, pero las anotaciones explícitas son recomendables en fronteras de API y cuando el ancho numérico importa.
+tyrus usa anotaciones de tipo con forma TypeScript y semántica nativa aplicada por el compilador. Los valores normalmente pueden inferirse desde los inicializadores, pero las anotaciones explícitas son recomendables en fronteras de API y cuando el ancho numérico importa.
 
 ::: tip La inferencia es local y predecible
 `const answer = 42;` se infiere desde el literal. Usa `const answer: i64 = 42;` cuando el ancho forma parte del contrato.
@@ -32,7 +32,7 @@ rsts usa anotaciones de tipo con forma TypeScript y semántica nativa aplicada p
 | `f64` | Cálculos de punto flotante default. | `const total: f64 = 19.99;` |
 | `f128` | Cálculos de punto flotante extendidos y constantes nativas min/max. | `const largest: f128 = f128.MAX;` |
 | `char` | Un único carácter Unicode, para recorrer texto carácter a carácter. | `const letter: char = 'A';` |
-| `string` | Texto UTF-8 con ownership. | `const label: string = "rsts";` |
+| `string` | Texto UTF-8 con ownership. | `const label: string = "tyrus";` |
 | `void` | Funciones que no devuelven valor. | `function log(): void { console.log("ok"); }` |
 | `unknown` | Valores que necesitan narrowing antes del uso. | `const payload: unknown = readInput();` |
 | `never` | Caminos de código que no retornan normalmente. | `function fail(message: string): never { throw message; }` |
@@ -41,7 +41,7 @@ rsts usa anotaciones de tipo con forma TypeScript y semántica nativa aplicada p
 
 Usa enteros con signo (`i*`) cuando los valores pueden ser negativos. Usa enteros unsigned (`u*`) para bytes, tamaños, campos de protocolo y valores que nunca pueden ser negativos. Usa `f32`/`f64` para valores fraccionarios, no para dinero ni contadores exactos.
 
-```rsts
+```tyrus
 const inferredInteger = 42;
 const inferredFloat = 3.14;
 const explicitId: i64 = 42;
@@ -53,7 +53,7 @@ const price: f64 = 19.99;
 Pasar un `i64` donde se espera un `i32` exige conversión explícita de narrowing. El compilador rechaza narrowing implícito porque puede perder datos.
 :::
 
-```rsts
+```tyrus
 function takesI32(value: i32): void {
     console.log(value);
 }
@@ -67,7 +67,7 @@ takesI32(large as i32);
 
 Los tipos numéricos exponen constantes `MIN` y `MAX` mediante sintaxis de propiedad en el nombre del tipo.
 
-```rsts
+```tyrus
 const lower: i64 = i64.MIN;
 const upper: u128 = u128.MAX;
 const largestFloat: f128 = f128.MAX;
@@ -83,7 +83,7 @@ const largestFloat: f128 = f128.MAX;
 
 Un `char` guarda exactamente un carácter Unicode y nunca se infiere: llega por anotación, y el valor se escribe como un literal de un carácter. Texto de cualquier otra longitud es `string`.
 
-```rsts
+```tyrus
 const letter: char = 'A';
 const emoji: char = '😀';
 const upper: char = letter.toUpperCase();
@@ -94,22 +94,22 @@ const maybe: char? = 55296 as char?;
 const letters: char[] = "héllo".chars();
 ```
 
-Las comillas no tienen significado — lo que hace que un valor sea un `char` es la anotación —, pero `rsts fmt` escribe un `char` con comillas simples y un `string` con el estilo de comillas configurado, así que ambos se distinguen a simple vista.
+Las comillas no tienen significado — lo que hace que un valor sea un `char` es la anotación —, pero `tyrus fmt` escribe un `char` con comillas simples y un `string` con el estilo de comillas configurado, así que ambos se distinguen a simple vista.
 
 `char` ofrece `toUpperCase`, `toLowerCase`, `isDigit`, `isAlphabetic`, `isAlphanumeric`, `isWhitespace` y `toString`. Mayúsculas y clasificación siguen las reglas de Unicode, no las de ASCII, así que `'ç'.toUpperCase()` es `'Ç'`. Convertir un entero en `char` está comprobado: un valor que no es un carácter Unicode aborta, y `as char?` devuelve ausencia.
 
 ## Tipos opcionales
 
-`T?` representa un valor que puede estar ausente. rsts no tiene `undefined` ni valor `null`: la ausencia no es un valor, sino el estado de un `T?` que no tiene valor.
+`T?` representa un valor que puede estar ausente. tyrus no tiene `undefined` ni valor `null`: la ausencia no es un valor, sino el estado de un `T?` que no tiene valor.
 
-```rsts
+```tyrus
 const name: string? = getName();
 const label: string = name ?? "anonymous";
 ```
 
 Como la ausencia no es un valor, la produces de cuatro formas: omitir un campo o parámetro opcional, escribir un `return;` vacío en una función cuyo retorno es `T?`, declarar un binding opcional sin inicializador (`let x: T?;` empieza vacío) o llamar a un método nativo que no encuentra nada (`array.find`). No hay literal `null` para escribir.
 
-```rsts
+```tyrus
 const findAccount = (found: boolean): Account? => {
     if (found) {
         return { id: 1 };
@@ -124,7 +124,7 @@ console.log(size ?? 0);
 
 Lee miembros de un valor opcional con `?.`. El acceso hace short-circuit cuando el receiver está ausente, y su resultado sigue siendo opcional: `name?.length` es `usize?`, no `usize`.
 
-```rsts
+```tyrus
 const size: usize? = name?.length;
 const shouted: string? = name?.toUpperCase();
 console.log(size ?? 0);
@@ -136,7 +136,7 @@ El unwrap forzado con `value!` es rechazado por el compilador (`E0716`) porque p
 
 ## Tipos de objeto
 
-```rsts
+```tyrus
 interface Account {
     id: i64;
     email: string;
@@ -153,7 +153,7 @@ Los literales de objeto se comprueban estructuralmente contra declaraciones de i
 
 ## Arrays y tuplas
 
-```rsts
+```tyrus
 const scores: i32[] = [10, 20, 30];
 const point: [i32, i32] = [10, 20];
 ```
@@ -162,7 +162,7 @@ Los arrays guardan un tipo de elemento repetido. Las tuplas guardan una forma fi
 
 ## Tipos de función
 
-```rsts
+```tyrus
 function double(value: i32): i32 {
     return value * 2;
 }

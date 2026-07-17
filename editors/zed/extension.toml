@@ -1,18 +1,18 @@
-id = "rsts"
-name = "rsts"
+id = "tyrus"
+name = "Tyrus"
 version = "0.1.0"
 schema_version = 1
-authors = ["rsts contributors"]
-description = "rsts language support: connects Zed to the rsts language server."
-repository = "https://github.com/titenq/rsts"
+authors = ["Tyrus contributors"]
+description = "Tyrus language support: connects Zed to the Tyrus language server."
+repository = "https://github.com/titenq/tyrus"
 
-[language_servers.rsts]
-name = "rsts"
-languages = ["rsts"]
+[language_servers.tyr]
+name = "Tyrus"
+languages = ["tyrus"]
 
-# The Tree-sitter grammar lives in this repository under editors/tree-sitter-rsts.
+# The Tree-sitter grammar lives in this repository under editors/tree-sitter-tyrus.
 # Set `commit` to the published SHA that contains it before publishing to Zed.
-[grammars.rsts]
-repository = "https://github.com/titenq/rsts"
-path = "editors/tree-sitter-rsts"
+[grammars.tyr]
+repository = "https://github.com/titenq/tyrus"
+path = "editors/tree-sitter-tyrus"
 commit = "0000000000000000000000000000000000000000"

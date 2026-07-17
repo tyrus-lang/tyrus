@@ -5,7 +5,7 @@ layout: home
 hero:
   text: '<span class="hero-line">Sintaxis TypeScript.</span><span class="hero-line">Semántica Rust.</span>'
   image:
-    src: /rsts-logo.png
+    src: /tyrus-logo.png
     alt: Logotipo de Tyrus
   actions:
     - theme: brand
@@ -23,12 +23,12 @@ features:
     details: Scaffold de proyecto, formatter, linter, LSP, soporte VS Code, convenciones HTTP y módulos nativos juntos.
 ---
 
-<section class="rsts-home-section rsts-home-split">
+<section class="tyrus-home-section tyrus-home-split">
 <div>
-<p class="rsts-home-eyebrow">Lenguaje backend compilado para equipos TypeScript</p>
+<p class="tyrus-home-eyebrow">Lenguaje backend compilado para equipos TypeScript</p>
 <h2>Escribe código familiar. Entrega services nativos.</h2>
 <p>Tyrus conserva la forma de sintaxis que los desarrolladores TypeScript ya conocen y agrega ejecución nativa, semántica de memoria determinística, diagnósticos precisos y tooling enfocado en backend.</p>
-<div class="rsts-home-metrics">
+<div class="tyrus-home-metrics">
 <span><strong>Sin Garbage Collector</strong><small>ownership y borrowing</small></span>
 <span><strong>Sin Node.js</strong><small>módulos nativos de runtime</small></span>
 <span><strong>LSP first</strong><small>inteligencia compartida de editor</small></span>
@@ -41,25 +41,25 @@ features:
 </div>
 </section>
 
-<section class="rsts-home-section">
-<p class="rsts-home-eyebrow">Una toolchain de lenguaje, no solo un parser</p>
-<div class="rsts-home-grid">
-<a class="rsts-home-card" href="/es/language/types"><strong>Tipos que compilan a código nativo</strong><span>Anchos numéricos primitivos, valores opcionales, interfaces, arrays, tuplas, unions y firmas de función.</span></a>
-<a class="rsts-home-card" href="/es/language/errors"><strong>Diagnósticos hechos para acción</strong><span>Códigos estables, rangos precisos, help, ejemplos de falla de runtime y Quick Fixes en el editor.</span></a>
-<a class="rsts-home-card" href="/es/tooling/vscode"><strong>VS Code impulsado por el LSP</strong><span>Completion, hover, signature help, inlay hints, semantic tokens, warnings, errores y code actions.</span></a>
-<a class="rsts-home-card" href="/es/tooling/linter"><strong>Lint de arquitectura de API</strong><span>Reglas para controllers, services, repositories, status codes, match exhaustivo, código no usado y fixes seguros.</span></a>
+<section class="tyrus-home-section">
+<p class="tyrus-home-eyebrow">Una toolchain de lenguaje, no solo un parser</p>
+<div class="tyrus-home-grid">
+<a class="tyrus-home-card" href="/es/language/types"><strong>Tipos que compilan a código nativo</strong><span>Anchos numéricos primitivos, valores opcionales, interfaces, arrays, tuplas, unions y firmas de función.</span></a>
+<a class="tyrus-home-card" href="/es/language/errors"><strong>Diagnósticos hechos para acción</strong><span>Códigos estables, rangos precisos, help, ejemplos de falla de runtime y Quick Fixes en el editor.</span></a>
+<a class="tyrus-home-card" href="/es/tooling/vscode"><strong>VS Code impulsado por el LSP</strong><span>Completion, hover, signature help, inlay hints, semantic tokens, warnings, errores y code actions.</span></a>
+<a class="tyrus-home-card" href="/es/tooling/linter"><strong>Lint de arquitectura de API</strong><span>Reglas para controllers, services, repositories, status codes, match exhaustivo, código no usado y fixes seguros.</span></a>
 </div>
 </section>
 
-<section class="rsts-home-section rsts-home-split">
+<section class="tyrus-home-section tyrus-home-split">
 <div>
-<p class="rsts-home-eyebrow">Feedback de seguridad mientras escribes</p>
+<p class="tyrus-home-eyebrow">Feedback de seguridad mientras escribes</p>
 <h2>Los errores forman parte de la experiencia del producto.</h2>
 <p>Los diagnósticos del compilador y del linter pasan por el mismo análisis usado por la CLI y el Language Server, así que terminal y editor coinciden sobre qué está mal y cómo corregirlo.</p>
 </div>
 <div>
 
-```rsts
+```tyrus
 const maxUsers: u32 = "100"; // [!code error]
 let retries: u32 = 3; // [!code warning]
 console.log(retries);
@@ -73,8 +73,8 @@ warning[prefer-const]: `retries` is never reassigned
 </div>
 </section>
 
-<section class="rsts-home-section">
-<p class="rsts-home-eyebrow">Empieza con un comando</p>
+<section class="tyrus-home-section">
+<p class="tyrus-home-eyebrow">Empieza con un comando</p>
 
 ```bash
 tyrus new

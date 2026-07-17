@@ -22,12 +22,12 @@ const warningLineDecoration = vscode.window.createTextEditorDecorationType({
 });
 
 function supportsDiagnosticDecoration(document: vscode.TextDocument): boolean {
-  return document.languageId === "rsts" || document.languageId === "rsts-env";
+  return document.languageId === "tyrus" || document.languageId === "tyrus-env";
 }
 
 function updateDiagnosticDecorations(editor: vscode.TextEditor): void {
   const enabled = vscode.workspace
-    .getConfiguration("rsts", editor.document.uri)
+    .getConfiguration("tyrus", editor.document.uri)
     .get<boolean>("diagnostics.highlightWholeLine", true);
   if (!enabled || !supportsDiagnosticDecoration(editor.document)) {
     editor.setDecorations(errorLineDecoration, []);
@@ -68,8 +68,8 @@ function updateVisibleDiagnosticDecorations(): void {
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-  const configuration = vscode.workspace.getConfiguration("rsts");
-  const command = configuration.get<string>("server.path", "rsts");
+  const configuration = vscode.workspace.getConfiguration("tyrus");
+  const command = configuration.get<string>("server.path", "tyrus");
   const serverOptions: ServerOptions = {
     command,
     args: ["lsp"],
@@ -79,29 +79,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
   const clientOptions: LanguageClientOptions = {
     documentSelector: [
-      { scheme: "file", language: "rsts" },
+      { scheme: "file", language: "tyrus" },
       // Env files use their own language for highlighting; the server also
       // provides typed diagnostics and `@` decorator completion for them.
-      { scheme: "file", language: "rsts-env" },
+      { scheme: "file", language: "tyrus-env" },
     ],
     synchronize: {
-      // Watch rsts sources plus env files and project config, so the server
+      // Watch tyrus sources plus env files and project config, so the server
       // reloads the env schema and re-analyzes when any of them changes.
       fileEvents: vscode.workspace.createFileSystemWatcher(
-        "**/{*.rsts,.env,.env.*,rsts.json}",
+        "**/{*.tyr,.env,.env.*,tyrus.json}",
       ),
     },
-    // The server advertises document formatting (via rsts-fmt) only when this
-    // is enabled, so `rsts.format.enable` keeps working through the LSP.
+    // The server advertises document formatting (via tyrus-fmt) only when this
+    // is enabled, so `tyrus.format.enable` keeps working through the LSP.
     initializationOptions: {
       formatEnable: configuration.get<boolean>("format.enable", true),
     },
-    outputChannelName: "rsts Language Server",
+    outputChannelName: "tyrus Language Server",
   };
 
   client = new LanguageClient(
-    "rstsLanguageServer",
-    "rsts Language Server",
+    "tyrusLanguageServer",
+    "tyrus Language Server",
     serverOptions,
     clientOptions,
   );
@@ -121,7 +121,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       updateVisibleDiagnosticDecorations();
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration("rsts.diagnostics.highlightWholeLine")) {
+      if (event.affectsConfiguration("tyrus.diagnostics.highlightWholeLine")) {
         updateVisibleDiagnosticDecorations();
       }
     }),
@@ -132,8 +132,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     client = undefined;
     const message = error instanceof Error ? error.message : String(error);
     void vscode.window.showErrorMessage(
-      `Could not start the rsts Language Server: ${message}. ` +
-        "Check rsts.server.path.",
+      `Could not start the tyrus Language Server: ${message}. ` +
+        "Check tyrus.server.path.",
     );
   }
   updateVisibleDiagnosticDecorations();

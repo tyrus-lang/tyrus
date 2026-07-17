@@ -1,4 +1,4 @@
-```rsts
+```tyrus
 async function load(step: i32): Promise<void> {
     console.log("named async function completed");
     console.log("assert:", "named async function completed");

@@ -1,14 +1,14 @@
 ---
 title: readFileSync
-description: Lee archivos UTF-8 mediante el módulo nativo rsts:fs.
+description: Lee archivos UTF-8 mediante el módulo nativo tyrus:fs.
 ---
 
 # readFileSync
 
 `readFileSync` lee un archivo mediante el módulo nativo de filesystem y devuelve su contenido como string.
 
-```rsts
-import { readFileSync } from "rsts:fs";
+```tyrus
+import { readFileSync } from "tyrus:fs";
 
 const readme: string = readFileSync("README.md", "utf8");
 console.log(readme);
@@ -16,7 +16,7 @@ console.log(readme);
 
 ## Firma
 
-```rsts
+```tyrus
 readFileSync(path: string, encoding: string): string
 ```
 
@@ -28,8 +28,8 @@ Si el archivo no puede leerse, el programa generado escribe el error de filesyst
 
 ## Con tipos explícitos
 
-```rsts
-import { readFileSync } from "rsts:fs";
+```tyrus
+import { readFileSync } from "tyrus:fs";
 
 const path: string = "config.json";
 const contents: string = readFileSync(path, "utf8");

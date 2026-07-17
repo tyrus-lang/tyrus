@@ -1,14 +1,14 @@
 ---
 title: integer
-description: Lee entrada entera mediante rsts:cli.
+description: Lee entrada entera mediante tyrus:cli.
 ---
 
 # integer
 
 `integer` lee un valor entero y retorna `i64`.
 
-```rsts
-import { integer } from "rsts:cli";
+```tyrus
+import { integer } from "tyrus:cli";
 
 const workers: i64 = integer({
     message: "Worker count?",
@@ -20,6 +20,6 @@ const workers: i64 = integer({
 
 ## Firma
 
-```rsts
+```tyrus
 integer(options: IntegerOptions): i64
 ```

@@ -1,0 +1,6621 @@
+//! Expression, closure, template literal, and operator emission.
+
+use super::*;
+use tyrus_core::ast::ExprKind;
+use tyrus_core::span::Span;
+
+/// Extract a compile-time integer value from a literal or negated literal,
+/// used to widen out-of-`i32`-range initializers during inference.
+fn codegen_const_int(expr: &Expr) -> Option<i128> {
+    match expr.kind() {
+        ExprKind::IntLit(value) => Some(*value),
+        ExprKind::Neg(inner) => match inner.as_ref() {
+            Expr {
+                kind: ExprKind::IntLit(value),
+                ..
+            } => Some(-value),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_numeric_type(ty: &Type) -> bool {
+    is_integer_type(ty) || is_float_type(ty)
+}
+
+fn promise_native_field(name: &str, ty: Type) -> Field {
+    Field {
+        name: name.to_string(),
+        ty,
+        readonly: false,
+        optional: false,
+        decorators: Vec::new(),
+        span: Span::DUMMY,
+    }
+}
+
+fn promise_settled_codegen_type(payload: Type) -> Type {
+    Type::Union(vec![
+        Type::Object(vec![
+            promise_native_field(
+                "status",
+                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                    "fulfilled".to_string(),
+                )))),
+            ),
+            promise_native_field("value", payload),
+        ]),
+        Type::Object(vec![
+            promise_native_field(
+                "status",
+                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                    "rejected".to_string(),
+                )))),
+            ),
+            promise_native_field("reason", Type::Named("Error".to_string())),
+        ]),
+    ])
+}
+
+/// The inclusive bounds of an integer type. An upper bound of `None` means the
+/// type reaches past `i128::MAX`, which only `u128` does, so no upper check is
+/// representable in the 128-bit comparison the cast uses.
+fn int_type_bounds(ty: &Type) -> Option<(i128, Option<i128>)> {
+    Some(match transparent_codegen_type(ty) {
+        Type::I8 => (i128::from(i8::MIN), Some(i128::from(i8::MAX))),
+        Type::I16 => (i128::from(i16::MIN), Some(i128::from(i16::MAX))),
+        Type::I32 => (i128::from(i32::MIN), Some(i128::from(i32::MAX))),
+        Type::I64 | Type::Isize => (i128::from(i64::MIN), Some(i128::from(i64::MAX))),
+        Type::I128 => (i128::MIN, Some(i128::MAX)),
+        Type::U8 => (0, Some(i128::from(u8::MAX))),
+        Type::U16 => (0, Some(i128::from(u16::MAX))),
+        Type::U32 => (0, Some(i128::from(u32::MAX))),
+        Type::U64 | Type::Usize => (0, Some(i128::from(u64::MAX))),
+        Type::U128 => (0, None),
+        _ => return None,
+    })
+}
+
+fn int_type_bits(ty: &Type) -> Option<u32> {
+    Some(match transparent_codegen_type(ty) {
+        Type::I8 | Type::U8 => 8,
+        Type::I16 | Type::U16 => 16,
+        Type::I32 | Type::U32 => 32,
+        Type::I64 | Type::Isize | Type::U64 | Type::Usize => 64,
+        Type::I128 | Type::U128 => 128,
+        _ => return None,
+    })
+}
+
+fn exact_codegen_interface_match(expected_fields: &[Field], actual_fields: &[Field]) -> bool {
+    expected_fields.len() == actual_fields.len()
+        && expected_fields.iter().all(|expected| {
+            !expected.optional
+                && !expected.readonly
+                && actual_fields
+                    .iter()
+                    .find(|actual| actual.name == expected.name)
+                    .is_some_and(|actual| {
+                        !actual.optional
+                            && !actual.readonly
+                            && transparent_codegen_type(&actual.ty)
+                                == transparent_codegen_type(&expected.ty)
+                    })
+        })
+        && actual_fields.iter().all(|actual| {
+            expected_fields
+                .iter()
+                .any(|expected| expected.name == actual.name)
+        })
+}
+
+impl<'ctx> Codegen<'ctx> {
+    fn const_i128_value(&self, value: i128) -> IntValue<'ctx> {
+        let bits = value as u128;
+        self.context
+            .i128_type()
+            .const_int_arbitrary_precision(&[bits as u64, (bits >> 64) as u64])
+    }
+
+    fn const_u128_value(&self, value: u128) -> IntValue<'ctx> {
+        self.context
+            .i128_type()
+            .const_int_arbitrary_precision(&[value as u64, (value >> 64) as u64])
+    }
+
+    /// Emit a call to the runtime panic helper (`tyrus_panic`), which reports the
+    /// message on stderr and aborts. Error output must never go to stdout, which
+    /// is reserved for the program's normal output. The current block is left
+    /// terminated by `unreachable`; callers reposition the builder afterwards.
+    pub(super) fn emit_runtime_panic(&self, message: &str) {
+        let msg_ptr = self
+            .builder
+            .build_global_string_ptr(message, "panic.message")
+            .unwrap();
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let panic_fn = self.declare_libc_fn("tyrus_panic", &[ptr_type.into()], None);
+        self.builder
+            .build_call(panic_fn, &[msg_ptr.as_pointer_value().into()], "")
+            .unwrap();
+        self.builder.build_unreachable().unwrap();
+    }
+
+    /// Emit a runtime check that the divisor is not zero, then abort on failure.
+    pub(super) fn emit_zero_check(&self, divisor: IntValue<'ctx>, message: &str) {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: zero check outside function");
+        let zero_block = self.context.append_basic_block(function, "div.zero");
+        let ok_block = self.context.append_basic_block(function, "div.ok");
+        let is_zero = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                divisor,
+                divisor.get_type().const_zero(),
+                "divisor_zero",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(is_zero, zero_block, ok_block)
+            .unwrap();
+        self.builder.position_at_end(zero_block);
+        self.emit_runtime_panic(message);
+        self.builder.position_at_end(ok_block);
+    }
+
+    fn expr_is_known_non_zero(&self, expr: &Expr) -> bool {
+        matches!(expr.kind(), ExprKind::Ident(name) if self.load_non_zero_var(name))
+    }
+
+    /// Emit an overflow check after a signed integer operation in debug mode.
+    /// `same_sign_operands`: true for Add, false for Sub.
+    /// Checks if the operands have the expected sign relationship but the result
+    /// has a different sign from the operands.
+    pub(super) fn emit_signed_overflow_check(
+        &self,
+        a: IntValue<'ctx>,
+        b: IntValue<'ctx>,
+        result: IntValue<'ctx>,
+        same_sign_operands: bool,
+        op_name: &str,
+    ) {
+        if self.optimized {
+            return;
+        }
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: overflow check outside function");
+        let overflow_block = self.context.append_basic_block(function, "overflow.error");
+        let ok_block = self.context.append_basic_block(function, "overflow.ok");
+
+        let zero = a.get_type().const_zero();
+        let a_sign = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, a, zero, "a_sign")
+            .unwrap();
+        let b_sign = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, b, zero, "b_sign")
+            .unwrap();
+        let r_sign = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, result, zero, "r_sign")
+            .unwrap();
+        // operands_same_sign = (a_sign == b_sign)
+        let operands_same_sign = self
+            .builder
+            .build_xor(a_sign, b_sign, "operands_same_sign")
+            .unwrap();
+        let operands_same_sign = self
+            .builder
+            .build_not(operands_same_sign, "operands_same_sign_not")
+            .unwrap();
+        // If we expect same sign (Add): operands_same_sign must be true.
+        // If we expect different sign (Sub): operands_same_sign must be false.
+        let expected = if same_sign_operands {
+            operands_same_sign
+        } else {
+            self.builder
+                .build_not(operands_same_sign, "expected_diff_sign")
+                .unwrap()
+        };
+        // result sign differs from operand signs
+        let sign_diff = self.builder.build_xor(a_sign, r_sign, "sign_diff").unwrap();
+        let overflow = self
+            .builder
+            .build_and(expected, sign_diff, "overflow")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(overflow, overflow_block, ok_block)
+            .unwrap();
+
+        self.builder.position_at_end(overflow_block);
+        let message = format!("tyrus runtime error: integer overflow in `{op_name}`");
+        self.emit_runtime_panic(&message);
+        self.builder.position_at_end(ok_block);
+    }
+
+    /// Aborts a debug build when an integer cast would not preserve the value.
+    /// Whether a value survives depends on the bounds of both types, not on
+    /// their widths: a negative number does not fit a `u32` of the same width,
+    /// and a `u64` above `i64::MAX` does not fit an `i64`. The predicate is the
+    /// one the fallible cast uses, so `as T` and `as T?` agree on what fits and
+    /// only differ in what they do about it.
+    pub(super) fn emit_integer_cast_range_check(
+        &self,
+        value: IntValue<'ctx>,
+        source: Option<&Type>,
+        target: &Type,
+    ) {
+        if self.optimized {
+            return;
+        }
+        let source = match source {
+            Some(source) if is_integer_type(source) => transparent_codegen_type(source).clone(),
+            // With no type hint the width of the value is all there is to go on,
+            // so it is read as a signed integer of that width.
+            _ => match value.get_type().get_bit_width() {
+                8 => Type::I8,
+                16 => Type::I16,
+                32 => Type::I32,
+                64 => Type::I64,
+                128 => Type::I128,
+                _ => return,
+            },
+        };
+        let Some(fits) = self.numeric_cast_fits(value.into(), &source, target) else {
+            return;
+        };
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: range check outside function");
+        let error_block = self
+            .context
+            .append_basic_block(function, "cast.range.error");
+        let ok_block = self.context.append_basic_block(function, "cast.range.ok");
+        self.builder
+            .build_conditional_branch(fits, ok_block, error_block)
+            .unwrap();
+
+        self.builder.position_at_end(error_block);
+        let message = format!("tyrus runtime error: value out of range for `{target}`");
+        self.emit_runtime_panic(&message);
+        self.builder.position_at_end(ok_block);
+    }
+
+    /// Abort when an integer being converted into a `char` is not a Unicode
+    /// scalar value. `u32 as char` is checked for the same reason a narrowing
+    /// integer cast is: the value may not fit what the target can hold. The
+    /// fallible form (`as char?`) branches on the same predicate and yields
+    /// absence instead of aborting.
+    pub(super) fn emit_char_range_check(&self, value: IntValue<'ctx>, source: &Type) {
+        if self.optimized {
+            return;
+        }
+        let fits = self.emit_char_fits(value, source);
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: char range check outside function");
+        let error_block = self.context.append_basic_block(function, "cast.char.error");
+        let ok_block = self.context.append_basic_block(function, "cast.char.ok");
+        self.builder
+            .build_conditional_branch(fits, ok_block, error_block)
+            .unwrap();
+
+        self.builder.position_at_end(error_block);
+        self.emit_runtime_panic("tyrus runtime error: value is not a valid `char`");
+        self.builder.position_at_end(ok_block);
+    }
+
+    /// Recognizes a `styleText` use and lowers it to `tyrus_style(open, text,
+    /// close)`, resolving the ANSI open sequence at compile time. Returns `None`
+    /// when `expr` is not a `styleText` expression.
+    fn emit_style_text(&mut self, expr: &Expr) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let form = {
+            let is_style_text = |name: &str| name == "styleText" && self.load_var(name).is_none();
+            tyrus_core::style_text::as_style_text(expr, &is_style_text)
+        }?;
+        match form {
+            tyrus_core::style_text::StyleTextForm::Styled { styles, text } => {
+                Some(self.emit_style_text_call(&styles, text))
+            }
+            _ => Some(Err(
+                "internal: malformed styleText reached codegen".to_string()
+            )),
+        }
+    }
+
+    fn emit_style_text_call(
+        &mut self,
+        styles: &[String],
+        text: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let open = tyrus_core::style_text::ansi_open(styles)
+            .map_err(|name| format!("internal: unknown text style `{name}`"))?;
+        let text_value = self.emit_expr(text)?;
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let open_ptr = self
+            .builder
+            .build_global_string_ptr(&open, "style.open")
+            .unwrap();
+        let close_ptr = self
+            .builder
+            .build_global_string_ptr(tyrus_core::style_text::ANSI_RESET, "style.close")
+            .unwrap();
+        let style_fn = self.declare_libc_fn(
+            "tyrus_style",
+            &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        Ok(self
+            .builder
+            .build_call(
+                style_fn,
+                &[
+                    open_ptr.as_pointer_value().into(),
+                    text_value.into(),
+                    close_ptr.as_pointer_value().into(),
+                ],
+                "styled",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap())
+    }
+
+    fn emit_figlet(&mut self, expr: &Expr) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let form = {
+            let is_figlet = |name: &str| name == "figlet" && self.load_var(name).is_none();
+            tyrus_core::figlet::as_figlet(expr, &is_figlet)
+        }?;
+        match form {
+            tyrus_core::figlet::FigletForm::Rendered { text, font } => {
+                Some(self.emit_figlet_call(text, font))
+            }
+            _ => Some(Err("internal: malformed figlet reached codegen".to_string())),
+        }
+    }
+
+    fn emit_figlet_call(
+        &mut self,
+        text: &Expr,
+        font: Option<&str>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let text_value = self.emit_expr(text)?;
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let font = font.unwrap_or(tyrus_core::figlet::DEFAULT_FONT);
+        let font_ptr = self
+            .builder
+            .build_global_string_ptr(font, "figlet.font")
+            .unwrap();
+        let figlet_fn = self.declare_libc_fn(
+            "tyrus_figlet",
+            &[ptr_type.into(), ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        Ok(self
+            .builder
+            .build_call(
+                figlet_fn,
+                &[text_value.into(), font_ptr.as_pointer_value().into()],
+                "figlet",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap())
+    }
+
+    fn emit_array_static_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        if !matches!(object.kind(), ExprKind::Ident(name) if name == "Array")
+            || self.load_var("Array").is_some()
+        {
+            return None;
+        }
+        // `Array.of(a, b, ...)` is an array literal; `Array.from(arr)` copies.
+        if method == "of" {
+            let element = match self.infer_array_literal_type(args) {
+                Some(element) => element,
+                None => return Some(Err("error: cannot infer Array.of element type".to_string())),
+            };
+            return Some(self.emit_array_literal(args, &element));
+        }
+        if method == "from" {
+            let Some(source) = args.first() else {
+                return Some(Err("error: Array.from expects 1 argument".to_string()));
+            };
+            let Some(array_ty) = self.expr_type_hint(source) else {
+                return Some(Err("error: cannot infer Array.from source type".to_string()));
+            };
+            let Type::Array(element) = transparent_codegen_type(&array_ty) else {
+                return Some(Err(
+                    "error: Array.from requires an array argument".to_string()
+                ));
+            };
+            let element = element.as_ref().clone();
+            // Copy via a full slice.
+            return Some(
+                self.emit_array_method(source, "values", &[])
+                    .map_err(|_| format!("error: cannot copy array of `{element}`")),
+            );
+        }
+        if method != "isArray" {
+            return Some(Err(format!("error: unknown Array method `{method}`")));
+        }
+        let Some(arg) = args.first() else {
+            return Some(Err(
+                "error: method `Array.isArray` expects 1 argument, but 0 were provided".to_string(),
+            ));
+        };
+        if args.len() != 1 {
+            return Some(Err(format!(
+                "error: method `Array.isArray` expects 1 argument, but {} were provided",
+                args.len()
+            )));
+        }
+        let is_array = self
+            .expr_type_hint(arg)
+            .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::Array(_)));
+        Some(self.emit_expr(arg).map(|_| {
+            self.context
+                .bool_type()
+                .const_int(is_array as u64, false)
+                .into()
+        }))
+    }
+
+    fn emit_promise_settled_array_drop(
+        &mut self,
+        settled: &Type,
+    ) -> Result<FunctionValue<'ctx>, String> {
+        let Type::Union(variants) = settled else {
+            return Err("internal: Promise.allSettled result is not a union".to_string());
+        };
+        let symbol = format!("__tyrus_drop_settled_array_{}", self.arrow_fn_count);
+        self.arrow_fn_count += 1;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.module.add_function(
+            &symbol,
+            self.context.void_type().fn_type(&[pointer.into()], false),
+            None,
+        );
+        let entry = self.context.append_basic_block(function, "entry");
+        let loop_check = self.context.append_basic_block(function, "loop.check");
+        let loop_body = self.context.append_basic_block(function, "loop.body");
+        let rejected = self.context.append_basic_block(function, "rejected");
+        let next = self.context.append_basic_block(function, "next");
+        let done = self.context.append_basic_block(function, "done");
+        let outer_block = self.builder.get_insert_block();
+        self.builder.position_at_end(entry);
+        let boxed = function.get_nth_param(0).unwrap().into_pointer_value();
+        let array_type = self.llvm_type(&Type::Array(Box::new(settled.clone())));
+        let array = self
+            .builder
+            .build_load(array_type, boxed, "settled.array")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(array, 0, "settled.data")
+            .unwrap()
+            .into_pointer_value();
+        let len = self
+            .builder
+            .build_extract_value(array, 1, "settled.len")
+            .unwrap()
+            .into_int_value();
+        let index = self
+            .builder
+            .build_alloca(self.usize_type(), "settled.index")
+            .unwrap();
+        self.builder
+            .build_store(index, self.usize_type().const_zero())
+            .unwrap();
+        self.builder.build_unconditional_branch(loop_check).unwrap();
+        self.builder.position_at_end(loop_check);
+        let current = self
+            .builder
+            .build_load(self.usize_type(), index, "settled.index.current")
+            .unwrap()
+            .into_int_value();
+        let has_next = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, current, len, "settled.has.next")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(has_next, loop_body, done)
+            .unwrap();
+        self.builder.position_at_end(loop_body);
+        let slot = unsafe {
+            self.builder
+                .build_gep(self.llvm_type(settled), data, &[current], "settled.item")
+                .unwrap()
+        };
+        let tag = self.load_union_tag(variants, slot)?;
+        let is_rejected = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                tag,
+                self.context.i8_type().const_int(1, false),
+                "settled.is.rejected",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(is_rejected, rejected, next)
+            .unwrap();
+        self.builder.position_at_end(rejected);
+        let rejected_value = self
+            .load_union_payload(variants, slot, &variants[1], "settled.rejected")?
+            .into_struct_value();
+        let reason = self
+            .builder
+            .build_extract_value(rejected_value, 1, "settled.reason")
+            .unwrap()
+            .into_struct_value();
+        let message = self
+            .builder
+            .build_extract_value(reason, 0, "settled.reason.message")
+            .unwrap();
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[message.into()], "")
+            .unwrap();
+        self.builder.build_unconditional_branch(next).unwrap();
+        self.builder.position_at_end(next);
+        let incremented = self
+            .builder
+            .build_int_add(
+                current,
+                self.usize_type().const_int(1, false),
+                "settled.index.next",
+            )
+            .unwrap();
+        self.builder.build_store(index, incremented).unwrap();
+        self.builder.build_unconditional_branch(loop_check).unwrap();
+        self.builder.position_at_end(done);
+        self.builder.build_call(free, &[data.into()], "").unwrap();
+        self.builder.build_call(free, &[boxed.into()], "").unwrap();
+        self.builder.build_return(None).unwrap();
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        Ok(function)
+    }
+
+    fn emit_promise_static_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        type_args: &[Type],
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        if !matches!(object.kind(), ExprKind::Ident(name) if name == "Promise")
+            || self.load_var("Promise").is_some()
+        {
+            return None;
+        }
+        Some((|| {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let result = match method {
+                "reject" => {
+                    let Some(error) = args.first() else {
+                        return Err(
+                            "error: `Promise.reject` expects an `Error` or message".to_string()
+                        );
+                    };
+                    let message = match self.expr_type_hint(error).map(|ty| self.resolve_type(&ty))
+                    {
+                        Some(Type::Named(name)) if name == "Error" || name == "AggregateError" => {
+                            let value = self
+                                .emit_expr_as(error, &Type::Named(name))?
+                                .into_struct_value();
+                            self.builder
+                                .build_extract_value(value, 0, "promise.reject.message")
+                                .unwrap()
+                                .into_pointer_value()
+                        }
+                        None if matches!(error.kind(), ExprKind::ObjectLit(_)) => {
+                            let value = self
+                                .emit_expr_as(error, &Type::Named("Error".to_string()))?
+                                .into_struct_value();
+                            self.builder
+                                .build_extract_value(value, 0, "promise.reject.message")
+                                .unwrap()
+                                .into_pointer_value()
+                        }
+                        _ => self.emit_expr_as(error, &Type::Str)?.into_pointer_value(),
+                    };
+                    let reject = self.declare_libc_fn(
+                        "tyrus_promise_reject",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    self.builder
+                        .build_call(reject, &[message.into()], "promise.reject")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap()
+                }
+                "resolve" => {
+                    let Some(value) = args.first() else {
+                        let resolve = self.declare_libc_fn(
+                            "tyrus_promise_resolve_void",
+                            &[],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(resolve, &[], "promise.resolve.void")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    };
+                    if matches!(self.expr_type_hint(value).map(|ty| self.resolve_type(&ty)), Some(Type::Apply { name, .. }) if name == "Promise")
+                    {
+                        let promise = self.emit_expr(value)?.into_pointer_value();
+                        let retain = self.declare_libc_fn(
+                            "tyrus_promise_retain",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        self.builder
+                            .build_call(retain, &[promise.into()], "promise.resolve.flatten")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap()
+                    } else {
+                        let ty = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| self.expr_type_hint(value))
+                            .ok_or_else(|| {
+                                "error: cannot infer `Promise.resolve` payload type".to_string()
+                            })?;
+                        let emitted = self.emit_expr_as(value, &ty)?;
+                        let emitted = if matches!(transparent_codegen_type(&ty), Type::Str) {
+                            let strdup = self.declare_libc_fn(
+                                "strdup",
+                                &[pointer.into()],
+                                Some(pointer.into()),
+                            );
+                            self.builder
+                                .build_call(
+                                    strdup,
+                                    &[emitted.into_pointer_value().into()],
+                                    "promise.resolve.string.clone",
+                                )
+                                .unwrap()
+                                .try_as_basic_value()
+                                .basic()
+                                .unwrap()
+                        } else {
+                            emitted
+                        };
+                        let payload =
+                            self.heap_alloc(self.llvm_type(&ty), "promise.resolve.payload")?;
+                        self.builder.build_store(payload, emitted).unwrap();
+                        let drop_symbol = match transparent_codegen_type(&ty) {
+                            Type::Str => "tyrus_drop_async_string",
+                            Type::Array(element) if element.is_copy() => {
+                                "tyrus_drop_async_copy_array"
+                            }
+                            _ => "tyrus_drop_async_box",
+                        };
+                        let drop_payload =
+                            self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                        let resolve = self.declare_libc_fn(
+                            "tyrus_promise_resolve",
+                            &[pointer.into(), pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        self.builder
+                            .build_call(
+                                resolve,
+                                &[
+                                    payload.into(),
+                                    drop_payload.as_global_value().as_pointer_value().into(),
+                                ],
+                                "promise.resolve",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap()
+                    }
+                }
+                "all" | "race" | "any" | "allSettled" => {
+                    let Some(values) = args.first() else {
+                        return Err(format!("error: `Promise.{method}` expects an array"));
+                    };
+                    let payload = type_args.first().cloned().or_else(|| {
+                        let Type::Array(element) = self.expr_type_hint(values)? else {
+                            return None;
+                        };
+                        let Type::Apply { name, args } = element.as_ref() else {
+                            return None;
+                        };
+                        (name == "Promise").then(|| args.first().cloned()).flatten()
+                    });
+                    let array = self.emit_expr(values)?.into_struct_value();
+                    let data = self
+                        .builder
+                        .build_extract_value(array, 0, "promise.inputs.data")
+                        .unwrap();
+                    let len = self
+                        .builder
+                        .build_extract_value(array, 1, "promise.inputs.len")
+                        .unwrap();
+                    let symbol = match method {
+                        "all" => "tyrus_promise_all_typed",
+                        "race" => "tyrus_promise_race",
+                        "any" => "tyrus_promise_any",
+                        _ => "tyrus_promise_all_settled_typed",
+                    };
+                    let mut call_args = vec![data.into(), len.into()];
+                    let param_types = if method == "all" {
+                        let payload = payload.ok_or_else(|| {
+                            "error: cannot infer `Promise.all` payload type".to_string()
+                        })?;
+                        let (element_size, _) = self.type_layout(&payload);
+                        if element_size == 0 {
+                            return Err(format!(
+                                "error: `Promise.all` payload `{payload}` has no native size"
+                            ));
+                        }
+                        let drop_symbol = match transparent_codegen_type(&payload) {
+                            Type::Str => "tyrus_drop_async_string_array",
+                            _ if payload.is_copy() => "tyrus_drop_async_copy_array",
+                            _ => {
+                                return Err(format!(
+                                    "error: `Promise.all` payload `{payload}` is not supported by native code generation"
+                                ))
+                            }
+                        };
+                        let drop_array = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                        call_args.push(
+                            self.usize_type()
+                                .const_int(element_size as u64, false)
+                                .into(),
+                        );
+                        call_args.push(drop_array.as_global_value().as_pointer_value().into());
+                        vec![
+                            pointer.into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            pointer.into(),
+                        ]
+                    } else if method == "allSettled" {
+                        let payload = payload.ok_or_else(|| {
+                            "error: cannot infer `Promise.allSettled` payload type".to_string()
+                        })?;
+                        if !payload.is_copy() {
+                            return Err(format!(
+                                "error: `Promise.allSettled` payload `{payload}` is not supported by native code generation"
+                            ));
+                        }
+                        let settled = promise_settled_codegen_type(payload.clone());
+                        let Type::Union(variants) = &settled else {
+                            unreachable!()
+                        };
+                        let (element_size, element_align) = self.type_layout(&payload);
+                        let (result_size, _) = self.type_layout(&settled);
+                        let (_, fulfilled_align) = self.type_layout(&variants[0]);
+                        let payload_offset = 1_usize.div_ceil(fulfilled_align) * fulfilled_align;
+                        let fulfilled_value_offset = payload_offset
+                            + std::mem::size_of::<usize>().div_ceil(element_align) * element_align;
+                        let (_, error_align) = self.type_layout(&Type::Named("Error".to_string()));
+                        let rejected_reason_offset = payload_offset
+                            + std::mem::size_of::<usize>().div_ceil(error_align) * error_align;
+                        let drop_array = self.emit_promise_settled_array_drop(&settled)?;
+                        for value in [
+                            element_size,
+                            result_size,
+                            payload_offset,
+                            fulfilled_value_offset,
+                            rejected_reason_offset,
+                        ] {
+                            call_args.push(self.usize_type().const_int(value as u64, false).into());
+                        }
+                        call_args.push(drop_array.as_global_value().as_pointer_value().into());
+                        vec![
+                            pointer.into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            pointer.into(),
+                        ]
+                    } else {
+                        vec![pointer.into(), self.usize_type().into()]
+                    };
+                    let combinator =
+                        self.declare_libc_fn(symbol, &param_types, Some(pointer.into()));
+                    let result = self
+                        .builder
+                        .build_call(combinator, &call_args, &format!("promise.{method}"))
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    if let ExprKind::ArrayLit(elements) = values.kind() {
+                        let promise_free =
+                            self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+                        for (index, element) in elements.iter().enumerate() {
+                            if !self.owned_promise_expression(element) {
+                                continue;
+                            }
+                            let element_pointer = unsafe {
+                                self.builder
+                                    .build_gep(
+                                        pointer,
+                                        data.into_pointer_value(),
+                                        &[self.usize_type().const_int(index as u64, false)],
+                                        "promise.input.owned",
+                                    )
+                                    .unwrap()
+                            };
+                            let promise = self
+                                .builder
+                                .build_load(pointer, element_pointer, "promise.input.release")
+                                .unwrap();
+                            self.builder
+                                .build_call(promise_free, &[promise.into()], "")
+                                .unwrap();
+                        }
+                        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                        self.builder.build_call(free, &[data.into()], "").unwrap();
+                    }
+                    result
+                }
+                "withResolvers" => {
+                    let payload = type_args.first().cloned().ok_or_else(|| {
+                        "error: `Promise.withResolvers` requires an explicit payload type during native code generation"
+                            .to_string()
+                    })?;
+                    let capability_fn = self.declare_libc_fn(
+                        "tyrus_promise_with_resolvers",
+                        &[],
+                        Some(pointer.into()),
+                    );
+                    let capability = self
+                        .builder
+                        .build_call(capability_fn, &[], "promise.capability")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap()
+                        .into_pointer_value();
+                    let promise_fn = self.declare_libc_fn(
+                        "tyrus_promise_capability_promise",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    let promise = self
+                        .builder
+                        .build_call(
+                            promise_fn,
+                            &[capability.into()],
+                            "promise.capability.promise",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    let capability_free = self.declare_libc_fn(
+                        "tyrus_promise_capability_free",
+                        &[pointer.into()],
+                        None,
+                    );
+                    self.builder
+                        .build_call(capability_free, &[capability.into()], "")
+                        .unwrap();
+                    let promise_pointer = promise.into_pointer_value();
+
+                    let resolve_type = Type::Function {
+                        params: vec![payload.clone()],
+                        ret: Box::new(Type::Void),
+                    };
+                    let reject_type = Type::Function {
+                        params: vec![Type::Named("Error".to_string())],
+                        ret: Box::new(Type::Void),
+                    };
+                    let resolve_fn_type =
+                        self.llvm_closure_fn_type(std::slice::from_ref(&payload), &Type::Void);
+                    let resolve_name =
+                        format!("__tyrus_capability_resolve_{}", self.arrow_fn_count);
+                    self.arrow_fn_count += 1;
+                    let resolve_fn = self
+                        .module
+                        .add_function(&resolve_name, resolve_fn_type, None);
+                    let resolve_entry = self.context.append_basic_block(resolve_fn, "entry");
+                    let outer_block = self.builder.get_insert_block();
+                    self.builder.position_at_end(resolve_entry);
+                    let resolve_promise = resolve_fn.get_nth_param(0).unwrap().into_pointer_value();
+                    let mut resolve_value = resolve_fn.get_nth_param(1).unwrap();
+                    if matches!(transparent_codegen_type(&payload), Type::Str) {
+                        let strdup =
+                            self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
+                        resolve_value = self
+                            .builder
+                            .build_call(
+                                strdup,
+                                &[resolve_value.into_pointer_value().into()],
+                                "promise.capability.string.clone",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                    }
+                    let boxed =
+                        self.heap_alloc(self.llvm_type(&payload), "promise.capability.payload")?;
+                    self.builder.build_store(boxed, resolve_value).unwrap();
+                    let drop_symbol = match transparent_codegen_type(&payload) {
+                        Type::Str => "tyrus_drop_async_string",
+                        Type::Array(element) if element.is_copy() => "tyrus_drop_async_copy_array",
+                        _ if payload.is_copy() => "tyrus_drop_async_box",
+                        _ => {
+                            return Err(format!(
+                                "error: `Promise.withResolvers` payload `{payload}` is not supported by native code generation"
+                            ))
+                        }
+                    };
+                    let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                    let settle = self.declare_libc_fn(
+                        "tyrus_promise_fulfill_owned",
+                        &[pointer.into(), pointer.into(), pointer.into()],
+                        Some(self.context.i32_type().into()),
+                    );
+                    self.builder
+                        .build_call(
+                            settle,
+                            &[
+                                resolve_promise.into(),
+                                boxed.into(),
+                                drop_payload.as_global_value().as_pointer_value().into(),
+                            ],
+                            "promise.capability.resolve",
+                        )
+                        .unwrap();
+                    self.builder.build_return(None).unwrap();
+
+                    let reject_fn_type =
+                        self.llvm_closure_fn_type(&[Type::Named("Error".to_string())], &Type::Void);
+                    let reject_name = format!("__tyrus_capability_reject_{}", self.arrow_fn_count);
+                    self.arrow_fn_count += 1;
+                    let reject_fn = self.module.add_function(&reject_name, reject_fn_type, None);
+                    let reject_entry = self.context.append_basic_block(reject_fn, "entry");
+                    self.builder.position_at_end(reject_entry);
+                    let reject_promise = reject_fn.get_nth_param(0).unwrap().into_pointer_value();
+                    let error = reject_fn.get_nth_param(1).unwrap().into_struct_value();
+                    let message = self
+                        .builder
+                        .build_extract_value(error, 0, "promise.capability.error.message")
+                        .unwrap();
+                    let reject = self.declare_libc_fn(
+                        "tyrus_promise_reject_pending",
+                        &[pointer.into(), pointer.into()],
+                        Some(self.context.i32_type().into()),
+                    );
+                    self.builder
+                        .build_call(
+                            reject,
+                            &[reject_promise.into(), message.into()],
+                            "promise.capability.reject",
+                        )
+                        .unwrap();
+                    self.builder.build_return(None).unwrap();
+                    if let Some(block) = outer_block {
+                        self.builder.position_at_end(block);
+                    }
+
+                    let mut resolve_closure = self
+                        .llvm_type(&resolve_type)
+                        .into_struct_type()
+                        .const_zero();
+                    resolve_closure = self
+                        .builder
+                        .build_insert_value(
+                            resolve_closure,
+                            resolve_fn.as_global_value().as_pointer_value(),
+                            0,
+                            "promise.capability.resolve.function",
+                        )
+                        .unwrap()
+                        .into_struct_value();
+                    resolve_closure = self
+                        .builder
+                        .build_insert_value(
+                            resolve_closure,
+                            promise_pointer,
+                            1,
+                            "promise.capability.resolve.environment",
+                        )
+                        .unwrap()
+                        .into_struct_value();
+                    let mut reject_closure =
+                        self.llvm_type(&reject_type).into_struct_type().const_zero();
+                    reject_closure = self
+                        .builder
+                        .build_insert_value(
+                            reject_closure,
+                            reject_fn.as_global_value().as_pointer_value(),
+                            0,
+                            "promise.capability.reject.function",
+                        )
+                        .unwrap()
+                        .into_struct_value();
+                    reject_closure = self
+                        .builder
+                        .build_insert_value(
+                            reject_closure,
+                            promise_pointer,
+                            1,
+                            "promise.capability.reject.environment",
+                        )
+                        .unwrap()
+                        .into_struct_value();
+                    let result_type = Type::Object(vec![
+                        Field {
+                            name: "promise".to_string(),
+                            ty: Type::Apply {
+                                name: "Promise".to_string(),
+                                args: vec![payload],
+                            },
+                            readonly: false,
+                            optional: false,
+                            decorators: Vec::new(),
+                            span: Span::DUMMY,
+                        },
+                        Field {
+                            name: "resolve".to_string(),
+                            ty: resolve_type,
+                            readonly: false,
+                            optional: false,
+                            decorators: Vec::new(),
+                            span: Span::DUMMY,
+                        },
+                        Field {
+                            name: "reject".to_string(),
+                            ty: reject_type,
+                            readonly: false,
+                            optional: false,
+                            decorators: Vec::new(),
+                            span: Span::DUMMY,
+                        },
+                    ]);
+                    let mut result = self.llvm_type(&result_type).into_struct_type().const_zero();
+                    result = self
+                        .builder
+                        .build_insert_value(result, promise, 0, "promise.capability.result.promise")
+                        .unwrap()
+                        .into_struct_value();
+                    result = self
+                        .builder
+                        .build_insert_value(
+                            result,
+                            resolve_closure,
+                            1,
+                            "promise.capability.result.resolve",
+                        )
+                        .unwrap()
+                        .into_struct_value();
+                    self.builder
+                        .build_insert_value(
+                            result,
+                            reject_closure,
+                            2,
+                            "promise.capability.result.reject",
+                        )
+                        .unwrap()
+                        .into_struct_value()
+                        .into()
+                }
+                _ => {
+                    return Err(format!(
+                        "error: Promise.{method} codegen is not implemented"
+                    ))
+                }
+            };
+            Ok(result)
+        })())
+    }
+
+    pub(super) fn emit_promise_instance_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Apply {
+            name,
+            args: promise_args,
+        } = object_type
+        else {
+            return None;
+        };
+        if name != "Promise" || promise_args.len() != 1 {
+            return None;
+        }
+        let payload = promise_args[0].clone();
+        if !matches!(method, "then" | "catch" | "finally") {
+            return Some(Err(format!("error: unknown Promise method `{method}`")));
+        }
+        Some((|| {
+            let callback = args
+                .first()
+                .ok_or_else(|| format!("error: `Promise.{method}` expects a callback argument"))?;
+            let callback_params = match method {
+                "then" if matches!(payload, Type::Void) => Vec::new(),
+                "then" => vec![payload.clone()],
+                "catch" => vec![Type::Named("Error".to_string())],
+                _ => Vec::new(),
+            };
+            let callback_return = self
+                .infer_callback_return_type(callback, &callback_params)
+                .unwrap_or(Type::Void);
+            let callback_type = Type::Function {
+                params: callback_params.clone(),
+                ret: Box::new(callback_return.clone()),
+            };
+            let closure = match callback.kind() {
+                ExprKind::ArrowFn {
+                    is_async,
+                    params,
+                    ret_type,
+                    body,
+                    ..
+                } => self.emit_contextual_arrow_fn(
+                    params,
+                    ret_type,
+                    body,
+                    &callback_params,
+                    &callback_return,
+                    *is_async,
+                    true,
+                )?,
+                _ => self.emit_expr_as(callback, &callback_type)?,
+            };
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let closure_type = self.llvm_type(&callback_type).into_struct_type();
+            let context = self.heap_alloc(closure_type.into(), "promise.callback.context")?;
+            self.builder
+                .build_store(context, closure)
+                .map_err(|error| error.to_string())?;
+
+            let adapter_name = format!("__tyrus_promise_{method}_{}", self.arrow_fn_count);
+            self.arrow_fn_count += 1;
+            let adapter_type = if method == "finally" {
+                pointer.fn_type(&[pointer.into()], false)
+            } else {
+                pointer.fn_type(&[pointer.into(), pointer.into()], false)
+            };
+            let adapter = self.module.add_function(&adapter_name, adapter_type, None);
+            let entry = self.context.append_basic_block(adapter, "entry");
+            let outer_block = self.builder.get_insert_block();
+            self.builder.position_at_end(entry);
+            let context_param = adapter
+                .get_nth_param(if method == "finally" { 0 } else { 1 })
+                .unwrap()
+                .into_pointer_value();
+            let loaded_closure = self
+                .builder
+                .build_load(closure_type, context_param, "promise.callback")
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+            let function = self
+                .builder
+                .build_extract_value(loaded_closure, 0, "promise.callback.function")
+                .unwrap()
+                .into_pointer_value();
+            let environment = self
+                .builder
+                .build_extract_value(loaded_closure, 1, "promise.callback.environment")
+                .unwrap();
+            let mut callback_args = vec![environment.into()];
+            if method == "then" && !matches!(payload, Type::Void) {
+                let value_ptr = adapter.get_nth_param(0).unwrap().into_pointer_value();
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(&payload), value_ptr, "promise.then.value")
+                    .map_err(|error| error.to_string())?;
+                callback_args.push(value.into());
+            } else if method == "catch" {
+                let message = adapter.get_nth_param(0).unwrap().into_pointer_value();
+                let error_type = self.llvm_type(&Type::Named("Error".to_string()));
+                let error = self
+                    .builder
+                    .build_insert_value(
+                        error_type.into_struct_type().const_zero(),
+                        message,
+                        0,
+                        "promise.catch.error",
+                    )
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value();
+                callback_args.push(error.into());
+            }
+            let call = self
+                .builder
+                .build_indirect_call(
+                    self.llvm_closure_fn_type(&callback_params, &callback_return),
+                    function,
+                    &callback_args,
+                    "promise.callback.call",
+                )
+                .map_err(|error| error.to_string())?;
+            let returned = if let Type::Apply { name, .. } = &callback_return {
+                if name == "Promise" {
+                    call.try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: Promise callback lost its returned Promise")?
+                        .into_pointer_value()
+                } else {
+                    return Err(format!(
+                        "error: unsupported Promise callback return type `{callback_return}`"
+                    ));
+                }
+            } else if matches!(callback_return, Type::Void) {
+                let resolve =
+                    self.declare_libc_fn("tyrus_promise_resolve_void", &[], Some(pointer.into()));
+                self.builder
+                    .build_call(resolve, &[], "promise.callback.resolve.void")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value()
+            } else {
+                let mut value = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("internal: Promise callback lost its return value")?;
+                if matches!(transparent_codegen_type(&callback_return), Type::Str) {
+                    let strdup =
+                        self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
+                    value = self
+                        .builder
+                        .build_call(
+                            strdup,
+                            &[value.into_pointer_value().into()],
+                            "promise.callback.string.clone",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                }
+                let boxed =
+                    self.heap_alloc(self.llvm_type(&callback_return), "promise.callback.payload")?;
+                self.builder
+                    .build_store(boxed, value)
+                    .map_err(|error| error.to_string())?;
+                let drop_symbol = match transparent_codegen_type(&callback_return) {
+                    Type::Str => "tyrus_drop_async_string",
+                    Type::Array(element) if element.is_copy() => "tyrus_drop_async_copy_array",
+                    _ if callback_return.is_copy() => "tyrus_drop_async_box",
+                    _ => {
+                        return Err(format!(
+                            "error: Promise callback return `{callback_return}` is not supported by native code generation"
+                        ))
+                    }
+                };
+                let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                let resolve = self.declare_libc_fn(
+                    "tyrus_promise_resolve",
+                    &[pointer.into(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(
+                        resolve,
+                        &[
+                            boxed.into(),
+                            drop_payload.as_global_value().as_pointer_value().into(),
+                        ],
+                        "promise.callback.resolve",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value()
+            };
+            self.builder.build_return(Some(&returned)).unwrap();
+            if let Some(block) = outer_block {
+                self.builder.position_at_end(block);
+            }
+
+            let source = self.emit_expr(object)?.into_pointer_value();
+            let runtime_symbol = match method {
+                "then" => "tyrus_promise_then",
+                "catch" => "tyrus_promise_catch",
+                _ => "tyrus_promise_finally",
+            };
+            let runtime = self.declare_libc_fn(
+                runtime_symbol,
+                &[
+                    pointer.into(),
+                    pointer.into(),
+                    pointer.into(),
+                    pointer.into(),
+                ],
+                Some(pointer.into()),
+            );
+            let drop_context = self.declare_libc_fn(
+                "tyrus_drop_promise_closure_context",
+                &[pointer.into()],
+                None,
+            );
+            let result = self
+                .builder
+                .build_call(
+                    runtime,
+                    &[
+                        source.into(),
+                        adapter.as_global_value().as_pointer_value().into(),
+                        context.into(),
+                        drop_context.as_global_value().as_pointer_value().into(),
+                    ],
+                    &format!("promise.{method}"),
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap();
+            if self.owned_promise_expression(object) {
+                let free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[source.into()], "").unwrap();
+            }
+            Ok(result)
+        })())
+    }
+
+    pub(super) fn owned_promise_expression(&self, expression: &Expr) -> bool {
+        matches!(
+            expression.kind(),
+            ExprKind::FnCall { .. } | ExprKind::MethodCall { .. }
+        ) && self.expr_type_hint(expression).is_some_and(|ty| {
+            matches!(
+                self.resolve_type(&ty),
+                Type::Apply { name, args } if name == "Promise" && args.len() == 1
+            )
+        })
+    }
+
+    pub(super) fn emit_expr(&mut self, expr: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
+        if let Some((slot, ty)) = self
+            .async_await_values
+            .last()
+            .and_then(|values| values.get(&expr.span))
+            .cloned()
+        {
+            return self
+                .builder
+                .build_load(self.llvm_type(&ty), slot, "async.continuation.value")
+                .map_err(|error| error.to_string());
+        }
+        // `styleText(...)` in any of its syntaxes lowers to `tyrus_style(open,
+        // text, close)` with the ANSI sequences resolved at compile time.
+        if let Some(styled) = self.emit_style_text(expr) {
+            return styled;
+        }
+        // `figlet(text, "font"?)` lowers to `tyrus_figlet(text, font)`.
+        if let Some(rendered) = self.emit_figlet(expr) {
+            return rendered;
+        }
+        match expr {
+            // Without an expected type an integer literal takes the narrowest
+            // type that holds it. Always emitting `i32` truncated any literal
+            // outside its range (`console.log(9999999999)` printed 1410065407).
+            Expr {
+                kind: ExprKind::IntLit(n),
+                ..
+            } => self.emit_expr_as(expr, &int_literal_type(*n)),
+            Expr {
+                kind: ExprKind::UIntLit(n),
+                ..
+            } => Ok(self.const_u128_value(*n).into()),
+            Expr {
+                kind: ExprKind::FloatLit(f),
+                ..
+            } => Ok(self.context.f64_type().const_float(*f).into()),
+            Expr {
+                kind: ExprKind::BoolLit(b),
+                ..
+            } => Ok(self.context.bool_type().const_int(*b as u64, false).into()),
+            Expr {
+                kind: ExprKind::Null,
+                ..
+            } => {
+                // Null as a null i8 pointer
+                let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+                Ok(ptr_ty.const_null().into())
+            }
+            Expr {
+                kind: ExprKind::Typeof(inner),
+                ..
+            } => {
+                // Check if the argument is a union variable with a concrete (narrowed) type
+                if let ExprKind::Ident(name) = inner.as_ref().kind() {
+                    if let Some((ptr, declared_ty)) = self.load_var(name) {
+                        if let Type::Union(ref variants) =
+                            transparent_codegen_type(&declared_ty).clone()
+                        {
+                            if let Some(concrete) = self.load_concrete_type(name) {
+                                // Compile-time known concrete type — return string directly
+                                let s = Codegen::type_string_for_variant(&concrete);
+                                let global =
+                                    self.builder.build_global_string_ptr(s, "typeof").unwrap();
+                                return Ok(global.as_pointer_value().into());
+                            }
+                            // Runtime — emit tag dispatch
+                            let fn_val = self
+                                .builder
+                                .get_insert_block()
+                                .and_then(|b| b.get_parent())
+                                .ok_or("internal: typeof outside function")?;
+                            return self.emit_union_typeof(ptr, variants, fn_val);
+                        }
+                    }
+                }
+                let hint = self.expr_type_hint(inner);
+                let type_str = if let Some(ty) = hint {
+                    Self::type_string_for_variant(&ty)
+                } else {
+                    self.emit_expr(inner)?;
+                    "unknown"
+                };
+                let global = self
+                    .builder
+                    .build_global_string_ptr(type_str, "typeof")
+                    .unwrap();
+                Ok(global.as_pointer_value().into())
+            }
+            Expr {
+                kind: ExprKind::ObjectLit(_),
+                ..
+            } => Err("error: object literal requires an expected interface type".to_string()),
+            Expr {
+                kind: ExprKind::ObjectUpdate { base, fields },
+                ..
+            } => self.emit_object_update(base, fields),
+            Expr {
+                kind: ExprKind::ArrayLit(values),
+                ..
+            } => {
+                let element = self.infer_array_literal_type(values).ok_or_else(|| {
+                    "error: empty array requires an explicit element type".to_string()
+                })?;
+                self.emit_array_literal(values, &element)
+            }
+            Expr {
+                kind: ExprKind::FieldAccess { object, field },
+                ..
+            } => {
+                if self.is_process_env(object) {
+                    let ty = self.env_declared_type(field).ok_or_else(|| {
+                        format!("internal: env variable `{field}` missing from the env schema")
+                    })?;
+                    return self.emit_env_get(field, &ty);
+                }
+                if let ExprKind::Ident(type_name) = object.as_ref().kind() {
+                    if let Some(value) = self.emit_numeric_constant(type_name, field) {
+                        return Ok(value);
+                    }
+                    // Enum member: lower to the member's resolved literal value.
+                    if let Some(enum_info) = self.enums.get(type_name) {
+                        if let Some((_, value)) =
+                            enum_info.members.iter().find(|(member, _)| member == field)
+                        {
+                            let value = value.clone();
+                            let repr = enum_info.repr.clone();
+                            return self.emit_expr_as(&value, &repr);
+                        }
+                    }
+                }
+                if let Some(Type::Named(namespace)) = self.expr_type_hint(object) {
+                    if let Some(value) =
+                        tyrus_core::crypto::crypto_namespace_constant(&namespace, field)
+                    {
+                        return Ok(self
+                            .builder
+                            .build_global_string_ptr(value, "crypto.constant")
+                            .map_err(|error| error.to_string())?
+                            .as_pointer_value()
+                            .into());
+                    }
+                }
+                let object_type = self.expr_type_hint(object).ok_or_else(|| {
+                    format!("error: cannot infer object type for field `{field}`")
+                })?;
+                // A tuple's length is fixed by its type, so it folds to a
+                // constant instead of being read out of a header at runtime.
+                if let Type::Tuple(elements) = transparent_codegen_type(&object_type) {
+                    if field == "length" {
+                        return Ok(self
+                            .usize_type()
+                            .const_int(elements.len() as u64, false)
+                            .into());
+                    }
+                }
+                if let Type::Array(_) = transparent_codegen_type(&object_type) {
+                    if matches!(field.as_str(), "length" | "capacity") {
+                        let array = self.emit_expr(object)?.into_struct_value();
+                        return self
+                            .builder
+                            .build_extract_value(
+                                array,
+                                if field == "length" { 1 } else { 2 },
+                                if field == "length" {
+                                    "array_length"
+                                } else {
+                                    "array_capacity"
+                                },
+                            )
+                            .map_err(|error| error.to_string());
+                    }
+                }
+                if matches!(transparent_codegen_type(&object_type), Type::Str) && field == "length"
+                {
+                    let s = self.emit_expr(object)?.into_pointer_value();
+                    let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+                    let usize_type = self.usize_type();
+                    let strlen =
+                        self.declare_libc_fn("strlen", &[ptr_type.into()], Some(usize_type.into()));
+                    let length = self
+                        .builder
+                        .build_call(strlen, &[s.into()], "string_length")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap()
+                        .into_int_value();
+                    return Ok(length.into());
+                }
+                if matches!(transparent_codegen_type(&object_type), Type::Regex) {
+                    return self.emit_regex_field_access(object, field);
+                }
+                if matches!(transparent_codegen_type(&object_type), Type::Map(_, _))
+                    && field == "size"
+                {
+                    return self.emit_map_size(object);
+                }
+                if matches!(transparent_codegen_type(&object_type), Type::Set(_)) && field == "size"
+                {
+                    return self.emit_set_size(object);
+                }
+                match transparent_codegen_type(&object_type) {
+                    Type::Named(name) => {
+                        let index = self
+                            .interfaces
+                            .get(name)
+                            .and_then(|fields| {
+                                fields.iter().position(|candidate| candidate.name == *field)
+                            })
+                            .ok_or_else(|| {
+                                format!("error: interface `{name}` has no field `{field}`")
+                            })?;
+                        let value = self.emit_expr(object)?.into_struct_value();
+                        self.builder
+                            .build_extract_value(value, index as u32, field)
+                            .map_err(|error| error.to_string())
+                    }
+                    Type::Object(fields) => {
+                        let index = fields
+                            .iter()
+                            .position(|candidate| candidate.name == *field)
+                            .ok_or_else(|| format!("error: object has no field `{field}`"))?;
+                        let value = self.emit_expr(object)?.into_struct_value();
+                        self.builder
+                            .build_extract_value(value, index as u32, field)
+                            .map_err(|error| error.to_string())
+                    }
+                    _ => Err("error: field access requires an object value".to_string()),
+                }
+            }
+            Expr {
+                kind: ExprKind::IndexAccess { object, index },
+                ..
+            } => {
+                let object_type = self
+                    .expr_type_hint(object)
+                    .ok_or_else(|| "error: cannot infer indexed value type".to_string())?;
+                // `m[k]` on a dynamic map returns `V?` (the key may be absent).
+                if let Type::Map(key_ty, _) = transparent_codegen_type(&object_type) {
+                    let key_ty = key_ty.as_ref().clone();
+                    return self.emit_map_get(object, index, &key_ty);
+                }
+                if let Type::Tuple(elements) = transparent_codegen_type(&object_type) {
+                    let Expr {
+                        kind: ExprKind::IntLit(index),
+                        ..
+                    } = index.as_ref()
+                    else {
+                        return Err("error: tuple index must be an integer literal".to_string());
+                    };
+                    let index = usize::try_from(*index)
+                        .map_err(|_| "error: tuple index out of bounds".to_string())?;
+                    if index >= elements.len() {
+                        return Err("error: tuple index out of bounds".to_string());
+                    }
+                    let value = self.emit_expr(object)?.into_struct_value();
+                    return self
+                        .builder
+                        .build_extract_value(value, index as u32, "tuple_index")
+                        .map_err(|error| error.to_string());
+                }
+                self.emit_array_index(object, index)
+            }
+
+            Expr {
+                kind: ExprKind::StrLit(s),
+                ..
+            } => {
+                let global = self.builder.build_global_string_ptr(s, "str").unwrap();
+                Ok(global.as_pointer_value().into())
+            }
+
+            Expr {
+                kind: ExprKind::RegexLit { pattern, flags },
+                ..
+            } => {
+                let pattern = tyrus_core::validators::regex_runtime_pattern(pattern, flags)?;
+                let global = self
+                    .builder
+                    .build_global_string_ptr(&pattern, "regex")
+                    .unwrap();
+                Ok(global.as_pointer_value().into())
+            }
+
+            Expr {
+                kind: ExprKind::NewRegex { pattern, flags },
+                ..
+            } => {
+                let pattern = self.emit_expr(pattern)?.into_pointer_value();
+                let flags = if let Some(flags) = flags {
+                    self.emit_expr(flags)?.into_pointer_value()
+                } else {
+                    self.builder
+                        .build_global_string_ptr("", "regex_empty_flags")
+                        .unwrap()
+                        .as_pointer_value()
+                };
+                let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+                let function = self.declare_libc_fn(
+                    "tyrus_regex_new",
+                    &[ptr_type.into(), ptr_type.into()],
+                    Some(ptr_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(function, &[pattern.into(), flags.into()], "regex_new")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value();
+                Ok(result.into())
+            }
+
+            Expr {
+                kind: ExprKind::NewSet { ty, initial },
+                ..
+            } => {
+                let element = ty
+                    .clone()
+                    .or_else(|| self.new_set_element_type(initial.as_deref()))
+                    .ok_or_else(|| "error: cannot infer Set element type".to_string())?;
+                self.emit_new_set(&element, initial.as_deref())
+            }
+            Expr {
+                kind:
+                    ExprKind::NewMap {
+                        key,
+                        value,
+                        initial,
+                    },
+                ..
+            } => {
+                let (Some(key), Some(value)) = (key, value) else {
+                    return Err("error: `new Map` requires key and value types".to_string());
+                };
+                self.emit_new_map(key, value, initial.as_deref())
+            }
+
+            Expr {
+                kind: ExprKind::TemplateLit(parts),
+                ..
+            } => self.emit_template_literal(parts),
+
+            Expr {
+                kind: ExprKind::Ident(name),
+                ..
+            } => {
+                let Some((ptr, ty)) = self.load_var(name) else {
+                    // A named function used as a value (not a direct call) becomes
+                    // a first-class closure. Top-level `const f = (…) => …` parses
+                    // to a named function, so this is the common case.
+                    if let Some(result) = self.materialize_function_value(name) {
+                        return result;
+                    }
+                    // Crypto namespace identifiers are resolved by name.
+                    // Create a dummy global on first use (program.imports is
+                    // empty in the codegen, so they're not registered there).
+                    if let Some(ty) = match name.as_str() {
+                        "digest" => Some(Type::Named("DigestNamespace".to_string())),
+                        "hmac" => Some(Type::Named("HmacNamespace".to_string())),
+                        "cipher" => Some(Type::Named("CipherNamespace".to_string())),
+                        "rand" => Some(Type::Named("RandNamespace".to_string())),
+                        "argon2" => Some(Type::Named("Argon2Namespace".to_string())),
+                        "jwt" => Some(Type::Named("JwtNamespace".to_string())),
+                        _ => None,
+                    } {
+                        let llvm_ty = self.llvm_type(&ty);
+                        let global =
+                            self.module
+                                .add_global(llvm_ty, None, &format!("__tyrus_ns_{name}"));
+                        global.set_initializer(&llvm_ty.const_zero());
+                        self.store_var(name, global.as_pointer_value(), ty);
+                        let val = self
+                            .builder
+                            .build_load(llvm_ty, global.as_pointer_value(), name)
+                            .unwrap();
+                        return Ok(val);
+                    }
+                    return Err(format!("internal: `{name}` not in codegen scope"));
+                };
+                let resolved_ty = transparent_codegen_type(&ty);
+                if let Type::Optional(inner) = &ty {
+                    if let Some(concrete) = self.load_concrete_type(name) {
+                        if transparent_codegen_type(&concrete) == transparent_codegen_type(inner) {
+                            let optional_ptr = self
+                                .builder
+                                .build_load(self.llvm_type(&ty), ptr, name)
+                                .unwrap()
+                                .into_pointer_value();
+                            let value = self
+                                .builder
+                                .build_load(self.llvm_type(inner), optional_ptr, name)
+                                .unwrap();
+                            return Ok(value);
+                        }
+                    }
+                }
+                if matches!(resolved_ty, Type::Union(_)) {
+                    if let Some(concrete) = self.load_concrete_type(name) {
+                        if !matches!(transparent_codegen_type(&concrete), Type::Union(_)) {
+                            // Narrowed to a concrete variant — extract payload.
+                            if let Type::Union(variants) = resolved_ty {
+                                return self.load_union_payload(variants, ptr, &concrete, name);
+                            }
+                        }
+                    }
+                }
+                let llvm_ty = self.llvm_type(&ty);
+                let val = self.builder.build_load(llvm_ty, ptr, name).unwrap();
+                Ok(val)
+            }
+
+            Expr {
+                kind: ExprKind::BinOp { op, left, right },
+                ..
+            } => self.emit_binop(op, left, right),
+            Expr {
+                kind: ExprKind::Pipeline { left, right },
+                ..
+            } => {
+                if tyrus_core::ast::contains_outer_topic(right) {
+                    let value = self.emit_expr(left)?;
+                    let ty = self.expr_type_hint(left).unwrap_or(Type::Unknown);
+                    self.topic_values.push((value, ty));
+                    let result = self.emit_expr(right);
+                    self.topic_values.pop();
+                    result
+                } else {
+                    let call = tyrus_core::ast::desugar_pipeline(left, right).ok_or_else(|| {
+                        "error: the right side of `|>` must be a function or contain `%`"
+                            .to_string()
+                    })?;
+                    self.emit_expr(&call)
+                }
+            }
+            Expr {
+                kind: ExprKind::Topic,
+                ..
+            } => self
+                .topic_values
+                .last()
+                .map(|(value, _)| *value)
+                .ok_or_else(|| "error: `%` can only be used on the right side of `|>`".to_string()),
+
+            Expr {
+                kind: ExprKind::Not(inner),
+                ..
+            } => {
+                // `!opt` tests absence, so the operand lowers through the shared
+                // truthiness helper (optional → present check) before negation.
+                let bool_val = self.emit_condition_value(inner)?;
+                let result = self.builder.build_not(bool_val, "not").unwrap();
+                Ok(result.into())
+            }
+
+            Expr {
+                kind: ExprKind::Neg(inner),
+                ..
+            } => {
+                let val = self.emit_expr(inner)?;
+                if val.is_int_value() {
+                    let int_val = val.into_int_value();
+                    let ty = int_val.get_type();
+                    let zero = ty.const_int(0, false);
+                    Ok(self
+                        .builder
+                        .build_int_sub(zero, int_val, "neg")
+                        .unwrap()
+                        .into())
+                } else if val.is_float_value() {
+                    let float_val = val.into_float_value();
+                    let ty = float_val.get_type();
+                    let neg_zero = ty.const_float(-0.0);
+                    Ok(self
+                        .builder
+                        .build_float_sub(neg_zero, float_val, "neg")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("unary `-` requires a numeric value".to_string())
+                }
+            }
+
+            Expr {
+                kind: ExprKind::BitNot(inner),
+                ..
+            } => {
+                let val = self.emit_expr(inner)?;
+                if val.is_int_value() {
+                    let int_val = val.into_int_value();
+                    let ty = int_val.get_type();
+                    let all_ones = ty.const_int(!0, false);
+                    Ok(self
+                        .builder
+                        .build_xor(int_val, all_ones, "bitnot")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("unary `~` requires an integer value".to_string())
+                }
+            }
+
+            Expr {
+                kind: ExprKind::Borrow { name, .. },
+                ..
+            } => {
+                // A borrow compiles to a pointer load — same as an Ident load
+                // The distinction matters only to the borrow checker.
+                let (ptr, ty) = self
+                    .load_var(name)
+                    .ok_or_else(|| format!("internal: `{name}` not in codegen scope"))?;
+                let resolved_ty = transparent_codegen_type(&ty);
+                if matches!(resolved_ty, Type::Union(_)) {
+                    if let Some(concrete) = self.load_concrete_type(name) {
+                        if !matches!(transparent_codegen_type(&concrete), Type::Union(_)) {
+                            if let Type::Union(variants) = resolved_ty {
+                                return self.load_union_payload(variants, ptr, &concrete, name);
+                            }
+                        }
+                    }
+                }
+                let llvm_ty = self.llvm_type(&ty);
+                let val = self.builder.build_load(llvm_ty, ptr, name).unwrap();
+                Ok(val)
+            }
+
+            Expr {
+                kind: ExprKind::Await(_),
+                span,
+            } => {
+                let (slot, ty) = self
+                    .async_await_values
+                    .last()
+                    .and_then(|values| values.get(span))
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!(
+                            "await codegen is not implemented for continuation value at {}..{} in block {:?}",
+                            span.start,
+                            span.end,
+                            self.builder
+                                .get_insert_block()
+                                .and_then(|block| block.get_name().to_str().ok().map(str::to_string))
+                        )
+                    })?;
+                self.builder
+                    .build_load(self.llvm_type(&ty), slot, "async.await.value")
+                    .map_err(|error| error.to_string())
+            }
+
+            Expr {
+                kind: ExprKind::Unwrap(inner),
+                ..
+            } => {
+                let Type::Optional(value_type) = self
+                    .expr_type_hint(inner)
+                    .ok_or("error: cannot infer optional value type")?
+                else {
+                    return Err("error: cannot unwrap a non-optional value".to_string());
+                };
+                let pointer = self.emit_expr(inner)?.into_pointer_value();
+                let function = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent())
+                    .ok_or("internal: unwrap expression outside function")?;
+                let failure = self.context.append_basic_block(function, "unwrap.failure");
+                let present = self.context.append_basic_block(function, "unwrap.present");
+                let is_null = self
+                    .builder
+                    .build_is_null(pointer, "unwrap.is_null")
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(is_null, failure, present)
+                    .unwrap();
+
+                self.builder.position_at_end(failure);
+                self.emit_runtime_panic("tyrus runtime error: attempted to unwrap null");
+
+                self.builder.position_at_end(present);
+                self.builder
+                    .build_load(self.llvm_type(&value_type), pointer, "optional_unwrap")
+                    .map_err(|error| error.to_string())
+            }
+
+            Expr {
+                kind:
+                    ExprKind::FnCall {
+                        callee,
+                        type_args,
+                        args,
+                    },
+                ..
+            } => {
+                match callee.as_str() {
+                    "__tyrus_fs_readFileSync" => return self.emit_read_file_sync(args),
+                    "__tyrus_fs_writeFileSync" => return self.emit_write_file_sync(args),
+                    "__tyrus_tasks_cancel" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `cancel` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let promise = self.emit_expr(&args[0])?.into_pointer_value();
+                        let reason = self
+                            .emit_expr_as(&args[1], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let cancel = self.declare_libc_fn(
+                            "tyrus_tasks_cancel",
+                            &[pointer.into(), pointer.into()],
+                            Some(self.context.i32_type().into()),
+                        );
+                        let cancelled = self
+                            .builder
+                            .build_call(cancel, &[promise.into(), reason.into()], "tasks.cancel")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap()
+                            .into_int_value();
+                        return Ok(self
+                            .builder
+                            .build_int_compare(
+                                inkwell::IntPredicate::NE,
+                                cancelled,
+                                self.context.i32_type().const_zero(),
+                                "tasks.cancelled",
+                            )
+                            .unwrap()
+                            .into());
+                    }
+                    "__tyrus_tasks_sleep" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `sleep` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let milliseconds = self.emit_expr_as(&args[0], &Type::U64)?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let sleep = self.declare_libc_fn(
+                            "tyrus_tasks_sleep",
+                            &[self.context.i64_type().into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(sleep, &[milliseconds.into()], "tasks.sleep")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_http_serve" => return self.emit_http_serve(args),
+                    "__tyrus_http_createRouter" => return self.emit_http_router_new(args),
+                    tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET
+                    | tyrus_core::crypto::ENCODE_UTF8_TARGET
+                    | tyrus_core::crypto::DECODE_UTF8_TARGET => {
+                        return self.emit_crypto_runtime_call(callee, args);
+                    }
+                    _ => {}
+                }
+                if let Some(result) = self.emit_cli_prompt(callee, args) {
+                    return result;
+                }
+                let is_user_defined = self.fn_signatures.contains_key(callee)
+                    || self.generic_fns.contains_key(callee)
+                    || self.load_var(callee).is_some();
+                if !is_user_defined && type_args.is_empty() {
+                    if let Some(result) = self.emit_conversion_builtin(callee, args)? {
+                        return Ok(result);
+                    }
+                    if let Some(result) = self.emit_assert_builtin(callee, args)? {
+                        return Ok(result);
+                    }
+                }
+                let generic_call = if self.generic_fns.contains_key(callee) {
+                    Some(self.specialize_generic_function(callee, type_args, args)?)
+                } else {
+                    None
+                };
+                let expected_params = generic_call
+                    .as_ref()
+                    .map(|(_, params, _)| params.clone())
+                    .or_else(|| {
+                        self.fn_signatures
+                            .get(callee)
+                            .map(|(params, _)| params.clone())
+                            .or_else(|| {
+                                self.load_var(callee).and_then(|(_, ty)| match ty {
+                                    Type::Function { params, .. } => Some(params),
+                                    _ => None,
+                                })
+                            })
+                    });
+                let has_param_meta = self.fn_param_metadata.contains_key(callee);
+                let param_meta_clone = self.fn_param_metadata.get(callee).cloned();
+                let has_rest = param_meta_clone
+                    .as_ref()
+                    .and_then(|m| m.last())
+                    .is_some_and(|p| p.rest);
+                let mut compiled_args =
+                    Vec::with_capacity(expected_params.as_ref().map_or(args.len(), |p| p.len()));
+                let mut async_argument_cleanups = Vec::new();
+                let async_callee = self.async_functions.contains(callee);
+                if let Some(expected) = &expected_params {
+                    let fixed_count = if has_rest {
+                        expected.len().saturating_sub(1)
+                    } else {
+                        expected.len()
+                    };
+                    for (index, param_type) in expected.iter().take(fixed_count).enumerate() {
+                        let value = if let Some(arg) = args.get(index) {
+                            self.emit_expr_as(arg, param_type)?
+                        } else if has_param_meta {
+                            if let Some(meta) = param_meta_clone.as_ref() {
+                                if let Some(param) = meta.get(index) {
+                                    if let Some(default) = &param.default_value {
+                                        self.emit_expr_as(default, param_type)?
+                                    } else if param.optional || param.rest {
+                                        // Optional param without default: pass null
+                                        let ptr_ty =
+                                            self.context.ptr_type(inkwell::AddressSpace::default());
+                                        ptr_ty.const_null().into()
+                                    } else {
+                                        let pattern_display = match &param.pattern {
+                                            ParamPattern::Name(n) => n.clone(),
+                                            ParamPattern::Array(names) => {
+                                                format!("[{}]", names.join(", "))
+                                            }
+                                            ParamPattern::Object(names) => {
+                                                format!("{{{}}}", names.join(", "))
+                                            }
+                                        };
+                                        return Err(format!(
+                                                "error: missing required argument for `{callee}` param `{pattern_display}`"
+                                            ));
+                                    }
+                                } else {
+                                    // No metadata for this param — unexpected
+                                    self.emit_expr_as(
+                                        &Expr::synthetic(ExprKind::Null),
+                                        &Type::Optional(Box::new(param_type.clone())),
+                                    )?
+                                }
+                            } else {
+                                self.emit_expr_as(
+                                    &Expr::synthetic(ExprKind::Null),
+                                    &Type::Optional(Box::new(param_type.clone())),
+                                )?
+                            }
+                        } else {
+                            self.emit_expr_as(
+                                &Expr::synthetic(ExprKind::Null),
+                                &Type::Optional(Box::new(param_type.clone())),
+                            )?
+                        };
+                        if async_callee {
+                            if let Some(argument) = args.get(index) {
+                                async_argument_cleanups.push((
+                                    value,
+                                    param_type.clone(),
+                                    argument.clone(),
+                                ));
+                            }
+                        }
+                        compiled_args.push(value.into());
+                    }
+                    if has_rest {
+                        // The rest parameter is one array argument; collect the
+                        // trailing call arguments into an array literal and emit
+                        // that, reusing array codegen (individual values,
+                        // `...spread` elements, and the empty case all work).
+                        let rest_type = &expected[fixed_count];
+                        let rest_elements: Vec<Expr> =
+                            args.iter().skip(fixed_count).cloned().collect();
+                        let rest_array = Expr::synthetic(ExprKind::ArrayLit(rest_elements));
+                        let value = self.emit_expr_as(&rest_array, rest_type)?;
+                        compiled_args.push(value.into());
+                    }
+                } else {
+                    for arg in args.iter() {
+                        let value = self.emit_expr(arg)?;
+                        compiled_args.push(value.into());
+                    }
+                }
+
+                let call = if let Some((fn_val, _, _)) = generic_call {
+                    self.builder
+                        .build_call(fn_val, &compiled_args, "generic_call")
+                        .unwrap()
+                } else if let Some(fn_val) = self.fns.get(callee).copied() {
+                    self.builder
+                        .build_call(fn_val, &compiled_args, "call")
+                        .unwrap()
+                } else {
+                    let (slot, ty) = self
+                        .load_var(callee)
+                        .ok_or_else(|| format!("error: call to unknown function `{callee}`"))?;
+                    let Type::Function {
+                        ref params,
+                        ref ret,
+                    } = ty
+                    else {
+                        return Err(format!("error: `{callee}` is not callable"));
+                    };
+                    let is_varargs = params.last().is_some_and(|_| {
+                        self.fn_param_metadata
+                            .get(callee)
+                            .and_then(|m| m.last())
+                            .is_some_and(|p| p.rest)
+                    });
+                    if !is_varargs && compiled_args.len() != params.len() {
+                        return Err(format!(
+                            "error: `{callee}` expects {} argument(s), found {}",
+                            params.len(),
+                            compiled_args.len()
+                        ));
+                    }
+                    let closure = self
+                        .builder
+                        .build_load(self.llvm_type(&ty), slot, callee)
+                        .unwrap()
+                        .into_struct_value();
+                    let pointer = self
+                        .builder
+                        .build_extract_value(closure, 0, "closure_function")
+                        .unwrap()
+                        .into_pointer_value();
+                    let environment = self
+                        .builder
+                        .build_extract_value(closure, 1, "closure_environment")
+                        .unwrap();
+                    let mut closure_args = vec![environment.into()];
+                    closure_args.extend(compiled_args);
+                    self.builder
+                        .build_indirect_call(
+                            self.llvm_closure_fn_type(params, ret),
+                            pointer,
+                            &closure_args,
+                            "call",
+                        )
+                        .unwrap()
+                };
+
+                for (value, ty, expression) in async_argument_cleanups {
+                    self.emit_async_cleanup_source_expression(value, &ty, &expression)?;
+                }
+
+                Ok(call
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap_or_else(|| self.context.i32_type().const_int(0, false).into()))
+            }
+
+            Expr {
+                kind:
+                    ExprKind::MethodCall {
+                        object,
+                        method,
+                        type_args,
+                        args,
+                        ..
+                    },
+                ..
+            } => {
+                if let Some(result) = self.emit_array_static_method(object, method, args) {
+                    return result;
+                }
+                if let Some(result) =
+                    self.emit_promise_static_method(object, method, type_args, args)
+                {
+                    return result;
+                }
+                if let Some(result) = self.emit_http_error_method(object, method, args) {
+                    return result;
+                }
+                self.emit_method_call(object, method, type_args, args)
+            }
+            Expr {
+                kind:
+                    ExprKind::OptionalMethodCall {
+                        object,
+                        method,
+                        args,
+                        ..
+                    },
+                ..
+            } => self.emit_optional_method_call(object, method, args),
+            Expr {
+                kind: ExprKind::OptionalFieldAccess { object, field },
+                ..
+            } => self.emit_optional_field_access(object, field),
+
+            Expr {
+                kind: ExprKind::PrefixIncr(inner),
+                ..
+            } => self.emit_incr_decr(inner, false, false),
+            Expr {
+                kind: ExprKind::PrefixDecr(inner),
+                ..
+            } => self.emit_incr_decr(inner, true, false),
+            Expr {
+                kind: ExprKind::PostfixIncr(inner),
+                ..
+            } => self.emit_incr_decr(inner, false, true),
+            Expr {
+                kind: ExprKind::PostfixDecr(inner),
+                ..
+            } => self.emit_incr_decr(inner, true, true),
+
+            Expr {
+                kind:
+                    ExprKind::Ternary {
+                        cond,
+                        then_expr,
+                        else_expr,
+                    },
+                ..
+            } => self.emit_ternary(cond, then_expr, else_expr),
+
+            Expr {
+                kind:
+                    ExprKind::If {
+                        cond,
+                        then_block,
+                        else_block,
+                    },
+                ..
+            } => self.emit_if_expr(cond, then_block, else_block.as_deref()),
+
+            Expr {
+                kind:
+                    ExprKind::ArrowFn {
+                        is_async,
+                        params,
+                        ret_type,
+                        body,
+                        ..
+                    },
+                ..
+            } => {
+                if *is_async {
+                    self.emit_async_arrow_fn(params, ret_type, body)
+                } else {
+                    self.emit_arrow_fn(params, ret_type, body, true)
+                }
+            }
+            Expr {
+                kind: ExprKind::TypeAssert { value, ty },
+                ..
+            } => {
+                let source = self.expr_type_hint(value);
+                let resolved = self.resolve_type(ty);
+                if let Type::Optional(inner) = transparent_codegen_type(&resolved) {
+                    let inner = inner.as_ref().clone();
+                    if let Some(cast) =
+                        self.emit_fallible_numeric_cast(value, source.as_ref(), &inner)
+                    {
+                        return cast;
+                    }
+                }
+                let val = self.emit_expr(value)?;
+                self.coerce_value_with_source(value, val, source.as_ref(), ty)
+            }
+            Expr {
+                kind: ExprKind::ConstAssert(inner),
+                ..
+            } => {
+                // `[...] as const` is a tuple, so it is built as one rather than
+                // as the array literal it is written with.
+                if let ExprKind::ArrayLit(values) = inner.kind() {
+                    if let Type::Tuple(elements) = transparent_codegen_type(
+                        &tyrus_core::type_checker::const_assertion_type(inner),
+                    )
+                    .clone()
+                    {
+                        return self.emit_tuple_literal(values, &elements);
+                    }
+                }
+                self.emit_expr(inner)
+            }
+            Expr {
+                kind: ExprKind::Spread(inner),
+                ..
+            } => self.emit_expr(inner),
+
+            Expr {
+                kind: ExprKind::In { key, object },
+                ..
+            } => {
+                // Resolve field names from the object's compile-time type.
+                let obj_ty = self.expr_type_hint(object).map(|t| self.resolve_type(&t));
+                let field_names: Vec<String> = match &obj_ty {
+                    Some(Type::Named(n)) => self
+                        .interfaces
+                        .get(n.as_str())
+                        .map(|f| f.iter().map(|field| field.name.clone()).collect())
+                        .unwrap_or_default(),
+                    Some(Type::Object(fields)) => fields.iter().map(|f| f.name.clone()).collect(),
+                    _ => vec![],
+                };
+
+                let i1_ty = self.context.bool_type();
+                let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+                let key_val = self.emit_expr(key)?.into_pointer_value();
+                let strcmp = self.declare_libc_fn(
+                    "strcmp",
+                    &[ptr_ty.into(), ptr_ty.into()],
+                    Some(self.context.i32_type().into()),
+                );
+
+                // Result = OR of strcmp(key, fieldName) == 0 for each field.
+                let mut result = i1_ty.const_zero();
+                for field in &field_names {
+                    let field_ptr = self
+                        .builder
+                        .build_global_string_ptr(field, "in.field")
+                        .unwrap()
+                        .as_pointer_value();
+                    let cmp = self
+                        .builder
+                        .build_call(strcmp, &[key_val.into(), field_ptr.into()], "in.cmp")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap()
+                        .into_int_value();
+                    let is_eq = self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            cmp,
+                            self.context.i32_type().const_zero(),
+                            "in.eq",
+                        )
+                        .unwrap();
+                    result = self.builder.build_or(result, is_eq, "in.acc").unwrap();
+                }
+                Ok(result.into())
+            }
+        }
+    }
+
+    fn emit_object_update(
+        &mut self,
+        base: &Expr,
+        values: &[(String, Expr)],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let object_type = self
+            .expr_type_hint(base)
+            .ok_or_else(|| "error: cannot infer object type for object update".to_string())?;
+        let Type::Named(name) = transparent_codegen_type(&object_type) else {
+            return Err("error: object update requires an interface value".to_string());
+        };
+        let fields = self
+            .interfaces
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
+        let mut result = self.emit_expr(base)?.into_struct_value();
+        for (field_name, expression) in values {
+            let index = fields
+                .iter()
+                .position(|candidate| candidate.name == *field_name)
+                .ok_or_else(|| format!("error: interface `{name}` has no field `{field_name}`"))?;
+            let storage_type = field_storage_type(&fields[index]);
+            self.validation_target_path.push(field_name.clone());
+            let emitted = self.emit_expr_as(expression, &storage_type);
+            self.validation_target_path.pop();
+            let value = emitted?;
+            result = self
+                .builder
+                .build_insert_value(result, value, index as u32, field_name)
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+        }
+        let value = result.into();
+        self.emit_named_object_validator_call(name, value)?;
+        Ok(value)
+    }
+
+    fn emit_numeric_constant(&self, type_name: &str, field: &str) -> Option<BasicValueEnum<'ctx>> {
+        match (type_name, field) {
+            ("i8", "MIN") => Some(
+                self.context
+                    .i8_type()
+                    .const_int(i8::MIN as u64, true)
+                    .into(),
+            ),
+            ("i8", "MAX") => Some(
+                self.context
+                    .i8_type()
+                    .const_int(i8::MAX as u64, true)
+                    .into(),
+            ),
+            ("i16", "MIN") => Some(
+                self.context
+                    .i16_type()
+                    .const_int(i16::MIN as u64, true)
+                    .into(),
+            ),
+            ("i16", "MAX") => Some(
+                self.context
+                    .i16_type()
+                    .const_int(i16::MAX as u64, true)
+                    .into(),
+            ),
+            ("u8", "MIN") => Some(self.context.i8_type().const_zero().into()),
+            ("u8", "MAX") => Some(self.context.i8_type().const_all_ones().into()),
+            ("u16", "MIN") => Some(self.context.i16_type().const_zero().into()),
+            ("u16", "MAX") => Some(self.context.i16_type().const_all_ones().into()),
+            ("i32", "MIN") => Some(
+                self.context
+                    .i32_type()
+                    .const_int(i32::MIN as u64, true)
+                    .into(),
+            ),
+            ("i32", "MAX") => Some(
+                self.context
+                    .i32_type()
+                    .const_int(i32::MAX as u64, true)
+                    .into(),
+            ),
+            ("i64", "MIN") => Some(
+                self.context
+                    .i64_type()
+                    .const_int(i64::MIN as u64, true)
+                    .into(),
+            ),
+            ("i64", "MAX") => Some(
+                self.context
+                    .i64_type()
+                    .const_int(i64::MAX as u64, true)
+                    .into(),
+            ),
+            ("i128", "MIN") => Some(
+                self.context
+                    .i128_type()
+                    .const_int_arbitrary_precision(&[0, 0x8000_0000_0000_0000])
+                    .into(),
+            ),
+            ("i128", "MAX") => Some(
+                self.context
+                    .i128_type()
+                    .const_int_arbitrary_precision(&[u64::MAX, 0x7fff_ffff_ffff_ffff])
+                    .into(),
+            ),
+            // `isize` and `usize` are as wide as a pointer on the target machine,
+            // so they have no portable bounds and expose no `MIN`/`MAX`; the type
+            // checker rejects the access before code generation sees it.
+            ("u32", "MIN") => Some(self.context.i32_type().const_zero().into()),
+            ("u32", "MAX") => Some(self.context.i32_type().const_all_ones().into()),
+            ("u64", "MIN") => Some(self.context.i64_type().const_zero().into()),
+            ("u64", "MAX") => Some(self.context.i64_type().const_all_ones().into()),
+            ("u128", "MIN") => Some(self.context.i128_type().const_zero().into()),
+            ("u128", "MAX") => Some(self.context.i128_type().const_all_ones().into()),
+            ("f32", "MIN") => Some(self.context.f32_type().const_float(f32::MIN as f64).into()),
+            ("f32", "MAX") => Some(self.context.f32_type().const_float(f32::MAX as f64).into()),
+            ("f64", "MIN") => Some(self.context.f64_type().const_float(f64::MIN).into()),
+            ("f64", "MAX") => Some(self.context.f64_type().const_float(f64::MAX).into()),
+            ("f128", "MIN") => Some(
+                unsafe {
+                    self.context
+                        .f128_type()
+                        .const_float_from_string("-1.18973149535723176508575932662800702e4932")
+                }
+                .into(),
+            ),
+            ("f128", "MAX") => Some(
+                unsafe {
+                    self.context
+                        .f128_type()
+                        .const_float_from_string("1.18973149535723176508575932662800702e4932")
+                }
+                .into(),
+            ),
+            _ => None,
+        }
+    }
+
+    pub(super) fn emit_expr_as(
+        &mut self,
+        expr: &Expr,
+        expected: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let resolved_expected = self.resolve_type(expected);
+        if &resolved_expected != expected {
+            return self.emit_expr_as(expr, &resolved_expected);
+        }
+        // A tuple filling an array is copied into storage the array owns: the
+        // tuple lives in a stack slot, and an array outlives the scope it was
+        // built in. Borrowing the slot here would leave a dangling buffer.
+        if let Type::Array(element) = transparent_codegen_type(expected) {
+            let element = element.as_ref().clone();
+            if matches!(
+                self.expr_type_hint(expr)
+                    .as_ref()
+                    .map(transparent_codegen_type),
+                Some(Type::Tuple(_))
+            ) {
+                return self.materialize_tuple_as_array(expr, &element);
+            }
+        }
+        // A `char` written as a one-character string literal lowers to its code
+        // point. The type checker has already rejected any other length.
+        if matches!(transparent_codegen_type(expected), Type::Char) {
+            if let ExprKind::StrLit(text) = expr.kind() {
+                if let Some(character) = text.chars().next() {
+                    return Ok(self
+                        .context
+                        .i32_type()
+                        .const_int(u64::from(character as u32), false)
+                        .into());
+                }
+            }
+        }
+        if let Type::Union(variants) = transparent_codegen_type(expected) {
+            if self
+                .expr_type_hint(expr)
+                .map(|ty| {
+                    matches!(
+                        transparent_codegen_type(&self.resolve_type(&ty)),
+                        Type::Union(_)
+                    )
+                })
+                .unwrap_or(false)
+            {
+                return self.emit_expr(expr);
+            }
+            if let ExprKind::Ident(name) = expr.kind() {
+                if let Some((ptr, ty)) = self.load_var(name) {
+                    if matches!(transparent_codegen_type(&ty), Type::Union(_)) {
+                        let llvm_ty = self.llvm_type(&ty);
+                        return self
+                            .builder
+                            .build_load(llvm_ty, ptr, name)
+                            .map_err(|error| error.to_string());
+                    }
+                }
+            }
+            return self
+                .build_union_value(variants, expr, "union.value")
+                .map(|(value, _)| value);
+        }
+        match (expr, expected) {
+            (
+                Expr {
+                    kind: ExprKind::ConstAssert(inner),
+                    ..
+                },
+                expected,
+            ) => self.emit_expr_as(inner, expected),
+            // `parseInt`/`parseFloat`/`Number` parse at the annotated width, so
+            // `const port: i32? = parseInt(s)` calls the `i32` entry point and
+            // yields absence when the text does not fit, instead of truncating.
+            (
+                Expr {
+                    kind: ExprKind::FnCall { callee, args, .. },
+                    ..
+                },
+                Type::Optional(target),
+            ) if args.len() == 1 && parse_runtime_fn(callee, target).is_some() => {
+                let function = parse_runtime_fn(callee, target).unwrap();
+                let ptr = self.context.ptr_type(inkwell::AddressSpace::default());
+                let text = self
+                    .emit_expr_as(&args[0], &Type::Str)?
+                    .into_pointer_value();
+                let parse_fn = self.declare_libc_fn(function, &[ptr.into()], Some(ptr.into()));
+                // The runtime returns a boxed value of the target width, or null.
+                Ok(self
+                    .builder
+                    .build_call(parse_fn, &[text.into()], callee)
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap())
+            }
+            (
+                Expr {
+                    kind:
+                        ExprKind::ArrowFn {
+                            is_async,
+                            params,
+                            ret_type,
+                            body,
+                            ..
+                        },
+                    ..
+                },
+                Type::Function {
+                    params: expected_params,
+                    ret: expected_return,
+                },
+            ) => self.emit_contextual_arrow_fn(
+                params,
+                ret_type,
+                body,
+                expected_params,
+                expected_return,
+                *is_async,
+                true,
+            ),
+            (
+                Expr {
+                    kind:
+                        ExprKind::MethodCall {
+                            object,
+                            method,
+                            args,
+                            ..
+                        },
+                    ..
+                },
+                expected,
+            ) if is_functional_array_method(method) => {
+                self.emit_functional_array_method(object, method, args, Some(expected))
+            }
+            (
+                Expr {
+                    kind: ExprKind::ObjectLit(values),
+                    ..
+                },
+                Type::Named(name),
+            ) => self.emit_object_literal(name, values),
+            (
+                Expr {
+                    kind: ExprKind::ObjectLit(values),
+                    ..
+                },
+                Type::Object(fields),
+            ) => self.emit_object_literal_with_fields(expected, fields, values),
+            (
+                Expr {
+                    kind: ExprKind::ObjectLit(values),
+                    ..
+                },
+                Type::Map(_, value_ty),
+            ) => self.emit_map_literal(values, value_ty),
+            (
+                Expr {
+                    kind: ExprKind::ObjectUpdate { .. },
+                    ..
+                },
+                Type::Named(_),
+            ) => self.emit_expr(expr),
+            (
+                Expr {
+                    kind: ExprKind::ArrayLit(values),
+                    ..
+                },
+                Type::Array(element),
+            ) => self.emit_array_literal(values, element),
+            (
+                Expr {
+                    kind: ExprKind::ArrayLit(values),
+                    ..
+                },
+                Type::Tuple(elements),
+            ) => self.emit_tuple_literal(values, elements),
+            (
+                Expr {
+                    kind: ExprKind::ArrayLit(values),
+                    ..
+                },
+                Type::Readonly(inner),
+            ) => match inner.as_ref() {
+                Type::Array(element) => self.emit_array_literal(values, element),
+                Type::Tuple(elements) => self.emit_tuple_literal(values, elements),
+                _ => self.emit_expr_as(expr, inner),
+            },
+            // Propagate the expected numeric type into a negated literal so a
+            // value like `-9000000000` is emitted at the target width (i64) and
+            // not truncated to the default i32.
+            (
+                Expr {
+                    kind: ExprKind::Neg(inner),
+                    ..
+                },
+                expected,
+            ) if is_integer_type(expected) || is_float_type(expected) => {
+                let value = self.emit_expr_as(inner, expected)?;
+                if value.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_neg(value.into_int_value(), "neg")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_neg(value.into_float_value(), "neg")
+                        .unwrap()
+                        .into())
+                }
+            }
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::I32,
+            ) => Ok(self
+                .context
+                .i32_type()
+                .const_int(*value as u64, true)
+                .into()),
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::I64,
+            ) => Ok(self
+                .context
+                .i64_type()
+                .const_int(*value as u64, true)
+                .into()),
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::I128,
+            ) => Ok(self.const_i128_value(*value).into()),
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::Isize,
+            ) => Ok(self.usize_type().const_int(*value as u64, true).into()),
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::U32,
+            ) => Ok(self
+                .context
+                .i32_type()
+                .const_int(*value as u64, false)
+                .into()),
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::U64,
+            ) => Ok(self
+                .context
+                .i64_type()
+                .const_int(*value as u64, false)
+                .into()),
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::U128,
+            ) => Ok(self.const_i128_value(*value).into()),
+            (
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                },
+                Type::Usize,
+            ) => Ok(self.usize_type().const_int(*value as u64, false).into()),
+            (
+                Expr {
+                    kind: ExprKind::UIntLit(value),
+                    ..
+                },
+                Type::U128,
+            ) => Ok(self.const_u128_value(*value).into()),
+            (
+                Expr {
+                    kind: ExprKind::UIntLit(value),
+                    ..
+                },
+                Type::Usize,
+            ) => Ok(self.usize_type().const_int(*value as u64, false).into()),
+            (
+                Expr {
+                    kind: ExprKind::FloatLit(value),
+                    ..
+                },
+                Type::F32,
+            ) => Ok(self.context.f32_type().const_float(*value).into()),
+            (
+                Expr {
+                    kind: ExprKind::FloatLit(value),
+                    ..
+                },
+                Type::F64,
+            ) => Ok(self.context.f64_type().const_float(*value).into()),
+            (
+                Expr {
+                    kind: ExprKind::FloatLit(value),
+                    ..
+                },
+                Type::F128,
+            ) => Ok(self.context.f128_type().const_float(*value).into()),
+            (_, Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner)) => {
+                self.emit_expr_as(expr, inner)
+            }
+            (_, Type::Optional(_))
+                if self
+                    .expr_type_hint(expr)
+                    .as_ref()
+                    .is_some_and(|actual| actual == expected) =>
+            {
+                self.emit_expr(expr)
+            }
+            (_, Type::Optional(inner)) if !matches!(expr.kind(), ExprKind::Null) => {
+                let value = self.emit_expr_as(expr, inner)?;
+                Ok(self.emit_optional_box(value, inner)?.into())
+            }
+            _ => {
+                // The source type has to travel with the value: without it the
+                // range check reads the bits as a signed integer of their width,
+                // and an unsigned value with its top bit set — `u32.MAX` — looks
+                // like `-1` and trips a bogus out-of-range abort.
+                let source = self.expr_type_hint(expr);
+                let value = self.emit_expr(expr)?;
+                self.coerce_value_with_source(expr, value, source.as_ref(), expected)
+            }
+        }
+    }
+
+    pub(super) fn coerce_value(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        expected: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        self.coerce_value_with_source(&Expr::synthetic(ExprKind::Null), value, None, expected)
+    }
+
+    /// Moves `value` into the heap storage an optional payload lives in. An
+    /// optional is a nullable pointer to a boxed payload, so a present value is
+    /// always behind one allocation.
+    pub(super) fn emit_optional_box(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        inner: &Type,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let size = self
+            .llvm_type(inner)
+            .size_of()
+            .ok_or_else(|| format!("error: optional type `{inner}` has no native size"))?;
+        let malloc = self.declare_libc_fn(
+            "malloc",
+            &[self.context.i64_type().into()],
+            Some(pointer.into()),
+        );
+        let storage = self
+            .builder
+            .build_call(malloc, &[size.into()], "optional_storage")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.builder.build_store(storage, value).unwrap();
+        Ok(storage)
+    }
+
+    /// A 128-bit constant, built word by word because `const_int` only carries 64
+    /// bits and the bounds of `i128`/`u128` do not fit in one word.
+    fn const_i128(&self, value: i128) -> IntValue<'ctx> {
+        let bits = value as u128;
+        let low = (bits & u128::from(u64::MAX)) as u64;
+        let high = (bits >> 64) as u64;
+        self.context
+            .i128_type()
+            .const_int_arbitrary_precision(&[low, high])
+    }
+
+    /// Lowers `value as T?` when both sides are numeric. A fallible cast never
+    /// wraps around or truncates: a number outside the range of `T` becomes
+    /// absence, and an absent source stays absent. Returns `None` when the cast
+    /// is not numeric or is an identity cast between optionals, leaving those to
+    /// plain coercion.
+    fn emit_fallible_numeric_cast(
+        &mut self,
+        expr: &Expr,
+        source: Option<&Type>,
+        target: &Type,
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let source = transparent_codegen_type(source?);
+        let (source_optional, payload) = match source {
+            Type::Optional(inner) => (true, transparent_codegen_type(inner).clone()),
+            other => (false, other.clone()),
+        };
+        // `as char?` is fallible for the same reason `as u8?` is: the value may
+        // not be one the target can hold. A `char` source is a code point, so it
+        // converts out like an integer.
+        let castable = |ty: &Type| is_numeric_type(ty) || matches!(ty, Type::Char);
+        if !castable(&payload) || !castable(target) {
+            return None;
+        }
+        if source_optional && &payload == transparent_codegen_type(target) {
+            return None;
+        }
+        Some(self.emit_fallible_numeric_cast_inner(expr, &payload, source_optional, target))
+    }
+
+    fn emit_fallible_numeric_cast_inner(
+        &mut self,
+        expr: &Expr,
+        payload: &Type,
+        source_optional: bool,
+        target: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if !source_optional {
+            let value = self.emit_expr_as(expr, payload)?;
+            return Ok(self
+                .emit_checked_payload_cast(value, payload, target)?
+                .into());
+        }
+
+        let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let optional = self.emit_expr(expr)?.into_pointer_value();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: fallible cast outside function");
+        let present_block = self.context.append_basic_block(function, "cast.present");
+        let absent_block = self.context.append_basic_block(function, "cast.absent");
+        let done_block = self.context.append_basic_block(function, "cast.done");
+
+        let is_absent = self
+            .builder
+            .build_is_null(optional, "cast.is_absent")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(is_absent, absent_block, present_block)
+            .unwrap();
+
+        self.builder.position_at_end(present_block);
+        let loaded = self
+            .builder
+            .build_load(self.llvm_type(payload), optional, "cast.payload")
+            .unwrap();
+        let converted = self.emit_checked_payload_cast(loaded, payload, target)?;
+        let present_end = self.builder.get_insert_block().unwrap();
+        self.builder.build_unconditional_branch(done_block).unwrap();
+
+        self.builder.position_at_end(absent_block);
+        self.builder.build_unconditional_branch(done_block).unwrap();
+
+        self.builder.position_at_end(done_block);
+        let result = self.builder.build_phi(pointer_type, "cast.result").unwrap();
+        result.add_incoming(&[
+            (&converted, present_end),
+            (&pointer_type.const_null(), absent_block),
+        ]);
+        Ok(result.as_basic_value())
+    }
+
+    /// Converts a present payload to `target` and boxes it, or produces a null
+    /// pointer when the value does not fit. The conversion itself is emitted
+    /// behind the range check, so an out-of-range value never reaches an
+    /// `fptosi`/`fptoui` that would make it poison.
+    fn emit_checked_payload_cast(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        source: &Type,
+        target: &Type,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let Some(fits) = self.numeric_cast_fits(value, source, target) else {
+            let converted = self.numeric_cast_convert(value, source, target)?;
+            return self.emit_optional_box(converted, target);
+        };
+
+        let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: fallible cast outside function");
+        let fits_block = self.context.append_basic_block(function, "cast.fits");
+        let empty_block = self.context.append_basic_block(function, "cast.empty");
+        let merge_block = self.context.append_basic_block(function, "cast.merge");
+        self.builder
+            .build_conditional_branch(fits, fits_block, empty_block)
+            .unwrap();
+
+        self.builder.position_at_end(fits_block);
+        let converted = self.numeric_cast_convert(value, source, target)?;
+        let boxed = self.emit_optional_box(converted, target)?;
+        let fits_end = self.builder.get_insert_block().unwrap();
+        self.builder
+            .build_unconditional_branch(merge_block)
+            .unwrap();
+
+        self.builder.position_at_end(empty_block);
+        self.builder
+            .build_unconditional_branch(merge_block)
+            .unwrap();
+
+        self.builder.position_at_end(merge_block);
+        let result = self.builder.build_phi(pointer_type, "cast.value").unwrap();
+        result.add_incoming(&[
+            (&boxed, fits_end),
+            (&pointer_type.const_null(), empty_block),
+        ]);
+        Ok(result.as_basic_value().into_pointer_value())
+    }
+
+    /// An `i1` telling whether `value` survives the conversion to `target`.
+    /// `None` means every value of the source type fits, so no check is needed:
+    /// widening an integer, and any conversion that produces a float.
+    /// Whether `value` is a Unicode scalar value, i.e. something a `char` may
+    /// hold: inside `0..=0x10FFFF` and not a surrogate (`0xD800..=0xDFFF`). The
+    /// comparison happens at 64 bits so a negative source is caught rather than
+    /// wrapping into range.
+    fn emit_char_fits(&self, value: IntValue<'ctx>, source: &Type) -> IntValue<'ctx> {
+        let i64_type = self.context.i64_type();
+        let widened = if is_unsigned_int_type(source) {
+            self.builder
+                .build_int_z_extend(value, i64_type, "char.widened")
+                .unwrap()
+        } else {
+            self.builder
+                .build_int_s_extend(value, i64_type, "char.widened")
+                .unwrap()
+        };
+        let at_least = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SGE,
+                widened,
+                i64_type.const_int(0, false),
+                "char.min",
+            )
+            .unwrap();
+        let at_most = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SLE,
+                widened,
+                i64_type.const_int(0x10_FFFF, false),
+                "char.max",
+            )
+            .unwrap();
+        let above_surrogates = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SGE,
+                widened,
+                i64_type.const_int(0xD800, false),
+                "char.surrogate.low",
+            )
+            .unwrap();
+        let below_surrogates = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SLE,
+                widened,
+                i64_type.const_int(0xDFFF, false),
+                "char.surrogate.high",
+            )
+            .unwrap();
+        let is_surrogate = self
+            .builder
+            .build_and(above_surrogates, below_surrogates, "char.surrogate")
+            .unwrap();
+        let not_surrogate = self
+            .builder
+            .build_not(is_surrogate, "char.not_surrogate")
+            .unwrap();
+        let in_range = self
+            .builder
+            .build_and(at_least, at_most, "char.in_range")
+            .unwrap();
+        self.builder
+            .build_and(in_range, not_surrogate, "char.fits")
+            .unwrap()
+    }
+
+    fn numeric_cast_fits(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        source: &Type,
+        target: &Type,
+    ) -> Option<IntValue<'ctx>> {
+        // A `char` carries a code point, so as a *source* it behaves like the
+        // 32-bit unsigned integer it is.
+        let char_source = matches!(transparent_codegen_type(source), Type::Char);
+        let source = if char_source { &Type::U32 } else { source };
+        // As a *target* it accepts only Unicode scalar values: within
+        // `0..=0x10FFFF`, and never a surrogate.
+        if matches!(transparent_codegen_type(target), Type::Char) && is_integer_type(source) {
+            return Some(self.emit_char_fits(value.into_int_value(), source));
+        }
+        if is_integer_type(source) && is_integer_type(target) {
+            let (source_min, source_max) = int_type_bounds(source)?;
+            let (target_min, target_max) = int_type_bounds(target)?;
+            let below = source_min < target_min;
+            let above = match (source_max, target_max) {
+                (_, None) => false,
+                (None, Some(_)) => true,
+                (Some(source_max), Some(target_max)) => source_max > target_max,
+            };
+            if !below && !above {
+                return None;
+            }
+            let value = value.into_int_value();
+            let unsigned = is_unsigned_int_type(source);
+            let widened = if unsigned {
+                self.builder
+                    .build_int_z_extend(value, self.context.i128_type(), "cast.widened")
+                    .unwrap()
+            } else {
+                self.builder
+                    .build_int_s_extend(value, self.context.i128_type(), "cast.widened")
+                    .unwrap()
+            };
+            // An unsigned source is never below a target minimum, which is at
+            // most zero, so `below` already implies a signed source.
+            let at_least = below.then(|| {
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::SGE,
+                        widened,
+                        self.const_i128(target_min),
+                        "cast.min",
+                    )
+                    .unwrap()
+            });
+            let at_most = target_max.filter(|_| above).map(|target_max| {
+                let predicate = if unsigned {
+                    IntPredicate::ULE
+                } else {
+                    IntPredicate::SLE
+                };
+                self.builder
+                    .build_int_compare(predicate, widened, self.const_i128(target_max), "cast.max")
+                    .unwrap()
+            });
+            return match (at_least, at_most) {
+                (Some(at_least), Some(at_most)) => Some(
+                    self.builder
+                        .build_and(at_least, at_most, "cast.fits")
+                        .unwrap(),
+                ),
+                (Some(only), None) | (None, Some(only)) => Some(only),
+                (None, None) => None,
+            };
+        }
+
+        if is_float_type(source) && is_integer_type(target) {
+            let bits = int_type_bits(target)?;
+            let value = value.into_float_value();
+            let float_type = value.get_type();
+            // The bounds are exclusive powers of two, exactly representable in
+            // binary floating point, so the check never rounds a value into or
+            // out of range. A `NaN` fails both ordered comparisons and becomes
+            // absence.
+            let (low, high) = if is_unsigned_int_type(target) {
+                (0.0, 2.0_f64.powi(bits as i32))
+            } else {
+                let magnitude = 2.0_f64.powi(bits as i32 - 1);
+                (-magnitude, magnitude)
+            };
+            let at_least = self
+                .builder
+                .build_float_compare(
+                    inkwell::FloatPredicate::OGE,
+                    value,
+                    float_type.const_float(low),
+                    "cast.min",
+                )
+                .unwrap();
+            let below_high = self
+                .builder
+                .build_float_compare(
+                    inkwell::FloatPredicate::OLT,
+                    value,
+                    float_type.const_float(high),
+                    "cast.max",
+                )
+                .unwrap();
+            return Some(
+                self.builder
+                    .build_and(at_least, below_high, "cast.fits")
+                    .unwrap(),
+            );
+        }
+
+        None
+    }
+
+    /// The conversion itself, without the overflow trap that a plain narrowing
+    /// cast inserts: the fallible cast has already branched on the range.
+    fn numeric_cast_convert(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        source: &Type,
+        target: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        // A code point converts like the 32-bit unsigned integer it is, in both
+        // directions; the range check above is what makes the inbound one safe.
+        let char_source = matches!(transparent_codegen_type(source), Type::Char);
+        let source = if char_source { &Type::U32 } else { source };
+        let char_target = matches!(transparent_codegen_type(target), Type::Char);
+        let target = if char_target { &Type::U32 } else { target };
+        let unsigned = is_unsigned_int_type(source);
+        if is_integer_type(source) && is_integer_type(target) {
+            let value = value.into_int_value();
+            let target_type = self.llvm_type(target).into_int_type();
+            let source_bits = value.get_type().get_bit_width();
+            let target_bits = target_type.get_bit_width();
+            if source_bits > target_bits {
+                return Ok(self
+                    .builder
+                    .build_int_truncate(value, target_type, "cast.truncate")
+                    .unwrap()
+                    .into());
+            }
+            if source_bits < target_bits {
+                return Ok(if unsigned {
+                    self.builder
+                        .build_int_z_extend(value, target_type, "cast.zextend")
+                        .unwrap()
+                        .into()
+                } else {
+                    self.builder
+                        .build_int_s_extend(value, target_type, "cast.sextend")
+                        .unwrap()
+                        .into()
+                });
+            }
+            return Ok(value.into());
+        }
+
+        if is_float_type(source) && is_integer_type(target) {
+            let value = value.into_float_value();
+            let target_type = self.llvm_type(target).into_int_type();
+            return Ok(if is_unsigned_int_type(target) {
+                self.builder
+                    .build_float_to_unsigned_int(value, target_type, "cast.float_to_uint")
+                    .unwrap()
+                    .into()
+            } else {
+                self.builder
+                    .build_float_to_signed_int(value, target_type, "cast.float_to_int")
+                    .unwrap()
+                    .into()
+            });
+        }
+
+        self.coerce_value_with_source(
+            &Expr::synthetic(ExprKind::Null),
+            value,
+            Some(source),
+            target,
+        )
+    }
+
+    pub(super) fn coerce_value_with_source(
+        &self,
+        _expr: &Expr,
+        value: BasicValueEnum<'ctx>,
+        source: Option<&Type>,
+        expected: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        // `char` conversions. Out of a `char` they are infallible: the code point
+        // is already valid, and it renders as text or widens as an integer. Into
+        // a `char` they are checked, because not every integer is a code point.
+        if let Some(source_ty) = source {
+            let source_is_char = matches!(transparent_codegen_type(source_ty), Type::Char);
+            if source_is_char && value.is_int_value() {
+                if matches!(transparent_codegen_type(expected), Type::Str) {
+                    return Ok(self.emit_format_char(value.into_int_value()).into());
+                }
+                if is_integer_type(expected) {
+                    return self.coerce_value_with_source(_expr, value, Some(&Type::U32), expected);
+                }
+            }
+            if matches!(transparent_codegen_type(expected), Type::Char)
+                && value.is_int_value()
+                && is_integer_type(source_ty)
+            {
+                self.emit_char_range_check(value.into_int_value(), source_ty);
+                return self.numeric_cast_convert(value, source_ty, expected);
+            }
+        }
+        let source_unsigned = source.is_some_and(is_unsigned_int_type);
+        let target_unsigned = is_unsigned_int_type(expected);
+        match expected {
+            ty if is_integer_type(ty) && value.is_int_value() => {
+                let value = value.into_int_value();
+                let target = self.llvm_type(ty).into_int_type();
+                let source_bits = value.get_type().get_bit_width();
+                let target_bits = target.get_bit_width();
+                // A cast that keeps the width can still lose the value when the
+                // signedness changes, so the check does not depend on narrowing.
+                self.emit_integer_cast_range_check(value, source, ty);
+                if source_bits < target_bits {
+                    if source_unsigned {
+                        Ok(self
+                            .builder
+                            .build_int_z_extend(value, target, "int_zextend")
+                            .unwrap()
+                            .into())
+                    } else {
+                        Ok(self
+                            .builder
+                            .build_int_s_extend(value, target, "int_sextend")
+                            .unwrap()
+                            .into())
+                    }
+                } else if source_bits > target_bits {
+                    Ok(self
+                        .builder
+                        .build_int_truncate(value, target, "int_truncate")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(value.into())
+                }
+            }
+            ty if is_float_type(ty) && value.is_float_value() => {
+                let value = value.into_float_value();
+                let target = self.llvm_type(ty).into_float_type();
+                if value.get_type() == target {
+                    Ok(value.into())
+                } else if target.get_bit_width() > value.get_type().get_bit_width() {
+                    Ok(self
+                        .builder
+                        .build_float_ext(value, target, "float_extend")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_trunc(value, target, "float_truncate")
+                        .unwrap()
+                        .into())
+                }
+            }
+            ty if is_float_type(ty) && value.is_int_value() => {
+                let int_val = value.into_int_value();
+                let target = self.llvm_type(ty).into_float_type();
+                if source_unsigned {
+                    Ok(self
+                        .builder
+                        .build_unsigned_int_to_float(int_val, target, "uint_to_float")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_signed_int_to_float(int_val, target, "int_to_float")
+                        .unwrap()
+                        .into())
+                }
+            }
+            ty if is_integer_type(ty) && value.is_float_value() => {
+                let float_val = value.into_float_value();
+                let target = self.llvm_type(ty).into_int_type();
+                if target_unsigned {
+                    Ok(self
+                        .builder
+                        .build_float_to_unsigned_int(float_val, target, "float_to_uint")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_to_signed_int(float_val, target, "float_to_int")
+                        .unwrap()
+                        .into())
+                }
+            }
+            Type::Optional(inner) | Type::Ref(inner) | Type::MutRef(inner) => {
+                self.coerce_value(value, inner)
+            }
+            _ => Ok(value),
+        }
+    }
+
+    /// Renders a scalar interpolated in a template literal to a heap C string,
+    /// matching `console.log` formatting: `boolean` as `true`/`false`, floats via
+    /// `tyrus_format_f64`, and integers widened to 128 bits (sign- or
+    /// zero-extended per the type) and formatted by the runtime.
+    pub(super) fn emit_template_value_string(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        hint: Option<&Type>,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        if value.is_pointer_value() {
+            return Ok(value.into_pointer_value());
+        }
+        if value.is_float_value() {
+            return Ok(self.emit_format_f64(value.into_float_value()));
+        }
+        if value.is_int_value() {
+            let integer = value.into_int_value();
+            // A `char` carries a code point, so it renders as its character.
+            if matches!(hint.map(transparent_codegen_type), Some(Type::Char)) {
+                return Ok(self.emit_format_char(integer));
+            }
+            let is_bool = matches!(hint.map(transparent_codegen_type), Some(Type::Bool))
+                || integer.get_type().get_bit_width() == 1;
+            if is_bool {
+                let truthy = self
+                    .builder
+                    .build_global_string_ptr("true", "template.bool.true")
+                    .unwrap();
+                let falsy = self
+                    .builder
+                    .build_global_string_ptr("false", "template.bool.false")
+                    .unwrap();
+                return Ok(self
+                    .builder
+                    .build_select(
+                        integer,
+                        truthy.as_pointer_value(),
+                        falsy.as_pointer_value(),
+                        "template.bool",
+                    )
+                    .unwrap()
+                    .into_pointer_value());
+            }
+            let i128_type = self.context.i128_type();
+            let unsigned = hint.is_some_and(is_unsigned_int_type);
+            let (widened, formatter) = if unsigned {
+                (
+                    self.builder
+                        .build_int_z_extend(integer, i128_type, "template.u128")
+                        .unwrap(),
+                    "tyrus_format_u128",
+                )
+            } else {
+                (
+                    self.builder
+                        .build_int_s_extend(integer, i128_type, "template.i128")
+                        .unwrap(),
+                    "tyrus_format_i128",
+                )
+            };
+            let format_fn =
+                self.declare_libc_fn(formatter, &[i128_type.into()], Some(ptr_type.into()));
+            return Ok(self
+                .builder
+                .build_call(format_fn, &[widened.into()], "template.int")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value());
+        }
+        Err("error: unsupported value in template interpolation".to_string())
+    }
+
+    /// Emits `String(x)`, `Number(s)`, `parseInt(s)` and `parseFloat(s)`.
+    /// Returns `Ok(None)` for any other callee so normal call handling proceeds.
+    /// Emits `assert(cond, message?)` and `assertEqual(a, b)`: on failure they
+    /// `throw` a string (caught by the `tyrus test` harness).
+    fn emit_assert_builtin(
+        &mut self,
+        callee: &str,
+        args: &[Expr],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        let (condition, default_message): (Expr, &str) = match callee {
+            "assert" => (args[0].clone(), "assertion failed"),
+            "assertEqual" => (
+                Expr::synthetic(ExprKind::BinOp {
+                    op: tyrus_core::ast::BinOp::Eq,
+                    left: Box::new(args[0].clone()),
+                    right: Box::new(args[1].clone()),
+                }),
+                "assertEqual failed: values are not equal",
+            ),
+            _ => return Ok(None),
+        };
+        let message = match (callee, args.get(1)) {
+            ("assert", Some(message)) => message.clone(),
+            _ => Expr::synthetic(ExprKind::StrLit(default_message.to_string())),
+        };
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "internal: assert outside a function".to_string())?;
+        let passed = self.emit_expr_as(&condition, &Type::Bool)?.into_int_value();
+        let fail = self.context.append_basic_block(function, "assert.fail");
+        let cont = self.context.append_basic_block(function, "assert.cont");
+        self.builder
+            .build_conditional_branch(passed, cont, fail)
+            .unwrap();
+        // Failure path throws the message; `emit_throw` terminates this block.
+        self.builder.position_at_end(fail);
+        self.emit_throw(&message, function)?;
+        self.builder.position_at_end(cont);
+        Ok(Some(self.context.i32_type().const_zero().into()))
+    }
+
+    fn emit_conversion_builtin(
+        &mut self,
+        callee: &str,
+        args: &[Expr],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        let ptr = self.context.ptr_type(inkwell::AddressSpace::default());
+        match callee {
+            "String" => {
+                let value = self.emit_expr(&args[0])?;
+                let hint = self.expr_type_hint(&args[0]);
+                Ok(Some(
+                    self.emit_template_value_string(value, hint.as_ref())?
+                        .into(),
+                ))
+            }
+            "parseInt" | "parseFloat" | "Number" => {
+                let text = self
+                    .emit_expr_as(&args[0], &Type::Str)?
+                    .into_pointer_value();
+                let function = match callee {
+                    "parseInt" => "tyrus_parse_i64",
+                    "parseFloat" => "tyrus_parse_f64_leading",
+                    _ => "tyrus_parse_f64_whole",
+                };
+                let parse_fn = self.declare_libc_fn(function, &[ptr.into()], Some(ptr.into()));
+                // The runtime returns a boxed value or null — exactly the `T?`
+                // (nullable pointer) representation.
+                let result = self
+                    .builder
+                    .build_call(parse_fn, &[text.into()], callee)
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                Ok(Some(result))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn emit_template_literal(
+        &mut self,
+        parts: &[TemplatePart],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let mut format = String::new();
+        let mut values: Vec<BasicValueEnum<'ctx>> = Vec::new();
+
+        for part in parts {
+            match part {
+                TemplatePart::Text(text) => format.push_str(&text.replace('%', "%%")),
+                TemplatePart::Expr(expr) => {
+                    // Every interpolated value is rendered to a C string with the
+                    // same rules as `console.log`, then spliced in with `%s`. This
+                    // keeps 128-bit and unsigned integers, `boolean` and floats
+                    // correct (a bare `%d`/`%lld` would mis-pass wide values and
+                    // corrupt the remaining varargs).
+                    let value = self.emit_expr(expr)?;
+                    let hint = self.expr_type_hint(expr);
+                    let text = self.emit_template_value_string(value, hint.as_ref())?;
+                    format.push_str("%s");
+                    values.push(text.into());
+                }
+            }
+        }
+
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let snprintf = self.declare_snprintf();
+        let format_ptr = self
+            .builder
+            .build_global_string_ptr(&format, "template_format")
+            .unwrap();
+
+        let mut size_args: Vec<BasicMetadataValueEnum<'ctx>> = vec![
+            ptr_type.const_null().into(),
+            i64_type.const_zero().into(),
+            format_ptr.as_pointer_value().into(),
+        ];
+        size_args.extend(values.iter().copied().map(BasicMetadataValueEnum::from));
+        let length = self
+            .builder
+            .build_call(snprintf, &size_args, "template_length")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let allocation_size = self
+            .builder
+            .build_int_z_extend(length, i64_type, "template_size")
+            .unwrap();
+        let allocation_size = self
+            .builder
+            .build_int_add(
+                allocation_size,
+                i64_type.const_int(1, false),
+                "template_size_nul",
+            )
+            .unwrap();
+        let calloc = self.declare_libc_fn(
+            "calloc",
+            &[i64_type.into(), i64_type.into()],
+            Some(ptr_type.into()),
+        );
+        let buffer = self
+            .builder
+            .build_call(
+                calloc,
+                &[allocation_size.into(), i64_type.const_int(1, false).into()],
+                "template",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+
+        let mut write_args: Vec<BasicMetadataValueEnum<'ctx>> = vec![
+            buffer.into(),
+            allocation_size.into(),
+            format_ptr.as_pointer_value().into(),
+        ];
+        write_args.extend(values.iter().copied().map(BasicMetadataValueEnum::from));
+        self.builder.build_call(snprintf, &write_args, "").unwrap();
+        Ok(buffer.into())
+    }
+
+    /// A named function used as a value becomes a closure `{ function, null }`.
+    /// Returns `None` when `name` is not a known named function (so the caller
+    /// falls back to its own error). The closure's function pointer is a thunk
+    /// that adapts the environment-first closure ABI to the named function's
+    /// plain signature, discarding the (always null) environment.
+    pub(super) fn materialize_function_value(
+        &mut self,
+        name: &str,
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let (param_types, ret) = self.fn_signatures.get(name).cloned()?;
+        let fn_val = *self.fns.get(name)?;
+        Some((|| {
+            let thunk = self.build_fn_value_thunk(name, fn_val, &param_types, &ret)?;
+            let closure_type = self
+                .llvm_type(&Type::Function {
+                    params: param_types.clone(),
+                    ret: Box::new(ret.clone()),
+                })
+                .into_struct_type();
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let mut closure = closure_type.get_undef();
+            closure = self
+                .builder
+                .build_insert_value(
+                    closure,
+                    thunk.as_global_value().as_pointer_value(),
+                    0,
+                    "fnval.function",
+                )
+                .unwrap()
+                .into_struct_value();
+            closure = self
+                .builder
+                .build_insert_value(closure, pointer.const_null(), 1, "fnval.env")
+                .unwrap()
+                .into_struct_value();
+            Ok(closure.into())
+        })())
+    }
+
+    /// The closure-ABI thunk `__tyrus_fnval_<name>(env, args…)` that forwards to
+    /// the named function `fn_val(args…)`. Generated once per function.
+    fn build_fn_value_thunk(
+        &mut self,
+        name: &str,
+        fn_val: FunctionValue<'ctx>,
+        param_types: &[Type],
+        ret: &Type,
+    ) -> Result<FunctionValue<'ctx>, String> {
+        let thunk_name = format!("__tyrus_fnval_{name}");
+        if let Some(existing) = self.module.get_function(&thunk_name) {
+            return Ok(existing);
+        }
+        let thunk_type = self.llvm_closure_fn_type(param_types, ret);
+        let thunk = self.module.add_function(&thunk_name, thunk_type, None);
+        let outer_block = self.builder.get_insert_block();
+        let entry = self.context.append_basic_block(thunk, "entry");
+        self.builder.position_at_end(entry);
+        // Skip the environment parameter (index 0) and forward the rest.
+        let args: Vec<BasicMetadataValueEnum<'ctx>> = (0..param_types.len())
+            .map(|index| thunk.get_nth_param(index as u32 + 1).unwrap().into())
+            .collect();
+        let call = self
+            .builder
+            .build_call(fn_val, &args, "fnval.call")
+            .unwrap();
+        if matches!(ret, Type::Void) {
+            self.builder.build_return(None).unwrap();
+        } else {
+            let value = call
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| format!("internal: `{name}` thunk lost its return value"))?;
+            self.builder.build_return(Some(&value)).unwrap();
+        }
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        Ok(thunk)
+    }
+
+    pub(super) fn emit_arrow_fn(
+        &mut self,
+        params: &[Param],
+        ret_type: &Type,
+        body: &[Stmt],
+        is_escaping: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if params
+            .iter()
+            .any(|parameter| matches!(parameter.ty, Type::Infer))
+            || matches!(ret_type, Type::Infer)
+        {
+            return Err(
+                "error: arrow function requires a contextual type for inferred parameters or return type"
+                    .to_string(),
+            );
+        }
+        let symbol = format!("__tyrus_arrow_{}", self.arrow_fn_count);
+        self.arrow_fn_count += 1;
+
+        let param_types: Vec<_> = params
+            .iter()
+            .map(|param| {
+                if param.optional && param.default_value.is_none() && !param.rest {
+                    Type::Optional(Box::new(param.ty.clone()))
+                } else {
+                    param.ty.clone()
+                }
+            })
+            .collect();
+        let capture_names = closure_captures(params, body);
+        let captures = capture_names
+            .into_iter()
+            .filter_map(|name| self.load_var(&name).map(|(slot, ty)| (name, slot, ty)))
+            .collect::<Vec<_>>();
+
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+
+        // Build the closure environment. Two strategies depending on escape status:
+        //
+        // Escaping (stored in a variable, returned, etc.):
+        //   - Heap-allocated struct whose fields hold copies of each captured value.
+        //   - Caller is responsible for freeing the environment when the closure is
+        //     dropped.  Non-Copy captures are moved; the outer binding is invalidated
+        //     by the borrow checker.
+        //
+        // Non-escaping (direct argument to a synchronous array method):
+        //   - Stack-allocated struct whose fields hold *pointers* to the outer slots.
+        //   - No malloc/free; the environment is automatically reclaimed with the
+        //     stack frame.  Captures are borrowed by reference and the outer binding
+        //     remains valid after the call returns.
+        let (environment_type, environment) = if captures.is_empty() {
+            (self.context.struct_type(&[], false), pointer.const_null())
+        } else if is_escaping {
+            let env_ty = self.context.struct_type(
+                &captures
+                    .iter()
+                    .map(|(_, _, ty)| self.llvm_type(ty))
+                    .collect::<Vec<_>>(),
+                false,
+            );
+            let size = env_ty.size_of().unwrap();
+            let malloc = self.declare_libc_fn(
+                "malloc",
+                &[self.context.i64_type().into()],
+                Some(pointer.into()),
+            );
+            let env = self
+                .builder
+                .build_call(malloc, &[size.into()], "closure_environment")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value();
+            for (index, (_, slot, ty)) in captures.iter().enumerate() {
+                let field = self
+                    .builder
+                    .build_struct_gep(env_ty, env, index as u32, "capture")
+                    .unwrap();
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(ty), *slot, "capture_value")
+                    .unwrap();
+                self.builder.build_store(field, value).unwrap();
+            }
+            (env_ty, env)
+        } else {
+            // Non-escaping: one opaque pointer field per capture, pointing at the
+            // outer alloca slot.  All fields have the same LLVM type (ptr) so the
+            // struct layout is uniform regardless of the captured value types.
+            let ptr_fields: Vec<inkwell::types::BasicTypeEnum<'ctx>> =
+                captures.iter().map(|_| pointer.into()).collect();
+            let env_ty = self.context.struct_type(&ptr_fields, false);
+            let env = self
+                .builder
+                .build_alloca(env_ty, "closure_env_stack")
+                .unwrap();
+            for (index, (_, slot, _)) in captures.iter().enumerate() {
+                let field = self
+                    .builder
+                    .build_struct_gep(env_ty, env, index as u32, "capture_ptr")
+                    .unwrap();
+                self.builder.build_store(field, *slot).unwrap();
+            }
+            (env_ty, env)
+        };
+
+        let fn_type = self.llvm_closure_fn_type(&param_types, ret_type);
+        let fn_val = self.module.add_function(&symbol, fn_type, None);
+        let entry = self.context.append_basic_block(fn_val, "entry");
+
+        let outer_block = self.builder.get_insert_block();
+        let outer_vars = std::mem::replace(&mut self.vars, vec![HashMap::new()]);
+        let outer_owned_closures =
+            std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::new()]);
+        let outer_owned_closure_drops =
+            std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::new()]);
+        let outer_owned_native =
+            std::mem::replace(&mut self.owned_native_vars, vec![HashSet::new()]);
+        let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
+        let outer_async_results = std::mem::take(&mut self.async_results);
+        self.return_types.push(ret_type.clone());
+        self.builder.position_at_end(entry);
+
+        let result: Result<(), String> = (|| {
+            let env_param = fn_val.get_nth_param(0).unwrap().into_pointer_value();
+            if is_escaping {
+                // Escaping path: load each captured value from the env struct, copy
+                // it into a fresh alloca so the closure body can mutate it locally
+                // without aliasing the (already-freed, from the outer perspective)
+                // original slot.
+                for (index, (name, _, ty)) in captures.iter().enumerate() {
+                    let field = self
+                        .builder
+                        .build_struct_gep(environment_type, env_param, index as u32, name)
+                        .unwrap();
+                    let slot = self.builder.build_alloca(self.llvm_type(ty), name).unwrap();
+                    let value = self
+                        .builder
+                        .build_load(self.llvm_type(ty), field, name)
+                        .unwrap();
+                    self.builder.build_store(slot, value).unwrap();
+                    self.store_var(name, slot, ty.clone());
+                }
+            } else {
+                // Non-escaping path: each env field is a pointer to the outer alloca.
+                // Load the pointer and use it directly as the variable slot — reads
+                // and writes go straight to the outer stack frame.
+                for (index, (name, _, ty)) in captures.iter().enumerate() {
+                    let field = self
+                        .builder
+                        .build_struct_gep(environment_type, env_param, index as u32, name)
+                        .unwrap();
+                    let outer_slot = self
+                        .builder
+                        .build_load(pointer, field, name)
+                        .unwrap()
+                        .into_pointer_value();
+                    self.store_var(name, outer_slot, ty.clone());
+                }
+            }
+            for (index, param) in params.iter().enumerate() {
+                let storage_type = if param.optional && param.default_value.is_none() && !param.rest
+                {
+                    Type::Optional(Box::new(param.ty.clone()))
+                } else {
+                    param.ty.clone()
+                };
+                let param_idx = index as u32 + 1;
+                match &param.pattern {
+                    ParamPattern::Name(name) => {
+                        let llvm_ty = self.llvm_type(&storage_type);
+                        let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
+                        let value = fn_val.get_nth_param(param_idx).unwrap();
+                        self.builder.build_store(alloca, value).unwrap();
+                        self.store_var(name, alloca, storage_type);
+                    }
+                    ParamPattern::Array(names) => {
+                        let llvm_ty = self.llvm_type(&storage_type);
+                        let alloca = self
+                            .builder
+                            .build_alloca(llvm_ty, "arrow_param_array")
+                            .unwrap();
+                        let value = fn_val.get_nth_param(param_idx).unwrap();
+                        self.builder.build_store(alloca, value).unwrap();
+
+                        let array_val = self
+                            .builder
+                            .build_load(llvm_ty, alloca, "arrow_param_array_loaded")
+                            .map_err(|e| e.to_string())?
+                            .into_struct_value();
+
+                        let data = self
+                            .builder
+                            .build_extract_value(array_val, 0, "arrow_param_data")
+                            .unwrap()
+                            .into_pointer_value();
+                        let length = self
+                            .builder
+                            .build_extract_value(array_val, 1, "arrow_param_len")
+                            .unwrap()
+                            .into_int_value();
+
+                        let Type::Array(element) = &storage_type else {
+                            return Err(
+                                "error: arrow fn array destructure param must have array type"
+                                    .to_string(),
+                            );
+                        };
+                        let resolved_element = self.resolve_type(element);
+                        let element_llvm = self.llvm_type(&resolved_element);
+                        let i64_type = self.context.i64_type();
+                        for (j, binding_name) in names.iter().enumerate() {
+                            let idx = i64_type.const_int(j as u64, false);
+                            self.emit_array_bounds_check(idx, length)?;
+                            let slot = unsafe {
+                                self.builder
+                                    .build_gep(element_llvm, data, &[idx], binding_name)
+                                    .unwrap()
+                            };
+                            let val = self
+                                .builder
+                                .build_load(element_llvm, slot, binding_name)
+                                .map_err(|e| e.to_string())?;
+                            let binding_alloca = self
+                                .builder
+                                .build_alloca(element_llvm, binding_name)
+                                .unwrap();
+                            self.builder.build_store(binding_alloca, val).unwrap();
+                            self.store_var(binding_name, binding_alloca, resolved_element.clone());
+                        }
+                    }
+                    ParamPattern::Object(names) => {
+                        let llvm_ty = self.llvm_type(&storage_type);
+                        let alloca = self
+                            .builder
+                            .build_alloca(llvm_ty, "arrow_param_obj")
+                            .unwrap();
+                        let value = fn_val.get_nth_param(param_idx).unwrap();
+                        self.builder.build_store(alloca, value).unwrap();
+
+                        let struct_val = self
+                            .builder
+                            .build_load(llvm_ty, alloca, "arrow_param_obj_loaded")
+                            .map_err(|e| e.to_string())?
+                            .into_struct_value();
+
+                        let (interface, type_name) = match &storage_type {
+                            Type::Named(name) => (
+                                self.interfaces
+                                    .get(name.as_str())
+                                    .cloned()
+                                    .unwrap_or_default(),
+                                name.clone(),
+                            ),
+                            Type::Object(fields) => (fields.clone(), "{ ... }".to_string()),
+                            _ => {
+                                return Err(
+                                    "error: arrow fn object destructure param must have a named or inline object type"
+                                        .to_string(),
+                                );
+                            }
+                        };
+                        for binding_name in names {
+                            let index = interface
+                                .iter()
+                                .position(|c| c.name == *binding_name)
+                                .ok_or_else(|| {
+                                    format!(
+                                        "error: type `{type_name}` has no field `{binding_name}`"
+                                    )
+                                })?;
+                            let field_val = self
+                                .builder
+                                .build_extract_value(struct_val, index as u32, binding_name)
+                                .map_err(|e| e.to_string())?;
+                            let field_ty = field_storage_type(&interface[index]);
+                            let resolved_ty = self.resolve_type(&field_ty);
+                            let llvm_field = self.llvm_type(&resolved_ty);
+                            let binding_alloca =
+                                self.builder.build_alloca(llvm_field, binding_name).unwrap();
+                            self.builder.build_store(binding_alloca, field_val).unwrap();
+                            self.store_var(binding_name, binding_alloca, resolved_ty);
+                        }
+                    }
+                }
+            }
+
+            for stmt in body {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(stmt, fn_val)?;
+            }
+
+            if !self.current_block_terminated() {
+                self.emit_owned_closure_cleanups(None)?;
+                if matches!(ret_type, Type::Void) {
+                    self.builder.build_return(None).unwrap();
+                } else {
+                    self.builder.build_unreachable().unwrap();
+                }
+            }
+            Ok(())
+        })();
+
+        self.vars = outer_vars;
+        self.owned_closure_vars = outer_owned_closures;
+        self.owned_closure_drop_fns = outer_owned_closure_drops;
+        self.owned_native_vars = outer_owned_native;
+        self.pending_owned_native_results = outer_native_results;
+        self.async_results = outer_async_results;
+        self.return_types.pop();
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        result?;
+
+        let closure_type = self
+            .llvm_type(&Type::Function {
+                params: param_types,
+                ret: Box::new(ret_type.clone()),
+            })
+            .into_struct_type();
+        let mut closure = closure_type.get_undef();
+        closure = self
+            .builder
+            .build_insert_value(
+                closure,
+                fn_val.as_global_value().as_pointer_value(),
+                0,
+                "closure_function",
+            )
+            .unwrap()
+            .into_struct_value();
+        closure = self
+            .builder
+            .build_insert_value(closure, environment, 1, "closure.env")
+            .unwrap()
+            .into_struct_value();
+        Ok(closure.into())
+    }
+
+    fn emit_async_arrow_fn(
+        &mut self,
+        params: &[Param],
+        ret_type: &Type,
+        body: &[Stmt],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if params
+            .iter()
+            .any(|parameter| matches!(parameter.ty, Type::Infer))
+            || matches!(ret_type, Type::Infer)
+        {
+            return Err(
+                "error: async closure requires explicit parameter and return types during code generation"
+                    .to_string(),
+            );
+        }
+        let mut captures = closure_captures(params, body)
+            .into_iter()
+            .filter_map(|name| self.load_var(&name).map(|(slot, ty)| (name, slot, ty)))
+            .collect::<Vec<_>>();
+        captures.sort_by(|left, right| left.0.cmp(&right.0));
+        let unsupported = captures
+            .iter()
+            .filter(|(_, _, ty)| !ty.is_copy() && !self.async_owned_value_supported(ty))
+            .map(|(name, _, _)| name.as_str())
+            .collect::<Vec<_>>();
+        if !unsupported.is_empty() {
+            return Err(format!(
+                "error: async closure captures require a recursively owned representation; captured `{}`",
+                unsupported.join("`, `")
+            ));
+        }
+        let symbol = format!("__tyrus_async_arrow_{}", self.arrow_fn_count);
+        self.arrow_fn_count += 1;
+        let outer_block = self.builder.get_insert_block();
+        let capture_params = captures.iter().map(|(name, _, ty)| Param {
+            decorators: Vec::new(),
+            pattern: ParamPattern::Name(name.clone()),
+            ty: ty.clone(),
+            mutable: false,
+            optional: false,
+            default_value: None,
+            rest: false,
+            span: tyrus_core::span::Span::DUMMY,
+        });
+        let all_params = capture_params
+            .chain(params.iter().cloned())
+            .collect::<Vec<_>>();
+        self.forward_declare_fn(&symbol, &all_params, ret_type);
+        // The closure body is a function of its own: it sees the captures as
+        // parameters and nothing else. Leaving the enclosing scopes in place would
+        // make the poll function emit cleanups for locals that live in the *caller's*
+        // frame, which is a cross-function reference and invalid IR.
+        let outer_vars = std::mem::replace(&mut self.vars, vec![HashMap::new()]);
+        let outer_owned_closures =
+            std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::new()]);
+        let outer_owned_closure_drops =
+            std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::new()]);
+        let outer_owned_native =
+            std::mem::replace(&mut self.owned_native_vars, vec![HashSet::new()]);
+        let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
+        let emitted = self.emit_async_function(&symbol, &all_params, ret_type, body);
+        self.vars = outer_vars;
+        self.owned_closure_vars = outer_owned_closures;
+        self.owned_closure_drop_fns = outer_owned_closure_drops;
+        self.owned_native_vars = outer_owned_native;
+        self.pending_owned_native_results = outer_native_results;
+        emitted?;
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let environment_type = self.context.struct_type(
+            &captures
+                .iter()
+                .map(|(_, _, ty)| self.llvm_type(ty))
+                .collect::<Vec<_>>(),
+            false,
+        );
+        let environment_drop = if captures.is_empty() {
+            None
+        } else {
+            let drop = self.module.add_function(
+                &format!("{symbol}_environment_drop"),
+                self.context.void_type().fn_type(&[pointer.into()], false),
+                None,
+            );
+            let entry = self.context.append_basic_block(drop, "entry");
+            self.builder.position_at_end(entry);
+            let environment = drop.get_first_param().unwrap().into_pointer_value();
+            for (index, (_, _, ty)) in captures.iter().enumerate() {
+                if ty.is_copy() {
+                    continue;
+                }
+                let field = self
+                    .builder
+                    .build_struct_gep(
+                        environment_type,
+                        environment,
+                        index as u32,
+                        "async.closure.capture.drop",
+                    )
+                    .unwrap();
+                self.emit_async_drop_value_in_place(drop, field, ty)?;
+            }
+            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+            self.builder
+                .build_call(free, &[environment.into()], "")
+                .unwrap();
+            self.builder.build_return(None).unwrap();
+            if let Some(block) = outer_block {
+                self.builder.position_at_end(block);
+            }
+            Some(drop)
+        };
+        let environment = if captures.is_empty() {
+            pointer.const_null()
+        } else {
+            let malloc = self.declare_libc_fn(
+                "malloc",
+                &[self.context.i64_type().into()],
+                Some(pointer.into()),
+            );
+            let environment = self
+                .builder
+                .build_call(
+                    malloc,
+                    &[environment_type.size_of().unwrap().into()],
+                    "async.closure.environment",
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value();
+            for (index, (_, slot, ty)) in captures.iter().enumerate() {
+                let field = self
+                    .builder
+                    .build_struct_gep(
+                        environment_type,
+                        environment,
+                        index as u32,
+                        "async.closure.capture",
+                    )
+                    .unwrap();
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(ty), *slot, "async.closure.capture.value")
+                    .unwrap();
+                if ty.is_copy() {
+                    self.builder.build_store(field, value).unwrap();
+                } else {
+                    self.emit_async_clone_value_into(field, value, ty)?;
+                }
+            }
+            environment
+        };
+        let param_types = params
+            .iter()
+            .map(|parameter| {
+                if parameter.optional && parameter.default_value.is_none() && !parameter.rest {
+                    Type::Optional(Box::new(parameter.ty.clone()))
+                } else {
+                    parameter.ty.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        let thunk = self.module.add_function(
+            &format!("{symbol}_closure"),
+            self.llvm_closure_fn_type(&param_types, ret_type),
+            None,
+        );
+        let entry = self.context.append_basic_block(thunk, "entry");
+        self.builder.position_at_end(entry);
+        let env = thunk.get_first_param().unwrap().into_pointer_value();
+        let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = Vec::with_capacity(all_params.len());
+        for (index, (_, _, ty)) in captures.iter().enumerate() {
+            let field = self
+                .builder
+                .build_struct_gep(environment_type, env, index as u32, "async.closure.capture")
+                .unwrap();
+            arguments.push(
+                self.builder
+                    .build_load(self.llvm_type(ty), field, "async.closure.capture.value")
+                    .unwrap()
+                    .into(),
+            );
+        }
+        arguments.extend((0..params.len()).map(|index| {
+            BasicMetadataValueEnum::from(thunk.get_nth_param(index as u32 + 1).unwrap())
+        }));
+        let function = *self
+            .fns
+            .get(&symbol)
+            .ok_or_else(|| "internal: async closure wrapper was not registered".to_string())?;
+        let promise = self
+            .builder
+            .build_call(function, &arguments, "async.closure.call")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| "internal: async closure wrapper lost its Promise".to_string())?;
+        self.builder.build_return(Some(&promise)).unwrap();
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        let closure_type = self
+            .llvm_type(&Type::Function {
+                params: param_types,
+                ret: Box::new(ret_type.clone()),
+            })
+            .into_struct_type();
+        let mut closure = closure_type.get_undef();
+        closure = self
+            .builder
+            .build_insert_value(
+                closure,
+                thunk.as_global_value().as_pointer_value(),
+                0,
+                "async.closure.function",
+            )
+            .unwrap()
+            .into_struct_value();
+        closure = self
+            .builder
+            .build_insert_value(closure, environment, 1, "async.closure.env")
+            .unwrap()
+            .into_struct_value();
+        self.pending_closure_drop_fn = environment_drop;
+        Ok(closure.into())
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the arguments mirror contextual arrow metadata and borrowed slices avoid cloning"
+    )]
+    pub(super) fn emit_contextual_arrow_fn(
+        &mut self,
+        params: &[Param],
+        declared_return: &Type,
+        body: &[Stmt],
+        expected_params: &[Type],
+        expected_return: &Type,
+        is_async: bool,
+        is_escaping: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let params = params
+            .iter()
+            .enumerate()
+            .map(|(index, parameter)| {
+                let mut parameter = parameter.clone();
+                let param_name = parameter
+                    .pattern
+                    .binding_names()
+                    .first()
+                    .copied()
+                    .unwrap_or("param")
+                    .to_string();
+                if matches!(parameter.ty, Type::Infer) {
+                    parameter.ty = expected_params.get(index).cloned().ok_or_else(|| {
+                        format!("error: cannot infer type of callback parameter `{param_name}`",)
+                    })?;
+                }
+                Ok(parameter)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let return_type = if matches!(declared_return, Type::Infer) {
+            expected_return.clone()
+        } else {
+            declared_return.clone()
+        };
+        if matches!(return_type, Type::Infer) {
+            return Err(
+                "error: cannot infer callback return type during code generation".to_string(),
+            );
+        }
+        if is_async {
+            self.emit_async_arrow_fn(&params, &return_type, body)
+        } else {
+            self.emit_arrow_fn(&params, &return_type, body, is_escaping)
+        }
+    }
+
+    pub(super) fn emit_closure_call(
+        &mut self,
+        closure: BasicValueEnum<'ctx>,
+        params: &[Type],
+        ret: &Type,
+        args: &[BasicValueEnum<'ctx>],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        let closure = closure.into_struct_value();
+        let function = self
+            .builder
+            .build_extract_value(closure, 0, "callback_function")
+            .unwrap()
+            .into_pointer_value();
+        let environment = self
+            .builder
+            .build_extract_value(closure, 1, "callback_environment")
+            .unwrap();
+        let mut call_args = vec![environment.into()];
+        call_args.extend(args.iter().copied().map(BasicMetadataValueEnum::from));
+        let call = self
+            .builder
+            .build_indirect_call(
+                self.llvm_closure_fn_type(params, ret),
+                function,
+                &call_args,
+                "callback_call",
+            )
+            .unwrap();
+        Ok(call.try_as_basic_value().basic())
+    }
+
+    pub(super) fn release_synchronous_closure(
+        &self,
+        closure: BasicValueEnum<'ctx>,
+        owned: bool,
+    ) -> Result<(), String> {
+        if !owned {
+            return Ok(());
+        }
+        let environment = self
+            .builder
+            .build_extract_value(
+                closure.into_struct_value(),
+                1,
+                "callback_environment_release",
+            )
+            .unwrap()
+            .into_pointer_value();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[environment.into()], "")
+            .unwrap();
+        Ok(())
+    }
+
+    pub(super) fn emit_expr_for_side_effects(
+        &mut self,
+        expr: &Expr,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        match expr.kind() {
+            ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => self.emit_if_stmt(cond, then_block, else_block.as_deref(), fn_val),
+            // A logical expression statement (`cond && effect();`) short-circuits
+            // for effect, so the right side is emitted without producing a value.
+            ExprKind::BinOp {
+                op: op @ (BinOp::And | BinOp::Or),
+                left,
+                right,
+            } => self.emit_logical_side_effect(op, left, right, fn_val),
+            _ => {
+                self.emit_expr(expr)?;
+                Ok(())
+            }
+        }
+    }
+
+    fn emit_logical_side_effect(
+        &mut self,
+        op: &BinOp,
+        left: &Expr,
+        right: &Expr,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let left_value = self.emit_condition_value(left)?;
+        let right_block = self
+            .context
+            .append_basic_block(fn_val, "logical.stmt.right");
+        let merge_block = self
+            .context
+            .append_basic_block(fn_val, "logical.stmt.merge");
+        match op {
+            BinOp::And => self
+                .builder
+                .build_conditional_branch(left_value, right_block, merge_block)
+                .unwrap(),
+            BinOp::Or => self
+                .builder
+                .build_conditional_branch(left_value, merge_block, right_block)
+                .unwrap(),
+            _ => unreachable!(),
+        };
+        self.builder.position_at_end(right_block);
+        // `&&` narrows an optional left to its present type in the right side.
+        self.push_scope();
+        if matches!(op, BinOp::And) {
+            if let Some(name) = Self::detect_optional_presence_narrowing(left) {
+                if let Some(concrete) = self.optional_present_type(&name) {
+                    self.store_concrete_type(&name, concrete);
+                }
+            }
+        }
+        self.emit_expr_for_side_effects(right, fn_val)?;
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            self.builder
+                .build_unconditional_branch(merge_block)
+                .unwrap();
+        }
+        self.builder.position_at_end(merge_block);
+        Ok(())
+    }
+
+    // ── Binary operations ─────────────────────────────────────────────────────
+
+    pub(super) fn emit_binop(
+        &mut self,
+        op: &BinOp,
+        left: &Expr,
+        right: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if matches!(op, BinOp::And | BinOp::Or) {
+            return self.emit_short_circuit_boolean(op, left, right);
+        }
+        if matches!(op, BinOp::NullCoalesce) {
+            return self.emit_null_coalesce(left, right);
+        }
+
+        let hint = self
+            .expr_type_hint(left)
+            .or_else(|| self.expr_type_hint(right));
+        let lv = if let Some(expected) = &hint {
+            self.emit_expr_as(left, expected)?
+        } else {
+            self.emit_expr(left)?
+        };
+        let rv = if let Some(expected) = &hint {
+            self.emit_expr_as(right, expected)?
+        } else {
+            self.emit_expr(right)?
+        };
+
+        // Determine if unsigned for integer operations
+        let is_unsigned = hint.as_ref().map(is_unsigned_int_type).unwrap_or(false);
+
+        match op {
+            BinOp::Add => {
+                if lv.is_pointer_value() && rv.is_pointer_value() {
+                    self.emit_string_concat(lv.into_pointer_value(), rv.into_pointer_value())
+                } else if lv.is_pointer_value() || rv.is_pointer_value() {
+                    Err("error: string concatenation requires two string operands".to_string())
+                } else if lv.is_int_value() && rv.is_int_value() {
+                    let a = lv.into_int_value();
+                    let b = rv.into_int_value();
+                    let r = self.builder.build_int_add(a, b, "add").unwrap();
+                    if !is_unsigned {
+                        self.emit_signed_overflow_check(a, b, r, true, "+");
+                    }
+                    Ok(r.into())
+                } else if lv.is_float_value() && rv.is_float_value() {
+                    Ok(self
+                        .builder
+                        .build_float_add(lv.into_float_value(), rv.into_float_value(), "fadd")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `+` requires operands of the same type".to_string())
+                }
+            }
+            BinOp::Sub => {
+                if lv.is_int_value() {
+                    let a = lv.into_int_value();
+                    let b = rv.into_int_value();
+                    let r = self.builder.build_int_sub(a, b, "sub").unwrap();
+                    if !is_unsigned {
+                        self.emit_signed_overflow_check(a, b, r, false, "-");
+                    }
+                    Ok(r.into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_sub(lv.into_float_value(), rv.into_float_value(), "fsub")
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Mul => {
+                if lv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_mul(lv.into_int_value(), rv.into_int_value(), "mul")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_mul(lv.into_float_value(), rv.into_float_value(), "fmul")
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Div => {
+                if lv.is_int_value() {
+                    let divisor = rv.into_int_value();
+                    if !self.expr_is_known_non_zero(right) {
+                        let message = "tyrus runtime error: integer division by zero".to_string();
+                        self.emit_zero_check(divisor, &message);
+                    }
+                    if is_unsigned {
+                        Ok(self
+                            .builder
+                            .build_int_unsigned_div(lv.into_int_value(), divisor, "udiv")
+                            .unwrap()
+                            .into())
+                    } else {
+                        Ok(self
+                            .builder
+                            .build_int_signed_div(lv.into_int_value(), divisor, "div")
+                            .unwrap()
+                            .into())
+                    }
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_div(lv.into_float_value(), rv.into_float_value(), "fdiv")
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Mod => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    if lv.into_int_value().get_type() != rv.into_int_value().get_type() {
+                        return Err(
+                            "error: `%` requires operands of the same numeric type".to_string()
+                        );
+                    }
+                    let divisor = rv.into_int_value();
+                    if !self.expr_is_known_non_zero(right) {
+                        let message = "tyrus runtime error: integer remainder by zero".to_string();
+                        self.emit_zero_check(divisor, &message);
+                    }
+                    if is_unsigned {
+                        Ok(self
+                            .builder
+                            .build_int_unsigned_rem(lv.into_int_value(), divisor, "uremainder")
+                            .unwrap()
+                            .into())
+                    } else {
+                        Ok(self
+                            .builder
+                            .build_int_signed_rem(lv.into_int_value(), divisor, "remainder")
+                            .unwrap()
+                            .into())
+                    }
+                } else if lv.is_float_value() && rv.is_float_value() {
+                    if lv.into_float_value().get_type() != rv.into_float_value().get_type() {
+                        return Err(
+                            "error: `%` requires operands of the same numeric type".to_string()
+                        );
+                    }
+                    Ok(self
+                        .builder
+                        .build_float_rem(lv.into_float_value(), rv.into_float_value(), "fremainder")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `%` requires operands of the same numeric type".to_string())
+                }
+            }
+            BinOp::Pow => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    let left = lv.into_int_value();
+                    let right = rv.into_int_value();
+                    if left.get_type() != right.get_type() {
+                        return Err(
+                            "error: `**` requires operands of the same numeric type".to_string()
+                        );
+                    }
+                    let pow = self.declare_int_pow(left.get_type());
+                    Ok(self
+                        .builder
+                        .build_call(pow, &[left.into(), right.into()], "power")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                } else if lv.is_float_value() && rv.is_float_value() {
+                    let left = lv.into_float_value();
+                    let right = rv.into_float_value();
+                    if left.get_type() != right.get_type() {
+                        return Err(
+                            "error: `**` requires operands of the same numeric type".to_string()
+                        );
+                    }
+                    let pow = Intrinsic::find("llvm.pow")
+                        .and_then(|intrinsic| {
+                            intrinsic.get_declaration(&self.module, &[left.get_type().into()])
+                        })
+                        .ok_or("internal: LLVM `pow` intrinsic is unavailable")?;
+                    Ok(self
+                        .builder
+                        .build_call(pow, &[left.into(), right.into()], "power")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                } else {
+                    Err("error: `**` requires operands of the same numeric type".to_string())
+                }
+            }
+            BinOp::Eq => {
+                if lv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            lv.into_int_value(),
+                            rv.into_int_value(),
+                            "eq",
+                        )
+                        .unwrap()
+                        .into())
+                } else if lv.is_pointer_value() && rv.is_pointer_value() {
+                    if matches!(
+                        self.expr_type_hint(left)
+                            .as_ref()
+                            .map(transparent_codegen_type),
+                        Some(Type::Str)
+                    ) && matches!(
+                        self.expr_type_hint(right)
+                            .as_ref()
+                            .map(transparent_codegen_type),
+                        Some(Type::Str)
+                    ) {
+                        return self.emit_string_equality(
+                            lv.into_pointer_value(),
+                            rv.into_pointer_value(),
+                            true,
+                        );
+                    }
+                    let ptr = if matches!(right.kind(), ExprKind::Null) {
+                        lv.into_pointer_value()
+                    } else if matches!(left.kind(), ExprKind::Null) {
+                        rv.into_pointer_value()
+                    } else {
+                        return Err(
+                            "error: pointer equality is only supported against `null`".to_string()
+                        );
+                    };
+                    Ok(self.builder.build_is_null(ptr, "is_null").unwrap().into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_compare(
+                            inkwell::FloatPredicate::OEQ,
+                            lv.into_float_value(),
+                            rv.into_float_value(),
+                            "feq",
+                        )
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Neq => {
+                if lv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::NE,
+                            lv.into_int_value(),
+                            rv.into_int_value(),
+                            "neq",
+                        )
+                        .unwrap()
+                        .into())
+                } else if lv.is_pointer_value() && rv.is_pointer_value() {
+                    if matches!(
+                        self.expr_type_hint(left)
+                            .as_ref()
+                            .map(transparent_codegen_type),
+                        Some(Type::Str)
+                    ) && matches!(
+                        self.expr_type_hint(right)
+                            .as_ref()
+                            .map(transparent_codegen_type),
+                        Some(Type::Str)
+                    ) {
+                        return self.emit_string_equality(
+                            lv.into_pointer_value(),
+                            rv.into_pointer_value(),
+                            false,
+                        );
+                    }
+                    let ptr = if matches!(right.kind(), ExprKind::Null) {
+                        lv.into_pointer_value()
+                    } else if matches!(left.kind(), ExprKind::Null) {
+                        rv.into_pointer_value()
+                    } else {
+                        return Err("error: pointer inequality is only supported against `null`"
+                            .to_string());
+                    };
+                    Ok(self
+                        .builder
+                        .build_is_not_null(ptr, "is_not_null")
+                        .unwrap()
+                        .into())
+                } else {
+                    Ok(self
+                        .builder
+                        .build_float_compare(
+                            inkwell::FloatPredicate::ONE,
+                            lv.into_float_value(),
+                            rv.into_float_value(),
+                            "fneq",
+                        )
+                        .unwrap()
+                        .into())
+                }
+            }
+            BinOp::Gt => {
+                let (int_pred, float_pred) = if is_unsigned {
+                    (IntPredicate::UGT, inkwell::FloatPredicate::OGT)
+                } else {
+                    (IntPredicate::SGT, inkwell::FloatPredicate::OGT)
+                };
+                self.emit_comparison(lv, rv, int_pred, float_pred, "gt")
+            }
+            BinOp::Lt => {
+                let (int_pred, float_pred) = if is_unsigned {
+                    (IntPredicate::ULT, inkwell::FloatPredicate::OLT)
+                } else {
+                    (IntPredicate::SLT, inkwell::FloatPredicate::OLT)
+                };
+                self.emit_comparison(lv, rv, int_pred, float_pred, "lt")
+            }
+            BinOp::Gte => {
+                let (int_pred, float_pred) = if is_unsigned {
+                    (IntPredicate::UGE, inkwell::FloatPredicate::OGE)
+                } else {
+                    (IntPredicate::SGE, inkwell::FloatPredicate::OGE)
+                };
+                self.emit_comparison(lv, rv, int_pred, float_pred, "gte")
+            }
+            BinOp::Lte => {
+                let (int_pred, float_pred) = if is_unsigned {
+                    (IntPredicate::ULE, inkwell::FloatPredicate::OLE)
+                } else {
+                    (IntPredicate::SLE, inkwell::FloatPredicate::OLE)
+                };
+                self.emit_comparison(lv, rv, int_pred, float_pred, "lte")
+            }
+            BinOp::BitAnd => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_and(lv.into_int_value(), rv.into_int_value(), "bitand")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `&` requires integer operands".to_string())
+                }
+            }
+            BinOp::BitOr => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_or(lv.into_int_value(), rv.into_int_value(), "bitor")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `|` requires integer operands".to_string())
+                }
+            }
+            BinOp::BitXor => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_xor(lv.into_int_value(), rv.into_int_value(), "bitxor")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `^` requires integer operands".to_string())
+                }
+            }
+            BinOp::Shl => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_left_shift(lv.into_int_value(), rv.into_int_value(), "shl")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `<<` requires integer operands".to_string())
+                }
+            }
+            BinOp::Shr => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    // Signed → arithmetic shift, unsigned → logical shift
+                    let arithmetic = !is_unsigned;
+                    Ok(self
+                        .builder
+                        .build_right_shift(
+                            lv.into_int_value(),
+                            rv.into_int_value(),
+                            arithmetic,
+                            "shr",
+                        )
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `>>` requires integer operands".to_string())
+                }
+            }
+            BinOp::UShr => {
+                if lv.is_int_value() && rv.is_int_value() {
+                    Ok(self
+                        .builder
+                        .build_right_shift(lv.into_int_value(), rv.into_int_value(), false, "ushr")
+                        .unwrap()
+                        .into())
+                } else {
+                    Err("error: `>>>` requires integer operands".to_string())
+                }
+            }
+            BinOp::And | BinOp::Or | BinOp::NullCoalesce => {
+                unreachable!("lazy operators are emitted before eager operands")
+            }
+        }
+    }
+
+    fn emit_short_circuit_boolean(
+        &mut self,
+        op: &BinOp,
+        left: &Expr,
+        right: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let left_value = self.emit_condition_value(left)?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: logical expression outside function")?;
+        let right_block = self.context.append_basic_block(function, "logical.right");
+        let merge_block = self.context.append_basic_block(function, "logical.merge");
+        let left_block = self.builder.get_insert_block().unwrap();
+
+        match op {
+            BinOp::And => self
+                .builder
+                .build_conditional_branch(left_value, right_block, merge_block)
+                .unwrap(),
+            BinOp::Or => self
+                .builder
+                .build_conditional_branch(left_value, merge_block, right_block)
+                .unwrap(),
+            _ => unreachable!(),
+        };
+
+        self.builder.position_at_end(right_block);
+        // `&&` evaluates the right operand only when the left is truthy, so an
+        // optional left narrows to its present type in the right operand.
+        self.push_scope();
+        if matches!(op, BinOp::And) {
+            if let Some(name) = Self::detect_optional_presence_narrowing(left) {
+                if let Some(concrete) = self.optional_present_type(&name) {
+                    self.store_concrete_type(&name, concrete);
+                }
+            }
+        }
+        let right_value = self.emit_condition_value(right)?;
+        self.pop_scope();
+        self.builder
+            .build_unconditional_branch(merge_block)
+            .unwrap();
+        let evaluated_right_block = self.builder.get_insert_block().unwrap();
+
+        self.builder.position_at_end(merge_block);
+        let phi = self
+            .builder
+            .build_phi(self.context.bool_type(), "logical")
+            .unwrap();
+        phi.add_incoming(&[
+            (&left_value, left_block),
+            (&right_value, evaluated_right_block),
+        ]);
+        Ok(phi.as_basic_value())
+    }
+
+    fn emit_null_coalesce(
+        &mut self,
+        left: &Expr,
+        right: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let Type::Optional(inner) = self
+            .expr_type_hint(left)
+            .ok_or("error: cannot infer nullish operand type")?
+        else {
+            return Err("error: left operand of `??` must be optional".to_string());
+        };
+        let left_pointer = self.emit_expr(left)?.into_pointer_value();
+        let is_null = self.builder.build_is_null(left_pointer, "is_null").unwrap();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: nullish expression outside function")?;
+        let fallback = self
+            .context
+            .append_basic_block(function, "coalesce.fallback");
+        let present = self
+            .context
+            .append_basic_block(function, "coalesce.present");
+        let merge = self.context.append_basic_block(function, "coalesce.merge");
+        self.builder
+            .build_conditional_branch(is_null, fallback, present)
+            .unwrap();
+
+        self.builder.position_at_end(fallback);
+        let fallback_value = self.emit_expr_as(right, &inner)?;
+        self.builder.build_unconditional_branch(merge).unwrap();
+        let fallback_block = self.builder.get_insert_block().unwrap();
+
+        self.builder.position_at_end(present);
+        let present_value = self
+            .builder
+            .build_load(self.llvm_type(&inner), left_pointer, "optional_value")
+            .unwrap();
+        self.builder.build_unconditional_branch(merge).unwrap();
+        let present_block = self.builder.get_insert_block().unwrap();
+
+        self.builder.position_at_end(merge);
+        let phi = self
+            .builder
+            .build_phi(self.llvm_type(&inner), "coalesce")
+            .unwrap();
+        phi.add_incoming(&[
+            (&fallback_value, fallback_block),
+            (&present_value, present_block),
+        ]);
+        Ok(phi.as_basic_value())
+    }
+
+    pub(super) fn emit_comparison(
+        &self,
+        left: BasicValueEnum<'ctx>,
+        right: BasicValueEnum<'ctx>,
+        int_predicate: IntPredicate,
+        float_predicate: inkwell::FloatPredicate,
+        name: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if left.is_int_value() && right.is_int_value() {
+            Ok(self
+                .builder
+                .build_int_compare(
+                    int_predicate,
+                    left.into_int_value(),
+                    right.into_int_value(),
+                    name,
+                )
+                .unwrap()
+                .into())
+        } else if left.is_float_value() && right.is_float_value() {
+            Ok(self
+                .builder
+                .build_float_compare(
+                    float_predicate,
+                    left.into_float_value(),
+                    right.into_float_value(),
+                    name,
+                )
+                .unwrap()
+                .into())
+        } else {
+            Err("error: comparison requires matching numeric operands".to_string())
+        }
+    }
+
+    pub(super) fn emit_string_equality(
+        &self,
+        left: PointerValue<'ctx>,
+        right: PointerValue<'ctx>,
+        equal: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let strcmp = self.declare_libc_fn(
+            "strcmp",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let result = self
+            .builder
+            .build_call(strcmp, &[left.into(), right.into()], "string_compare")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        Ok(self
+            .builder
+            .build_int_compare(
+                if equal {
+                    IntPredicate::EQ
+                } else {
+                    IntPredicate::NE
+                },
+                result,
+                self.context.i32_type().const_zero(),
+                "string_equal",
+            )
+            .unwrap()
+            .into())
+    }
+
+    fn http_status_arg(&self, arg: &Expr) -> Option<u16> {
+        let Expr {
+            kind: ExprKind::FieldAccess { object, field },
+            ..
+        } = arg
+        else {
+            return None;
+        };
+        let Expr {
+            kind: ExprKind::Ident(enum_name),
+            ..
+        } = object.as_ref()
+        else {
+            return None;
+        };
+        self.enums.get(enum_name).and_then(|enum_info| {
+            enum_info.members.iter().find_map(|(member, value)| {
+                if member == field {
+                    match value.kind() {
+                        ExprKind::IntLit(value) => u16::try_from(*value).ok(),
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            })
+        })
+    }
+
+    pub(super) fn expr_type_hint(&self, expr: &Expr) -> Option<Type> {
+        // Every `styleText` syntax produces a `string`.
+        let is_style_text = |name: &str| name == "styleText" && self.load_var(name).is_none();
+        if matches!(
+            tyrus_core::style_text::as_style_text(expr, &is_style_text),
+            Some(tyrus_core::style_text::StyleTextForm::Styled { .. })
+        ) {
+            return Some(Type::Str);
+        }
+        // `figlet(text, "font"?)` produces a `string`.
+        let is_figlet = |name: &str| name == "figlet" && self.load_var(name).is_none();
+        if matches!(
+            tyrus_core::figlet::as_figlet(expr, &is_figlet),
+            Some(tyrus_core::figlet::FigletForm::Rendered { .. })
+        ) {
+            return Some(Type::Str);
+        }
+        if let Expr {
+            kind:
+                ExprKind::MethodCall {
+                    object,
+                    method,
+                    type_args,
+                    args,
+                    ..
+                },
+            ..
+        } = expr
+        {
+            if matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "Array")
+                && self.load_var("Array").is_none()
+            {
+                match method.as_str() {
+                    "isArray" => return Some(Type::Bool),
+                    "of" => {
+                        return self
+                            .infer_array_literal_type(args)
+                            .map(|element| Type::Array(Box::new(element)))
+                    }
+                    "from" => {
+                        return args
+                            .first()
+                            .and_then(|source| self.expr_type_hint(source))
+                            .and_then(|ty| match transparent_codegen_type(&ty) {
+                                Type::Array(element) => {
+                                    Some(Type::Array(Box::new(element.as_ref().clone())))
+                                }
+                                _ => None,
+                            })
+                    }
+                    _ => {}
+                }
+            }
+            if matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "Promise")
+                && self.load_var("Promise").is_none()
+            {
+                match method.as_str() {
+                    "reject" => {
+                        return Some(Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![type_args.first().cloned().unwrap_or(Type::Unknown)],
+                        })
+                    }
+                    "resolve" => {
+                        let payload = type_args.first().cloned().unwrap_or_else(|| {
+                            args.first()
+                                .and_then(|value| self.expr_type_hint(value))
+                                .unwrap_or(Type::Void)
+                        });
+                        return Some(match payload {
+                            Type::Apply { ref name, .. } if name == "Promise" => payload,
+                            payload => Type::Apply {
+                                name: "Promise".to_string(),
+                                args: vec![payload],
+                            },
+                        });
+                    }
+                    "all" => {
+                        let payload = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| self.promise_combinator_payload(args))
+                            .unwrap_or(Type::Unknown);
+                        return Some(Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![Type::Array(Box::new(payload))],
+                        });
+                    }
+                    "allSettled" => {
+                        let payload = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| self.promise_combinator_payload(args))
+                            .unwrap_or(Type::Unknown);
+                        return Some(Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![Type::Array(Box::new(promise_settled_codegen_type(
+                                payload,
+                            )))],
+                        });
+                    }
+                    "race" | "any" => {
+                        return Some(Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![type_args
+                                .first()
+                                .cloned()
+                                .or_else(|| self.promise_combinator_payload(args))
+                                .unwrap_or(Type::Unknown)],
+                        })
+                    }
+                    "withResolvers" => {
+                        let payload = type_args.first().cloned().unwrap_or(Type::Unknown);
+                        return Some(Type::Object(vec![
+                            Field {
+                                name: "promise".to_string(),
+                                ty: Type::Apply {
+                                    name: "Promise".to_string(),
+                                    args: vec![payload.clone()],
+                                },
+                                readonly: false,
+                                optional: false,
+                                decorators: Vec::new(),
+                                span: Span::DUMMY,
+                            },
+                            Field {
+                                name: "resolve".to_string(),
+                                ty: Type::Function {
+                                    params: vec![payload],
+                                    ret: Box::new(Type::Void),
+                                },
+                                readonly: false,
+                                optional: false,
+                                decorators: Vec::new(),
+                                span: Span::DUMMY,
+                            },
+                            Field {
+                                name: "reject".to_string(),
+                                ty: Type::Function {
+                                    params: vec![Type::Named("Error".to_string())],
+                                    ret: Box::new(Type::Void),
+                                },
+                                readonly: false,
+                                optional: false,
+                                decorators: Vec::new(),
+                                span: Span::DUMMY,
+                            },
+                        ]));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        match expr.kind() {
+            ExprKind::ObjectLit(_) => None,
+            ExprKind::ObjectUpdate { base, .. } => self.expr_type_hint(base),
+            ExprKind::ArrayLit(values) => self
+                .infer_array_literal_type(values)
+                .map(|element| Type::Array(Box::new(element))),
+            ExprKind::FieldAccess { object, field } => {
+                if self.is_process_env(object) {
+                    return self.env_declared_type(field);
+                }
+                if let ExprKind::Ident(type_name) = object.as_ref().kind() {
+                    if let Some(ty) = numeric_constant_type(type_name, field) {
+                        return Some(ty);
+                    }
+                    // Enum member lowers to the enum's underlying representation.
+                    if let Some(enum_info) = self.enums.get(type_name) {
+                        if enum_info.members.iter().any(|(member, _)| member == field) {
+                            return Some(enum_info.repr.clone());
+                        }
+                    }
+                }
+                let object_type = self.expr_type_hint(object)?;
+                self.field_type_on(&object_type, field)
+            }
+            ExprKind::OptionalFieldAccess { object, field } => {
+                // `receiver?.field` yields `T?` where `T` is the field's type on
+                // the present receiver.
+                let Type::Optional(inner) = self.expr_type_hint(object)? else {
+                    return None;
+                };
+                let field_type = self.field_type_on(&inner, field)?;
+                Some(match field_type {
+                    already @ Type::Optional(_) => already,
+                    field_type => Type::Optional(Box::new(field_type)),
+                })
+            }
+            ExprKind::IndexAccess { object, .. } => {
+                let object_type = self.expr_type_hint(object)?;
+                match transparent_codegen_type(&object_type) {
+                    Type::Array(element) => Some((**element).clone()),
+                    Type::Map(_, value) => Some(Type::Optional(value.clone())),
+                    Type::Tuple(elements) => {
+                        let Expr {
+                            kind: ExprKind::IndexAccess { index, .. },
+                            ..
+                        } = expr
+                        else {
+                            return None;
+                        };
+                        let Expr {
+                            kind: ExprKind::IntLit(index),
+                            ..
+                        } = index.as_ref()
+                        else {
+                            return None;
+                        };
+                        elements.get(*index as usize).cloned()
+                    }
+                    _ => None,
+                }
+            }
+            ExprKind::Ident(name) | ExprKind::Borrow { name, .. } => self
+                .load_var(name)
+                .map(|(_, ty)| {
+                    if matches!(
+                        transparent_codegen_type(&ty),
+                        Type::Union(_) | Type::Optional(_)
+                    ) {
+                        self.load_concrete_type(name).unwrap_or(ty)
+                    } else {
+                        ty
+                    }
+                })
+                .or_else(|| self.async_prescan_types.get(name).cloned())
+                .or_else(|| {
+                    // Crypto namespace identifiers are resolved by name.
+                    match name.as_str() {
+                        "digest" => Some(Type::Named("DigestNamespace".to_string())),
+                        "hmac" => Some(Type::Named("HmacNamespace".to_string())),
+                        "cipher" => Some(Type::Named("CipherNamespace".to_string())),
+                        "rand" => Some(Type::Named("RandNamespace".to_string())),
+                        "argon2" => Some(Type::Named("Argon2Namespace".to_string())),
+                        "jwt" => Some(Type::Named("JwtNamespace".to_string())),
+                        _ => None,
+                    }
+                })
+                .or_else(|| {
+                    // A named function used as a value has its declared type.
+                    self.fn_signatures
+                        .get(name)
+                        .map(|(params, ret)| Type::Function {
+                            params: params.clone(),
+                            ret: Box::new(ret.clone()),
+                        })
+                }),
+            ExprKind::IntLit(value) => Some(int_literal_type(*value)),
+            ExprKind::UIntLit(_) => Some(Type::U128),
+            ExprKind::FloatLit(_) => Some(Type::F64),
+            ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => Some(Type::Str),
+            ExprKind::RegexLit { .. } => Some(Type::Regex),
+            ExprKind::NewRegex { .. } => Some(Type::Regex),
+            ExprKind::NewSet { ty, initial } => {
+                let element = ty
+                    .clone()
+                    .or_else(|| self.new_set_element_type(initial.as_deref()))?;
+                Some(Type::Set(Box::new(element)))
+            }
+            ExprKind::NewMap { key, value, .. } => {
+                Some(Type::Map(Box::new(key.clone()?), Box::new(value.clone()?)))
+            }
+            ExprKind::BoolLit(_) | ExprKind::Not(_) => Some(Type::Bool),
+            ExprKind::Typeof(_) => Some(Type::Str),
+            ExprKind::FnCall { callee, .. } => crate::cli::cli_prompt_return_type(callee)
+                .or_else(|| self.fn_signatures.get(callee).map(|(_, ret)| ret.clone()))
+                .or_else(|| {
+                    self.load_var(callee)
+                        .map(|(_, ty)| ty)
+                        .or_else(|| self.async_prescan_types.get(callee).cloned())
+                        .and_then(|ty| match transparent_codegen_type(&ty) {
+                            Type::Function { ret, .. } => Some((**ret).clone()),
+                            _ => None,
+                        })
+                })
+                .or_else(|| {
+                    // Built-in conversions (only when not shadowed by a user fn).
+                    if self.fn_signatures.contains_key(callee) || self.load_var(callee).is_some() {
+                        return None;
+                    }
+                    match callee.as_str() {
+                        "String" => Some(Type::Str),
+                        "parseInt" => Some(Type::Optional(Box::new(Type::I64))),
+                        "parseFloat" | "Number" => Some(Type::Optional(Box::new(Type::F64))),
+                        tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET => Some(Type::Bool),
+                        tyrus_core::crypto::ENCODE_UTF8_TARGET => {
+                            Some(Type::Array(Box::new(Type::U8)))
+                        }
+                        tyrus_core::crypto::DECODE_UTF8_TARGET => Some(Type::Str),
+                        _ => None,
+                    }
+                }),
+            ExprKind::BinOp { op, left, right } => {
+                // Comparisons and `in`/`instanceof`-style operators yield a
+                // boolean; `??` yields the non-optional inner type.
+                match op {
+                    BinOp::Gt
+                    | BinOp::Lt
+                    | BinOp::Gte
+                    | BinOp::Lte
+                    | BinOp::Eq
+                    | BinOp::Neq
+                    | BinOp::And
+                    | BinOp::Or => Some(Type::Bool),
+                    BinOp::NullCoalesce => match self.expr_type_hint(left) {
+                        Some(Type::Optional(inner)) => Some(*inner),
+                        other => other.or_else(|| self.expr_type_hint(right)),
+                    },
+                    _ => self
+                        .expr_type_hint(left)
+                        .or_else(|| self.expr_type_hint(right)),
+                }
+            }
+            ExprKind::Pipeline { left, right } => {
+                if tyrus_core::ast::contains_outer_topic(right) {
+                    self.expr_type_hint(right)
+                } else {
+                    let call = tyrus_core::ast::desugar_pipeline(left, right)?;
+                    self.expr_type_hint(&call)
+                }
+            }
+            ExprKind::Topic => self.topic_values.last().map(|(_, ty)| ty.clone()),
+            ExprKind::Unwrap(inner) => self.expr_type_hint(inner).map(|ty| match ty {
+                Type::Optional(inner) => *inner,
+                other => other,
+            }),
+            ExprKind::MethodCall {
+                object,
+                method,
+                args,
+                ..
+            }
+            | ExprKind::OptionalMethodCall {
+                object,
+                method,
+                args,
+                ..
+            } => {
+                // `x.toString()` on any primitive scalar is a string.
+                if method == "toString" && args.is_empty() {
+                    if let Some(ty) = self.expr_type_hint(object) {
+                        let scalar = transparent_codegen_type(&ty);
+                        if matches!(scalar, Type::Str | Type::Bool)
+                            || is_integer_type(scalar)
+                            || is_float_type(scalar)
+                        {
+                            return Some(Type::Str);
+                        }
+                    }
+                }
+                let object_type = self.expr_type_hint(object)?;
+                let (object_type, optional) = match object_type {
+                    Type::Optional(inner) => (*inner, true),
+                    other => (other, false),
+                };
+                if let Type::Apply {
+                    name,
+                    args: type_args,
+                } = &object_type
+                {
+                    if name == "HttpReply" && (method == "setCookie" || method == "clearCookie") {
+                        return Some(object_type.clone());
+                    }
+                    if name == "HttpReply" && method == "status" {
+                        let status = args.first().and_then(|arg| self.http_status_arg(arg));
+                        let schema = status.and_then(|status| {
+                            type_args
+                                .first()
+                                .and_then(|reply| http_reply_schema_for_status(reply, status))
+                        });
+                        if let (Some(status), Some(schema)) = (status, schema) {
+                            return Some(Type::Apply {
+                                name: "__HttpReplyStatus".to_string(),
+                                args: vec![
+                                    Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(
+                                        status as i128,
+                                    )))),
+                                    schema,
+                                ],
+                            });
+                        }
+                    }
+                    if (name == "HttpReply" || name == "__HttpReplyStatus") && method == "send" {
+                        return Some(Type::Void);
+                    }
+                    if name == "HttpReply" && method == "error" {
+                        return Some(Type::Void);
+                    }
+                }
+                if matches!(&object_type, Type::Named(name) if name == "HttpError") {
+                    match method.as_str() {
+                        "custom"
+                        | "BadRequest"
+                        | "Unauthorized"
+                        | "Forbidden"
+                        | "NotFound"
+                        | "Conflict"
+                        | "UnprocessableEntity"
+                        | "InternalServerError" => {
+                            return Some(Type::Named("HttpError".to_string()));
+                        }
+                        _ => {}
+                    }
+                }
+                if let Type::Map(key, value) = transparent_codegen_type(&object_type) {
+                    let (key, value) = (key.as_ref().clone(), value.as_ref().clone());
+                    return match method.as_str() {
+                        "get" => Some(Type::Optional(Box::new(value))),
+                        "set" => Some(Type::Map(Box::new(key), Box::new(value))),
+                        "has" | "delete" => Some(Type::Bool),
+                        "keys" => Some(Type::Array(Box::new(key))),
+                        "values" => Some(Type::Array(Box::new(value))),
+                        "entries" => Some(Type::Array(Box::new(Type::Tuple(vec![key, value])))),
+                        _ => None,
+                    };
+                }
+                if let Type::Set(element) = transparent_codegen_type(&object_type) {
+                    let element = element.as_ref().clone();
+                    return match method.as_str() {
+                        "add" => Some(Type::Set(Box::new(element))),
+                        "has" | "delete" => Some(Type::Bool),
+                        "values" => Some(Type::Array(Box::new(element))),
+                        _ => None,
+                    };
+                }
+                if let Type::Char = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "toUpperCase" | "toLowerCase" => Some(Type::Char),
+                        "isDigit" | "isAlphabetic" | "isAlphanumeric" | "isWhitespace" => {
+                            Some(Type::Bool)
+                        }
+                        "toString" => Some(Type::Str),
+                        _ => None,
+                    };
+                }
+                if let Type::Str = transparent_codegen_type(&object_type) {
+                    let result = match method.as_str() {
+                        "charAt" => Some(Type::Str),
+                        "chars" => Some(Type::Array(Box::new(Type::Char))),
+                        "charCodeAt" => Some(Type::I32),
+                        "indexOf" | "lastIndexOf" => Some(Type::I64),
+                        "includes" | "startsWith" | "endsWith" => Some(Type::Bool),
+                        "match" => Some(Type::Optional(Box::new(Type::Array(Box::new(Type::Str))))),
+                        "search" => Some(Type::I32),
+                        "slice" | "substring" => Some(Type::Str),
+                        "trim" | "trimStart" | "trimEnd" => Some(Type::Str),
+                        "toLowerCase" | "toUpperCase" => Some(Type::Str),
+                        "split" => Some(Type::Array(Box::new(Type::Str))),
+                        "matchAll" => Some(Type::Array(Box::new(Type::Array(Box::new(Type::Str))))),
+                        "concat" => Some(Type::Str),
+                        "replace" => Some(Type::Str),
+                        "repeat" => Some(Type::Str),
+                        "padStart" | "padEnd" => Some(Type::Str),
+                        _ => None,
+                    };
+                    return result.map(|ty| {
+                        if optional {
+                            match ty {
+                                Type::Optional(_) => ty,
+                                other => Type::Optional(Box::new(other)),
+                            }
+                        } else {
+                            ty
+                        }
+                    });
+                }
+                if let Type::Regex = transparent_codegen_type(&object_type) {
+                    let result = match method.as_str() {
+                        "test" => Some(Type::Bool),
+                        "exec" => Some(Type::Optional(Box::new(Type::Array(Box::new(Type::Str))))),
+                        "execAll" => Some(Type::Optional(Box::new(Type::Array(Box::new(
+                            Type::Array(Box::new(Type::Str)),
+                        ))))),
+                        "toString" => Some(Type::Str),
+                        _ => None,
+                    };
+                    return result.map(|ty| {
+                        if optional {
+                            match ty {
+                                Type::Optional(_) => ty,
+                                other => Type::Optional(Box::new(other)),
+                            }
+                        } else {
+                            ty
+                        }
+                    });
+                }
+                if let Type::Apply {
+                    name,
+                    args: promise_args,
+                } = &object_type
+                {
+                    if name == "Promise" && promise_args.len() == 1 {
+                        let payload = promise_args[0].clone();
+                        let result = match method.as_str() {
+                            "then" => self
+                                .infer_callback_return_type(args.first()?, &[payload])
+                                .map(|returned| match returned {
+                                    Type::Apply { name, args }
+                                        if name == "Promise" && args.len() == 1 =>
+                                    {
+                                        Type::Apply { name, args }
+                                    }
+                                    returned => Type::Apply {
+                                        name: "Promise".to_string(),
+                                        args: vec![returned],
+                                    },
+                                }),
+                            "catch" => {
+                                let recovered = self.infer_callback_return_type(
+                                    args.first()?,
+                                    &[Type::Named("Error".to_string())],
+                                )?;
+                                let recovered = match recovered {
+                                    Type::Apply { name, args }
+                                        if name == "Promise" && args.len() == 1 =>
+                                    {
+                                        args[0].clone()
+                                    }
+                                    recovered => recovered,
+                                };
+                                Some(Type::Apply {
+                                    name: "Promise".to_string(),
+                                    args: vec![if recovered == payload {
+                                        payload
+                                    } else {
+                                        Type::Union(vec![payload, recovered])
+                                    }],
+                                })
+                            }
+                            "finally" => Some(Type::Apply {
+                                name: "Promise".to_string(),
+                                args: vec![payload],
+                            }),
+                            _ => None,
+                        };
+                        return result;
+                    }
+                }
+                // A tuple reaches the array surface through its unified element,
+                // so the method return types below resolve exactly as they do for
+                // an array. `transparent_codegen_type` also lets a `readonly`
+                // receiver through: it is a rule, not a representation.
+                let element: Box<Type> = match transparent_codegen_type(&object_type) {
+                    Type::Array(element) => element.clone(),
+                    Type::Tuple(elements) => {
+                        let resolved = elements
+                            .iter()
+                            .map(|element| self.resolve_type(element))
+                            .collect::<Vec<_>>();
+                        Box::new(
+                            tyrus_core::type_checker::tuple_sequence(&resolved)
+                                .element()?
+                                .clone(),
+                        )
+                    }
+                    _ => return None,
+                };
+                let result = match method.as_str() {
+                    "map" => self
+                        .infer_callback_return_type(
+                            args.first()?,
+                            &[
+                                (*element).clone(),
+                                Type::Usize,
+                                Type::Array(element.clone()),
+                            ],
+                        )
+                        .map(|result| Type::Array(Box::new(result))),
+                    "flatMap" => self
+                        .infer_callback_return_type(
+                            args.first()?,
+                            &[
+                                (*element).clone(),
+                                Type::Usize,
+                                Type::Array(element.clone()),
+                            ],
+                        )
+                        .and_then(|result| match result {
+                            Type::Array(inner) => Some(Type::Array(inner)),
+                            _ => None,
+                        }),
+                    "filter" | "sort" | "toSorted" => Some(Type::Array(element)),
+                    "some" | "every" => Some(Type::Bool),
+                    "find" | "findLast" => Some(Type::Optional(element)),
+                    "findIndex" | "findLastIndex" => Some(Type::I64),
+                    "forEach" => Some(Type::Void),
+                    "reduce" | "reduceRight" => args
+                        .get(1)
+                        .and_then(|initial| self.codegen_expr_type(initial))
+                        .or_else(|| Some((*element).clone())),
+                    "flat" => match *element {
+                        Type::Array(inner) => Some(Type::Array(inner)),
+                        other => Some(Type::Array(Box::new(other))),
+                    },
+                    "push" | "unshift" => Some(Type::Usize),
+                    "indexOf" | "lastIndexOf" => Some(Type::I64),
+                    "includes" => Some(Type::Bool),
+                    "reverse" | "slice" | "concat" | "fill" | "copyWithin" | "toReversed"
+                    | "with" | "values" => Some(Type::Array(element)),
+                    "at" => Some(Type::Optional(element)),
+                    "keys" => Some(Type::Array(Box::new(Type::Usize))),
+                    "entries" => Some(Type::Array(Box::new(Type::Tuple(vec![
+                        Type::Usize,
+                        *element,
+                    ])))),
+                    "join" => Some(Type::Str),
+                    _ => None,
+                };
+                result.map(|ty| {
+                    if optional {
+                        match ty {
+                            Type::Optional(_) => ty,
+                            other => Type::Optional(Box::new(other)),
+                        }
+                    } else {
+                        ty
+                    }
+                })
+            }
+            ExprKind::Null | ExprKind::ArrowFn { .. } | ExprKind::If { .. } => None,
+            ExprKind::Neg(inner) | ExprKind::BitNot(inner) => self.expr_type_hint(inner),
+            ExprKind::PrefixIncr(inner)
+            | ExprKind::PostfixIncr(inner)
+            | ExprKind::PrefixDecr(inner)
+            | ExprKind::PostfixDecr(inner) => self.expr_type_hint(inner),
+            ExprKind::Ternary { then_expr, .. } => self.expr_type_hint(then_expr),
+            ExprKind::TypeAssert { ty, .. } => Some(ty.clone()),
+            // `as const` gives the expression a type of its own — literal types,
+            // and a fixed-length tuple for an array literal. The hint has to come
+            // from the same rule the checker used, or codegen would lay the value
+            // out as the untouched inner expression instead.
+            ExprKind::ConstAssert(inner) => {
+                Some(tyrus_core::type_checker::const_assertion_type(inner))
+            }
+            ExprKind::Spread(inner) => self.expr_type_hint(inner),
+            ExprKind::Await(inner) => {
+                let promise = self.expr_type_hint(inner)?;
+                match transparent_codegen_type(&promise) {
+                    Type::Apply { name, args } if name == "Promise" && args.len() == 1 => {
+                        args.first().cloned()
+                    }
+                    _ => None,
+                }
+            }
+            ExprKind::In { .. } => Some(Type::Bool),
+        }
+    }
+
+    /// Infer the declared type of a `const`/`let` initializer written without an
+    /// annotation (`Type::Infer`). Mirrors the type checker: integer literals
+    /// widen to `i64` and `i128` as needed, object literals require one unique
+    /// exact interface match, and everything else uses `expr_type_hint`.
+    /// The type of `field` read off a receiver of type `object_type`. Shared by
+    /// `obj.field` and `obj?.field`.
+    pub(super) fn field_type_on(&self, object_type: &Type, field: &str) -> Option<Type> {
+        if matches!(
+            transparent_codegen_type(object_type),
+            Type::Map(_, _) | Type::Set(_)
+        ) && field == "size"
+        {
+            return Some(Type::Usize);
+        }
+        if matches!(transparent_codegen_type(object_type), Type::Array(_))
+            && matches!(field, "length" | "capacity")
+        {
+            return Some(Type::Usize);
+        }
+        if matches!(transparent_codegen_type(object_type), Type::Str) && field == "length" {
+            return Some(Type::Usize);
+        }
+        if matches!(transparent_codegen_type(object_type), Type::Regex) {
+            return Some(match field {
+                "source" | "flags" => Type::Str,
+                "global" | "ignoreCase" | "multiline" | "dotAll" | "sticky" | "unicode"
+                | "hasIndices" => Type::Bool,
+                "lastIndex" => Type::I32,
+                _ => return None,
+            });
+        }
+        match transparent_codegen_type(object_type) {
+            Type::Named(name) => self
+                .interfaces
+                .get(name)?
+                .iter()
+                .find(|candidate| candidate.name == *field)
+                .map(field_storage_type),
+            Type::Object(fields) => fields
+                .iter()
+                .find(|candidate| candidate.name == *field)
+                .map(field_storage_type),
+            _ => None,
+        }
+    }
+
+    /// The payload a `Promise` combinator settles with, read off the promises it is
+    /// given: `Promise.all([task()])` is a `Promise<T[]>` without anyone writing `T`.
+    fn promise_combinator_payload(&self, args: &[Expr]) -> Option<Type> {
+        let iterable = args.first().and_then(|arg| self.expr_type_hint(arg))?;
+        let Type::Array(element) = transparent_codegen_type(&iterable) else {
+            return None;
+        };
+        crate::core::promise_payload_type(transparent_codegen_type(element)).cloned()
+    }
+
+    pub(super) fn infer_decl_type(&self, value: &Expr) -> Option<Type> {
+        if matches!(value.kind(), ExprKind::UIntLit(_)) {
+            return None;
+        }
+        if let Some(literal) = codegen_const_int(value) {
+            if literal < i128::from(i64::MIN) || literal > i128::from(i64::MAX) {
+                return Some(Type::I128);
+            }
+            if literal < i128::from(i32::MIN) || literal > i128::from(i32::MAX) {
+                return Some(Type::I64);
+            }
+        }
+        match value.kind() {
+            ExprKind::ObjectLit(fields) => {
+                let mut inferred = Vec::with_capacity(fields.len());
+                for (name, field_value) in fields {
+                    inferred.push(Field {
+                        name: name.clone(),
+                        ty: self.infer_decl_type(field_value)?,
+                        readonly: false,
+                        optional: false,
+                        decorators: Vec::new(),
+                        span: Span::DUMMY,
+                    });
+                }
+                self.infer_exact_interface_type(&inferred)
+            }
+            _ => self.expr_type_hint(value),
+        }
+    }
+
+    fn infer_exact_interface_type(&self, actual_fields: &[Field]) -> Option<Type> {
+        let mut matches = self
+            .interfaces
+            .iter()
+            .filter(|(_, fields)| exact_codegen_interface_match(fields, actual_fields))
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>();
+        matches.sort();
+        (matches.len() == 1).then(|| Type::Named(matches.remove(0)))
+    }
+
+    /// Resolve the concrete type of a variable binding for code generation,
+    /// inferring it from the initializer when the annotation was omitted
+    /// (`Type::Infer`). Used for both module-level globals and locals so the
+    /// two paths stay consistent.
+    pub(super) fn resolve_binding_type(
+        &self,
+        ty: &Type,
+        value: Option<&Expr>,
+    ) -> Result<Type, String> {
+        if !matches!(ty, Type::Infer) {
+            return Ok(self.resolve_type(ty));
+        }
+        let value = value.ok_or_else(|| {
+            "internal: inferred binding without an initializer reached code generation".to_string()
+        })?;
+        // A bare arrow function infers a function type from its signature.
+        if let Expr {
+            kind: ExprKind::ArrowFn {
+                params, ret_type, ..
+            },
+            ..
+        } = value
+        {
+            return Ok(self.resolve_type(&Type::Function {
+                params: params.iter().map(|p| p.ty.clone()).collect(),
+                ret: Box::new(ret_type.clone()),
+            }));
+        }
+        let inferred = self.infer_decl_type(value).ok_or_else(|| {
+            format!(
+                "error: cannot infer a type for binding `{}`; add an explicit `: type` annotation",
+                expr_display(value)
+            )
+        })?;
+        Ok(self.resolve_type(&inferred))
+    }
+
+    pub(super) fn emit_string_concat(
+        &self,
+        left: PointerValue<'ctx>,
+        right: PointerValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let strlen = self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
+        let left_length = self
+            .builder
+            .build_call(strlen, &[left.into()], "left_length")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let right_length = self
+            .builder
+            .build_call(strlen, &[right.into()], "right_length")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let content_size = self
+            .builder
+            .build_int_add(left_length, right_length, "concat_length")
+            .unwrap();
+        let allocation_size = self
+            .builder
+            .build_int_add(content_size, i64_type.const_int(1, false), "concat_size")
+            .unwrap();
+        let calloc = self.declare_libc_fn(
+            "calloc",
+            &[i64_type.into(), i64_type.into()],
+            Some(ptr_type.into()),
+        );
+        let buffer = self
+            .builder
+            .build_call(
+                calloc,
+                &[allocation_size.into(), i64_type.const_int(1, false).into()],
+                "concat",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let strcpy = self.declare_libc_fn(
+            "strcpy",
+            &[ptr_type.into(), ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        let strcat = self.declare_libc_fn(
+            "strcat",
+            &[ptr_type.into(), ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        self.builder
+            .build_call(strcpy, &[buffer.into(), left.into()], "")
+            .unwrap();
+        self.builder
+            .build_call(strcat, &[buffer.into(), right.into()], "")
+            .unwrap();
+        Ok(buffer.into())
+    }
+
+    pub(super) fn declare_int_pow(&mut self, int_type: IntType<'ctx>) -> FunctionValue<'ctx> {
+        let name = format!("__tyrus_pow_i{}", int_type.get_bit_width());
+        if let Some(function) = self.module.get_function(&name) {
+            return function;
+        }
+
+        let outer_block = self.builder.get_insert_block();
+        let function_type = int_type.fn_type(&[int_type.into(), int_type.into()], false);
+        let function = self.module.add_function(&name, function_type, None);
+        let entry = self.context.append_basic_block(function, "entry");
+        let invalid = self
+            .context
+            .append_basic_block(function, "invalid_exponent");
+        let init = self.context.append_basic_block(function, "init");
+        let condition = self.context.append_basic_block(function, "condition");
+        let body = self.context.append_basic_block(function, "body");
+        let done = self.context.append_basic_block(function, "done");
+        let zero = int_type.const_zero();
+        let one = int_type.const_int(1, false);
+        let base = function.get_nth_param(0).unwrap().into_int_value();
+        let exponent = function.get_nth_param(1).unwrap().into_int_value();
+
+        self.builder.position_at_end(entry);
+        let is_negative = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, exponent, zero, "is_negative")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(is_negative, invalid, init)
+            .unwrap();
+
+        self.builder.position_at_end(invalid);
+        self.emit_runtime_panic("error: integer exponent must be non-negative");
+
+        self.builder.position_at_end(init);
+        let result_slot = self.builder.build_alloca(int_type, "result").unwrap();
+        let base_slot = self.builder.build_alloca(int_type, "base").unwrap();
+        let exponent_slot = self.builder.build_alloca(int_type, "exponent").unwrap();
+        self.builder.build_store(result_slot, one).unwrap();
+        self.builder.build_store(base_slot, base).unwrap();
+        self.builder.build_store(exponent_slot, exponent).unwrap();
+        self.builder.build_unconditional_branch(condition).unwrap();
+
+        self.builder.position_at_end(condition);
+        let current_exponent = self
+            .builder
+            .build_load(int_type, exponent_slot, "current_exponent")
+            .unwrap()
+            .into_int_value();
+        let has_more = self
+            .builder
+            .build_int_compare(IntPredicate::SGT, current_exponent, zero, "has_more")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(has_more, body, done)
+            .unwrap();
+
+        self.builder.position_at_end(body);
+        let current_result = self
+            .builder
+            .build_load(int_type, result_slot, "current_result")
+            .unwrap()
+            .into_int_value();
+        let current_base = self
+            .builder
+            .build_load(int_type, base_slot, "current_base")
+            .unwrap()
+            .into_int_value();
+        let odd_bit = self
+            .builder
+            .build_and(current_exponent, one, "odd_bit")
+            .unwrap();
+        let is_odd = self
+            .builder
+            .build_int_compare(IntPredicate::NE, odd_bit, zero, "is_odd")
+            .unwrap();
+        let multiplied = self
+            .builder
+            .build_int_mul(current_result, current_base, "multiplied")
+            .unwrap();
+        let next_result = self
+            .builder
+            .build_select(is_odd, multiplied, current_result, "next_result")
+            .unwrap();
+        let next_base = self
+            .builder
+            .build_int_mul(current_base, current_base, "next_base")
+            .unwrap();
+        let next_exponent = self
+            .builder
+            .build_right_shift(current_exponent, one, false, "next_exponent")
+            .unwrap();
+        self.builder.build_store(result_slot, next_result).unwrap();
+        self.builder.build_store(base_slot, next_base).unwrap();
+        self.builder
+            .build_store(exponent_slot, next_exponent)
+            .unwrap();
+        self.builder.build_unconditional_branch(condition).unwrap();
+
+        self.builder.position_at_end(done);
+        let result = self
+            .builder
+            .build_load(int_type, result_slot, "power_result")
+            .unwrap();
+        self.builder.build_return(Some(&result)).unwrap();
+
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        function
+    }
+
+    fn emit_incr_decr(
+        &mut self,
+        inner: &Expr,
+        is_dec: bool,
+        is_post: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let val = self.emit_expr(inner)?;
+        let (ptr, ty) = self.load_var_for_mutation(inner)?;
+        let llvm_ty = self.llvm_type(&ty);
+        let one = self.numeric_one(llvm_ty);
+        let result = if val.is_int_value() {
+            let int_val = val.into_int_value();
+            let one_int = one.into_int_value();
+            if is_dec {
+                self.builder
+                    .build_int_sub(int_val, one_int, "decr")
+                    .unwrap()
+                    .into()
+            } else {
+                self.builder
+                    .build_int_add(int_val, one_int, "incr")
+                    .unwrap()
+                    .into()
+            }
+        } else {
+            let float_val = val.into_float_value();
+            let one_float = one.into_float_value();
+            if is_dec {
+                self.builder
+                    .build_float_sub(float_val, one_float, "decr")
+                    .unwrap()
+                    .into()
+            } else {
+                self.builder
+                    .build_float_add(float_val, one_float, "incr")
+                    .unwrap()
+                    .into()
+            }
+        };
+        self.builder.build_store(ptr, result).unwrap();
+        if is_post {
+            Ok(val)
+        } else {
+            Ok(result)
+        }
+    }
+
+    fn emit_ternary(
+        &mut self,
+        cond: &Expr,
+        then_expr: &Expr,
+        else_expr: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let current_fn = self
+            .builder
+            .get_insert_block()
+            .and_then(|b| b.get_parent())
+            .ok_or("internal: ternary outside function")?;
+        let cond_val = self.emit_condition_value(cond)?;
+
+        let then_bb = self.context.append_basic_block(current_fn, "tern.then");
+        let else_bb = self.context.append_basic_block(current_fn, "tern.else");
+        let merge_bb = self.context.append_basic_block(current_fn, "tern.merge");
+
+        self.builder
+            .build_conditional_branch(cond_val, then_bb, else_bb)
+            .unwrap();
+
+        self.builder.position_at_end(then_bb);
+        // An optional-presence condition narrows the variable to its present
+        // type in the truthy branch, so `u ? u.field : x` reads `u` as `T`.
+        self.push_scope();
+        if let Some(name) = Self::detect_optional_presence_narrowing(cond) {
+            if let Some(concrete) = self.optional_present_type(&name) {
+                self.store_concrete_type(&name, concrete);
+            }
+        }
+        let then_val = self.emit_expr(then_expr)?;
+        self.pop_scope();
+        let then_end = self.builder.get_insert_block().unwrap();
+        self.builder.build_unconditional_branch(merge_bb).unwrap();
+
+        self.builder.position_at_end(else_bb);
+        let else_val = self.emit_expr(else_expr)?;
+        let else_end = self.builder.get_insert_block().unwrap();
+        self.builder.build_unconditional_branch(merge_bb).unwrap();
+
+        self.builder.position_at_end(merge_bb);
+        let phi = self
+            .builder
+            .build_phi(then_val.get_type(), "tern.phi")
+            .unwrap();
+        phi.add_incoming(&[(&then_val, then_end), (&else_val, else_end)]);
+        Ok(phi.as_basic_value())
+    }
+
+    pub(super) fn emit_regex_field_access(
+        &mut self,
+        object: &Expr,
+        field: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let i64_type = self.context.i64_type();
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let bool_type = self.context.bool_type();
+        let i32_type = self.context.i32_type();
+
+        // Compile-time extraction when accessing direct regex literal.
+        if let ExprKind::RegexLit { pattern, flags } = object.kind() {
+            return match field {
+                "source" => Ok(self
+                    .builder
+                    .build_global_string_ptr(pattern, "regex_source")
+                    .unwrap()
+                    .as_pointer_value()
+                    .into()),
+                "flags" => Ok(self
+                    .builder
+                    .build_global_string_ptr(flags, "regex_flags")
+                    .unwrap()
+                    .as_pointer_value()
+                    .into()),
+                "global" | "sticky" | "unicode" | "hasIndices" => Ok(bool_type.const_zero().into()),
+                "ignoreCase" => {
+                    let val = if flags.contains('i') { 1 } else { 0 };
+                    Ok(bool_type.const_int(val, false).into())
+                }
+                "multiline" => {
+                    let val = if flags.contains('m') { 1 } else { 0 };
+                    Ok(bool_type.const_int(val, false).into())
+                }
+                "dotAll" => {
+                    let val = if flags.contains('s') { 1 } else { 0 };
+                    Ok(bool_type.const_int(val, false).into())
+                }
+                "lastIndex" => Ok(i32_type.const_zero().into()),
+                _ => Err(format!("unknown regex property `{field}`")),
+            };
+        }
+
+        // Runtime access for regex variables.
+        let regex_ptr = self.emit_expr(object)?.into_pointer_value();
+        match field {
+            "source" => {
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_regex_get_source",
+                    &[ptr_type.into()],
+                    Some(ptr_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(fn_val, &[regex_ptr.into()], "regex_source")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                Ok(result)
+            }
+            "flags" => {
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_regex_get_flags",
+                    &[ptr_type.into()],
+                    Some(ptr_type.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(fn_val, &[regex_ptr.into()], "regex_flags")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                Ok(result)
+            }
+            "global" | "sticky" | "unicode" | "hasIndices" => Ok(bool_type.const_zero().into()),
+            "ignoreCase" => {
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_regex_has_flag",
+                    &[ptr_type.into(), i64_type.into()],
+                    Some(i64_type.into()),
+                );
+                let flag_char = i64_type.const_int(b'i' as u64, false);
+                let result = self
+                    .builder
+                    .build_call(
+                        fn_val,
+                        &[regex_ptr.into(), flag_char.into()],
+                        "regex_ignoreCase",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                let one = i64_type.const_int(1, false);
+                let is_true = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::EQ, result, one, "is_ic")
+                    .unwrap();
+                Ok(self
+                    .builder
+                    .build_int_cast(is_true, bool_type, "ic_bool")
+                    .unwrap()
+                    .into())
+            }
+            "multiline" => {
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_regex_has_flag",
+                    &[ptr_type.into(), i64_type.into()],
+                    Some(i64_type.into()),
+                );
+                let flag_char = i64_type.const_int(b'm' as u64, false);
+                let result = self
+                    .builder
+                    .build_call(
+                        fn_val,
+                        &[regex_ptr.into(), flag_char.into()],
+                        "regex_multiline",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                let one = i64_type.const_int(1, false);
+                let is_true = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::EQ, result, one, "is_ml")
+                    .unwrap();
+                Ok(self
+                    .builder
+                    .build_int_cast(is_true, bool_type, "ml_bool")
+                    .unwrap()
+                    .into())
+            }
+            "dotAll" => {
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_regex_has_flag",
+                    &[ptr_type.into(), i64_type.into()],
+                    Some(i64_type.into()),
+                );
+                let flag_char = i64_type.const_int(b's' as u64, false);
+                let result = self
+                    .builder
+                    .build_call(
+                        fn_val,
+                        &[regex_ptr.into(), flag_char.into()],
+                        "regex_dotAll",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                let one = i64_type.const_int(1, false);
+                let is_true = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::EQ, result, one, "is_da")
+                    .unwrap();
+                Ok(self
+                    .builder
+                    .build_int_cast(is_true, bool_type, "da_bool")
+                    .unwrap()
+                    .into())
+            }
+            "lastIndex" => Ok(i32_type.const_zero().into()),
+            _ => Err(format!("unknown regex property `{field}`")),
+        }
+    }
+
+    fn load_var_for_mutation(&self, expr: &Expr) -> Result<(PointerValue<'ctx>, Type), String> {
+        match expr.kind() {
+            ExprKind::Ident(name) => self
+                .load_var(name)
+                .ok_or_else(|| format!("internal: `{name}` not in codegen scope")),
+            _ => Err("internal: increment/decrement target must be a variable".to_string()),
+        }
+    }
+
+    /// The address of a place expression, walking field and index accesses down
+    /// to the storage slot so a field can be mutated in place. Structs store
+    /// their fields inline (nested objects GEP directly); arrays hold a heap
+    /// buffer that is loaded before indexing.
+    pub(super) fn emit_place_ptr(
+        &mut self,
+        expr: &Expr,
+    ) -> Result<(PointerValue<'ctx>, Type), String> {
+        match expr.kind() {
+            ExprKind::Ident(name) => self
+                .load_var(name)
+                .ok_or_else(|| format!("internal: `{name}` not in codegen scope")),
+            ExprKind::FieldAccess { object, field } => {
+                let (base_ptr, base_ty) = self.emit_place_ptr(object)?;
+                let resolved = transparent_codegen_type(&base_ty).clone();
+                let (index, field_ty) = match &resolved {
+                    Type::Named(name) => {
+                        let fields = self.interfaces.get(name).ok_or_else(|| {
+                            format!("error: unknown type `{name}` for field assignment")
+                        })?;
+                        let index = fields
+                            .iter()
+                            .position(|candidate| candidate.name == *field)
+                            .ok_or_else(|| {
+                                format!("error: interface `{name}` has no field `{field}`")
+                            })?;
+                        (index, field_storage_type(&fields[index]))
+                    }
+                    Type::Object(fields) => {
+                        let index = fields
+                            .iter()
+                            .position(|candidate| candidate.name == *field)
+                            .ok_or_else(|| format!("error: object has no field `{field}`"))?;
+                        (index, field_storage_type(&fields[index]))
+                    }
+                    other => {
+                        return Err(format!(
+                            "error: cannot assign to field `{field}` of `{other}`"
+                        ));
+                    }
+                };
+                let struct_ty = self.llvm_type(&resolved).into_struct_type();
+                let field_ptr = self
+                    .builder
+                    .build_struct_gep(struct_ty, base_ptr, index as u32, field)
+                    .unwrap();
+                Ok((field_ptr, field_ty))
+            }
+            ExprKind::IndexAccess { object, index } => {
+                let (base_ptr, base_ty) = self.emit_place_ptr(object)?;
+                let resolved = transparent_codegen_type(&base_ty).clone();
+                match &resolved {
+                    Type::Array(element) => {
+                        let element = element.as_ref().clone();
+                        let array = self
+                            .builder
+                            .build_load(self.llvm_type(&resolved), base_ptr, "array")
+                            .unwrap()
+                            .into_struct_value();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "array_data")
+                            .unwrap()
+                            .into_pointer_value();
+                        let length = self
+                            .builder
+                            .build_extract_value(array, 1, "array_length")
+                            .unwrap()
+                            .into_int_value();
+                        let index = self.emit_expr_as(index, &Type::Usize)?.into_int_value();
+                        self.emit_array_bounds_check(index, length)?;
+                        let element_ptr = unsafe {
+                            self.builder
+                                .build_gep(
+                                    self.llvm_type(&element),
+                                    data,
+                                    &[index],
+                                    "array_index_target",
+                                )
+                                .unwrap()
+                        };
+                        Ok((element_ptr, element))
+                    }
+                    Type::Tuple(elements) => {
+                        let ExprKind::IntLit(literal) = index.kind() else {
+                            return Err("error: tuple index must be an integer literal".to_string());
+                        };
+                        let position = usize::try_from(*literal)
+                            .map_err(|_| "error: tuple index out of bounds".to_string())?;
+                        let element = elements
+                            .get(position)
+                            .ok_or_else(|| "error: tuple index out of bounds".to_string())?
+                            .clone();
+                        let struct_ty = self.llvm_type(&resolved).into_struct_type();
+                        let element_ptr = self
+                            .builder
+                            .build_struct_gep(
+                                struct_ty,
+                                base_ptr,
+                                position as u32,
+                                "tuple_index_target",
+                            )
+                            .unwrap();
+                        Ok((element_ptr, element))
+                    }
+                    other => Err(format!("error: cannot index into type `{other}`")),
+                }
+            }
+            _ => Err("error: invalid assignment target".to_string()),
+        }
+    }
+
+    fn numeric_one(&self, ty: BasicTypeEnum<'ctx>) -> BasicValueEnum<'ctx> {
+        match ty {
+            BasicTypeEnum::IntType(int_ty) => int_ty.const_int(1, false).into(),
+            BasicTypeEnum::FloatType(float_ty) => float_ty.const_float(1.0).into(),
+            _ => panic!("numeric_one called on non-numeric type"),
+        }
+    }
+}
+
+fn http_reply_schema_for_status(reply: &Type, status: u16) -> Option<Type> {
+    match transparent_codegen_type(reply) {
+        Type::Object(fields) => fields
+            .iter()
+            .find(|field| field.name == status.to_string())
+            .map(field_storage_type),
+        Type::Named(schema) => Some(Type::Named(schema.clone())),
+        other => Some(other.clone()),
+    }
+}
+
+/// The runtime entry point that parses `callee`'s text at the width `target`
+/// asks for, mirroring Rust's `str::parse::<T>()`. Returns `None` when the
+/// target is not a width the parser supports (`f128` has no native parse), so
+/// the caller falls back to the default `i64?` / `f64?` entry points.
+fn parse_runtime_fn(callee: &str, target: &Type) -> Option<&'static str> {
+    Some(match (callee, transparent_codegen_type(target)) {
+        ("parseInt", Type::I8) => "tyrus_parse_i8",
+        ("parseInt", Type::I16) => "tyrus_parse_i16",
+        ("parseInt", Type::I32) => "tyrus_parse_i32",
+        ("parseInt", Type::I64) => "tyrus_parse_i64",
+        ("parseInt", Type::I128) => "tyrus_parse_i128",
+        ("parseInt", Type::Isize) => "tyrus_parse_isize",
+        ("parseInt", Type::U8) => "tyrus_parse_u8",
+        ("parseInt", Type::U16) => "tyrus_parse_u16",
+        ("parseInt", Type::U32) => "tyrus_parse_u32",
+        ("parseInt", Type::U64) => "tyrus_parse_u64",
+        ("parseInt", Type::U128) => "tyrus_parse_u128",
+        ("parseInt", Type::Usize) => "tyrus_parse_usize",
+        ("parseFloat", Type::F32) => "tyrus_parse_f32_leading",
+        ("parseFloat", Type::F64) => "tyrus_parse_f64_leading",
+        ("Number", Type::F32) => "tyrus_parse_f32_whole",
+        ("Number", Type::F64) => "tyrus_parse_f64_whole",
+        _ => return None,
+    })
+}
+
+/// The narrowest type that holds an integer literal used without an expected
+/// type, matching the checker's binding inference. A literal outside `i32`
+/// widens instead of silently truncating.
+fn int_literal_type(value: i128) -> Type {
+    if value >= i128::from(i32::MIN) && value <= i128::from(i32::MAX) {
+        Type::I32
+    } else if value >= i128::from(i64::MIN) && value <= i128::from(i64::MAX) {
+        Type::I64
+    } else {
+        Type::I128
+    }
+}

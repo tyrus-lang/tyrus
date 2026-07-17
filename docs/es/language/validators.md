@@ -5,11 +5,11 @@ description: Anotaciones nativas de validación para interfaces, tipos de objeto
 
 # Validator Decorations
 
-Validator Decorations son anotaciones nativas de validación de rsts. Pueden adjuntarse a campos de interface, campos de tipos de objeto y parámetros de función. El compilador verifica que cada validator exista, apunte a un tipo compatible y reciba argumentos literales del tipo esperado.
+Validator Decorations son anotaciones nativas de validación de tyrus. Pueden adjuntarse a campos de interface, campos de tipos de objeto y parámetros de función. El compilador verifica que cada validator exista, apunte a un tipo compatible y reciba argumentos literales del tipo esperado.
 
 ## Ejemplo
 
-```rsts
+```tyrus
 interface UserInput {
     @minLength(3)
     name: string;
@@ -30,7 +30,7 @@ La validación en tiempo de compilación corre cuando el compilador ve un valor 
 
 Todo validator tiene un mensaje de error default. Puedes sobrescribirlo pasando tu propio mensaje string literal como el último argumento aceptado por ese validator.
 
-```rsts
+```tyrus
 interface SignupInput {
     @minLength(3)
     username: string;
@@ -45,7 +45,7 @@ interface SignupInput {
 
 La misma regla funciona en parámetros de función decorados.
 
-```rsts
+```tyrus
 const divide = (value: f64, @notEqual(0, "division by zero is not allowed") divisor: f64): f64 => {
     return value / divisor;
 };
@@ -74,7 +74,7 @@ Un validator numérico se comprueba en la aritmética del tipo que decora: un ca
 
 ## Operación del Validator
 
-```rsts
+```tyrus
 interface ProductFilter {
     @min(5)
     pageSize: i32;
@@ -91,7 +91,7 @@ La validación se aplica automáticamente cuando se crean o actualizan objetos t
 
 Un validator colocado en un objetivo opcional se aplica al valor que el opcional lleva, así que solo se ejecuta cuando hay un valor presente. Un opcional ausente pasa todos los validators, excepto `@notNull` y `@required`, que comprueban la presencia misma y por eso se aplican al opcional y no al valor que lleva.
 
-```rsts
+```tyrus
 interface Contact {
     @email()
     email?: string;
@@ -124,7 +124,7 @@ La ruta tiene como raíz el valor que la operación valida, y no un tipo más ex
 
 Una operación de validación recopila todas las reglas que fallaron antes de lanzar: la creación o actualización de un objeto recopila issues de todos los campos decorados, y una llamada de función decorada recopila issues de todos los parámetros decorados. Las issues preservan el orden de declaración y evaluación. Operaciones separadas lanzan valores `ValidationError` separados y nunca se combinan.
 
-```rsts
+```tyrus
 interface SignupInput {
     @minLength(3)
     username: string;
@@ -169,7 +169,7 @@ const main = (): void => {
 
 Leer e iterar `error.issues` dentro del `catch` es el patrón habitual. Un move o retorno directo de `error.issues` también es seguro: la propiedad acompaña al array retornado en lugar de liberarse con el error capturado.
 
-```rsts
+```tyrus
 const printIssue = (issue: ValidationIssue): void => {
     console.log(issue.validator);
     console.log(issue.message);
@@ -184,9 +184,9 @@ const printValidation = (error: ValidationError): void => {
 
 La validación de `.env` tipado es la excepción: una configuración inicial inválida es fatal porque la aplicación no puede iniciar con un entorno inválido.
 
-`@in` y `@notIn` aceptan un array homogéneo inline o un array `const` de nivel de módulo que pueda resolverse completamente en tiempo de compilación. El array puede contener miembros de enum. Variables runtime, bindings `let`, llamadas de función y valores de API son rechazados porque los argumentos de decorations son metadatos de compilación. Los schemas `.env` tipados continúan usando arrays inline porque los archivos `.env` no tienen scope de símbolos ni imports de rsts.
+`@in` y `@notIn` aceptan un array homogéneo inline o un array `const` de nivel de módulo que pueda resolverse completamente en tiempo de compilación. El array puede contener miembros de enum. Variables runtime, bindings `let`, llamadas de función y valores de API son rechazados porque los argumentos de decorations son metadatos de compilación. Los schemas `.env` tipados continúan usando arrays inline porque los archivos `.env` no tienen scope de símbolos ni imports de tyrus.
 
-```rsts
+```tyrus
 enum Role: string {
     Admin = "admin",
     User = "user",
@@ -201,7 +201,7 @@ const authorize = (@in(allowedRoles) role: Role): void => {
 
 ## Validators con RegExp
 
-```rsts
+```tyrus
 interface SlugInput {
     @regex(/^[a-z0-9-]+$/)
     slug: string;

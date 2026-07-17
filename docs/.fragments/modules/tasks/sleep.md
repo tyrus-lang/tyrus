@@ -1,5 +1,5 @@
-```rsts
-import { sleep } from "rsts:tasks";
+```tyrus
+import { sleep } from "tyrus:tasks";
 
 async function main(): Promise<void> {
     console.log("before sleep");

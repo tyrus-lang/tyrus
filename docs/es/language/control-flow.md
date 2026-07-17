@@ -1,15 +1,15 @@
 ---
 title: Flujo de control
-description: Condicionales, loops, switch, match, return, throw y try/catch/finally en rsts.
+description: Condicionales, loops, switch, match, return, throw y try/catch/finally en tyrus.
 ---
 
 # Flujo de control
 
-rsts soporta formas familiares de statements para branches, loops y salidas anticipadas. La sintaxis es TypeScript-like, mientras el checker valida inicialización, ownership y caminos de retorno.
+tyrus soporta formas familiares de statements para branches, loops y salidas anticipadas. La sintaxis es TypeScript-like, mientras el checker valida inicialización, ownership y caminos de retorno.
 
 ## Condicionales
 
-```rsts
+```tyrus
 if (enabled) {
     console.log("enabled");
 } else if (fallback) {
@@ -23,7 +23,7 @@ La condición es un `boolean`, o un `T?` usado como test de presencia: un opcion
 
 ## Condiciones y statements de cortocircuito
 
-```rsts
+```tyrus
 const user: User? = find();
 
 // Ternary and `&&` narrow the optional to its present type in the truthy branch.
@@ -40,7 +40,7 @@ invalid() || abort();
 
 ## while
 
-```rsts
+```tyrus
 let index: u32 = 0;
 
 while (index < 3) {
@@ -51,7 +51,7 @@ while (index < 3) {
 
 ## do...while
 
-```rsts
+```tyrus
 let attempts: u32 = 0;
 
 do {
@@ -64,7 +64,7 @@ do {
 
 ## for clásico
 
-```rsts
+```tyrus
 for (let index: u32 = 0; index < 3; index += 1) {
     console.log(index);
 }
@@ -72,7 +72,7 @@ for (let index: u32 = 0; index < 3; index += 1) {
 
 ## for...of
 
-```rsts
+```tyrus
 const names: string[] = ["Ada", "Grace", "Linus"];
 
 for (const name of names) {
@@ -82,7 +82,7 @@ for (const name of names) {
 
 Usa `for...of` para arrays y valores iterables de runtime. El binding puede desestructurar cada elemento con un patrón de array/tupla `[a, b]` o de objeto `{ x, y }`, lo que combina bien con las entries `[clave, valor]` de un `Map`.
 
-```rsts
+```tyrus
 const pairs: [i32, i32][] = [[1, 2], [3, 4]];
 for (const [a, b] of pairs) {
     console.log(a + b);
@@ -98,7 +98,7 @@ for (const [name, score] of scores.entries()) {
 
 ## for...in
 
-```rsts
+```tyrus
 interface Config {
     host: string;
     port: i32;
@@ -113,7 +113,7 @@ for (const key in config) {
 
 `for...in` itera sobre los nombres de los campos de un objeto. Un array no es un tipo objeto, así que usa `keys()` con `for...of` cuando el índice es el valor que necesitas; los índices de array son `usize` en la API nativa de colecciones.
 
-```rsts
+```tyrus
 const labels: string[] = ["zero", "one"];
 
 for (const index of labels.keys()) {
@@ -123,7 +123,7 @@ for (const index of labels.keys()) {
 
 ## break y continue
 
-```rsts
+```tyrus
 for (let index: u32 = 0; index < 10; index += 1) {
     if (index === 2) {
         continue;
@@ -141,7 +141,7 @@ for (let index: u32 = 0; index < 10; index += 1) {
 
 ## return
 
-```rsts
+```tyrus
 function label(enabled: boolean): string {
     if (enabled) {
         return "enabled";
@@ -159,7 +159,7 @@ Usa [`switch`](./switch.md) para dispatch literal sobre valores primitivos. Usa 
 
 ## throw y try/catch/finally
 
-```rsts
+```tyrus
 try {
     run();
 } catch (error: string) {

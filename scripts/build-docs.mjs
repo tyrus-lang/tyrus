@@ -62,7 +62,7 @@ async function archiveTag(tag, archivePath) {
     'docs',
     'package.json',
     'package-lock.json',
-    'editors/vscode/syntaxes/rsts.tmLanguage.json'
+    'editors/vscode/syntaxes/tyrus.tmLanguage.json'
   ]
 
   await run('git', ['archive', '--format=tar', `--output=${archivePath}`, tag, ...paths])
@@ -73,7 +73,7 @@ async function buildArchivedDocs(tag) {
     throw new Error(`Configured documentation tag does not exist: ${tag}`)
   }
 
-  const tempDir = await mkdtemp(join(tmpdir(), `rsts-docs-${tag}-`))
+  const tempDir = await mkdtemp(join(tmpdir(), `tyrus-docs-${tag}-`))
 
   try {
     const archivePath = join(tempDir, `${tag}.tar`)

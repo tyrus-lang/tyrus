@@ -1,16 +1,16 @@
 ---
-title: rsts:http
-description: Native HTTP APIs for rsts services and generated API projects.
+title: tyrus:http
+description: Native HTTP APIs for tyrus services and generated API projects.
 ---
 
-# rsts:http
+# tyrus:http
 
-`rsts:http` is the native HTTP surface for server and route handling. It is designed for API projects generated with `rsts new --target api` and explicit services that need typed request and response helpers.
+`tyrus:http` is the native HTTP surface for server and route handling. It is designed for API projects generated with `tyrus new --target api` and explicit services that need typed request and response helpers.
 
 ## Imports
 
-```rsts
-import { createRouter, HttpError, HttpReply, HttpStatus } from "rsts:http";
+```tyrus
+import { createRouter, HttpError, HttpReply, HttpStatus } from "tyrus:http";
 ```
 
 ## Exported Items

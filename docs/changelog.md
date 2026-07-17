@@ -1,6 +1,6 @@
 ---
 title: Changelog
-description: Release notes for rsts language, compiler, runtime, tooling, and documentation changes.
+description: Release notes for tyrus language, compiler, runtime, tooling, and documentation changes.
 ---
 
 # Changelog
@@ -9,7 +9,7 @@ The changelog summarizes user-visible changes by release. It should cover langua
 
 ## v0.1.0
 
-Initial documentation target for the rsts language and tooling.
+Initial documentation target for the tyrus language and tooling.
 
 ### Documentation
 

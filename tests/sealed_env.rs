@@ -34,7 +34,7 @@ impl SealedProject {
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir_all(&config_home).unwrap();
         fs::write(
-            root.join("rsts.json"),
+            root.join("tyrus.json"),
             format!(
                 r#"{{
   "project": {{
@@ -54,7 +54,7 @@ impl SealedProject {
         )
         .unwrap();
         fs::write(root.join(".env"), env_file).unwrap();
-        fs::write(root.join("src/main.rsts"), main).unwrap();
+        fs::write(root.join("src/main.tyr"), main).unwrap();
         Self {
             root,
             config_home,
@@ -63,7 +63,7 @@ impl SealedProject {
     }
 
     fn build(&self) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_rsts"))
+        Command::new(env!("CARGO_BIN_EXE_tyrus"))
             .arg("build")
             .current_dir(&self.root)
             .env("XDG_CONFIG_HOME", &self.config_home)
@@ -157,9 +157,9 @@ fn a_sealed_build_embeds_the_secret_in_neither_the_binary_nor_the_artifact() {
 fn a_process_environment_variable_does_not_override_a_sealed_value() {
     let project = SealedProject::new(
         "no-override",
-        "@type(string)\n@in([\"development\", \"production\"])\nRSTS_ENV=production\n",
+        "@type(string)\n@in([\"development\", \"production\"])\nTYRUS_ENV=production\n",
         r#"const main = (): void => {
-    console.log(process.env.RSTS_ENV);
+    console.log(process.env.TYRUS_ENV);
 };
 "#,
     );
@@ -173,7 +173,7 @@ fn a_process_environment_variable_does_not_override_a_sealed_value() {
 
     // The same variable, set in the environment the binary runs in, with a value
     // the sealed env does not hold.
-    let output = project.run(&[("RSTS_ENV", "development")]);
+    let output = project.run(&[("TYRUS_ENV", "development")]);
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
@@ -256,7 +256,7 @@ fn a_binary_rejects_a_sealed_artifact_sealed_under_another_key() {
 
     // A new key pair reseals the env under a fingerprint the first binary does
     // not carry.
-    let rotate = Command::new(env!("CARGO_BIN_EXE_rsts"))
+    let rotate = Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .arg("build")
         .arg("--rotate-seal-key")
         .current_dir(&project.root)

@@ -1,14 +1,14 @@
 ---
 title: number
-description: Lee entrada numérica de punto flotante mediante rsts:cli.
+description: Lee entrada numérica de punto flotante mediante tyrus:cli.
 ---
 
 # number
 
 `number` lee un valor de punto flotante y retorna `f64`.
 
-```rsts
-import { number } from "rsts:cli";
+```tyrus
+import { number } from "tyrus:cli";
 
 const ratio: f64 = number({
     message: "Ratio?",
@@ -18,6 +18,6 @@ const ratio: f64 = number({
 
 ## Firma
 
-```rsts
+```tyrus
 number(options: NumberOptions): f64
 ```

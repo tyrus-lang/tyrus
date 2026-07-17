@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
 # Update every editor integration after changing the compiler, the LSP, the
-# lexicon (`rsts_core::keywords`), or the tree-sitter grammar.
+# lexicon (`tyrus_core::keywords`), or the tree-sitter grammar.
 #
-# The language intelligence itself is served by `rsts lsp` (build it with
-# `scripts/rsts`). This script only refreshes the per-editor artifacts:
+# The language intelligence itself is served by `tyrus lsp` (build it with
+# `scripts/tyrus`). This script only refreshes the per-editor artifacts:
 #   1. regenerates the generated highlight artifacts from the lexicon (xtask)
 #      and verifies they are in sync (xtask --check);
 #   2. regenerates the tree-sitter parser from grammar.js;
@@ -30,7 +30,7 @@ else
     ts=()
 fi
 if [[ ${#ts[@]} -gt 0 ]]; then
-    (cd "${project_dir}/editors/tree-sitter-rsts" && "${ts[@]}" generate)
+    (cd "${project_dir}/editors/tree-sitter-tyrus" && "${ts[@]}" generate)
 else
     echo "    skipped: install the tree-sitter CLI (npm i -g tree-sitter-cli) to regenerate the parser"
 fi
@@ -44,9 +44,9 @@ fi
 
 cat <<'EOF'
 ==> Neovim, Zed and WebStorm load their files directly from this repo, so just reload:
-    Neovim  : reopen a .rsts buffer (:e) to pick up the regenerated syntax/rsts.vim.
+    Neovim  : reopen a .tyr buffer (:e) to pick up the regenerated syntax/tyrus.vim.
     Zed     : run "zed: reload extensions" (the dev extension reads editors/zed).
-    WebStorm: restart the rsts server in LSP4IJ, or reopen the .rsts file.
+    WebStorm: restart the tyrus server in LSP4IJ, or reopen the .tyr file.
 
-The compiler and language server are updated separately by scripts/rsts.
+The compiler and language server are updated separately by scripts/tyrus.
 EOF

@@ -1,15 +1,15 @@
-# rsts Language Support
+# Tyrus Language Support
 
-<p align="center"><img src="https://titenq.com.br/rsts-logo.png" alt="rsts logo" width="160"></p>
+<p align="center"><img src="https://titenq.com.br/tyrus-logo.png" alt="tyrus logo" width="160"></p>
 
-Language Server integration, syntax highlighting, diagnostics, navigation, and IntelliSense for **rsts**.
+Language Server integration, syntax highlighting, diagnostics, navigation, and IntelliSense for **tyrus**.
 
 ## Features
 
 The extension currently provides:
 
-- Language Server startup through the `rsts lsp` command;
-- parser, semantic, ownership, import, and type diagnostics from the native rsts analysis pipeline;
+- Language Server startup through the `tyrus lsp` command;
+- parser, semantic, ownership, import, and type diagnostics from the native tyrus analysis pipeline;
 - translucent full-line highlighting for errors and warnings while preserving the standard diagnostic underline;
 - completion for local symbols, imported symbols, native exports, and function call snippets;
 - member completion for arrays, strings, `RegExp`, `HttpRouter`, `HttpStatus`, and `HttpError`;
@@ -22,34 +22,34 @@ The extension currently provides:
 - Quick Fix code actions for identifiers that can be imported;
 - parameter name inlay hints at call sites;
 - semantic highlighting for words reserved for future language features;
-- document formatting through the language server (`rsts-fmt`), gated by `rsts.format.enable`;
-- hover, completion, signature help, and diagnostics for the declarative `rsts:http` API, including `HttpReply<T>`, `reply.status(HttpStatus.X).send(...)`, `reply.error(HttpError.X(...))`, and `HttpError.custom(status, errorCode, message)`;
+- document formatting through the language server (`tyrus-fmt`), gated by `tyrus.format.enable`;
+- hover, completion, signature help, and diagnostics for the declarative `tyrus:http` API, including `HttpReply<T>`, `reply.status(HttpStatus.X).send(...)`, `reply.error(HttpError.X(...))`, and `HttpError.custom(status, errorCode, message)`;
 - keyword, literal, primitive type, native type, interface, and type alias completions;
 - syntax highlighting and completions for the full numeric type set: `i32`, `i64`, `i128`, `isize`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`, and `f128`;
 - syntax highlighting and language server support for `as const` const assertions and `readonly` type annotations;
 - syntax highlighting and LSP diagnostics for optional object properties, excess object properties, and immutable object updates;
-- language registration for `.rsts` files;
+- language registration for `.tyr` files;
 - syntax highlighting through the bundled TextMate grammar;
 - editor configuration for comments, brackets, auto-closing pairs, surrounding pairs, and indentation;
-- rsts branding for the installed extension and a language icon for `.rsts` files when the active file icon theme honors language-contributed icons;
-- JSON Schema validation, hover, and completion for `rsts-fmt.json` and `rsts-lint.json`.
+- tyrus branding for the installed extension and a language icon for `.tyr` files when the active file icon theme honors language-contributed icons;
+- JSON Schema validation, hover, and completion for `tyrus-fmt.json` and `tyrus-lint.json`.
 
 ## Configuration
 
-For `.rsts` files, the extension automatically provides these defaults without writing them to the user or workspace `settings.json`:
+For `.tyr` files, the extension automatically provides these defaults without writing them to the user or workspace `settings.json`:
 
 ```json
-"[rsts]": {
-  "editor.defaultFormatter": "rsts.rsts-language-support",
+"[tyrus]": {
+  "editor.defaultFormatter": "tyrus.tyr-language-support",
   "editor.formatOnSave": true
 }
 ```
 
-User and workspace settings still take precedence. Open VS Code Settings with `Ctrl+,` and search for `rsts`, or use `@ext:rsts.rsts-language-support` to show only this extension's settings.
+User and workspace settings still take precedence. Open VS Code Settings with `Ctrl+,` and search for `tyrus`, or use `@ext:tyrus.tyr-language-support` to show only this extension's settings.
 
-- `rsts.server.path`: path to the `rsts` executable used to start `rsts lsp`. Defaults to `rsts`.
-- `rsts.format.enable`: enables the `.rsts` document formatter. Defaults to `true`.
-- `rsts.diagnostics.highlightWholeLine`: highlights the full line behind errors and warnings while preserving the standard diagnostic underline. Defaults to `true`; set it to `false` to use only the editor's standard diagnostic presentation.
+- `tyrus.server.path`: path to the `tyrus` executable used to start `tyrus lsp`. Defaults to `tyrus`.
+- `tyrus.format.enable`: enables the `.tyr` document formatter. Defaults to `true`.
+- `tyrus.diagnostics.highlightWholeLine`: highlights the full line behind errors and warnings while preserving the standard diagnostic underline. Defaults to `true`; set it to `false` to use only the editor's standard diagnostic presentation.
 
 ### Disable Full-Line Diagnostic Highlighting
 
@@ -57,8 +57,8 @@ To keep only the standard diagnostic underline, add this setting to the user or 
 
 ```json
 {
-  "rsts.diagnostics.highlightWholeLine": false
+  "tyrus.diagnostics.highlightWholeLine": false
 }
 ```
 
-To change it through the Settings UI, press `Ctrl+,`, search for `rsts`, find **Rsts › Diagnostics: Highlight Whole Line**, and clear the checkbox. The change applies immediately.
+To change it through the Settings UI, press `Ctrl+,`, search for `tyrus`, find **Tyrus › Diagnostics: Highlight Whole Line**, and clear the checkbox. The change applies immediately.

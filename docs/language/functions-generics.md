@@ -5,11 +5,11 @@ description: Arrow functions, function values, closures, generic functions, cons
 
 # Functions, Closures, and Generics
 
-rsts uses TypeScript-style arrow functions and native function values.
+tyrus uses TypeScript-style arrow functions and native function values.
 
 ## Functions
 
-```rsts
+```tyrus
 const add = (a: i32, b: i32): i32 => {
     return a + b;
 };
@@ -26,7 +26,7 @@ Function signatures include parameter and return types. Expression bodies return
 
 ## Function Values
 
-```rsts
+```tyrus
 const double: (i32) => i32 = (value: i32): i32 => value * 2;
 const result: i32 = double(21);
 ```
@@ -35,7 +35,7 @@ Function values can be stored and called. They may capture lexical values, subje
 
 A named function is itself a first-class value: it can be passed as an argument, aliased to another binding, and used as an array callback. A top-level `const name = (…) => …` declares a named function, so the same applies to it.
 
-```rsts
+```tyrus
 const double = (value: i32): i32 => value * 2;
 const apply = (f: (i32) => i32, v: i32): i32 => f(v);
 
@@ -47,7 +47,7 @@ const doubled: i32[] = numbers.map(double); // used as a callback
 
 A function can also return a function. The returned value keeps its function type, so a binding that receives it stays callable without an annotation.
 
-```rsts
+```tyrus
 const makeAdder = (base: i32): (value: i32) => i32 => {
     return (value: i32): i32 => base + value;
 };
@@ -59,7 +59,7 @@ console.log(add5(3)); // 8
 
 ## Mutable Parameters
 
-```rsts
+```tyrus
 const increment = (mut n: i32): i32 => {
     n += 1;
     return n;
@@ -70,7 +70,7 @@ const increment = (mut n: i32): i32 => {
 
 ## Rest Parameters
 
-```rsts
+```tyrus
 const sum = (...values: i32[]): i32 => {
     let total: i32 = 0;
 
@@ -91,7 +91,7 @@ A rest parameter (`...name: T[]`) must be the last parameter and collects the tr
 
 ## Closures
 
-```rsts
+```tyrus
 const factor: i32 = 3;
 const offset: i32 = 2;
 const transform: (i32) => i32 = (value: i32): i32 => value * factor + offset;
@@ -102,12 +102,12 @@ Function values use a native closure representation with a function pointer and 
 
 ## Generics
 
-```rsts
+```tyrus
 const identity = <T>(value: T): T => value;
 const first = <T extends string>(value: T): T => value;
 
 const number: i32 = identity<i32>(42);
-const message: string = identity("rsts");
+const message: string = identity("tyrus");
 const constrained: string = first("native");
 ```
 

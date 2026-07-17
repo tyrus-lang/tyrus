@@ -1,14 +1,14 @@
 ---
 title: password
-description: Leia entrada secreta oculta por rsts:cli.
+description: Leia entrada secreta oculta por tyrus:cli.
 ---
 
 # password
 
 `password` lê entrada oculta do terminal e pode pedir confirmação.
 
-```rsts
-import { password } from "rsts:cli";
+```tyrus
+import { password } from "tyrus:cli";
 
 const secret: string = password({
     message: "Type a password",
@@ -19,6 +19,6 @@ const secret: string = password({
 
 ## Assinatura
 
-```rsts
+```tyrus
 password(options: PasswordOptions): string
 ```

@@ -1,11 +1,11 @@
 ---
 title: Mantenimiento de la Documentación
-description: Checklist de release y política de mantenimiento para el sitio de documentación de rsts.
+description: Checklist de release y política de mantenimiento para el sitio de documentación de tyrus.
 ---
 
 # Mantenimiento de la Documentación
 
-La documentación de rsts se versiona junto con el compilador y el runtime. La documentación actual vive en `docs/`, los releases archivados se generan a partir de Git tags, y el sitio publicado debe exponer la documentación estable más reciente en `/`.
+La documentación de tyrus se versiona junto con el compilador y el runtime. La documentación actual vive en `docs/`, los releases archivados se generan a partir de Git tags, y el sitio publicado debe exponer la documentación estable más reciente en `/`.
 
 ## Ownership
 
@@ -34,4 +34,4 @@ El ownership de traducción sigue la misma regla hasta que existan mantenedores 
 
 ## Referencia Generada en el Futuro
 
-La documentación de referencia generada queda intencionalmente diferida hasta que rsts exponga metadata estable del compilador o del LSP. El generador futuro debe leer exports estructurados de módulos, firmas, códigos de diagnóstico y ejemplos en vez de hacer scraping de Markdown o comentarios en el código.
+La documentación de referencia generada queda intencionalmente diferida hasta que tyrus exponga metadata estable del compilador o del LSP. El generador futuro debe leer exports estructurados de módulos, firmas, códigos de diagnóstico y ejemplos en vez de hacer scraping de Markdown o comentarios en el código.

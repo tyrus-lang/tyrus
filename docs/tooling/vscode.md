@@ -1,37 +1,37 @@
 ---
 title: VS Code
-description: rsts editing experience in VS Code with diagnostics, completion, hover, inlay hints, semantic tokens, and Quick Fixes.
+description: tyrus editing experience in VS Code with diagnostics, completion, hover, inlay hints, semantic tokens, and Quick Fixes.
 ---
 
 # VS Code
 
-The VS Code extension is a client for the shared `rsts lsp` server. It should feel like a native language experience while keeping semantic rules in the compiler and Language Server.
+The VS Code extension is a client for the shared `tyrus lsp` server. It should feel like a native language experience while keeping semantic rules in the compiler and Language Server.
 
 ## Install and Open
 
-Build or install the extension from `editors/vscode`, then open a project that contains `.rsts` files.
+Build or install the extension from `editors/vscode`, then open a project that contains `.tyr` files.
 
 ```bash
 cd editors/vscode
 npm run package
-code --install-extension rsts-language-support-*.vsix
+code --install-extension tyrus-language-support-*.vsix
 ```
 
-The extension automatically selects itself as the default formatter for `.rsts` files and enables format on save. These defaults do not add entries to `settings.json`, and explicit user or workspace settings take precedence. Open Settings with `Ctrl+,` and search for `rsts`, or search for `@ext:rsts.rsts-language-support` to show only the extension settings.
+The extension automatically selects itself as the default formatter for `.tyr` files and enables format on save. These defaults do not add entries to `settings.json`, and explicit user or workspace settings take precedence. Open Settings with `Ctrl+,` and search for `tyrus`, or search for `@ext:tyrus.tyr-language-support` to show only the extension settings.
 
-The rsts logo identifies the extension in the Extensions view, and `.rsts` files expose the rsts language icon in the Explorer. A third-party file icon theme may intentionally replace language-contributed icons with its own artwork.
+The tyrus logo identifies the extension in the Extensions view, and `.tyr` files expose the tyrus language icon in the Explorer. A third-party file icon theme may intentionally replace language-contributed icons with its own artwork.
 
 ::: tip Shared intelligence
-VS Code, Neovim, Zed, and IntelliJ/WebStorm should receive the same diagnostics and code intelligence from `rsts lsp`.
+VS Code, Neovim, Zed, and IntelliJ/WebStorm should receive the same diagnostics and code intelligence from `tyrus lsp`.
 :::
 
 ## Diagnostics
 
 Compiler and linter diagnostics appear as squiggles in the editor and in the Problems panel. By default, the extension also adds a translucent full-line background: red for errors and yellow for warnings. The squiggle and its precise source range remain visible.
 
-Set `rsts.diagnostics.highlightWholeLine` to `false` in `settings.json` to disable the full-line background without changing diagnostics. Alternatively, press `Ctrl+,`, search for `rsts`, find **Rsts › Diagnostics: Highlight Whole Line**, and clear the checkbox.
+Set `tyrus.diagnostics.highlightWholeLine` to `false` in `settings.json` to disable the full-line background without changing diagnostics. Alternatively, press `Ctrl+,`, search for `tyrus`, find **Tyrus › Diagnostics: Highlight Whole Line**, and clear the checkbox.
 
-```rsts
+```tyrus
 const maxUsers: u32 = "100"; // [!code error]
 let retries: i32 = 3; // [!code warning]
 console.log(retries);
@@ -43,14 +43,14 @@ Expected editor feedback:
 |--------|----------|---------|
 | Compiler | Error | `expected i32, found string` |
 | Linter | Warning | `retries is never reassigned` |
-| Formatter/lint config schema | Error or warning | Unknown or invalid `rsts-fmt.json` and `rsts-lint.json` keys. |
+| Formatter/lint config schema | Error or warning | Unknown or invalid `tyrus-fmt.json` and `tyrus-lint.json` keys. |
 
 ## Completion
 
 Completion includes local symbols, imported symbols, native module exports, keywords, primitive types, validator decorators, object fields, and members for arrays, strings, `RegExp`, `HttpRouter`, `HttpStatus`, and `HttpError`.
 
-```rsts
-import { HttpStatus } from "rsts:http";
+```tyrus
+import { HttpStatus } from "tyrus:http";
 
 reply.status(HttpStatus.); // [!code focus]
 ```
@@ -59,8 +59,8 @@ reply.status(HttpStatus.); // [!code focus]
 
 Hover shows inferred types, native import signatures, interface fields, validator documentation, and diagnostics. Signature help shows parameter names and the active argument while filling a call.
 
-```rsts
-import { readFileSync } from "rsts:fs";
+```tyrus
+import { readFileSync } from "tyrus:fs";
 
 const contents = readFileSync("README.md", "utf8");
 ```
@@ -75,7 +75,7 @@ readFileSync: (path: string, encoding: string) => string
 
 The Language Server provides parameter-name inlay hints and inferred-type hints.
 
-```rsts
+```tyrus
 const names = ["Ada", "Grace"];
 sendEmail("ada@example.com", "Welcome");
 ```

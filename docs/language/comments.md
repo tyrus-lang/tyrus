@@ -1,22 +1,22 @@
 ---
 title: Comments
-description: Line comments, block comments, and documentation comments in rsts.
+description: Line comments, block comments, and documentation comments in tyrus.
 ---
 
 # Comments
 
-rsts supports TypeScript-style comments. Comments are discarded by the lexer and do not affect semantic analysis or native code generation.
+tyrus supports TypeScript-style comments. Comments are discarded by the lexer and do not affect semantic analysis or native code generation.
 
 ## Line Comments
 
-```rsts
+```tyrus
 // A line comment continues to the end of the current line.
 const enabled: boolean = true;
 ```
 
 ## Block Comments
 
-```rsts
+```tyrus
 /* A block comment may span
    more than one physical line. */
 const retries: u32 = 3;
@@ -26,7 +26,7 @@ const retries: u32 = 3;
 
 Documentation comments attach structured text to declarations. The Language Server uses them in hover and completion.
 
-```rsts
+```tyrus
 /**
  * Sends a welcome message.
  * @param email Destination e-mail address.
@@ -43,7 +43,7 @@ Supported tags include `@param`, `@returns`, `@deprecated`, and `@example`.
 Comment delimiters inside quoted strings and template literals are string content, not comments.
 :::
 
-```rsts
+```tyrus
 const marker: string = "/* not a comment */";
 const line: string = "// also not a comment";
 ```

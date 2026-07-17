@@ -1,5 +1,5 @@
 {
-  "name": "rsts",
+  "name": "tyrus",
   "version": "1.0.0",
   "description": "**TypeScript syntax. Rust semantics.**",
   "private": true,
@@ -14,16 +14,16 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/titenq/rsts.git"
+    "url": "git+https://github.com/titenq/tyrus.git"
   },
   "keywords": [],
   "author": "TitenQ <titenq@gmail.com> (https://github.com/titenq)",
   "license": "MIT",
   "type": "module",
   "bugs": {
-    "url": "https://github.com/titenq/rsts/issues"
+    "url": "https://github.com/titenq/tyrus/issues"
   },
-  "homepage": "https://github.com/titenq/rsts#readme",
+  "homepage": "https://github.com/titenq/tyrus#readme",
   "devDependencies": {
     "@types/node": "^26.1.1",
     "vitepress": "^2.0.0-alpha.18",

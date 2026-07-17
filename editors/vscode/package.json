@@ -1,14 +1,14 @@
 {
-  "name": "rsts-language-support",
-  "displayName": "rsts Language Support",
-  "description": "Language Server integration, syntax highlighting, diagnostics, navigation, and IntelliSense for rsts.",
+  "name": "tyrus-language-support",
+  "displayName": "Tyrus Language Support",
+  "description": "Language Server integration, syntax highlighting, diagnostics, navigation, and IntelliSense for Tyrus.",
   "version": "0.2.0",
-  "publisher": "rsts",
-  "icon": "images/rsts-logo.png",
+  "publisher": "tyrus",
+  "icon": "images/tyrus-logo.png",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/titenq/rsts.git",
+    "url": "https://github.com/titenq/tyrus.git",
     "directory": "editors/vscode"
   },
   "engines": {
@@ -20,14 +20,14 @@
     "Linters"
   ],
   "keywords": [
-    "rsts",
+    "tyrus",
     "language",
     "language-server",
     "lsp"
   ],
   "main": "./dist/extension.js",
   "scripts": {
-    "check": "tsc --noEmit && node scripts/check-rsts-fmt-schema.mjs && node scripts/check-rsts-lint-schema.mjs",
+    "check": "tsc --noEmit && node scripts/check-tyrus-fmt-schema.mjs && node scripts/check-tyrus-lint-schema.mjs",
     "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --minify --tree-shaking=true --legal-comments=none --outfile=dist/extension.js",
     "watch": "npm run build -- --watch",
     "package": "npm run check && npm run build && vsce package --no-dependencies"
@@ -35,24 +35,24 @@
   "contributes": {
     "languages": [
       {
-        "id": "rsts",
+        "id": "tyrus",
         "aliases": [
-          "rsts",
-          "RSTS"
+          "tyrus",
+          "TYRUS"
         ],
         "extensions": [
-          ".rsts"
+          ".tyr"
         ],
         "icon": {
-          "light": "./images/rsts-file.png",
-          "dark": "./images/rsts-file.png"
+          "light": "./images/tyrus-file.png",
+          "dark": "./images/tyrus-file.png"
         },
         "configuration": "./language-configuration.json"
       },
       {
-        "id": "rsts-env",
+        "id": "tyrus-env",
         "aliases": [
-          "rsts .env"
+          "tyrus .env"
         ],
         "filenames": [
           ".env"
@@ -65,32 +65,32 @@
     ],
     "grammars": [
       {
-        "language": "rsts",
-        "scopeName": "source.rsts",
-        "path": "./syntaxes/rsts.tmLanguage.json"
+        "language": "tyrus",
+        "scopeName": "source.tyr",
+        "path": "./syntaxes/tyrus.tmLanguage.json"
       },
       {
-        "language": "rsts-env",
-        "scopeName": "source.rsts-env",
-        "path": "./syntaxes/rsts-env.tmLanguage.json"
+        "language": "tyrus-env",
+        "scopeName": "source.tyr-env",
+        "path": "./syntaxes/tyrus-env.tmLanguage.json"
       }
     ],
     "configuration": {
-      "title": "rsts",
+      "title": "Tyrus",
       "properties": {
-        "rsts.server.path": {
+        "tyrus.server.path": {
           "type": "string",
-          "default": "rsts",
+          "default": "tyrus",
           "scope": "machine",
-          "description": "Path to the rsts executable used to start `rsts lsp`."
+          "description": "Path to the tyrus executable used to start `tyrus lsp`."
         },
-        "rsts.format.enable": {
+        "tyrus.format.enable": {
           "type": "boolean",
           "default": true,
           "scope": "resource",
-          "description": "Enable/disable the rsts formatter. When enabled, the extension registers a DocumentFormattingEditProvider for .rsts files."
+          "description": "Enable/disable the tyrus formatter. When enabled, the extension registers a DocumentFormattingEditProvider for .tyr files."
         },
-        "rsts.diagnostics.highlightWholeLine": {
+        "tyrus.diagnostics.highlightWholeLine": {
           "type": "boolean",
           "default": true,
           "scope": "resource",
@@ -99,23 +99,23 @@
       }
     },
     "configurationDefaults": {
-      "[rsts]": {
-        "editor.defaultFormatter": "rsts.rsts-language-support",
+      "[tyrus]": {
+        "editor.defaultFormatter": "tyrus.tyr-language-support",
         "editor.formatOnSave": true
       }
     },
     "jsonValidation": [
       {
-        "fileMatch": "rsts.json",
-        "url": "./schemas/rsts.schema.json"
+        "fileMatch": "tyrus.json",
+        "url": "./schemas/tyrus.schema.json"
       },
       {
-        "fileMatch": "rsts-fmt.json",
-        "url": "./schemas/rsts-fmt.schema.json"
+        "fileMatch": "tyrus-fmt.json",
+        "url": "./schemas/tyrus-fmt.schema.json"
       },
       {
-        "fileMatch": "rsts-lint.json",
-        "url": "./schemas/rsts-lint.schema.json"
+        "fileMatch": "tyrus-lint.json",
+        "url": "./schemas/tyrus-lint.schema.json"
       }
     ],
     "semanticTokenTypes": [
@@ -127,10 +127,10 @@
     ],
     "semanticTokenScopes": [
       {
-        "language": "rsts",
+        "language": "tyrus",
         "scopes": {
-          "parameter": ["variable.parameter.rsts"],
-          "keyword": ["keyword.other.reserved.rsts"]
+          "parameter": ["variable.parameter.tyr"],
+          "keyword": ["keyword.other.reserved.tyr"]
         }
       }
     ]

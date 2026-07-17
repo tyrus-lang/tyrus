@@ -2578,116 +2578,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rsts"
-version = "0.1.0"
-dependencies = [
- "age",
- "directories",
- "inquire",
- "rsts-codegen",
- "rsts-core",
- "rsts-fmt",
- "rsts-lint",
- "rsts-lsp",
- "rsts-runtime",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "zeroize",
-]
-
-[[package]]
-name = "rsts-codegen"
-version = "0.1.0"
-dependencies = [
- "inkwell",
- "logos",
- "rsts-core",
-]
-
-[[package]]
-name = "rsts-core"
-version = "0.1.0"
-dependencies = [
- "anstyle",
- "bytesize",
- "logos",
- "regex",
- "rsts-validators",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "rsts-fmt"
-version = "0.1.0"
-dependencies = [
- "logos",
- "rsts-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "rsts-lint"
-version = "0.1.0"
-dependencies = [
- "logos",
- "rsts-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "rsts-lsp"
-version = "0.1.0"
-dependencies = [
- "logos",
- "rsts-core",
- "rsts-fmt",
- "rsts-lint",
- "serde_json",
- "tokio",
- "tower-lsp",
-]
-
-[[package]]
-name = "rsts-runtime"
-version = "0.1.0"
-dependencies = [
- "aes-gcm 0.11.0",
- "age",
- "argon2",
- "axum",
- "criterion",
- "directories",
- "figlet-rs",
- "futures-util",
- "getrandom 0.4.3",
- "hmac 0.13.0",
- "inquire",
- "jsonwebtoken",
- "md-5",
- "rand 0.10.2",
- "regex",
- "reqwest",
- "rsts-validators",
- "serde_json",
- "sha2 0.11.0",
- "subtle",
- "tokio",
- "tower 0.5.3",
- "tower-http 0.7.0",
- "ulid",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "rsts-validators"
-version = "0.1.0"
-
-[[package]]
 name = "rust-embed"
 version = "8.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3534,6 +3424,116 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
+name = "tyrus"
+version = "0.1.0"
+dependencies = [
+ "age",
+ "directories",
+ "inquire",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tyrus-codegen",
+ "tyrus-core",
+ "tyrus-fmt",
+ "tyrus-lint",
+ "tyrus-lsp",
+ "tyrus-runtime",
+ "zeroize",
+]
+
+[[package]]
+name = "tyrus-codegen"
+version = "0.1.0"
+dependencies = [
+ "inkwell",
+ "logos",
+ "tyrus-core",
+]
+
+[[package]]
+name = "tyrus-core"
+version = "0.1.0"
+dependencies = [
+ "anstyle",
+ "bytesize",
+ "logos",
+ "regex",
+ "serde",
+ "serde_json",
+ "tyrus-validators",
+]
+
+[[package]]
+name = "tyrus-fmt"
+version = "0.1.0"
+dependencies = [
+ "logos",
+ "serde",
+ "serde_json",
+ "tyrus-core",
+]
+
+[[package]]
+name = "tyrus-lint"
+version = "0.1.0"
+dependencies = [
+ "logos",
+ "serde",
+ "serde_json",
+ "tyrus-core",
+]
+
+[[package]]
+name = "tyrus-lsp"
+version = "0.1.0"
+dependencies = [
+ "logos",
+ "serde_json",
+ "tokio",
+ "tower-lsp",
+ "tyrus-core",
+ "tyrus-fmt",
+ "tyrus-lint",
+]
+
+[[package]]
+name = "tyrus-runtime"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm 0.11.0",
+ "age",
+ "argon2",
+ "axum",
+ "criterion",
+ "directories",
+ "figlet-rs",
+ "futures-util",
+ "getrandom 0.4.3",
+ "hmac 0.13.0",
+ "inquire",
+ "jsonwebtoken",
+ "md-5",
+ "rand 0.10.2",
+ "regex",
+ "reqwest",
+ "serde_json",
+ "sha2 0.11.0",
+ "subtle",
+ "tokio",
+ "tower 0.5.3",
+ "tower-http 0.7.0",
+ "tyrus-validators",
+ "ulid",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "tyrus-validators"
+version = "0.1.0"
+
+[[package]]
 name = "ulid"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3917,7 +3917,7 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
- "rsts-core",
+ "tyrus-core",
 ]
 
 [[package]]

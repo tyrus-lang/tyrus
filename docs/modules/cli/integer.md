@@ -1,14 +1,14 @@
 ---
 title: integer
-description: Read integer input through rsts:cli.
+description: Read integer input through tyrus:cli.
 ---
 
 # integer
 
 `integer` reads an integer value and returns `i64`.
 
-```rsts
-import { integer } from "rsts:cli";
+```tyrus
+import { integer } from "tyrus:cli";
 
 const workers: i64 = integer({
     message: "Worker count?",
@@ -20,6 +20,6 @@ const workers: i64 = integer({
 
 ## Signature
 
-```rsts
+```tyrus
 integer(options: IntegerOptions): i64
 ```

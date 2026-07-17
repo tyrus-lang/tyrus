@@ -1,11 +1,11 @@
 ---
 title: Documentation Maintenance
-description: Release checklist and maintenance policy for the rsts documentation site.
+description: Release checklist and maintenance policy for the tyrus documentation site.
 ---
 
 # Documentation Maintenance
 
-The rsts documentation is versioned with the compiler and runtime. Current documentation lives in `docs/`, archived releases are generated from Git tags, and the published site should expose the latest stable documentation at `/`.
+The tyrus documentation is versioned with the compiler and runtime. Current documentation lives in `docs/`, archived releases are generated from Git tags, and the published site should expose the latest stable documentation at `/`.
 
 ## Ownership
 
@@ -34,4 +34,4 @@ Translation ownership follows the same rule until dedicated translation maintain
 
 ## Future Generated Reference
 
-Generated reference documentation is intentionally deferred until rsts exposes stable compiler or LSP metadata. The future generator should read structured module exports, signatures, diagnostic codes, and examples instead of scraping Markdown or source comments.
+Generated reference documentation is intentionally deferred until tyrus exposes stable compiler or LSP metadata. The future generator should read structured module exports, signatures, diagnostic codes, and examples instead of scraping Markdown or source comments.

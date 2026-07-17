@@ -5,11 +5,11 @@ description: Interfaces, type aliases, campos opcionais e readonly, updates de o
 
 # Objetos e Interfaces
 
-rsts usa sintaxe de objeto no estilo TypeScript, mas interfaces nomeadas e aliases de objeto fazem lowering para layouts de struct nativos.
+tyrus usa sintaxe de objeto no estilo TypeScript, mas interfaces nomeadas e aliases de objeto fazem lowering para layouts de struct nativos.
 
 ## Interfaces
 
-```rsts
+```tyrus
 interface User {
     readonly id: i32;
     name: string;
@@ -35,7 +35,7 @@ const renamed: User = {
 
 Um campo pode ser atribuído no lugar com `object.field = value`, incluindo as formas compostas como `+=`, através de receptores aninhados e em elementos indexados.
 
-```rsts
+```tyrus
 interface Point {
     x: i64;
     y: i64;
@@ -52,7 +52,7 @@ A atribuição no lugar exige um binding mutável: um binding `const` é profund
 
 Uma interface pode `extend` uma ou mais outras interfaces para herdar seus campos. A interface filha exige todos os campos herdados mais os próprios, então um valor do tipo filho precisa fornecer todos eles. A herança só faz merge de campos — ela não torna a filha atribuível à pai (veja o layout nominal abaixo).
 
-```rsts
+```tyrus
 interface Age {
     age: u32;
 }
@@ -72,9 +72,9 @@ const onlyAge: JustAge = { age: 25 };
 
 ## Layout Nativo Nominal
 
-Diferente de TypeScript, rsts não trata todo formato de objeto compatível como intercambiável. Interfaces são tipos produto nativos nomeados, então passar um `CompleteUser` onde `SummaryUser` é esperado exige um objeto de conversão explícito.
+Diferente de TypeScript, tyrus não trata todo formato de objeto compatível como intercambiável. Interfaces são tipos produto nativos nomeados, então passar um `CompleteUser` onde `SummaryUser` é esperado exige um objeto de conversão explícito.
 
-```rsts
+```tyrus
 interface SummaryUser {
     id: i32;
 }
@@ -90,7 +90,7 @@ const summary: SummaryUser = { id: complete.id };
 
 Para guardar valores de várias formas numa mesma coleção, use uma tagged union com um campo discriminante literal e `match` em vez de uma interface base compartilhada — ela preserva os campos de cada variante e mantém a exaustividade:
 
-```rsts
+```tyrus
 type User =
     | { kind: "admin"; name: string; permissions: string }
     | { kind: "guest"; name: string; expiresAt: i64 };
@@ -111,7 +111,7 @@ const users: User[] = [
 
 ## Type Aliases
 
-```rsts
+```tyrus
 type Point = {
     x: i32;
     y: i32;
@@ -122,9 +122,9 @@ Para formatos de objeto, `type` e `interface` são equivalentes no layout nativo
 
 ## Type Utilities
 
-rsts fornece utilities em tempo de compilação como `keyof`, `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, K>`, `Omit<T, K>`, `Record<K, T>`, conditional types, `infer`, `ReturnType<T>`, `Parameters<T>`, `Exclude<T, U>` e `Extract<T, U>`.
+tyrus fornece utilities em tempo de compilação como `keyof`, `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, K>`, `Omit<T, K>`, `Record<K, T>`, conditional types, `infer`, `ReturnType<T>`, `Parameters<T>`, `Exclude<T, U>` e `Extract<T, U>`.
 
-```rsts
+```tyrus
 interface Account {
     id: i32;
     email: string;
@@ -140,7 +140,7 @@ type HandlerResult = ReturnType<Handler>;
 
 ## Union Types
 
-```rsts
+```tyrus
 type Shape =
     | { kind: "circle"; radius: f64 }
     | { kind: "square"; size: f64 }

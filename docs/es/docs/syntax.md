@@ -1,16 +1,16 @@
 ---
 title: Vista General de la Sintaxis
-description: Una vista general corta de la sintaxis TypeScript-like usada por rsts.
+description: Una vista general corta de la sintaxis TypeScript-like usada por tyrus.
 ---
 
 # Vista General de la Sintaxis
 
-rsts mantiene sintaxis familiar de TypeScript cuando eso no debilita las garantías del lenguaje. El parser acepta una superficie con forma de TypeScript, mientras el análisis semántico aplica comprobaciones nativas de inicialización, nullability, ownership y flujo de control.
+tyrus mantiene sintaxis familiar de TypeScript cuando eso no debilita las garantías del lenguaje. El parser acepta una superficie con forma de TypeScript, mientras el análisis semántico aplica comprobaciones nativas de inicialización, nullability, ownership y flujo de control.
 
 ## Variables
 
-```rsts
-const name: string = "rsts";
+```tyrus
+const name: string = "tyrus";
 let count: i32 = 1;
 ```
 
@@ -18,7 +18,7 @@ Los bindings `const` son inmutables después de la inicialización. Los bindings
 
 ## Funciones
 
-```rsts
+```tyrus
 function add(left: i32, right: i32): i32 {
     return left + right;
 }
@@ -28,7 +28,7 @@ Las funciones usan tipos explícitos para parámetros y retorno. Una función qu
 
 ## Objetos
 
-```rsts
+```tyrus
 interface User {
     id: i32;
     name: string;
@@ -39,11 +39,11 @@ Las interfaces describen formas de objetos. Los literales de objeto se comprueba
 
 ## Módulos
 
-```rsts
-import { readFileSync } from "rsts:fs";
+```tyrus
+import { readFileSync } from "tyrus:fs";
 ```
 
-Las APIs nativas de runtime se importan por nombres de módulo estables `rsts:*` cuando la superficie está implementada.
+Las APIs nativas de runtime se importan por nombres de módulo estables `tyrus:*` cuando la superficie está implementada.
 
 ## Valores Predeterminados de Seguridad
 
@@ -53,7 +53,7 @@ Las APIs nativas de runtime se importan por nombres de módulo estables `rsts:*`
 
 ## Diferencias Intencionales con TypeScript
 
-- rsts no depende de Node.js ni del compilador TypeScript en runtime.
+- tyrus no depende de Node.js ni del compilador TypeScript en runtime.
 - APIs de runtime como filesystem, HTTP y futuros helpers con forma ECMAScript son recursos nativos del runtime.
 - Los valores opcionales usan la sintaxis familiar `T?`, `null`, `??` y narrowing en vez de exponer directamente `Option<T>` de Rust.
 - Algunas sintaxis compatibles con TypeScript se parsean antes de tener lowering completo a código nativo; las páginas experimentales lo indican explícitamente.

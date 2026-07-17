@@ -9,7 +9,7 @@ use directories::BaseDirs;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 
-const SEALED_HEADER: &str = "RSTS_ENV_SEALED_V1";
+const SEALED_HEADER: &str = "TYRUS_ENV_SEALED_V1";
 const FINGERPRINT_PREFIX: &str = "fingerprint:";
 
 pub struct SealedEnvBuild {
@@ -23,11 +23,11 @@ pub struct SealedEnvBuild {
 pub fn key_paths(project_name: &str) -> Result<(PathBuf, PathBuf), String> {
     let base_dirs = BaseDirs::new()
         .ok_or_else(|| "could not resolve the user configuration directory".to_string())?;
-    let key_dir = base_dirs.config_dir().join("rsts").join("keys");
+    let key_dir = base_dirs.config_dir().join("tyrus").join("keys");
     let key_name = sanitize_project_name(project_name);
     Ok((
-        key_dir.join(format!("{key_name}.rsts.key")),
-        key_dir.join(format!("{key_name}.rsts.pub")),
+        key_dir.join(format!("{key_name}.tyr.key")),
+        key_dir.join(format!("{key_name}.tyr.pub")),
     ))
 }
 
@@ -128,7 +128,7 @@ fn write_public_key(path: &Path, recipient: &str, fingerprint: &str) -> Result<(
     })?;
     fs::write(
         path,
-        format!("# rsts sealed env public recipient\n# fingerprint: {fingerprint}\n{recipient}\n"),
+        format!("# tyrus sealed env public recipient\n# fingerprint: {fingerprint}\n{recipient}\n"),
     )
     .map_err(|e| format!("could not write public seal key `{}`: {e}", path.display()))
 }

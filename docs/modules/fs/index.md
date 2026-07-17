@@ -1,16 +1,16 @@
 ---
-title: rsts:fs
-description: Native synchronous filesystem APIs backed by the rsts runtime.
+title: tyrus:fs
+description: Native synchronous filesystem APIs backed by the tyrus runtime.
 ---
 
-# rsts:fs
+# tyrus:fs
 
-`rsts:fs` exposes native filesystem operations backed by Rust `std::fs`. It is synchronous by design today, which makes it simple for scripts, project generators, and command-line tools.
+`tyrus:fs` exposes native filesystem operations backed by Rust `std::fs`. It is synchronous by design today, which makes it simple for scripts, project generators, and command-line tools.
 
 ## Imports
 
-```rsts
-import { readFileSync, writeFileSync } from "rsts:fs";
+```tyrus
+import { readFileSync, writeFileSync } from "tyrus:fs";
 ```
 
 ## Functions
@@ -26,10 +26,10 @@ Filesystem failures are runtime failures today. They print an error to stderr an
 
 ## Example
 
-```rsts
-import { readFileSync, writeFileSync } from "rsts:fs";
+```tyrus
+import { readFileSync, writeFileSync } from "tyrus:fs";
 
-writeFileSync("message.txt", "hello from rsts", "utf8");
+writeFileSync("message.txt", "hello from tyrus", "utf8");
 const message: string = readFileSync("message.txt", "utf8");
 
 console.log(message);

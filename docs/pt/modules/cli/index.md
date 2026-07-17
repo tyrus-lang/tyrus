@@ -1,16 +1,16 @@
 ---
-title: rsts:cli
-description: Helpers nativos de prompt interativo para programas CLI em rsts.
+title: tyrus:cli
+description: Helpers nativos de prompt interativo para programas CLI em tyrus.
 ---
 
-# rsts:cli
+# tyrus:cli
 
-`rsts:cli` contém helpers nativos de prompt para programas interativos de terminal. UI de prompt é chrome de terminal e deve ficar em stderr para manter stdout limpo para saída de dados.
+`tyrus:cli` contém helpers nativos de prompt para programas interativos de terminal. UI de prompt é chrome de terminal e deve ficar em stderr para manter stdout limpo para saída de dados.
 
 ## Imports
 
-```rsts
-import { confirm, input, integer, multiselect, number, password, select } from "rsts:cli";
+```tyrus
+import { confirm, input, integer, multiselect, number, password, select } from "tyrus:cli";
 ```
 
 ## Itens exportados
@@ -25,6 +25,6 @@ import { confirm, input, integer, multiselect, number, password, select } from "
 | [`number`](./number.md) | `(options: NumberOptions) => f64` | Lê um número de ponto flutuante. |
 | [`integer`](./integer.md) | `(options: IntegerOptions) => i64` | Lê um inteiro. |
 
-::: tip Estilo de texto fica em rsts:utils
-Use [`styleText`](../utils/style-text.md) e [`figlet`](../utils/figlet.md) de `rsts:utils` para banners e estilo ANSI.
+::: tip Estilo de texto fica em tyrus:utils
+Use [`styleText`](../utils/style-text.md) e [`figlet`](../utils/figlet.md) de `tyrus:utils` para banners e estilo ANSI.
 :::

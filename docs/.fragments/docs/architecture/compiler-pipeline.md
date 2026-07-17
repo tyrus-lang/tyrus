@@ -1,5 +1,5 @@
 ```text
-source.rsts
+source.tyr
     |
     v
 Lexer -> Parser -> Type Checker -> Borrow Checker 

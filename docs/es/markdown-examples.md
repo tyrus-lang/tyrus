@@ -106,7 +106,7 @@ Consulta la documentación de la [lista completa de extensiones de markdown](htt
 
 # Git Diff Simulator
 
-```rsts
+```tyrus
 function v1() {
   console.log("old version") // [!code --]
   console.log("new version") // [!code ++]
@@ -146,12 +146,12 @@ const focus = true; // [!code focus]
 const url = "http://localhost:3000"; // [!code warning]
 ```
 
-```rsts
+```tyrus
 const token = "12345"; // [!code error]
 const url = "http://localhost:3000"; // [!code warning]
 ```
 
-```rsts
+```tyrus
 const token = "12345"; // [!code error]
 const focus = true; // [!code focus]
 const url = "http://localhost:3000"; // [!code warning]

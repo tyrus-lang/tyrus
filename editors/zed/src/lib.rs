@@ -1,14 +1,14 @@
-//! Zed extension that starts the rsts language server. All language
+//! Zed extension that starts the tyrus language server. All language
 //! intelligence (diagnostics, completion, rename, references, signature help,
-//! semantic tokens, ...) comes from `rsts lsp`; this crate only launches it.
+//! semantic tokens, ...) comes from `tyrus lsp`; this crate only launches it.
 
 use zed_extension_api as zed;
 
-struct RstsExtension;
+struct TyrusExtension;
 
-impl zed::Extension for RstsExtension {
+impl zed::Extension for TyrusExtension {
     fn new() -> Self {
-        RstsExtension
+        TyrusExtension
     }
 
     fn language_server_command(
@@ -16,10 +16,10 @@ impl zed::Extension for RstsExtension {
         _language_server_id: &zed::LanguageServerId,
         worktree: &zed::Worktree,
     ) -> zed::Result<zed::Command> {
-        // Use the `rsts` binary from the project's environment / PATH.
+        // Use the `tyrus` binary from the project's environment / PATH.
         let path = worktree
-            .which("rsts")
-            .ok_or_else(|| "`rsts` was not found in PATH".to_string())?;
+            .which("tyrus")
+            .ok_or_else(|| "`tyrus` was not found in PATH".to_string())?;
         Ok(zed::Command {
             command: path,
             args: vec!["lsp".to_string()],
@@ -28,4 +28,4 @@ impl zed::Extension for RstsExtension {
     }
 }
 
-zed::register_extension!(RstsExtension);
+zed::register_extension!(TyrusExtension);

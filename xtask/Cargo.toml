@@ -7,4 +7,4 @@ publish = false
 description = "Workspace automation: generates per-editor artifacts from the compiler lexicon."
 
 [dependencies]
-rsts-core = { path = "../crates/rsts-core" }
+tyrus-core = { path = "../crates/tyrus-core" }

@@ -7,7 +7,7 @@ description: Literal switch statements, defaults, duplicate-case diagnostics, an
 
 `switch` is the familiar TypeScript-like control-flow statement for comparing one subject against literal cases.
 
-```rsts
+```tyrus
 const role: string = "admin";
 
 switch (role) {
@@ -31,7 +31,7 @@ Use `switch` when the subject is a primitive value and each branch is a literal 
 
 The linter reports repeated cases because the second branch is unreachable.
 
-```rsts
+```tyrus
 switch (role) {
     case "admin": {
         console.log("first");
@@ -46,7 +46,7 @@ switch (role) {
 
 Use [`match`](./pattern-matching.md) when the branch needs destructuring, guarded arms, or narrowing over a tagged union. Use `switch` to dispatch over an enum or a literal value.
 
-```rsts
+```tyrus
 enum PaymentStatus {
     Pending,
     Paid,

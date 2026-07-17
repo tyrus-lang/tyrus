@@ -1,25 +1,25 @@
 ---
 title: Linter
-description: Complete rsts-lint command, configuration, rule, and fix reference.
+description: Complete tyrus-lint command, configuration, rule, and fix reference.
 ---
 
 # Linter
 
-`rsts lint` reports style, correctness, safety, performance, and architecture diagnostics that are separate from compiler errors. The linter reads `rsts-lint.json` from the project root when it exists; omitted rules use their built-in default severity.
+`tyrus lint` reports style, correctness, safety, performance, and architecture diagnostics that are separate from compiler errors. The linter reads `tyrus-lint.json` from the project root when it exists; omitted rules use their built-in default severity.
 
 ## Commands
 
 ```bash
-rsts lint
-rsts lint --fix
-rsts lint --format json
-rsts lint --max-warnings 0
-rsts lint --explain no-unused-vars
-rsts lint --init
-rsts lint --default
+tyrus lint
+tyrus lint --fix
+tyrus lint --format json
+tyrus lint --max-warnings 0
+tyrus lint --explain no-unused-vars
+tyrus lint --init
+tyrus lint --default
 ```
 
-`--fix` applies deterministic safe fixes and then runs lint again. `--format json` emits machine-readable reports. `--max-warnings 0` is useful for CI. `--explain <rule>` prints the rule documentation in the terminal. `--init` creates or updates `rsts-lint.json` without changing configured severities. `--default` resets the file to built-in defaults.
+`--fix` applies deterministic safe fixes and then runs lint again. `--format json` emits machine-readable reports. `--max-warnings 0` is useful for CI. `--explain <rule>` prints the rule documentation in the terminal. `--init` creates or updates `tyrus-lint.json` without changing configured severities. `--default` resets the file to built-in defaults.
 
 ## Configuration
 
@@ -95,7 +95,7 @@ The file is a flat JSON object that maps rule names to severities. There is no `
 
 `exhaustive-match` requires a `match` over a closed type — a tagged union, a literal union, or a boolean — to cover every case. It is enforced by the compiler as `E0004`, so it reports even with the lint rule disabled.
 
-```rsts
+```tyrus
 type Result = { tag: "success"; data: string } | { tag: "error"; code: i32 };
 
 const handle = (result: Result): void => {
@@ -112,9 +112,9 @@ const handle = (result: Result): void => {
 
 ## Nullable Code
 
-rsts does not use the `null` literal in normal code. Express absence with `T?`, optional fields, optional parameters, and `??`.
+tyrus does not use the `null` literal in normal code. Express absence with `T?`, optional fields, optional parameters, and `??`.
 
-```rsts
+```tyrus
 interface Message {
     text?: string;
 }
@@ -125,10 +125,10 @@ const text: string = message.text ?? "default";
 
 ## API Architecture
 
-Projects created with `rsts new --target api` receive API-oriented lint defaults. Route modules declare routes, controllers translate HTTP boundaries, services contain business behavior, and repositories own direct database access.
+Projects created with `tyrus new --target api` receive API-oriented lint defaults. Route modules declare routes, controllers translate HTTP boundaries, services contain business behavior, and repositories own direct database access.
 
-```rsts
-import { HttpReply, HttpStatus } from "rsts:http";
+```tyrus
+import { HttpReply, HttpStatus } from "tyrus:http";
 
 interface CreatedUserResponse {
     ok: boolean;
@@ -144,8 +144,8 @@ export const createUserController = (request: EmptyRequest, reply: HttpReply<Cre
 Rules expose Quick Fixes when the edit is deterministic. `prefer-const` can rewrite `let` to `const`; `no-unused-imports` can remove unused import specifiers. Rules that require a design choice, such as renaming a shadowed variable, report help but do not invent an edit.
 
 ```diff
-- import { readFileSync, writeFileSync } from "rsts:fs";
-+ import { readFileSync } from "rsts:fs";
+- import { readFileSync, writeFileSync } from "tyrus:fs";
++ import { readFileSync } from "tyrus:fs";
 
 const text: string = readFileSync("README.md", "utf8");
 ```

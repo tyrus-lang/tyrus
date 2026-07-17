@@ -1,15 +1,15 @@
 ---
 title: Strings
-description: String literals, template literals, interpolation, multiline text, and literal string types in rsts.
+description: String literals, template literals, interpolation, multiline text, and literal string types in tyrus.
 ---
 
 # Strings
 
-`string` is the native UTF-8 text type in rsts. Source syntax follows familiar TypeScript shapes while the runtime implementation is native.
+`string` is the native UTF-8 text type in tyrus. Source syntax follows familiar TypeScript shapes while the runtime implementation is native.
 
 ## Quoted Strings
 
-```rsts
+```tyrus
 const doubleQuoted: string = "hello";
 const singleQuoted: string = 'hello';
 ```
@@ -20,7 +20,7 @@ The formatter normalizes quotes according to `quote_style`.
 
 Use template literals for interpolation and multiline text.
 
-```rsts
+```tyrus
 const name: string = "Ada";
 const greeting: string = `Hello, ${name}`;
 
@@ -32,7 +32,7 @@ line two`;
 
 String literals can participate in literal unions and tagged unions.
 
-```rsts
+```tyrus
 type Role = "admin" | "operator" | "viewer";
 
 interface Success {
@@ -49,7 +49,7 @@ Use literal strings for small closed text domains. Use `enum` when the domain ne
 
 Strings expose member completion in the Language Server and native runtime operations where implemented.
 
-```rsts
-const slug: string = " RSTS Docs ".trim().toLowerCase().replace(" ", "-");
+```tyrus
+const slug: string = " TYRUS Docs ".trim().toLowerCase().replace(" ", "-");
 const hasDocs: boolean = slug.includes("docs");
 ```

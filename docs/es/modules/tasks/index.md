@@ -1,11 +1,11 @@
 ---
 title: Tasks
-description: Suspende funciones async de rsts sin bloquear threads del executor.
+description: Suspende funciones async de tyrus sin bloquear threads del executor.
 ---
 
 # Tasks
 
-Importa utilidades de tareas async desde `rsts:tasks`.
+Importa utilidades de tareas async desde `tyrus:tasks`.
 
 ## `cancel`
 

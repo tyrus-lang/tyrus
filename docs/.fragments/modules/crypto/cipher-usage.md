@@ -1,5 +1,5 @@
-```rsts
-import { cipher, encodeUtf8, rand } from "rsts:crypto";
+```tyrus
+import { cipher, encodeUtf8, rand } from "tyrus:crypto";
 
 try {
     const key: u8[] = rand.randomBytes(32);
