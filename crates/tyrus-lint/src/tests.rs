@@ -703,12 +703,33 @@ const main = (): void => {
 }
 
 #[test]
-fn return_await_is_not_reported_while_it_is_required_to_unwrap_the_payload() {
+fn return_await_is_reported_and_fixed_after_direct_promise_adoption() {
     let source = "async function load(value: Promise<i32>): Promise<i32> { return await value; }";
     let diagnostics = lint_source(source, &LintConfig::default());
     let await_diagnostics = codes(&diagnostics, "no-unnecessary-await");
+    assert_eq!(await_diagnostics.len(), 1, "diagnostics: {diagnostics:#?}");
+    let fix = await_diagnostics[0]
+        .fix
+        .as_ref()
+        .expect("expected safe fix");
+    assert_eq!(&source[fix.range.clone()], "await");
+    assert_eq!(fix.replacement, "");
+}
+
+#[test]
+fn return_await_inside_try_is_not_reported_as_redundant() {
+    let source = r#"
+async function load(value: Promise<i32>): Promise<i32> {
+    try {
+        return await value;
+    } catch (_error: Error) {
+        return 0;
+    }
+}
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
     assert!(
-        await_diagnostics.is_empty(),
+        codes(&diagnostics, "no-unnecessary-await").is_empty(),
         "diagnostics: {diagnostics:#?}"
     );
 }

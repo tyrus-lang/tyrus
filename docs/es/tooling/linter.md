@@ -74,6 +74,7 @@ El archivo es un objeto JSON plano que mapea nombres de reglas a severidades. No
 | `no-string-concat-in-loop` | `warn` | performance | no | Detecta concatenación repetida de string dentro de loops. |
 | `no-uninitialized-variable` | `warn` | correctness | no | Expone diagnósticos de definite assignment para `let x: T;`. |
 | `no-unnecessary-allocation` | `info` | performance | no | Detecta asignaciones claramente innecesarias. |
+| `no-unnecessary-await` | `warn` | style | yes | Detecta y corrige delegación redundante con `return await promise`. |
 | `no-unnecessary-clone` | `warn` | performance | no | Detecta clones que podrían reemplazarse por borrows. |
 | `no-upward-imports` | `error` | safety | no | Prohíbe que capas inferiores de API importen capas superiores. |
 | `no-unreachable-code` | `error` | correctness | no | Detecta código después de `return`, `break`, `continue` o `throw`. |

@@ -1756,6 +1756,7 @@ impl<'ctx> Codegen<'ctx> {
             for item in round {
                 let Item::FnDecl {
                     name,
+                    is_async,
                     params,
                     ret_type,
                     body,
@@ -1764,7 +1765,15 @@ impl<'ctx> Codegen<'ctx> {
                 else {
                     continue;
                 };
-                match self.resolved_fn_ret_type(name, params, ret_type, body) {
+                let resolved = if *is_async {
+                    self.resolved_async_fn_ret_type(name, params, ret_type, body)
+                } else {
+                    self.resolved_fn_ret_type(name, params, ret_type, body)
+                };
+                match resolved {
+                    Ok(ret_type) if *is_async && name == "main" => {
+                        self.forward_declare_async_main(name, params, &ret_type)
+                    }
                     Ok(ret_type) => self.forward_declare_fn(name, params, &ret_type),
                     Err(_) => deferred.push(item),
                 }
@@ -1864,6 +1873,24 @@ impl<'ctx> Codegen<'ctx> {
                     "error: cannot infer the return type of `{name}`; annotate it explicitly, as in `function {name}(...): <type>`"
                 )
             })
+    }
+
+    fn resolved_async_fn_ret_type(
+        &self,
+        name: &str,
+        params: &[Param],
+        ret_type: &Type,
+        body: &[Stmt],
+    ) -> Result<Type, String> {
+        let inferred = self.resolved_fn_ret_type(name, params, ret_type, body)?;
+        if promise_payload_type(&inferred).is_some() {
+            Ok(inferred)
+        } else {
+            Ok(Type::Apply {
+                name: "Promise".to_string(),
+                args: vec![inferred],
+            })
+        }
     }
 
     pub(super) fn forward_declare_fn(&mut self, name: &str, params: &[Param], ret_type: &Type) {
@@ -2188,7 +2215,8 @@ impl<'ctx> Codegen<'ctx> {
                     return Ok(());
                 }
                 if *is_async {
-                    return self.emit_async_function(name, params, ret_type, body);
+                    let ret_type = self.resolved_async_fn_ret_type(name, params, ret_type, body)?;
+                    return self.emit_async_function(name, params, &ret_type, body);
                 }
                 let ret_type = &self.resolved_fn_ret_type(name, params, ret_type, body)?;
                 let fn_val = *self
@@ -7081,12 +7109,16 @@ fn validate_codegen_item(item: &Item) -> Result<(), String> {
             ..
         } => {
             if *is_async {
-                let Some(payload) = promise_payload_type(ret_type) else {
+                let payload = promise_payload_type(ret_type);
+                if !matches!(ret_type, Type::Infer) && payload.is_none() {
                     return Err(
                         "error: async codegen requires a `Promise<T>` return type".to_string()
                     );
-                };
-                if name == "main" && (!params.is_empty() || !matches!(payload, Type::Void)) {
+                }
+                if name == "main"
+                    && (!params.is_empty()
+                        || payload.is_some_and(|payload| !matches!(payload, Type::Void)))
+                {
                     return Err(
                         "error: `async main` must have no parameters and return `Promise<void>`"
                             .to_string(),

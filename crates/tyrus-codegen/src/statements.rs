@@ -448,6 +448,42 @@ impl<'ctx> Codegen<'ctx> {
                         .last()
                         .cloned()
                         .ok_or("internal: async return payload type is missing")?;
+                    if matches!(
+                        self.expr_type_hint(value).map(|ty| self.resolve_type(&ty)),
+                        Some(Type::Apply { name, args }) if name == "Promise" && args.len() == 1
+                    ) {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let source = self.emit_expr(value)?.into_pointer_value();
+                        self.emit_pending_finally(fn_val, false, None)?;
+                        if self.current_block_terminated() {
+                            return Ok(());
+                        }
+                        self.emit_pending_validation_cleanups(None);
+                        self.emit_owned_closure_cleanups(transferred_local)?;
+                        let adopt = self.declare_libc_fn(
+                            "tyrus_promise_adopt",
+                            &[pointer.into(), pointer.into()],
+                            Some(self.context.i32_type().into()),
+                        );
+                        self.builder
+                            .build_call(
+                                adopt,
+                                &[source.into(), result.into()],
+                                "async.return.adopt",
+                            )
+                            .unwrap();
+                        if !matches!(value.kind(), ExprKind::Ident(_)) {
+                            let free =
+                                self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+                            self.builder
+                                .build_call(free, &[source.into()], "async.return.release")
+                                .unwrap();
+                        }
+                        self.builder
+                            .build_return(Some(&self.context.i32_type().const_int(1, false)))
+                            .unwrap();
+                        return Ok(());
+                    }
                     let emitted = self.emit_expr_as(value, &expected)?;
                     self.emit_pending_finally(fn_val, false, None)?;
                     if self.current_block_terminated() {

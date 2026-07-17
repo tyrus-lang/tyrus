@@ -250,9 +250,9 @@ pub static RULES: &[RuleMeta] = &[
         name: "no-unnecessary-await",
         default: Severity::Warn,
         category: Category::Style,
-        fixable: false,
-        implemented: false,
-        description: "Reserved until async returns can adopt a Promise without changing the declared payload type.",
+        fixable: true,
+        implemented: true,
+        description: "Detects `return await promise` now that async returns adopt native Promises directly.",
     },
     RuleMeta {
         name: "no-unnecessary-allocation",

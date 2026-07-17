@@ -506,13 +506,13 @@ console.log(message);
 
 ## `no-unnecessary-await`
 
-Reserved for a future direct-Promise return contract. It is currently disabled because `return await promise` unwraps `Promise<T>` into the payload `T` required by an async function, while removing `await` changes the expression type and fails semantic analysis.
+Reports `return await promise` inside async functions. Tyrus adopts a directly returned native Promise, preserving fulfillment, rejection, cancellation, payload typing, and generated cleanup without an additional suspension in the current async frame.
 
 | Default | Category | Autofix |
 |---------|----------|---------|
-| `warn` | style | no |
+| `warn` | style | yes |
 
-**Required today**:
+**Bad**:
 
 ```tyrus
 const load = async (): Promise<i32> => {
@@ -520,15 +520,13 @@ const load = async (): Promise<i32> => {
 };
 ```
 
-**Invalid today**:
+**Good**:
 
 ```tyrus
 const load = async (): Promise<i32> => {
     return fetchValue();
 };
 ```
-
-The rule will only be enabled when direct Promise adoption preserves fulfillment, rejection, cancellation, payload typing, and generated cleanup.
 
 ---
 

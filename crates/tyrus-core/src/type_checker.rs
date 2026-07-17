@@ -987,7 +987,7 @@ impl TypeChecker {
                     self.check_function(params, ret_type, body, *is_async);
                     let inferred = self.inferred_returns.pop().unwrap_or_default();
                     let inferred_ret = infer_callback_return(&inferred).unwrap_or(Type::Void);
-                    let inferred_ret = if *is_async {
+                    let inferred_ret = if *is_async && promise_payload(&inferred_ret).is_none() {
                         promise_of(inferred_ret)
                     } else {
                         inferred_ret
@@ -2601,9 +2601,22 @@ impl TypeChecker {
                             "E0308"
                         };
                         self.span_stack.push(expr.span);
-                        if code == "async-return-type-mismatch"
-                            && !self.is_assignable(&expected, &actual)
-                        {
+                        let direct_promise_payload = if code == "async-return-type-mismatch" {
+                            match &actual {
+                                ValueType::Known(actual_ty) => promise_payload(actual_ty),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                        let assignable = self.is_assignable(&expected, &actual)
+                            || direct_promise_payload.is_some_and(|payload| {
+                                self.is_assignable(
+                                    &expected,
+                                    &ValueType::Known(payload.clone()),
+                                )
+                            });
+                        if code == "async-return-type-mismatch" && !assignable {
                             let expected_subject = expected.to_string();
                             self.error(
                                 code,
@@ -2614,7 +2627,9 @@ impl TypeChecker {
                                 Some(&expected_subject),
                             );
                         } else {
-                            self.require_assignable(&expected, &actual, "return", code);
+                            if !assignable {
+                                self.require_assignable(&expected, &actual, "return", code);
+                            }
                         }
                         self.span_stack.pop();
                     }

@@ -1124,15 +1124,19 @@ fn lint_diagnostics_publish_warning_severity() {
 }
 
 #[test]
-fn return_await_does_not_publish_an_invalid_quick_fix() {
+fn return_await_publishes_the_safe_direct_adoption_fix() {
     let source = "async function load(value: Promise<i32>): Promise<i32> { return await value; }\n";
     let diagnostics = tyrus_lint::lint_source(source, &tyrus_lint::LintConfig::default());
-    assert!(
-        diagnostics
-            .iter()
-            .all(|diagnostic| diagnostic.code != "no-unnecessary-await"),
-        "diagnostics: {diagnostics:#?}"
-    );
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "no-unnecessary-await")
+        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
+    let fix = diagnostic
+        .fix
+        .as_ref()
+        .expect("expected safe direct-adoption fix");
+    assert_eq!(&source[fix.range.clone()], "await");
+    assert_eq!(fix.replacement, "");
 }
 
 #[test]

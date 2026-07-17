@@ -54,6 +54,47 @@ struct AdoptContext {
     preserve_source: bool,
 }
 
+struct DirectAdoptContext {
+    source: *mut TyrusPromise,
+    target: *mut TyrusPromise,
+}
+
+unsafe extern "C" fn direct_adopt_wake(context: *mut c_void) {
+    let context = Box::from_raw(context.cast::<DirectAdoptContext>());
+    transfer_or_propagate(context.source, context.target);
+    tyrus_promise_free(context.source);
+    tyrus_promise_free(context.target);
+}
+
+/// Adopt the eventual state and owned payload of `source` into `target`.
+///
+/// Both handles are retained until `source` settles. The caller keeps ownership
+/// of its original references and may release them immediately after this call.
+/// Returns 0 without changing either Promise when a handle is null or both
+/// handles refer to the same Promise.
+///
+/// # Safety
+///
+/// Non-null arguments must be live Promise handles returned by this runtime.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_adopt(
+    source: *mut TyrusPromise,
+    target: *mut TyrusPromise,
+) -> i32 {
+    if source.is_null() || target.is_null() || source == target {
+        return 0;
+    }
+    tyrus_promise_retain(source);
+    tyrus_promise_retain(target);
+    let context = Box::new(DirectAdoptContext { source, target });
+    tyrus_promise_on_settle(
+        source,
+        Some(direct_adopt_wake),
+        Box::into_raw(context).cast(),
+    );
+    1
+}
+
 unsafe extern "C" fn adopt_wake(context: *mut c_void) {
     let context = Box::from_raw(context.cast::<AdoptContext>());
     let state = tyrus_promise_state(context.returned);
@@ -202,8 +243,11 @@ pub unsafe extern "C" fn tyrus_promise_finally(
 mod tests {
     use super::*;
     use crate::{
-        tyrus_async_block_on, tyrus_promise_free, tyrus_promise_reject, tyrus_promise_resolve,
-        tyrus_promise_resolve_void, tyrus_promise_take_value,
+        tyrus_async_block_on, tyrus_promise_cancel_pending, tyrus_promise_free,
+        tyrus_promise_fulfill_owned, tyrus_promise_reject, tyrus_promise_resolve,
+        tyrus_promise_resolve_void, tyrus_promise_state, tyrus_promise_take_value,
+        TYRUS_PROMISE_CANCELLED, TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING,
+        TYRUS_PROMISE_REJECTED,
     };
     use std::ffi::CStr;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -258,6 +302,76 @@ mod tests {
             drop(Box::from_raw(value.cast::<i32>()));
             tyrus_promise_free(output);
             tyrus_promise_free(source);
+        }
+    }
+
+    #[test]
+    fn direct_adoption_transfers_immediate_and_pending_payloads() {
+        unsafe {
+            let immediate =
+                tyrus_promise_resolve(Box::into_raw(Box::new(21_i32)).cast(), Some(drop_i32));
+            let immediate_target = tyrus_promise_pending();
+            assert_eq!(tyrus_promise_adopt(immediate, immediate_target), 1);
+            assert_eq!(
+                tyrus_promise_state(immediate_target),
+                TYRUS_PROMISE_FULFILLED
+            );
+            let value = tyrus_promise_take_value(immediate_target);
+            assert_eq!(*value.cast::<i32>(), 21);
+            drop(Box::from_raw(value.cast::<i32>()));
+            tyrus_promise_free(immediate_target);
+            tyrus_promise_free(immediate);
+
+            let pending = tyrus_promise_pending();
+            let pending_target = tyrus_promise_pending();
+            assert_eq!(tyrus_promise_adopt(pending, pending_target), 1);
+            assert_eq!(tyrus_promise_state(pending_target), TYRUS_PROMISE_PENDING);
+            assert_eq!(
+                tyrus_promise_fulfill_owned(
+                    pending,
+                    Box::into_raw(Box::new(42_i32)).cast(),
+                    Some(drop_i32),
+                ),
+                1
+            );
+            assert_eq!(tyrus_promise_state(pending_target), TYRUS_PROMISE_FULFILLED);
+            let value = tyrus_promise_take_value(pending_target);
+            assert_eq!(*value.cast::<i32>(), 42);
+            drop(Box::from_raw(value.cast::<i32>()));
+            tyrus_promise_free(pending_target);
+            tyrus_promise_free(pending);
+        }
+    }
+
+    #[test]
+    fn direct_adoption_preserves_rejection_and_cancellation() {
+        unsafe {
+            let rejected = tyrus_promise_reject(c"boom".as_ptr());
+            let rejected_target = tyrus_promise_pending();
+            assert_eq!(tyrus_promise_adopt(rejected, rejected_target), 1);
+            assert_eq!(
+                tyrus_async_block_on(rejected_target),
+                TYRUS_PROMISE_REJECTED
+            );
+            assert_eq!(
+                CStr::from_ptr(crate::tyrus_promise_error_message(rejected_target))
+                    .to_str()
+                    .unwrap(),
+                "boom"
+            );
+            tyrus_promise_free(rejected_target);
+            tyrus_promise_free(rejected);
+
+            let cancelled = tyrus_promise_pending();
+            let cancelled_target = tyrus_promise_pending();
+            assert_eq!(tyrus_promise_adopt(cancelled, cancelled_target), 1);
+            assert_eq!(tyrus_promise_cancel_pending(cancelled, c"stop".as_ptr()), 1);
+            assert_eq!(
+                tyrus_promise_state(cancelled_target),
+                TYRUS_PROMISE_CANCELLED
+            );
+            tyrus_promise_free(cancelled_target);
+            tyrus_promise_free(cancelled);
         }
     }
 

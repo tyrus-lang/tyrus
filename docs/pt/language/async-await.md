@@ -12,7 +12,7 @@ tyrus oferece funções `async` executáveis, expressões `await`, valores nativ
 - `async function f(): Promise<T>` é aceito pelo parser e pelo checker.
 - `await value` exige que `value` seja `Promise<T>` e produz `T`.
 - `Promise` é reservado para o tipo nativo de resultado assíncrono; imports, aliases ou declarações de usuário chamadas `Promise` são rejeitados com `promise-native-shadow`.
-- `return await promise` é atualmente necessário para desempacotar `Promise<T>` no payload `T` esperado por um retorno assíncrono. O lint reservado `no-unnecessary-await` e seu Quick Fix permanecem desabilitados até que a adoção direta de Promise seja implementada sem alterar o tipo ou o comportamento de runtime. O Language Server ainda oferece um Quick Fix para adicionar `async` à função non-async que contém `await` quando a edição é determinística.
+- Uma função assíncrona pode retornar um payload `T` ou uma `Promise<T>` nativa. O retorno direto de Promise é adotado sem uma suspensão adicional e preserva fulfillment, rejeição, cancelamento e ownership do payload. O lint `no-unnecessary-await` oferece um Quick Fix seguro para `return await promise` redundante. O Language Server também oferece um Quick Fix para adicionar `async` à função non-async que contém `await` quando a edição é determinística.
 - `Error` é o motivo público estável de rejeição e expõe uma `message` readonly; valores arbitrários de rejeição são recusados pelo checker.
 - `AggregateError` expõe uma `message` estável e uma lista ordenada readonly `errors: Error[]` para falhas agregadas.
 - `try`/`catch`/`finally` assíncrono trata awaits rejeitados e executa `finally` uma vez nos caminhos suportados.

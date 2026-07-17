@@ -1059,6 +1059,13 @@ fn accepts_async_function_returning_promise_payload() {
 
         const inferred = async () => 42;
         const inferredVoid = async (): Promise<void> => {};
+
+        async function direct(value: Promise<i32>): Promise<i32> {
+            return value;
+        }
+
+        const inferredDirect = async (value: Promise<i32>) => value;
+        const adopted: Promise<i32> = inferredDirect(direct(Promise.resolve(42)));
     "#;
     assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
 }

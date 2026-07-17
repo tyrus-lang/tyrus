@@ -367,6 +367,51 @@ fn retains_promise_parameters_and_releases_async_frame_handles() {
 }
 
 #[test]
+fn adopts_direct_promise_returns_without_an_extra_async_frame_suspension() {
+    let source = r#"
+        async function source(): Promise<i32> {
+            return 42;
+        }
+
+        async function fromParameter(value: Promise<i32>): Promise<i32> {
+            return value;
+        }
+
+        async function fromCall(): Promise<i32> {
+            return source();
+        }
+
+        async function inferred() {
+            return source();
+        }
+
+        async function main(): Promise<void> {
+            const first: i32 = await fromParameter(source());
+            const second: i32 = await fromCall();
+            const third: i32 = await inferred();
+            console.log(first + second + third);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-async-direct-adopt-{}", std::process::id()));
+    compile(
+        &program,
+        "async_direct_adopt",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_promise_adopt"));
+    assert!(ir.contains("async.return.adopt"));
+    assert!(ir.contains("call void @tyrus_promise_free(ptr %call)"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn supports_defaulted_and_validated_copy_async_parameters() {
     let source = r#"
         async function load(@min(1) value: i32 = 41): Promise<i32> {

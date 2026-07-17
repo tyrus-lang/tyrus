@@ -33,6 +33,7 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
         "use-caught-error" => use_caught_error(ctx),
         "no-duplicate-case" => no_duplicate_case(ctx),
         "prefer-nullish-coalescing" => prefer_nullish_coalescing(ctx),
+        "no-unnecessary-await" => no_unnecessary_await(ctx),
         "no-unnecessary-allocation" => no_unnecessary_allocation(ctx),
         "no-uninitialized-variable" => no_uninitialized_variable(ctx),
         "no-string-concat-in-loop" => no_string_concat_in_loop(ctx),
@@ -1577,6 +1578,53 @@ fn no_unnecessary_allocation(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         });
     }
     diagnostics
+}
+
+fn no_unnecessary_await(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let mut awaits = Vec::new();
+    for item in &ctx.program.items {
+        let Item::FnDecl {
+            is_async: true,
+            body,
+            ..
+        } = item
+        else {
+            continue;
+        };
+        for statement in body {
+            let StmtKind::Return(Some(value)) = statement.kind() else {
+                continue;
+            };
+            let ExprKind::Await(dependency) = value.kind() else {
+                continue;
+            };
+            let Some(token) = ctx.tokens.iter().find(|token| {
+                matches!(token.token, Token::Await)
+                    && token.range.start >= value.span.start
+                    && token.range.end <= dependency.span.start
+            }) else {
+                continue;
+            };
+            awaits.push(token.range.clone());
+        }
+    }
+    awaits
+        .into_iter()
+        .map(|range| RuleDiagnostic {
+                range: range.clone(),
+                message: "unnecessary `await` in an async return".to_string(),
+                help: Some(
+                    "return the native Promise directly; fulfillment, rejection, cancellation, and payload ownership are preserved"
+                        .to_string(),
+                ),
+                note: None,
+                fix: Some(LintFix {
+                    message: "Remove the unnecessary `await`".to_string(),
+                    range,
+                    replacement: String::new(),
+                }),
+            })
+        .collect()
 }
 
 fn no_string_concat_in_loop(ctx: &LintContext) -> Vec<RuleDiagnostic> {

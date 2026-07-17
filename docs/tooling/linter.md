@@ -74,6 +74,7 @@ The file is a flat JSON object that maps rule names to severities. There is no `
 | `no-string-concat-in-loop` | `warn` | performance | no | Detects repeated string concatenation inside loops. |
 | `no-uninitialized-variable` | `warn` | correctness | no | Surfaces definite-assignment diagnostics for deferred `let x: T;`. |
 | `no-unnecessary-allocation` | `info` | performance | no | Detects clearly unnecessary allocations. |
+| `no-unnecessary-await` | `warn` | style | yes | Detects and fixes redundant `return await promise` delegation. |
 | `no-unnecessary-clone` | `warn` | performance | no | Detects clones that could be replaced with borrows. |
 | `no-upward-imports` | `error` | safety | no | Forbids lower API layers importing higher layers. |
 | `no-unreachable-code` | `error` | correctness | no | Detects code after `return`, `break`, `continue`, or `throw`. |
