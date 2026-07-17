@@ -97,8 +97,8 @@ impl<'ctx> Codegen<'ctx> {
                 if args.len() != 2 {
                     return Err("error: `timingSafeEqual` expects 2 arguments".into());
                 }
-                let a = self.emit_u8_array_as_ptr_len(&args[0])?;
-                let b = self.emit_u8_array_as_ptr_len(&args[1])?;
+                let a = self.emit_bytes_as_ptr_len(&args[0])?;
+                let b = self.emit_bytes_as_ptr_len(&args[1])?;
                 let fn_val = self.declare_libc_fn(
                     "rsts_crypto_timing_safe_equal",
                     &[
@@ -459,18 +459,11 @@ impl<'ctx> Codegen<'ctx> {
                     return Err("error: `argon2.hash` expects 1 or 2 arguments".into());
                 }
                 let pw = self.emit_bytes_as_ptr_len(&args[0])?;
-                let options = if let Some(options) = args.get(1) {
-                    let options_type = rsts_core::crypto::argon2_hash_options_type();
-                    let value = self.emit_expr_as(options, &options_type)?;
-                    let slot = self
-                        .builder
-                        .build_alloca(self.llvm_type(&options_type), "crypto.argon2.hash.options")
-                        .unwrap();
-                    self.builder.build_store(slot, value).unwrap();
-                    slot
-                } else {
-                    pointer.const_null()
-                };
+                let options = self.emit_crypto_options_pointer(
+                    args.get(1),
+                    &rsts_core::crypto::argon2_hash_options_type(),
+                    "crypto.argon2.hash.options",
+                )?;
                 let fn_val = self.declare_libc_fn(
                     "rsts_crypto_argon2_hash",
                     &[pointer.into(), self.usize_type().into(), pointer.into()],
@@ -496,21 +489,11 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 let hash = self.emit_string_arg(&args[0])?;
                 let pw = self.emit_bytes_as_ptr_len(&args[1])?;
-                let options = if let Some(options) = args.get(2) {
-                    let options_type = rsts_core::crypto::argon2_verify_options_type();
-                    let value = self.emit_expr_as(options, &options_type)?;
-                    let slot = self
-                        .builder
-                        .build_alloca(
-                            self.llvm_type(&options_type),
-                            "crypto.argon2.verify.options",
-                        )
-                        .unwrap();
-                    self.builder.build_store(slot, value).unwrap();
-                    slot
-                } else {
-                    pointer.const_null()
-                };
+                let options = self.emit_crypto_options_pointer(
+                    args.get(2),
+                    &rsts_core::crypto::argon2_verify_options_type(),
+                    "crypto.argon2.verify.options",
+                )?;
                 let fn_val = self.declare_libc_fn(
                     "rsts_crypto_argon2_verify",
                     &[

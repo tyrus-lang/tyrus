@@ -1302,15 +1302,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_extract_value(array, 1, "forof_length")
             .unwrap()
             .into_int_value();
-        return self.emit_for_of_indexed(
-            name,
-            data,
-            element_llvm,
-            element_type,
-            length,
-            body,
-            fn_val,
-        );
+        self.emit_for_of_indexed(name, data, element_llvm, element_type, length, body, fn_val)
     }
 
     /// The single element type a tuple exposes when iterated. The uniform/mixed

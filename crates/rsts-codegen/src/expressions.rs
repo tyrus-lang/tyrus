@@ -2380,11 +2380,10 @@ impl<'ctx> Codegen<'ctx> {
                 // `[...] as const` is a tuple, so it is built as one rather than
                 // as the array literal it is written with.
                 if let ExprKind::ArrayLit(values) = inner.kind() {
-                    if let Type::Tuple(elements) =
-                        transparent_codegen_type(&rsts_core::type_checker::const_assertion_type(
-                            inner,
-                        ))
-                        .clone()
+                    if let Type::Tuple(elements) = transparent_codegen_type(
+                        &rsts_core::type_checker::const_assertion_type(inner),
+                    )
+                    .clone()
                     {
                         return self.emit_tuple_literal(values, &elements);
                     }

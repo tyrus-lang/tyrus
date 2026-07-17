@@ -30,6 +30,7 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
                 const encrypted: u8[] = cipher.aes.encrypt(bytes, key);
                 const decrypted: u8[] = cipher.aes.decryptBytes(encrypted, key);
                 const equal: boolean = timingSafeEqual(bytes, decrypted);
+                const equalText: boolean = timingSafeEqual("same", "same");
                 const migrate: boolean = argon2.needsRehash("$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
             } catch (error: Error) {
                 console.error(error.message);
@@ -72,6 +73,9 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     assert!(ir.contains("crypto.string.length"));
     assert!(ir.contains("crypto.digest.output"));
     assert!(ir.contains("crypto.cipher.encrypt.output"));
+    assert!(ir.contains("crypto.argon2.hash.options.memoryCost"));
+    assert!(ir.contains("crypto.argon2.hash.options.secret"));
+    assert!(ir.contains("crypto.argon2.verify.options.secret"));
     assert!(ir.contains("native.cleanup.data"));
     assert!(ir.contains("call void @free"));
     let _ = std::fs::remove_file(output.with_extension("ll"));

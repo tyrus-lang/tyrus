@@ -1402,6 +1402,35 @@ fn validate_jwt_max_age(
     Ok(())
 }
 
+fn validate_jwt_claim_constraints(
+    claims: &serde_json::Value,
+    options: &JwtVerifyOptions,
+) -> Result<(), &'static CStr> {
+    if let Some(expected) = &options.audience {
+        let matches = match claims.get("aud") {
+            Some(serde_json::Value::String(actual)) => actual == expected,
+            Some(serde_json::Value::Array(actual)) => actual
+                .iter()
+                .any(|value| value.as_str() == Some(expected.as_str())),
+            _ => false,
+        };
+        if !matches {
+            return Err(c"ERR_CRYPTO_JWT_INVALID_CLAIMS");
+        }
+    }
+    for (name, expected) in [
+        ("iss", options.issuer.as_deref()),
+        ("sub", options.subject.as_deref()),
+    ] {
+        if expected.is_some_and(|expected| {
+            claims.get(name).and_then(serde_json::Value::as_str) != Some(expected)
+        }) {
+            return Err(c"ERR_CRYPTO_JWT_INVALID_CLAIMS");
+        }
+    }
+    Ok(())
+}
+
 fn verify_jwt(
     token: &str,
     key: &[u8],
@@ -1418,6 +1447,7 @@ fn verify_jwt(
     let validation = jwt_validation(options);
     match jsonwebtoken::decode::<serde_json::Value>(token, &decoding, &validation) {
         Ok(data) if data.claims.is_object() => {
+            validate_jwt_claim_constraints(&data.claims, options)?;
             validate_jwt_max_age(&data.claims, options, jsonwebtoken::get_current_timestamp())?;
             serde_json::to_string(&data.claims).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_CLAIMS")
         }
@@ -1464,6 +1494,7 @@ fn verify_jwt_with_jwks(
     let validation = jwt_validation(options);
     match jsonwebtoken::decode::<serde_json::Value>(token, &decoding, &validation) {
         Ok(data) if data.claims.is_object() => {
+            validate_jwt_claim_constraints(&data.claims, options)?;
             validate_jwt_max_age(&data.claims, options, jsonwebtoken::get_current_timestamp())?;
             serde_json::to_string(&data.claims).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_CLAIMS")
         }
@@ -2534,6 +2565,131 @@ mod tests {
             verify_jwt(&token, secret, &JwtVerifyOptions::default()).unwrap_err(),
             c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"
         );
+    }
+
+    #[test]
+    fn jwt_rejects_missing_or_stale_claims_and_applies_clock_tolerance() {
+        let secret = b"0123456789abcdef0123456789abcdef";
+        let now = jsonwebtoken::get_current_timestamp();
+        let unconstrained = sign_jwt("{}", secret, now, &JwtSignOptions::default()).unwrap();
+        for options in [
+            JwtVerifyOptions {
+                audience: Some("rsts-api".to_string()),
+                ..JwtVerifyOptions::default()
+            },
+            JwtVerifyOptions {
+                issuer: Some("https://issuer.example".to_string()),
+                ..JwtVerifyOptions::default()
+            },
+            JwtVerifyOptions {
+                subject: Some("user-42".to_string()),
+                ..JwtVerifyOptions::default()
+            },
+        ] {
+            assert_eq!(
+                verify_jwt(&unconstrained, secret, &options).unwrap_err(),
+                c"ERR_CRYPTO_JWT_INVALID_CLAIMS"
+            );
+        }
+
+        let recently_expired = sign_jwt(
+            &format!(r#"{{"exp":{}}}"#, now.saturating_sub(5)),
+            secret,
+            now,
+            &JwtSignOptions::default(),
+        )
+        .unwrap();
+        let tolerant = JwtVerifyOptions {
+            clock_tolerance: 10,
+            ..JwtVerifyOptions::default()
+        };
+        assert!(verify_jwt(&recently_expired, secret, &tolerant).is_ok());
+        assert_eq!(
+            verify_jwt(&recently_expired, secret, &JwtVerifyOptions::default()).unwrap_err(),
+            c"ERR_CRYPTO_JWT_EXPIRED"
+        );
+
+        let without_timestamp = sign_jwt(
+            "{}",
+            secret,
+            now,
+            &JwtSignOptions {
+                no_timestamp: true,
+                ..JwtSignOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            verify_jwt(
+                &without_timestamp,
+                secret,
+                &JwtVerifyOptions {
+                    max_age: Some(60),
+                    ..JwtVerifyOptions::default()
+                }
+            )
+            .unwrap_err(),
+            c"ERR_CRYPTO_JWT_INVALID_CLAIMS"
+        );
+    }
+
+    #[test]
+    fn jwks_rejects_missing_oversized_and_metadata_incompatible_kids() {
+        let secret = b"0123456789abcdef0123456789abcdef";
+        let now = jsonwebtoken::get_current_timestamp();
+        let without_kid = sign_jwt("{}", secret, now, &JwtSignOptions::default()).unwrap();
+        let empty_set = r#"{"keys":[]}"#;
+        assert_eq!(
+            verify_jwt_with_jwks(&without_kid, empty_set, &JwtVerifyOptions::default())
+                .unwrap_err(),
+            c"ERR_CRYPTO_JWT_MISSING_KID"
+        );
+
+        let oversized_kid = sign_jwt(
+            "{}",
+            secret,
+            now,
+            &JwtSignOptions {
+                key_id: Some("k".repeat(257)),
+                ..JwtSignOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            verify_jwt_with_jwks(&oversized_kid, empty_set, &JwtVerifyOptions::default())
+                .unwrap_err(),
+            c"ERR_CRYPTO_JWT_MISSING_KID"
+        );
+
+        let token = sign_jwt(
+            "{}",
+            secret,
+            now,
+            &JwtSignOptions {
+                key_id: Some("active-key".to_string()),
+                ..JwtSignOptions::default()
+            },
+        )
+        .unwrap();
+        for (hostile, expected) in [
+            (
+                r#"{"keys":[{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","alg":"HS256","use":"enc","kid":"active-key"}]}"#,
+                c"ERR_CRYPTO_JWT_INVALID_KEY",
+            ),
+            (
+                r#"{"keys":[{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","alg":"HS256","key_ops":["sign"],"kid":"active-key"}]}"#,
+                c"ERR_CRYPTO_JWT_INVALID_KEY",
+            ),
+            (
+                r#"{"keys":[{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","alg":"HS384","kid":"active-key"}]}"#,
+                c"ERR_CRYPTO_JWT_INVALID_ALGORITHM",
+            ),
+        ] {
+            assert_eq!(
+                verify_jwt_with_jwks(&token, hostile, &JwtVerifyOptions::default()).unwrap_err(),
+                expected
+            );
+        }
     }
 
     #[test]
