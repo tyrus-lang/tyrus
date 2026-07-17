@@ -7040,6 +7040,15 @@ impl TypeChecker {
         Some(ValueType::Known(resolved.repr.clone()))
     }
 
+    /// Whether every position of a tuple fits an array of `element`, which is
+    /// what lets a tuple be copied into that array.
+    fn tuple_fills_array(&self, positions: &[Type], element: &Type) -> bool {
+        !positions.is_empty()
+            && positions
+                .iter()
+                .all(|position| self.is_assignable(element, &ValueType::Known(position.clone())))
+    }
+
     fn is_assignable(&self, expected: &Type, actual: &ValueType) -> bool {
         // Resolve type aliases on the actual side so that, e.g., a value whose
         // type is `Result` (an alias for `A | B`) can be assigned to a variable
@@ -7123,9 +7132,21 @@ impl TypeChecker {
                 ValueType::Known(Type::Array(actual)) => {
                     transparent_type(element) == transparent_type(actual)
                 }
+                // A tuple is a fixed-length run of values, so it fills an array
+                // whose element every position fits. The array owns its storage,
+                // so the tuple is copied into it rather than aliased.
+                ValueType::Known(Type::Tuple(positions)) => {
+                    self.tuple_fills_array(positions, element)
+                }
                 ValueType::Known(Type::Readonly(actual)) => {
                     expected_is_readonly
-                        && matches!(transparent_type(actual), Type::Array(actual_element) if transparent_type(element) == transparent_type(actual_element))
+                        && match transparent_type(actual) {
+                            Type::Array(actual_element) => {
+                                transparent_type(element) == transparent_type(actual_element)
+                            }
+                            Type::Tuple(positions) => self.tuple_fills_array(positions, element),
+                            _ => false,
+                        }
                 }
                 _ => false,
             };

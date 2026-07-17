@@ -2585,6 +2585,20 @@ impl<'ctx> Codegen<'ctx> {
         if &resolved_expected != expected {
             return self.emit_expr_as(expr, &resolved_expected);
         }
+        // A tuple filling an array is copied into storage the array owns: the
+        // tuple lives in a stack slot, and an array outlives the scope it was
+        // built in. Borrowing the slot here would leave a dangling buffer.
+        if let Type::Array(element) = transparent_codegen_type(expected) {
+            let element = element.as_ref().clone();
+            if matches!(
+                self.expr_type_hint(expr)
+                    .as_ref()
+                    .map(transparent_codegen_type),
+                Some(Type::Tuple(_))
+            ) {
+                return self.materialize_tuple_as_array(expr, &element);
+            }
+        }
         // A `char` written as a one-character string literal lowers to its code
         // point. The type checker has already rejected any other length.
         if matches!(transparent_codegen_type(expected), Type::Char) {

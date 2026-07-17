@@ -360,6 +360,64 @@ impl<'ctx> Codegen<'ctx> {
         }))
     }
 
+    /// Copy a tuple into an array that owns its storage.
+    ///
+    /// The tuple's slice view borrows a stack slot, which an array must never
+    /// keep: it outlives the scope it was built in. `rsts_array_slice` over the
+    /// whole view allocates a fresh buffer and copies into it, which is exactly
+    /// the guarantee `.slice(0)` already relies on.
+    pub(super) fn materialize_tuple_as_array(
+        &mut self,
+        expr: &Expr,
+        element: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let slice = self
+            .tuple_slice(expr, "tuple_to_array")?
+            .ok_or_else(|| "internal: expected a tuple receiver to materialize".to_string())?;
+        let length = slice.length;
+        let view = self.borrowed_array_view(slice, "tuple_to_array_view")?;
+        let array_type = Type::Array(Box::new(element.clone()));
+        let llvm_array_type = self.llvm_type(&array_type);
+        let element_size = self
+            .llvm_type(element)
+            .size_of()
+            .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
+        let output = self
+            .builder
+            .build_alloca(llvm_array_type, "tuple_to_array_output")
+            .unwrap();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let i32_type = self.context.i32_type();
+        let function = self.declare_libc_fn(
+            "rsts_array_slice",
+            &[
+                pointer.into(),
+                i64_type.into(),
+                i64_type.into(),
+                i64_type.into(),
+                pointer.into(),
+            ],
+            Some(i32_type.into()),
+        );
+        self.builder
+            .build_call(
+                function,
+                &[
+                    view.slot.into(),
+                    i64_type.const_zero().into(),
+                    length.into(),
+                    element_size.into(),
+                    output.into(),
+                ],
+                "tuple_to_array_copy",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_load(llvm_array_type, output, "tuple_to_array_result")
+            .map_err(|error| error.to_string())
+    }
+
     pub(super) fn emit_array_index(
         &mut self,
         object: &Expr,

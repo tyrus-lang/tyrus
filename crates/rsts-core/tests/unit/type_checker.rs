@@ -1952,6 +1952,45 @@ fn exposes_the_array_read_surface_on_a_tuple() {
 }
 
 #[test]
+fn fills_an_array_from_a_tuple() {
+    let source = r#"
+        const point: [i32, i32] = [1, 2];
+        const mutable: i32[] = point;
+        const frozen: readonly i32[] = point;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn fills_a_readonly_array_from_a_readonly_tuple() {
+    let source = r#"
+        const point: readonly [i32, i32] = [1, 2];
+        const frozen: readonly i32[] = point;
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_filling_a_mutable_array_from_a_readonly_tuple() {
+    // Rule 5 holds for tuples too: a readonly value must not reach a binding
+    // that could mutate it.
+    let source = r#"
+        const point: readonly [i32, i32] = [1, 2];
+        let mutable: i32[] = point;
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn rejects_filling_an_array_from_a_tuple_whose_positions_do_not_fit() {
+    let source = r#"
+        const pair: [i32, string] = [1, "a"];
+        const numbers: i32[] = pair;
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
 fn transforming_methods_on_a_tuple_return_an_array() {
     // The result may have a different length than the receiver, so the fixed
     // length is not carried over: these produce a normal, growable array.
