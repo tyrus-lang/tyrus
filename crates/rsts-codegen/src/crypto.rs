@@ -3,6 +3,543 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    pub(super) fn emit_crypto_runtime_call_typed(
+        &mut self,
+        target: &str,
+        type_args: &[Type],
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if matches!(
+            target,
+            rsts_core::crypto::JWT_SIGN_TARGET
+                | rsts_core::crypto::JWT_VERIFY_TARGET
+                | rsts_core::crypto::JWT_VERIFY_WITH_JWKS_TARGET
+                | rsts_core::crypto::JWT_DECODE_TARGET
+        ) {
+            return self.emit_typed_jwt_call(target, type_args, args);
+        }
+        self.emit_crypto_runtime_call(target, args)
+    }
+
+    fn jwt_claim_fields(&self, claim_type: &Type) -> Result<Vec<Field>, String> {
+        match claim_type {
+            Type::Named(name) => self
+                .interfaces
+                .get(name)
+                .cloned()
+                .or_else(|| match self.resolve_type(claim_type) {
+                    Type::Object(fields) => Some(fields),
+                    _ => None,
+                })
+                .ok_or_else(|| format!("error: unknown JWT claims type `{name}`")),
+            Type::Object(fields) => Ok(fields.clone()),
+            other => Err(format!(
+                "error: JWT claims must use a typed object, found `{other}`"
+            )),
+        }
+    }
+
+    fn emit_typed_jwt_call(
+        &mut self,
+        target: &str,
+        type_args: &[Type],
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        self.clear_crypto_runtime_error();
+        if target == rsts_core::crypto::JWT_SIGN_TARGET {
+            if !(2..=3).contains(&args.len()) {
+                return Err("error: `jwt.sign` expects 2 or 3 arguments".into());
+            }
+            let claim_type = type_args
+                .first()
+                .cloned()
+                .or_else(|| self.infer_jwt_claim_type(&args[0]))
+                .ok_or_else(|| "error: cannot infer the JWT claims type".to_string())?;
+            let payload = self.emit_jwt_claims_json(&args[0], &claim_type)?;
+            let key = self.emit_string_arg(&args[1])?;
+            let options = self.emit_crypto_options_pointer(
+                args.get(2),
+                &rsts_core::crypto::jwt_sign_options_type(),
+                "crypto.jwt.sign.options",
+            )?;
+            let function = self.declare_libc_fn(
+                "rsts_crypto_jwt_sign",
+                &[pointer.into(), pointer.into(), pointer.into()],
+                Some(pointer.into()),
+            );
+            let result = self
+                .builder
+                .build_call(
+                    function,
+                    &[payload.into(), key.into(), options.into()],
+                    "crypto.jwt.sign",
+                )
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .unwrap();
+            self.emit_free_pointer(payload);
+            self.guard_crypto_runtime_error()?;
+            self.record_owned_native_result(result, Type::Str);
+            return Ok(result);
+        }
+
+        let claim_type = type_args
+            .first()
+            .cloned()
+            .ok_or_else(|| "error: JWT verification requires a claims type argument".to_string())?;
+        let (runtime, options) = match target {
+            rsts_core::crypto::JWT_VERIFY_TARGET => {
+                if !(2..=3).contains(&args.len()) {
+                    return Err("error: `jwt.verify` expects 2 or 3 arguments".into());
+                }
+                (
+                    "rsts_crypto_jwt_verify",
+                    self.emit_crypto_options_pointer(
+                        args.get(2),
+                        &rsts_core::crypto::jwt_verify_options_type(),
+                        "crypto.jwt.verify.options",
+                    )?,
+                )
+            }
+            rsts_core::crypto::JWT_VERIFY_WITH_JWKS_TARGET => {
+                if !(2..=3).contains(&args.len()) {
+                    return Err("error: `jwt.verifyWithJwks` expects 2 or 3 arguments".into());
+                }
+                (
+                    "rsts_crypto_jwt_verify_with_jwks",
+                    self.emit_crypto_options_pointer(
+                        args.get(2),
+                        &rsts_core::crypto::jwt_verify_options_type(),
+                        "crypto.jwt.verify.options",
+                    )?,
+                )
+            }
+            rsts_core::crypto::JWT_DECODE_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `jwt.decodeUnverified` expects 1 argument".into());
+                }
+                ("rsts_crypto_jwt_decode_unverified", pointer.const_null())
+            }
+            _ => unreachable!(),
+        };
+        let token = self.emit_string_arg(&args[0])?;
+        let json = if target == rsts_core::crypto::JWT_DECODE_TARGET {
+            let function = self.declare_libc_fn(runtime, &[pointer.into()], Some(pointer.into()));
+            self.builder
+                .build_call(function, &[token.into()], "crypto.jwt.decode")
+                .map_err(|error| error.to_string())?
+        } else {
+            let key = self.emit_string_arg(&args[1])?;
+            let function = self.declare_libc_fn(
+                runtime,
+                &[pointer.into(), pointer.into(), pointer.into()],
+                Some(pointer.into()),
+            );
+            self.builder
+                .build_call(
+                    function,
+                    &[token.into(), key.into(), options.into()],
+                    "crypto.jwt.verify",
+                )
+                .map_err(|error| error.to_string())?
+        }
+        .try_as_basic_value()
+        .basic()
+        .unwrap()
+        .into_pointer_value();
+        self.guard_crypto_runtime_error()?;
+        let claims = self.emit_jwt_claims_from_json(json, &claim_type)?;
+        if self.jwt_claim_type_owns_memory(&claim_type)? {
+            self.record_owned_native_result(claims, claim_type);
+        }
+        Ok(claims)
+    }
+
+    fn infer_jwt_claim_type(&self, expression: &Expr) -> Option<Type> {
+        if let Some(ty) = self.codegen_expr_type(expression) {
+            return Some(ty);
+        }
+        let ExprKind::ObjectLit(values) = expression.kind() else {
+            return None;
+        };
+        let mut fields = Vec::with_capacity(values.len());
+        for (name, value) in values {
+            fields.push(Field {
+                name: name.clone(),
+                ty: self.codegen_expr_type(value)?,
+                readonly: false,
+                optional: false,
+                decorators: Vec::new(),
+                span: expression.span,
+            });
+        }
+        Some(Type::Object(fields))
+    }
+
+    fn emit_jwt_claims_json(
+        &mut self,
+        expression: &Expr,
+        claim_type: &Type,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let fields = self.jwt_claim_fields(claim_type)?;
+        let value = self
+            .emit_expr_as(expression, claim_type)?
+            .into_struct_value();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let builder_new = self.declare_libc_fn("rsts_json_builder_new", &[], Some(pointer.into()));
+        let builder = self
+            .builder
+            .build_call(builder_new, &[], "crypto.jwt.json.builder")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        for (index, field) in fields.iter().enumerate() {
+            let field_type = self.resolve_type(&field_storage_type(field));
+            let field_value = self
+                .builder
+                .build_extract_value(value, index as u32, &field.name)
+                .map_err(|error| error.to_string())?;
+            let status =
+                self.emit_jwt_json_builder_add(builder, &field.name, field_value, &field_type)?;
+            self.guard_jwt_json_status(status, &[(builder, "rsts_json_builder_free")])?;
+        }
+        let finish = self.declare_libc_fn(
+            "rsts_json_builder_finish",
+            &[pointer.into()],
+            Some(pointer.into()),
+        );
+        let json = self
+            .builder
+            .build_call(finish, &[builder.into()], "crypto.jwt.json")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let free_builder = self.declare_libc_fn("rsts_json_builder_free", &[pointer.into()], None);
+        self.builder
+            .build_call(free_builder, &[builder.into()], "")
+            .map_err(|error| error.to_string())?;
+        let valid = self
+            .builder
+            .build_is_not_null(json, "crypto.jwt.json.valid")
+            .map_err(|error| error.to_string())?;
+        self.guard_jwt_json_condition(valid, &[])?;
+        Ok(json)
+    }
+
+    fn emit_jwt_json_builder_add(
+        &self,
+        builder: PointerValue<'ctx>,
+        field: &str,
+        value: BasicValueEnum<'ctx>,
+        field_type: &Type,
+    ) -> Result<IntValue<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let key = self
+            .builder
+            .build_global_string_ptr(field, "crypto.jwt.json.key")
+            .map_err(|error| error.to_string())?
+            .as_pointer_value();
+        let (runtime, argument, argument_type): (
+            &str,
+            BasicMetadataValueEnum<'ctx>,
+            BasicTypeEnum<'ctx>,
+        ) = match transparent_codegen_type(field_type) {
+            Type::Str => (
+                "rsts_json_builder_add_string",
+                value.into_pointer_value().into(),
+                pointer.into(),
+            ),
+            Type::Bool => (
+                "rsts_json_builder_add_bool",
+                value.into_int_value().into(),
+                self.context.bool_type().into(),
+            ),
+            Type::F32 => {
+                let widened = self
+                    .builder
+                    .build_float_ext(
+                        value.into_float_value(),
+                        self.context.f64_type(),
+                        "crypto.jwt.json.f64",
+                    )
+                    .map_err(|error| error.to_string())?;
+                (
+                    "rsts_json_builder_add_f64",
+                    widened.into(),
+                    self.context.f64_type().into(),
+                )
+            }
+            Type::F64 => (
+                "rsts_json_builder_add_f64",
+                value.into_float_value().into(),
+                self.context.f64_type().into(),
+            ),
+            Type::I32 => {
+                let widened = self
+                    .builder
+                    .build_int_s_extend(
+                        value.into_int_value(),
+                        self.context.i64_type(),
+                        "crypto.jwt.json.i64",
+                    )
+                    .map_err(|error| error.to_string())?;
+                (
+                    "rsts_json_builder_add_i64",
+                    widened.into(),
+                    self.context.i64_type().into(),
+                )
+            }
+            Type::I64 => (
+                "rsts_json_builder_add_i64",
+                value.into_int_value().into(),
+                self.context.i64_type().into(),
+            ),
+            Type::U32 => {
+                let widened = self
+                    .builder
+                    .build_int_z_extend(
+                        value.into_int_value(),
+                        self.context.i64_type(),
+                        "crypto.jwt.json.u64",
+                    )
+                    .map_err(|error| error.to_string())?;
+                (
+                    "rsts_json_builder_add_u64",
+                    widened.into(),
+                    self.context.i64_type().into(),
+                )
+            }
+            Type::U64 => (
+                "rsts_json_builder_add_u64",
+                value.into_int_value().into(),
+                self.context.i64_type().into(),
+            ),
+            other => {
+                return Err(format!(
+                    "error: JWT claim field `{field}` uses unsupported type `{other}`"
+                ));
+            }
+        };
+        let function = self.declare_libc_fn(
+            runtime,
+            &[pointer.into(), pointer.into(), argument_type],
+            Some(self.context.i32_type().into()),
+        );
+        Ok(self
+            .builder
+            .build_call(
+                function,
+                &[builder.into(), key.into(), argument],
+                "crypto.jwt.json.status",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value())
+    }
+
+    fn emit_jwt_claims_from_json(
+        &mut self,
+        json: PointerValue<'ctx>,
+        claim_type: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let fields = self.jwt_claim_fields(claim_type)?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let status_slot = self
+            .builder
+            .build_alloca(self.context.i32_type(), "crypto.jwt.json.parse.status")
+            .map_err(|error| error.to_string())?;
+        let parse = self.declare_libc_fn(
+            "rsts_json_document_parse",
+            &[pointer.into(), pointer.into()],
+            Some(pointer.into()),
+        );
+        let document = self
+            .builder
+            .build_call(
+                parse,
+                &[json.into(), status_slot.into()],
+                "crypto.jwt.json.document",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.emit_free_pointer(json);
+        let parse_status = self
+            .builder
+            .build_load(
+                self.context.i32_type(),
+                status_slot,
+                "crypto.jwt.json.parse.status.value",
+            )
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        self.guard_jwt_json_status(parse_status, &[])?;
+        let mut result = self.llvm_type(claim_type).into_struct_type().get_undef();
+        let mut owned_strings = Vec::new();
+        for (index, field) in fields.iter().enumerate() {
+            let field_type = self.resolve_type(&field_storage_type(field));
+            let (field_value, status) =
+                self.emit_jwt_json_document_field(document, &field.name, &field_type)?;
+            let mut failure_cleanups = vec![(document, "rsts_json_document_free")];
+            failure_cleanups.extend(owned_strings.iter().copied().map(|value| (value, "free")));
+            self.guard_jwt_json_status(status, &failure_cleanups)?;
+            if matches!(transparent_codegen_type(&field_type), Type::Str) {
+                owned_strings.push(field_value.into_pointer_value());
+            }
+            result = self
+                .builder
+                .build_insert_value(result, field_value, index as u32, &field.name)
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+        }
+        let free_document =
+            self.declare_libc_fn("rsts_json_document_free", &[pointer.into()], None);
+        self.builder
+            .build_call(free_document, &[document.into()], "")
+            .map_err(|error| error.to_string())?;
+        Ok(result.into())
+    }
+
+    fn emit_jwt_json_document_field(
+        &self,
+        document: PointerValue<'ctx>,
+        field: &str,
+        field_type: &Type,
+    ) -> Result<(BasicValueEnum<'ctx>, IntValue<'ctx>), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let llvm_type = self.llvm_type(field_type);
+        let output = self
+            .builder
+            .build_alloca(llvm_type, "crypto.jwt.json.field")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(output, llvm_type.const_zero())
+            .map_err(|error| error.to_string())?;
+        let key = self
+            .builder
+            .build_global_string_ptr(field, "crypto.jwt.json.key")
+            .map_err(|error| error.to_string())?
+            .as_pointer_value();
+        let runtime = match transparent_codegen_type(field_type) {
+            Type::Str => "rsts_json_document_get_string",
+            Type::Bool => "rsts_json_document_get_bool",
+            Type::F32 => "rsts_json_document_get_f32",
+            Type::F64 => "rsts_json_document_get_f64",
+            Type::I32 => "rsts_json_document_get_i32",
+            Type::I64 => "rsts_json_document_get_i64",
+            Type::U32 => "rsts_json_document_get_u32",
+            Type::U64 => "rsts_json_document_get_u64",
+            other => {
+                return Err(format!(
+                    "error: JWT claim field `{field}` uses unsupported type `{other}`"
+                ));
+            }
+        };
+        let function = self.declare_libc_fn(
+            runtime,
+            &[pointer.into(), pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let status = self
+            .builder
+            .build_call(
+                function,
+                &[document.into(), key.into(), output.into()],
+                "crypto.jwt.json.field.status",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let value = self
+            .builder
+            .build_load(llvm_type, output, "crypto.jwt.json.field.value")
+            .map_err(|error| error.to_string())?;
+        Ok((value, status))
+    }
+
+    fn guard_jwt_json_status(
+        &mut self,
+        status: IntValue<'ctx>,
+        cleanups: &[(PointerValue<'ctx>, &'static str)],
+    ) -> Result<(), String> {
+        let valid = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                status,
+                self.context.i32_type().const_zero(),
+                "crypto.jwt.json.status.valid",
+            )
+            .map_err(|error| error.to_string())?;
+        self.guard_jwt_json_condition(valid, cleanups)
+    }
+
+    fn guard_jwt_json_condition(
+        &mut self,
+        valid: IntValue<'ctx>,
+        cleanups: &[(PointerValue<'ctx>, &'static str)],
+    ) -> Result<(), String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "error: JWT JSON conversion is not inside a function".to_string())?;
+        let success = self
+            .context
+            .append_basic_block(function, "crypto.jwt.json.ok");
+        let failure = self
+            .context
+            .append_basic_block(function, "crypto.jwt.json.error");
+        self.builder
+            .build_conditional_branch(valid, success, failure)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(failure);
+        for (allocation, cleanup_symbol) in cleanups {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let free_document = self.declare_libc_fn(cleanup_symbol, &[pointer.into()], None);
+            self.builder
+                .build_call(free_document, &[(*allocation).into()], "")
+                .map_err(|error| error.to_string())?;
+        }
+        let set_error = self.declare_libc_fn("rsts_crypto_set_invalid_jwt_claims_error", &[], None);
+        self.builder
+            .build_call(set_error, &[], "")
+            .map_err(|error| error.to_string())?;
+        self.guard_crypto_runtime_error()?;
+        self.builder
+            .build_unreachable()
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(success);
+        Ok(())
+    }
+
+    fn emit_free_pointer(&self, pointer_value: PointerValue<'ctx>) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[pointer_value.into()], "")
+            .unwrap();
+    }
+
+    fn jwt_claim_type_owns_memory(&self, claim_type: &Type) -> Result<bool, String> {
+        Ok(self
+            .jwt_claim_fields(claim_type)?
+            .iter()
+            .any(|field| matches!(transparent_codegen_type(&field.ty), Type::Str)))
+    }
+
     fn clear_crypto_runtime_error(&self) {
         let clear = self.declare_libc_fn("rsts_crypto_clear_error", &[], None);
         self.builder

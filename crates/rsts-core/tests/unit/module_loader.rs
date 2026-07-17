@@ -114,8 +114,8 @@ fn exposes_only_the_final_crypto_surface() {
     assert!(!jwt.iter().any(|field| field.name == "decode"));
     for method in ["sign", "verify", "verifyWithJwks"] {
         let field = jwt.iter().find(|field| field.name == method).unwrap();
-        let Type::Function { params, .. } = &field.ty else {
-            panic!("jwt.{method} must be a function");
+        let Type::GenericFunction { params, .. } = &field.ty else {
+            panic!("jwt.{method} must be a generic function");
         };
         assert_eq!(params.len(), 3);
         assert!(matches!(params[2], Type::Optional(_)));
@@ -149,6 +149,23 @@ fn exposes_only_the_final_crypto_surface() {
     };
     assert_eq!(params, &[Type::Str]);
     assert_eq!(ret.as_ref(), &Type::Bool);
+    let sign = jwt.iter().find(|field| field.name == "sign").unwrap();
+    let Type::GenericFunction {
+        type_params,
+        params,
+        ret,
+    } = &sign.ty
+    else {
+        panic!("jwt.sign must be generic over its claims object");
+    };
+    assert_eq!(type_params.len(), 1);
+    assert_eq!(params[0], Type::Generic("T".to_string()));
+    assert_eq!(ret.as_ref(), &Type::Str);
+    let verify = jwt.iter().find(|field| field.name == "verify").unwrap();
+    assert!(matches!(
+        &verify.ty,
+        Type::GenericFunction { ret, .. } if ret.as_ref() == &Type::Generic("T".to_string())
+    ));
 }
 
 #[test]
@@ -160,8 +177,10 @@ fn resolves_crypto_aliases_and_requires_catchable_failures_to_be_handled() {
         root.join("main.rsts"),
         r#"
             import { jwt as tokens } from "rsts:crypto";
+            interface Claims { sub: string; }
             const key: string = "0123456789abcdef0123456789abcdef";
-            const token: string = tokens.sign("{}", key);
+            const claims: Claims = { sub: "user-42" };
+            const token: string = tokens.sign(claims, key);
         "#,
     )
     .unwrap();
@@ -187,9 +206,11 @@ fn resolves_crypto_aliases_and_requires_catchable_failures_to_be_handled() {
         root.join("main.rsts"),
         r#"
             import { jwt as tokens } from "rsts:crypto";
+            interface Claims { sub: string; }
             const key: string = "0123456789abcdef0123456789abcdef";
             try {
-                const token: string = tokens.sign("{}", key);
+                const claims: Claims = { sub: "user-42" };
+                const token: string = tokens.sign(claims, key);
                 console.log(token);
             } catch (error: Error) {
                 console.error(error.message);
@@ -198,6 +219,54 @@ fn resolves_crypto_aliases_and_requires_catchable_failures_to_be_handled() {
     )
     .unwrap();
     load_program(&root.join("main.rsts"), None).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn jwt_requires_typed_json_safe_claim_objects() {
+    let root = std::env::temp_dir().join(format!("rsts-jwt-claims-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.rsts"),
+        r#"
+            import { jwt } from "rsts:crypto";
+            const key: string = "0123456789abcdef0123456789abcdef";
+            try {
+                const token: string = jwt.sign("{}", key);
+                console.log(token);
+            } catch (error: Error) {
+                console.error(error.message);
+            }
+        "#,
+    )
+    .unwrap();
+    let error = load_program(&root.join("main.rsts"), None).unwrap_err();
+    assert!(
+        error.contains("crypto-jwt-claims-not-object"),
+        "unexpected diagnostics: {error}"
+    );
+    fs::write(
+        root.join("main.rsts"),
+        r#"
+            import { jwt } from "rsts:crypto";
+            interface Claims { tags: string[]; }
+            const key: string = "0123456789abcdef0123456789abcdef";
+            const claims: Claims = { tags: ["admin"] };
+            try {
+                const token: string = jwt.sign(claims, key);
+                console.log(token);
+            } catch (error: Error) {
+                console.error(error.message);
+            }
+        "#,
+    )
+    .unwrap();
+    let error = load_program(&root.join("main.rsts"), None).unwrap_err();
+    assert!(
+        error.contains("crypto-jwt-claim-field-unsupported"),
+        "unexpected diagnostics: {error}"
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

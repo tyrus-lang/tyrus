@@ -464,8 +464,12 @@ impl<'ctx> Codegen<'ctx> {
         self.arrow_fn_count += 1;
         self.push_scope();
         self.store_var(&temporary, receiver_slot, (*receiver_type).clone());
-        let result =
-            self.emit_method_call(&Expr::synthetic(ExprKind::Ident(temporary)), method, args)?;
+        let result = self.emit_method_call(
+            &Expr::synthetic(ExprKind::Ident(temporary)),
+            method,
+            &[],
+            args,
+        )?;
         self.pop_scope();
 
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -500,6 +504,7 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         object: &Expr,
         method: &str,
+        type_args: &[Type],
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
         // Resolve the object name for known namespaces
@@ -589,7 +594,7 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         // Crypto namespace method calls (e.g., `digest.sha256(data)`, `cipher.aes.encrypt(...)`).
-        if let Some(result) = self.emit_crypto_namespace_method(object, method, args) {
+        if let Some(result) = self.emit_crypto_namespace_method(object, method, type_args, args) {
             return result;
         }
 
@@ -632,6 +637,7 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         object: &Expr,
         method: &str,
+        type_args: &[Type],
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
         // Case 1: Direct namespace call — `digest.sha256(data)`
@@ -646,7 +652,7 @@ impl<'ctx> Codegen<'ctx> {
             let import_name =
                 rsts_core::crypto::crypto_type_to_import_name(&ty_name).unwrap_or(&ty_name);
             if let Some(target) = rsts_core::crypto::crypto_method_target(import_name, method) {
-                return Some(self.emit_crypto_runtime_call(target, args));
+                return Some(self.emit_crypto_runtime_call_typed(target, type_args, args));
             }
         }
 
@@ -656,7 +662,7 @@ impl<'ctx> Codegen<'ctx> {
                 // Prepend the object (self) to the args for the runtime call.
                 let mut full_args = vec![object.clone()];
                 full_args.extend(args.iter().cloned());
-                return Some(self.emit_crypto_runtime_call(target, &full_args));
+                return Some(self.emit_crypto_runtime_call_typed(target, type_args, &full_args));
             }
         }
 
@@ -680,7 +686,7 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(target) =
                         rsts_core::crypto::nested_crypto_method_target(inner_ns_name, method)
                     {
-                        return Some(self.emit_crypto_runtime_call(target, args));
+                        return Some(self.emit_crypto_runtime_call_typed(target, type_args, args));
                     }
                 }
             }

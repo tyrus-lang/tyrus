@@ -472,6 +472,30 @@ impl<'ctx> Codegen<'ctx> {
 
     fn emit_owned_native_value_free(&self, value: BasicValueEnum<'ctx>, ty: &Type) {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let object_fields = match transparent_codegen_type(ty) {
+            Type::Named(name) if name != "DigestStream" => self.interfaces.get(name),
+            Type::Object(fields) => Some(fields),
+            _ => None,
+        };
+        if let Some(fields) = object_fields {
+            let object = value.into_struct_value();
+            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+            for (index, field) in fields.iter().enumerate() {
+                let field_type = self.resolve_type(&field_storage_type(field));
+                if !matches!(transparent_codegen_type(&field_type), Type::Str) {
+                    continue;
+                }
+                let field_value = self
+                    .builder
+                    .build_extract_value(object, index as u32, "native.cleanup.object.field")
+                    .unwrap()
+                    .into_pointer_value();
+                self.builder
+                    .build_call(free, &[field_value.into()], "")
+                    .unwrap();
+            }
+            return;
+        }
         let allocation = match transparent_codegen_type(ty) {
             Type::Str => value.into_pointer_value(),
             Type::Array(element) if element.is_copy() => self

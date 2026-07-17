@@ -76,6 +76,11 @@ pub extern "C" fn rsts_crypto_take_error() -> *mut c_char {
     })
 }
 
+#[no_mangle]
+pub extern "C" fn rsts_crypto_set_invalid_jwt_claims_error() {
+    set_crypto_error(c"ERR_CRYPTO_JWT_INVALID_CLAIMS");
+}
+
 // ─── Helpers ───
 
 unsafe fn cstr_to_string(ptr: *const c_char) -> Result<String, ()> {

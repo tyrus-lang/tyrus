@@ -2285,7 +2285,7 @@ impl<'ctx> Codegen<'ctx> {
                 if let Some(result) = self.emit_http_error_method(object, method, args) {
                     return result;
                 }
-                self.emit_method_call(object, method, args)
+                self.emit_method_call(object, method, type_args, args)
             }
             Expr {
                 kind:

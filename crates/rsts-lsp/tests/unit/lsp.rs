@@ -2727,13 +2727,15 @@ fn crypto_jwt_completion_uses_compiler_metadata_for_jwks_methods() {
 #[test]
 fn crypto_method_signature_help_preserves_aliases_and_parameter_names() {
     let source = r#"import { jwt as tokens } from "rsts:crypto";
+interface Claims { sub: string; }
 const key: string = "0123456789abcdef0123456789abcdef";
-const token: string = tokens.sign("{}", key);
+const claims: Claims = { sub: "user-42" };
+const token: string = tokens.sign(claims, key);
 "#;
     let analysis = analyze(source);
     let sign = crate::backend::native_crypto_call_signature(&analysis, "tokens.sign").unwrap();
     assert_eq!(sign.parameters, ["payload", "key", "options"]);
-    assert!(sign.detail.unwrap().contains("string"));
+    assert!(sign.detail.unwrap().contains("<T>"));
     let fetch =
         crate::backend::native_crypto_call_signature(&analysis, "tokens.fetchJwks").unwrap();
     assert_eq!(fetch.parameters, ["url", "options"]);

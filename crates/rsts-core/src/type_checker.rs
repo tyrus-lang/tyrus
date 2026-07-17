@@ -5098,13 +5098,6 @@ impl TypeChecker {
         {
             return self.check_promise_static_method(method, type_args, args);
         }
-        if !type_args.is_empty() {
-            self.error(
-                "E0107",
-                format!("method `{method}` does not accept explicit type arguments"),
-                Some(method),
-            );
-        }
         if !optional
             && matches!(object.kind(), ExprKind::Ident(name) if name == "HttpError")
             && !self.has_symbol("HttpError")
@@ -5696,6 +5689,128 @@ impl TypeChecker {
                 .map(|field| field.ty.clone()),
             _ => None,
         };
+        let generic_function_field =
+            matches!(&object_ty, ValueType::Known(Type::Named(name)) if name == "JwtNamespace")
+                .then_some(function_field.clone())
+                .flatten();
+        if let Some(Type::GenericFunction {
+            type_params,
+            params,
+            ret,
+        }) = generic_function_field
+        {
+            if !type_args.is_empty() && type_args.len() != type_params.len() {
+                self.error(
+                    "E0107",
+                    format!(
+                        "method `{method}` expects {} type argument(s), but {} were provided",
+                        type_params.len(),
+                        type_args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            let actuals = args
+                .iter()
+                .map(|argument| self.check_expr(argument))
+                .collect::<Vec<_>>();
+            let minimum = params
+                .iter()
+                .rposition(|parameter| !matches!(parameter, Type::Optional(_)))
+                .map_or(0, |index| index + 1);
+            if args.len() < minimum || args.len() > params.len() {
+                let expectation = if minimum == params.len() {
+                    params.len().to_string()
+                } else {
+                    format!("{minimum} to {}", params.len())
+                };
+                self.error(
+                    "E0061",
+                    format!(
+                        "`{method}` expects {expectation} argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            let mut substitutions = HashMap::new();
+            for (parameter, explicit) in type_params.iter().zip(type_args) {
+                substitutions.insert(parameter.name.clone(), explicit.clone());
+            }
+            for (expected, actual) in params.iter().zip(&actuals) {
+                infer_generic_types(expected, actual, &mut substitutions);
+            }
+            for parameter in &type_params {
+                if !substitutions.contains_key(&parameter.name) {
+                    self.error(
+                        "E0282",
+                        format!(
+                            "cannot infer type parameter `{}` for method `{method}`",
+                            parameter.name
+                        ),
+                        Some(method),
+                    );
+                }
+                if let (Some(constraint), Some(actual)) =
+                    (&parameter.constraint, substitutions.get(&parameter.name))
+                {
+                    if !self.is_assignable(constraint, &ValueType::Known(actual.clone())) {
+                        self.error(
+                            "E0277",
+                            format!("type `{actual}` does not satisfy constraint `{constraint}`"),
+                            Some(method),
+                        );
+                    }
+                }
+            }
+            for (index, (expected, actual)) in params.iter().zip(&actuals).enumerate() {
+                let expected = substitute_generics(expected, &substitutions);
+                if !self.is_assignable(&expected, actual) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "type mismatch for argument {} of `{method}`: expected `{expected}`, found `{}`",
+                            index + 1,
+                            actual.display()
+                        ),
+                        Some(method),
+                    );
+                }
+            }
+            let return_type = substitute_generics(&ret, &substitutions);
+            if matches!(&object_ty, ValueType::Known(Type::Named(name)) if name == "JwtNamespace")
+                && matches!(
+                    method,
+                    "sign" | "verify" | "verifyWithJwks" | "decodeUnverified"
+                )
+            {
+                let claim_type = if method == "sign" {
+                    substitutions.get("T")
+                } else {
+                    Some(&return_type)
+                };
+                if let Some(claim_type) = claim_type {
+                    self.check_jwt_claim_type(claim_type, method);
+                }
+            }
+            if let ValueType::Known(Type::Named(namespace)) = &object_ty {
+                if crate::crypto::crypto_method_throws(namespace, method) {
+                    self.check_unhandled_effect(
+                        &Type::Named("Error".to_string()),
+                        &format!("call to `{method}`"),
+                        method_span.unwrap_or(object.span),
+                    );
+                }
+            }
+            return optional_value_type(ValueType::Known(return_type), optional_receiver);
+        }
+        if !type_args.is_empty() {
+            self.error(
+                "E0107",
+                format!("method `{method}` does not accept explicit type arguments"),
+                Some(method),
+            );
+        }
         if let Some(Type::Function { params, ret }) = function_field {
             let minimum = params
                 .iter()
@@ -5745,6 +5860,46 @@ impl TypeChecker {
             Some(method),
         );
         ValueType::Error
+    }
+
+    fn check_jwt_claim_type(&mut self, claim_type: &Type, method: &str) {
+        let fields = match claim_type {
+            Type::Named(name) => self.interfaces.get(name).cloned().or_else(|| {
+                self.type_aliases.get(name).and_then(|alias| match alias {
+                    Type::Object(fields) => Some(fields.clone()),
+                    _ => None,
+                })
+            }),
+            Type::Object(fields) => Some(fields.clone()),
+            _ => None,
+        };
+        let Some(fields) = fields else {
+            self.error(
+                "crypto-jwt-claims-not-object",
+                format!(
+                    "`jwt.{method}` requires a typed object for JWT claims, found `{claim_type}`"
+                ),
+                Some(method),
+            );
+            return;
+        };
+        for field in fields {
+            let field_type = if field.optional {
+                Type::Optional(Box::new(field.ty.clone()))
+            } else {
+                field.ty.clone()
+            };
+            if !jwt_claim_field_type_supported(&field_type) {
+                self.error(
+                    "crypto-jwt-claim-field-unsupported",
+                    format!(
+                        "JWT claim field `{}` uses unsupported type `{}`; supported fields are `string`, `boolean`, finite `f32`/`f64`, and `i32`/`i64`/`u32`/`u64`",
+                        field.name, field_type
+                    ),
+                    Some(method),
+                );
+            }
+        }
     }
 
     fn check_narrowed_block(
@@ -10767,6 +10922,9 @@ fn infer_generic_types(
         ValueType::IntegerLiteral => Some(Type::I32),
         ValueType::NegativeIntegerLiteral => Some(Type::I32),
         ValueType::FloatLiteral => Some(Type::F64),
+        ValueType::Object(_) | ValueType::Array(_) | ValueType::Union(_) => {
+            value_type_to_type(actual).map(widen_generic_inference_type)
+        }
         _ => None,
     };
     match (expected, actual) {
@@ -10800,6 +10958,50 @@ fn infer_generic_types(
         }
         _ => {}
     }
+}
+
+fn widen_generic_inference_type(ty: Type) -> Type {
+    match ty {
+        Type::Lit(expression) => match expression.kind() {
+            ExprKind::StrLit(_) => Type::Str,
+            ExprKind::BoolLit(_) => Type::Bool,
+            ExprKind::IntLit(_) => Type::I32,
+            ExprKind::UIntLit(_) => Type::U128,
+            ExprKind::FloatLit(_) => Type::F64,
+            _ => Type::Lit(expression),
+        },
+        Type::Object(fields) => Type::Object(
+            fields
+                .into_iter()
+                .map(|field| Field {
+                    ty: widen_generic_inference_type(field.ty),
+                    ..field
+                })
+                .collect(),
+        ),
+        Type::Array(inner) => Type::Array(Box::new(widen_generic_inference_type(*inner))),
+        Type::Tuple(elements) => Type::Tuple(
+            elements
+                .into_iter()
+                .map(widen_generic_inference_type)
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+fn jwt_claim_field_type_supported(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Str
+            | Type::Bool
+            | Type::F32
+            | Type::F64
+            | Type::I32
+            | Type::I64
+            | Type::U32
+            | Type::U64
+    )
 }
 
 fn substitute_generics(ty: &Type, substitutions: &HashMap<String, Type>) -> Type {

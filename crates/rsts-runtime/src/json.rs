@@ -1,4 +1,11 @@
-//! JSON helpers used by generated HTTP schema wrappers.
+//! JSON helpers used by generated HTTP schema wrappers and typed JWT claims.
+//!
+//! # FFI safety contract
+//!
+//! Generated callers must pass live NUL-terminated C strings, valid builder/document handles
+//! created by this module, and correctly aligned writable output pointers. Handles have unique
+//! ownership and must be freed exactly once. Returned strings are allocated C strings whose
+//! ownership transfers to generated code.
 
 use super::*;
 use serde_json::{Number, Value};
@@ -25,6 +32,187 @@ fn field_value(body: *const c_char, key: *const c_char) -> Result<Option<Value>,
     };
     let object = parse_object(body)?;
     Ok(object.get(&key).cloned())
+}
+
+#[repr(C)]
+pub struct RstsJsonDocument {
+    object: serde_json::Map<String, Value>,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_json_document_parse(
+    body: *const c_char,
+    status: *mut i32,
+) -> *mut RstsJsonDocument {
+    match parse_object(body) {
+        Ok(object) => {
+            if !status.is_null() {
+                *status = JSON_OK;
+            }
+            Box::into_raw(Box::new(RstsJsonDocument { object }))
+        }
+        Err(code) => {
+            if !status.is_null() {
+                *status = code;
+            }
+            ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_json_document_free(document: *mut RstsJsonDocument) {
+    if !document.is_null() {
+        drop(Box::from_raw(document));
+    }
+}
+
+unsafe fn document_field_value<'a>(
+    document: *const RstsJsonDocument,
+    key: *const c_char,
+) -> Result<Option<&'a Value>, i32> {
+    // SAFETY: the generated caller keeps the document and key alive for this lookup; the returned
+    // reference is consumed before the document can be freed.
+    let Some(document) = document.as_ref() else {
+        return Err(JSON_INVALID);
+    };
+    let Ok(key) = text(key) else {
+        return Err(JSON_INVALID);
+    };
+    Ok(document.object.get(&key))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_json_document_get_string(
+    document: *const RstsJsonDocument,
+    key: *const c_char,
+    out: *mut *const c_char,
+) -> i32 {
+    match document_field_value(document, key) {
+        Ok(Some(Value::String(value))) => match CString::new(value.as_str()) {
+            Ok(value) => write_out(out, value.into_raw()),
+            Err(_) => JSON_TYPE_ERROR,
+        },
+        Ok(Some(_)) => JSON_TYPE_ERROR,
+        Ok(None) => JSON_MISSING,
+        Err(code) => code,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_json_document_get_bool(
+    document: *const RstsJsonDocument,
+    key: *const c_char,
+    out: *mut bool,
+) -> i32 {
+    match document_field_value(document, key) {
+        Ok(Some(Value::Bool(value))) => write_out(out, *value),
+        Ok(Some(_)) => JSON_TYPE_ERROR,
+        Ok(None) => JSON_MISSING,
+        Err(code) => code,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_json_document_get_i64(
+    document: *const RstsJsonDocument,
+    key: *const c_char,
+    out: *mut i64,
+) -> i32 {
+    match document_field_value(document, key) {
+        Ok(Some(value)) => value
+            .as_i64()
+            .map(|value| write_out(out, value))
+            .unwrap_or(JSON_TYPE_ERROR),
+        Ok(None) => JSON_MISSING,
+        Err(code) => code,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_json_document_get_i32(
+    document: *const RstsJsonDocument,
+    key: *const c_char,
+    out: *mut i32,
+) -> i32 {
+    match document_field_value(document, key) {
+        Ok(Some(value)) => value
+            .as_i64()
+            .and_then(|value| i32::try_from(value).ok())
+            .map(|value| write_out(out, value))
+            .unwrap_or(JSON_TYPE_ERROR),
+        Ok(None) => JSON_MISSING,
+        Err(code) => code,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_json_document_get_u64(
+    document: *const RstsJsonDocument,
+    key: *const c_char,
+    out: *mut u64,
+) -> i32 {
+    match document_field_value(document, key) {
+        Ok(Some(value)) => value
+            .as_u64()
+            .map(|value| write_out(out, value))
+            .unwrap_or(JSON_TYPE_ERROR),
+        Ok(None) => JSON_MISSING,
+        Err(code) => code,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_json_document_get_u32(
+    document: *const RstsJsonDocument,
+    key: *const c_char,
+    out: *mut u32,
+) -> i32 {
+    match document_field_value(document, key) {
+        Ok(Some(value)) => value
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok())
+            .map(|value| write_out(out, value))
+            .unwrap_or(JSON_TYPE_ERROR),
+        Ok(None) => JSON_MISSING,
+        Err(code) => code,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_json_document_get_f64(
+    document: *const RstsJsonDocument,
+    key: *const c_char,
+    out: *mut f64,
+) -> i32 {
+    match document_field_value(document, key) {
+        Ok(Some(value)) => value
+            .as_f64()
+            .filter(|value| value.is_finite())
+            .map(|value| write_out(out, value))
+            .unwrap_or(JSON_TYPE_ERROR),
+        Ok(None) => JSON_MISSING,
+        Err(code) => code,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rsts_json_document_get_f32(
+    document: *const RstsJsonDocument,
+    key: *const c_char,
+    out: *mut f32,
+) -> i32 {
+    match document_field_value(document, key) {
+        Ok(Some(value)) => value
+            .as_f64()
+            .filter(|value| value.is_finite())
+            .map(|value| value as f32)
+            .filter(|value| value.is_finite())
+            .map(|value| write_out(out, value))
+            .unwrap_or(JSON_TYPE_ERROR),
+        Ok(None) => JSON_MISSING,
+        Err(code) => code,
+    }
 }
 
 unsafe fn write_out<T: Copy>(out: *mut T, value: T) -> i32 {
@@ -217,9 +405,12 @@ pub unsafe extern "C" fn rsts_json_builder_finish(builder: *mut RstsJsonBuilder)
     let Some(builder) = builder.as_ref() else {
         return ptr::null();
     };
-    match CString::new(Value::Object(builder.object.clone()).to_string()) {
-        Ok(value) => value.into_raw(),
-        Err(_) => ptr::null(),
+    match serde_json::to_string(&builder.object)
+        .ok()
+        .and_then(|value| CString::new(value).ok())
+    {
+        Some(value) => value.into_raw(),
+        None => ptr::null(),
     }
 }
 
@@ -277,6 +468,83 @@ mod tests {
             assert!(output.contains("\"id\":\"user-1\""));
             assert!(output.contains("\"active\":true"));
             rsts_json_builder_free(builder);
+        }
+    }
+
+    #[test]
+    fn parses_a_document_once_and_checks_field_ranges() {
+        let body = CString::new(
+            r#"{"name":"Ada","active":true,"attempts":2147483647,"subjectId":18446744073709551615,"ratio":1.5}"#,
+        )
+        .unwrap();
+        let name_key = CString::new("name").unwrap();
+        let active_key = CString::new("active").unwrap();
+        let attempts_key = CString::new("attempts").unwrap();
+        let subject_id_key = CString::new("subjectId").unwrap();
+        let ratio_key = CString::new("ratio").unwrap();
+        let mut status = -1;
+        let document = unsafe { rsts_json_document_parse(body.as_ptr(), &mut status) };
+        assert_eq!(status, JSON_OK);
+        assert!(!document.is_null());
+        let mut name = ptr::null();
+        let mut active = false;
+        let mut attempts = 0_i32;
+        let mut subject_id = 0_u64;
+        let mut ratio = 0_f32;
+        unsafe {
+            assert_eq!(
+                rsts_json_document_get_string(document, name_key.as_ptr(), &mut name),
+                JSON_OK
+            );
+            assert_eq!(
+                rsts_json_document_get_bool(document, active_key.as_ptr(), &mut active),
+                JSON_OK
+            );
+            assert_eq!(
+                rsts_json_document_get_i32(document, attempts_key.as_ptr(), &mut attempts),
+                JSON_OK
+            );
+            assert_eq!(
+                rsts_json_document_get_u64(document, subject_id_key.as_ptr(), &mut subject_id),
+                JSON_OK
+            );
+            assert_eq!(
+                rsts_json_document_get_f32(document, ratio_key.as_ptr(), &mut ratio),
+                JSON_OK
+            );
+            assert_eq!(text(name).unwrap(), "Ada");
+            assert!(active);
+            assert_eq!(attempts, i32::MAX);
+            assert_eq!(subject_id, u64::MAX);
+            assert_eq!(ratio, 1.5);
+            drop(CString::from_raw(name.cast_mut()));
+            rsts_json_document_free(document);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_documents_missing_fields_and_numeric_overflow() {
+        let invalid = CString::new("[]").unwrap();
+        let mut status = -1;
+        let document = unsafe { rsts_json_document_parse(invalid.as_ptr(), &mut status) };
+        assert!(document.is_null());
+        assert_eq!(status, JSON_TYPE_ERROR);
+
+        let body = CString::new(r#"{"value":2147483648}"#).unwrap();
+        let value_key = CString::new("value").unwrap();
+        let missing_key = CString::new("missing").unwrap();
+        let document = unsafe { rsts_json_document_parse(body.as_ptr(), &mut status) };
+        let mut value = 0_i32;
+        unsafe {
+            assert_eq!(
+                rsts_json_document_get_i32(document, value_key.as_ptr(), &mut value),
+                JSON_TYPE_ERROR
+            );
+            assert_eq!(
+                rsts_json_document_get_i32(document, missing_key.as_ptr(), &mut value),
+                JSON_MISSING
+            );
+            rsts_json_document_free(document);
         }
     }
 }

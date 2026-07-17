@@ -166,9 +166,23 @@ function runChecks(): void throws Error {
     check(!timingSafeEqual(firstUlid, secondUlid));
 
     const jwtKey: string = "0123456789abcdef0123456789abcdef";
-    const token: string = jwt.sign('{"role":"reader"}', jwtKey, { noTimestamp: true });
-    const claims: string = jwt.verify(token, jwtKey);
-    check(timingSafeEqual(claims, '{"role":"reader"}'));
+    const token: string = jwt.sign({ role: "reader" }, jwtKey, { noTimestamp: true });
+    const claims: RuntimeClaims = jwt.verify<RuntimeClaims>(token, jwtKey);
+    check(timingSafeEqual(claims.role, "reader"));
+    try {
+        const wrongClaims: NumericRuntimeClaims = jwt.verify<NumericRuntimeClaims>(token, jwtKey);
+        console.log(wrongClaims.count);
+    } catch (error: Error) {
+        check(timingSafeEqual(error.message, "ERR_CRYPTO_JWT_INVALID_CLAIMS"));
+    }
+}
+
+interface RuntimeClaims {
+    role: string;
+}
+
+interface NumericRuntimeClaims {
+    count: i32;
 }
 
 function main(): void {
@@ -199,7 +213,7 @@ function main(): void {
             String::from_utf8_lossy(&output.stderr)
         );
         let stdout = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(stdout.lines().count(), 50, "unexpected stdout:\n{stdout}");
+        assert_eq!(stdout.lines().count(), 52, "unexpected stdout:\n{stdout}");
         assert!(
             stdout
                 .lines()

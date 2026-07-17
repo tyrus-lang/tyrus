@@ -124,10 +124,15 @@ fn emits_jwt_options_jwks_and_catchable_error_abi() {
     let source = r#"
         import { jwt } from "rsts:crypto";
 
+        interface SessionClaims {
+            sub: string;
+        }
+
         function tokenFlow(): void {
             try {
                 const secret: string = "0123456789abcdef0123456789abcdef";
-                const token: string = jwt.sign("{\"sub\":\"user-42\"}", secret, {
+                const payload: SessionClaims = { sub: "user-42" };
+                const token: string = jwt.sign(payload, secret, {
                     algorithm: "HS384",
                     audience: "rsts-api",
                     expiresIn: "2h",
@@ -135,7 +140,7 @@ fn emits_jwt_options_jwks_and_catchable_error_abi() {
                     keyId: "active-key",
                     subject: "user-42",
                 });
-                const claims: string = jwt.verify(token, secret, {
+                const claims: SessionClaims = jwt.verify<SessionClaims>(token, secret, {
                     algorithms: ["HS384"],
                     audience: "rsts-api",
                     clockTolerance: 5,
@@ -145,7 +150,7 @@ fn emits_jwt_options_jwks_and_catchable_error_abi() {
                 });
                 console.log(claims);
                 try {
-                    jwt.verify(token, secret);
+                    jwt.verify<SessionClaims>(token, secret);
                 } catch (error: Error) {
                     console.log(error.message);
                 }

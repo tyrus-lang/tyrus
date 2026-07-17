@@ -479,6 +479,10 @@ pub fn crypto_method_parameter_names(
 // ─── jwt namespace ───
 
 pub fn jwt_namespace_fields() -> Vec<Field> {
+    let claim_type_parameter = TypeParam {
+        name: "T".to_string(),
+        constraint: None,
+    };
     vec![
         crypto_field(
             "fetchJwks",
@@ -492,9 +496,10 @@ pub fn jwt_namespace_fields() -> Vec<Field> {
         ),
         crypto_field(
             "sign",
-            Type::Function {
+            Type::GenericFunction {
+                type_params: vec![claim_type_parameter.clone()],
                 params: vec![
-                    Type::Str,
+                    Type::Generic("T".to_string()),
                     Type::Str,
                     Type::Optional(Box::new(jwt_sign_options_type())),
                 ],
@@ -503,31 +508,34 @@ pub fn jwt_namespace_fields() -> Vec<Field> {
         ),
         crypto_field(
             "verify",
-            Type::Function {
+            Type::GenericFunction {
+                type_params: vec![claim_type_parameter.clone()],
                 params: vec![
                     Type::Str,
                     Type::Str,
                     Type::Optional(Box::new(jwt_verify_options_type())),
                 ],
-                ret: Box::new(Type::Str),
+                ret: Box::new(Type::Generic("T".to_string())),
             },
         ),
         crypto_field(
             "verifyWithJwks",
-            Type::Function {
+            Type::GenericFunction {
+                type_params: vec![claim_type_parameter.clone()],
                 params: vec![
                     Type::Str,
                     Type::Str,
                     Type::Optional(Box::new(jwt_verify_options_type())),
                 ],
-                ret: Box::new(Type::Str),
+                ret: Box::new(Type::Generic("T".to_string())),
             },
         ),
         crypto_field(
             "decodeUnverified",
-            Type::Function {
+            Type::GenericFunction {
+                type_params: vec![claim_type_parameter],
                 params: vec![Type::Str],
-                ret: Box::new(Type::Str),
+                ret: Box::new(Type::Generic("T".to_string())),
             },
         ),
     ]
