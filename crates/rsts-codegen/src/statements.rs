@@ -3,6 +3,7 @@
 use super::*;
 use rsts_core::ast::ExprKind;
 use rsts_core::ast::StmtKind;
+use rsts_core::type_checker::TupleSequence;
 
 /// What an uncaught throw is able to say about the value leaving the program.
 /// A string prints itself and a `ValidationError` can describe the rule it
@@ -1326,24 +1327,23 @@ impl<'ctx> Codegen<'ctx> {
         );
     }
 
-    /// The single element type a tuple exposes when iterated. Only a tuple whose
-    /// positions all share one type can be walked by the indexed loop; a
-    /// heterogeneous tuple would need its union representation, which is not
-    /// lowered yet.
+    /// The single element type a tuple exposes when iterated. The uniform/mixed
+    /// rule itself lives in `rsts_core` so the checker, codegen and the LSP all
+    /// agree; here we only resolve aliases first and turn a mixed tuple into a
+    /// codegen error, because the union representation is not lowered yet.
     fn tuple_iteration_element_type(&self, elements: &[Type]) -> Result<Type, String> {
-        let mut resolved = elements.iter().map(|element| self.resolve_type(element));
-        let Some(first) = resolved.next() else {
-            return Err("error: cannot iterate an empty tuple".to_string());
-        };
-        for element in resolved {
-            if transparent_codegen_type(&element) != transparent_codegen_type(&first) {
-                return Err(
-                    "error: iterating a tuple whose positions have different types is not supported yet"
-                        .to_string(),
-                );
-            }
+        let resolved = elements
+            .iter()
+            .map(|element| self.resolve_type(element))
+            .collect::<Vec<_>>();
+        match rsts_core::type_checker::tuple_sequence(&resolved) {
+            TupleSequence::Uniform { element } => Ok(element),
+            TupleSequence::Mixed { .. } => Err(
+                "error: iterating a tuple whose positions have different types is not supported yet"
+                    .to_string(),
+            ),
+            TupleSequence::Empty => Err("error: cannot iterate an empty tuple".to_string()),
         }
-        Ok(first)
     }
 
     /// The shared indexed `for...of` loop: `data` points at contiguous elements

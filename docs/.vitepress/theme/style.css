@@ -1,3 +1,14 @@
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+}
+
+body {
+  font-family: 'JetBrains Mono', sans-serif;
+}
+
 .VPHome {
   padding-top: 24px;
 }

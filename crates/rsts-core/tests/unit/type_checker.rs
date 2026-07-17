@@ -1897,6 +1897,48 @@ fn rejects_mutating_method_through_a_readonly_array_index() {
 }
 
 #[test]
+fn classifies_a_uniform_tuple_as_a_contiguous_run() {
+    let sequence = tuple_sequence(&[Type::I32, Type::I32]);
+    assert!(sequence.is_uniform());
+    assert_eq!(sequence.element(), Some(&Type::I32));
+}
+
+#[test]
+fn classifies_literal_positions_by_their_stored_type() {
+    // `1` and `2` are both `i32` in memory, so the tuple is still a contiguous
+    // run even though the two literal types differ.
+    let one = Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(1))));
+    let two = Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(2))));
+    let sequence = tuple_sequence(&[one, two]);
+    assert!(sequence.is_uniform());
+    assert_eq!(sequence.element(), Some(&Type::I32));
+}
+
+#[test]
+fn classifies_a_mixed_tuple_as_a_union_of_its_positions() {
+    let sequence = tuple_sequence(&[Type::I32, Type::Str]);
+    assert!(!sequence.is_uniform());
+    assert_eq!(
+        sequence.element(),
+        Some(&Type::Union(vec![Type::I32, Type::Str]))
+    );
+}
+
+#[test]
+fn classifies_positions_of_different_widths_as_mixed() {
+    // Same family, different layout: `i32` and `i64` are not a contiguous run.
+    let sequence = tuple_sequence(&[Type::I32, Type::I64]);
+    assert!(!sequence.is_uniform());
+}
+
+#[test]
+fn classifies_an_empty_tuple_as_having_no_element() {
+    let sequence = tuple_sequence(&[]);
+    assert_eq!(sequence, TupleSequence::Empty);
+    assert_eq!(sequence.element(), None);
+}
+
+#[test]
 fn iterates_a_tuple_with_for_of() {
     let source = r#"
         const point: [i32, i32, i32] = [10, 20, 30];

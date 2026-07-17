@@ -2735,12 +2735,17 @@ impl TypeChecker {
                     ValueType::Known(Type::Array(element)) => Some(element.as_ref().clone()),
                     // A tuple iterates its fixed positions; the binding takes the
                     // unified element type.
-                    ValueType::Known(Type::Tuple(elements)) => Some(tuple_element_type(elements)),
+                    ValueType::Known(Type::Tuple(elements)) => {
+                        tuple_sequence(elements).element().cloned()
+                    }
                     // Iterating a deeply readonly array or tuple yields readonly
                     // elements, keeping `readonly` transitive through `for...of`.
                     ValueType::Known(Type::Readonly(inner)) => match inner.as_ref() {
                         Type::Array(element) => Some(deep_readonly(element.as_ref().clone())),
-                        Type::Tuple(elements) => Some(deep_readonly(tuple_element_type(elements))),
+                        Type::Tuple(elements) => tuple_sequence(elements)
+                            .element()
+                            .cloned()
+                            .map(deep_readonly),
                         _ => None,
                     },
                     ValueType::Array(values) => infer_array_element_type(values),
@@ -9695,16 +9700,66 @@ fn literal_value_type(expr: &Expr) -> ValueType {
     }
 }
 
-/// The element type seen when a tuple is consumed as a sequence (`for...of`, and
-/// the array read methods). A homogeneous tuple yields its element type; a
-/// heterogeneous one unifies the positions into a union, so reading a position
-/// has to discriminate.
-pub(crate) fn tuple_element_type(elements: &[Type]) -> Type {
-    elements
+/// How a tuple behaves when it is consumed as a sequence (`for...of` and the
+/// array read methods). The checker, codegen and the LSP all classify from this
+/// one place, so they agree on which tuples expose the array surface.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TupleSequence {
+    /// Every position stores the same underlying type, so the tuple is a
+    /// contiguous run of `element` and can be walked in place as a slice, with
+    /// no allocation.
+    Uniform { element: Type },
+    /// Positions store different underlying types, so reading one yields the
+    /// union of the positions. The in-place slice view cannot represent that,
+    /// so the array surface is not offered.
+    Mixed { element: Type },
+    /// A tuple with no positions: there is no element to expose.
+    Empty,
+}
+
+impl TupleSequence {
+    /// The element type the sequence exposes, or `None` for an empty tuple.
+    pub fn element(&self) -> Option<&Type> {
+        match self {
+            TupleSequence::Uniform { element } | TupleSequence::Mixed { element } => Some(element),
+            TupleSequence::Empty => None,
+        }
+    }
+
+    /// Whether the tuple is a contiguous run that can be walked in place, which
+    /// is what the sequence lowering requires.
+    pub fn is_uniform(&self) -> bool {
+        matches!(self, TupleSequence::Uniform { .. })
+    }
+}
+
+/// Classify a tuple's positions for sequence use. Uniformity is decided on the
+/// *stored* type: `1` and `2` are both `i32` in memory, so `[1, 2]` is a
+/// contiguous run even though their literal types differ.
+pub fn tuple_sequence(elements: &[Type]) -> TupleSequence {
+    let Some(first) = elements.first() else {
+        return TupleSequence::Empty;
+    };
+    let element = elements
         .iter()
         .cloned()
         .reduce(common_const_array_element_type)
-        .unwrap_or(Type::Never)
+        .unwrap_or(Type::Never);
+    if elements
+        .iter()
+        .all(|candidate| tuple_storage_type(candidate) == tuple_storage_type(first))
+    {
+        TupleSequence::Uniform { element }
+    } else {
+        TupleSequence::Mixed { element }
+    }
+}
+
+/// The type a tuple position occupies in memory: a literal type collapses to the
+/// primitive it stores, and `readonly`/reference wrappers do not change layout.
+fn tuple_storage_type(ty: &Type) -> Type {
+    let base = transparent_type(ty);
+    literal_type_underlying(base).unwrap_or_else(|| base.clone())
 }
 
 fn common_const_array_element_type(left: Type, right: Type) -> Type {
