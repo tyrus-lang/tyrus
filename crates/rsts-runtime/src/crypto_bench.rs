@@ -73,6 +73,17 @@ pub fn hmac_sha256(data: &[u8], key: &[u8]) -> Vec<u8> {
     }
 }
 
+pub fn timing_safe_equal(left: &[u8], right: &[u8]) -> bool {
+    unsafe {
+        crate::crypto::rsts_crypto_timing_safe_equal(
+            left.as_ptr(),
+            left.len(),
+            right.as_ptr(),
+            right.len(),
+        )
+    }
+}
+
 pub fn aes_round_trip(data: &[u8], aad: &[u8]) -> Vec<u8> {
     let key = [0x5a; 32];
     let mut encrypted = RstsArray {

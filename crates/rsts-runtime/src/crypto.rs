@@ -2801,6 +2801,21 @@ mod tests {
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_INVALID_STREAM")
             );
+            let mut output = RstsArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            rsts_crypto_digest_stream_digest(ptr::null_mut(), &mut output);
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_INVALID_STREAM")
+            );
+            rsts_crypto_digest_stream_reset(ptr::null_mut());
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_INVALID_STREAM")
+            );
         }
     }
 
@@ -2931,6 +2946,94 @@ mod tests {
         assert_eq!(parse_jwt_duration("2h"), Ok(2 * 60 * 60));
         assert_eq!(parse_jwt_duration("3m"), Ok(3 * 60));
         assert_eq!(parse_jwt_duration("30"), Ok(30));
+    }
+
+    #[test]
+    fn jwt_public_ffi_rejects_invalid_inputs_without_network_access() {
+        let payload = CString::new("{}").unwrap();
+        let secret = CString::new("0123456789abcdef0123456789abcdef").unwrap();
+        let invalid_algorithm = CString::new("none").unwrap();
+        let invalid_algorithm_pointer = invalid_algorithm.as_ptr();
+        let invalid_sign_options = RstsJwtSignOptions {
+            algorithm: &invalid_algorithm_pointer,
+            audience: ptr::null(),
+            expires_in: ptr::null(),
+            issuer: ptr::null(),
+            jwt_id: ptr::null(),
+            key_id: ptr::null(),
+            no_timestamp: ptr::null(),
+            subject: ptr::null(),
+        };
+
+        unsafe {
+            rsts_crypto_set_invalid_jwt_claims_error();
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_JWT_INVALID_CLAIMS")
+            );
+
+            assert!(rsts_crypto_jwt_sign(ptr::null(), secret.as_ptr(), ptr::null()).is_null());
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_JWT_INVALID_PAYLOAD")
+            );
+            assert!(rsts_crypto_jwt_sign(payload.as_ptr(), ptr::null(), ptr::null()).is_null());
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_JWT_INVALID_KEY")
+            );
+            assert!(
+                rsts_crypto_jwt_sign(payload.as_ptr(), secret.as_ptr(), &invalid_sign_options,)
+                    .is_null()
+            );
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_JWT_INVALID_ALGORITHM")
+            );
+
+            assert!(rsts_crypto_jwt_verify(ptr::null(), secret.as_ptr(), ptr::null()).is_null());
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_JWT_MALFORMED")
+            );
+            assert!(
+                rsts_crypto_jwt_verify_with_jwks(ptr::null(), ptr::null(), ptr::null()).is_null()
+            );
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_JWT_MALFORMED")
+            );
+            assert!(rsts_crypto_jwt_decode_unverified(ptr::null()).is_null());
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_JWT_MALFORMED")
+            );
+
+            assert_eq!(
+                take_promise_string(rsts_crypto_jwt_fetch_jwks(ptr::null(), ptr::null(),)),
+                Err("ERR_CRYPTO_JWKS_INVALID_URL".to_string())
+            );
+            let oversized_url = CString::new("x".repeat(2049)).unwrap();
+            assert_eq!(
+                take_promise_string(rsts_crypto_jwt_fetch_jwks(
+                    oversized_url.as_ptr(),
+                    ptr::null(),
+                )),
+                Err("ERR_CRYPTO_JWKS_INVALID_URL".to_string())
+            );
+            let insecure_url = CString::new("http://example.com/jwks").unwrap();
+            let force_refresh = true;
+            let fetch_options = RstsJwksFetchOptions {
+                force_refresh: &force_refresh,
+            };
+            assert_eq!(
+                take_promise_string(rsts_crypto_jwt_fetch_jwks(
+                    insecure_url.as_ptr(),
+                    &fetch_options,
+                )),
+                Err("ERR_CRYPTO_JWKS_INVALID_URL".to_string())
+            );
+        }
     }
 
     #[test]
