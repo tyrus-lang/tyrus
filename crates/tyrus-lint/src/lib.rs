@@ -5,14 +5,14 @@
 //! that shared information. Formatting concerns belong to `tyrus-fmt`, never
 //! here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 use tyrus_core::analysis::{
     analyze, analyze_with_context, resolve_import_path, AnalysisDiagnostic, AnalyzeContext,
     DiagnosticSeverity, DocumentAnalysis, SymbolKind,
 };
-use tyrus_core::ast::{Field, Program, Type};
+use tyrus_core::ast::{ExprKind, Field, Item, Program, StmtKind, Type};
 use tyrus_core::lexer::Token;
 use tyrus_core::parser::Parser;
 
@@ -162,6 +162,24 @@ fn analyze_file_source(
     source: &str,
     env_schema: Option<&tyrus_core::env::EnvSchema>,
 ) -> DocumentAnalysis {
+    analyze_file_source_inner(file, source, env_schema, &mut HashSet::new())
+}
+
+fn analyze_file_source_inner(
+    file: &Path,
+    source: &str,
+    env_schema: Option<&tyrus_core::env::EnvSchema>,
+    visiting: &mut HashSet<std::path::PathBuf>,
+) -> DocumentAnalysis {
+    if !visiting.insert(file.to_path_buf()) {
+        return analyze_with_context(
+            source,
+            AnalyzeContext {
+                env_schema,
+                ..AnalyzeContext::default()
+            },
+        );
+    }
     let mut analysis = analyze_with_context(
         source,
         AnalyzeContext {
@@ -172,6 +190,7 @@ fn analyze_file_source(
     let mut import_types = HashMap::new();
     let mut import_interfaces = HashMap::new();
     let mut import_type_aliases = HashMap::new();
+    let mut import_enums = HashMap::new();
     let mut import_diagnostics = Vec::new();
 
     for import in analysis
@@ -196,6 +215,11 @@ fn analyze_file_source(
                     &mut import_interfaces,
                     &mut import_type_aliases,
                 );
+                if let Some(enum_info) =
+                    tyrus_core::module_loader::native_export_enum(module, imported)
+                {
+                    import_enums.insert(import.name.clone(), enum_info);
+                }
             } else {
                 import_diagnostics.push(AnalysisDiagnostic {
                     code: "E0432".to_string(),
@@ -232,11 +256,17 @@ fn analyze_file_source(
             &mut import_types,
             &mut import_interfaces,
             &mut import_type_aliases,
+            &mut import_enums,
             &mut import_diagnostics,
+            env_schema,
+            visiting,
         );
     }
 
-    if !import_types.is_empty() || !import_interfaces.is_empty() || !import_type_aliases.is_empty()
+    if !import_types.is_empty()
+        || !import_interfaces.is_empty()
+        || !import_type_aliases.is_empty()
+        || !import_enums.is_empty()
     {
         analysis = analyze_with_context(
             source,
@@ -244,13 +274,14 @@ fn analyze_file_source(
                 import_types: Some(&import_types),
                 import_interfaces: Some(&import_interfaces),
                 import_type_aliases: Some(&import_type_aliases),
-                import_enums: None,
+                import_enums: Some(&import_enums),
                 import_throws: None,
                 env_schema,
             },
         );
     }
     analysis.diagnostics.extend(import_diagnostics);
+    visiting.remove(file);
     analysis
 }
 
@@ -289,7 +320,10 @@ fn add_local_import_info(
     import_types: &mut HashMap<String, Type>,
     import_interfaces: &mut HashMap<String, Vec<Field>>,
     import_type_aliases: &mut HashMap<String, Type>,
+    import_enums: &mut HashMap<String, tyrus_core::ast::ResolvedEnum>,
     import_diagnostics: &mut Vec<AnalysisDiagnostic>,
+    env_schema: Option<&tyrus_core::env::EnvSchema>,
+    visiting: &mut HashSet<std::path::PathBuf>,
 ) {
     let Ok(target_source) = std::fs::read_to_string(target) else {
         import_diagnostics.push(AnalysisDiagnostic {
@@ -302,7 +336,10 @@ fn add_local_import_info(
         });
         return;
     };
-    let target_analysis = analyze(&target_source);
+    let target_program = Parser::from_source(&target_source)
+        .ok()
+        .and_then(|mut parser| parser.parse_program().ok());
+    let target_analysis = analyze_file_source_inner(target, &target_source, env_schema, visiting);
     let Some(target_symbol) = target_analysis
         .symbols
         .iter()
@@ -329,8 +366,168 @@ fn add_local_import_info(
             import_type_aliases.insert(local.to_string(), ty.clone());
             import_types.insert(local.to_string(), Type::Named(imported.to_string()));
         }
+    } else if target_symbol.kind == SymbolKind::Enum {
+        if let Some(program) = &target_program {
+            if let Some(Item::EnumDecl { repr, members, .. }) = program
+                .items
+                .iter()
+                .find(|item| matches!(item, Item::EnumDecl { name, .. } if name == imported))
+            {
+                let (resolved, diagnostics) = tyrus_core::ast::resolve_enum(repr, members);
+                if diagnostics.is_empty() {
+                    import_enums.insert(local.to_string(), resolved);
+                    import_types.insert(local.to_string(), Type::Named(imported.to_string()));
+                }
+            }
+        }
     } else if let Some(ty) = &target_symbol.semantic_type {
-        import_types.insert(local.to_string(), ty.clone());
+        let declared_ty = target_program
+            .as_ref()
+            .and_then(|program| declared_export_type(program, imported))
+            .unwrap_or_else(|| ty.clone());
+        let ty = target_program
+            .as_ref()
+            .map(|program| expand_local_type(&declared_ty, program, &mut HashSet::new()))
+            .unwrap_or(declared_ty);
+        import_types.insert(local.to_string(), ty);
+    }
+}
+
+fn declared_export_type(program: &Program, name: &str) -> Option<Type> {
+    program.items.iter().find_map(|item| match item {
+        Item::FnDecl {
+            name: declared,
+            params,
+            ret_type,
+            ..
+        } if declared == name => Some(Type::Function {
+            params: params.iter().map(|param| param.ty.clone()).collect(),
+            ret: Box::new(ret_type.clone()),
+        }),
+        Item::Stmt(statement) => match statement.kind() {
+            StmtKind::VarDecl {
+                name: declared,
+                value: Some(value),
+                ..
+            } if declared == name => match value.kind() {
+                ExprKind::ArrowFn {
+                    params, ret_type, ..
+                } => Some(Type::Function {
+                    params: params.iter().map(|param| param.ty.clone()).collect(),
+                    ret: Box::new(ret_type.clone()),
+                }),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+fn expand_local_type(ty: &Type, program: &Program, visiting: &mut HashSet<String>) -> Type {
+    match ty {
+        Type::Named(name) if visiting.insert(name.clone()) => {
+            let expanded = program.items.iter().find_map(|item| match item {
+                Item::InterfaceDecl {
+                    name: declared,
+                    fields,
+                    ..
+                } if declared == name => Some(Type::Object(
+                    fields
+                        .iter()
+                        .map(|field| Field {
+                            ty: expand_local_type(&field.ty, program, visiting),
+                            ..field.clone()
+                        })
+                        .collect(),
+                )),
+                Item::TypeAlias {
+                    name: declared, ty, ..
+                } if declared == name => Some(expand_local_type(ty, program, visiting)),
+                _ => None,
+            });
+            visiting.remove(name);
+            expanded.unwrap_or_else(|| ty.clone())
+        }
+        Type::Array(inner) => Type::Array(Box::new(expand_local_type(inner, program, visiting))),
+        Type::Tuple(types) => Type::Tuple(
+            types
+                .iter()
+                .map(|ty| expand_local_type(ty, program, visiting))
+                .collect(),
+        ),
+        Type::Readonly(inner) => {
+            Type::Readonly(Box::new(expand_local_type(inner, program, visiting)))
+        }
+        Type::Ref(inner) => Type::Ref(Box::new(expand_local_type(inner, program, visiting))),
+        Type::MutRef(inner) => Type::MutRef(Box::new(expand_local_type(inner, program, visiting))),
+        Type::Optional(inner) => {
+            Type::Optional(Box::new(expand_local_type(inner, program, visiting)))
+        }
+        Type::Function { params, ret } => Type::Function {
+            params: params
+                .iter()
+                .map(|ty| expand_local_type(ty, program, visiting))
+                .collect(),
+            ret: Box::new(expand_local_type(ret, program, visiting)),
+        },
+        Type::GenericFunction {
+            type_params,
+            params,
+            ret,
+        } => Type::GenericFunction {
+            type_params: type_params
+                .iter()
+                .map(|param| tyrus_core::ast::TypeParam {
+                    name: param.name.clone(),
+                    constraint: param
+                        .constraint
+                        .as_ref()
+                        .map(|ty| expand_local_type(ty, program, visiting)),
+                })
+                .collect(),
+            params: params
+                .iter()
+                .map(|ty| expand_local_type(ty, program, visiting))
+                .collect(),
+            ret: Box::new(expand_local_type(ret, program, visiting)),
+        },
+        Type::Object(fields) => Type::Object(fields.clone()),
+        Type::Union(types) => Type::Union(
+            types
+                .iter()
+                .map(|ty| expand_local_type(ty, program, visiting))
+                .collect(),
+        ),
+        Type::Apply { name, args } if name == "HttpReply" => Type::Apply {
+            name: name.clone(),
+            args: args.clone(),
+        },
+        Type::Apply { name, args } => Type::Apply {
+            name: name.clone(),
+            args: args
+                .iter()
+                .map(|ty| expand_local_type(ty, program, visiting))
+                .collect(),
+        },
+        Type::KeyOf(inner) => Type::KeyOf(Box::new(expand_local_type(inner, program, visiting))),
+        Type::Conditional {
+            check,
+            bound,
+            then,
+            otherwise,
+        } => Type::Conditional {
+            check: Box::new(expand_local_type(check, program, visiting)),
+            bound: Box::new(expand_local_type(bound, program, visiting)),
+            then: Box::new(expand_local_type(then, program, visiting)),
+            otherwise: Box::new(expand_local_type(otherwise, program, visiting)),
+        },
+        Type::Map(key, value) => Type::Map(
+            Box::new(expand_local_type(key, program, visiting)),
+            Box::new(expand_local_type(value, program, visiting)),
+        ),
+        Type::Set(inner) => Type::Set(Box::new(expand_local_type(inner, program, visiting))),
+        _ => ty.clone(),
     }
 }
 

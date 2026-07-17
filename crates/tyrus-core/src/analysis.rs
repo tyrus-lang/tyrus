@@ -399,6 +399,9 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
 
     let mut references = Vec::new();
     for (index, token) in tokens.iter().enumerate() {
+        if let Token::TemplateLit(content) = &token.token {
+            collect_template_references(content, token.range.start + 1, &mut references);
+        }
         let Token::Ident(name) = &token.token else {
             continue;
         };
@@ -919,6 +922,70 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         node_spans,
         expression_types,
         call_sites,
+    }
+}
+
+fn collect_template_references(
+    content: &str,
+    content_start: usize,
+    references: &mut Vec<Reference>,
+) {
+    let bytes = content.as_bytes();
+    let mut cursor = 0;
+    while cursor + 1 < bytes.len() {
+        if bytes[cursor] != b'$' || bytes[cursor + 1] != b'{' {
+            cursor += 1;
+            continue;
+        }
+
+        let expression_start = cursor + 2;
+        let mut depth = 1usize;
+        cursor = expression_start;
+        while cursor < bytes.len() && depth > 0 {
+            match bytes[cursor] {
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                b'"' | b'\'' => {
+                    let quote = bytes[cursor];
+                    cursor += 1;
+                    while cursor < bytes.len() && bytes[cursor] != quote {
+                        cursor += if bytes[cursor] == b'\\' { 2 } else { 1 };
+                    }
+                }
+                _ => {}
+            }
+            cursor += 1;
+        }
+        if depth != 0 {
+            return;
+        }
+
+        let expression_end = cursor - 1;
+        let expression = &content[expression_start..expression_end];
+        let Ok(tokens) = crate::lexer::lex_spanned(expression) else {
+            continue;
+        };
+        for (index, (token, range)) in tokens.iter().enumerate() {
+            if let Token::TemplateLit(nested) = token {
+                collect_template_references(
+                    nested,
+                    content_start + expression_start + range.start + 1,
+                    references,
+                );
+            }
+            let Token::Ident(name) = token else {
+                continue;
+            };
+            if index > 0 && matches!(tokens[index - 1].0, Token::Dot | Token::OptChain) {
+                continue;
+            }
+            references.push(Reference {
+                name: name.clone(),
+                range: content_start + expression_start + range.start
+                    ..content_start + expression_start + range.end,
+                definition: None,
+            });
+        }
     }
 }
 

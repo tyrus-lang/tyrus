@@ -61,6 +61,96 @@ fn project_lint_resolves_native_imports_before_reporting_compiler_diagnostics() 
 }
 
 #[test]
+fn project_lint_resolves_native_enums_and_imported_http_handlers() {
+    let root = std::env::temp_dir().join(format!("tyrus-lint-http-imports-{}", std::process::id()));
+    let src = root.join("src");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("handler.tyr"),
+        "import { HttpReply, HttpStatus } from \"tyrus:http\";\n\n\
+         type EmptyRequest = { };\n\n\
+         export interface HealthResponse {\n\
+             status: string;\n\
+         }\n\n\
+         export const healthHandler = (request: EmptyRequest, reply: HttpReply<HealthResponse>): void => {\n\
+             reply.status(HttpStatus.Ok).send({ status: \"ok\" });\n\
+         };\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("server.tyr"),
+        "import { createRouter } from \"tyrus:http\";\n\
+         import { HealthResponse, healthHandler } from \"./handler\";\n\n\
+         export const startServer = (): void => {\n\
+             const app: HttpRouter = createRouter();\n\
+             app.get(\"/health\", {\n\
+                 response: { 200: HealthResponse },\n\
+                 handler: healthHandler,\n\
+             });\n\
+             app.listen(3333);\n\
+         };\n",
+    )
+    .unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter())
+        .collect::<Vec<_>>();
+    assert!(
+        diagnostics.is_empty(),
+        "expected no diagnostics, got {diagnostics:#?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn template_interpolation_counts_as_a_variable_reference() {
+    let source = r#"
+const describe = (): string => {
+    const name = "Tyrus";
+    return `language: ${name}`;
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "no-unused-vars").is_empty(),
+        "template interpolation must count as use: {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn ordinary_get_calls_are_not_treated_as_http_routes() {
+    let source = r#"
+const readScore = (scores: Map<string, i32>): i32? => {
+    return scores.get("ada");
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "api-prefer-plural-resources").is_empty(),
+        "ordinary collection getters must not be interpreted as routes: {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn prefer_const_recognizes_mutation_through_a_field() {
+    let source = r#"
+const increment = (): i32 => {
+    let state = { count: 0 };
+    state.count = state.count + 1;
+    return state.count;
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "prefer-const").is_empty(),
+        "field assignment mutates the root binding: {diagnostics:#?}"
+    );
+}
+
+#[test]
 fn project_lint_loads_configured_env_schema_before_reporting_compiler_diagnostics() {
     let root = std::env::temp_dir().join(format!("tyrus-lint-env-schema-{}", std::process::id()));
     let src = root.join("src");

@@ -3045,6 +3045,7 @@ impl TypeChecker {
         if matches!(ty, Type::Infer) {
             return Type::Infer;
         }
+        self.mark_type_names_used(ty);
         let ty = self.resolve_type_query(ty);
         let mut resolve_diags = Vec::new();
         let resolved = self.generic_defs.resolve(&ty, &mut resolve_diags);
@@ -3056,6 +3057,98 @@ impl TypeChecker {
             );
         }
         self.resolve_type_query(&resolved)
+    }
+
+    fn mark_type_names_used(&mut self, ty: &Type) {
+        match ty {
+            Type::Named(name) | Type::Generic(name) | Type::InferVar(name) => {
+                self.mark_used(name);
+            }
+            Type::Apply { name, args } => {
+                self.mark_used(name);
+                for arg in args {
+                    self.mark_type_names_used(arg);
+                }
+            }
+            Type::Array(inner)
+            | Type::Readonly(inner)
+            | Type::Ref(inner)
+            | Type::MutRef(inner)
+            | Type::Optional(inner)
+            | Type::KeyOf(inner)
+            | Type::Set(inner) => self.mark_type_names_used(inner),
+            Type::Tuple(types) | Type::Union(types) => {
+                for ty in types {
+                    self.mark_type_names_used(ty);
+                }
+            }
+            Type::Function { params, ret } => {
+                for param in params {
+                    self.mark_type_names_used(param);
+                }
+                self.mark_type_names_used(ret);
+            }
+            Type::GenericFunction {
+                type_params,
+                params,
+                ret,
+            } => {
+                for param in type_params {
+                    if let Some(constraint) = &param.constraint {
+                        self.mark_type_names_used(constraint);
+                    }
+                }
+                for param in params {
+                    self.mark_type_names_used(param);
+                }
+                self.mark_type_names_used(ret);
+            }
+            Type::Object(fields) => {
+                for field in fields {
+                    self.mark_type_names_used(&field.ty);
+                }
+            }
+            Type::Conditional {
+                check,
+                bound,
+                then,
+                otherwise,
+            } => {
+                self.mark_type_names_used(check);
+                self.mark_type_names_used(bound);
+                self.mark_type_names_used(then);
+                self.mark_type_names_used(otherwise);
+            }
+            Type::Map(key, value) => {
+                self.mark_type_names_used(key);
+                self.mark_type_names_used(value);
+            }
+            Type::Infer
+            | Type::I8
+            | Type::I16
+            | Type::I32
+            | Type::I64
+            | Type::I128
+            | Type::Isize
+            | Type::U8
+            | Type::U16
+            | Type::U32
+            | Type::U64
+            | Type::U128
+            | Type::Usize
+            | Type::F32
+            | Type::F64
+            | Type::F128
+            | Type::Bool
+            | Type::Char
+            | Type::Regex
+            | Type::Str
+            | Type::Void
+            | Type::Unknown
+            | Type::Never
+            | Type::Lit(_)
+            | Type::TypeQuery(_) => {}
+        }
     }
 
     /// Resolve the concrete type of a variable binding, inferring it from the
@@ -3726,10 +3819,13 @@ impl TypeChecker {
                         return ValueType::Error;
                     }
                     // Enum member access: `Status.Success` has the enum's type.
-                    if let Some(enum_info) = self.enums.get(type_name) {
-                        if enum_info.members.iter().any(|(member, _)| member == field) {
-                            return ValueType::Known(Type::Named(type_name.clone()));
-                        }
+                    if self.enums.get(type_name).is_some_and(|enum_info| {
+                        enum_info.members.iter().any(|(member, _)| member == field)
+                    }) {
+                        self.mark_used(type_name);
+                        return ValueType::Known(Type::Named(type_name.clone()));
+                    }
+                    if self.enums.contains_key(type_name) {
                         self.error(
                             "E0609",
                             format!("no member `{field}` on enum `{type_name}`"),
@@ -7333,6 +7429,9 @@ impl TypeChecker {
                         object_type_fields_assignable(expected_fields, actual_fields)
                     })
                 }
+                ValueType::Known(Type::Object(actual_fields)) => {
+                    self.known_object_fields_assignable(expected_fields, actual_fields)
+                }
                 // An object literal against an inline object type — which is what
                 // a generic application substitutes `Boxed<Inner>` into. This has
                 // to resolve interfaces, because a field of the expected type may
@@ -7358,6 +7457,29 @@ impl TypeChecker {
             };
         }
         is_assignable(expected, actual)
+    }
+
+    fn known_object_fields_assignable(
+        &self,
+        expected_fields: &[Field],
+        actual_fields: &[Field],
+    ) -> bool {
+        expected_fields.iter().all(|expected| {
+            actual_fields
+                .iter()
+                .find(|actual| actual.name == expected.name)
+                .map(|actual| {
+                    self.is_assignable(
+                        &field_value_type(expected),
+                        &ValueType::Known(field_value_type(actual)),
+                    )
+                })
+                .unwrap_or(expected.optional)
+        }) && actual_fields.iter().all(|actual| {
+            expected_fields
+                .iter()
+                .any(|expected| expected.name == actual.name)
+        })
     }
 
     /// The type of `field` read off a receiver of type `object_ty`. Shared by
@@ -8508,22 +8630,25 @@ impl TypeChecker {
                     );
                     return None;
                 };
-                let Some((
-                    _,
-                    Expr {
-                        kind: ExprKind::IntLit(value),
-                        ..
-                    },
-                )) = enum_info.members.iter().find(|(member, _)| member == field)
-                else {
+                let value = enum_info.members.iter().find_map(|(member, value)| {
+                    (member == field).then_some(value).and_then(|value| {
+                        if let ExprKind::IntLit(value) = value.kind() {
+                            u16::try_from(*value).ok()
+                        } else {
+                            None
+                        }
+                    })
+                });
+                self.mark_used(enum_name);
+                let Some(value) = value else {
                     self.error(
                         "E0609",
-                        format!("no member `{field}` on enum `{enum_name}`"),
+                        format!("no integer member `{field}` on enum `{enum_name}`"),
                         Some(field),
                     );
                     return None;
                 };
-                u16::try_from(*value).ok()
+                Some(value)
             }
             ExprKind::IntLit(_) | ExprKind::UIntLit(_) => {
                 self.error(

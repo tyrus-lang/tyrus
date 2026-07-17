@@ -86,6 +86,9 @@ fn route_paths<'a>(ctx: &'a LintContext) -> Vec<RoutePath<'a>> {
         let Token::StringLit(path) = &path_token.token else {
             continue;
         };
+        if !path.starts_with('/') {
+            continue;
+        }
         paths.push(RoutePath {
             path,
             range: path_token.range.clone(),
@@ -908,6 +911,13 @@ fn walk_stmt_assignments(statement: &Stmt, names: &mut HashSet<String>) {
             walk_expr_assignments(index, names);
             walk_expr_assignments(value, names);
         }
+        StmtKind::FieldAssign { object, value, .. } => {
+            if let Some(name) = mutable_place_root(object) {
+                names.insert(name.to_string());
+            }
+            walk_expr_assignments(object, names);
+            walk_expr_assignments(value, names);
+        }
         StmtKind::VarDecl {
             value: Some(value), ..
         } => walk_expr_assignments(value, names),
@@ -979,6 +989,16 @@ fn walk_stmt_assignments(statement: &Stmt, names: &mut HashSet<String>) {
             }
         }
         _ => {}
+    }
+}
+
+fn mutable_place_root(expr: &Expr) -> Option<&str> {
+    match expr.kind() {
+        ExprKind::Ident(name) => Some(name),
+        ExprKind::FieldAccess { object, .. } | ExprKind::IndexAccess { object, .. } => {
+            mutable_place_root(object)
+        }
+        _ => None,
     }
 }
 
