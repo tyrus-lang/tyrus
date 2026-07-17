@@ -645,12 +645,13 @@ impl Renamer {
         match item {
             Item::InterfaceDecl {
                 name,
-                type_params,
+                mut type_params,
                 mut extends,
                 mut fields,
                 from_type_alias,
                 span,
             } => {
+                self.rename_type_param_constraints(&mut type_params);
                 for ty in &mut extends {
                     self.rename_type(ty);
                 }
@@ -668,11 +669,12 @@ impl Renamer {
             }
             Item::TypeAlias {
                 name,
-                type_params,
+                mut type_params,
                 mut ty,
                 mut merged_fields,
                 span,
             } => {
+                self.rename_type_param_constraints(&mut type_params);
                 self.rename_type(&mut ty);
                 for field in &mut merged_fields {
                     self.rename_type(&mut field.ty);
@@ -702,7 +704,7 @@ impl Renamer {
             Item::FnDecl {
                 name,
                 is_async,
-                type_params,
+                mut type_params,
                 mut params,
                 mut ret_type,
                 mut throws,
@@ -710,6 +712,7 @@ impl Renamer {
                 span,
             } => {
                 let renamed = self.rename_global(&name);
+                self.rename_type_param_constraints(&mut type_params);
                 for param in &mut params {
                     self.rename_type(&mut param.ty);
                 }
@@ -938,8 +941,15 @@ impl Renamer {
             }
             ExprKind::Ident(name) => *name = self.rename_reference(name),
             ExprKind::Borrow { name, .. } => *name = self.rename_reference(name),
-            ExprKind::FnCall { callee, args, .. } => {
+            ExprKind::FnCall {
+                callee,
+                type_args,
+                args,
+            } => {
                 *callee = self.rename_reference(callee);
+                for ty in type_args {
+                    self.rename_type(ty);
+                }
                 for arg in args {
                     self.rename_expr(arg);
                 }
@@ -958,7 +968,10 @@ impl Renamer {
             | ExprKind::Typeof(inner)
             | ExprKind::Unwrap(inner)
             | ExprKind::Spread(inner) => self.rename_expr(inner),
-            ExprKind::TypeAssert { value, .. } => self.rename_expr(value),
+            ExprKind::TypeAssert { value, ty } => {
+                self.rename_expr(value);
+                self.rename_type(ty);
+            }
             ExprKind::ConstAssert(inner) => self.rename_expr(inner),
             ExprKind::PrefixIncr(inner)
             | ExprKind::PrefixDecr(inner)
@@ -980,9 +993,22 @@ impl Renamer {
                     }
                 }
             }
-            ExprKind::MethodCall { object, args, .. }
-            | ExprKind::OptionalMethodCall { object, args, .. } => {
+            ExprKind::MethodCall {
+                object,
+                type_args,
+                args,
+                ..
+            }
+            | ExprKind::OptionalMethodCall {
+                object,
+                type_args,
+                args,
+                ..
+            } => {
                 self.rename_expr(object);
+                for ty in type_args {
+                    self.rename_type(ty);
+                }
                 for arg in args {
                     self.rename_expr(arg);
                 }
@@ -993,17 +1019,38 @@ impl Renamer {
                     self.rename_expr(flags);
                 }
             }
-            ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
+            ExprKind::NewSet { ty, initial } => {
+                if let Some(ty) = ty {
+                    self.rename_type(ty);
+                }
+                if let Some(initial) = initial {
+                    self.rename_expr(initial);
+                }
+            }
+            ExprKind::NewMap {
+                key,
+                value,
+                initial,
+            } => {
+                if let Some(key) = key {
+                    self.rename_type(key);
+                }
+                if let Some(value) = value {
+                    self.rename_type(value);
+                }
                 if let Some(initial) = initial {
                     self.rename_expr(initial);
                 }
             }
             ExprKind::ArrowFn {
+                type_params,
                 params,
                 ret_type,
+                throws,
                 body,
                 ..
             } => {
+                self.rename_type_param_constraints(type_params);
                 self.push_scope();
                 for param in params {
                     self.rename_type(&mut param.ty);
@@ -1012,6 +1059,9 @@ impl Renamer {
                     }
                 }
                 self.rename_type(ret_type);
+                for ty in throws {
+                    self.rename_type(ty);
+                }
                 self.rename_stmts(body);
                 self.pop_scope();
             }
@@ -1121,6 +1171,14 @@ impl Renamer {
             | Type::Unknown
             | Type::Never
             | Type::InferVar(_) => {}
+        }
+    }
+
+    fn rename_type_param_constraints(&mut self, type_params: &mut [TypeParam]) {
+        for type_param in type_params {
+            if let Some(constraint) = &mut type_param.constraint {
+                self.rename_type(constraint);
+            }
         }
     }
 

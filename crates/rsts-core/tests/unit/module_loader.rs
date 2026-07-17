@@ -419,6 +419,88 @@ fn renames_imported_interface_declarations_with_their_references() {
 }
 
 #[test]
+fn renames_generic_call_types_inside_imported_module_expressions() {
+    let root = std::env::temp_dir().join(format!(
+        "rsts-module-generic-expression-rename-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("tokens.rsts"),
+        r#"
+            import { jwt } from "rsts:crypto";
+
+            interface Claims {
+                sub: string;
+                exp: i64;
+            }
+
+            export function createToken(): string throws Error {
+                return jwt.sign<Claims>(
+                    { sub: "user-1", exp: 4102444800 },
+                    "0123456789abcdef0123456789abcdef",
+                );
+            }
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.rsts"),
+        r#"
+            import { createToken } from "./tokens";
+
+            function main(): void {
+                try {
+                    const token: string = createToken();
+                    console.log(token);
+                } catch (error: Error) {
+                    console.error(error.message);
+                }
+            }
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.rsts"), None).unwrap();
+    let renamed_claims = program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::InterfaceDecl { name, .. }
+                if name.starts_with("__rsts_module_") && name.ends_with("_Claims") =>
+            {
+                Some(name.clone())
+            }
+            _ => None,
+        })
+        .expect("expected renamed imported claims interface");
+    let type_args = program
+        .items
+        .iter()
+        .find_map(|item| {
+            let Item::FnDecl { name, body, .. } = item else {
+                return None;
+            };
+            if !name.ends_with("_createToken") {
+                return None;
+            }
+            body.iter().find_map(|statement| {
+                let StmtKind::Return(Some(expression)) = statement.kind() else {
+                    return None;
+                };
+                let ExprKind::MethodCall { type_args, .. } = expression.kind() else {
+                    return None;
+                };
+                Some(type_args.clone())
+            })
+        })
+        .expect("expected imported generic JWT method call");
+    assert_eq!(type_args, vec![Type::Named(renamed_claims)]);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn rejects_circular_imports() {
     let root = std::env::temp_dir().join(format!("rsts-module-cycle-test-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

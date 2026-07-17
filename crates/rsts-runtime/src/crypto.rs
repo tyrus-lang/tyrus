@@ -1308,7 +1308,10 @@ fn validate_jwk_for_verification(
     jwk: &jsonwebtoken::jwk::Jwk,
     algorithm: jsonwebtoken::Algorithm,
 ) -> Result<(), &'static CStr> {
-    use jsonwebtoken::jwk::{KeyOperations, PublicKeyUse};
+    use jsonwebtoken::jwk::{AlgorithmParameters, KeyOperations, PublicKeyUse};
+    if matches!(&jwk.algorithm, AlgorithmParameters::OctetKey(_)) {
+        return Err(c"ERR_CRYPTO_JWT_INVALID_KEY");
+    }
     if jwk.common.public_key_use.is_some() && jwk.common.key_operations.is_some() {
         return Err(c"ERR_CRYPTO_JWT_INVALID_KEY");
     }
@@ -1336,6 +1339,22 @@ fn validate_jwk_for_verification(
     Ok(())
 }
 
+fn jwk_contains_private_material(value: &serde_json::Value) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    ["d", "p", "q", "dp", "dq", "qi", "oth"]
+        .iter()
+        .any(|parameter| object.contains_key(*parameter))
+}
+
+fn jwks_contains_private_material(value: &serde_json::Value) -> bool {
+    value
+        .get("keys")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|keys| keys.iter().any(jwk_contains_private_material))
+}
+
 fn jwt_decoding_key(
     algorithm: jsonwebtoken::Algorithm,
     key: &[u8],
@@ -1345,8 +1364,13 @@ fn jwt_decoding_key(
     }
     use jsonwebtoken::Algorithm;
     if key.first() == Some(&b'{') {
-        let jwk: jsonwebtoken::jwk::Jwk =
+        let value: serde_json::Value =
             serde_json::from_slice(key).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_KEY")?;
+        if jwk_contains_private_material(&value) {
+            return Err(c"ERR_CRYPTO_JWT_INVALID_KEY");
+        }
+        let jwk: jsonwebtoken::jwk::Jwk =
+            serde_json::from_value(value).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_KEY")?;
         validate_jwk_for_verification(&jwk, algorithm)?;
         let decoding =
             jsonwebtoken::DecodingKey::from_jwk(&jwk).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_KEY")?;
@@ -1428,6 +1452,7 @@ fn jwt_validation(options: &JwtVerifyOptions) -> jsonwebtoken::Validation {
     validation.algorithms.clone_from(&options.algorithms);
     validation.required_spec_claims.clear();
     validation.leeway = options.clock_tolerance;
+    validation.validate_nbf = true;
     if let Some(audience) = &options.audience {
         validation.set_audience(&[audience]);
     } else {
@@ -1557,8 +1582,13 @@ fn verify_jwt_with_jwks(
         .kid
         .filter(|kid| !kid.is_empty() && kid.len() <= 256)
         .ok_or(c"ERR_CRYPTO_JWT_MISSING_KID")?;
-    let set: jsonwebtoken::jwk::JwkSet =
+    let value: serde_json::Value =
         serde_json::from_str(jwks_json).map_err(|_| c"ERR_CRYPTO_JWKS_INVALID")?;
+    if jwks_contains_private_material(&value) {
+        return Err(c"ERR_CRYPTO_JWT_INVALID_KEY");
+    }
+    let set: jsonwebtoken::jwk::JwkSet =
+        serde_json::from_value(value).map_err(|_| c"ERR_CRYPTO_JWKS_INVALID")?;
     if set.keys.is_empty() || set.keys.len() > MAX_JWKS_KEYS {
         return Err(c"ERR_CRYPTO_JWKS_INVALID");
     }
@@ -1679,14 +1709,22 @@ fn is_forbidden_ip(address: IpAddr) -> bool {
 }
 
 pub(crate) fn validate_fetched_jwks(value: &str) -> Result<(), String> {
-    use jsonwebtoken::jwk::{KeyOperations, PublicKeyUse};
-    let set: jsonwebtoken::jwk::JwkSet =
+    use jsonwebtoken::jwk::{AlgorithmParameters, KeyOperations, PublicKeyUse};
+    let raw: serde_json::Value =
         serde_json::from_str(value).map_err(|_| "ERR_CRYPTO_JWKS_INVALID".to_string())?;
+    if jwks_contains_private_material(&raw) {
+        return Err("ERR_CRYPTO_JWKS_INVALID".to_string());
+    }
+    let set: jsonwebtoken::jwk::JwkSet =
+        serde_json::from_value(raw).map_err(|_| "ERR_CRYPTO_JWKS_INVALID".to_string())?;
     if set.keys.is_empty() || set.keys.len() > MAX_JWKS_KEYS {
         return Err("ERR_CRYPTO_JWKS_INVALID".to_string());
     }
     let mut key_ids = HashSet::with_capacity(set.keys.len());
     for key in &set.keys {
+        if matches!(&key.algorithm, AlgorithmParameters::OctetKey(_)) {
+            return Err("ERR_CRYPTO_JWKS_INVALID".to_string());
+        }
         if key.common.public_key_use.is_some() && key.common.key_operations.is_some() {
             return Err("ERR_CRYPTO_JWKS_INVALID".to_string());
         }
@@ -2475,6 +2513,177 @@ mod tests {
     }
 
     #[test]
+    fn public_ffi_rejects_every_deterministic_invalid_input_class() {
+        unsafe {
+            let mut output = RstsArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+
+            rsts_crypto_encode_utf8(ptr::null(), &mut output);
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_INVALID_UTF8")
+            );
+            assert!(rsts_crypto_decode_utf8([0xff].as_ptr(), 1).is_null());
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_INVALID_UTF8")
+            );
+
+            for hmac in [
+                rsts_crypto_hmac_sha256
+                    as unsafe extern "C" fn(*const u8, usize, *const u8, usize, *mut RstsArray),
+                rsts_crypto_hmac_sha384,
+                rsts_crypto_hmac_sha512,
+            ] {
+                hmac(ptr::null(), 1, b"key".as_ptr(), 3, &mut output);
+                assert_eq!(
+                    take_crypto_error().as_deref(),
+                    Some("ERR_CRYPTO_INVALID_INPUT")
+                );
+            }
+            for digest in [
+                rsts_crypto_digest_sha256 as unsafe extern "C" fn(*const u8, usize, *mut RstsArray),
+                rsts_crypto_digest_sha384,
+                rsts_crypto_digest_sha512,
+                rsts_crypto_digest_md5,
+            ] {
+                digest(ptr::null(), 1, &mut output);
+                assert_eq!(
+                    take_crypto_error().as_deref(),
+                    Some("ERR_CRYPTO_INVALID_INPUT")
+                );
+            }
+
+            let key = [0u8; AES_KEY_LENGTH];
+            let short_key = [0u8; AES_KEY_LENGTH - 1];
+            rsts_crypto_cipher_aes_encrypt(
+                ptr::null(),
+                1,
+                key.as_ptr(),
+                key.len(),
+                ptr::null(),
+                0,
+                &mut output,
+            );
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_INVALID_INPUT")
+            );
+            rsts_crypto_cipher_aes_encrypt(
+                b"data".as_ptr(),
+                4,
+                short_key.as_ptr(),
+                short_key.len(),
+                ptr::null(),
+                0,
+                &mut output,
+            );
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_INVALID_KEY_SIZE")
+            );
+            assert!(rsts_crypto_cipher_aes_decrypt_str(
+                ptr::null(),
+                1,
+                key.as_ptr(),
+                key.len(),
+                ptr::null(),
+                0,
+            )
+            .is_null());
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_INVALID_INPUT")
+            );
+            rsts_crypto_cipher_aes_decrypt_bytes(
+                b"invalid".as_ptr(),
+                7,
+                key.as_ptr(),
+                key.len(),
+                ptr::null(),
+                0,
+                &mut output,
+            );
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_INVALID_ENVELOPE")
+            );
+
+            assert_eq!(
+                take_promise_string(rsts_crypto_argon2_hash(ptr::null(), 1, ptr::null())),
+                Err("ERR_CRYPTO_ARGON2_INVALID_PASSWORD".to_string())
+            );
+            assert_eq!(
+                take_promise_bool(rsts_crypto_argon2_verify(
+                    ptr::null(),
+                    b"password".as_ptr(),
+                    8,
+                    ptr::null(),
+                )),
+                Err("ERR_CRYPTO_ARGON2_INVALID_HASH".to_string())
+            );
+            let hash = CString::new("$argon2id$v=19$m=65536,t=3,p=4$bad$bad").unwrap();
+            assert_eq!(
+                take_promise_bool(rsts_crypto_argon2_verify(
+                    hash.as_ptr(),
+                    ptr::null(),
+                    1,
+                    ptr::null(),
+                )),
+                Err("ERR_CRYPTO_ARGON2_INVALID_PASSWORD".to_string())
+            );
+            assert!(!rsts_crypto_argon2_needs_rehash(ptr::null()));
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_ARGON2_INVALID_HASH")
+            );
+
+            let oversized_claims =
+                CString::new(format!(r#"{{"x":"{}"}}"#, "a".repeat(MAX_JWT_BYTES))).unwrap();
+            let secret = CString::new("0123456789abcdef0123456789abcdef").unwrap();
+            assert!(
+                rsts_crypto_jwt_sign(oversized_claims.as_ptr(), secret.as_ptr(), ptr::null(),)
+                    .is_null()
+            );
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_JWT_INPUT_TOO_LARGE")
+            );
+            let oversized_token = CString::new("a".repeat(MAX_JWT_BYTES + 1)).unwrap();
+            assert!(
+                rsts_crypto_jwt_verify(oversized_token.as_ptr(), secret.as_ptr(), ptr::null(),)
+                    .is_null()
+            );
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_JWT_INPUT_TOO_LARGE")
+            );
+            assert!(rsts_crypto_jwt_decode_unverified(oversized_token.as_ptr()).is_null());
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_JWT_INPUT_TOO_LARGE")
+            );
+
+            assert!(rsts_crypto_digest_create(ptr::null()).is_null());
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_DIGEST_ALGORITHM")
+            );
+            let algorithm = CString::new("sha256").unwrap();
+            let stream = rsts_crypto_digest_create(algorithm.as_ptr());
+            rsts_crypto_digest_stream_update(stream, ptr::null(), 1);
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_INVALID_INPUT")
+            );
+            rsts_crypto_digest_stream_free(stream);
+        }
+    }
+
+    #[test]
     fn argon2id_matches_rfc_9106_version_19_vector() {
         use argon2::{Algorithm, Argon2, AssociatedData, ParamsBuilder, Version};
 
@@ -2834,7 +3043,7 @@ mod tests {
     }
 
     #[test]
-    fn jwt_ffi_options_and_jwks_round_trip_preserve_claims() {
+    fn jwt_ffi_options_round_trip_preserves_claims() {
         let payload = CString::new(r#"{"role":"admin"}"#).unwrap();
         let secret = CString::new("0123456789abcdef0123456789abcdef").unwrap();
         let algorithm = CString::new("HS384").unwrap();
@@ -2876,8 +3085,6 @@ mod tests {
             max_age: ptr::null(),
             subject: &subject_pointer,
         };
-        let jwks = CString::new(r#"{"keys":[{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","alg":"HS384","key_ops":["verify"],"kid":"active-key"}]}"#).unwrap();
-
         unsafe {
             let token = rsts_crypto_jwt_sign(payload.as_ptr(), secret.as_ptr(), &sign_options);
             assert!(
@@ -2899,14 +3106,6 @@ mod tests {
             assert!(verified.contains(r#""jti":"token-42""#));
             assert!(verified.contains(r#""sub":"user-42""#));
 
-            let verified_with_jwks =
-                rsts_crypto_jwt_verify_with_jwks(token, jwks.as_ptr(), &verify_options);
-            assert!(
-                !verified_with_jwks.is_null(),
-                "JWKS verification failed: {:?}",
-                take_crypto_error()
-            );
-            assert!(take_string(verified_with_jwks).contains(r#""role":"admin""#));
             let decoded = rsts_crypto_jwt_decode_unverified(token);
             assert!(
                 !decoded.is_null(),
@@ -3216,6 +3415,17 @@ mod tests {
             jwt_encoding_key(jsonwebtoken::Algorithm::RS256, &oversized).unwrap_err(),
             c"ERR_CRYPTO_JWT_INPUT_TOO_LARGE"
         );
+        let symmetric_jwk = br#"{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","alg":"HS256","use":"sig"}"#;
+        assert_eq!(
+            jwt_decoding_key(jsonwebtoken::Algorithm::HS256, symmetric_jwk).unwrap_err(),
+            c"ERR_CRYPTO_JWT_INVALID_KEY"
+        );
+        let private_jwk =
+            br#"{"kty":"RSA","n":"AQAB","e":"AQAB","d":"AQAB","alg":"RS256","use":"sig"}"#;
+        assert_eq!(
+            jwt_decoding_key(jsonwebtoken::Algorithm::RS256, private_jwk).unwrap_err(),
+            c"ERR_CRYPTO_JWT_INVALID_KEY"
+        );
     }
 
     #[test]
@@ -3375,6 +3585,38 @@ mod tests {
     }
 
     #[test]
+    fn jwt_applies_rfc_7519_audience_and_not_before_semantics() {
+        let secret = b"0123456789abcdef0123456789abcdef";
+        let now = jsonwebtoken::get_current_timestamp();
+        let token = sign_jwt(
+            &format!(
+                r#"{{"aud":["secondary-service","rsts-api"],"nbf":{},"sub":"user-42"}}"#,
+                now.saturating_add(30)
+            ),
+            secret,
+            now,
+            &JwtSignOptions::default(),
+        )
+        .unwrap();
+        let strict = JwtVerifyOptions {
+            audience: Some("rsts-api".to_string()),
+            subject: Some("user-42".to_string()),
+            ..JwtVerifyOptions::default()
+        };
+        assert_eq!(
+            verify_jwt(&token, secret, &strict).unwrap_err(),
+            c"ERR_CRYPTO_JWT_INVALID_CLAIMS"
+        );
+        let tolerant = JwtVerifyOptions {
+            audience: Some("rsts-api".to_string()),
+            clock_tolerance: 30,
+            subject: Some("user-42".to_string()),
+            ..JwtVerifyOptions::default()
+        };
+        assert!(verify_jwt(&token, secret, &tolerant).is_ok());
+    }
+
+    #[test]
     fn jwks_rejects_missing_oversized_and_metadata_incompatible_kids() {
         let secret = b"0123456789abcdef0123456789abcdef";
         let now = jsonwebtoken::get_current_timestamp();
@@ -3423,7 +3665,7 @@ mod tests {
             ),
             (
                 r#"{"keys":[{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","alg":"HS384","kid":"active-key"}]}"#,
-                c"ERR_CRYPTO_JWT_INVALID_ALGORITHM",
+                c"ERR_CRYPTO_JWT_INVALID_KEY",
             ),
         ] {
             assert_eq!(
@@ -3435,37 +3677,98 @@ mod tests {
 
     #[test]
     fn jwks_verification_requires_one_compatible_key_for_the_header_kid() {
-        let secret = b"0123456789abcdef0123456789abcdef";
+        const RSA_MODULUS: &str = "t6PBl3hhT4x7wPVD3HDi8agv6uIWa4yMqrprGuDQt9Wsfyn4xCs0NWE3Xp2bhWR0m-s4gmXO4lZpf2K6QA2Gl-MsQ6BdHByw_z0l2HAq24eFXphK6xXkXP65rj5TWMTBv7O1d7UcYjgpmtUtN1AdqNEMhVC4umHN4JimJVnNs1THXI5rJcL8NLeP4gWP1C9xGs90ba0aHmj5rhFoeuulRUYz1zoWI6L-ND2sjnXBS5Fwk5gaV96d2nUx3l8P68Lu7ZXy42PNGqQyTrOLe_SvGU_vWiPkEhTzE6uPQLCteGBUBEeZk_RhlwZ1ETy0O_LKRjwdUOtNSj-nyVvdtFJmjw";
         let options = JwtSignOptions {
+            algorithm: Some(jsonwebtoken::Algorithm::RS256),
             key_id: Some("active-key".to_string()),
+            no_timestamp: true,
             ..JwtSignOptions::default()
         };
         let token = sign_jwt(
             "{}",
-            secret,
+            include_bytes!("../tests/keys/rsa-private.pem"),
             jsonwebtoken::get_current_timestamp(),
             &options,
         )
         .unwrap();
-        let jwks = r#"{"keys":[{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","alg":"HS256","use":"sig","kid":"active-key"}]}"#;
-        assert!(verify_jwt_with_jwks(&token, jwks, &JwtVerifyOptions::default()).is_ok());
-        let duplicate = r#"{"keys":[{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","alg":"HS256","kid":"active-key"},{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","alg":"HS256","kid":"active-key"}]}"#;
+        let jwks = format!(
+            r#"{{"keys":[{{"kty":"RSA","n":"{RSA_MODULUS}","e":"AQAB","alg":"RS256","use":"sig","kid":"active-key"}}]}}"#
+        );
+        let verify_options = JwtVerifyOptions {
+            algorithms: vec![jsonwebtoken::Algorithm::RS256],
+            ..JwtVerifyOptions::default()
+        };
+        assert!(verify_jwt_with_jwks(&token, &jwks, &verify_options).is_ok());
+        let private_jwks = jwks.replacen(r#""e":"AQAB""#, r#""e":"AQAB","d":"AQAB""#, 1);
         assert_eq!(
-            verify_jwt_with_jwks(&token, duplicate, &JwtVerifyOptions::default()).unwrap_err(),
+            verify_jwt_with_jwks(&token, &private_jwks, &verify_options).unwrap_err(),
+            c"ERR_CRYPTO_JWT_INVALID_KEY"
+        );
+
+        let algorithm = CString::new("RS256").unwrap();
+        let algorithm_pointers = [algorithm.as_ptr()];
+        let algorithms = RstsArray {
+            data: algorithm_pointers.as_ptr().cast::<u8>().cast_mut(),
+            length: 1,
+            capacity: 1,
+        };
+        let ffi_options = RstsJwtVerifyOptions {
+            algorithms: &algorithms,
+            audience: ptr::null(),
+            clock_tolerance: ptr::null(),
+            issuer: ptr::null(),
+            max_age: ptr::null(),
+            subject: ptr::null(),
+        };
+        let token = CString::new(token).unwrap();
+        let jwks_ffi = CString::new(jwks.clone()).unwrap();
+        unsafe {
+            let claims =
+                rsts_crypto_jwt_verify_with_jwks(token.as_ptr(), jwks_ffi.as_ptr(), &ffi_options);
+            assert!(
+                !claims.is_null(),
+                "JWKS FFI failed: {:?}",
+                take_crypto_error()
+            );
+            assert_eq!(take_string(claims), "{}");
+        }
+
+        let duplicate = format!(
+            r#"{{"keys":[{{"kty":"RSA","n":"{RSA_MODULUS}","e":"AQAB","alg":"RS256","kid":"active-key"}},{{"kty":"RSA","n":"{RSA_MODULUS}","e":"AQAB","alg":"RS256","kid":"active-key"}}]}}"#
+        );
+        assert_eq!(
+            verify_jwt_with_jwks(token.to_str().unwrap(), &duplicate, &verify_options).unwrap_err(),
             c"ERR_CRYPTO_JWKS_DUPLICATE_KID"
         );
     }
 
     #[test]
     fn fetched_jwks_validation_rejects_duplicate_or_non_verification_keys() {
-        let duplicate = r#"{"keys":[{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","kid":"same"},{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","kid":"same"}]}"#;
+        const RSA_MODULUS: &str = "t6PBl3hhT4x7wPVD3HDi8agv6uIWa4yMqrprGuDQt9Wsfyn4xCs0NWE3Xp2bhWR0m-s4gmXO4lZpf2K6QA2Gl-MsQ6BdHByw_z0l2HAq24eFXphK6xXkXP65rj5TWMTBv7O1d7UcYjgpmtUtN1AdqNEMhVC4umHN4JimJVnNs1THXI5rJcL8NLeP4gWP1C9xGs90ba0aHmj5rhFoeuulRUYz1zoWI6L-ND2sjnXBS5Fwk5gaV96d2nUx3l8P68Lu7ZXy42PNGqQyTrOLe_SvGU_vWiPkEhTzE6uPQLCteGBUBEeZk_RhlwZ1ETy0O_LKRjwdUOtNSj-nyVvdtFJmjw";
+        let duplicate = format!(
+            r#"{{"keys":[{{"kty":"RSA","n":"{RSA_MODULUS}","e":"AQAB","kid":"same"}},{{"kty":"RSA","n":"{RSA_MODULUS}","e":"AQAB","kid":"same"}}]}}"#
+        );
         assert_eq!(
-            validate_fetched_jwks(duplicate),
+            validate_fetched_jwks(&duplicate),
             Err("ERR_CRYPTO_JWKS_DUPLICATE_KID".to_string())
         );
-        let encryption_only = r#"{"keys":[{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","use":"enc","kid":"key"}]}"#;
+        let encryption_only = format!(
+            r#"{{"keys":[{{"kty":"RSA","n":"{RSA_MODULUS}","e":"AQAB","use":"enc","kid":"key"}}]}}"#
+        );
         assert_eq!(
-            validate_fetched_jwks(encryption_only),
+            validate_fetched_jwks(&encryption_only),
+            Err("ERR_CRYPTO_JWKS_INVALID".to_string())
+        );
+        let symmetric = r#"{"keys":[{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","use":"sig","kid":"key"}]}"#;
+        assert_eq!(
+            validate_fetched_jwks(symmetric),
+            Err("ERR_CRYPTO_JWKS_INVALID".to_string())
+        );
+        let private = format!(
+            r#"{{"keys":[{{"kty":"RSA","n":"{RSA_MODULUS}","e":"AQAB","d":"AQAB","use":"sig","kid":"key"}}]}}"#
+        );
+        assert_eq!(
+            validate_fetched_jwks(&private),
             Err("ERR_CRYPTO_JWKS_INVALID".to_string())
         );
     }

@@ -57,3 +57,8 @@ required-features = ["benchmarking"]
 name = "crypto_timing"
 harness = false
 required-features = ["benchmarking"]
+
+[[bench]]
+name = "crypto_scalability"
+harness = false
+required-features = ["benchmarking"]

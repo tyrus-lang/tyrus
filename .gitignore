@@ -27,3 +27,7 @@ Thumbs.db
 
 # Graphify
 graphify-out/
+
+# LLVM coverage profiles
+*.profraw
+*.profdata
