@@ -3592,6 +3592,37 @@ fn emits_http_named_declarative_route_handlers() {
 }
 
 #[test]
+fn emits_async_http_handlers_that_return_promises_to_the_runtime() {
+    let source = r#"
+        interface HealthResponse {
+            status: string;
+        }
+        enum HttpStatus { Ok = 200 }
+        async function health(request: {}, reply: HttpReply<HealthResponse>): Promise<void> {
+            await __tyrus_tasks_sleep(1);
+            reply.status(HttpStatus.Ok).send({ status: "ok" });
+        }
+        const app: HttpRouter = __tyrus_http_createRouter();
+        app.get("/health", {
+            response: { 200: HealthResponse },
+            handler: health
+        });
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-http-async-test-{}", std::process::id()));
+    compile(&program, "http_async_test", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+
+    assert!(ir.contains("@__tyrus_async_poll_health"));
+    assert!(ir.contains("@__tyrus_http_callback_health"));
+    assert!(ir.contains("call ptr @health"));
+    assert!(ir.contains("ret ptr %response"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_native_typescript_array_methods() {
     let source = r#"
         const main = (): void => {

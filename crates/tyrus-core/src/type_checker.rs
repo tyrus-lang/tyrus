@@ -1348,6 +1348,7 @@ impl TypeChecker {
                     !param.optional
                         || param.default_value.is_some()
                         || ty.is_copy()
+                        || async_http_reply_handle(&ty)
                         || self.async_owned_value_supported(&ty)
                 }
                 ParamPattern::Array(_) => {
@@ -1366,6 +1367,7 @@ impl TypeChecker {
                 );
             } else if !ty.is_copy()
                 && !async_promise_handle(&ty)
+                && !async_http_reply_handle(&ty)
                 && !self.async_owned_value_supported(&ty)
             {
                 self.error_at_with_subject(
@@ -3464,6 +3466,7 @@ impl TypeChecker {
         if is_async {
             let mut captures = closure_capture_names(params, body)
                 .into_iter()
+                .filter(|name| !self.enums.contains_key(name))
                 .filter_map(|name| {
                     self.lookup(&name).and_then(|symbol| {
                         matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Parameter)
@@ -8016,6 +8019,13 @@ impl TypeChecker {
             params: vec![request_ty.clone(), reply_ty],
             ret: Box::new(Type::Void),
         };
+        let async_reply_expected = Type::Function {
+            params: match &reply_expected {
+                Type::Function { params, .. } => params.clone(),
+                _ => unreachable!(),
+            },
+            ret: Box::new(promise_of(Type::Void)),
+        };
         let direct_expected = Type::Function {
             params: vec![request_ty.clone()],
             ret: Box::new(response_ty),
@@ -8024,9 +8034,15 @@ impl TypeChecker {
             ExprKind::ArrowFn { params, .. } if params.len() == 1 => {
                 self.check_expr_as(handler, &direct_expected)
             }
+            ExprKind::ArrowFn {
+                is_async: true,
+                params,
+                ..
+            } if params.len() == 2 => self.check_expr_as(handler, &async_reply_expected),
             ExprKind::ArrowFn { params, .. } if params.len() == 2 => {
                 self.check_expr_as(handler, &reply_expected)
             }
+            ExprKind::Ident(_) => self.check_expr(handler),
             _ => self.check_expr_as(handler, &reply_expected),
         };
         // Anchor handler diagnostics on the handler itself: a named handler
@@ -8047,13 +8063,16 @@ impl TypeChecker {
         }
         let inline_reply_handler =
             matches!(handler.kind(), ExprKind::ArrowFn { params, .. } if params.len() == 2);
-        if inline_reply_handler || self.is_http_reply_handler_assignable(&reply_expected, &actual) {
+        if inline_reply_handler
+            || self.is_http_reply_handler_assignable(&reply_expected, &actual)
+            || self.is_http_reply_handler_assignable(&async_reply_expected, &actual)
+        {
             self.check_http_reply_flow(handler);
             return;
         }
         self.error(
             "E0308",
-            "HTTP route `handler` must accept the inferred route request plus `HttpReply` and return `void`".to_string(),
+            "HTTP route `handler` must accept the inferred route request plus `HttpReply` and return `void` or `Promise<void>`".to_string(),
             Some(handler_subject),
         );
     }
@@ -9423,6 +9442,13 @@ impl TypeChecker {
 
 fn async_promise_handle(ty: &Type) -> bool {
     matches!(ty, Type::Apply { name, args } if name == "Promise" && args.len() == 1)
+}
+
+fn async_http_reply_handle(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Apply { name, args } if name == "HttpReply" && args.len() == 1
+    )
 }
 
 fn async_copy_array(ty: &Type) -> bool {

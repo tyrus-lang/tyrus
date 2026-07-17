@@ -1208,13 +1208,13 @@ app.listen(3333);
 
 `HttpStatus` is a native enum exported by `tyrus:http`. It provides named HTTP status constants such as `HttpStatus.Ok`, `HttpStatus.Created`, `HttpStatus.NoContent`, `HttpStatus.BadRequest`, `HttpStatus.NotFound`, and `HttpStatus.InternalServerError`.
 
-`HttpReply<T>` is the typed response helper used by controllers. HTTP route handlers use `(request, reply): void`; they send responses with one reply chain such as `return reply.status(HttpStatus.X).send(value)`. `reply.status(HttpStatus.X).send(value)` validates `value` against the route response schema before sending it. `HttpStatus.NoContent` uses `send()` with no body.
+`HttpReply<T>` is the typed response helper used by controllers. HTTP route handlers may be synchronous with `(request, reply): void` or asynchronous with `(request, reply): Promise<void>`; an async inline handler may omit the return annotation and infer `Promise<void>`. The HTTP runtime waits for the returned Promise without blocking an Axum worker before finalizing the response. Controllers send responses with one reply chain such as `return reply.status(HttpStatus.X).send(value)`. `reply.status(HttpStatus.X).send(value)` validates `value` against the route response schema before sending it. `HttpStatus.NoContent` uses `send()` with no body.
 
 Reply metadata can be prepared before the status/send pair with `reply.setCookie(name, value)` and `reply.clearCookie(name)`, for example `reply.setCookie("session", token).status(HttpStatus.Ok).send(data)`. Cookie options are not part of this phase yet.
 
 `HttpError` is the expected HTTP error value exported by `tyrus:http`. Controllers end expected error paths with `reply.error(HttpError.NotFound("User not found"))` or `reply.error(HttpError.custom(HttpStatus.Conflict, "email_already_exists", "Email already exists"))`. The runtime sends expected errors as JSON with `statusCode`, `error`, and `message`, and `HttpError.custom` validates literal `errorCode` values as snake_case ASCII. Unexpected handler failures are logged to stderr and returned to the client as a generic `500` JSON error without internal details.
 
-The checker verifies straightforward controller flow: every success path must send a response, `reply.status(...)` must be followed by `.send(...)`, and each handler can call `status()` and `send()` only once.
+The checker verifies controller flow before and after suspension: every success path must send a response, `reply.status(...)` must be followed by `.send(...)`, and each handler can call `status()` and `send()` only once.
 
 Custom response headers are not configurable in this API phase; HTTP responses are sent as JSON with the default JSON content type.
 

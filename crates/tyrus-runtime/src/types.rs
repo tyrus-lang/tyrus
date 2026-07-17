@@ -20,6 +20,11 @@ pub struct HttpResponse {
     pub cookies: *const c_char,
 }
 
+// The HTTP runtime transfers this response slot across an await boundary only
+// while the generated handler owns exclusive write access. Promise settlement
+// synchronizes the worker writes before Axum reads the final fields.
+unsafe impl Send for HttpResponse {}
+
 #[repr(C)]
 pub struct HttpError {
     pub status: i32,
@@ -51,7 +56,10 @@ pub struct CorsOptions {
     pub max_age: i32,
 }
 
-pub type HttpHandler = unsafe extern "C" fn(*const HttpRequest, *mut HttpResponse);
+/// A generated route wrapper. Synchronous handlers return null; asynchronous
+/// handlers return their owned `Promise<void>` handle for the HTTP runtime to await.
+pub type HttpHandler =
+    unsafe extern "C" fn(*const HttpRequest, *mut HttpResponse) -> *mut TyrusPromise;
 
 /// A route `preHandler`. It receives the request and a response slot to fill and
 /// returns `1` when it produced a response (short-circuiting the chain) or `0` to

@@ -2758,6 +2758,7 @@ impl<'ctx> Codegen<'ctx> {
                 ParamPattern::Name(_) => {
                     param_type.is_copy()
                         || async_promise_handle(&param_type)
+                        || async_http_reply_handle(&param_type)
                         || self.async_owned_value_supported(&param_type)
                 }
             };
@@ -8011,6 +8012,13 @@ struct AsyncAwaitSite {
 
 fn async_promise_handle(ty: &Type) -> bool {
     matches!(transparent_codegen_type(ty), Type::Apply { name, args } if name == "Promise" && args.len() == 1)
+}
+
+fn async_http_reply_handle(ty: &Type) -> bool {
+    matches!(
+        transparent_codegen_type(ty),
+        Type::Apply { name, args } if name == "HttpReply" && args.len() == 1
+    )
 }
 
 fn async_optional_copy(ty: &Type) -> bool {

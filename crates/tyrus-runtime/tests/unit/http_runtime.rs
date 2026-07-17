@@ -5,12 +5,19 @@ use tower::ServiceExt;
 static HEALTH_BODY: &[u8] = b"{ \"status\": \"ok\" }\0";
 static NOT_FOUND_BODY: &[u8] = b"{ \"error\": \"not found\" }\0";
 
-unsafe extern "C" fn health_handler(_: *const HttpRequest, response: *mut HttpResponse) {
+unsafe extern "C" fn health_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
     (*response).status = 200;
     (*response).body = HEALTH_BODY.as_ptr().cast();
+    ptr::null_mut()
 }
 
-unsafe extern "C" fn cookie_handler(_: *const HttpRequest, response: *mut HttpResponse) {
+unsafe extern "C" fn cookie_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
     (*response).status = 200;
     (*response).body = HEALTH_BODY.as_ptr().cast();
     let name = CString::new("session").unwrap();
@@ -21,27 +28,45 @@ unsafe extern "C" fn cookie_handler(_: *const HttpRequest, response: *mut HttpRe
     );
     let preview = CString::new("preview").unwrap();
     assert_eq!(tyrus_http_reply_clear_cookie(response, preview.as_ptr()), 0);
+    ptr::null_mut()
 }
 
-unsafe extern "C" fn expected_error_handler(_: *const HttpRequest, response: *mut HttpResponse) {
+unsafe extern "C" fn expected_error_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
     let error = CString::new("not_found").unwrap();
     let message = CString::new("User not found").unwrap();
     assert_eq!(
         tyrus_http_reply_error(response, 404, error.as_ptr(), message.as_ptr()),
         0
     );
+    ptr::null_mut()
 }
 
-unsafe extern "C" fn invalid_response_handler(_: *const HttpRequest, _: *mut HttpResponse) {}
+unsafe extern "C" fn invalid_response_handler(
+    _: *const HttpRequest,
+    _: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    ptr::null_mut()
+}
 
-unsafe extern "C" fn validation_error_handler(_: *const HttpRequest, response: *mut HttpResponse) {
+unsafe extern "C" fn validation_error_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
     let message = CString::new("Invalid request body").unwrap();
     tyrus_http_set_validation_error(response, 400, message.as_ptr());
+    ptr::null_mut()
 }
 
-unsafe extern "C" fn not_found_handler(_: *const HttpRequest, response: *mut HttpResponse) {
+unsafe extern "C" fn not_found_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
     (*response).status = 404;
     (*response).body = NOT_FOUND_BODY.as_ptr().cast();
+    ptr::null_mut()
 }
 
 static FORBIDDEN_BODY: &[u8] = b"{ \"error\": \"forbidden\" }\0";
@@ -61,7 +86,7 @@ unsafe extern "C" fn deny_pre_handler(_: *const HttpRequest, response: *mut Http
 unsafe extern "C" fn echo_request_parts_handler(
     request: *const HttpRequest,
     response: *mut HttpResponse,
-) {
+) -> *mut TyrusPromise {
     let request = &*request;
     let params = CStr::from_ptr(request.params).to_str().unwrap();
     let query = CStr::from_ptr(request.query).to_str().unwrap();
@@ -72,6 +97,29 @@ unsafe extern "C" fn echo_request_parts_handler(
     );
     (*response).status = 200;
     (*response).body = CString::new(body).unwrap().into_raw();
+    ptr::null_mut()
+}
+
+unsafe extern "C" fn delayed_health_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    let promise = tyrus_promise_pending();
+    tyrus_promise_retain(promise);
+    let promise_address = promise as usize;
+    let response_address = response as usize;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        let response = response_address as *mut HttpResponse;
+        let promise = promise_address as *mut TyrusPromise;
+        unsafe {
+            (*response).status = 200;
+            (*response).body = HEALTH_BODY.as_ptr().cast();
+            tyrus_promise_fulfill(promise, ptr::null_mut(), None);
+            tyrus_promise_free(promise);
+        }
+    });
+    promise
 }
 
 fn native_array(values: &[*const c_char]) -> TyrusStringArray {
@@ -132,6 +180,39 @@ async fn dispatches_registered_routes_and_fallbacks() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
+    unsafe { tyrus_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn waits_for_async_handler_before_finalizing_response() {
+    let router = tyrus_http_router_new();
+    let path = CString::new("/async-health").unwrap();
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                path.as_ptr(),
+                Some(delayed_health_handler),
+                -1,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/async-health")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(body.as_ref(), b"{ \"status\": \"ok\" }");
     unsafe { tyrus_http_router_free(router) };
 }
 

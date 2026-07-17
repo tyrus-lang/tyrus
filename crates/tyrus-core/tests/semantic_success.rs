@@ -279,6 +279,34 @@ fn accepts_http_router_configuration() {
 }
 
 #[test]
+fn accepts_named_and_inferred_inline_async_http_reply_handlers() {
+    assert_well_typed(
+        r#"
+            interface HealthResponse {
+                status: string;
+            }
+            enum HttpStatus { Ok = 200 }
+            async function named(request: {}, reply: HttpReply<HealthResponse>): Promise<void> {
+                await Promise.resolve();
+                reply.status(HttpStatus.Ok).send({ status: "named" });
+            }
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.get("/named", {
+                response: { 200: HealthResponse },
+                handler: named
+            });
+            app.get("/inline", {
+                response: { 200: HealthResponse },
+                handler: async (request, reply) => {
+                    await Promise.resolve();
+                    reply.status(HttpStatus.Ok).send({ status: "inline" });
+                }
+            });
+        "#,
+    );
+}
+
+#[test]
 fn accepts_http_router_schema_handlers() {
     assert_well_typed(
         r#"

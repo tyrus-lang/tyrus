@@ -1,6 +1,7 @@
 //! Native HTTP router and server emission.
 
 use super::*;
+use crate::core::promise_payload_type;
 use tyrus_core::ast::ExprKind;
 use tyrus_core::span::Span;
 
@@ -19,7 +20,7 @@ enum HttpHandlerRequest {
 #[derive(Debug, Clone)]
 enum HttpHandlerResponse {
     Return { schema: String, status: u16 },
-    Reply,
+    Reply { is_async: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -95,6 +96,7 @@ fn http_error_constructor(method: &str) -> Option<(i32, &'static str)> {
 enum HttpRouteHandler<'a> {
     Named(&'a str),
     Inline {
+        is_async: bool,
         params: &'a [Param],
         ret_type: &'a Type,
         body: &'a [Stmt],
@@ -554,12 +556,13 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_http_callback_wrapper(handler_name, &route.contract)?
             }
             HttpRouteHandler::Inline {
+                is_async,
                 params,
                 ret_type,
                 body,
             } => {
-                let (handler_name, handler, param_types, ret_type) =
-                    self.emit_http_inline_handler(params, ret_type, body, &route.contract)?;
+                let (handler_name, handler, param_types, ret_type) = self
+                    .emit_http_inline_handler(is_async, params, ret_type, body, &route.contract)?;
                 self.emit_http_callback_wrapper_for_function(
                     &handler_name,
                     handler,
@@ -637,11 +640,13 @@ impl<'ctx> Codegen<'ctx> {
         let handler = match handler.kind() {
             ExprKind::Ident(handler_name) => HttpRouteHandler::Named(handler_name),
             ExprKind::ArrowFn {
+                is_async,
                 params,
                 ret_type,
                 body,
                 ..
             } => HttpRouteHandler::Inline {
+                is_async: *is_async,
                 params,
                 ret_type,
                 body,
@@ -723,6 +728,7 @@ impl<'ctx> Codegen<'ctx> {
 
     fn emit_http_inline_handler(
         &mut self,
+        is_async: bool,
         params: &[Param],
         ret_type: &Type,
         body: &[Stmt],
@@ -779,6 +785,28 @@ impl<'ctx> Codegen<'ctx> {
         }
         let symbol = format!("__tyrus_http_inline_handler_{}", self.arrow_fn_count);
         self.arrow_fn_count += 1;
+        if is_async {
+            let response_ty = if matches!(ret_type, Type::Infer) {
+                Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Void],
+                }
+            } else {
+                self.resolve_type(ret_type)
+            };
+            let mut resolved_params = params.to_vec();
+            for (parameter, resolved) in resolved_params.iter_mut().zip(&param_types) {
+                parameter.ty = resolved.clone();
+            }
+            self.forward_declare_fn(&symbol, &resolved_params, &response_ty);
+            self.async_functions.insert(symbol.clone());
+            self.emit_async_function(&symbol, &resolved_params, &response_ty, body)?;
+            let function =
+                self.fns.get(&symbol).copied().ok_or_else(|| {
+                    "internal: inline async HTTP handler was not emitted".to_string()
+                })?;
+            return Ok((symbol, function, param_types, response_ty));
+        }
         let function =
             self.module
                 .add_function(&symbol, self.llvm_fn_type(&param_types, &response_ty), None);
@@ -886,10 +914,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         let schema = self.http_schema_handler_from_signature(params, ret, contract)?;
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let function_type = self
-            .context
-            .void_type()
-            .fn_type(&[pointer.into(), pointer.into()], false);
+        let function_type = pointer.fn_type(&[pointer.into(), pointer.into()], false);
         let wrapper = self.module.add_function(&wrapper_name, function_type, None);
         let previous_block = self.builder.get_insert_block();
         let entry = self.context.append_basic_block(wrapper, "entry");
@@ -934,15 +959,27 @@ impl<'ctx> Codegen<'ctx> {
             }
         };
         let response_mode = self.http_handler_response_from_signature(params, ret, contract)?;
-        if matches!(response_mode, HttpHandlerResponse::Reply) {
-            self.builder
+        if let HttpHandlerResponse::Reply { is_async } = response_mode {
+            let result = self
+                .builder
                 .build_call(
                     handler,
                     &[request.into(), response_pointer.into()],
                     "response",
                 )
                 .unwrap();
-            self.builder.build_return(None).unwrap();
+            let promise = if is_async {
+                result
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| {
+                        "internal: async HTTP handler did not return a Promise".to_string()
+                    })?
+                    .into_pointer_value()
+            } else {
+                pointer.const_null()
+            };
+            self.builder.build_return(Some(&promise)).unwrap();
             if let Some(block) = previous_block {
                 self.builder.position_at_end(block);
             }
@@ -1015,7 +1052,9 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_store(response_pointer, response)
             .unwrap();
-        self.builder.build_return(None).unwrap();
+        self.builder
+            .build_return(Some(&pointer.const_null()))
+            .unwrap();
         if let Some(block) = previous_block {
             self.builder.position_at_end(block);
         }
@@ -1037,7 +1076,12 @@ impl<'ctx> Codegen<'ctx> {
                     "error: HTTP handler must accept a request parameter and optional reply parameter".to_string(),
                 );
             }
-            if params.len() == 2 && matches!(transparent_codegen_type(ret), Type::Void) {
+            if params.len() == 2
+                && (matches!(transparent_codegen_type(ret), Type::Void)
+                    || promise_payload_type(ret).is_some_and(|payload| {
+                        matches!(transparent_codegen_type(payload), Type::Void)
+                    }))
+            {
                 return Ok(HttpSchemaHandler {
                     request: HttpHandlerRequest::Declarative(contract.request_type()),
                 });
@@ -1087,7 +1131,13 @@ impl<'ctx> Codegen<'ctx> {
         contract: &HttpRouteContract,
     ) -> Result<HttpHandlerResponse, String> {
         if params.len() == 2 && matches!(transparent_codegen_type(ret), Type::Void) {
-            return Ok(HttpHandlerResponse::Reply);
+            return Ok(HttpHandlerResponse::Reply { is_async: false });
+        }
+        if params.len() == 2
+            && promise_payload_type(ret)
+                .is_some_and(|payload| matches!(transparent_codegen_type(payload), Type::Void))
+        {
+            return Ok(HttpHandlerResponse::Reply { is_async: true });
         }
         let Type::Named(response) = transparent_codegen_type(ret) else {
             return Err(
@@ -1101,7 +1151,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn emit_http_validation_response_if_invalid(
-        &self,
+        &mut self,
         valid: IntValue<'ctx>,
         response_pointer: PointerValue<'ctx>,
         status: i32,
@@ -1150,7 +1200,30 @@ impl<'ctx> Codegen<'ctx> {
                 "http.validation.error",
             )
             .unwrap();
-        self.builder.build_return(None).unwrap();
+        if let Some(result) = self.async_results.last().copied() {
+            self.emit_async_void_ready(result);
+        } else {
+            match current_function.get_type().get_return_type() {
+                None => {
+                    self.builder.build_return(None).unwrap();
+                }
+                Some(BasicTypeEnum::PointerType(pointer)) => {
+                    self.builder
+                        .build_return(Some(&pointer.const_null()))
+                        .unwrap();
+                }
+                Some(BasicTypeEnum::IntType(integer)) => {
+                    self.builder
+                        .build_return(Some(&integer.const_zero()))
+                        .unwrap();
+                }
+                Some(return_type) => {
+                    self.builder
+                        .build_return(Some(&return_type.const_zero()))
+                        .unwrap();
+                }
+            }
+        }
         self.builder.position_at_end(ok_bb);
     }
 
@@ -1470,7 +1543,9 @@ impl<'ctx> Codegen<'ctx> {
                 "http.json.invalid.response",
             )
             .unwrap();
-        self.builder.build_return(None).unwrap();
+        self.builder
+            .build_return(Some(&pointer.const_null()))
+            .unwrap();
         self.builder.position_at_end(ok_bb);
     }
 

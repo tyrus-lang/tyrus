@@ -160,42 +160,76 @@ async fn invoke(
                 .unwrap();
         }
     };
-    let method = CString::new(method).unwrap();
-    let path = CString::new(path).unwrap();
-    let body = CString::new(body.as_ref()).unwrap_or_else(|_| CString::new("").unwrap());
-    let params = CString::new(params).unwrap_or_else(|_| CString::new("{}").unwrap());
-    let query = CString::new(query).unwrap_or_else(|_| CString::new("{}").unwrap());
-    let headers = CString::new(headers).unwrap_or_else(|_| CString::new("{}").unwrap());
-    let cookies = CString::new(cookies).unwrap_or_else(|_| CString::new("{}").unwrap());
-    let request = HttpRequest {
-        method: method.as_ptr(),
-        path: path.as_ptr(),
-        body: body.as_ptr(),
-        params: params.as_ptr(),
-        query: query.as_ptr(),
-        headers: headers.as_ptr(),
-        cookies: cookies.as_ptr(),
-    };
-    // Run the preHandler chain: the first one that produces a response
-    // short-circuits and its response is served; the handler never runs.
-    for pre_handler in &pre_handlers {
-        let mut pre_response = HttpResponse {
-            status: 500,
-            body: ptr::null(),
-            cookies: ptr::null(),
-        };
-        let produced = unsafe { pre_handler(&request, &mut pre_response) };
-        if produced != 0 {
-            return finalize_response(pre_response);
-        }
-    }
-    let mut response = HttpResponse {
+    let mut response = Box::new(HttpResponse {
         status: 500,
         body: ptr::null(),
         cookies: ptr::null(),
+    });
+    // Keep all request-side raw pointers in a scope that ends before the await.
+    // Generated async handlers clone their request argument into the owned frame
+    // before returning the Promise; only the heap response slot remains live.
+    let promise_address = {
+        let method = CString::new(method).unwrap();
+        let path = CString::new(path).unwrap();
+        let body = CString::new(body.as_ref()).unwrap_or_else(|_| CString::new("").unwrap());
+        let params = CString::new(params).unwrap_or_else(|_| CString::new("{}").unwrap());
+        let query = CString::new(query).unwrap_or_else(|_| CString::new("{}").unwrap());
+        let headers = CString::new(headers).unwrap_or_else(|_| CString::new("{}").unwrap());
+        let cookies = CString::new(cookies).unwrap_or_else(|_| CString::new("{}").unwrap());
+        let request = HttpRequest {
+            method: method.as_ptr(),
+            path: path.as_ptr(),
+            body: body.as_ptr(),
+            params: params.as_ptr(),
+            query: query.as_ptr(),
+            headers: headers.as_ptr(),
+            cookies: cookies.as_ptr(),
+        };
+        // Run the preHandler chain: the first one that produces a response
+        // short-circuits and its response is served; the handler never runs.
+        for pre_handler in &pre_handlers {
+            let mut pre_response = HttpResponse {
+                status: 500,
+                body: ptr::null(),
+                cookies: ptr::null(),
+            };
+            let produced = unsafe { pre_handler(&request, &mut pre_response) };
+            if produced != 0 {
+                return finalize_response(pre_response);
+            }
+        }
+        (unsafe { handler(&request, response.as_mut()) }) as usize
     };
-    unsafe { handler(&request, &mut response) };
-    finalize_response(response)
+    if promise_address != 0 {
+        let settled = tokio::task::spawn_blocking(move || unsafe {
+            wait_until_settled(promise_address as *mut TyrusPromise)
+        })
+        .await;
+        let promise = promise_address as *mut TyrusPromise;
+        let state = match settled {
+            Ok(state) => state,
+            Err(error) => {
+                unsafe { tyrus_promise_free(promise) };
+                return internal_server_error_response(&format!(
+                    "async handler wait task failed: {error}"
+                ));
+            }
+        };
+        if state != TYRUS_PROMISE_FULFILLED {
+            let reason = unsafe {
+                let message = tyrus_promise_error_message(promise);
+                if message.is_null() {
+                    format!("async handler failed with state {state}")
+                } else {
+                    CStr::from_ptr(message).to_string_lossy().into_owned()
+                }
+            };
+            unsafe { tyrus_promise_free(promise) };
+            return internal_server_error_response(&reason);
+        }
+        unsafe { tyrus_promise_free(promise) };
+    }
+    finalize_response(*response)
 }
 
 /// Serializes a handler/preHandler-filled [`HttpResponse`] into the outgoing HTTP
