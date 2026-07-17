@@ -47,3 +47,8 @@ tower.workspace = true
 name = "crypto"
 harness = false
 required-features = ["benchmarking"]
+
+[[bench]]
+name = "crypto_allocations"
+harness = false
+required-features = ["benchmarking"]

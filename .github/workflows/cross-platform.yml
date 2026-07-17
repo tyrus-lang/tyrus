@@ -37,3 +37,6 @@ jobs:
       - name: Test workspace (release)
         if: matrix.profile == 'release'
         run: cargo test --workspace --release
+      - name: Enforce crypto allocation budgets
+        if: matrix.os == 'ubuntu-latest' && matrix.profile == 'release'
+        run: cargo bench -p rsts-runtime --bench crypto_allocations --features benchmarking

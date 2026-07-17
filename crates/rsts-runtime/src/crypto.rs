@@ -25,6 +25,12 @@ extern "C" {
     fn free(pointer: *mut c_void);
 }
 
+unsafe fn crypto_malloc(size: usize) -> *mut c_void {
+    #[cfg(feature = "benchmarking")]
+    crate::crypto_bench::record_ffi_allocation(size);
+    malloc(size)
+}
+
 const MAX_CRYPTO_INPUT: usize = 64 * 1024 * 1024;
 const MAX_RANDOM_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PASSWORD_BYTES: usize = 1024;
@@ -163,7 +169,7 @@ unsafe fn write_array(output: *mut RstsArray, data: &[u8]) {
         };
         return;
     }
-    let allocation = malloc(data.len()).cast::<u8>();
+    let allocation = crypto_malloc(data.len()).cast::<u8>();
     if allocation.is_null() {
         crypto_error!(c"ERR_CRYPTO_ALLOCATION_FAILED", ());
     }
@@ -182,7 +188,7 @@ fn string_to_cstr(s: String) -> *mut c_char {
     };
     let bytes = value.as_bytes_with_nul();
     unsafe {
-        let allocation = malloc(bytes.len()).cast::<c_char>();
+        let allocation = crypto_malloc(bytes.len()).cast::<c_char>();
         if allocation.is_null() {
             crypto_error!(c"ERR_CRYPTO_ALLOCATION_FAILED", ptr::null_mut());
         }
@@ -200,7 +206,7 @@ unsafe fn fulfill_string(promise: *mut promise::RstsPromise, value: String) {
         crate::rsts_promise_reject_pending(promise, error.as_ptr());
         return;
     }
-    let slot = malloc(std::mem::size_of::<*mut c_char>()).cast::<*mut c_char>();
+    let slot = crypto_malloc(std::mem::size_of::<*mut c_char>()).cast::<*mut c_char>();
     if slot.is_null() {
         free(string.cast());
         reject_promise(promise, "ERR_CRYPTO_ALLOCATION_FAILED".to_string());
@@ -215,7 +221,7 @@ unsafe fn fulfill_string(promise: *mut promise::RstsPromise, value: String) {
 }
 
 unsafe fn fulfill_bool(promise: *mut promise::RstsPromise, value: bool) {
-    let slot = malloc(1).cast::<u8>();
+    let slot = crypto_malloc(1).cast::<u8>();
     if slot.is_null() {
         reject_promise(promise, "ERR_CRYPTO_ALLOCATION_FAILED".to_string());
         return;
@@ -2061,6 +2067,41 @@ mod tests {
         string
     }
 
+    unsafe fn take_crypto_error() -> Option<String> {
+        let error = rsts_crypto_take_error();
+        (!error.is_null()).then(|| CStr::from_ptr(error).to_string_lossy().into_owned())
+    }
+
+    unsafe fn take_promise_string(promise: *mut promise::RstsPromise) -> Result<String, String> {
+        let state = promise::wait_until_settled(promise);
+        let result = if state == promise::RSTS_PROMISE_FULFILLED {
+            let slot = crate::rsts_promise_take_value(promise).cast::<*mut c_char>();
+            assert!(!slot.is_null());
+            let value = take_string(slot.read());
+            free(slot.cast());
+            Ok(value)
+        } else {
+            Err(promise::promise_error_string(promise))
+        };
+        crate::rsts_promise_free(promise);
+        result
+    }
+
+    unsafe fn take_promise_bool(promise: *mut promise::RstsPromise) -> Result<bool, String> {
+        let state = promise::wait_until_settled(promise);
+        let result = if state == promise::RSTS_PROMISE_FULFILLED {
+            let value = crate::rsts_promise_take_value(promise).cast::<u8>();
+            assert!(!value.is_null());
+            let result = value.read() != 0;
+            free(value.cast());
+            Ok(result)
+        } else {
+            Err(promise::promise_error_string(promise))
+        };
+        crate::rsts_promise_free(promise);
+        result
+    }
+
     #[test]
     fn utf8_round_trip_preserves_unicode() {
         let input = CString::new("Olá, 世界 👋").unwrap();
@@ -2288,6 +2329,149 @@ mod tests {
             verify_argon2_password(&unicode_hash, unicode, None),
             Ok(true)
         );
+    }
+
+    #[test]
+    fn argon2_ffi_hashes_verifies_and_rejects_invalid_options() {
+        let password = b"ffi-password";
+        let pepper = b"ffi-application-pepper";
+        let secret = RstsArray {
+            data: pepper.as_ptr().cast_mut(),
+            length: pepper.len(),
+            capacity: pepper.len(),
+        };
+        let memory_cost = 19_456;
+        let time_cost = 2;
+        let parallelism = 1;
+        let algorithm = CString::new("argon2id").unwrap();
+        let algorithm_pointer = algorithm.as_ptr();
+        let hash_options = RstsArgon2HashOptions {
+            memory_cost: &memory_cost,
+            parallelism: &parallelism,
+            secret: &secret,
+            time_cost: &time_cost,
+            algorithm: &algorithm_pointer,
+        };
+
+        unsafe {
+            let hash = take_promise_string(rsts_crypto_argon2_hash(
+                password.as_ptr(),
+                password.len(),
+                &hash_options,
+            ))
+            .unwrap();
+            assert!(hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1,"));
+            assert!(hash.contains("data="));
+
+            let hash_c = CString::new(hash.clone()).unwrap();
+            let verify_options = RstsArgon2VerifyOptions { secret: &secret };
+            assert_eq!(
+                take_promise_bool(rsts_crypto_argon2_verify(
+                    hash_c.as_ptr(),
+                    password.as_ptr(),
+                    password.len(),
+                    &verify_options,
+                )),
+                Ok(true)
+            );
+            assert_eq!(
+                take_promise_bool(rsts_crypto_argon2_verify(
+                    hash_c.as_ptr(),
+                    b"wrong-password".as_ptr(),
+                    b"wrong-password".len(),
+                    &verify_options,
+                )),
+                Ok(false)
+            );
+            assert!(rsts_crypto_argon2_needs_rehash(hash_c.as_ptr()));
+
+            let empty_secret = RstsArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            let invalid_verify_options = RstsArgon2VerifyOptions {
+                secret: &empty_secret,
+            };
+            assert_eq!(
+                take_promise_bool(rsts_crypto_argon2_verify(
+                    hash_c.as_ptr(),
+                    password.as_ptr(),
+                    password.len(),
+                    &invalid_verify_options,
+                )),
+                Err("ERR_CRYPTO_ARGON2_INVALID_PEPPER".to_string())
+            );
+
+            let invalid_memory_cost = 1;
+            let invalid_hash_options = RstsArgon2HashOptions {
+                memory_cost: &invalid_memory_cost,
+                parallelism: ptr::null(),
+                secret: ptr::null(),
+                time_cost: ptr::null(),
+                algorithm: ptr::null(),
+            };
+            assert_eq!(
+                take_promise_string(rsts_crypto_argon2_hash(
+                    password.as_ptr(),
+                    password.len(),
+                    &invalid_hash_options,
+                )),
+                Err("ERR_CRYPTO_ARGON2_PARAMETERS".to_string())
+            );
+
+            let invalid_hash = CString::new("not-a-phc-string").unwrap();
+            assert!(!rsts_crypto_argon2_needs_rehash(invalid_hash.as_ptr()));
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_ARGON2_INVALID_HASH")
+            );
+        }
+    }
+
+    #[test]
+    fn public_ffi_rejects_invalid_pointers_lengths_and_ranges() {
+        unsafe {
+            rsts_crypto_clear_error();
+            assert!(!rsts_crypto_timing_safe_equal(
+                ptr::null(),
+                1,
+                ptr::null(),
+                1
+            ));
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_INVALID_INPUT")
+            );
+
+            rsts_crypto_digest_sha256(b"data".as_ptr(), 4, ptr::null_mut());
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_INVALID_OUTPUT")
+            );
+
+            let mut output = RstsArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            rsts_crypto_rand_random_bytes((MAX_RANDOM_BYTES + 1) as u32, &mut output);
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_RANDOM_LIMIT")
+            );
+            assert_eq!(rsts_crypto_rand_random_int(2, 1), 0);
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_INVALID_RANGE")
+            );
+
+            assert!(rsts_crypto_decode_utf8(ptr::null(), 1).is_null());
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_INVALID_INPUT")
+            );
+        }
     }
 
     #[test]
@@ -2557,27 +2741,66 @@ mod tests {
     }
 
     #[test]
+    fn zeroizing_guard_clears_runtime_controlled_memory_on_drop() {
+        struct BorrowedSecret<'a>(&'a mut [u8]);
+
+        impl Zeroize for BorrowedSecret<'_> {
+            fn zeroize(&mut self) {
+                self.0.zeroize();
+            }
+        }
+
+        let mut key_copy = [0x5au8; AES_KEY_LENGTH];
+        {
+            let guarded = Zeroizing::new(BorrowedSecret(key_copy.as_mut_slice()));
+            assert!(guarded.0.iter().all(|byte| *byte == 0x5a));
+        }
+        assert_eq!(key_copy, [0u8; AES_KEY_LENGTH]);
+
+        let mut password_copy = vec![0x7bu8; 128];
+        {
+            let guarded = Zeroizing::new(BorrowedSecret(password_copy.as_mut_slice()));
+            assert!(guarded.0.iter().all(|byte| *byte == 0x7b));
+        }
+        assert!(password_copy.iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
     fn digest_stream_can_digest_reset_and_be_disposed() {
-        let algorithm = CString::new("sha256").unwrap();
         unsafe {
-            let stream = rsts_crypto_digest_create(algorithm.as_ptr());
-            rsts_crypto_digest_stream_update(stream, b"abc".as_ptr(), 3);
-            let mut first = RstsArray {
-                data: ptr::null_mut(),
-                length: 0,
-                capacity: 0,
-            };
-            rsts_crypto_digest_stream_digest(stream, &mut first);
-            assert_eq!(take_array(first).len(), 32);
-            rsts_crypto_digest_stream_reset(stream);
-            let mut empty = RstsArray {
-                data: ptr::null_mut(),
-                length: 0,
-                capacity: 0,
-            };
-            rsts_crypto_digest_stream_digest(stream, &mut empty);
-            assert_eq!(take_array(empty).len(), 32);
-            rsts_crypto_digest_stream_free(stream);
+            for (algorithm, digest_length) in [("sha256", 32), ("sha384", 48), ("sha512", 64)] {
+                let algorithm = CString::new(algorithm).unwrap();
+                let stream = rsts_crypto_digest_create(algorithm.as_ptr());
+                rsts_crypto_digest_stream_update(stream, b"abc".as_ptr(), 3);
+                let mut first = RstsArray {
+                    data: ptr::null_mut(),
+                    length: 0,
+                    capacity: 0,
+                };
+                rsts_crypto_digest_stream_digest(stream, &mut first);
+                assert_eq!(take_array(first).len(), digest_length);
+                rsts_crypto_digest_stream_reset(stream);
+                let mut empty = RstsArray {
+                    data: ptr::null_mut(),
+                    length: 0,
+                    capacity: 0,
+                };
+                rsts_crypto_digest_stream_digest(stream, &mut empty);
+                assert_eq!(take_array(empty).len(), digest_length);
+                rsts_crypto_digest_stream_free(stream);
+            }
+
+            let invalid = CString::new("sha1").unwrap();
+            assert!(rsts_crypto_digest_create(invalid.as_ptr()).is_null());
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_DIGEST_ALGORITHM")
+            );
+            rsts_crypto_digest_stream_update(ptr::null_mut(), b"abc".as_ptr(), 3);
+            assert_eq!(
+                take_crypto_error().as_deref(),
+                Some("ERR_CRYPTO_INVALID_STREAM")
+            );
         }
     }
 
@@ -2593,6 +2816,121 @@ mod tests {
             assert!(take_string(decoded).contains(r#""sub":"user-42""#));
             free(token.cast());
         }
+    }
+
+    #[test]
+    fn jwt_ffi_options_and_jwks_round_trip_preserve_claims() {
+        let payload = CString::new(r#"{"role":"admin"}"#).unwrap();
+        let secret = CString::new("0123456789abcdef0123456789abcdef").unwrap();
+        let algorithm = CString::new("HS384").unwrap();
+        let audience = CString::new("rsts-api").unwrap();
+        let expires_in = CString::new("5m").unwrap();
+        let issuer = CString::new("https://issuer.example").unwrap();
+        let jwt_id = CString::new("token-42").unwrap();
+        let key_id = CString::new("active-key").unwrap();
+        let subject = CString::new("user-42").unwrap();
+        let algorithm_pointer = algorithm.as_ptr();
+        let audience_pointer = audience.as_ptr();
+        let expires_in_pointer = expires_in.as_ptr();
+        let issuer_pointer = issuer.as_ptr();
+        let jwt_id_pointer = jwt_id.as_ptr();
+        let key_id_pointer = key_id.as_ptr();
+        let subject_pointer = subject.as_ptr();
+        let no_timestamp = false;
+        let sign_options = RstsJwtSignOptions {
+            algorithm: &algorithm_pointer,
+            audience: &audience_pointer,
+            expires_in: &expires_in_pointer,
+            issuer: &issuer_pointer,
+            jwt_id: &jwt_id_pointer,
+            key_id: &key_id_pointer,
+            no_timestamp: &no_timestamp,
+            subject: &subject_pointer,
+        };
+        let algorithm_pointers = [algorithm.as_ptr()];
+        let algorithms = RstsArray {
+            data: algorithm_pointers.as_ptr().cast::<u8>().cast_mut(),
+            length: algorithm_pointers.len(),
+            capacity: algorithm_pointers.len(),
+        };
+        let verify_options = RstsJwtVerifyOptions {
+            algorithms: &algorithms,
+            audience: &audience_pointer,
+            clock_tolerance: ptr::null(),
+            issuer: &issuer_pointer,
+            max_age: ptr::null(),
+            subject: &subject_pointer,
+        };
+        let jwks = CString::new(r#"{"keys":[{"kty":"oct","k":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY","alg":"HS384","key_ops":["verify"],"kid":"active-key"}]}"#).unwrap();
+
+        unsafe {
+            let token = rsts_crypto_jwt_sign(payload.as_ptr(), secret.as_ptr(), &sign_options);
+            assert!(
+                !token.is_null(),
+                "JWT signing failed: {:?}",
+                take_crypto_error()
+            );
+
+            let verified = rsts_crypto_jwt_verify(token, secret.as_ptr(), &verify_options);
+            assert!(
+                !verified.is_null(),
+                "JWT verification failed: {:?}",
+                take_crypto_error()
+            );
+            let verified = take_string(verified);
+            assert!(verified.contains(r#""role":"admin""#));
+            assert!(verified.contains(r#""aud":"rsts-api""#));
+            assert!(verified.contains(r#""iss":"https://issuer.example""#));
+            assert!(verified.contains(r#""jti":"token-42""#));
+            assert!(verified.contains(r#""sub":"user-42""#));
+
+            let verified_with_jwks =
+                rsts_crypto_jwt_verify_with_jwks(token, jwks.as_ptr(), &verify_options);
+            assert!(
+                !verified_with_jwks.is_null(),
+                "JWKS verification failed: {:?}",
+                take_crypto_error()
+            );
+            assert!(take_string(verified_with_jwks).contains(r#""role":"admin""#));
+            let decoded = rsts_crypto_jwt_decode_unverified(token);
+            assert!(
+                !decoded.is_null(),
+                "JWT decoding failed: {:?}",
+                take_crypto_error()
+            );
+            assert!(take_string(decoded).contains(r#""jti":"token-42""#));
+            free(token.cast());
+        }
+    }
+
+    #[test]
+    fn jwt_ffi_rejects_invalid_option_layouts_and_limits() {
+        let invalid_algorithms = RstsArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let excessive_tolerance = 24 * 60 * 60 + 1;
+        let invalid_options = RstsJwtVerifyOptions {
+            algorithms: &invalid_algorithms,
+            audience: ptr::null(),
+            clock_tolerance: &excessive_tolerance,
+            issuer: ptr::null(),
+            max_age: ptr::null(),
+            subject: ptr::null(),
+        };
+        unsafe {
+            assert_eq!(
+                read_jwt_verify_options(&invalid_options)
+                    .err()
+                    .unwrap()
+                    .to_bytes(),
+                b"ERR_CRYPTO_JWT_INVALID_OPTION"
+            );
+        }
+        assert_eq!(parse_jwt_duration("2h"), Ok(2 * 60 * 60));
+        assert_eq!(parse_jwt_duration("3m"), Ok(3 * 60));
+        assert_eq!(parse_jwt_duration("30"), Ok(30));
     }
 
     #[test]

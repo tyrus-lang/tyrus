@@ -5,8 +5,29 @@ use crate::crypto::{
     rsts_crypto_digest_sha256, rsts_crypto_hmac_sha256,
 };
 use crate::types::RstsArray;
-use std::ffi::c_void;
+use std::ffi::{c_void, CStr, CString};
 use std::ptr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static FFI_ALLOCATION_COUNT: AtomicUsize = AtomicUsize::new(0);
+static FFI_ALLOCATION_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn record_ffi_allocation(size: usize) {
+    FFI_ALLOCATION_COUNT.fetch_add(1, Ordering::Relaxed);
+    FFI_ALLOCATION_BYTES.fetch_add(size, Ordering::Relaxed);
+}
+
+pub fn reset_ffi_allocation_counters() {
+    FFI_ALLOCATION_COUNT.store(0, Ordering::Relaxed);
+    FFI_ALLOCATION_BYTES.store(0, Ordering::Relaxed);
+}
+
+pub fn ffi_allocation_counters() -> (usize, usize) {
+    (
+        FFI_ALLOCATION_COUNT.load(Ordering::Relaxed),
+        FFI_ALLOCATION_BYTES.load(Ordering::Relaxed),
+    )
+}
 
 unsafe extern "C" {
     fn free(pointer: *mut c_void);
@@ -117,4 +138,20 @@ pub fn argon2id(password: &[u8]) -> String {
         .hash_password(password, &salt)
         .unwrap()
         .to_string()
+}
+
+pub fn jwt_hs256_round_trip(payload: &str) -> String {
+    let payload = CString::new(payload).unwrap();
+    let secret = CString::new("0123456789abcdef0123456789abcdef").unwrap();
+    unsafe {
+        let token =
+            crate::crypto::rsts_crypto_jwt_sign(payload.as_ptr(), secret.as_ptr(), ptr::null());
+        assert!(!token.is_null());
+        let verified = crate::crypto::rsts_crypto_jwt_verify(token, secret.as_ptr(), ptr::null());
+        assert!(!verified.is_null());
+        let result = CStr::from_ptr(verified).to_string_lossy().into_owned();
+        free(token.cast());
+        free(verified.cast());
+        result
+    }
 }
