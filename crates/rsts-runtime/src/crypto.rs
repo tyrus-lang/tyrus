@@ -1364,6 +1364,13 @@ fn jwt_validation(options: &JwtVerifyOptions) -> jsonwebtoken::Validation {
     validation
 }
 
+fn validate_jwt_header(header: &jsonwebtoken::Header) -> Result<(), &'static CStr> {
+    if header.crit.is_some() {
+        return Err(c"ERR_CRYPTO_JWT_UNSUPPORTED_CRITICAL_HEADER");
+    }
+    Ok(())
+}
+
 fn map_jwt_decode_error(error: &jsonwebtoken::errors::Error) -> &'static CStr {
     use jsonwebtoken::errors::ErrorKind;
     match error.kind() {
@@ -1440,6 +1447,7 @@ fn verify_jwt(
         return Err(c"ERR_CRYPTO_JWT_INPUT_TOO_LARGE");
     }
     let header = jsonwebtoken::decode_header(token).map_err(|_| c"ERR_CRYPTO_JWT_MALFORMED")?;
+    validate_jwt_header(&header)?;
     if !options.algorithms.contains(&header.alg) {
         return Err(c"ERR_CRYPTO_JWT_INVALID_ALGORITHM");
     }
@@ -1465,6 +1473,7 @@ fn verify_jwt_with_jwks(
         return Err(c"ERR_CRYPTO_JWKS_INVALID");
     }
     let header = jsonwebtoken::decode_header(token).map_err(|_| c"ERR_CRYPTO_JWT_MALFORMED")?;
+    validate_jwt_header(&header)?;
     if !options.algorithms.contains(&header.alg) {
         return Err(c"ERR_CRYPTO_JWT_INVALID_ALGORITHM");
     }
@@ -2516,6 +2525,105 @@ mod tests {
         assert_eq!(
             verify_jwt(&token, secret, &JwtVerifyOptions::default()).unwrap_err(),
             c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"
+        );
+    }
+
+    #[test]
+    fn jwt_matches_rfc_7515_hs256_rs256_and_es256_vectors() {
+        let historical_leeway = jsonwebtoken::get_current_timestamp();
+        let payload =
+            "eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ";
+
+        let hs256 = format!(
+            "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.{payload}.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+        );
+        let hs256_key = [
+            3, 35, 53, 75, 43, 15, 165, 188, 131, 126, 6, 101, 119, 123, 166, 143, 90, 179, 40,
+            230, 240, 84, 201, 40, 169, 15, 132, 178, 210, 80, 46, 191, 211, 251, 90, 146, 210, 6,
+            71, 239, 150, 138, 180, 195, 119, 98, 61, 34, 61, 46, 33, 114, 5, 46, 79, 8, 192, 205,
+            154, 245, 103, 208, 128, 163,
+        ];
+        let hs256_options = JwtVerifyOptions {
+            clock_tolerance: historical_leeway,
+            ..JwtVerifyOptions::default()
+        };
+        assert!(verify_jwt(&hs256, &hs256_key, &hs256_options)
+            .unwrap()
+            .contains(r#""iss":"joe""#));
+
+        let rs256 = format!(
+            "eyJhbGciOiJSUzI1NiJ9.{payload}.cC4hiUPoj9Eetdgtv3hF80EGrhuB__dzERat0XF9g2VtQgr9PJbu3XOiZj5RZmh7AAuHIm4Bh-0Qc_lF5YKt_O8W2Fp5jujGbds9uJdbF9CUAr7t1dnZcAcQjbKBYNX4BAynRFdiuB--f_nZLgrnbyTyWzO75vRK5h6xBArLIARNPvkSjtQBMHlb1L07Qe7K0GarZRmB_eSN9383LcOLn6_dO--xi12jzDwusC-eOkHWEsqtFZESc6BfI7noOPqvhJ1phCnvWh6IeYI2w9QOYEUipUTI8np6LbgGY9Fs98rqVt5AXLIhWkWywlVmtVrBp0igcN_IoypGlUPQGe77Rw"
+        );
+        let rs256_public_jwk = br#"{"kty":"RSA","n":"ofgWCuLjybRlzo0tZWJjNiuSfb4p4fAkd_wWJcyQoTbji9k0l8W26mPddxHmfHQp-Vaw-4qPCJrcS2mJPMEzP1Pt0Bm4d4QlL-yRT-SFd2lZS-pCgNMsD1W_YpRPEwOWvG6b32690r2jZ47soMZo9wGzjb_7OMg0LOL-bSf63kpaSHSXndS5z5rexMdbBYUsLA9e-KXBdQOS-UTo7WTBEMa2R2CapHg665xsmtdVMTBQY4uDZlxvb3qCo5ZwKh9kG4LT6_I5IhlJH7aGhyxXFvUK-DWNmoudF8NAco9_h9iaGNj8q2ethFkMLs91kzk2PAcDTW9gb54h4FRWyuXpoQ","e":"AQAB","alg":"RS256","use":"sig"}"#;
+        let rs256_options = JwtVerifyOptions {
+            algorithms: vec![jsonwebtoken::Algorithm::RS256],
+            clock_tolerance: historical_leeway,
+            ..JwtVerifyOptions::default()
+        };
+        assert!(verify_jwt(&rs256, rs256_public_jwk, &rs256_options)
+            .unwrap()
+            .contains(r#""exp":1300819380"#));
+
+        let es256 = format!(
+            "eyJhbGciOiJFUzI1NiJ9.{payload}.DtEhU3ljbEg8L38VWAfUAqOyKAM6-Xx-F4GawxaepmXFCgfTjDxw5djxLa8ISlSApmWQxfKTUJqPP3-Kg6NU1Q"
+        );
+        let es256_public_jwk = br#"{"kty":"EC","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0","alg":"ES256","use":"sig"}"#;
+        let es256_options = JwtVerifyOptions {
+            algorithms: vec![jsonwebtoken::Algorithm::ES256],
+            clock_tolerance: historical_leeway,
+            ..JwtVerifyOptions::default()
+        };
+        assert!(verify_jwt(&es256, es256_public_jwk, &es256_options)
+            .unwrap()
+            .contains(r#""http://example.com/is_root":true"#));
+    }
+
+    #[test]
+    fn jwt_rejects_unsecured_and_unsupported_critical_headers() {
+        let secret = b"0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            verify_jwt(
+                "eyJhbGciOiJub25lIn0.eyJpc3MiOiJqb2UifQ.",
+                secret,
+                &JwtVerifyOptions::default(),
+            )
+            .unwrap_err(),
+            c"ERR_CRYPTO_JWT_MALFORMED"
+        );
+
+        let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
+        header.crit = Some(vec!["urn:example:must-understand".to_string()]);
+        header.extras.insert(
+            "urn:example:must-understand".to_string(),
+            "required".to_string(),
+        );
+        let token = jsonwebtoken::encode(
+            &header,
+            &serde_json::json!({"sub": "user-42"}),
+            &jsonwebtoken::EncodingKey::from_secret(secret),
+        )
+        .unwrap();
+        assert_eq!(
+            verify_jwt(&token, secret, &JwtVerifyOptions::default()).unwrap_err(),
+            c"ERR_CRYPTO_JWT_UNSUPPORTED_CRITICAL_HEADER"
+        );
+        assert_eq!(
+            verify_jwt_with_jwks(&token, r#"{"keys":[]}"#, &JwtVerifyOptions::default())
+                .unwrap_err(),
+            c"ERR_CRYPTO_JWT_UNSUPPORTED_CRITICAL_HEADER"
+        );
+
+        header.crit = Some(Vec::new());
+        header.extras.clear();
+        let empty_critical = jsonwebtoken::encode(
+            &header,
+            &serde_json::json!({"sub": "user-42"}),
+            &jsonwebtoken::EncodingKey::from_secret(secret),
+        )
+        .unwrap();
+        assert_eq!(
+            verify_jwt(&empty_critical, secret, &JwtVerifyOptions::default()).unwrap_err(),
+            c"ERR_CRYPTO_JWT_UNSUPPORTED_CRITICAL_HEADER"
         );
     }
 
