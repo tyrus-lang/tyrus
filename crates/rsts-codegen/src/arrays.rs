@@ -320,6 +320,46 @@ impl<'ctx> Codegen<'ctx> {
         Ok(tuple.into())
     }
 
+    /// A tuple seen as a contiguous run of elements, with no allocation.
+    ///
+    /// A uniform tuple is laid out as adjacent elements of a single type, so
+    /// spilling the value to a stack slot makes that slot *already* the element
+    /// pointer: the sequence operations walk it in place instead of copying it
+    /// into a heap array. Returns `None` when `expr` is not a tuple, so callers
+    /// fall through to the array path; a mixed tuple is an error, because its
+    /// union representation has no contiguous run to point at.
+    pub(super) fn tuple_slice(
+        &mut self,
+        expr: &Expr,
+        name: &str,
+    ) -> Result<Option<TupleSlice<'ctx>>, String> {
+        let Some(hint) = self.expr_type_hint(expr) else {
+            return Ok(None);
+        };
+        let tuple_type = transparent_codegen_type(&hint).clone();
+        let Type::Tuple(elements) = &tuple_type else {
+            return Ok(None);
+        };
+        let element_type = self.tuple_iteration_element_type(elements)?;
+        let element_llvm = self.llvm_type(&element_type);
+        let length = self
+            .context
+            .i64_type()
+            .const_int(elements.len() as u64, false);
+        let tuple = self.emit_expr(expr)?.into_struct_value();
+        let data = self
+            .builder
+            .build_alloca(self.llvm_type(&tuple_type), name)
+            .unwrap();
+        self.builder.build_store(data, tuple).unwrap();
+        Ok(Some(TupleSlice {
+            data,
+            length,
+            element_type,
+            element_llvm,
+        }))
+    }
+
     pub(super) fn emit_array_index(
         &mut self,
         object: &Expr,
@@ -962,4 +1002,15 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_int_value()
     }
+}
+
+/// A tuple exposed as a contiguous run of elements, produced by
+/// [`Codegen::tuple_slice`]. `data` points at the tuple's stack slot, which is
+/// already the first element, so the sequence operations reuse the array
+/// lowering without allocating a buffer.
+pub(super) struct TupleSlice<'ctx> {
+    pub(super) data: PointerValue<'ctx>,
+    pub(super) length: IntValue<'ctx>,
+    pub(super) element_type: Type,
+    pub(super) element_llvm: BasicTypeEnum<'ctx>,
 }

@@ -121,6 +121,7 @@ export default defineConfig({
     }
   },
   head: [
+    ['link', { rel: 'stylesheet', href: '/theme/style.css' }],
     ['link', { rel: 'icon', type: 'image/png', href: '/favicon.png' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:title', content: 'rsts - TypeScript syntax. Rust semantics.' }],

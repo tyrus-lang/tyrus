@@ -1264,29 +1264,15 @@ impl<'ctx> Codegen<'ctx> {
         let array_type = self
             .expr_type_hint(iterable)
             .ok_or_else(|| "error: cannot infer array type for for...of".to_string())?;
-        let i64_type = self.context.i64_type();
-        // A tuple has no heap buffer: it is a fixed inline struct. Spilling it to
-        // a stack slot lets the same indexed loop walk it, because a tuple whose
-        // positions all share one type is laid out contiguously with no padding.
-        if let Type::Tuple(elements) = transparent_codegen_type(&array_type).clone() {
-            let element_type = self.tuple_iteration_element_type(&elements)?;
-            let element_llvm = self.llvm_type(&element_type);
-            let tuple = self.emit_expr(iterable)?.into_struct_value();
-            let slot = self
-                .builder
-                .build_alloca(
-                    self.llvm_type(&transparent_codegen_type(&array_type).clone()),
-                    "forof_tuple",
-                )
-                .unwrap();
-            self.builder.build_store(slot, tuple).unwrap();
-            let length = i64_type.const_int(elements.len() as u64, false);
+        // A tuple has no heap buffer: it is a fixed inline struct, so it is walked
+        // in place through its slice view instead of being copied into an array.
+        if let Some(slice) = self.tuple_slice(iterable, "forof_tuple")? {
             return self.emit_for_of_indexed(
                 name,
-                slot,
-                element_llvm,
-                element_type,
-                length,
+                slice.data,
+                slice.element_llvm,
+                slice.element_type,
+                slice.length,
                 body,
                 fn_val,
             );
@@ -1331,7 +1317,7 @@ impl<'ctx> Codegen<'ctx> {
     /// rule itself lives in `rsts_core` so the checker, codegen and the LSP all
     /// agree; here we only resolve aliases first and turn a mixed tuple into a
     /// codegen error, because the union representation is not lowered yet.
-    fn tuple_iteration_element_type(&self, elements: &[Type]) -> Result<Type, String> {
+    pub(super) fn tuple_iteration_element_type(&self, elements: &[Type]) -> Result<Type, String> {
         let resolved = elements
             .iter()
             .map(|element| self.resolve_type(element))
