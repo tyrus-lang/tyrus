@@ -1290,8 +1290,10 @@ fn lowers_a_copy_await_in_an_async_condition() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("async.frame.await.value"));
-    assert!(ir.contains("label %then"));
+    assert!(ir.contains("async.if.selected"));
+    assert!(ir.contains("async.if.alternative"));
+    assert!(ir.contains("async.if.after"));
+    assert!(!ir.contains("async.frame.await.value"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -6362,6 +6364,52 @@ fn lowers_await_in_both_branches_of_an_if() {
     assert!(ir.contains("async.if.else.resume"));
     assert!(ir.contains("async.if.after"));
     assert!(ir.matches("call i32 @tyrus_promise_on_settle").count() >= 2);
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_await_in_an_if_condition() {
+    let source = r#"
+        async function enabled(): Promise<boolean> {
+            return true;
+        }
+
+        async function value(): Promise<i32> {
+            return 7;
+        }
+
+        async function run(): Promise<void> {
+            if (await enabled()) {
+                console.log("enabled");
+            } else {
+                console.log("disabled");
+            }
+            if ((await value()) > 0) {
+                console.log("positive");
+            }
+        }
+
+        async function main(): Promise<void> {
+            await run();
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-async-if-condition-{}", std::process::id()));
+    compile(
+        &program,
+        "async_if_condition",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.condition.payload"));
+    assert!(ir.contains("async.if.selected"));
+    assert!(ir.contains("async.if.alternative"));
+    assert!(ir.contains("async.if.after"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }

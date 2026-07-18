@@ -486,6 +486,74 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn awaited_if_conditions_select_after_resumption_and_propagate_rejection() {
+    let project = AsyncProject::new(
+        r#"async function enabled(flag: boolean): Promise<boolean> {
+    return flag;
+}
+
+async function value(input: i32): Promise<i32> {
+    return input;
+}
+
+async function rejectedCondition(): Promise<boolean> throws Error {
+    const error: Error = { message: "condition failed" };
+    throw error;
+}
+
+async function select(flag: boolean, input: i32): Promise<void> {
+    if (await enabled(flag)) {
+        console.log("enabled");
+    } else {
+        console.log("disabled");
+    }
+
+    if ((await value(input)) > 0) {
+        console.log("positive");
+    } else {
+        console.log("not positive");
+    }
+}
+
+async function failWhileSelecting(): Promise<void> throws Error {
+    if (await rejectedCondition()) {
+        console.log("unreachable");
+    }
+}
+
+async function main(): Promise<void> {
+    await select(true, 7);
+    await select(false, -1);
+    try {
+        await failWhileSelecting();
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "enabled\npositive\ndisabled\nnot positive\ncondition failed\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn short_circuit_loop_guards_skip_the_awaited_dependency() {
     let project = AsyncProject::new(
         r#"async function observed(value: i32): Promise<i32> {

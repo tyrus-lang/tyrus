@@ -1496,6 +1496,20 @@ fn await_in_both_branches_of_an_if_within_a_try_lowers() {
 }
 
 #[test]
+fn await_in_an_if_condition_lowers() {
+    let source = "async function enabled(): Promise<boolean> { return true; }\nasync function value(): Promise<i32> { return 7; }\nasync function run(): Promise<void> { if (await enabled()) { console.log(\"enabled\"); } if ((await value()) > 0) { console.log(\"positive\"); } }\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn loop_guard_before_await_lowers_without_reordering_the_operands() {
     let source = "async function next(index: i32): Promise<i32> { return index; }\nasync function run(): Promise<void> { let index: i32 = 0; while (index >= 0 && await next(index) < 3) { index += 1; } }\n";
     let analysis = analyze(source);

@@ -2877,6 +2877,45 @@ impl<'ctx> Codegen<'ctx> {
                         cond,
                         then_block,
                         else_block,
+                    } if first_await_expression(cond).is_some()
+                        && first_await_in_block(then_block).is_none()
+                        && else_block
+                            .as_deref()
+                            .is_none_or(|body| first_await_in_block(body).is_none()) =>
+                    {
+                        let condition = match cond.kind() {
+                            ExprKind::Await(dependency)
+                                if first_await_expression(dependency).is_none() =>
+                            {
+                                Some((dependency.as_ref().clone(), None))
+                            }
+                            _ => self.async_nested_condition(cond, outer_index).and_then(
+                                |(dependency, condition)| {
+                                    condition
+                                        .guard
+                                        .is_none()
+                                        .then_some((dependency, Some(condition)))
+                                },
+                            ),
+                        };
+                        condition
+                            .map(|(dependency, condition)| {
+                                vec![AsyncAwaitSite {
+                                    outer_index,
+                                    dependency,
+                                    kind: AsyncAwaitKind::IfCondition {
+                                        then_block: then_block.clone(),
+                                        else_block: else_block.clone().unwrap_or_default(),
+                                        condition,
+                                    },
+                                }]
+                            })
+                            .unwrap_or_default()
+                    }
+                    ExprKind::If {
+                        cond,
+                        then_block,
+                        else_block,
                     } if first_await_expression(cond).is_none() => {
                         if let Some(else_block) = else_block.as_deref() {
                             if let Some(site) = self.async_if_both_branches_site(
@@ -3655,6 +3694,7 @@ impl<'ctx> Codegen<'ctx> {
             AsyncAwaitKind::Direct { .. }
             | AsyncAwaitKind::Binding { .. }
             | AsyncAwaitKind::Assignment { .. }
+            | AsyncAwaitKind::IfCondition { .. }
             | AsyncAwaitKind::WhileCondition { .. }
             | AsyncAwaitKind::WhileBody { .. }
             | AsyncAwaitKind::DoWhileCondition { .. }
@@ -3785,7 +3825,8 @@ impl<'ctx> Codegen<'ctx> {
             // the payload that expression reads.
             AsyncAwaitKind::WhileCondition { condition, .. }
             | AsyncAwaitKind::DoWhileCondition { condition, .. }
-            | AsyncAwaitKind::ForCondition { condition, .. } => Some(
+            | AsyncAwaitKind::ForCondition { condition, .. }
+            | AsyncAwaitKind::IfCondition { condition, .. } => Some(
                 condition
                     .as_ref()
                     .map(|condition| condition.payload.clone())
@@ -3995,6 +4036,36 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap();
                     }
                     self.store_var(name, slot, binding_type);
+                }
+                AsyncAwaitKind::IfCondition {
+                    then_block,
+                    else_block,
+                    condition,
+                } => {
+                    let tested = self.emit_async_loop_condition(condition.as_ref(), value)?;
+                    let selected = self.context.append_basic_block(poll, "async.if.selected");
+                    let alternative = self
+                        .context
+                        .append_basic_block(poll, "async.if.alternative");
+                    let after = self.context.append_basic_block(poll, "async.if.after");
+                    self.builder
+                        .build_conditional_branch(tested, selected, alternative)
+                        .unwrap();
+                    for (block, statements) in [(selected, then_block), (alternative, else_block)] {
+                        self.builder.position_at_end(block);
+                        self.push_scope();
+                        for statement in statements {
+                            if self.current_block_terminated() {
+                                break;
+                            }
+                            self.emit_stmt(statement, poll)?;
+                        }
+                        self.pop_scope();
+                        if !self.current_block_terminated() {
+                            self.builder.build_unconditional_branch(after).unwrap();
+                        }
+                    }
+                    self.builder.position_at_end(after);
                 }
                 AsyncAwaitKind::WhileCondition { body, condition } => {
                     let tested = self.emit_async_loop_condition(condition.as_ref(), value)?;
@@ -9377,6 +9448,7 @@ fn async_await_kind_name(kind: &AsyncAwaitKind) -> &'static str {
         AsyncAwaitKind::Direct { .. } => "await",
         AsyncAwaitKind::Binding { .. } => "await binding",
         AsyncAwaitKind::Assignment { .. } => "await assignment",
+        AsyncAwaitKind::IfCondition { .. } => "if condition",
         AsyncAwaitKind::WhileCondition { .. } => "while condition",
         AsyncAwaitKind::WhileBody { .. } => "while body",
         AsyncAwaitKind::DoWhileCondition { .. } => "do-while condition",
@@ -9472,6 +9544,13 @@ enum AsyncAwaitKind {
     },
     Assignment {
         name: String,
+    },
+    IfCondition {
+        then_block: Vec<Stmt>,
+        else_block: Vec<Stmt>,
+        /// A larger condition with its `await` replaced by the resumed payload.
+        /// `None` when the condition itself is the direct `await`.
+        condition: Option<AsyncConditionExpr>,
     },
     WhileCondition {
         body: Vec<Stmt>,
