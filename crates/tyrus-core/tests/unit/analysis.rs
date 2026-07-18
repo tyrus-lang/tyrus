@@ -1411,27 +1411,17 @@ fn await_non_promise_diagnostic_points_at_await_with_related_expression() {
 }
 
 #[test]
-fn unsupported_await_position_points_at_the_exact_suspension_with_help() {
-    // `throw await` and a suspension nested in a loop condition lower now, so the
-    // position that still needs continuation lowering is a suspension in a `catch`.
+fn await_in_catch_without_a_try_suspension_lowers() {
     let source = "async function loadMessage(): Promise<string> { return \"boom\"; }\nasync function run(): Promise<void> { try { console.log(\"work\"); } catch (error: Error) { const message = await loadMessage(); console.log(message); } }\n";
     let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "async-await-position-unsupported")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let await_start = source.rfind("await").unwrap();
-    let annotation_start = source.rfind("Promise<void>").unwrap();
-    assert_eq!(diagnostic.range, await_start..await_start + "await".len());
-    assert!(diagnostic.related.iter().any(|related| {
-        related.range == (annotation_start..annotation_start + "Promise<void>".len())
-            && related.message.contains("resumable state machine")
-    }));
-    assert!(diagnostic
-        .help
-        .iter()
-        .any(|help| help.contains("const value = await promise")));
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
 }
 
 #[test]
@@ -1440,6 +1430,20 @@ fn await_inside_an_if_within_a_try_body_lowers() {
     // if-branch lowering and routes rejection to the local catch, so no
     // `async-await-position-unsupported` is reported.
     let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { try { if (flag) { await step(); } } catch (error: Error) { console.log(error.message); } }\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn await_in_finally_after_a_suspending_if_try_body_lowers() {
+    let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { try { if (flag) { await step(); } } catch (error: Error) { console.log(error.message); } finally { await step(); await step(); } }\n";
     let analysis = analyze(source);
     assert!(
         !analysis

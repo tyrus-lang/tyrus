@@ -6231,6 +6231,99 @@ fn lowers_multiple_awaits_inside_an_async_catch_with_owned_error_storage() {
 }
 
 #[test]
+fn lowers_awaits_in_a_catch_when_the_try_does_not_suspend() {
+    let source = r#"
+        function fail(): void throws Error {
+            const error: Error = { message: "boom" };
+            throw error;
+        }
+
+        async function message(): Promise<string> {
+            return "recovered";
+        }
+
+        async function run(): Promise<void> {
+            try {
+                fail();
+            } catch (error: Error) {
+                const recovered: string = await message();
+                console.log(error.message, recovered);
+                await Promise.resolve();
+            } finally {
+                console.log("cleanup");
+            }
+            console.log("after");
+        }
+
+        async function main(): Promise<void> {
+            await run();
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-async-catch-only-{}", std::process::id()));
+    compile(
+        &program,
+        "async_catch_only",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.try.setjmp"));
+    assert!(ir.contains("async.try.catch.entry"));
+    assert!(ir.contains("async.catch.0.state.0"));
+    assert!(ir.contains("async.catch.0.state.1"));
+    assert!(ir.contains("async.try.recovered"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_awaits_in_catch_after_a_suspending_if_try_body() {
+    let source = r#"
+        async function step(shouldFail: boolean): Promise<void> throws Error {
+            if (shouldFail) {
+                const error: Error = { message: "boom" };
+                throw error;
+            }
+        }
+
+        async function recover(): Promise<string> {
+            return "recovered";
+        }
+
+        async function run(flag: boolean): Promise<void> {
+            try {
+                if (flag) {
+                    await step(true);
+                } else {
+                    await step(false);
+                }
+            } catch (error: Error) {
+                const message: string = await recover();
+                console.log(error.message, message);
+                await Promise.resolve();
+            } finally {
+                console.log("cleanup");
+            }
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-async-if-catch-{}", std::process::id()));
+    compile(&program, "async_if_catch", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.if.after"));
+    assert!(ir.contains("async.catch.0.state.0"));
+    assert!(ir.contains("async.catch.0.state.1"));
+    assert!(ir.contains("async.catch.fulfilled"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn lowers_multiple_awaits_inside_async_finally_with_pending_completion_state() {
     // The try body suspends on a direct await; a suspension nested inside an `if`
     // inside the try body has no continuation lowering yet and the analyzer rejects
@@ -6274,6 +6367,54 @@ fn lowers_multiple_awaits_inside_async_finally_with_pending_completion_state() {
     assert!(ir.contains("async.finally.0.state.1"));
     assert!(ir.contains("async.frame.local.__tyrus_async_finally_mode_0"));
     assert!(ir.contains("async.frame.local.__tyrus_async_finally_failure_0"));
+    assert!(ir.contains("async.finally.propagate.pending"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_async_finally_after_a_suspending_if_try_body() {
+    let source = r#"
+        function step(shouldFail: boolean): Promise<void> {
+            return shouldFail ? Promise.reject<void>({ message: "boom" }) : Promise.resolve();
+        }
+
+        async function run(shouldFail: boolean): Promise<void> {
+            try {
+                if (shouldFail) {
+                    await step(true);
+                } else {
+                    await step(false);
+                }
+            } catch (error: Error) {
+                console.log(error.message);
+            } finally {
+                await Promise.resolve();
+                await Promise.resolve();
+                console.log("cleanup");
+            }
+        }
+
+        async function main(): Promise<void> {
+            await run(false);
+            await run(true);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-async-if-finally-{}", std::process::id()));
+    compile(
+        &program,
+        "async_if_finally",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.if.after"));
+    assert!(ir.contains("async.finally.0.state.0"));
+    assert!(ir.contains("async.finally.0.state.1"));
     assert!(ir.contains("async.finally.propagate.pending"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);

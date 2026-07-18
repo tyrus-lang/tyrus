@@ -2449,7 +2449,7 @@ impl<'ctx> Codegen<'ctx> {
     /// Field 0: jmp_buf (200 bytes, 8-byte aligned).
     /// Field 1: err_ptr — pointer to the catch clause's error value slot.
     /// Field 2: prev    — pointer to the previous (outer) context, or null.
-    fn catch_ctx_type(&self) -> StructType<'ctx> {
+    pub(super) fn catch_ctx_type(&self) -> StructType<'ctx> {
         let jbuf_ty = self.context.i64_type().array_type(25);
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         self.context
@@ -2457,7 +2457,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Get or create the `@tyrus.catch.top` thread-local global (type: `ptr`).
-    fn get_or_declare_catch_top(&self) -> GlobalValue<'ctx> {
+    pub(super) fn get_or_declare_catch_top(&self) -> GlobalValue<'ctx> {
         if let Some(g) = self.module.get_global("tyrus.catch.top") {
             return g;
         }
@@ -2469,7 +2469,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Declare `i32 @_setjmp(ptr)` with `returns_twice`.
-    fn declare_setjmp(&self) -> FunctionValue<'ctx> {
+    pub(super) fn declare_setjmp(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("_setjmp") {
             return f;
         }
@@ -2920,12 +2920,15 @@ impl<'ctx> Codegen<'ctx> {
             });
         }
         self.push_scope();
+        self.catch_context_restores
+            .push((catch_top_ptr, prev.into_pointer_value()));
         for stmt in try_body {
             if self.current_block_terminated() {
                 break;
             }
             self.emit_stmt(stmt, fn_val)?;
         }
+        self.catch_context_restores.pop();
         self.pop_scope();
         if finally_body.is_some() {
             self.finally_scopes.pop();

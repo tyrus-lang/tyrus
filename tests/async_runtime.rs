@@ -110,6 +110,211 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn synchronous_try_can_enter_a_suspending_catch_and_run_finally_once() {
+    let project = AsyncProject::new(
+        r#"function failSynchronously(): void throws Error {
+    const error: Error = { message: "sync failure" };
+    throw error;
+}
+
+async function catchStep(label: string): Promise<string> {
+    return label;
+}
+
+async function maybeReject(shouldReject: boolean): Promise<void> throws Error {
+    if (shouldReject) {
+        const error: Error = { message: "catch failure" };
+        throw error;
+    }
+}
+
+async function run(
+    returnEarly: boolean,
+    shouldFail: boolean,
+    rejectCatch: boolean,
+): Promise<void> throws Error {
+    try {
+        if (returnEarly) {
+            return;
+        }
+        if (shouldFail) {
+            failSynchronously();
+        }
+        console.log("try completed");
+    } catch (error: Error) {
+        const recovered: string = await catchStep("catch resumed");
+        console.log(error.message);
+        console.log(recovered);
+        await maybeReject(rejectCatch);
+        console.log("catch completed");
+    } finally {
+        console.log("finally");
+    }
+    console.log("after");
+}
+
+async function main(): Promise<void> {
+    try {
+        await run(true, false, false);
+    } catch (error: Error) {
+        console.log("unexpected", error.message);
+    }
+    try {
+        await run(false, false, false);
+    } catch (error: Error) {
+        console.log("unexpected", error.message);
+    }
+    try {
+        await run(false, true, false);
+    } catch (error: Error) {
+        console.log("unexpected", error.message);
+    }
+    try {
+        await run(false, true, true);
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "finally\ntry completed\nfinally\nafter\nsync failure\ncatch resumed\ncatch completed\nfinally\nafter\nsync failure\ncatch resumed\nfinally\ncatch failure\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suspending_if_try_can_enter_a_suspending_catch() {
+    let project = AsyncProject::new(
+        r#"async function step(shouldFail: boolean): Promise<void> throws Error {
+    if (shouldFail) {
+        const error: Error = { message: "if failure" };
+        throw error;
+    }
+}
+
+async function recover(): Promise<string> {
+    return "catch resumed";
+}
+
+async function run(flag: boolean): Promise<void> {
+    try {
+        if (flag) {
+            await step(true);
+        } else {
+            await step(false);
+        }
+    } catch (error: Error) {
+        const message: string = await recover();
+        console.log(error.message);
+        console.log(message);
+        await Promise.resolve();
+        console.log("catch completed");
+    } finally {
+        await Promise.resolve();
+        console.log("finally");
+    }
+    console.log("after");
+}
+
+async function main(): Promise<void> {
+    await run(false);
+    await run(true);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "finally\nafter\nif failure\ncatch resumed\ncatch completed\nfinally\nafter\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suspending_if_try_runs_a_suspending_finally_once() {
+    let project = AsyncProject::new(
+        r#"async function step(shouldFail: boolean): Promise<void> throws Error {
+    if (shouldFail) {
+        const error: Error = { message: "if failure" };
+        throw error;
+    }
+}
+
+async function run(shouldFail: boolean): Promise<void> {
+    try {
+        if (shouldFail) {
+            await step(true);
+        } else {
+            await step(false);
+        }
+    } catch (error: Error) {
+        console.log(error.message);
+    } finally {
+        const first: string = await Promise.resolve<string>("first cleanup");
+        console.log(first);
+        await Promise.resolve();
+        console.log("finally completed");
+    }
+    console.log("after");
+}
+
+async function main(): Promise<void> {
+    await run(false);
+    await run(true);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "first cleanup\nfinally completed\nafter\nif failure\nfirst cleanup\nfinally completed\nafter\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn async_finally_preserves_pending_rejection_and_overrides_it_when_finally_rejects() {
     let project = AsyncProject::new(
         r#"async function preserve(): Promise<void> {

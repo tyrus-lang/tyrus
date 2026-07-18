@@ -320,6 +320,7 @@ impl<'ctx> Codegen<'ctx> {
             validation_depth: 0,
             loop_stack: Vec::new(),
             finally_scopes: Vec::new(),
+            catch_context_restores: Vec::new(),
             validation_cleanup_scopes: Vec::new(),
             optimized: optimize,
             env_startup: None,
@@ -466,6 +467,9 @@ impl<'ctx> Codegen<'ctx> {
         }
         for scope_index in (0..self.owned_native_vars.len()).rev() {
             self.emit_owned_native_cleanups_in_scope(scope_index, exclude);
+        }
+        for (catch_top, previous) in self.catch_context_restores.iter().rev() {
+            self.builder.build_store(*catch_top, *previous).unwrap();
         }
         Ok(())
     }
@@ -3371,6 +3375,7 @@ impl<'ctx> Codegen<'ctx> {
             .enumerate()
             .filter_map(|(outer_index, statement)| {
                 let StmtKind::TryCatch {
+                    try_body,
                     catch_binding,
                     catch_type,
                     catch_body,
@@ -3380,10 +3385,25 @@ impl<'ctx> Codegen<'ctx> {
                 else {
                     return None;
                 };
-                if !await_sites.iter().any(|site| {
+                let suspending_try = await_sites.iter().any(|site| {
                     site.outer_index == outer_index
                         && matches!(site.kind, AsyncAwaitKind::Try { .. })
-                }) {
+                });
+                let suspending_if = await_sites.iter().any(|site| {
+                    site.outer_index == outer_index
+                        && matches!(
+                            site.kind,
+                            AsyncAwaitKind::IfBranch {
+                                try_context: Some(_),
+                                ..
+                            } | AsyncAwaitKind::IfBothBranches {
+                                try_context: Some(_),
+                                ..
+                            }
+                        )
+                });
+                let synchronous_try = first_await_in_block(try_body).is_none();
+                if !suspending_try && !suspending_if && !synchronous_try {
                     return None;
                 }
                 let sites = direct_awaits_in_block(catch_body)?;
@@ -3420,6 +3440,7 @@ impl<'ctx> Codegen<'ctx> {
                         .filter(|body| !block_contains_simple_async_await(body))
                         .cloned()
                         .unwrap_or_default(),
+                    finally_at_recovered: suspending_if,
                     sites,
                 })
             })
@@ -3443,7 +3464,18 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 if !await_sites.iter().any(|site| {
                     site.outer_index == outer_index
-                        && matches!(site.kind, AsyncAwaitKind::Try { .. })
+                        && matches!(
+                            site.kind,
+                            AsyncAwaitKind::Try { .. }
+                                | AsyncAwaitKind::IfBranch {
+                                    try_context: Some(_),
+                                    ..
+                                }
+                                | AsyncAwaitKind::IfBothBranches {
+                                    try_context: Some(_),
+                                    ..
+                                }
+                        )
                 }) {
                     return None;
                 }
@@ -3644,6 +3676,59 @@ impl<'ctx> Codegen<'ctx> {
                 try_context: Some(context),
                 ..
             } => {
+                if let Some(group) = catch_await_groups
+                    .iter()
+                    .find(|group| group.outer_index == await_site.outer_index)
+                {
+                    let (error_slot, _) =
+                        self.async_frame_slot(&group.storage_name).ok_or_else(|| {
+                            "internal: async catch error has no frame slot".to_string()
+                        })?;
+                    self.push_scope();
+                    self.emit_async_error_binding(
+                        dependency,
+                        &group.catch_binding,
+                        &group.catch_type,
+                        Some(error_slot),
+                    )?;
+                    self.builder
+                        .build_call(promise_free, &[dependency.into()], "")
+                        .unwrap();
+                    self.builder
+                        .build_store(dependency_pointer, pointer.const_null())
+                        .unwrap();
+                    if !group.finally_body.is_empty() {
+                        self.finally_scopes.push(FinallyScope {
+                            body: group.finally_body.clone(),
+                            catches_throw: true,
+                            loop_depth: self.loop_stack.len(),
+                        });
+                    }
+                    for statement in &group.sites[0].before {
+                        self.emit_stmt(statement, poll)?;
+                    }
+                    if !group.finally_body.is_empty() {
+                        self.finally_scopes.pop();
+                    }
+                    self.pop_scope();
+                    if !self.current_block_terminated() {
+                        let preceding = catch_await_groups
+                            .iter()
+                            .take_while(|candidate| candidate.outer_index != group.outer_index)
+                            .map(|candidate| candidate.sites.len())
+                            .sum::<usize>();
+                        let catch_state = await_sites.len() + preceding + 1;
+                        self.emit_async_suspend_dependency(
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                            catch_state as u64,
+                            &group.sites[0].dependency,
+                        )?;
+                    }
+                    return Ok(None);
+                }
                 // The suspending `if` sits inside a `try`: recover into the local
                 // catch, then converge at the if's join block, where the finally
                 // (if any) runs exactly once for every path through the try.
@@ -4439,12 +4524,44 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.builder.position_at_end(join);
                 // A suspending `if` inside a `try` converges here from both the
-                // fulfilled branch and the recovered catch, so the finally runs
-                // once for the whole try/catch/finally.
+                // fulfilled branch and the recovered catch, so the finally
+                // starts once for the whole try/catch/finally.
                 if let Some(context) = try_context {
-                    if !context.finally_body.is_empty() && !self.current_block_terminated() {
-                        for statement in &context.finally_body {
-                            self.emit_stmt(statement, poll)?;
+                    if !self.current_block_terminated() {
+                        if let Some(finally_group) = finally_await_groups
+                            .iter()
+                            .find(|group| group.outer_index == await_site.outer_index)
+                        {
+                            let preceding = finally_await_groups
+                                .iter()
+                                .take_while(|candidate| {
+                                    candidate.outer_index != finally_group.outer_index
+                                })
+                                .map(|candidate| candidate.sites.len())
+                                .sum::<usize>();
+                            let finally_state =
+                                await_sites.len() + catch_resume_blocks.len() + preceding + 1;
+                            self.emit_async_begin_finally(
+                                poll,
+                                frame_type,
+                                frame,
+                                state_pointer,
+                                finally_state as u64,
+                                finally_group,
+                                None,
+                            )?;
+                            let recovered = blocks
+                                .try_blocks
+                                .get(&await_site.outer_index)
+                                .copied()
+                                .ok_or_else(|| {
+                                    "internal: async finally has no recovered block".to_string()
+                                })?;
+                            self.builder.position_at_end(recovered);
+                        } else if !context.finally_body.is_empty() {
+                            for statement in &context.finally_body {
+                                self.emit_stmt(statement, poll)?;
+                            }
                         }
                     }
                 }
@@ -4463,9 +4580,41 @@ impl<'ctx> Codegen<'ctx> {
             }
             self.builder.position_at_end(join);
             if let Some(context) = try_context {
-                if !context.finally_body.is_empty() && !self.current_block_terminated() {
-                    for statement in &context.finally_body {
-                        self.emit_stmt(statement, poll)?;
+                if !self.current_block_terminated() {
+                    if let Some(finally_group) = finally_await_groups
+                        .iter()
+                        .find(|group| group.outer_index == await_site.outer_index)
+                    {
+                        let preceding = finally_await_groups
+                            .iter()
+                            .take_while(|candidate| {
+                                candidate.outer_index != finally_group.outer_index
+                            })
+                            .map(|candidate| candidate.sites.len())
+                            .sum::<usize>();
+                        let finally_state =
+                            await_sites.len() + catch_resume_blocks.len() + preceding + 1;
+                        self.emit_async_begin_finally(
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                            finally_state as u64,
+                            finally_group,
+                            None,
+                        )?;
+                        let recovered = blocks
+                            .try_blocks
+                            .get(&await_site.outer_index)
+                            .copied()
+                            .ok_or_else(|| {
+                                "internal: async finally has no recovered block".to_string()
+                            })?;
+                        self.builder.position_at_end(recovered);
+                    } else if !context.finally_body.is_empty() {
+                        for statement in &context.finally_body {
+                            self.emit_stmt(statement, poll)?;
+                        }
                     }
                 }
             }
@@ -4631,11 +4780,182 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn emit_async_catch_only_try(
+        &mut self,
+        group: &AsyncCatchAwaitGroup,
+        try_body: &[Stmt],
+        await_sites: &[AsyncAwaitSite],
+        catch_await_groups: &[AsyncCatchAwaitGroup],
+        blocks: &mut AsyncBlockRegistry<'ctx>,
+        poll: FunctionValue<'ctx>,
+        frame_type: inkwell::types::StructType<'ctx>,
+        frame: PointerValue<'ctx>,
+        state_pointer: PointerValue<'ctx>,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let context_type = self.catch_ctx_type();
+        let (error_frame_slot, error_type) = self
+            .async_frame_slot(&group.storage_name)
+            .ok_or_else(|| "internal: async catch error has no frame slot".to_string())?;
+        let error_slot = self
+            .builder
+            .build_alloca(self.llvm_type(&error_type), "async.try.error")
+            .unwrap();
+        let context_slot = self
+            .builder
+            .build_alloca(context_type, "async.try.context")
+            .unwrap();
+        let catch_top = self.get_or_declare_catch_top().as_pointer_value();
+        let previous = self
+            .builder
+            .build_load(pointer, catch_top, "async.try.previous")
+            .unwrap()
+            .into_pointer_value();
+        let previous_field = self
+            .builder
+            .build_struct_gep(context_type, context_slot, 2, "async.try.context.previous")
+            .unwrap();
+        self.builder.build_store(previous_field, previous).unwrap();
+        let error_field = self
+            .builder
+            .build_struct_gep(context_type, context_slot, 1, "async.try.context.error")
+            .unwrap();
+        self.builder.build_store(error_field, error_slot).unwrap();
+        self.builder.build_store(catch_top, context_slot).unwrap();
+        let jump_buffer = self
+            .builder
+            .build_struct_gep(context_type, context_slot, 0, "async.try.jump.buffer")
+            .unwrap();
+        let jumped = self
+            .builder
+            .build_call(
+                self.declare_setjmp(),
+                &[jump_buffer.into()],
+                "async.try.setjmp",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let caught = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::NE,
+                jumped,
+                self.context.i32_type().const_zero(),
+                "async.try.caught",
+            )
+            .unwrap();
+        let try_block = self.context.append_basic_block(poll, "async.try.body");
+        let catch_block = self
+            .context
+            .append_basic_block(poll, "async.try.catch.entry");
+        let recovered = self.context.append_basic_block(poll, "async.try.recovered");
+        blocks.try_blocks.insert(group.outer_index, recovered);
+        self.builder
+            .build_conditional_branch(caught, catch_block, try_block)
+            .unwrap();
+
+        self.builder.position_at_end(try_block);
+        if !group.finally_body.is_empty() {
+            self.finally_scopes.push(FinallyScope {
+                body: group.finally_body.clone(),
+                catches_throw: false,
+                loop_depth: self.loop_stack.len(),
+            });
+        }
+        self.push_scope();
+        self.catch_context_restores.push((catch_top, previous));
+        for statement in try_body {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(statement, poll)?;
+        }
+        self.catch_context_restores.pop();
+        self.pop_scope();
+        if !group.finally_body.is_empty() {
+            self.finally_scopes.pop();
+        }
+        if !self.current_block_terminated() {
+            self.builder.build_store(catch_top, previous).unwrap();
+            for statement in &group.finally_body {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(statement, poll)?;
+            }
+            if !self.current_block_terminated() {
+                self.builder.build_unconditional_branch(recovered).unwrap();
+            }
+        }
+
+        self.builder.position_at_end(catch_block);
+        self.builder.build_store(catch_top, previous).unwrap();
+        let error = self
+            .builder
+            .build_load(
+                self.llvm_type(&error_type),
+                error_slot,
+                "async.try.caught.error",
+            )
+            .unwrap();
+        // A synchronously thrown `Error` may contain static string fields. The
+        // catch frame outlives the setjmp stack storage and owns its cleanup, so
+        // clone the value deeply instead of treating borrowed fields as owned.
+        self.emit_async_clone_value_into(error_frame_slot, error, &error_type)?;
+        if !group.finally_body.is_empty() {
+            self.finally_scopes.push(FinallyScope {
+                body: group.finally_body.clone(),
+                catches_throw: true,
+                loop_depth: self.loop_stack.len(),
+            });
+        }
+        self.push_scope();
+        self.store_var(
+            &group.catch_binding,
+            error_frame_slot,
+            group.catch_type.clone(),
+        );
+        for statement in &group.sites[0].before {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(statement, poll)?;
+        }
+        if !self.current_block_terminated() {
+            let preceding = catch_await_groups
+                .iter()
+                .take_while(|candidate| candidate.outer_index != group.outer_index)
+                .map(|candidate| candidate.sites.len())
+                .sum::<usize>();
+            let catch_state = await_sites.len() + preceding + 1;
+            self.emit_async_suspend_dependency(
+                poll,
+                frame_type,
+                frame,
+                state_pointer,
+                catch_state as u64,
+                &group.sites[0].dependency,
+            )?;
+        }
+        self.pop_scope();
+        if !group.finally_body.is_empty() {
+            self.finally_scopes.pop();
+        }
+        self.builder.position_at_end(recovered);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn emit_async_segment_body(
         &mut self,
         segment_index: usize,
         body: &[Stmt],
         await_sites: &[AsyncAwaitSite],
+        catch_await_groups: &[AsyncCatchAwaitGroup],
+        finally_await_groups: &[AsyncFinallyAwaitGroup],
         blocks: &mut AsyncBlockRegistry<'ctx>,
         poll: FunctionValue<'ctx>,
         frame_type: inkwell::types::StructType<'ctx>,
@@ -4662,8 +4982,41 @@ impl<'ctx> Codegen<'ctx> {
                 previous + 1
             }
         };
-        for stmt in &body[start..end] {
-            self.emit_stmt(stmt, poll)?;
+        for (offset, stmt) in body[start..end].iter().enumerate() {
+            let outer_index = start + offset;
+            let catch_only = catch_await_groups
+                .iter()
+                .find(|group| group.outer_index == outer_index)
+                .filter(|_| {
+                    !await_sites.iter().any(|site| {
+                        site.outer_index == outer_index
+                            && matches!(site.kind, AsyncAwaitKind::Try { .. })
+                    })
+                });
+            if let Some(group) = catch_only {
+                let StmtKind::TryCatch { try_body, .. } = stmt.kind() else {
+                    return Err(
+                        "internal: async catch group is not attached to a try statement"
+                            .to_string(),
+                    );
+                };
+                self.emit_async_catch_only_try(
+                    group,
+                    try_body,
+                    await_sites,
+                    catch_await_groups,
+                    blocks,
+                    poll,
+                    frame_type,
+                    frame,
+                    state_pointer,
+                )?;
+            } else {
+                self.emit_stmt(stmt, poll)?;
+            }
+            if self.current_block_terminated() {
+                break;
+            }
         }
         if self.current_block_terminated() || segment_index == await_sites.len() {
             return Ok(());
@@ -4986,6 +5339,7 @@ impl<'ctx> Codegen<'ctx> {
             other,
             await_in_then,
             first_in_branch,
+            try_context,
             ..
         } = &await_site.kind
         {
@@ -4996,6 +5350,14 @@ impl<'ctx> Codegen<'ctx> {
                     .append_basic_block(poll, "async.if.alternative");
                 let join = self.context.append_basic_block(poll, "async.if.after");
                 blocks.if_blocks.insert(await_site.outer_index, join);
+                if try_context.is_some() {
+                    let recovered = finally_await_groups
+                        .iter()
+                        .any(|group| group.outer_index == await_site.outer_index)
+                        .then(|| self.context.append_basic_block(poll, "async.try.recovered"))
+                        .unwrap_or(join);
+                    blocks.try_blocks.insert(await_site.outer_index, recovered);
+                }
                 let condition = self.emit_expr(cond)?.into_int_value();
                 let (then_block, else_block) = if *await_in_then {
                     (selected, alternative)
@@ -5038,6 +5400,7 @@ impl<'ctx> Codegen<'ctx> {
             else_before,
             else_dependency,
             branch_storage,
+            try_context,
             ..
         } = &await_site.kind
         {
@@ -5047,6 +5410,14 @@ impl<'ctx> Codegen<'ctx> {
                 .append_basic_block(poll, "async.if.alternative");
             let join = self.context.append_basic_block(poll, "async.if.after");
             blocks.if_blocks.insert(await_site.outer_index, join);
+            if try_context.is_some() {
+                let recovered = finally_await_groups
+                    .iter()
+                    .any(|group| group.outer_index == await_site.outer_index)
+                    .then(|| self.context.append_basic_block(poll, "async.try.recovered"))
+                    .unwrap_or(join);
+                blocks.try_blocks.insert(await_site.outer_index, recovered);
+            }
             let condition = self.emit_expr(cond)?.into_int_value();
             self.builder
                 .build_conditional_branch(condition, then_entry, else_entry)
@@ -5489,11 +5860,13 @@ impl<'ctx> Codegen<'ctx> {
                         self.builder
                             .build_store(error_slot, self.llvm_type(&error_type).const_zero())
                             .unwrap();
-                        for statement in &group.finally_body {
-                            if self.current_block_terminated() {
-                                break;
+                        if !group.finally_at_recovered {
+                            for statement in &group.finally_body {
+                                if self.current_block_terminated() {
+                                    break;
+                                }
+                                self.emit_stmt(statement, poll)?;
                             }
-                            self.emit_stmt(statement, poll)?;
                         }
                         if !self.current_block_terminated() {
                             if let Some(finally_group) = finally_await_groups
@@ -5913,9 +6286,16 @@ impl<'ctx> Codegen<'ctx> {
         let catch_await_groups = self.collect_async_catch_await_groups(body, &await_sites);
         let finally_await_groups = self.collect_async_finally_await_groups(body, &await_sites);
         let mut frame_locals = Vec::new();
-        if let Some(last_await) = await_sites.last() {
+        let last_suspending_outer = await_sites
+            .last()
+            .map(|site| site.outer_index)
+            .into_iter()
+            .chain(catch_await_groups.iter().map(|group| group.outer_index))
+            .chain(finally_await_groups.iter().map(|group| group.outer_index))
+            .max();
+        if let Some(last_suspending_outer) = last_suspending_outer {
             let mut frame_candidates = Vec::new();
-            for statement in &body[..=last_await.outer_index] {
+            for statement in &body[..=last_suspending_outer] {
                 frame_candidates.push(statement);
                 collect_nested_async_statements(statement, &mut frame_candidates);
             }
@@ -6149,7 +6529,11 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         self.async_prescan_types = previous_prescan;
-        let frame_type = (!await_sites.is_empty() || !frame_params.is_empty()).then(|| {
+        let frame_type = (!await_sites.is_empty()
+            || !catch_await_groups.is_empty()
+            || !finally_await_groups.is_empty()
+            || !frame_params.is_empty())
+        .then(|| {
             let mut fields: Vec<BasicTypeEnum<'ctx>> =
                 vec![self.context.i32_type().into(), pointer.into()];
             fields.extend(
@@ -6487,6 +6871,8 @@ impl<'ctx> Codegen<'ctx> {
                     segment_index,
                     body,
                     &await_sites,
+                    &catch_await_groups,
+                    &finally_await_groups,
                     &mut blocks,
                     poll,
                     frame_type,
@@ -9750,6 +10136,10 @@ struct AsyncCatchAwaitGroup {
     catch_type: Type,
     storage_name: String,
     finally_body: Vec<Stmt>,
+    /// A suspending `if` inside `try` emits its synchronous `finally` in the
+    /// shared join block. Successful catch resumption branches there directly;
+    /// rejection from the catch still runs `finally` before propagation.
+    finally_at_recovered: bool,
     sites: Vec<AsyncCatchAwaitSite>,
 }
 

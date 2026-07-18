@@ -110,6 +110,9 @@ pub struct Codegen<'ctx> {
     /// Loop nest stack: (continue_bb, break_bb)
     loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
     finally_scopes: Vec<FinallyScope>,
+    /// Active TLS catch contexts that must be restored before an early return
+    /// leaves the stack allocation that owns them.
+    catch_context_restores: Vec<(PointerValue<'ctx>, PointerValue<'ctx>)>,
     validation_cleanup_scopes: Vec<ValidationCleanupScope<'ctx>>,
     /// Whether the binary is compiled with optimizations (release).
     /// When false (debug), runtime checks for overflow and narrowing casts are added.

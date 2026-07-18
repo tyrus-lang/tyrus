@@ -869,9 +869,9 @@ fn await_non_promise_diagnostic_exposes_await_range_and_related_expression() {
 
 #[test]
 fn unsupported_await_position_is_published_with_precise_range_and_related_function() {
-    // `throw await` and a suspension in a loop condition lower now, so the position
-    // that still needs continuation lowering is a suspension inside a `catch`.
-    let source = "async function loadMessage(): Promise<string> { return \"boom\"; }\nasync function run(): Promise<void> { try { console.log(\"work\"); } catch (error: Error) { const message = await loadMessage(); console.log(message); } }\n";
+    // Catch continuations lower now. A suspension nested inside a switch case still
+    // requires the general control-flow continuation representation.
+    let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { await step(); break; } default: { break; } } }\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
