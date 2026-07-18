@@ -1079,12 +1079,11 @@ fn clones_and_drops_arrays_of_owned_objects_in_async_payloads_and_parameters() {
 }
 
 #[test]
-fn rejects_owned_optional_async_payloads_instead_of_miscompiling_them() {
-    // An owned value inside an optional payload is cloned into the promise box but
-    // read back through the wrong indirection, so a settled optional that carries a
-    // value segfaults on resume. This used to compile and crash at run time; it must
-    // be refused up front until the glue is correct. A Copy payload inside an
-    // optional stays supported.
+fn clones_and_drops_owned_optional_async_payloads_and_parameters() {
+    // The widening box owns its slot, not the value inside it, so the release path
+    // must not free a static literal, and a bare `return;` must resolve with an
+    // empty optional rather than a void payload. Both used to compile and crash at
+    // run time; `async_runtime.rs` covers the behaviour end to end.
     let source = r#"
         interface User {
             name: string;
@@ -1098,17 +1097,17 @@ fn rejects_owned_optional_async_payloads_instead_of_miscompiling_them() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output =
         std::env::temp_dir().join(format!("tyrus-async-owned-optional-{}", std::process::id()));
-    let error = compile(
+    compile(
         &program,
         "async_owned_optional",
         output.to_str().unwrap(),
         false,
     )
-    .expect_err("owned optional payloads must be refused");
-    assert!(
-        error.contains("ownership-safe cleanup"),
-        "unexpected error: {error}"
-    );
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.optional.clone"));
+    assert!(ir.contains("async.payload.drop.optional"));
+    assert!(ir.contains("async.frame.param.store"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }

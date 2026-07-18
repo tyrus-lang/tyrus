@@ -159,6 +159,65 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn owned_optional_payloads_resolve_with_and_without_a_value() {
+    // Two crashes lived here behind a compile-only test: widening a string literal
+    // into `T?` released the literal (`free` on static storage), and a bare `return;`
+    // resolved with a void payload the awaiting side then dereferenced. Both paths
+    // only fail when the program actually runs, so this test runs it.
+    let project = AsyncProject::new(
+        r#"interface User {
+    name: string;
+}
+
+async function literal(): Promise<string?> {
+    return "hi";
+}
+
+async function owned(name: string): Promise<string?> {
+    return name.toUpperCase();
+}
+
+async function empty(): Promise<string?> {
+    return;
+}
+
+async function user(value?: User): Promise<User?> {
+    return value;
+}
+
+async function main(): Promise<void> {
+    console.log(await literal() ?? "none");
+    console.log(await owned("ada") ?? "none");
+    console.log(await empty() ?? "none");
+    const present = await user({ name: "ada" });
+    console.log(present?.name ?? "none");
+    const absent = await user();
+    console.log(absent?.name ?? "none");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "hi\nADA\nnone\nada\nnone\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn awaited_payload_still_widens_into_an_optional_binding() {
     // Gating owned *optional payloads* must not gate the documented case where the
     // payload itself is owned and only the binding is optional. This one runs, so a

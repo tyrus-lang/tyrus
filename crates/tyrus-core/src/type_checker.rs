@@ -1977,12 +1977,7 @@ impl TypeChecker {
             return true;
         }
         match &ty {
-            // An owned value inside an optional payload is cloned into the promise
-            // box but read back through the wrong indirection, so a settled optional
-            // that actually carries a value crashes on resume. Until that glue is
-            // correct, only a Copy payload may sit inside an optional.
-            Type::Optional(inner) => inner.is_copy(),
-            Type::Array(_) | Type::Named(_) | Type::Object(_) => {
+            Type::Array(_) | Type::Optional(_) | Type::Named(_) | Type::Object(_) => {
                 self.async_owned_value_supported(&ty)
             }
             _ => false,

@@ -503,7 +503,21 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         self.emit_pending_validation_cleanups(None);
                         self.emit_owned_closure_cleanups(None)?;
-                        self.emit_async_void_ready(result);
+                        // `return;` in a `Promise<T?>` function resolves with an
+                        // empty optional, not with a void payload: the awaiting side
+                        // reads the value through the payload box, so fulfilling with
+                        // a null box would make it dereference null.
+                        match self.return_types.last().cloned() {
+                            Some(payload)
+                                if matches!(
+                                    transparent_codegen_type(&payload),
+                                    Type::Optional(_)
+                                ) =>
+                            {
+                                self.emit_async_empty_optional_ready(result, &payload);
+                            }
+                            _ => self.emit_async_void_ready(result),
+                        }
                         return Ok(());
                     }
                 }
