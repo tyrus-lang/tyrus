@@ -96,6 +96,7 @@ body {
 }
 
 .VPHome .VPHero .image-container {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -103,12 +104,45 @@ body {
   height: 260px;
   margin: 0;
   transform: none;
-  filter: drop-shadow(0 0 40px rgba(49, 120, 198, 0.12)) drop-shadow(0 0 80px rgba(96, 165, 250, 0.06));
-  transition: filter 400ms ease;
+  filter:
+    drop-shadow(0 0 20px rgba(49, 120, 198, 0.35))
+    drop-shadow(0 0 50px rgba(49, 120, 198, 0.2))
+    drop-shadow(0 0 90px rgba(96, 165, 250, 0.15));
+  transition: filter 600ms ease;
+}
+
+@keyframes tyrus-logo-halo {
+  from { opacity: 0.6; transform: scale(0.95); }
+  to   { opacity: 1; transform: scale(1.05); }
+}
+
+.VPHome .VPHero .image-container::before {
+  content: "";
+  position: absolute;
+  width: 320px;
+  height: 320px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(49, 120, 198, 0.18) 0%, rgba(96, 165, 250, 0.08) 40%, transparent 70%);
+  pointer-events: none;
+  animation: tyrus-logo-halo 3s ease-in-out infinite alternate;
+}
+
+.VPHome .VPHero .image-container::after {
+  content: "";
+  position: absolute;
+  width: 340px;
+  height: 340px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(49, 120, 198, 0.12) 0%, rgba(96, 165, 250, 0.05) 45%, transparent 65%);
+  pointer-events: none;
+  animation: tyrus-logo-halo 3s ease-in-out infinite alternate-reverse;
 }
 
 .VPHome .VPHero .image-container:hover {
-  filter: drop-shadow(0 0 50px rgba(49, 120, 198, 0.2)) drop-shadow(0 0 100px rgba(96, 165, 250, 0.1));
+  filter:
+    drop-shadow(0 0 25px rgba(49, 120, 198, 0.55))
+    drop-shadow(0 0 60px rgba(49, 120, 198, 0.35))
+    drop-shadow(0 0 100px rgba(96, 165, 250, 0.25));
 }
 
 .VPHome .VPHero .image-bg {
