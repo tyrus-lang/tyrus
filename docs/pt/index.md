@@ -75,11 +75,7 @@ features:
 </div>
 <div>
 
-<TerminalBlock>
-
 <!-- @include: ../.fragments/home/pattern-matching.md -->
-
-</TerminalBlock>
 
 </div>
 </section>
@@ -92,11 +88,7 @@ features:
 </div>
 <div>
 
-<TerminalBlock>
-
 <!-- @include: ../.fragments/home/optionals.md -->
-
-</TerminalBlock>
 
 </div>
 </section>
@@ -109,11 +101,7 @@ features:
 </div>
 <div>
 
-<TerminalBlock>
-
 <!-- @include: ../.fragments/home/pipe-operator.md -->
-
-</TerminalBlock>
 
 </div>
 </section>

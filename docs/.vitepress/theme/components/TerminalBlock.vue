@@ -75,27 +75,3 @@ defineProps({
   padding: 0;
 }
 </style>
-
-<style>
-.terminal-block .vp-doc,
-.terminal-block .vp-doc > div,
-.terminal-block .language-tyrus,
-.terminal-block .language-text,
-.terminal-block .language-bash {
-  margin: 0 !important;
-  padding: 0 !important;
-}
-
-.terminal-block pre {
-  margin: 0 !important;
-  padding: 10px !important;
-  border: none !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-}
-
-.terminal-block code {
-  padding: 0 !important;
-}
-</style>
