@@ -1092,6 +1092,10 @@ fn clones_and_drops_owned_optional_async_payloads_and_parameters() {
         async function optionalUser(value?: User): Promise<User?> {
             return value;
         }
+
+        async function main(): Promise<void> {
+            await optionalUser({ name: "ada".toUpperCase() });
+        }
     "#;
     let tokens = tyrus_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
@@ -1108,6 +1112,9 @@ fn clones_and_drops_owned_optional_async_payloads_and_parameters() {
     assert!(ir.contains("async.optional.clone"));
     assert!(ir.contains("async.payload.drop.optional"));
     assert!(ir.contains("async.frame.param.store"));
+    assert!(ir.contains("async.argument.optional.release"));
+    assert!(ir.contains("async.argument.optional.inner"));
+    assert!(ir.contains("async.return.source.name"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }

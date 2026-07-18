@@ -7329,18 +7329,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// Whether the value a non-optional expression contributes to a widened `T?`
-    /// is owned by the temporary widening box, and so must be released once it has
-    /// been cloned into the payload. A literal points at static storage and a plain
-    /// binding is owned by its own scope; only a proven owned producer is released
-    /// here, because releasing anything else frees memory this box never owned.
-    fn async_owned_optional_inner_expression(&self, expression: &Expr, inner: &Type) -> bool {
-        match transparent_codegen_type(inner) {
-            Type::Str => self.async_owned_string_expression(expression),
-            _ => false,
-        }
-    }
-
     fn async_owned_local_expression(&self, ty: &Type, expression: &Expr) -> bool {
         if matches!(transparent_codegen_type(ty), Type::Named(name) if name == "DigestStream")
             && matches!(expression.kind(), ExprKind::MethodCall { .. })
@@ -8494,14 +8482,21 @@ impl<'ctx> Codegen<'ctx> {
                     .build_conditional_branch(present, release, next)
                     .unwrap();
                 self.builder.position_at_end(release);
-                // Widening allocates a box that owns its slot, not the value inside
-                // it: a string literal widened into `T?` still points at static
-                // storage, so releasing the inner value would `free` a constant and
-                // abort. Only release it when the source is a proven owned producer,
-                // mirroring how owned Copy arrays are released below.
-                if self.async_owned_optional_inner_expression(expression, inner) {
-                    self.emit_async_drop_value_in_place(function, source, inner)?;
-                }
+                // The widening box owns its slot, while ownership of values inside
+                // that slot depends on the source expression. Reuse the recursive,
+                // expression-aware cleanup so dynamic object fields and array
+                // elements are released without ever freeing literals or bindings
+                // borrowed from another scope.
+                let inner_type = self.resolve_type(inner);
+                let inner_value = self
+                    .builder
+                    .build_load(
+                        self.llvm_type(&inner_type),
+                        source,
+                        "async.argument.optional.inner",
+                    )
+                    .unwrap();
+                self.emit_async_cleanup_source_expression(inner_value, &inner_type, expression)?;
                 let free = self.declare_libc_fn("free", &[pointer.into()], None);
                 self.builder.build_call(free, &[source.into()], "").unwrap();
                 if !self.current_block_terminated() {

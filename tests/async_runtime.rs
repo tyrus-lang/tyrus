@@ -455,7 +455,7 @@ async function main(): Promise<void> {
     console.log(await literal() ?? "none");
     console.log(await owned("ada") ?? "none");
     console.log(await empty() ?? "none");
-    const present = await user({ name: "ada" });
+    const present = await user({ name: "ada".toUpperCase() });
     console.log(present?.name ?? "none");
     const absent = await user();
     console.log(absent?.name ?? "none");
@@ -478,7 +478,7 @@ async function main(): Promise<void> {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "hi\nADA\nnone\nada\nnone\n"
+        "hi\nADA\nnone\nADA\nnone\n"
     );
     assert!(output.stderr.is_empty());
 }
