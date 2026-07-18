@@ -159,12 +159,12 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
   background-image: url('/es.svg');
 }
 
-.tyr-home-section {
+.tyrus-home-section {
   width: min(1120px, calc(100% - 48px));
   margin: 0 auto 56px;
 }
 
-.tyr-home-section h2 {
+.tyrus-home-section h2 {
   margin: 0 0 14px;
   color: var(--vp-c-text-1);
   font-size: 34px;
@@ -172,13 +172,13 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
   letter-spacing: 0;
 }
 
-.tyr-home-section p {
+.tyrus-home-section p {
   color: var(--vp-c-text-2);
   font-size: 17px;
   line-height: 1.7;
 }
 
-.tyr-home-eyebrow {
+.tyrus-home-eyebrow {
   margin: 0 0 10px;
   color: var(--vp-c-brand-1) !important;
   font-size: 13px !important;
@@ -188,26 +188,26 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
   text-transform: uppercase;
 }
 
-.tyr-home-split {
+.tyrus-home-split {
   display: grid;
   grid-template-columns: minmax(0, 0.95fr) minmax(360px, 1.05fr);
   gap: 32px;
   align-items: center;
 }
 
-.tyr-home-split .language-tyrus,
-.tyr-home-split .language-text,
-.tyr-home-section .language-bash {
+.tyrus-home-split .language-tyrusus,
+.tyrus-home-split .language-text,
+.tyrus-home-section .language-bash {
   margin: 0;
 }
 
-.tyr-home-grid {
+.tyrus-home-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
 }
 
-.tyr-home-card {
+.tyrus-home-card {
   display: flex;
   min-height: 170px;
   padding: 22px;
@@ -219,33 +219,33 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
   transition: border-color 160ms ease, transform 160ms ease, background-color 160ms ease;
 }
 
-.tyr-home-card:hover {
+.tyrus-home-card:hover {
   border-color: var(--vp-c-brand-1);
   background: var(--vp-c-bg-soft);
   transform: translateY(-2px);
 }
 
-.tyr-home-card strong {
+.tyrus-home-card strong {
   color: var(--vp-c-text-1);
   font-size: 16px;
   line-height: 1.35;
 }
 
-.tyr-home-card span {
+.tyrus-home-card span {
   margin-top: 12px;
   color: var(--vp-c-text-2);
   font-size: 14px;
   line-height: 1.65;
 }
 
-.tyr-home-metrics {
+.tyrus-home-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-top: 24px;
 }
 
-.tyr-home-metrics span {
+.tyrus-home-metrics span {
   display: flex;
   min-height: 86px;
   padding: 14px;
@@ -256,13 +256,13 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
   justify-content: center;
 }
 
-.tyr-home-metrics strong {
+.tyrus-home-metrics strong {
   color: var(--vp-c-text-1);
   font-size: 17px;
   line-height: 1.25;
 }
 
-.tyr-home-metrics small {
+.tyrus-home-metrics small {
   margin-top: 6px;
   color: var(--vp-c-text-2);
   font-size: 12px;
@@ -306,15 +306,15 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
     max-height: 220px;
   }
 
-  .tyr-home-section {
+  .tyrus-home-section {
     width: min(100% - 40px, 760px);
   }
 
-  .tyr-home-split {
+  .tyrus-home-split {
     grid-template-columns: 1fr;
   }
 
-  .tyr-home-grid {
+  .tyrus-home-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -343,17 +343,17 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
     justify-content: center;
   }
 
-  .tyr-home-section {
+  .tyrus-home-section {
     width: calc(100% - 32px);
     margin-bottom: 40px;
   }
 
-  .tyr-home-section h2 {
+  .tyrus-home-section h2 {
     font-size: 27px;
   }
 
-  .tyr-home-grid,
-  .tyr-home-metrics {
+  .tyrus-home-grid,
+  .tyrus-home-metrics {
     grid-template-columns: 1fr;
   }
 }
