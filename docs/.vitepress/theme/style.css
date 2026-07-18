@@ -397,6 +397,27 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
   line-height: 1.35;
 }
 
+/* ── Glow card grid ────────────────────────────────────────────────────────── */
+
+.tyrus-home-glow-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.tyrus-home-glow-grid a {
+  text-decoration: none !important;
+}
+
+/* ── Stat counters ─────────────────────────────────────────────────────────── */
+
+.tyrus-home-counters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 24px;
+}
+
 /* ── Grid cards ───────────────────────────────────────────────────────────── */
 
 .tyrus-home-grid {
@@ -555,6 +576,14 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
   .tyrus-home-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .tyrus-home-glow-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tyrus-home-counters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 /* ── Responsive: mobile ───────────────────────────────────────────────────── */
@@ -597,7 +626,9 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
   }
 
   .tyrus-home-grid,
-  .tyrus-home-metrics {
+  .tyrus-home-glow-grid,
+  .tyrus-home-metrics,
+  .tyrus-home-counters {
     grid-template-columns: 1fr;
   }
 }

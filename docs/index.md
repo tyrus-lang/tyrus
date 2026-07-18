@@ -28,10 +28,10 @@ features:
 <p class="tyrus-home-eyebrow">Compiled backend language for TypeScript teams</p>
 <h2>Write familiar code. Ship native services.</h2>
 <p>Tyrus keeps the syntax shape that TypeScript developers already know, then gives it native execution, deterministic memory semantics, precise diagnostics, and backend-focused tooling.</p>
-<div class="tyrus-home-metrics">
-<span><strong>No Garbage Collector</strong><small>ownership and borrowing</small></span>
-<span><strong>No Node.js</strong><small>native runtime modules</small></span>
-<span><strong>LSP first</strong><small>shared editor intelligence</small></span>
+<div class="tyrus-home-counters">
+<StatCounter :value="0" label="Garbage Collector" suffix="" />
+<StatCounter :value="0" label="Node.js required" suffix="" />
+<StatCounter :value="100" label="LSP coverage" suffix="%" />
 </div>
 </div>
 <div>
@@ -43,11 +43,27 @@ features:
 
 <section class="tyrus-home-section">
 <p class="tyrus-home-eyebrow">A language toolchain, not just a parser</p>
-<div class="tyrus-home-grid">
-<a class="tyrus-home-card" href="/language/types"><strong>Types that compile to native code</strong><span>Primitive numeric widths, optional values, interfaces, arrays, tuples, unions, and function signatures.</span></a>
-<a class="tyrus-home-card" href="/language/errors"><strong>Diagnostics designed for action</strong><span>Stable codes, accurate ranges, help text, runtime failure examples, and editor Quick Fixes.</span></a>
-<a class="tyrus-home-card" href="/tooling/vscode"><strong>VS Code powered by the LSP</strong><span>Completion, hover, signature help, inlay hints, semantic tokens, warnings, errors, and code actions.</span></a>
-<a class="tyrus-home-card" href="/tooling/linter"><strong>API architecture linting</strong><span>Rules for controllers, services, repositories, status codes, exhaustive match, unused code, and safe fixes.</span></a>
+<div class="tyrus-home-glow-grid">
+<GlowCard size="md">
+<template #icon>&#9881;</template>
+<template #title>Types that compile to native code</template>
+<template #description>Primitive numeric widths, optional values, interfaces, arrays, tuples, unions, and function signatures.</template>
+</GlowCard>
+<GlowCard size="md">
+<template #icon>&#9888;</template>
+<template #title>Diagnostics designed for action</template>
+<template #description>Stable codes, accurate ranges, help text, runtime failure examples, and editor Quick Fixes.</template>
+</GlowCard>
+<GlowCard size="md">
+<template #icon>&#9998;</template>
+<template #title>VS Code powered by the LSP</template>
+<template #description>Completion, hover, signature help, inlay hints, semantic tokens, warnings, errors, and code actions.</template>
+</GlowCard>
+<GlowCard size="md">
+<template #icon>&#10003;</template>
+<template #title>API architecture linting</template>
+<template #description>Rules for controllers, services, repositories, status codes, exhaustive match, unused code, and safe fixes.</template>
+</GlowCard>
 </div>
 </section>
 
@@ -59,7 +75,11 @@ features:
 </div>
 <div>
 
+<TerminalBlock>
+
 <!-- @include: ./.fragments/home/pattern-matching.md -->
+
+</TerminalBlock>
 
 </div>
 </section>
@@ -72,7 +92,11 @@ features:
 </div>
 <div>
 
+<TerminalBlock>
+
 <!-- @include: ./.fragments/home/optionals.md -->
+
+</TerminalBlock>
 
 </div>
 </section>
@@ -85,18 +109,38 @@ features:
 </div>
 <div>
 
+<TerminalBlock>
+
 <!-- @include: ./.fragments/home/pipe-operator.md -->
+
+</TerminalBlock>
 
 </div>
 </section>
 
 <section class="tyrus-home-section">
 <p class="tyrus-home-eyebrow">Language superpowers</p>
-<div class="tyrus-home-grid">
-<a class="tyrus-home-card" href="/language/type-utilities"><strong>Type-level programming</strong><span>Conditional types, <code>infer</code>, <code>ReturnType</code>, <code>Partial</code>, <code>Omit</code>, and <code>Record</code> — the full TypeScript type algebra, compiled to native.</span></a>
-<a class="tyrus-home-card" href="/language/validators"><strong>Validator decorators</strong><span><code>@email</code>, <code>@min</code>, <code>@regex</code>, <code>@unique</code>, and more — declarative validation on interfaces with zero boilerplate.</span></a>
-<a class="tyrus-home-card" href="/language/crypto"><strong>Native crypto</strong><span>SHA-256, Argon2, AES, HMAC, JWT, UUID v7 — built into the runtime, no npm packages needed.</span></a>
-<a class="tyrus-home-card" href="/language/testing"><strong>Built-in tests</strong><span><code>@test</code> attributes, <code>assert</code>, <code>assertEqual</code> — test your code without installing a framework.</span></a>
+<div class="tyrus-home-glow-grid">
+<GlowCard size="md">
+<template #icon>&#8644;</template>
+<template #title>Type-level programming</template>
+<template #description>Conditional types, <code>infer</code>, <code>ReturnType</code>, <code>Partial</code>, <code>Omit</code>, and <code>Record</code> — the full TypeScript type algebra, compiled to native.</template>
+</GlowCard>
+<GlowCard size="md">
+<template #icon>&#10004;</template>
+<template #title>Validator decorators</template>
+<template #description><code>@email</code>, <code>@min</code>, <code>@regex</code>, <code>@unique</code>, and more — declarative validation on interfaces with zero boilerplate.</template>
+</GlowCard>
+<GlowCard size="md">
+<template #icon>&#128274;</template>
+<template #title>Native crypto</template>
+<template #description>SHA-256, Argon2, AES, HMAC, JWT, UUID v7 — built into the runtime, no npm packages needed.</template>
+</GlowCard>
+<GlowCard size="md">
+<template #icon>&#10002;</template>
+<template #title>Built-in tests</template>
+<template #description><code>@test</code> attributes, <code>assert</code>, <code>assertEqual</code> — test your code without installing a framework.</template>
+</GlowCard>
 </div>
 </section>
 
