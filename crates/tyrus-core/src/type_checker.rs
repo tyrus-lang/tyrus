@@ -1393,6 +1393,19 @@ impl TypeChecker {
             if self.async_loop_condition_await_is_lowerable(statement) {
                 continue;
             }
+            // A loop condition guarded by a short-circuiting operand gets its own
+            // diagnostic: the guard decides whether the suspension happens at all,
+            // so the fix is to move the suspension into the body, never to reorder
+            // the operands — that would await even when the guard is false.
+            if let Some(span) = async_loop_guard_before_await(statement) {
+                self.error_at(
+                    "async-loop-guard-before-await",
+                    "this `await` runs after a short-circuiting guard, so the loop condition cannot be lowered as a single suspension"
+                        .to_string(),
+                    span,
+                );
+                continue;
+            }
             if let Some(span) = first_await_in_statement(statement) {
                 self.error_at(
                     "async-await-position-unsupported",
@@ -9596,6 +9609,32 @@ fn async_if_branch_await_is_lowerable(then_block: &[Stmt], else_block: Option<&[
         }
     }
     (body_awaits[0] > 0) != (body_awaits[1] > 0)
+}
+
+/// The span of an `await` in a loop condition that sits behind a short-circuiting
+/// `&&` guard (`while (index >= 0 && await next(index))`). The guard decides
+/// whether the suspension happens at all, so this shape cannot become a single
+/// suspension point, and swapping the operands is not a fix: `await next(index)`
+/// would then run even when the guard is false.
+fn async_loop_guard_before_await(statement: &Stmt) -> Option<Span> {
+    let cond = match statement.kind() {
+        StmtKind::While { cond, .. }
+        | StmtKind::DoWhile { cond, .. }
+        | StmtKind::For { cond, .. } => cond,
+        _ => return None,
+    };
+    let ExprKind::BinOp {
+        op: BinOp::And,
+        left,
+        right,
+    } = cond.kind()
+    else {
+        return None;
+    };
+    if first_await_in_expr(left).is_some() {
+        return None;
+    }
+    first_await_in_expr(right)
 }
 
 /// Whether both branches of an `if` end in a trailing, discarded `await`. Such an

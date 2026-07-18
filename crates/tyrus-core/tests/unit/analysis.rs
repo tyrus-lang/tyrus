@@ -1484,6 +1484,34 @@ fn await_in_both_branches_of_an_if_within_a_try_stays_unsupported() {
 }
 
 #[test]
+fn loop_guard_before_await_points_at_the_suspension_and_explains_the_guard() {
+    let source = "async function next(index: i32): Promise<i32> { return index; }\nasync function run(): Promise<void> { let index: i32 = 0; while (index >= 0 && await next(index) < 3) { index += 1; } }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "async-loop-guard-before-await")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let await_start = source.rfind("await").unwrap();
+    let guard_start = source.find("index >= 0").unwrap();
+    assert_eq!(diagnostic.range, await_start..await_start + "await".len());
+    assert!(diagnostic.related.iter().any(|related| {
+        related.range == (guard_start..guard_start + "index >= 0".len())
+            && related.message.contains("evaluated first")
+    }));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("bind the awaited value in the body")));
+    // Reordering the operands must never be suggested: `await` would then run even
+    // when the guard is false, which changes behaviour.
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("swapping the operands is not equivalent")));
+}
+
+#[test]
 fn external_thenable_diagnostic_points_at_awaited_value_with_help() {
     let source = "interface Thenable { then: (value: i32) => void; } async function load(value: Thenable): Promise<void> { await value; }\n";
     let analysis = analyze(source);

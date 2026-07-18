@@ -684,6 +684,24 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                     .to_string(),
             );
         }
+        if diagnostic.code == "async-loop-guard-before-await" {
+            if let Some(await_range) =
+                locate_token_after(Token::Await, &tokens, range.start.saturating_sub(1))
+            {
+                range = await_range;
+            }
+            if let Some(guard) = locate_loop_guard_before_await(&tokens, range.start) {
+                related.push(AnalysisRelatedInformation {
+                    range: guard,
+                    message: "this guard is evaluated first and can skip the suspension"
+                        .to_string(),
+                });
+            }
+            help.push(
+                "keep the guard in the condition and bind the awaited value in the body, for example `while (guard) { const value = await next(); if (value >= limit) { break; } }`; swapping the operands is not equivalent, because the `await` would then run even when the guard is false"
+                    .to_string(),
+            );
+        }
         if diagnostic.code == "async-unsupported-capture" {
             if let (Some(name), Some(node)) = (diagnostic.subject.as_deref(), node.as_ref()) {
                 if let Some(reference) = references.iter().find(|reference| {
@@ -2323,6 +2341,33 @@ fn locate_token(
         }
         used.push(token.range.clone());
         return Some(token.range.clone());
+    }
+    None
+}
+
+/// The guard operand of a loop condition shaped `guard && await ...`: the tokens
+/// between the condition's opening `(` and the `&&` that short-circuits it.
+fn locate_loop_guard_before_await(
+    tokens: &[SpannedToken],
+    await_start: usize,
+) -> Option<Range<usize>> {
+    let and_index = tokens
+        .iter()
+        .rposition(|token| token.token == Token::And && token.range.end <= await_start)?;
+    let mut depth = 0usize;
+    for index in (0..and_index).rev() {
+        match tokens[index].token {
+            Token::RParen => depth += 1,
+            Token::LParen => {
+                if depth == 0 {
+                    let start = tokens.get(index + 1)?.range.start;
+                    let end = tokens.get(and_index.checked_sub(1)?)?.range.end;
+                    return (start < end).then_some(start..end);
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
     }
     None
 }
