@@ -1529,7 +1529,11 @@ impl TypeChecker {
         if first_await_in_block(body).is_some() {
             return false;
         }
-        let Some(awaited) = crate::async_shapes::nested_condition_await(condition) else {
+        let awaited = crate::async_shapes::nested_condition_await(condition).or_else(|| {
+            crate::async_shapes::guarded_nested_condition_await(condition)
+                .map(|(_, _, awaited)| awaited)
+        });
+        let Some(awaited) = awaited else {
             return false;
         };
         let ExprKind::Await(dependency) = awaited.kind() else {

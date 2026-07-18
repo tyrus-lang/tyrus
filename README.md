@@ -2496,6 +2496,8 @@ An async function may return either its payload or a native `Promise` for that p
 
 When the `try` itself suspends, `catch` and `finally` may contain repeated direct `await` statements, awaited bindings, and awaited assignments. A single `if` may suspend in either or both branches when both paths share the same continuation: each may end in a discarded `await`, or both may assign the awaited payload to the same existing binding. Inside a `try`, rejected dependencies route to the local `catch` and all paths converge through one `finally`. An asynchronous `finally` runs exactly once; successful cleanup preserves a pending rejection, and a rejection from `finally` replaces the pending rejection.
 
+Loop conditions may place a short-circuiting guard before a nested suspension, as in `while (active && await next(index) < limit)`. The guard is evaluated before creating the dependency on every iteration; when false, the loop exits without calling or awaiting that dependency. The awaited payload must currently be Copy.
+
 Owned async payloads currently include strings, Copy arrays, string arrays, and objects recursively composed of Copy, string, string-array, or other supported object fields. Fulfillment clones deeply when ownership is not transferred, `return await` transfers once, and generated type-specific destructors release nested object payloads. Async object parameters use the same recursive clone/drop rules.
 
 The borrow checker treats `await` as a suspension point. Stored references and reference parameters that are still live across `await` are rejected with `async-borrow-across-await`; owned values and `Copy` values may cross a supported suspension point.

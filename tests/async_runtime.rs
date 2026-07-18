@@ -399,3 +399,60 @@ async function main(): Promise<void> {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "7\n9\n");
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn short_circuit_loop_guards_skip_the_awaited_dependency() {
+    let project = AsyncProject::new(
+        r#"async function observed(value: i32): Promise<i32> {
+    console.log("awaited");
+    return value;
+}
+
+const runGuardedLoops = async (): Promise<void> => {
+    let whileValue: i32 = -1;
+    while (whileValue >= 0 && await observed(whileValue) < 3) {
+        whileValue += 1;
+    }
+    console.log("while-finished");
+
+    do {
+        console.log("do-body");
+    } while (false && await observed(0) < 3);
+
+    for (let index: i32 = -1; index >= 0 && await observed(index) < 3; index += 1) {
+        console.log("for-body");
+    }
+    console.log("for-finished");
+
+    let oneIteration: i32 = 0;
+    while (oneIteration >= 0 && await observed(oneIteration) < 3) {
+        oneIteration = -1;
+    }
+    console.log("done");
+};
+
+async function main(): Promise<void> {
+    await runGuardedLoops();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "while-finished\ndo-body\nfor-finished\nawaited\ndone\n"
+    );
+    assert!(output.stderr.is_empty());
+}

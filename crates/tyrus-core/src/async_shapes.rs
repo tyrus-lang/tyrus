@@ -5,7 +5,7 @@
 //! drift, and the program type-checks but fails to build — so both read the rules
 //! from here.
 
-use crate::ast::{Expr, ExprKind, TemplatePart};
+use crate::ast::{BinOp, Expr, ExprKind, TemplatePart};
 use crate::span::Span;
 
 pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a Expr>) {
@@ -338,4 +338,28 @@ pub fn nested_condition_await(condition: &Expr) -> Option<&Expr> {
         return None;
     }
     Some(only)
+}
+
+/// A short-circuiting `guard && continuation` whose continuation has one
+/// lowerable nested await. The guard must run before the dependency is created;
+/// when false, the loop exits without suspending.
+pub fn guarded_nested_condition_await(condition: &Expr) -> Option<(&Expr, &Expr, &Expr)> {
+    let ExprKind::BinOp {
+        op: BinOp::And,
+        left,
+        right,
+    } = condition.kind()
+    else {
+        return None;
+    };
+    if first_await_expression(left).is_some() {
+        return None;
+    }
+    let awaited = match right.kind() {
+        ExprKind::Await(dependency) if first_await_expression(dependency).is_none() => {
+            right.as_ref()
+        }
+        _ => nested_condition_await(right)?,
+    };
+    Some((left, right, awaited))
 }

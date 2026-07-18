@@ -11,7 +11,7 @@ use tyrus_core::ast::StmtKind;
 use tyrus_core::async_shapes::{
     async_expression_children, async_prefix_requires_storage, collect_await_expressions,
     collect_prefixes_before_await, expression_contains_await_span, first_await_expression,
-    nested_condition_await,
+    guarded_nested_condition_await, nested_condition_await,
 };
 use tyrus_core::async_types::{
     owned_copy_array_frame_method, owned_string_array_frame_method, owned_string_frame_method,
@@ -2478,7 +2478,12 @@ impl<'ctx> Codegen<'ctx> {
         cond: &Expr,
         outer_index: usize,
     ) -> Option<(Expr, AsyncConditionExpr)> {
-        let awaited = nested_condition_await(cond)?;
+        let (continuation, awaited, guard) =
+            if let Some((guard, continuation, awaited)) = guarded_nested_condition_await(cond) {
+                (continuation, awaited, Some(guard.clone()))
+            } else {
+                (cond, nested_condition_await(cond)?, None)
+            };
         let ExprKind::Await(dependency) = awaited.kind() else {
             return None;
         };
@@ -2493,7 +2498,7 @@ impl<'ctx> Codegen<'ctx> {
         // Source spans do not always: a program parsed without token ranges carries
         // `Span::DUMMY` everywhere, and every node would answer to the same key. The
         // copy therefore gets synthetic ids, exactly as a continuation template does.
-        let mut expression = cond.clone();
+        let mut expression = continuation.clone();
         let mut id = 0usize;
         assign_async_expression_ids(&mut expression, outer_index, &mut id);
         let mut awaits = Vec::new();
@@ -2505,6 +2510,7 @@ impl<'ctx> Codegen<'ctx> {
                 expression,
                 span,
                 payload,
+                guard,
             },
         ))
     }
@@ -3924,14 +3930,25 @@ impl<'ctx> Codegen<'ctx> {
                     self.store_var(name, slot, binding_type);
                 }
                 AsyncAwaitKind::WhileCondition { body, condition } => {
-                    let condition = self.emit_async_loop_condition(condition.as_ref(), value)?;
+                    let tested = self.emit_async_loop_condition(condition.as_ref(), value)?;
                     let loop_body = self.context.append_basic_block(poll, "async.while.body");
                     let schedule = self
                         .context
                         .append_basic_block(poll, "async.while.schedule");
-                    let after = self.context.append_basic_block(poll, "async.while.after");
+                    let after = condition
+                        .as_ref()
+                        .filter(|condition| condition.guard.is_some())
+                        .and_then(|_| {
+                            blocks
+                                .expression_guard_blocks
+                                .get(&(segment_index - 1))
+                                .copied()
+                        })
+                        .unwrap_or_else(|| {
+                            self.context.append_basic_block(poll, "async.while.after")
+                        });
                     self.builder
-                        .build_conditional_branch(condition, loop_body, after)
+                        .build_conditional_branch(tested, loop_body, after)
                         .unwrap();
                     self.builder.position_at_end(loop_body);
                     self.loop_stack.push((schedule, after));
@@ -3946,6 +3963,19 @@ impl<'ctx> Codegen<'ctx> {
                         self.builder.build_unconditional_branch(schedule).unwrap();
                     }
                     self.builder.position_at_end(schedule);
+                    if let Some(guard) = condition
+                        .as_ref()
+                        .and_then(|condition| condition.guard.as_ref())
+                    {
+                        let reschedule = self
+                            .context
+                            .append_basic_block(poll, "async.while.guard.schedule");
+                        let guard = self.emit_condition_value(guard)?;
+                        self.builder
+                            .build_conditional_branch(guard, reschedule, after)
+                            .unwrap();
+                        self.builder.position_at_end(reschedule);
+                    }
                     self.emit_async_suspend_dependency(
                         poll,
                         frame_type,
@@ -4852,14 +4882,22 @@ impl<'ctx> Codegen<'ctx> {
                 self.pop_scope();
             }
             return Ok(());
-        } else if let AsyncAwaitKind::DoWhileCondition { body, .. } = &await_site.kind {
+        } else if let AsyncAwaitKind::DoWhileCondition {
+            body, condition, ..
+        } = &await_site.kind
+        {
             let loop_body = self.context.append_basic_block(poll, "async.do_while.body");
             let schedule = self
                 .context
                 .append_basic_block(poll, "async.do_while.schedule");
-            let after = self
-                .context
-                .append_basic_block(poll, "async.do_while.after");
+            let after = condition
+                .as_ref()
+                .filter(|condition| condition.guard.is_some())
+                .and_then(|_| blocks.expression_guard_blocks.get(&segment_index).copied())
+                .unwrap_or_else(|| {
+                    self.context
+                        .append_basic_block(poll, "async.do_while.after")
+                });
             blocks
                 .loop_blocks
                 .insert(segment_index, (loop_body, schedule, after));
@@ -4879,11 +4917,18 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_unconditional_branch(schedule).unwrap();
             }
             self.builder.position_at_end(schedule);
-        } else if let AsyncAwaitKind::ForCondition { init, .. } = &await_site.kind {
+        } else if let AsyncAwaitKind::ForCondition {
+            init, condition, ..
+        } = &await_site.kind
+        {
             let loop_body = self.context.append_basic_block(poll, "async.for.body");
             let update = self.context.append_basic_block(poll, "async.for.update");
             let schedule = self.context.append_basic_block(poll, "async.for.schedule");
-            let after = self.context.append_basic_block(poll, "async.for.after");
+            let after = condition
+                .as_ref()
+                .filter(|condition| condition.guard.is_some())
+                .and_then(|_| blocks.expression_guard_blocks.get(&segment_index).copied())
+                .unwrap_or_else(|| self.context.append_basic_block(poll, "async.for.after"));
             blocks
                 .for_blocks
                 .insert(segment_index, (loop_body, update, schedule, after));
@@ -4968,6 +5013,36 @@ impl<'ctx> Codegen<'ctx> {
             if !self.current_block_terminated() {
                 self.builder.build_unconditional_branch(join).unwrap();
             }
+            self.builder.position_at_end(schedule);
+        }
+        let loop_guard = match &await_site.kind {
+            AsyncAwaitKind::WhileCondition {
+                condition: Some(condition),
+                ..
+            }
+            | AsyncAwaitKind::DoWhileCondition {
+                condition: Some(condition),
+                ..
+            }
+            | AsyncAwaitKind::ForCondition {
+                condition: Some(condition),
+                ..
+            } => condition.guard.as_ref(),
+            _ => None,
+        };
+        if let Some(guard) = loop_guard {
+            let schedule = self
+                .context
+                .append_basic_block(poll, "async.loop.guard.schedule");
+            let after = blocks
+                .expression_guard_blocks
+                .get(&segment_index)
+                .copied()
+                .ok_or_else(|| "internal: guarded async loop has no exit block".to_string())?;
+            let condition = self.emit_condition_value(guard)?;
+            self.builder
+                .build_conditional_branch(condition, schedule, after)
+                .unwrap();
             self.builder.position_at_end(schedule);
         }
         self.emit_async_suspend_dependency(
@@ -6114,6 +6189,30 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             let mut blocks = AsyncBlockRegistry::default();
+            for (site_index, site) in await_sites.iter().enumerate() {
+                let guarded = match &site.kind {
+                    AsyncAwaitKind::WhileCondition {
+                        condition: Some(condition),
+                        ..
+                    }
+                    | AsyncAwaitKind::DoWhileCondition {
+                        condition: Some(condition),
+                        ..
+                    }
+                    | AsyncAwaitKind::ForCondition {
+                        condition: Some(condition),
+                        ..
+                    } => condition.guard.is_some(),
+                    _ => false,
+                };
+                if guarded {
+                    blocks.expression_guard_blocks.insert(
+                        site_index,
+                        self.context
+                            .append_basic_block(poll, "async.loop.guard.after"),
+                    );
+                }
+            }
             for (segment_index, segment) in segments.iter().enumerate() {
                 self.builder.position_at_end(*segment);
                 if segment_index == 0 {
@@ -9121,6 +9220,7 @@ struct AsyncConditionExpr {
     expression: Expr,
     span: tyrus_core::span::Span,
     payload: Type,
+    guard: Option<Expr>,
 }
 
 #[derive(Clone)]
