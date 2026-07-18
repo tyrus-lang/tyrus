@@ -53,6 +53,55 @@ features:
 
 <section class="tyrus-home-section tyrus-home-split">
 <div>
+<p class="tyrus-home-eyebrow">Pattern matching exhaustivo</p>
+<h2>Cualquier forma. Cada rama estrechada.</h2>
+<p>Unions marcadas y <code>match</code> / <code>when</code> con guard clauses dan control de grado Rust en sintaxe TypeScript. El compilador garantiza que cada variante se maneja y estrecha los tipos en cada brazo.</p>
+</div>
+<div>
+
+<!-- @include: ../.fragments/home/pattern-matching.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
+<div>
+<p class="tyrus-home-eyebrow">Sin null. Sin undefined. Solo <code>T?</code></p>
+<h2>La ausencia es un estado, no un valor.</h2>
+<p>Un <code>return;</code> vacío produce ausencia. <code>?. </code> y <code>??</code> la propagan de forma segura. El compilador te obliga a manejar el caso ausente antes de que el valor llegue a producción — sin sorpresas en runtime.</p>
+</div>
+<div>
+
+<!-- @include: ../.fragments/home/optionals.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split">
+<div>
+<p class="tyrus-home-eyebrow">Operador pipe</p>
+<h2>Los datos fluyen de arriba a abajo.</h2>
+<p>El operador <code>|&gt;</code> enhebra valores a través de cadenas de funciones. El token <code>%</code> permite colocar el valor pipeado exactamente donde debe estar — sin variables intermedias, sin anidamiento.</p>
+</div>
+<div>
+
+<!-- @include: ../.fragments/home/pipe-operator.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section">
+<p class="tyrus-home-eyebrow">Superpoderes del lenguaje</p>
+<div class="tyrus-home-grid">
+<a class="tyrus-home-card" href="/es/language/types"><strong>Programación a nivel de tipo</strong><span>Tipos condicionales, <code>infer</code>, <code>ReturnType</code>, <code>Partial</code>, <code>Omit</code> y <code>Record</code> — la álgebra completa de tipos TypeScript, compilada a nativo.</span></a>
+<a class="tyrus-home-card" href="/es/language/validators"><strong>Decorators de validación</strong><span><code>@email</code>, <code>@min</code>, <code>@regex</code>, <code>@unique</code> y más — validación declarativa en interfaces sin boilerplate.</span></a>
+<a class="tyrus-home-card" href="/es/language/crypto"><strong>Crypto nativo</strong><span>SHA-256, Argon2, AES, HMAC, JWT, UUID v7 — integrado en el runtime, sin paquetes npm.</span></a>
+<a class="tyrus-home-card" href="/es/language/testing"><strong>Tests integrados</strong><span>Atributos <code>@test</code>, <code>assert</code>, <code>assertEqual</code> — testea tu código sin instalar un framework.</span></a>
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split">
+<div>
 <p class="tyrus-home-eyebrow">Feedback de seguridad mientras escribes</p>
 <h2>Los errores forman parte de la experiencia del producto.</h2>
 <p>Los diagnósticos del compilador y del linter pasan por el mismo análisis usado por la CLI y el Language Server, así que terminal y editor coinciden sobre qué está mal y cómo corregirlo.</p>

@@ -310,6 +310,10 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
   align-items: center;
 }
 
+.tyrus-home-split--reversed {
+  grid-template-columns: minmax(360px, 1.05fr) minmax(0, 0.95fr);
+}
+
 .tyrus-home-split .language-tyrus,
 .tyrus-home-split .language-text,
 .tyrus-home-section .language-bash {

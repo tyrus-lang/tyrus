@@ -53,6 +53,55 @@ features:
 
 <section class="tyrus-home-section tyrus-home-split">
 <div>
+<p class="tyrus-home-eyebrow">Exhaustive pattern matching</p>
+<h2>Match any shape. Narrow every branch.</h2>
+<p>Tagged unions and <code>match</code> / <code>when</code> with guard clauses give you Rust-grade control flow in TypeScript syntax. The compiler ensures every variant is handled and narrows types inside each arm.</p>
+</div>
+<div>
+
+<!-- @include: ./.fragments/home/pattern-matching.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
+<div>
+<p class="tyrus-home-eyebrow">No null. No undefined. Just <code>T?</code></p>
+<h2>Absence is a state, not a value.</h2>
+<p>A bare <code>return;</code> produces absence. <code>?. </code> and <code>??</code> propagate it safely. The compiler forces you to handle the absent case before the value reaches production — no runtime surprises.</p>
+</div>
+<div>
+
+<!-- @include: ./.fragments/home/optionals.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split">
+<div>
+<p class="tyrus-home-eyebrow">Pipe operator</p>
+<h2>Data flows top to bottom.</h2>
+<p>The <code>|&gt;</code> operator threads values through function chains. The <code>%</code> topic token lets you place the piped value exactly where it belongs — no intermediate variables, no nesting.</p>
+</div>
+<div>
+
+<!-- @include: ./.fragments/home/pipe-operator.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section">
+<p class="tyrus-home-eyebrow">Language superpowers</p>
+<div class="tyrus-home-grid">
+<a class="tyrus-home-card" href="/language/type-utilities"><strong>Type-level programming</strong><span>Conditional types, <code>infer</code>, <code>ReturnType</code>, <code>Partial</code>, <code>Omit</code>, and <code>Record</code> — the full TypeScript type algebra, compiled to native.</span></a>
+<a class="tyrus-home-card" href="/language/validators"><strong>Validator decorators</strong><span><code>@email</code>, <code>@min</code>, <code>@regex</code>, <code>@unique</code>, and more — declarative validation on interfaces with zero boilerplate.</span></a>
+<a class="tyrus-home-card" href="/language/crypto"><strong>Native crypto</strong><span>SHA-256, Argon2, AES, HMAC, JWT, UUID v7 — built into the runtime, no npm packages needed.</span></a>
+<a class="tyrus-home-card" href="/language/testing"><strong>Built-in tests</strong><span><code>@test</code> attributes, <code>assert</code>, <code>assertEqual</code> — test your code without installing a framework.</span></a>
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split">
+<div>
 <p class="tyrus-home-eyebrow">Safety feedback while you type</p>
 <h2>Errors are part of the product experience.</h2>
 <p>Compiler and linter diagnostics flow through the same analysis pipeline used by the CLI and the Language Server, so the terminal and editor agree on what is wrong and how to fix it.</p>
