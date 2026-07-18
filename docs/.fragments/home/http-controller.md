@@ -13,7 +13,10 @@ interface CreatedUser {
     ok: boolean;
 }
 
-export const createUser = (request: EmptyRequest, reply: HttpReply<CreatedUser>): void => {
+export const createUser = (
+    request: EmptyRequest,
+    reply: HttpReply<CreatedUser>,
+): void => {
     reply.status(HttpStatus.Created).send({ ok: true });
 };
 ```
