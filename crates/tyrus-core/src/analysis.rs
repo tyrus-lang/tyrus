@@ -570,12 +570,17 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             }
             if diagnostic.code == "E0269" {
                 help.push(
-                    "cases do not fall through, so `break` here is not needed; to exit the loop, move it out of the `switch`/`match`"
+                    "`match` arms do not fall through, so `break` here is not needed; move it outside the `match` to exit the enclosing control structure"
                         .to_string(),
                 );
             } else {
                 let keyword = diagnostic.subject.as_deref().unwrap_or("break");
-                help.push(format!("`{keyword}` can only be used inside a loop"));
+                let target = if keyword == "break" {
+                    "a loop or switch"
+                } else {
+                    "a loop"
+                };
+                help.push(format!("`{keyword}` can only be used inside {target}"));
             }
         }
         if diagnostic.code == "E0716" {
@@ -1280,6 +1285,7 @@ impl<'a> NodeSpanCollector<'a> {
                 expr,
                 cases,
                 default,
+                ..
             } => {
                 self.expression(expr);
                 for case in cases {
@@ -1819,6 +1825,7 @@ impl<'a> NodeSpanCollector<'a> {
                 expr,
                 cases,
                 default,
+                ..
             } => {
                 self.synthetic_expression(expr, range);
                 for case in cases {
@@ -3985,6 +3992,7 @@ fn collect_statement(
             expr,
             cases,
             default,
+            ..
         } => {
             collect_expr(expr, prototypes);
             for case in cases {

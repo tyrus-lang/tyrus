@@ -880,6 +880,7 @@ impl Renamer {
                 expr,
                 cases,
                 default,
+                ..
             } => {
                 self.rename_expr(expr);
                 for case in cases {

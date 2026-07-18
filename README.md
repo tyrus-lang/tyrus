@@ -2758,20 +2758,20 @@ Matches an expression against literal cases. Each case body must be wrapped in `
 ```typescript
 const x: i32 = 2;
 switch (x) {
-    case 1: { console.log("one"); }
-    case 2: { console.log("two"); }        // prints "two"
+    case 1: { console.log("one"); break; }
+    case 2: { console.log("two"); break; } // prints "two"
     default: { console.log("other"); }
 }
 
 const name: string = "bob";
 switch (name) {
-    case "alice": { console.log("alice"); }
-    case "bob":   { console.log("bob"); }  // prints "bob"
+    case "alice": { console.log("alice"); break; }
+    case "bob":   { console.log("bob"); break; } // prints "bob"
     default:      { console.log("unknown"); }
 }
 ```
 
-Cases do not fall through, so no `break` is needed to separate them. Writing `break` inside a case is rejected (`E0269`): it would target the enclosing loop rather than the `switch`, which is surprising. To leave a loop from within a `switch`, put the `break` outside the `switch`. The same rule applies to `match`. `continue`, on the other hand, is allowed inside a `switch`/`match` that runs inside a loop, since it unambiguously advances that loop. `break` or `continue` outside every loop is an error (`E0268`).
+Like TypeScript, a matched case falls through to each following body until a `break`, `return`, `throw`, or the end of the `switch`. `break` exits the nearest loop or `switch`. `continue` still targets the nearest enclosing loop, including when written inside a nested `switch` or `match`. `match` arms never fall through and reject `break` that could ambiguously target an outer construct (`E0269`). A `break` outside every loop and `switch`, or a `continue` outside every loop, is an error (`E0268`).
 
 ### Spread operator `...`
 

@@ -998,6 +998,7 @@ fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             expr,
             cases,
             default,
+            ..
         } => {
             normalize_expr(expr, defs, diags);
             for case in cases {

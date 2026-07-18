@@ -199,7 +199,10 @@ impl BorrowChecker {
     }
 
     fn error(&mut self, msg: impl Into<String>) {
-        self.errors.push(msg.into());
+        let message = msg.into();
+        if !self.errors.contains(&message) {
+            self.errors.push(message);
+        }
     }
 
     pub fn warnings(&self) -> &[String] {
@@ -943,29 +946,39 @@ impl BorrowChecker {
                 expr,
                 cases,
                 default,
+                default_index,
             } => {
                 self.check_expr_read(expr);
+                for case in cases {
+                    self.check_expr_read(&case.value);
+                }
                 let scopes_before_branches = self.scopes.clone();
                 let mut branch_scopes = Vec::new();
-                for case in cases {
+                let mut bodies = cases
+                    .iter()
+                    .map(|case| case.body.as_slice())
+                    .collect::<Vec<_>>();
+                if let Some(default_body) = default {
+                    bodies.insert(
+                        default_index.expect("switch default must have an index"),
+                        default_body,
+                    );
+                }
+                for entry in 0..bodies.len() {
                     self.scopes = scopes_before_branches.clone();
-                    self.check_expr_read(&case.value);
-                    self.push_scope();
-                    for stmt in &case.body {
-                        self.check_stmt(stmt);
+                    for body in &bodies[entry..] {
+                        self.push_scope();
+                        for stmt in *body {
+                            self.check_stmt(stmt);
+                        }
+                        self.pop_scope();
+                        if !switch_clause_falls_through(body) {
+                            break;
+                        }
                     }
-                    self.pop_scope();
                     branch_scopes.push(self.scopes.clone());
                 }
-                if let Some(default_body) = default {
-                    self.scopes = scopes_before_branches.clone();
-                    self.push_scope();
-                    for stmt in default_body {
-                        self.check_stmt(stmt);
-                    }
-                    self.pop_scope();
-                    branch_scopes.push(self.scopes.clone());
-                } else {
+                if default.is_none() {
                     branch_scopes.push(scopes_before_branches.clone());
                 }
                 self.scopes = Self::merge_branch_scopes(&scopes_before_branches, &branch_scopes);
@@ -1567,6 +1580,46 @@ fn is_sync_array_method(method: &str) -> bool {
     )
 }
 
+/// Whether control can continue from one switch clause into the next.
+///
+/// Nested loops and switches own their terminators, so only statements that
+/// unconditionally leave the current clause are considered here.
+fn switch_clause_falls_through(body: &[Stmt]) -> bool {
+    for statement in body {
+        let exits = match statement.kind() {
+            StmtKind::Break | StmtKind::Continue | StmtKind::Return(_) | StmtKind::Throw(_) => true,
+            StmtKind::Expr(Expr {
+                kind:
+                    ExprKind::If {
+                        then_block,
+                        else_block: Some(else_block),
+                        ..
+                    },
+                ..
+            }) => {
+                !switch_clause_falls_through(then_block) && !switch_clause_falls_through(else_block)
+            }
+            StmtKind::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                finally_body
+                    .as_ref()
+                    .is_some_and(|body| !switch_clause_falls_through(body))
+                    || (!switch_clause_falls_through(try_body)
+                        && !switch_clause_falls_through(catch_body))
+            }
+            _ => false,
+        };
+        if exits {
+            return false;
+        }
+    }
+    true
+}
+
 /// Collects the names of variables that a closure body captures from its
 /// enclosing scope: all identifiers referenced in `body` minus the closure's
 /// own parameters and locally declared variables.
@@ -1756,6 +1809,7 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
                     expr,
                     cases,
                     default,
+                    ..
                 } => {
                     expr_refs(expr, names);
                     for case in cases {

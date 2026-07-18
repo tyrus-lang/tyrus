@@ -343,6 +343,56 @@ fn rejects_move_after_switch_branch_move() {
     );
 }
 
+#[test]
+fn rejects_use_after_move_across_switch_fallthrough() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                const name: string = "Ada";
+                switch (1) {
+                    case 1: {
+                        const moved: string = name;
+                        console.log(moved);
+                    }
+                    case 2: {
+                        console.log(name);
+                        break;
+                    }
+                }
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("use of moved value: `name`")),
+        "expected fallthrough move error, got {errors:?}"
+    );
+}
+
+#[test]
+fn switch_break_prevents_a_false_fallthrough_move_error() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                const name: string = "Ada";
+                switch (1) {
+                    case 1: {
+                        const moved: string = name;
+                        console.log(moved);
+                        break;
+                    }
+                    case 2: {
+                        console.log(name);
+                        break;
+                    }
+                }
+            };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
 // ── Closure capture tests ─────────────────────────────────────────────────────
 
 #[test]

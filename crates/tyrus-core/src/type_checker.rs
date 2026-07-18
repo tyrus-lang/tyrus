@@ -194,12 +194,12 @@ struct Symbol {
 }
 
 /// A construct that a `break`/`continue` could refer to. Loops are valid targets
-/// for both; `switch`/`match` are not, because their cases do not fall through,
-/// so a `break` inside one would silently target the enclosing loop instead.
+/// for both, `switch` is a valid `break` target, and `match` accepts neither.
 #[derive(Clone, Copy, PartialEq)]
 enum ControlContext {
     Loop,
-    /// A `switch` or `match`, named for diagnostics (`"switch"` / `"match"`).
+    Switch,
+    /// A non-breakable branch, named for diagnostics.
     Branch(&'static str),
 }
 
@@ -1892,6 +1892,7 @@ impl TypeChecker {
                 expr,
                 cases,
                 default,
+                ..
             } => {
                 self.async_expression_preserves_string_array_ownership(expr, name)
                     && cases.iter().all(|case| {
@@ -2679,26 +2680,30 @@ impl TypeChecker {
                 }
             }
             StmtKind::Break => match self.control_stack.last() {
-                Some(ControlContext::Loop) => {}
-                // A `break` under a `switch`/`match` targets the loop the branch
-                // sits in, never the branch itself. Only report the surprising
-                // redirection when such a loop actually exists; otherwise it is
-                // simply outside any loop.
+                Some(ControlContext::Loop | ControlContext::Switch) => {}
+                // A `break` under a non-breakable branch would otherwise target
+                // an outer loop or switch, which is too surprising to accept.
                 Some(ControlContext::Branch(kind))
                     if self
                         .control_stack
                         .iter()
-                        .any(|context| matches!(context, ControlContext::Loop)) =>
+                        .any(|context| {
+                            matches!(context, ControlContext::Loop | ControlContext::Switch)
+                        }) =>
                 {
                     self.error(
                         "E0269",
                         format!(
-                            "`break` inside a `{kind}` case would exit the enclosing loop, not the `{kind}`"
+                            "`break` inside a `{kind}` arm would exit the enclosing control structure, not the `{kind}`"
                         ),
                         Some("break"),
                     )
                 }
-                _ => self.error("E0268", "`break` outside a loop".to_string(), Some("break")),
+                _ => self.error(
+                    "E0268",
+                    "`break` outside a loop or switch".to_string(),
+                    Some("break"),
+                ),
             },
             StmtKind::Continue => {
                 if !self
@@ -2914,10 +2919,11 @@ impl TypeChecker {
                 expr,
                 cases,
                 default,
+                ..
             } => {
                 let _expr_ty = self.check_expr(expr);
                 self.branch_depth += 1;
-                self.control_stack.push(ControlContext::Branch("switch"));
+                self.control_stack.push(ControlContext::Switch);
                 for case in cases {
                     let _ = self.check_expr(&case.value);
                     self.check_block(&case.body);
@@ -9824,6 +9830,7 @@ fn first_await_in_statement(statement: &Stmt) -> Option<Span> {
             expr,
             cases,
             default,
+            ..
         } => first_await_in_expr(expr)
             .or_else(|| {
                 cases.iter().find_map(|case| {
@@ -12289,6 +12296,7 @@ fn walk_stmt_mutations(statement: &Stmt, names: &mut HashSet<String>) {
                     expr,
                     cases,
                     default,
+                    ..
                 },
             ..
         } => {

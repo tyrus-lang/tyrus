@@ -967,6 +967,7 @@ fn walk_stmt_assignments(statement: &Stmt, names: &mut HashSet<String>) {
             expr,
             cases,
             default,
+            ..
         } => {
             walk_expr_assignments(expr, names);
             for case in cases {

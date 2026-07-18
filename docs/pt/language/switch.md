@@ -13,9 +13,11 @@ const role: string = "admin";
 switch (role) {
     case "admin": {
         console.log("full access");
+        break;
     }
     case "operator": {
         console.log("limited access");
+        break;
     }
     default: {
         console.log("read-only access");
@@ -26,6 +28,27 @@ switch (role) {
 ::: tip Use switch para dispatch simples
 Use `switch` quando o subject é um valor primitivo e cada branch é uma checagem de igualdade literal.
 :::
+
+## Fallthrough e break
+
+Como no TypeScript, a execução continua do case correspondente para cada body seguinte. Use `break` para sair do `switch` (ou loop) mais próximo. Omiti-lo é útil quando vários cases compartilham comportamento:
+
+```tyrus
+switch (role) {
+    case "admin": {
+        console.log("privileged");
+    }
+    case "operator": {
+        console.log("authenticated");
+        break;
+    }
+    default: {
+        console.log("anonymous");
+    }
+}
+```
+
+Com `"admin"`, isso imprime `privileged` e `authenticated`. Um `continue` dentro de um `switch` ainda avança o loop envolvente mais próximo. Diferentemente de `switch`, [`match`](./pattern-matching.md) nunca tem fallthrough.
 
 ## Cases duplicados
 
@@ -58,12 +81,15 @@ const status: PaymentStatus = PaymentStatus.Paid;
 switch (status) {
     case PaymentStatus.Pending: {
         console.log("pending");
+        break;
     }
     case PaymentStatus.Paid: {
         console.log("paid");
+        break;
     }
     case PaymentStatus.Refused: {
         console.log("refused");
+        break;
     }
 }
 ```

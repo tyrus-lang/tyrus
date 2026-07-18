@@ -137,7 +137,7 @@ for (let index: u32 = 0; index < 10; index += 1) {
 }
 ```
 
-`break` e `continue` agem sobre o loop mais interno que os envolve. `continue` também funciona de dentro de um `switch` ou `match` situado em um loop, pois pula para a próxima iteração. Já `break` é rejeitado dentro de um case de `switch`/`match` (`E0269`): os cases não têm fallthrough, então um `break` ali nunca é necessário, e deixá-lo sair silenciosamente do loop ao redor seria surpreendente. Usar qualquer um deles fora de todo loop é um erro (`E0268`).
+`break` sai do loop ou `switch` envolvente mais próximo. `continue` avança o loop envolvente mais próximo e também funciona dentro de um `switch` ou `match` aninhado. Um arm de `match` nunca tem fallthrough e rejeita um `break` que poderia atingir uma estrutura de controle externa (`E0269`). Um `break` fora de todo loop e `switch`, ou um `continue` fora de todo loop, é um erro (`E0268`).
 
 ## return
 

@@ -248,6 +248,7 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
             expr,
             cases,
             default,
+            ..
         } => {
             collect_expr_names(expr, used);
             for case in cases {
@@ -1128,6 +1129,18 @@ mod utility_type_fmt_tests {
         let out = fmt("@test\nconst testFoo = (): void => {\nassert(1 === 1);\n};\n");
         assert!(out.contains("@test"), "formatter must keep `@test`");
         assert!(out.contains("const testFoo"));
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
+    fn preserves_a_middle_switch_default() {
+        let out = fmt(
+            "switch (1) { case 1: { break; } default: { console.log(\"d\"); } case 2: { break; } }\n",
+        );
+        let first_case = out.find("case 1").unwrap();
+        let default = out.find("default").unwrap();
+        let second_case = out.find("case 2").unwrap();
+        assert!(first_case < default && default < second_case);
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
     }
 }

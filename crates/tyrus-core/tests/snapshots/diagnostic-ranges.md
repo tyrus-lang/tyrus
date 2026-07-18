@@ -274,7 +274,7 @@ error[E0428]: identifier `value` is declared more than once in this scope
                 ^^^^^
 ```
 
-## E0268: break outside a loop
+## E0268: break outside a loop or switch
 
 ```tyrus
 const main = (): void => {
@@ -283,11 +283,11 @@ const main = (): void => {
 ```
 
 ```text
-error[E0268]: `break` outside a loop
+error[E0268]: `break` outside a loop or switch
   at 2:5
           break;
           ^^^^^
-  help: `break` can only be used inside a loop
+  help: `break` can only be used inside a loop or switch
 ```
 
 ## E0277: unsupported operand types

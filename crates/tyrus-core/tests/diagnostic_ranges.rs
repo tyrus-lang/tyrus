@@ -169,7 +169,7 @@ const main = (): void => {
 "#,
         ),
         (
-            "E0268: break outside a loop",
+            "E0268: break outside a loop or switch",
             r#"const main = (): void => {
     break;
 };

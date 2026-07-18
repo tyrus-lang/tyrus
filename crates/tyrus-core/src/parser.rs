@@ -3219,6 +3219,7 @@ impl Parser {
 
         let mut cases = vec![];
         let mut default = None;
+        let mut default_index = None;
 
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
             match self.peek() {
@@ -3234,6 +3235,9 @@ impl Parser {
                     cases.push(SwitchCase { value, body });
                 }
                 Some(Token::Default) => {
+                    if default.is_some() {
+                        return Err("Only one default clause is allowed in a switch".to_string());
+                    }
                     self.advance();
                     self.expect(&Token::Colon)?;
                     let body = if matches!(self.peek(), Some(Token::LBrace)) {
@@ -3242,6 +3246,7 @@ impl Parser {
                         vec![self.parse_stmt()?]
                     };
                     default = Some(body);
+                    default_index = Some(cases.len());
                 }
                 _ => break,
             }
@@ -3252,6 +3257,7 @@ impl Parser {
             expr,
             cases,
             default,
+            default_index,
         }
         .spanned(self.finish_span(__stmt_start)))
     }

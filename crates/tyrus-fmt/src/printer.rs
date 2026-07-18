@@ -923,23 +923,37 @@ impl Printer {
                 expr,
                 cases,
                 default,
+                default_index,
             } => {
                 self.push("switch (");
                 self.print_expr(expr);
                 self.push(")");
                 self.open_block();
                 self.indent += 1;
-                for case in cases {
+                for (index, case) in cases.iter().enumerate() {
+                    if default_index == &Some(index) {
+                        self.newline();
+                        self.push("default:");
+                        self.print_body(
+                            default
+                                .as_deref()
+                                .expect("switch default index must have a body"),
+                        );
+                    }
                     self.newline();
                     self.push("case ");
                     self.print_expr(&case.value);
                     self.push(":");
                     self.print_body(&case.body);
                 }
-                if let Some(default_body) = default {
+                if default_index == &Some(cases.len()) {
                     self.newline();
                     self.push("default:");
-                    self.print_body(default_body);
+                    self.print_body(
+                        default
+                            .as_deref()
+                            .expect("switch default index must have a body"),
+                    );
                 }
                 self.indent -= 1;
                 self.newline();

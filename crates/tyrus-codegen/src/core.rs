@@ -319,6 +319,7 @@ impl<'ctx> Codegen<'ctx> {
             main_block: None,
             validation_depth: 0,
             loop_stack: Vec::new(),
+            break_targets: Vec::new(),
             finally_scopes: Vec::new(),
             catch_context_restores: Vec::new(),
             validation_cleanup_scopes: Vec::new(),
@@ -4174,14 +4175,14 @@ impl<'ctx> Codegen<'ctx> {
                         .build_conditional_branch(tested, loop_body, after)
                         .unwrap();
                     self.builder.position_at_end(loop_body);
-                    self.loop_stack.push((schedule, after));
+                    self.push_loop_control(schedule, after);
                     for statement in body {
                         if self.current_block_terminated() {
                             break;
                         }
                         self.emit_stmt(statement, poll)?;
                     }
-                    self.loop_stack.pop();
+                    self.pop_loop_control();
                     if !self.current_block_terminated() {
                         self.builder.build_unconditional_branch(schedule).unwrap();
                     }
@@ -4242,14 +4243,14 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     self.builder.position_at_end(loop_body);
                     self.push_scope();
-                    self.loop_stack.push((update_block, after));
+                    self.push_loop_control(update_block, after);
                     for statement in body {
                         if self.current_block_terminated() {
                             break;
                         }
                         self.emit_stmt(statement, poll)?;
                     }
-                    self.loop_stack.pop();
+                    self.pop_loop_control();
                     self.pop_scope();
                     if !self.current_block_terminated() {
                         self.builder
@@ -4633,14 +4634,14 @@ impl<'ctx> Codegen<'ctx> {
                     .ok_or_else(|| {
                         "internal: async while-body continuation was not initialized".to_string()
                     })?;
-                self.loop_stack.push((condition, loop_after));
+                self.push_loop_control(condition, loop_after);
                 for statement in after {
                     if self.current_block_terminated() {
                         break;
                     }
                     self.emit_stmt(statement, poll)?;
                 }
-                self.loop_stack.pop();
+                self.pop_loop_control();
                 self.pop_scope();
                 if !self.current_block_terminated() {
                     self.builder.build_unconditional_branch(condition).unwrap();
@@ -4663,14 +4664,14 @@ impl<'ctx> Codegen<'ctx> {
                     .ok_or_else(|| {
                         "internal: async do/while-body continuation was not initialized".to_string()
                     })?;
-                self.loop_stack.push((condition, loop_after));
+                self.push_loop_control(condition, loop_after);
                 for statement in after {
                     if self.current_block_terminated() {
                         break;
                     }
                     self.emit_stmt(statement, poll)?;
                 }
-                self.loop_stack.pop();
+                self.pop_loop_control();
                 self.pop_scope();
                 if !self.current_block_terminated() {
                     self.builder.build_unconditional_branch(condition).unwrap();
@@ -4698,14 +4699,14 @@ impl<'ctx> Codegen<'ctx> {
                     .ok_or_else(|| {
                         "internal: async for-body continuation was not initialized".to_string()
                     })?;
-                self.loop_stack.push((update_block, loop_after));
+                self.push_loop_control(update_block, loop_after);
                 for statement in after {
                     if self.current_block_terminated() {
                         break;
                     }
                     self.emit_stmt(statement, poll)?;
                 }
-                self.loop_stack.pop();
+                self.pop_loop_control();
                 self.pop_scope();
                 if !self.current_block_terminated() {
                     self.builder
@@ -4735,14 +4736,14 @@ impl<'ctx> Codegen<'ctx> {
                     .ok_or_else(|| {
                         "internal: async for...of continuation was not initialized".to_string()
                     })?;
-                self.loop_stack.push((update, loop_after));
+                self.push_loop_control(update, loop_after);
                 for statement in after {
                     if self.current_block_terminated() {
                         break;
                     }
                     self.emit_stmt(statement, poll)?;
                 }
-                self.loop_stack.pop();
+                self.pop_loop_control();
                 self.pop_scope();
                 if !self.current_block_terminated() {
                     self.builder.build_unconditional_branch(update).unwrap();
@@ -5164,14 +5165,14 @@ impl<'ctx> Codegen<'ctx> {
                     })?
             };
             let _ = condition;
-            self.loop_stack.push((update, after));
+            self.push_loop_control(update, after);
             for statement in before {
                 if self.current_block_terminated() {
                     break;
                 }
                 self.emit_stmt(statement, poll)?;
             }
-            self.loop_stack.pop();
+            self.pop_loop_control();
             if self.current_block_terminated() {
                 return Ok(());
             }
@@ -5226,14 +5227,14 @@ impl<'ctx> Codegen<'ctx> {
             if *first_in_body {
                 self.push_scope();
             }
-            self.loop_stack.push((update, after));
+            self.push_loop_control(update, after);
             for statement in before {
                 if self.current_block_terminated() {
                     break;
                 }
                 self.emit_stmt(statement, poll)?;
             }
-            self.loop_stack.pop();
+            self.pop_loop_control();
             if self.current_block_terminated() {
                 return Ok(());
             }
@@ -5271,14 +5272,14 @@ impl<'ctx> Codegen<'ctx> {
             if *first_in_body {
                 self.push_scope();
             }
-            self.loop_stack.push((condition, after));
+            self.push_loop_control(condition, after);
             for statement in before {
                 if self.current_block_terminated() {
                     break;
                 }
                 self.emit_stmt(statement, poll)?;
             }
-            self.loop_stack.pop();
+            self.pop_loop_control();
             if self.current_block_terminated() {
                 return Ok(());
             }
@@ -5322,14 +5323,14 @@ impl<'ctx> Codegen<'ctx> {
             if *first_in_body {
                 self.push_scope();
             }
-            self.loop_stack.push((condition, after));
+            self.push_loop_control(condition, after);
             for statement in before {
                 if self.current_block_terminated() {
                     break;
                 }
                 self.emit_stmt(statement, poll)?;
             }
-            self.loop_stack.pop();
+            self.pop_loop_control();
             if self.current_block_terminated() {
                 return Ok(());
             }
@@ -5482,14 +5483,14 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_unconditional_branch(loop_body).unwrap();
             self.builder.position_at_end(loop_body);
             self.push_scope();
-            self.loop_stack.push((schedule, after));
+            self.push_loop_control(schedule, after);
             for statement in body {
                 if self.current_block_terminated() {
                     break;
                 }
                 self.emit_stmt(statement, poll)?;
             }
-            self.loop_stack.pop();
+            self.pop_loop_control();
             self.pop_scope();
             if !self.current_block_terminated() {
                 self.builder.build_unconditional_branch(schedule).unwrap();
@@ -9218,6 +9219,7 @@ fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
             expr,
             cases,
             default,
+            ..
         } => {
             validate_codegen_expr(expr)?;
             for case in cases {

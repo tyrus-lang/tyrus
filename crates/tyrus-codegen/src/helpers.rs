@@ -184,6 +184,7 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                     expr,
                     cases,
                     default,
+                    ..
                 } => {
                     expression(expr, names);
                     for case in cases {

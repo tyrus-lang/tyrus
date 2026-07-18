@@ -582,17 +582,19 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             StmtKind::Break => {
-                let loop_depth = self.loop_stack.len();
-                self.emit_pending_finally(fn_val, false, Some(loop_depth))?;
+                let target = self
+                    .break_targets
+                    .last()
+                    .copied()
+                    .ok_or("internal: break outside loop or switch")?;
+                self.emit_pending_finally_since(fn_val, target.finally_depth)?;
                 if self.current_block_terminated() {
                     return Ok(());
                 }
-                self.emit_pending_validation_cleanups(Some(loop_depth));
-                let (_, break_bb) = self
-                    .loop_stack
-                    .last()
-                    .ok_or("internal: break outside loop")?;
-                self.builder.build_unconditional_branch(*break_bb).unwrap();
+                self.emit_pending_validation_cleanups_since(target.validation_depth);
+                self.builder
+                    .build_unconditional_branch(target.block)
+                    .unwrap();
                 Ok(())
             }
 
@@ -767,34 +769,38 @@ impl<'ctx> Codegen<'ctx> {
                 expr,
                 cases,
                 default,
+                default_index,
             } => {
                 let subject_type = self
                     .expr_type_hint(expr)
                     .ok_or_else(|| "error: cannot infer type for switch expression".to_string())?;
 
                 if subject_type == Type::Str {
-                    return self.emit_string_switch(expr, cases, default, fn_val);
+                    return self.emit_string_switch(expr, cases, default, *default_index, fn_val);
                 }
 
                 let subject = self.emit_expr(expr)?;
                 let subject_int = subject.into_int_value();
 
                 let end_block = self.context.append_basic_block(fn_val, "switch.end");
-                let parent = self.builder.get_insert_block().unwrap();
-                let mut current_cont = parent;
+                let case_blocks = (0..cases.len())
+                    .map(|index| {
+                        self.context
+                            .append_basic_block(fn_val, &format!("switch.case.{index}"))
+                    })
+                    .collect::<Vec<_>>();
+                let default_block = default
+                    .as_ref()
+                    .map(|_| self.context.append_basic_block(fn_val, "switch.default"));
 
                 for (i, case) in cases.iter().enumerate() {
-                    let then_block = self
-                        .context
-                        .append_basic_block(fn_val, &format!("switch.case.{}", i));
-                    let else_block = if i < cases.len() - 1 || default.is_some() {
+                    let next_comparison = if i + 1 < cases.len() {
                         self.context
                             .append_basic_block(fn_val, &format!("switch.next.{}", i))
                     } else {
-                        end_block
+                        default_block.unwrap_or(end_block)
                     };
 
-                    self.builder.position_at_end(current_cont);
                     // Coerce an integer-literal case to the subject's width so the
                     // comparison does not mix, say, an `i64` subject with an `i32`
                     // literal. Enum subjects already share the member's repr.
@@ -813,10 +819,21 @@ impl<'ctx> Codegen<'ctx> {
                         )
                         .unwrap();
                     self.builder
-                        .build_conditional_branch(eq, then_block, else_block)
+                        .build_conditional_branch(eq, case_blocks[i], next_comparison)
                         .unwrap();
+                    if i + 1 < cases.len() {
+                        self.builder.position_at_end(next_comparison);
+                    }
+                }
+                if cases.is_empty() {
+                    self.builder
+                        .build_unconditional_branch(default_block.unwrap_or(end_block))
+                        .unwrap();
+                }
 
-                    self.builder.position_at_end(then_block);
+                self.push_break_target(end_block);
+                for (i, case) in cases.iter().enumerate() {
+                    self.builder.position_at_end(case_blocks[i]);
                     self.push_scope();
                     for stmt in &case.body {
                         if self.current_block_terminated() {
@@ -826,14 +843,19 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     self.pop_scope();
                     if !self.current_block_terminated() {
-                        self.builder.build_unconditional_branch(end_block).unwrap();
+                        let fallthrough = if default_index == &Some(i + 1) {
+                            default_block.expect("switch default index must have a block")
+                        } else {
+                            case_blocks.get(i + 1).copied().unwrap_or(end_block)
+                        };
+                        self.builder
+                            .build_unconditional_branch(fallthrough)
+                            .unwrap();
                     }
-
-                    current_cont = else_block;
                 }
 
-                if let Some(default_body) = default {
-                    self.builder.position_at_end(current_cont);
+                if let (Some(default_body), Some(default_block)) = (default, default_block) {
+                    self.builder.position_at_end(default_block);
                     self.push_scope();
                     for stmt in default_body {
                         if self.current_block_terminated() {
@@ -843,9 +865,16 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     self.pop_scope();
                     if !self.current_block_terminated() {
-                        self.builder.build_unconditional_branch(end_block).unwrap();
+                        let fallthrough = case_blocks
+                            .get(default_index.expect("switch default must have an index"))
+                            .copied()
+                            .unwrap_or(end_block);
+                        self.builder
+                            .build_unconditional_branch(fallthrough)
+                            .unwrap();
                     }
                 }
+                self.pop_break_target();
 
                 self.builder.position_at_end(end_block);
                 Ok(())
@@ -1201,14 +1230,14 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(body_bb);
         self.push_scope();
-        self.loop_stack.push((cond_bb, end_bb));
+        self.push_loop_control(cond_bb, end_bb);
         for stmt in body {
             if self.current_block_terminated() {
                 break;
             }
             self.emit_stmt(stmt, fn_val)?;
         }
-        self.loop_stack.pop();
+        self.pop_loop_control();
         self.pop_scope();
         if !self.current_block_terminated() {
             self.builder.build_unconditional_branch(cond_bb).unwrap();
@@ -1232,14 +1261,14 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(body_bb);
         self.push_scope();
-        self.loop_stack.push((cond_bb, end_bb));
+        self.push_loop_control(cond_bb, end_bb);
         for stmt in body {
             if self.current_block_terminated() {
                 break;
             }
             self.emit_stmt(stmt, fn_val)?;
         }
-        self.loop_stack.pop();
+        self.pop_loop_control();
         self.pop_scope();
         if !self.current_block_terminated() {
             self.builder.build_unconditional_branch(cond_bb).unwrap();
@@ -1280,14 +1309,14 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(body_bb);
         self.push_scope();
-        self.loop_stack.push((update_bb, end_bb));
+        self.push_loop_control(update_bb, end_bb);
         for stmt in body {
             if self.current_block_terminated() {
                 break;
             }
             self.emit_stmt(stmt, fn_val)?;
         }
-        self.loop_stack.pop();
+        self.pop_loop_control();
         self.pop_scope();
         if !self.current_block_terminated() {
             self.builder.build_unconditional_branch(update_bb).unwrap();
@@ -1433,14 +1462,14 @@ impl<'ctx> Codegen<'ctx> {
         let local = self.builder.build_alloca(element_llvm, name).unwrap();
         self.builder.build_store(local, element_value).unwrap();
         self.store_var(name, local, element_type);
-        self.loop_stack.push((update_bb, end_bb));
+        self.push_loop_control(update_bb, end_bb);
         for stmt in body {
             if self.current_block_terminated() {
                 break;
             }
             self.emit_stmt(stmt, fn_val)?;
         }
-        self.loop_stack.pop();
+        self.pop_loop_control();
         self.pop_scope();
         if !self.current_block_terminated() {
             self.builder.build_unconditional_branch(update_bb).unwrap();
@@ -1580,14 +1609,14 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_store(key_slot, key_val).unwrap();
         self.store_var(name, key_slot, Type::Str);
 
-        self.loop_stack.push((update_bb, end_bb));
+        self.push_loop_control(update_bb, end_bb);
         for stmt in body {
             if self.current_block_terminated() {
                 break;
             }
             self.emit_stmt(stmt, fn_val)?;
         }
-        self.loop_stack.pop();
+        self.pop_loop_control();
         self.pop_scope();
         if !self.current_block_terminated() {
             self.builder.build_unconditional_branch(update_bb).unwrap();
@@ -2122,34 +2151,49 @@ impl<'ctx> Codegen<'ctx> {
         expr: &Expr,
         cases: &[SwitchCase],
         default: &Option<Vec<Stmt>>,
+        default_index: Option<usize>,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
         let subject = self.emit_expr(expr)?;
         let subject_ptr = subject.into_pointer_value();
 
         let end_block = self.context.append_basic_block(fn_val, "switch.end");
-        let parent = self.builder.get_insert_block().unwrap();
-        let mut current_cont = parent;
+        let case_blocks = (0..cases.len())
+            .map(|index| {
+                self.context
+                    .append_basic_block(fn_val, &format!("switch.case.{index}"))
+            })
+            .collect::<Vec<_>>();
+        let default_block = default
+            .as_ref()
+            .map(|_| self.context.append_basic_block(fn_val, "switch.default"));
 
         for (i, case) in cases.iter().enumerate() {
-            let then_block = self
-                .context
-                .append_basic_block(fn_val, &format!("switch.case.{}", i));
-            let else_block = if i < cases.len() - 1 || default.is_some() {
+            let next_comparison = if i + 1 < cases.len() {
                 self.context
                     .append_basic_block(fn_val, &format!("switch.next.{}", i))
             } else {
-                end_block
+                default_block.unwrap_or(end_block)
             };
 
-            self.builder.position_at_end(current_cont);
             let case_val = self.emit_expr(&case.value)?;
             let eq = self.emit_string_equality(subject_ptr, case_val.into_pointer_value(), true)?;
             self.builder
-                .build_conditional_branch(eq.into_int_value(), then_block, else_block)
+                .build_conditional_branch(eq.into_int_value(), case_blocks[i], next_comparison)
                 .unwrap();
+            if i + 1 < cases.len() {
+                self.builder.position_at_end(next_comparison);
+            }
+        }
+        if cases.is_empty() {
+            self.builder
+                .build_unconditional_branch(default_block.unwrap_or(end_block))
+                .unwrap();
+        }
 
-            self.builder.position_at_end(then_block);
+        self.push_break_target(end_block);
+        for (i, case) in cases.iter().enumerate() {
+            self.builder.position_at_end(case_blocks[i]);
             self.push_scope();
             for stmt in &case.body {
                 if self.current_block_terminated() {
@@ -2159,14 +2203,19 @@ impl<'ctx> Codegen<'ctx> {
             }
             self.pop_scope();
             if !self.current_block_terminated() {
-                self.builder.build_unconditional_branch(end_block).unwrap();
+                let fallthrough = if default_index == Some(i + 1) {
+                    default_block.expect("switch default index must have a block")
+                } else {
+                    case_blocks.get(i + 1).copied().unwrap_or(end_block)
+                };
+                self.builder
+                    .build_unconditional_branch(fallthrough)
+                    .unwrap();
             }
-
-            current_cont = else_block;
         }
 
-        if let Some(default_body) = default {
-            self.builder.position_at_end(current_cont);
+        if let (Some(default_body), Some(default_block)) = (default, default_block) {
+            self.builder.position_at_end(default_block);
             self.push_scope();
             for stmt in default_body {
                 if self.current_block_terminated() {
@@ -2176,9 +2225,16 @@ impl<'ctx> Codegen<'ctx> {
             }
             self.pop_scope();
             if !self.current_block_terminated() {
-                self.builder.build_unconditional_branch(end_block).unwrap();
+                let fallthrough = case_blocks
+                    .get(default_index.expect("switch default must have an index"))
+                    .copied()
+                    .unwrap_or(end_block);
+                self.builder
+                    .build_unconditional_branch(fallthrough)
+                    .unwrap();
             }
         }
+        self.pop_break_target();
 
         self.builder.position_at_end(end_block);
         Ok(())
@@ -2700,6 +2756,74 @@ impl<'ctx> Codegen<'ctx> {
 
         let _ = fn_val;
         Ok(())
+    }
+
+    pub(super) fn push_loop_control(
+        &mut self,
+        continue_block: BasicBlock<'ctx>,
+        break_block: BasicBlock<'ctx>,
+    ) {
+        self.loop_stack.push((continue_block, break_block));
+        self.push_break_target(break_block);
+    }
+
+    pub(super) fn pop_loop_control(&mut self) {
+        self.loop_stack
+            .pop()
+            .expect("internal: missing loop control target");
+        self.break_targets
+            .pop()
+            .expect("internal: missing loop break target");
+    }
+
+    fn push_break_target(&mut self, block: BasicBlock<'ctx>) {
+        self.break_targets.push(BreakTarget {
+            block,
+            finally_depth: self.finally_scopes.len(),
+            validation_depth: self.validation_cleanup_scopes.len(),
+        });
+    }
+
+    fn pop_break_target(&mut self) {
+        self.break_targets
+            .pop()
+            .expect("internal: missing break target");
+    }
+
+    fn emit_pending_finally_since(
+        &mut self,
+        fn_val: FunctionValue<'ctx>,
+        depth: usize,
+    ) -> Result<(), String> {
+        let saved = self.finally_scopes.clone();
+        let result = (|| {
+            while self.finally_scopes.len() > depth {
+                let scope = self
+                    .finally_scopes
+                    .pop()
+                    .expect("internal: missing finally scope");
+                for stmt in &scope.body {
+                    if self.current_block_terminated() {
+                        break;
+                    }
+                    self.emit_stmt(stmt, fn_val)?;
+                }
+                if self.current_block_terminated() {
+                    break;
+                }
+            }
+            Ok(())
+        })();
+        self.finally_scopes = saved;
+        result
+    }
+
+    fn emit_pending_validation_cleanups_since(&self, depth: usize) {
+        for scope in self.validation_cleanup_scopes[depth..].iter().rev() {
+            if !scope.transferred {
+                self.emit_validation_error_cleanup_slot(scope.error_slot);
+            }
+        }
     }
 
     fn emit_pending_finally(

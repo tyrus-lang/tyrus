@@ -1457,3 +1457,40 @@ fn parses_explicit_type_arguments_on_method_calls() {
         } if method == "withResolvers" && type_args == &[Type::I32] && args.is_empty()
     ));
 }
+
+#[test]
+fn preserves_the_default_position_inside_a_switch() {
+    let program = Parser::from_source(
+        "switch (1) { case 1: { break; } default: { console.log(\"d\"); } case 2: { break; } }",
+    )
+    .unwrap()
+    .parse_program()
+    .unwrap();
+    let Item::Stmt(Stmt {
+        kind:
+            StmtKind::Switch {
+                cases,
+                default,
+                default_index,
+                ..
+            },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected a switch statement");
+    };
+    assert_eq!(cases.len(), 2);
+    assert!(default.is_some());
+    assert_eq!(*default_index, Some(1));
+}
+
+#[test]
+fn rejects_duplicate_switch_defaults() {
+    let error = Parser::from_source(
+        "switch (1) { default: { console.log(\"a\"); } default: { console.log(\"b\"); } }",
+    )
+    .unwrap()
+    .parse_program()
+    .unwrap_err();
+    assert!(error.message.contains("Only one default clause"));
+}

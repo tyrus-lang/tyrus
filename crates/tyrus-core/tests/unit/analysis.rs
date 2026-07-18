@@ -2119,7 +2119,7 @@ fn break_outside_loop_points_at_the_break_keyword() {
     assert!(diagnostic
         .help
         .iter()
-        .any(|help| help == "`break` can only be used inside a loop"));
+        .any(|help| help == "`break` can only be used inside a loop or switch"));
 }
 
 #[test]
@@ -2136,20 +2136,60 @@ fn continue_outside_loop_points_at_the_continue_keyword() {
 }
 
 #[test]
-fn break_inside_switch_case_points_at_the_break_and_explains() {
+fn break_inside_switch_case_is_a_valid_switch_exit() {
     let source = "function main(): void {\n  for (let i: i32 = 0; i < 3; i += 1) {\n    switch (i) {\n      case 1: { break; }\n      default: { console.log(i); }\n    }\n  }\n}\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0268" || diagnostic.code == "E0269"),
+        "switch break should be valid: {:?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn break_inside_match_arm_points_at_the_break_and_explains() {
+    let source = "function main(): void {\n  for (let i: i32 = 0; i < 3; i += 1) {\n    match (i) {\n      when (1) => { break; }\n      _ => { console.log(i); }\n    }\n  }\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
         .iter()
         .find(|diagnostic| diagnostic.code == "E0269")
-        .expect("expected break-inside-switch diagnostic");
+        .expect("expected break-inside-match diagnostic");
     let start = source.find("break").unwrap();
     assert_eq!(diagnostic.range, start..start + "break".len());
     assert!(diagnostic
         .help
         .iter()
-        .any(|help| help.contains("cases do not fall through")));
+        .any(|help| help.contains("arms do not fall through")));
+}
+
+#[test]
+fn switch_break_paths_participate_in_definite_assignment() {
+    let assigned_on_every_path = analyze(
+        "function main(flag: boolean): void {\n  let value: i32;\n  switch (flag) {\n    case true: { value = 1; break; }\n    default: { value = 2; break; }\n  }\n  console.log(value);\n}\n",
+    );
+    assert!(
+        !assigned_on_every_path
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0381"),
+        "all switch exits assign value: {:?}",
+        assigned_on_every_path.diagnostics
+    );
+
+    let missing_assignment = analyze(
+        "function main(flag: boolean): void {\n  let value: i32;\n  switch (flag) {\n    case true: { value = 1; break; }\n    default: { break; }\n  }\n  console.log(value);\n}\n",
+    );
+    assert!(
+        missing_assignment
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0381"),
+        "missing switch assignment should be diagnosed"
+    );
 }
 
 #[test]

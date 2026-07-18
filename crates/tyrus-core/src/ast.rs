@@ -1014,6 +1014,8 @@ pub enum StmtKind {
         expr: Expr,
         cases: Vec<SwitchCase>,
         default: Option<Vec<Stmt>>,
+        /// Number of `case` clauses that appeared before `default`.
+        default_index: Option<usize>,
     },
 
     /// match (expr) { case pattern: body; ... default: body; }

@@ -263,19 +263,30 @@ impl Analyzer {
                 expr,
                 cases,
                 default,
+                ..
             } => {
                 self.reads(expr, assigned, out);
                 let mut paths: Vec<(HashSet<String>, bool)> = Vec::new();
                 for case in cases {
                     let mut state = assigned.clone();
                     let diverged = self.block(&refs(&case.body), &mut state, out);
-                    paths.push((state, diverged));
+                    if diverged && switch_clause_exit(&case.body) == Some(true) {
+                        // `break` reaches the point after this switch rather than
+                        // diverging from the surrounding block.
+                        paths.push((state, false));
+                    } else {
+                        paths.push((state, diverged));
+                    }
                 }
                 match default {
                     Some(default_body) => {
                         let mut state = assigned.clone();
                         let diverged = self.block(&refs(default_body), &mut state, out);
-                        paths.push((state, diverged));
+                        if diverged && switch_clause_exit(default_body) == Some(true) {
+                            paths.push((state, false));
+                        } else {
+                            paths.push((state, diverged));
+                        }
                     }
                     // No `default` means a value may match nothing: that path
                     // assigns nothing, so no new definite assignments survive.
@@ -518,6 +529,55 @@ fn merge_paths(
 /// Borrow a `Vec<Stmt>` as a slice of references, matching the analyzer's API.
 fn refs(body: &[Stmt]) -> Vec<&Stmt> {
     body.iter().collect()
+}
+
+/// Returns `Some(has_break)` when a clause always exits, distinguishing a path
+/// that reaches the switch merge through `break` from true divergence.
+fn switch_clause_exit(body: &[Stmt]) -> Option<bool> {
+    for statement in body {
+        let outcome = match statement.kind() {
+            StmtKind::Break => Some(true),
+            StmtKind::Continue | StmtKind::Return(_) | StmtKind::Throw(_) => Some(false),
+            StmtKind::Expr(Expr {
+                kind:
+                    ExprKind::If {
+                        then_block,
+                        else_block: Some(else_block),
+                        ..
+                    },
+                ..
+            }) => match (
+                switch_clause_exit(then_block),
+                switch_clause_exit(else_block),
+            ) {
+                (Some(then_break), Some(else_break)) => Some(then_break || else_break),
+                _ => None,
+            },
+            StmtKind::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                if let Some(finally_exit) = finally_body
+                    .as_ref()
+                    .and_then(|body| switch_clause_exit(body))
+                {
+                    Some(finally_exit)
+                } else {
+                    match (switch_clause_exit(try_body), switch_clause_exit(catch_body)) {
+                        (Some(try_break), Some(catch_break)) => Some(try_break || catch_break),
+                        _ => None,
+                    }
+                }
+            }
+            _ => None,
+        };
+        if outcome.is_some() {
+            return outcome;
+        }
+    }
+    None
 }
 
 /// Collect names that appear as assignment targets in a block (used to exclude

@@ -109,6 +109,8 @@ pub struct Codegen<'ctx> {
     main_block: Option<BasicBlock<'ctx>>,
     /// Loop nest stack: (continue_bb, break_bb)
     loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
+    /// Innermost construct that accepts `break` (`loop` or `switch`).
+    break_targets: Vec<BreakTarget<'ctx>>,
     finally_scopes: Vec<FinallyScope>,
     /// Active TLS catch contexts that must be restored before an early return
     /// leaves the stack allocation that owns them.
@@ -133,6 +135,13 @@ pub struct Codegen<'ctx> {
     validation_depth: usize,
     /// Pipeline topic values. The innermost value is used by `%`.
     topic_values: Vec<(BasicValueEnum<'ctx>, Type)>,
+}
+
+#[derive(Clone, Copy)]
+struct BreakTarget<'ctx> {
+    block: BasicBlock<'ctx>,
+    finally_depth: usize,
+    validation_depth: usize,
 }
 
 #[derive(Clone)]
