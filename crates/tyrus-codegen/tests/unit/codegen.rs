@@ -6316,6 +6316,47 @@ fn lowers_await_inside_an_if_within_a_try_body() {
 }
 
 #[test]
+fn lowers_await_in_both_branches_of_an_if() {
+    // Both branches end in a suspending await, so they are mutually exclusive and
+    // suspend into the same resume state; the condition selects which branch's
+    // prefix runs before the shared suspension, and both converge at the join.
+    let source = r#"
+        async function step(shouldFail: boolean): Promise<void> {
+            return;
+        }
+
+        async function run(flag: boolean): Promise<void> {
+            if (flag) {
+                console.log("then");
+                await step(true);
+            } else {
+                console.log("else");
+                await step(false);
+            }
+            console.log("after");
+        }
+
+        async function main(): Promise<void> {
+            await run(true);
+            await run(false);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-async-if-both-{}", std::process::id()));
+    compile(&program, "async_if_both", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // The condition branches to the two prefixes, and both suspend (register a
+    // wake) before converging at the shared join.
+    assert!(ir.contains("async.if.selected"));
+    assert!(ir.contains("async.if.alternative"));
+    assert!(ir.contains("async.if.after"));
+    assert!(ir.matches("call i32 @tyrus_promise_on_settle").count() >= 2);
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn rejects_the_promise_when_an_async_function_throws() {
     // A `throw` is lowered as a jump to a catch context kept in thread-local storage.
     // A poll function has none installed, so a throw that no `catch` of the async

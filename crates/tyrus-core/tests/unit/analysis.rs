@@ -1452,6 +1452,22 @@ fn await_inside_an_if_within_a_try_body_lowers() {
 }
 
 #[test]
+fn await_in_both_branches_of_an_if_lowers() {
+    // Both branches ending in a trailing discarded await suspend into a shared
+    // resume state, so no `async-await-position-unsupported` is reported.
+    let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { if (flag) { console.log(\"then\"); await step(); } else { console.log(\"else\"); await step(); } console.log(\"after\"); }\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn await_in_both_branches_of_an_if_within_a_try_stays_unsupported() {
     // The if-branch lowering only accepts one suspending branch (XOR), so a body
     // that awaits in both branches is still reported as an unsupported position.

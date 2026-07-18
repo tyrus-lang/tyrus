@@ -157,3 +157,54 @@ async function main(): Promise<void> {
     );
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn await_in_both_branches_of_an_if_selects_the_branch_and_converges() {
+    let project = AsyncProject::new(
+        r#"function step(shouldFail: boolean): Promise<void> {
+    return shouldFail ? Promise.reject<void>({ message: "boom" }) : Promise.resolve();
+}
+
+async function run(flag: boolean): Promise<void> {
+    if (flag) {
+        console.log("then-side");
+        await step(false);
+    } else {
+        console.log("else-side");
+        await step(true);
+    }
+    console.log("after");
+}
+
+async function main(): Promise<void> {
+    await run(true);
+    try {
+        await run(false);
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // run(true): then-side runs, its await fulfills, "after" runs.
+    // run(false): else-side runs, its await rejects, propagating to main's catch.
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "then-side\nafter\nelse-side\nboom\n"
+    );
+    assert!(output.stderr.is_empty());
+}

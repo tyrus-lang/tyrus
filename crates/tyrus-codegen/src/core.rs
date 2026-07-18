@@ -2629,6 +2629,46 @@ impl<'ctx> Codegen<'ctx> {
             .collect()
     }
 
+    /// Builds a single site for an `if` whose both branches end in a trailing,
+    /// discarded `await`. Returns `None` unless each branch has exactly one direct
+    /// `await` as its last statement, in which case the two branches share one
+    /// resume state and the condition picks which prefix runs before suspending.
+    fn async_if_both_branches_site(
+        &self,
+        outer_index: usize,
+        cond: &Expr,
+        then_block: &[Stmt],
+        else_block: &[Stmt],
+    ) -> Option<AsyncAwaitSite> {
+        let then_awaits = direct_awaits_in_block(then_block)?;
+        let else_awaits = direct_awaits_in_block(else_block)?;
+        let [(then_index, then_dependency, then_action)] = &then_awaits[..] else {
+            return None;
+        };
+        let [(else_index, else_dependency, else_action)] = &else_awaits[..] else {
+            return None;
+        };
+        if then_index + 1 != then_block.len() || else_index + 1 != else_block.len() {
+            return None;
+        }
+        if !matches!(then_action, AsyncNestedAwaitAction::Discard)
+            || !matches!(else_action, AsyncNestedAwaitAction::Discard)
+        {
+            return None;
+        }
+        Some(AsyncAwaitSite {
+            outer_index,
+            dependency: then_dependency.clone(),
+            kind: AsyncAwaitKind::IfBothBranches {
+                cond: cond.clone(),
+                then_before: then_block[..*then_index].to_vec(),
+                then_dependency: then_dependency.clone(),
+                else_before: else_block[..*else_index].to_vec(),
+                else_dependency: else_dependency.clone(),
+            },
+        })
+    }
+
     fn emit_async_suspend_dependency(
         &mut self,
         poll: FunctionValue<'ctx>,
@@ -2820,14 +2860,26 @@ impl<'ctx> Codegen<'ctx> {
                         cond,
                         then_block,
                         else_block,
-                    } if first_await_expression(cond).is_none() => self.async_if_branch_await_site(
-                        stmt,
-                        outer_index,
-                        cond,
-                        then_block,
-                        else_block.as_deref(),
-                        None,
-                    ),
+                    } if first_await_expression(cond).is_none() => {
+                        if let Some(else_block) = else_block.as_deref() {
+                            if let Some(site) = self.async_if_both_branches_site(
+                                outer_index,
+                                cond,
+                                then_block,
+                                else_block,
+                            ) {
+                                return vec![site];
+                            }
+                        }
+                        self.async_if_branch_await_site(
+                            stmt,
+                            outer_index,
+                            cond,
+                            then_block,
+                            else_block.as_deref(),
+                            None,
+                        )
+                    }
                     _ => self.async_expression_await_sites(stmt, outer_index),
                 },
                 StmtKind::VarDecl {
@@ -3577,6 +3629,7 @@ impl<'ctx> Codegen<'ctx> {
             | AsyncAwaitKind::ForBody { .. }
             | AsyncAwaitKind::ForOfBody { .. }
             | AsyncAwaitKind::IfBranch { .. }
+            | AsyncAwaitKind::IfBothBranches { .. }
             | AsyncAwaitKind::Expression { .. } => {
                 let propagate = self.declare_libc_fn(
                     "tyrus_promise_propagate_failure",
@@ -4142,6 +4195,19 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
+        if let AsyncAwaitKind::IfBothBranches { .. } = &await_site.kind {
+            // Both branches resume here after their (discarded) await; converge at
+            // the shared join so any statements after the `if` run once.
+            let join = blocks
+                .if_blocks
+                .get(&await_site.outer_index)
+                .copied()
+                .ok_or_else(|| "internal: async if continuation was not initialized".to_string())?;
+            if !self.current_block_terminated() {
+                self.builder.build_unconditional_branch(join).unwrap();
+            }
+            self.builder.position_at_end(join);
+        }
         if let AsyncAwaitKind::WhileBody {
             after,
             final_in_body,
@@ -4703,6 +4769,51 @@ impl<'ctx> Codegen<'ctx> {
             if self.current_block_terminated() {
                 return Ok(());
             }
+        } else if let AsyncAwaitKind::IfBothBranches {
+            cond,
+            then_before,
+            then_dependency,
+            else_before,
+            else_dependency,
+        } = &await_site.kind
+        {
+            let then_entry = self.context.append_basic_block(poll, "async.if.selected");
+            let else_entry = self
+                .context
+                .append_basic_block(poll, "async.if.alternative");
+            let join = self.context.append_basic_block(poll, "async.if.after");
+            blocks.if_blocks.insert(await_site.outer_index, join);
+            let condition = self.emit_expr(cond)?.into_int_value();
+            self.builder
+                .build_conditional_branch(condition, then_entry, else_entry)
+                .unwrap();
+            // Both branches suspend into the same resume state; the condition only
+            // decides which prefix runs before the shared suspension.
+            for (entry, before, dependency) in [
+                (then_entry, then_before, then_dependency),
+                (else_entry, else_before, else_dependency),
+            ] {
+                self.builder.position_at_end(entry);
+                self.push_scope();
+                for statement in before {
+                    if self.current_block_terminated() {
+                        break;
+                    }
+                    self.emit_stmt(statement, poll)?;
+                }
+                if !self.current_block_terminated() {
+                    self.emit_async_suspend_dependency(
+                        poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
+                        (segment_index + 1) as u64,
+                        dependency,
+                    )?;
+                }
+                self.pop_scope();
+            }
+            return Ok(());
         } else if let AsyncAwaitKind::DoWhileCondition { body, .. } = &await_site.kind {
             let loop_body = self.context.append_basic_block(poll, "async.do_while.body");
             let schedule = self
@@ -8953,6 +9064,7 @@ fn async_await_kind_name(kind: &AsyncAwaitKind) -> &'static str {
         AsyncAwaitKind::ForBody { .. } => "for body",
         AsyncAwaitKind::ForOfBody { .. } => "for-of body",
         AsyncAwaitKind::IfBranch { .. } => "if branch",
+        AsyncAwaitKind::IfBothBranches { .. } => "if branches",
         AsyncAwaitKind::Expression { .. } => "await expression",
         AsyncAwaitKind::Try { .. } => "try body",
     }
@@ -9108,6 +9220,17 @@ enum AsyncAwaitKind {
         /// propagate to the caller, and run the `finally` once the branch joins.
         /// `None` for a plain top-level `if`.
         try_context: Option<AsyncTryContext>,
+    },
+    /// An `if` whose *both* branches end in a suspending `await`. The two branches
+    /// are mutually exclusive, so they suspend into the same resume state and the
+    /// condition selects which one runs before the suspension; there is no
+    /// per-branch continuation to disambiguate on resume, only the shared join.
+    IfBothBranches {
+        cond: Expr,
+        then_before: Vec<Stmt>,
+        then_dependency: Expr,
+        else_before: Vec<Stmt>,
+        else_dependency: Expr,
     },
     Expression {
         statement: Stmt,

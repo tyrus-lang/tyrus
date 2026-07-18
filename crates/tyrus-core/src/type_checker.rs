@@ -9511,7 +9511,8 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
                 else_block,
             } => {
                 first_await_in_expr(cond).is_none()
-                    && async_if_branch_await_is_lowerable(then_block, else_block.as_deref())
+                    && (async_if_branch_await_is_lowerable(then_block, else_block.as_deref())
+                        || async_if_both_branches_is_lowerable(then_block, else_block.as_deref()))
             }
             _ => first_await_in_expr(expression).is_none(),
         },
@@ -9595,6 +9596,35 @@ fn async_if_branch_await_is_lowerable(then_block: &[Stmt], else_block: Option<&[
         }
     }
     (body_awaits[0] > 0) != (body_awaits[1] > 0)
+}
+
+/// Whether both branches of an `if` end in a trailing, discarded `await`. Such an
+/// `if` lowers by suspending both branches into the same resume state, with the
+/// condition selecting which branch's prefix runs before the suspension.
+fn async_if_both_branches_is_lowerable(then_block: &[Stmt], else_block: Option<&[Stmt]>) -> bool {
+    let Some(else_block) = else_block else {
+        return false;
+    };
+    async_branch_ends_with_trailing_discard_await(then_block)
+        && async_branch_ends_with_trailing_discard_await(else_block)
+}
+
+/// Whether a branch body is a run of non-suspending statements followed by a
+/// single bare `await expr;` whose dependency has no nested suspension.
+fn async_branch_ends_with_trailing_discard_await(body: &[Stmt]) -> bool {
+    let Some((last, rest)) = body.split_last() else {
+        return false;
+    };
+    let StmtKind::Expr(expression) = last.kind() else {
+        return false;
+    };
+    let ExprKind::Await(dependency) = expression.kind() else {
+        return false;
+    };
+    first_await_in_expr(dependency).is_none()
+        && rest
+            .iter()
+            .all(|statement| first_await_in_statement(statement).is_none())
 }
 
 /// Whether a `try` body is exactly a single `if` whose branches suspend in the
